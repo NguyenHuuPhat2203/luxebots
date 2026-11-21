@@ -1,0 +1,19 @@
+{
+  "name": "luxebots",
+  "vendor": "customendpoint",
+  "apiKey": "local",
+  "apiType": "chat-completions",
+  "models": [
+    {
+      "id": "luxebots",
+      "name": "luxebots",
+      "url": "http://127.0.0.1:8765/v1/chat/completions",
+      "toolCalling": true,
+      "vision": false,
+      "streaming": true,
+      "maxInputTokens": 200000,
+      "maxOutputTokens": 32000,
+      "supportsReasoningEffort": ["low", "medium", "high"]
+    }
+  ]
+}

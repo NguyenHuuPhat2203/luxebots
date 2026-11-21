@@ -1,0 +1,102 @@
+import { useEffect, useRef, useState } from "react";
+import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
+import { EFFORTS, MODELS } from "./types";
+
+export type Pick = { model: string; effort: string };
+const stored = (): Pick => ({
+  model: localStorage.getItem("model") ?? MODELS[0].id,
+  effort: localStorage.getItem("effort") ?? "auto",
+});
+
+/** Slash commands the harness understands (mirrors src/ui/commands.ts HELP). */
+const COMMANDS: [string, string][] = [
+  ["/login", "sign in: subscription or Anthropic API key (only one at a time)"],
+  ["/status", "who is logged in, quota"],
+  ["/logout", "sign out of whichever is in use"],
+  ["/settings", "per-role model and effort (codex for a role that only reads); cache 1h|5m|default: how long conversations stay cached"],
+  ["/agents", "custom personas; copy a built-in template to edit"],
+  ["/clear", "lobby: forget history and context, keep cost"],
+  ["/new", "lobby: fresh session"],
+  ["/compact", "lobby: shrink the context"],
+  ["/delete", "wipe a feature and restart it"],
+  ["/approve", "approve a feature waiting at a gate"],
+  ["/reject", "send a waiting feature back with what to change"],
+  ["/inbox", "Outlook inbox: fetch and sum up, a digest at 09:00; skip <sender>, keep <days>, slack <webhook url>|off, mock, setup, login, on, off. Ask the rest in the Inbox chat"],
+  ["/routine", "scheduled read-only runs: add <when> <what>, cleanup <when>, report <when> [how], news <when> <topic>, memory <when>, slack <id> <webhook url>, run <id>, rm <id>"],
+  ["/steer", "what keeps going wrong across features, with a rule or check for each; apply <n>"],
+  ["/stats", "how the features went in numbers: gates signed first time, fix rounds, cost, by week"],
+  ["/flow", "the repo's flows (steps and gates); <name> <request> starts a feature on one"],
+  ["/learn", "the developer turns what this chat taught it into a repo skill"],
+  ["/search", "every chat and feature of this project: <text>"],
+  ["/memory", "facts the team recorded (with sources) and the auto memory; forget <id>, keep <id>, rm <id|file>, apply <n>, export for Obsidian"],
+  ["/telegram", "chat from Telegram: token <bot token> (from @BotFather), allow <user id>, deny <user id>, on, off, reports on|off"],
+];
+
+/** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
+ *  arguments are a choice opens a CommandBox instead. */
+export default function Composer(p: { features: string[]; waiting: Waiting[]; onSend: (text: string, pick: Pick) => void }) {
+  const [text, setText] = useState("");
+  const [pick, setPick] = useState<Pick>(stored);
+  const [cur, setCur] = useState(0);
+  const [box, setBox] = useState<Box | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    localStorage.setItem("model", pick.model);
+    localStorage.setItem("effort", pick.effort);
+  }, [pick]);
+  // Palette: open while the text is a lone `/word` (no space yet); filtered by prefix.
+  const word = text.startsWith("/") && !text.includes(" ") ? text : null;
+  const hits = word === null ? [] : COMMANDS.filter(([c]) => c.startsWith(word));
+  const isBox = (c: string): c is Box => (BOXES as readonly string[]).includes(c);
+  const choose = (c: string) => {
+    setCur(0);
+    if (isBox(c)) {
+      setBox(c);
+      setText("");
+    } else setText(c);
+  };
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    if (isBox(t)) return choose(t);
+    p.onSend(t, pick);
+    setText("");
+  };
+  return (
+    <div className="composer">
+      {box && <CommandBox key={box} box={box} features={p.features} waiting={p.waiting} run={(t) => p.onSend(t, pick)} close={() => { setBox(null); input.current?.focus(); }} />}
+      {hits.length > 0 && (
+        <ul className="palette" role="listbox">
+          {hits.map(([c, help], i) => (
+            <li key={c} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""} onMouseDown={(e) => { e.preventDefault(); choose(c); }}>
+              <b>{c}</b><span>{help}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <select className="role-pick" value={pick.model} onChange={(e) => setPick({ ...pick, model: e.target.value })}>
+        {MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+      </select>
+      <select className="role-pick" value={pick.effort} onChange={(e) => setPick({ ...pick, effort: e.target.value })}>
+        {EFFORTS.map((e) => <option key={e} value={e}>{e}</option>)}
+      </select>
+      <input
+        className="req"
+        ref={input}
+        value={text}
+        placeholder="Ask the team, or type / for commands"
+        onChange={(e) => { setText(e.target.value); setCur(0); }}
+        onKeyDown={(e) => {
+          if (hits.length > 0) {
+            if (e.key === "ArrowDown") { e.preventDefault(); setCur((cur + 1) % hits.length); return; }
+            if (e.key === "ArrowUp") { e.preventDefault(); setCur((cur + hits.length - 1) % hits.length); return; }
+            if (e.key === "Tab" || (e.key === "Enter" && hits[cur][0] !== text)) { e.preventDefault(); choose(hits[cur][0]); return; }
+            if (e.key === "Escape") { setText(""); return; }
+          }
+          if (e.key === "Enter") send();
+        }}
+      />
+      <button onClick={send}>Send</button>
+    </div>
+  );
+}

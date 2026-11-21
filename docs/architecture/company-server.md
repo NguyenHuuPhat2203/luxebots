@@ -1,0 +1,55 @@
+# Chế độ server công ty
+
+Nhiều người dùng một server: khoá cá nhân, project theo (người, workspace), web UI theo người dùng.
+Quay lại [core.md](core.md).
+
+## Chế độ server công ty, bước 1
+
+(2026-11-12, spec `docs/plans/2026-11-12-company-server.md`; `users.py`, `ui/__main__.py`, `ui/server.py`, `ui/editor_tools.py`, `brain.py`):
+`hrstcrew serve [--port]` chạy cho nhiều người, vẫn nghe `127.0.0.1` (đứng sau reverse proxy).
+Bản cá nhân `hrstcrew` không đổi hành vi.
+
+1. **Khoá cá nhân** (`Users`, `<home>/users.json`):
+   - `hrstcrew user add <tên> [--admin]` in khoá `hc_…` một lần, chỉ lưu SHA-256;
+   - `user add` lại = đổi khoá, `user remove` = thu hồi, có hiệu lực ngay (file đọc mỗi request).
+   - Mọi route `/api/*` và `/v1/chat/completions` cần `Authorization: Bearer <khoá>` (`authed`), sai → 401; `/` và `/assets` để mở.
+2. **Project theo (người, workspace)** (`project_for`):
+   - workspace lấy nguyên văn từ prompt của VS Code (`_editor_cwd(remote=True)`, không kiểm tra đĩa server);
+   - state ở `<home>/users/<tên>/projects/<slug>/`, thư mục làm việc của `claude` là `…/cwd` luôn trống;
+   - biến "project đang mở" thành theo từng người (`active[user]`).
+   - Chat id băm cả đường dẫn `cwd` nên hai người cùng tên workspace, cùng câu mở đầu không chung chat; kết quả tool chỉ được nhận từ đúng chủ lượt (khác → 410).
+3. **Không tool nào chạm đĩa server**:
+   - `ClaudeBrain(disk=False)` đưa Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash vào `disallowed_tools` cho mọi lượt (chặn cuối, đã đo: main agent, subagent tự định nghĩa và `general-purpose` đều "No such tool available");
+   - phía trên, server luôn dùng mode `mcp`, và khi editor không cho mượn gì (Ask mode, web, request không stream, chat chưa thấy sau restart) agent nhận `NO_TOOLS` (bỏ hết built-in file/shell, `readonly` nên không mở feature hay trả lời cổng bằng lệnh).
+4. **Ghi chú workspace** (`Toolkit.note`, `remote_note`, `Agent.lend`): nối vào system prompt của mọi agent và subagent:
+   - gốc workspace,
+   - khối `<environment_info>` của Copilot (OS, shell; thiếu thì đoán theo dạng đường dẫn),
+   - "thư mục của process là thư mục trống trên server",
+   - "đọc `CLAUDE.md` trước khi sửa".
+5. **Lệnh admin** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/settings`, `/agents` chỉ người có `--admin`.
+6. Nút duyệt cổng trên web giữ feature ở tool của chat VS Code đã mở nó (server không có built-in để lùi về).
+
+Probe `last_request.json` tắt ở chế độ server.
+
+Chưa làm (bước 2-5 của spec): hạn mức chi phí, trần số lượt, đăng nhập web UI, triển khai, thử từ máy thứ hai.
+
+## Chế độ server công ty, bước 3: web UI theo người dùng
+
+(2026-11-13, `ui/server.py`, `web/src/{main,Login,Sidebar}.tsx`, `orchestrator/service.py`):
+
+1. **Đăng nhập web**:
+   - `authed` nhận khoá từ header Bearer hoặc cookie `hrstcrew_key`;
+   - `POST /api/session {key}` đặt cookie (HttpOnly, SameSite=Strict, Secure khi request là HTTPS, 30 ngày), `DELETE /api/session` xoá; cookie vì `EventSource` của trình duyệt không gửi được header.
+   - `main.tsx` gọi `/api/status` trước: 401 → `Login`, còn lại → `App` (bản cá nhân không bao giờ 401).
+   - `/api/status` thêm `user`, `admin`; `Sidebar` hiện tên và nút Sign out khi `user` khác rỗng, picker ẩn khi chưa có workspace.
+2. **Project đang xem theo người** (`current(user)`):
+   - lần đầu sau restart là workspace có `events.db` sửa gần nhất của người đó;
+   - request editor không nêu workspace cũng dùng project này (bản cá nhân: project mặc định `workspaces/` như cũ).
+3. **`Orchestrator.pinned`** (bật cho mọi project của server, thay cách vá riêng ở nút web của bước 1):
+   - `decide` không đổi `Links`, nên feature giữ chat VS Code đã mở nó dù cổng được trả lời ở phiếu web, `/approve`/`/reject` hay câu chữ gõ trong web;
+   - `Lobby` và `Commands._gate` vì vậy chỉ còn chặn `readonly` khi mở feature mới (hoặc khi không `pinned`).
+4. `/status` vào `commands.ADMIN` (in thư mục server và tài khoản của key).
+
+Đã thử bằng trình duyệt trên server tạm: sai khoá, đúng khoá, cookie HttpOnly/Strict không đọc được từ `document.cookie`, lệnh gõ ở web trả lời qua SSE, Sign out.
+
+Chưa làm: bước 2 (hạn mức, trần số lượt), 4 (triển khai), 5 (thử từ máy thứ hai).

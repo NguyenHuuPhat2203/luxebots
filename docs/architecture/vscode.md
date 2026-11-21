@@ -1,0 +1,108 @@
+# VS Code
+
+Copilot Chat làm ô chat, tool Agent mode chạy trong VS Code, tool theo nơi gửi request, lệnh `/`.
+Quay lại [core.md](core.md).
+
+## VS Code Copilot Chat làm ô chat
+
+(2026-11-06, `ui/server.py` `POST /v1/chat/completions`):
+hrstcrew xuất hiện trong model picker của Copilot Chat qua BYOK Custom Endpoint (`docs/vscode.chatLanguageModels.json`, dán vào `%APPDATA%/Code/User/chatLanguageModels.json`).
+
+Server nghe trên máy người dùng nên mọi tab trình duyệt đều với tới được nó. `SameOrigin` (2026-11-16, middleware của `create_app`)
+từ chối (403) mọi request ghi (`POST`, `DELETE`) có header `Origin` khác host mà request được gửi tới, tức là do trang của site khác gửi.
+VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` của chính nó. Trước đó một `POST` dạng `text/plain` từ trang bất kỳ được nhận như lệnh.
+
+- Một request = một lượt lobby: lấy `messages[-1]` (user), bỏ system prompt + history của Copilot (session nằm ở hrstcrew), `reasoning_effort` -> effort.
+- Stream = mọi message của chat trong lúc `Lobby.say()` chạy (`Background.spawn` trả task), cắt thành chunk từng từ (10 ms/chunk, Copilot vẽ cả cục nếu delta lớn), SSE tách dòng bằng `\n`:
+  - `delta` nguyên văn,
+  - `text` chỉ khi không có delta trước đó,
+  - `tool_use` -> `` `⌁ Read x` `` (trừ tool VS Code cho mượn trong lượt, `_Lines.drawn`: VS Code tự vẽ lời gọi của nó, thêm marker thì mỗi lời gọi hiện hai lần, 2026-11-11),
+  - `result` -> dòng cost,
+  - `notify` -> *in nghiêng* nếu một dòng; note nhiều dòng (danh sách của `/stats`, `/search`, `/memory`...) để nguyên markdown, vì dấu `*` bọc quanh danh sách thành ký tự lạc (2026-11-17).
+- Phiếu cổng duyệt được ngay trong chat bằng lời (xem "Flow có cổng từ chat" trong [lobby-and-gates.md](lobby-and-gates.md)) hoặc trên web UI.
+
+## Agent mode: tool chạy trong VS Code
+
+(2026-11-11, `ui/editor_tools.py`, `domain.Toolkit`):
+
+1. Request Copilot có `tools` -> `toolkit()` cho `DeveloperAgent` một bộ tool thay built-in trong lượt đó.
+   - Tool gọi ra -> response kết thúc bằng `tool_calls` + `finish_reason: "tool_calls"`, VS Code chạy (diff Keep/Undo, xác nhận của nó).
+   - Request sau mang `role: tool` -> `Bridge.resolve` trả kết quả cho call đang chờ, cùng session Claude chạy tiếp (lượt treo trong `waiting` theo `tool_call_id`; không quay lại sau `WAIT` 10 phút -> call báo lỗi, lượt bị bỏ).
+2. `Bridge.take` gửi các call khi đã 0,5 s không có call mới: các lệnh đọc của cùng một câu trả lời (tới cách nhau ~0,3 s) và call của subagent song song đi chung một response.
+3. Tool đọc (`_READS`: đọc, tìm, `get_errors`, `get_changed_files`, `test_search`) mang MCP `readOnlyHint` (`Function.read_only` -> `brain._sdk_tool`) nên Claude Code chạy chúng cùng lúc.
+   - Thiếu hint thì Claude Code chạy từng call, mỗi call một vòng Copilot (đo 2026-11-11: 6 `read_file` mất 5,3 s; xem `docs/research/2026-11-11-batch-read-write.md`).
+4. Ghi file và terminal đi từng call, theo thứ tự: `multi_replace_string_in_file` và `apply_patch` không bao giờ được cho mượn, kể cả khi Copilot đưa (quyết định 2026-11-11).
+5. Chế độ `HRSTCREW_EDITOR_TOOLS`:
+   - `mcp` (mặc định, kiểu OpenCode/Amp: tắt mọi built-in file tool, tool của VS Code giữ nguyên tên/schema qua MCP in-process; crew nhận tool thay thế theo `_STANDS_IN`, vd Read -> `read_file`, Bash -> `run_in_terminal`),
+   - `wrap` (fallback: Read/Glob/Grep built-in, `vscode_edit`/`vscode_write` nhận tham số kiểu Edit/Write rồi gọi `replace_string_in_file`/`create_file`; terminal giữ schema của nó),
+   - `native` (bỏ qua tool VS Code, sửa thẳng đĩa như cũ).
+6. Chỉ **tool file và terminal** của VS Code được chuyển (`_ALLOWED`: đọc, tìm, `get_errors`, `get_changed_files`, `test_search`, sửa/tạo file, `run_in_terminal` thay Bash từ 2026-11-11):
+   - VS Code hiện từng lệnh và chạy khi người cho phép hoặc luật auto-approve của nó cho qua;
+   - VS Code không gửi terminal thì không có shell; Ask mode không có shell;
+   - không task, test, notebook, `run_vscode_command`, không plumbing agent của Copilot, không MCP server của người dùng (lần chạy thật 2026-11-11: một git MCP trả 257 KB, và schema mọi tool đi kèm mỗi lần gọi model).
+7. Mỗi vòng tool là một request Copilot, tính vào giới hạn `chat.agent.maxRequests` của VS Code.
+8. Chính sách: đã đối chiếu legal page + Agent SDK overview ngày 2026-11-10 (binary không sửa, không đụng credential, tool qua MCP không bị điều khoản nào giới hạn); triển khai cho người khác dùng subscription cần Anthropic duyệt, đường sạch là `/login api`.
+
+## VS Code: chat, ngữ cảnh, ảnh, token, Stop
+
+(2026-11-11, `ui/server.py`):
+
+- Mỗi cuộc hội thoại Copilot = một chat `vscode:<sha1(workspace + request đầu)[:8]>` (`_chat_id`; Copilot không gửi id hội thoại; trùng câu mở đầu trong cùng workspace thì chung chat, Copilot tóm tắt history dài thì sang chat mới).
+- Developer nhận thêm `<editorContext>`, `<attachments>`, `<tagged_files>` của tin cuối (file đang mở, vùng chọn, `#file`/`#sym`) nối sau yêu cầu; router chỉ thấy yêu cầu.
+- Ảnh dán vào (`image_url` data URL) → `Task.images` → `ClaudeBrain` gửi một user message streamed gồm block image + text; URL ngoài bỏ qua.
+- `stream_options.include_usage` → chunk `usage` cuối (`prompt_tokens` = input của lần gọi model top-level cuối, gồm cache = context đang dùng; `completion_tokens` = output cả lượt), từ `context_tokens`/`output_tokens` trong cost của trace `result`.
+- **Stop**:
+  - Copilot đóng response giữa lượt → `stop()` huỷ task của lượt (claude dừng, session giữ lượt trước đó, chat ghi `stopped`);
+  - lượt treo chờ tool mà không quay lại sau `WAIT` cũng bị huỷ.
+- Đã thử với uvicorn thật: đóng socket → agent bị huỷ sau ~1 ms.
+
+## Lái khi đang làm
+
+(2026-11-17, `chat_completions`, `Lobby.tell`), cùng cơ chế với chat web (xem "Lái khi đang làm" trong [agents.md](agents.md)):
+
+- VS Code (từ 2/2026) cho gõ tin khi agent đang làm, nút Send có ba lựa chọn. Đọc từ Copilot 0.73 cài kèm VS Code: vòng tool của nó xét `yieldRequested` ở đầu mỗi vòng, tức là sau khi các call của response trước đã chạy, rồi dừng request đó và gửi tin thành request mới; history của request mới mang kết quả các call đó (`renderOneToolCallRound` chỉ giữ call có kết quả).
+  - **Steer with message** (mặc định): response của hrstcrew dừng ở `tool_calls` thì lượt treo trong `waiting`; request mới đến thì mỗi call đang treo của chat nhận kết quả của nó trong history, developer đang làm nhận tin qua `Lobby.tell` (kèm `<editorContext>`; tin có ảnh thì thành lượt sau), và response mới mang tiếp lượt đó (`turn` = gather các task đang treo + việc tin mới mở). Dòng `human` có `told`.
+  - Call không có kết quả trong request mới (VS Code huỷ call đang chờ người cho phép, hoặc "Stop and send") nhận `NOT_RUN`: "no result came back: the human sent a new message instead (the call may not have run)". Trước đây lượt treo 10 phút (`WAIT`) và tin mới chờ sau nó.
+  - **Add to queue**: VS Code gửi khi lượt xong, thành lượt mới như thường.
+  - **Stop and send**: response đang mở bị đóng thì lượt bị huỷ (Stop) rồi tin mới thành lượt mới; nếu lượt đang treo ở `tool_calls` thì như Steer, call nhận `NOT_RUN`.
+- Response đang stream (không treo ở call nào) thì VS Code giữ tin tới khi response xong: Ask mode và chế độ `native` không có ranh giới tool nên tin chờ hết lượt.
+- Lệnh `/` gõ lúc lượt treo: các call vẫn nhận kết quả, lệnh chạy, response mới mang cả hai.
+- Đã chạy thật (2026-11-17, haiku, request dựng theo dạng Copilot qua endpoint thật): yêu cầu đọc ba file, response đầu dừng ở `read_file` a.py; request Steer mang kết quả + "đừng đọc file nào nữa, trả lời một từ" → agent trả "HELLO", không gọi thêm tool, dòng tin có `told`. Chưa thử bằng chính VS Code.
+
+## Sửa sau lần chạy thật trong VS Code
+
+(2026-11-11):
+
+1. Coder dừng "ở gate" do tech-lead tự đặt trong task → `CoderAgent.rules` nói rõ spec + plan đã được người duyệt, câu hỏi mở thì tự chọn cách đơn giản nhất; persona tech-lead cấm đặt điều kiện/duyệt trong task, BA ghi lựa chọn mặc định thành giả định thay vì chờ xác nhận; QA biết không có shell.
+2. "ok" duyệt nhầm feature khác → router chỉ thấy feature của chat đó (`Links.features(chat)`, mới chạm gần nhất đứng đầu; chat chưa có feature thì xét mọi feature) và không còn đoán id (xem "Flow có cổng từ chat" trong [lobby-and-gates.md](lobby-and-gates.md)).
+3. Tin gõ lỗi mở thêm feature → router thấy feature còn mở của chat và không `start` lại thứ lặp/tiếp/viết sai của nó.
+4. Ask mode: lời người dùng nằm trong `<prompt>`, bỏ `<attachments>`/`<context>`/… khỏi lời (router, log, tiêu đề chat); không có dòng workspace thì lấy repo đã biết chứa file mà prompt nhắc tới (`_editor_cwd(..., known_repos())`).
+5. Stop lúc router đang chạy cũng ghi `stopped`.
+6. JSON tham số tool lọt ra chat khi `tool_use` của call trước tới muộn → mảnh JSON giờ mang cờ `input.json` nên luôn bị bỏ.
+
+## Lệnh `/` từ VS Code
+
+(2026-11-11, `chat_completions`):
+
+- Tin bắt đầu bằng `/` chạy `Commands.run(text, chat)` của project đó trong chat VS Code; câu trả lời (note) stream về Copilot và nằm trong log chat nên web UI cũng thấy; lệnh không ghi thành dòng `human` (như web).
+- Vẫn từ chối (400) `/login`, `/code` và mọi tin chứa `sk-ant-`: Copilot gửi tin lên model của GitHub để đặt tiêu đề/đoán ý định, key sẽ rời máy.
+- `/clear`, `/new`, `/help` có thể bị chính VS Code giữ lại; chat Copilot mới đã là session mới.
+- Thay cho ô tìm và nút sách của web UI (2026-11-17):
+  - `/search <text>`: dòng khớp của mọi chat và feature (`UiLog.search`), mỗi dòng kèm tên chat; câu trả lời bắt đầu bằng `/search ` và search bỏ qua note đó, nếu không lần tìm sau sẽ thấy chính câu trả lời trước.
+  - `/memory`: tổng quan đồ thị bộ nhớ (số fact theo loại, bao nhiêu fact có file đã đổi, thực thể nhiều fact nhất) cộng link `file:///` tới từng file auto memory, bấm là mở trong editor. Lệnh con: `/memory <file|feature id|topic|#id>` xem fact và liên kết của một thứ; `/memory forget <id> [why]` đóng fact; `/memory keep <id>` giữ lại fact đang chờ thôi đúng; `/memory apply <n>` làm một đề xuất của routine dọn bộ nhớ; `/memory rm <id|file.md>` xoá fact hoặc file; `/memory export` ghi vault Obsidian vào `<project>/vault` (không có trên server công ty). Xem "Bộ nhớ của agent" trong [agents.md](agents.md).
+
+## Tool theo nơi gửi request
+
+(2026-11-11, `Toolkit`, `Agent.lend`, `Links`, `Orchestrator.editor_kit`, `Lobby`):
+
+- Request từ VS Code → mọi agent nó kích hoạt dùng tool VS Code: developer, và BA/tech-lead/coder/QA của feature mà tin đó mở hoặc trả lời cổng; request từ web (chat web, nút Approve) → built-in của Claude Code.
+- `Agent.lend(kit)` đổi từng built-in file tool sang tool VS Code tương ứng (`Toolkit.swap`, giữ phạm vi đọc/ghi: QA chỉ nhận tool đọc) và chuyển chúng sang MCP; tool khác (Agent) giữ nguyên, subagent cũng được đổi.
+- **`Links`** (`projects/<slug>/links.json`, sống qua restart): feature → chat sở hữu (chat mở hoặc duyệt nó gần nhất) + cờ editor; một chỗ thay cho `Lobby._mine` và `Orchestrator.editor` cũ.
+- Mỗi chat VS Code có một `_EditorChat` trong RAM (`Bridge` sống qua mọi request + tool request Agent mode gần nhất mời):
+  - lời gọi tool của agent nền đi ra trong bất kỳ response nào đang mở của chat đó có mời tool (lượt mới của chat theo luôn các feature đang chạy của nó);
+  - không có response mở thì chờ tới tin kế (tối đa `WAIT`);
+  - restart thì lời gọi đang treo mất.
+- Ask mode (Copilot không gửi tool) = `editor_tools.ASK`: developer chỉ đọc, không mở feature và không trả lời cổng (`domain.ASK_ONLY`); một tin Ask trong chat đang Agent không đổi tool của feature.
+- `HRSTCREW_EDITOR_TOOLS=native` tắt cả cơ chế.
+- Web UI có thẻ chạy agent (`FeatureRun.tsx`, kiểu omp) cho feature có `chat` là chat đang mở.
+- Probe `last_request.json` đã gỡ (2026-11-15); `_chat_id` vẫn băm câu mở đầu.

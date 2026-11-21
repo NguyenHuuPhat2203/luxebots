@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from "react";
+import { useDismiss } from "./Bell";
+import { ago } from "./ChatList";
+import Icon from "./Icon";
+import type { Chat, Feature } from "./types";
+
+type Hit = { channel: string; id: number; role: string | null; text: string; at: number | null };
+
+/** The snippet with each match in <mark> (case-insensitive, any script). */
+function marked(text: string, q: string) {
+  const at = text.toLowerCase().indexOf(q.toLowerCase());
+  if (at < 0 || !q) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark>{text.slice(at, at + q.length)}</mark>
+      {text.slice(at + q.length)}
+    </>
+  );
+}
+
+/** Search over every chat and feature of the open project. `open(chat, id)` shows the chat
+ *  that owns the hit and, if the line is on screen, jumps to it. */
+export default function Search(p: { chats: Chat[]; features: Feature[]; open: (chat: string, id: number) => void }) {
+  const [shown, setShown] = useState(false);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<Hit[]>([]);
+  const box = useRef<HTMLDivElement>(null);
+  const close = () => setShown(false);
+
+  useDismiss(shown, box, close);
+
+  useEffect(() => {
+    const text = q.trim();
+    if (text.length < 2) return setHits([]);
+    let stale = false;
+    const t = setTimeout(async () => {
+      const r = await fetch(`/api/search?q=${encodeURIComponent(text)}`);
+      if (r.ok && !stale) setHits(await r.json());
+    }, 250);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [q]);
+
+  const feature = (id: string) => p.features.find((f) => f.id === id);
+  const owner = (h: Hit) => (h.channel === "" || h.channel.includes(":") ? h.channel : (feature(h.channel)?.chat ?? ""));
+  const where = (h: Hit) => {
+    const f = feature(h.channel);
+    const title = f ? f.title || f.id : p.chats.find((c) => c.id === h.channel)?.title || "Untitled chat";
+    return [title, h.role].filter(Boolean).join(" · ");
+  };
+
+  return (
+    <div className="bell" ref={box}>
+      <button title="Search chats" aria-label="Search chats" aria-expanded={shown} onClick={() => (shown ? close() : setShown(true))}>
+        <Icon name="search" />
+      </button>
+      {shown && (
+        <div className="bell-pop search">
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every chat and feature" aria-label="Search" />
+          <ul className="bell-list">
+            {q.trim().length >= 2 && hits.length === 0 && <li className="none">No match.</li>}
+            {hits.map((h) => (
+              <li key={h.id}>
+                <button
+                  onClick={() => {
+                    close();
+                    p.open(owner(h), h.id);
+                  }}
+                >
+                  <span>{marked(h.text, q.trim())}</span>
+                  <small>{where(h)}</small>
+                  {h.at && <time>{ago(h.at)}</time>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

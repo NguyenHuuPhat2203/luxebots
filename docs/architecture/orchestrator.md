@@ -1,0 +1,119 @@
+# Orchestrator
+
+Quyết định đã chốt (2026-11-05): cổng người qua **Slack**; Plan do **LLM lập, harness validate DAG**; state lưu **SQLite event log**; git hosting và MCP tools **để trống**.
+
+## Vòng đời một feature
+
+```mermaid
+stateDiagram-v2
+    [*] --> SPEC_DRAFTING: REQUESTED
+    SPEC_DRAFTING --> SPEC_REVIEW: BA xong (gated)
+    SPEC_DRAFTING --> PLANNING: BA xong (bypass)
+    SPEC_REVIEW --> PLANNING: APPROVED spec
+    SPEC_REVIEW --> SPEC_DRAFTING: REJECTED
+    PLANNING --> PLAN_REVIEW: Plan xong (gated)
+    PLANNING --> EXECUTING: Plan xong (bypass)
+    PLAN_REVIEW --> EXECUTING: APPROVED plan
+    PLAN_REVIEW --> PLANNING: REJECTED
+    EXECUTING --> EXECUTING: Changeset xong → AskHuman(change) / APPROVED → dispatch task kế
+    EXECUTING --> STAGING: mọi task approved
+    STAGING --> QA: STAGING_READY
+    QA --> SECURITY: không có finding chặn, hoặc vòng sửa không tiến triển / hết vòng
+    QA --> BUG_REVIEW: có finding chặn (P0–P1, confidence ≥ 0.8)
+    SECURITY --> DONE_REVIEW: không có finding chặn, hoặc không tiến triển / hết vòng
+    SECURITY --> BUG_REVIEW: có finding chặn
+    BUG_REVIEW --> EXECUTING: APPROVED, chỉ service finding → plan sửa theo owner
+    BUG_REVIEW --> PLANNING: APPROVED, có integration finding → tech-lead lập plan sửa
+    BUG_REVIEW --> QA: REJECTED → reviewer đã báo xem lại với lý do (hoặc SECURITY)
+    DONE_REVIEW --> DEPLOYING: APPROVED done
+    DEPLOYING --> DEPLOYED: DEPLOYED
+```
+
+Mọi state: `AGENT_FAILED` → `HALTED`; tổng `cost_usd` vượt `Limits.max_cost_usd` → `HALTED`. Event không khớp bảng → `Notify("ignored …")`, không crash.
+
+Sơ đồ trên là flow có sẵn. Repo có thể bỏ bước (spec, qa, security) và bỏ cổng (trừ done): xem "Flow do repo khai báo" trong [harness-loop.md](harness-loop.md).
+
+## Thành phần
+
+| Module | Pattern | Vai trò |
+| --- | --- | --- |
+| `orchestrator/state.py` | State (bảng `(State, EventKind) → handler`), Command (`Action`) | `step(feature, event) -> [Action]` thuần. `Feature.replay(events)` dựng lại state. |
+| `orchestrator/store.py` | Event sourcing | `EventStore` SQLite append-only; state = fold(events). |
+| `orchestrator/ports.py` | Port/Adapter | `HumanChannel` (Slack), `Infra` (staging, deploy) + fakes. |
+| `orchestrator/service.py` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; agent chạy nền, kết quả quay lại thành event. |
+
+Luồng một event:
+
+```mermaid
+sequenceDiagram
+    participant X as Slack / agent / infra
+    participant O as Orchestrator.handle
+    participant S as EventStore
+    participant M as step()
+    X->>O: Event
+    O->>S: load(feature) → replay
+    O->>S: append(event)
+    O->>M: step(feature, event)
+    M-->>O: [RunAgent | AskHuman | BringUpStaging | Deploy | Notify]
+    O->>X: RunAgent → agent chạy nền → AGENT_FINISHED/FAILED
+    O->>X: AskHuman → Slack message → APPROVED/REJECTED
+    O->>X: BringUpStaging/Deploy → Infra → STAGING_READY/DEPLOYED
+```
+
+## Plan và DAG
+
+`TechLeadAgent.run` (role `tech-lead`, session riêng `(fid, tech-lead)`) trả `{"tasks": [{id, role, instruction, depends_on, files}]}`. `Plan.__post_init__` từ chối: id trùng, role ngoài `{ai-engineer, software-engineer, ui-engineer}`, dependency lạ, chu trình. Plan lỗi → `AgentError("invalid plan")` → `AGENT_FAILED` → `HALTED`, người xem log và yêu cầu lại.
+
+Spec cần nhiều role coder → tech-lead hỏi consultant của các role đó trước khi chia task (Agent tool; `Roster.team()` = `TEAM` + consultant custom, chỉ đọc), tất cả trong một câu trả lời nên chạy song song, mỗi role một câu hỏi về file, contract, rủi ro; việc nhỏ của một role thì không hỏi (`personas/tech-lead/BEHAVIOR.md`, mô tả subagent "Use proactively …"). Chạy thật 2026-11-11 (haiku, spec trang đăng xuất): hỏi software-engineer 6,2–13,7 s và ui-engineer 7,1–15,2 s cùng lúc, $0.006.
+
+`EXECUTING` dispatch task có dependency đã approved (`Plan.ready(done)`), **một task một lúc**; hai task chỉ chạy cùng lúc khi khác role, cả hai khai `files` và không trùng file nào (`PlanTask.disjoint`: cùng đường dẫn, một cái nằm trong cái kia, hoặc cùng file viết tương đối/tuyệt đối; không khai `files` = chạy một mình). Lý do: nhiều người cùng viết đưa ra quyết định ngầm mâu thuẫn (Cognition, Anthropic, superpowers); và mỗi role chỉ có một session Claude trong feature (`(fid, role)`), hai task cùng role chạy song song sẽ cùng resume nó (2026-11-11). Cổng 3 = Lead approve từng `Changeset` (thay cho merge PR vì chưa có git). `Changeset = {status: changed|no_change, summary, branch, files}`: `no_change` là kết quả hợp lệ; `files` do harness lấy từ các lần gọi tool ghi file thành công (`CoderAgent.run`), không phải danh sách agent tự khai.
+
+Vòng sửa lỗi dùng lại cơ chế này: service finding → `Plan` gồm một task `fix{n}-{owner}` cho mỗi owner; integration finding → quay về `PLANNING` với danh sách finding, plan sửa đi qua cổng 2 (hoặc bypass) như plan thường.
+
+## Review: finding chặn, vòng sửa, cổng done
+
+QA và security (`ReviewAgent`, rubric review của Codex) trả `{findings: [{title, body, priority 0–3, confidence 0–1, location, kind, owner}], unverified: [...], summary}`. Harness quyết định cái nào chặn, không phải reviewer: `priority ≤ Limits.block_priority` (1) **và** `confidence ≥ Limits.block_confidence` (0.8). Finding dưới ngưỡng thành ghi chú ở cổng done; `unverified` (thứ đọc code không kết luận được) cùng các tiêu chí `verify: run|human` của spec thành danh sách "anh tự kiểm" ở cổng done.
+
+- Có finding chặn → cổng bugs (`f.findings`, `f.findings_by` = reviewer báo). Approve = vòng sửa; Reject + lý do = chính reviewer đó xem lại với lý do.
+- Sau vòng sửa, reviewer đã báo chỉ **re-review các finding cũ + diff của bản sửa** (`f.changes` của vòng sửa). QA sau vòng sửa của security chỉ kiểm bản sửa không phá tiêu chí. Reviewer lần đầu gặp feature (security sau khi QA qua) xem mọi change đã duyệt (`f.shipped`).
+- **Không tiến triển** (danh sách finding chặn trùng vòng trước, so theo tiêu đề) hoặc **hết `max_fix_rounds`** → không mở vòng mới, không `HALTED`: báo một dòng, đi tiếp (QA → security → cổng done), cổng done liệt kê finding còn mở để người quyết deploy hay dừng.
+- Mọi report lưu trong `f.reports` (reviewer, report) để cổng done gom ghi chú và mục cần tự kiểm qua các vòng.
+
+## Chạy tiếp sau restart
+
+(2026-11-17, `state.in_flight`, `Orchestrator.resume`, `server.lifespan`)
+
+Server dừng giữa lúc agent đang chạy thì event `AGENT_FINISHED` không bao giờ tới. Trước đây feature đứng yên tới khi `/delete` chạy lại từ đầu.
+
+- `in_flight(feature_id, events)` (thuần): replay log, ghi lại mỗi việc được giao (`RunAgent` theo `(role, task_id)`, `BringUpStaging`, `Deploy`) và gạch đi khi event trả lời nó tới. Phần còn lại là việc bị cắt. Feature đang chờ cổng, `HALTED` hoặc `DEPLOYED` thì không có gì.
+- `Orchestrator.resume()` giao lại đúng các việc đó, kèm ghi chú `picking up after a restart: <role>`. Hai coder đang chạy song song mà một người đã xong thì chỉ người bị cắt chạy lại.
+- Agent được báo trong đề bài là nó bị cắt giữa chừng: session của nó dừng ở lượt hoàn tất gần nhất, còn file nó đã viết vẫn nằm trên đĩa, nên phải đọc lại trước khi làm.
+- Feature đang có việc chạy trong tiến trình này thì bỏ qua, nên gọi lại không chạy trùng.
+- Khi server bật (`lifespan`), mọi project đã biết (thư mục còn tồn tại) được dựng và `resume`. Lỗi của một project chỉ thành ghi chú, không chặn server.
+- Không áp dụng trên server công ty: agent ở đó làm bằng tool của editor, mất theo kết nối.
+- Lượt chat ở lobby bị cắt thì không chạy lại; người gõ lại.
+
+## Hợp đồng Slack (adapter làm sau khi có token)
+
+| Hướng | Cơ chế | Payload |
+| --- | --- | --- |
+| Harness → người | `chat.postMessage` vào channel của feature (`#feat-123`), Block Kit với 2 button `Approve` / `Reject` | `value = "{feature_id}|{gate}|{task_id}"` |
+| Người → harness | Slack Interactivity POST `/slack/interactions` (verify signing secret) | → `Event(feature_id, APPROVED/REJECTED, {gate, task_id, reason})` |
+| Reject lý do | Modal 1 ô text mở từ button Reject | `reason` |
+| Ai được bấm | Map `gate → Slack user group`: spec/plan/bugs/done = quản lý chung; change = lead của `role` trong task | từ chối người ngoài nhóm |
+| Thông báo | `Notify` → `chat.postMessage` text | — |
+
+Idempotency: Slack retry cùng `trigger_id` → bỏ qua nếu `(feature, gate, task_id)` đã có APPROVED/REJECTED sau lần hỏi gần nhất.
+
+`SlackChannel(HumanChannel)` dùng `urllib.request` (stdlib), không thêm SDK. Endpoint nhận interaction: FastAPI hoặc `http.server`, quyết khi code.
+
+## Infra (chưa code)
+
+- `bring_up_staging`: `docker compose up` từ bản mới nhất mỗi repo, chờ health check, ghi lại `ReleaseSet` (commit mỗi repo) vào payload `STAGING_READY`.
+- `deploy`: deploy đúng `ReleaseSet` đã pass; rollback = deploy `ReleaseSet` trước.
+
+## Giới hạn hiện tại
+
+- State của feature giữ trong RAM giữa các event (`Orchestrator._features`, khoá theo số event và id event cuối của nó trong log): chỉ replay lại khi log đổi ngoài tiến trình này. Feature trả về từ `feature()` là dùng chung, chỉ đọc; `handle` bước trên một bản sao.
+- Chưa có git: `Changeset` chỉ là mô tả; mở PR/merge là việc của adapter sau.
+- Lỗi tạm thời của agent được thử lại (5, 20, 60 giây), hết quota thì chờ tới giờ reset, lượt treo bị dừng sau 20 phút im lặng hoặc 3 giờ: xem "Retry và giới hạn thời gian" trong [agents.md](agents.md).
