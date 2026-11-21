@@ -139,6 +139,20 @@ async function main(): Promise<void> {
   process.on("SIGTERM", leave);
 }
 
+/**
+ * Stop listening and drop every connection, then wait for `stop` (the app's background work,
+ * which can be a model run of minutes) for `ms` at most: Ctrl+C must end the process.
+ */
+export async function shutdown(
+  server: Server,
+  stop: () => Promise<void>,
+  ms = 5000,
+): Promise<void> {
+  server.close();
+  server.closeAllConnections();
+  await timeout(stop(), ms).catch(() => undefined);
+}
+
 const OPTIONS = {
   port: { type: "string" },
   admin: { type: "boolean", default: false },
