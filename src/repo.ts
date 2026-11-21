@@ -1,0 +1,190 @@
+/**
+ * What the harness reads of a repo without a model: a fingerprint of its files, to tell a
+ * tree that changed from one that did not, and a short map of them for an agent's first
+ * turn. The fingerprint needs git; outside a repository there is none, and the map comes
+ * from a walk that skips the usual dependency and build folders.
+ */
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { which } from "./compat.ts";
+
+const SKIP = new Set([
+  ".git", ".luxebots", ".hrstcrew", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
+  ".pytest_cache", ".ruff_cache", "dist", "build", ".next", "target", ".idea", ".vs",
+]); // biome-ignore format: one line per few names
+const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
+const MAP_LINES = 150;
+const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
+
+/** A git command's output, null when git is missing, fails, or `repo` is no repository. */
+function git(repo: string, ...args: string[]): Buffer | null {
+  const exe = which("git");
+  if (exe === null) return null;
+  try {
+    return execFileSync(exe, ["-C", repo, ...args], {
+      timeout: 30_000,
+      windowsHide: true,
+      maxBuffer: 1 << 30,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+function nulList(out: Buffer): string[] {
+  return out
+    .toString("utf-8")
+    .split("\0")
+    .filter((p) => p !== "");
+}
+
+/** Python sorts str by code point, which is the order of their UTF-8 bytes. */
+function byCodePoint(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+/**
+ * sha256 of what is in the folder as git sees it: HEAD, the index, the worktree's
+ * changes to tracked files and every untracked file that is not ignored, name and bytes.
+ * Equal fingerprints mean equal files (ignored ones aside: dependencies, build output).
+ * null when `repo` is not in a git repository.
+ */
+export function fingerprint(repo: string): string | null {
+  const head = git(repo, "rev-parse", "--verify", "-q", "HEAD");
+  const parts: Buffer[] = [head !== null && head.length > 0 ? head : Buffer.from("no commit")];
+  for (const args of [
+    ["ls-files", "-s", "-z"],
+    ["diff", "--binary", "--no-color", "--no-ext-diff"],
+  ]) {
+    const out = git(repo, ...args);
+    if (out === null) return null;
+    parts.push(out);
+  }
+  const others = git(repo, "ls-files", "-z", "--others", "--exclude-standard");
+  if (others === null) return null;
+  const h = createHash("sha256");
+  for (const p of parts) h.update(Buffer.concat([p, Buffer.from("\0")]));
+  for (const name of nulList(others).sort(byCodePoint)) {
+    h.update(Buffer.concat([Buffer.from(name), Buffer.from("\0")]));
+    try {
+      h.update(
+        createHash("sha256")
+          .update(readFileSync(path.join(repo, name)))
+          .digest(),
+      );
+    } catch {
+      h.update("unreadable");
+    }
+  }
+  return h.digest("hex");
+}
+
+/**
+ * Relative paths, forward slashes: git's (tracked and untracked, not ignored), else a
+ * walk that skips `SKIP` and stops at `WALK_LIMIT` files.
+ */
+function files(repo: string): string[] {
+  const tracked = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+  if (tracked !== null) return nulList(tracked).sort(byCodePoint);
+  const found: string[] = [];
+  const walk = (dir: string, rel: string): boolean => {
+    const dirs: string[] = [];
+    const names: string[] = [];
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      let isDir = e.isDirectory();
+      if (e.isSymbolicLink()) {
+        try {
+          isDir = statSync(path.join(dir, e.name)).isDirectory();
+        } catch {
+          isDir = false;
+        }
+        if (isDir) continue; // os.walk lists a link to a folder with the folders, never follows it
+      }
+      (isDir ? dirs : names).push(e.name);
+    }
+    for (const n of names.sort(byCodePoint)) found.push(rel === "" ? n : `${rel}/${n}`);
+    if (found.length >= WALK_LIMIT) return false;
+    for (const d of dirs.filter((x) => !SKIP.has(x)).sort(byCodePoint)) {
+      if (!walk(path.join(dir, d), rel === "" ? d : `${rel}/${d}`)) return false;
+    }
+    return true;
+  };
+  walk(repo, "");
+  return found;
+}
+
+/**
+ * `files` as an indented tree of at most `lines` lines: as many levels as fit, and a
+ * folder below the last one shown as one line with how many files it holds.
+ */
+export function tree(fileList: string[], lines: number = MAP_LINES): string {
+  if (fileList.length === 0) return "(no files)";
+  const count = new Map<string, number>(); // folder -> files anywhere below it
+  const children = new Map<string, Set<string>>();
+  for (const f of fileList) {
+    const parts = f.split("/");
+    // the path itself, then each parent up to "."
+    const chain = parts.map((_, i) => parts.slice(0, parts.length - i).join("/"));
+    chain.push(".");
+    for (const parent of chain.slice(1)) count.set(parent, (count.get(parent) ?? 0) + 1);
+    for (let i = 0; i < chain.length - 1; i++) {
+      const kids = children.get(chain[i + 1]) ?? new Set<string>();
+      kids.add(chain[i]);
+      children.set(chain[i + 1], kids);
+    }
+  }
+  const atDepth = new Map<number, number>();
+  for (const kids of children.values()) {
+    for (const x of kids) {
+      const d = x.split("/").length;
+      atDepth.set(d, (atDepth.get(d) ?? 0) + 1);
+    }
+  }
+  const at = (d: number) => atDepth.get(d) ?? 0;
+  const maxDepth = Math.max(...atDepth.keys());
+  let depth = 1;
+  while (depth < maxDepth) {
+    let sum = 0;
+    for (let d = 1; d <= depth + 1; d++) sum += at(d);
+    if (sum > lines) break;
+    depth++;
+  }
+  let out: string[] = [];
+  const name = (x: string) => x.slice(x.lastIndexOf("/") + 1);
+  const walk = (folder: string, level: number): void => {
+    const kids = [...(children.get(folder) ?? [])].sort(
+      (a, b) =>
+        Number(!children.has(a)) - Number(!children.has(b)) || byCodePoint(name(a), name(b)),
+    );
+    for (const x of kids) {
+      const pad = "  ".repeat(level - 1);
+      if (children.has(x)) {
+        const n = count.get(x) ?? 0;
+        const said = level >= depth ? ` (${n} file${n !== 1 ? "s" : ""})` : "";
+        out.push(`${pad}${name(x)}/${said}`);
+        if (level < depth) walk(x, level + 1);
+      } else {
+        out.push(`${pad}${name(x)}`);
+      }
+    }
+  };
+  walk(".", 1);
+  if (out.length > lines) out = [...out.slice(0, lines), `… ${out.length - lines} more lines`];
+  return out.join("\n");
+}
+
+/**
+ * The repo's map (`tree`), kept per repo while its fingerprint holds (outside git:
+ * walked again every time).
+ */
+export function mapOf(repo: string): string {
+  const fp = fingerprint(repo);
+  const hit = maps.get(repo);
+  if (fp !== null && hit !== undefined && hit[0] === fp) return hit[1];
+  const text = tree(files(repo));
+  if (fp !== null) maps.set(repo, [fp, text]);
+  return text;
+}
