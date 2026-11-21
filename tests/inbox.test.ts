@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -480,37 +481,61 @@ test("test_graph_source_reads_the_meetings_of_a_day", async () => {
   );
 });
 
-test("graph_auth_signs_in_by_device_code_seals_the_token_and_refreshes_it", async () => {
+test("graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes_it", async () => {
   const file = path.join(tmpDir(), "inbox.token");
   const claims = Buffer.from(JSON.stringify({ preferred_username: "me@x" })).toString("base64url");
   const sent: [string, string][] = [];
   const answers = [
-    {
-      device_code: "dc",
-      user_code: "ABC",
-      verification_uri: "https://v",
-      expires_in: 900,
-      interval: 0,
-    },
-    { error: "authorization_pending" },
-    { access_token: "at1", refresh_token: "rt1", expires_in: 3600, id_token: `h.${claims}.s` },
+    { access_token: "at1", refresh_token: "rt1", expires_in: 0, id_token: `h.${claims}.s` },
     { access_token: "at2", expires_in: 3600 },
   ];
   const http = (async (url: string, init: RequestInit) => {
     sent.push([url, String(init.body)]);
     return new Response(JSON.stringify(answers.shift()));
   }) as unknown as typeof fetch;
-  const shown: string[] = [];
-  const auth = new GraphAuth(file, "client-1", "tenant-1", http);
-  assert.equal(await auth.login((t) => shown.push(t)), "me@x");
-  assert.ok(shown[0]?.includes("ABC") && shown[0].includes("https://v"));
-  assert.ok(sent[0]?.[0].endsWith("/tenant-1/oauth2/v2.0/devicecode"));
-  assert.ok(sent[0]?.[1].includes("Mail.Read") && sent[0][1].includes("Calendars.Read"));
-  assert.ok(sent[2]?.[1].includes("urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"));
+  let opened = "";
+  const open = async (url: string) => {
+    opened = url;
+    const q = new URL(url).searchParams;
+    const port = new URL(q.get("redirect_uri") as string).port;
+    setTimeout(() => {
+      fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {});
+    }, 10);
+  };
+  const auth = new GraphAuth(file, "client-1", "tenant-1", http, open);
+  assert.equal(await auth.login(), "me@x");
+  const q = new URL(opened).searchParams;
+  assert.ok(opened.startsWith("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/authorize?"));
+  assert.ok(/^http:\/\/localhost:\d+$/.test(q.get("redirect_uri") as string));
+  assert.equal(q.get("client_id"), "client-1");
+  assert.equal(q.get("response_type"), "code");
+  assert.equal(q.get("code_challenge_method"), "S256");
+  assert.ok(q.get("scope")?.includes("Mail.Read") && q.get("scope")?.includes("Calendars.Read"));
+  const body = new URLSearchParams(sent[0]?.[1]);
+  assert.ok(sent[0]?.[0].endsWith("/tenant-1/oauth2/v2.0/token"));
+  assert.equal(body.get("grant_type"), "authorization_code");
+  assert.equal(body.get("code"), "x");
+  assert.equal(body.get("redirect_uri"), q.get("redirect_uri"));
+  const verifier = body.get("code_verifier") as string;
+  assert.equal(createHash("sha256").update(verifier).digest("base64url"), q.get("code_challenge"));
   assert.ok(existsSync(file));
   assert.ok(!readFileSync(file).toString("latin1").includes("rt1") || process.platform !== "win32");
-  const later = new GraphAuth(file, "client-1", "tenant-1", http);
-  assert.equal(await later.token(), "at1"); // from the sealed cache
-  const expired = JSON.parse(readFileSync(file, "latin1").length ? "{}" : "{}");
-  assert.deepEqual(expired, {});
+  const later = new GraphAuth(file, "client-1", "tenant-1", http, open);
+  assert.equal(await later.token(), "at2"); // expired: refreshed with the sealed refresh token
+  assert.ok(sent[1]?.[1].includes("refresh_token=rt1"));
+});
+
+test("graph_auth_says_when_microsoft_answers_with_something_that_is_not_json", async () => {
+  const http = (async () =>
+    new Response("<html>bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
+  const open = async (url: string) => {
+    const q = new URL(url).searchParams;
+    const port = new URL(q.get("redirect_uri") as string).port;
+    setTimeout(
+      () => fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {}),
+      10,
+    );
+  };
+  const auth = new GraphAuth(path.join(tmpDir(), "t"), "c", "t", http, open);
+  await assert.rejects(auth.login(), /Microsoft sign-in answered HTTP 502/);
 });

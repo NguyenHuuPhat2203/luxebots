@@ -25,7 +25,8 @@
  * <home>/inbox.token  Microsoft token cache, sealed for this Windows user (DPAPI)
  * <home>/inbox-mock/  the mock mailbox
  */
-import { execFileSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -34,13 +35,15 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
-import { Lock, sleep, timeout } from "./aio.ts";
+import { Lock, timeout } from "./aio.ts";
 import type { Brain } from "./brain.ts";
 import { comparePaths, isOSError, KeyError, OSError, pyRound, ValueError } from "./compat.ts";
 import {
@@ -408,23 +411,43 @@ const DPAPI =
   "[Console]::Out.Write([Convert]::ToBase64String($o))";
 
 /** DPAPI through PowerShell, CurrentUser scope; the bytes go in and out as base64 on stdio. */
-function dpapi(op: "Protect" | "Unprotect", data: Buffer): Buffer {
+function dpapi(op: "Protect" | "Unprotect", data: Buffer): Promise<Buffer> {
   const script = DPAPI.replace("#(#b", `${op}($b`);
-  const out = execFileSync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    { input: data.toString("base64"), windowsHide: true, encoding: "utf-8" },
-  );
-  return Buffer.from(out.trim(), "base64");
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      { windowsHide: true, encoding: "utf-8" },
+      (err, out) => (err ? reject(err) : resolve(Buffer.from(out.trim(), "base64"))),
+    );
+    child.stdin?.end(data.toString("base64"));
+  });
 }
 
 /** Readable only by this Windows user (DPAPI); elsewhere the file mode protects it. */
-function seal(data: Buffer): Buffer {
+async function seal(data: Buffer): Promise<Buffer> {
   return process.platform === "win32" ? dpapi("Protect", data) : data;
 }
 
-function unseal(blob: Buffer): Buffer {
+async function unseal(blob: Buffer): Promise<Buffer> {
   return process.platform === "win32" ? dpapi("Unprotect", blob) : blob;
+}
+
+/** The system browser, as Python's `webbrowser.open` does it. */
+async function openBrowser(url: string): Promise<void> {
+  const [cmd, args] =
+    process.platform === "win32"
+      ? ["explorer.exe", [url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  const child = spawn(cmd as string, args as string[], {
+    stdio: "ignore",
+    windowsHide: true,
+    detached: true,
+  });
+  child.on("error", () => {}); // no browser: the owner can paste the link, see `login`
+  child.unref();
 }
 
 interface TokenCache {
@@ -435,10 +458,14 @@ interface TokenCache {
   username: string;
 }
 
+const DONE_PAGE =
+  "<!doctype html><meta charset=utf-8><title>luxebots</title>" +
+  "<p>Sign-in is done. You can close this window.</p>";
+
 /**
- * Microsoft sign-in as the mailbox owner, by the device-code flow (the owner opens a page on
- * any device and types a code; no local web server). The tokens are kept in `path`, sealed
- * for this user. The app registration is the owner's: `clientId`, `tenantId` (not secrets).
+ * Microsoft sign-in as the mailbox owner, in the system browser (authorization code with
+ * PKCE to http://localhost on a free port). The tokens are kept in `file`, sealed for this
+ * user. The app registration is the owner's: `clientId`, `tenantId` (not secrets).
  */
 export class GraphAuth {
   static readonly SCOPES = ["Mail.Read"];
@@ -449,32 +476,54 @@ export class GraphAuth {
   private readonly clientId: string;
   private readonly authority: string;
   private readonly http: typeof fetch;
+  private readonly open: (url: string) => Promise<void>;
   private cache: TokenCache | null = null;
+  private loaded: Promise<void> | null = null;
 
-  constructor(file: string, clientId: string, tenantId: string, http: typeof fetch = fetch) {
+  /** `http` and `open` (the browser) are replaced in tests. */
+  constructor(
+    file: string,
+    clientId: string,
+    tenantId: string,
+    http: typeof fetch = fetch,
+    open: (url: string) => Promise<void> = openBrowser,
+  ) {
     this.file = file;
     this.clientId = clientId;
     this.authority = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0`;
     this.http = http;
-    if (existsSync(file)) this.cache = JSON.parse(unseal(readFileSync(file)).toString("utf-8"));
+    this.open = open;
+  }
+
+  private load(): Promise<void> {
+    this.loaded ??= (async () => {
+      if (existsSync(this.file)) {
+        this.cache = JSON.parse((await unseal(readFileSync(this.file))).toString("utf-8"));
+      }
+    })();
+    return this.loaded;
   }
 
   private async form(url: string, body: Record<string, string>): Promise<Json> {
+    let res: Response;
     try {
-      const res = await this.http(url, {
+      res = await this.http(url, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams(body),
         signal: AbortSignal.timeout(30_000),
       });
-      return (await res.json()) as Json;
     } catch (e) {
-      if (e instanceof Error && e.name === "SyntaxError") throw e;
       throw new OSError(`<urlopen error ${(e as Error).message}>`);
+    }
+    try {
+      return (await res.json()) as Json;
+    } catch {
+      throw new InboxError(`Microsoft sign-in answered HTTP ${res.status}`);
     }
   }
 
-  private keep(result: Json | null, username = ""): Json {
+  private async keep(result: Json | null, username = ""): Promise<Json> {
     if (!result || !("access_token" in result)) {
       const why = (result ?? {}).error_description || "sign in with /inbox login";
       throw new InboxError(`not signed in to Microsoft: ${why}`);
@@ -485,7 +534,7 @@ export class GraphAuth {
       expires_at: Date.now() / 1000 + Number(result.expires_in ?? 3600),
       username: username || this.cache?.username || "",
     };
-    writeFileSync(this.file, seal(Buffer.from(JSON.stringify(this.cache), "utf-8")));
+    writeFileSync(this.file, await seal(Buffer.from(JSON.stringify(this.cache), "utf-8")));
     chmodSync(this.file, 0o600);
     return result;
   }
@@ -497,52 +546,77 @@ export class GraphAuth {
   }
 
   /**
-   * Shows the owner a code through `announce` and waits for them to enter it (5 minutes).
-   * Returns who signed in.
+   * Opens the browser and waits for the owner (5 minutes; `signal` aborts). Returns who
+   * signed in.
    */
-  async login(announce: (text: string) => void): Promise<string> {
-    const code = await this.form(`${this.authority}/devicecode`, {
-      client_id: this.clientId,
-      scope: this.scope(),
+  async login(signal?: AbortSignal): Promise<string> {
+    await this.load();
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const state = randomBytes(16).toString("base64url");
+    let arrived!: (q: URLSearchParams) => void;
+    const redirect = new Promise<URLSearchParams>((resolve) => {
+      arrived = resolve;
     });
-    if (!code.device_code) this.keep(code);
-    announce(
-      code.message ||
-        `To sign in to Microsoft, open ${code.verification_uri} and enter the code ${code.user_code}`,
-    );
-    const deadline = Date.now() + Math.min(Number(code.expires_in ?? 300), 300) * 1000;
-    let interval = Number(code.interval ?? 5) * 1000;
-    while (true) {
-      if (Date.now() > deadline) this.keep(null);
-      await sleep(interval);
-      const result = await this.form(`${this.authority}/token`, {
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        client_id: this.clientId,
-        device_code: code.device_code,
-      });
-      if (result.error === "authorization_pending") continue;
-      if (result.error === "slow_down") {
-        interval += 5000;
-        continue;
+    const server = createServer((req, res) => {
+      const q = new URL(req.url ?? "/", "http://localhost").searchParams;
+      if (q.get("state") !== state) {
+        res.writeHead(404).end(); // not the redirect (a favicon, a stray request)
+        return;
       }
-      const claims = idClaims(result.id_token);
-      const name = claims.preferred_username || "this account";
-      this.keep(result, name === "this account" ? "" : name);
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(DONE_PAGE);
+      arrived(q);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const timer = setTimeout(() => arrived(new URLSearchParams()), 300_000);
+    const onAbort = () => arrived(new URLSearchParams());
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const redirectUri = `http://localhost:${(server.address() as AddressInfo).port}`;
+      const query = new URLSearchParams({
+        client_id: this.clientId,
+        response_type: "code",
+        redirect_uri: redirectUri,
+        scope: this.scope(),
+        state,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      });
+      await this.open(`${this.authority}/authorize?${query}`);
+      const q = await redirect;
+      if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
+      if (!q.get("code")) await this.keep({ error_description: q.get("error_description") ?? "" });
+      const result = await this.form(`${this.authority}/token`, {
+        grant_type: "authorization_code",
+        client_id: this.clientId,
+        code: q.get("code") as string,
+        redirect_uri: redirectUri,
+        code_verifier: verifier,
+        scope: this.scope(),
+      });
+      const name = idClaims(result.id_token).preferred_username || "this account";
+      await this.keep(result, name === "this account" ? "" : name);
       return name;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      server.close();
+      server.closeAllConnections();
     }
   }
 
   async token(): Promise<string> {
+    await this.load();
     const c = this.cache;
     if (c && c.expires_at - 60 > Date.now() / 1000) return c.access_token;
-    if (!c?.refresh_token) this.keep(null);
+    if (!c?.refresh_token) await this.keep(null);
     const result = await this.form(`${this.authority}/token`, {
       grant_type: "refresh_token",
       client_id: this.clientId,
       refresh_token: (c as TokenCache).refresh_token,
       scope: this.scope(),
     });
-    return this.keep(result).access_token;
+    return (await this.keep(result)).access_token;
   }
 }
 
@@ -1266,7 +1340,7 @@ export class Inbox {
       return "inbox: Microsoft app saved. Now /inbox login (opens your browser).";
     }
     if (head === "login" && parts.length === 1 && this.config.source === "graph") {
-      this.config.owner = await this.auth().login(this.notify);
+      this.config.owner = await this.auth().login();
       this.save();
       return `inbox: signed in to Microsoft as ${this.config.owner}. /inbox fetches now.`;
     }
