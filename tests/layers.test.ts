@@ -15,7 +15,8 @@ const LAYERS: Set<string>[] = [
   new Set(["roster", "inbox"]),
   new Set(["orchestrator"]),
   new Set(["lobby", "context", "routines", "steer", "stats"]),
-  new Set(["ui", "importer"]),
+  new Set(["importer"]),
+  new Set(["ui"]),
 ];
 const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
 const SRC = path.resolve(import.meta.dirname, "..", "src");

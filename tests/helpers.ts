@@ -1,6 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ClaudeAuth } from "../src/auth.ts";
 
 const made: string[] = [];
 
@@ -36,5 +39,39 @@ export async function withEnv<T>(
     return await fn();
   } finally {
     for (const [k, v] of before) apply(k, v);
+  }
+}
+
+/** What the tests need of an app from `createApp`: its request handler and its shutdown. */
+interface Servable {
+  handler: RequestListener;
+  stop?(): Promise<void>;
+}
+
+/** The app on a free port of this machine (starlette's `TestClient`): call it with `fetch`. */
+export async function startServer(app: Servable): Promise<{ url: string; close(): Promise<void> }> {
+  const server = createServer(app.handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    async close() {
+      await app.stop?.();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+/** `ClaudeAuth` that is logged in (or not, with `ok = false`) and never runs `claude`. */
+export class FakeAuth extends ClaudeAuth {
+  ok = true;
+
+  constructor() {
+    super("unused");
+  }
+
+  override async status(): Promise<Record<string, unknown>> {
+    return { loggedIn: this.ok };
   }
 }

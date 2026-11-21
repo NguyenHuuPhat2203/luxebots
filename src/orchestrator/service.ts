@@ -162,9 +162,9 @@ export class Orchestrator {
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   readonly shots: string | null;
 
-  private readonly store: EventStore;
+  readonly store: EventStore;
   private readonly brain: Brain;
-  private readonly sessions: SessionStore;
+  readonly sessions: SessionStore;
   private readonly human: HumanChannel;
   private readonly infra: Infra;
   private readonly repos: Partial<Record<Role, string>>;
