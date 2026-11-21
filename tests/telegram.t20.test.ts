@@ -108,6 +108,7 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
   const stranger = bot.sent();
   assert.equal(stranger.length, 1);
   assert.ok(stranger[0].text.includes("999") && brain.requests.length === 0);
+  assert.ok(stranger[0].text.startsWith("luxebots does not know you"));
 
   await tg.handle(msg(ME, "/login api sk-ant-secret"));
   await tg.handle(msg(ME, "xin chào"));
@@ -135,6 +136,13 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
   await p.channel.notify(INBOX_CHAT, "daily digest · 3 mails");
   await settle(tg);
   assert.ok(bot.sent().at(-1)?.text.endsWith("daily digest · 3 mails\n"));
+
+  await tg.handle(msg(ME, "/start"));
+  await tg.handle({ message: { chat: { id: ME, type: "private" }, from: { id: ME } } }); // no text
+  await settle(tg);
+  const said = bot.sent().map((m) => m.text as string);
+  assert.ok(said.some((t) => t.includes("luxebots: write what you need")));
+  assert.ok(said.some((t) => t.includes("luxebots reads text and photos only")));
 });
 
 test("test_the_bot_polls_and_answers_while_the_server_runs", async () => {

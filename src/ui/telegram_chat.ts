@@ -31,7 +31,7 @@ export const REFUSED = ["/login", "/code", "/logout", "/telegram"];
 export const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
 const HELLO =
-  "hrstcrew: write what you need, as in the web UI or VS Code. A feature's gates come here" +
+  "luxebots: write what you need, as in the web UI or VS Code. A feature's gates come here" +
   " with Approve / Reject. /repo [n] picks the project, /stop stops a turn, /help lists the" +
   " other commands.";
 const USAGE =
@@ -224,7 +224,7 @@ export class TelegramChat implements TelegramCommand {
       if (!this.strangers.has(user)) {
         this.strangers.add(user);
         const text =
-          `hrstcrew does not know you. Your Telegram id is ${user}: the owner of this` +
+          `luxebots does not know you. Your Telegram id is ${user}: the owner of this` +
           ` server can type \`/telegram allow ${user}\` in its web UI.`;
         await this.call("sendMessage", 30, { chat_id: m.chat.id, text });
       }
@@ -243,7 +243,7 @@ export class TelegramChat implements TelegramCommand {
     const say = (t: string) => p.channel.notify(chat, t);
 
     if (!text && images.length === 0) {
-      await say("hrstcrew reads text and photos only");
+      await say("luxebots reads text and photos only");
       return;
     }
     if (text.startsWith("/")) {
