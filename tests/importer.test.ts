@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { importHome } from "../src/importer.ts";
 import { Graph } from "../src/memory.ts";
@@ -12,6 +13,9 @@ import { tmpDir } from "./helpers.ts";
 const SOURCE = path.join(import.meta.dirname, "fixtures", "hrstcrew-home");
 const PROJECT = "projects/C-fixture-repo";
 
+const USER_PROJECT = "users/alice/projects/web";
+// git keeps no empty folder: a company server's `cwd/` is made here
+mkdirSync(path.join(SOURCE, USER_PROJECT, "cwd"), { recursive: true });
 function hashTree(dir: string): string {
   const h = createHash("sha256");
   const walk = (d: string) => {
@@ -77,4 +81,58 @@ test("test_import_refuses_an_existing_target_unless_forced", () => {
   assert.throws(() => importHome(SOURCE, target), /already exists/);
   const r = importHome(SOURCE, target, { force: true });
   assert.ok(r.copied.includes(`${PROJECT}/memory.db`));
+});
+
+test("test_import_snapshots_the_inbox_and_copies_its_mock_mailbox", () => {
+  const target = fresh();
+  const r = importHome(SOURCE, target);
+  assert.ok(r.copied.includes("inbox.db"));
+  assert.ok(r.copied.includes("inbox-mock/001.json"));
+  assert.ok(r.copied.includes("inbox-mock/calendar/day.json"));
+  const db = new DatabaseSync(path.join(target, "inbox.db"), { readOnly: true });
+  try {
+    const state = Object.fromEntries(
+      (db.prepare("SELECT key, value FROM state").all() as { key: string; value: string }[]).map(
+        (x) => [x.key, x.value],
+      ),
+    );
+    assert.deepEqual(state, {
+      cursor: "c-1",
+      digest_day: "2026-11-15",
+      digest_since: "2026-11-15T01:00:00Z",
+      cost_usd: "0.25",
+    });
+    const mail = db.prepare("SELECT id, summary, pending FROM mail").all();
+    assert.deepEqual({ ...mail[0] }, { id: "m1", summary: "a quote", pending: 0 });
+  } finally {
+    db.close();
+  }
+  assert.equal(readdirSync(path.join(target, "inbox-mock")).length, 5); // 4 mails and calendar/
+});
+
+test("test_import_copies_a_company_servers_user_projects_like_projects", () => {
+  const target = fresh();
+  const r = importHome(SOURCE, target);
+  const dir = path.join(target, USER_PROJECT);
+  const store = new EventStore(path.join(dir, "events.db"));
+  const [fid] = store.featureIds();
+  assert.equal(fid, "a11ce001");
+  assert.equal(Feature.replay(fid, store.load(fid)).state, State.EXECUTING);
+  assert.equal(new Links(path.join(dir, "links.json")).chat(fid), "web:1");
+  assert.equal(readFileSync(path.join(dir, "repo.txt"), "utf-8"), "web");
+  assert.ok(r.copied.includes(`${USER_PROJECT}/events.db`));
+  assert.ok(r.copied.includes(`${USER_PROJECT}/cwd`)); // an empty folder, made
+  assert.ok(statSync(path.join(dir, "cwd")).isDirectory());
+});
+
+test("test_import_lists_every_entry_of_a_project_it_does_not_copy", () => {
+  const r = importHome(SOURCE, fresh());
+  assert.ok(r.skipped.includes(`${PROJECT}/stray.txt`));
+  assert.ok(r.skipped.includes(`${USER_PROJECT}/stray.txt`));
+  assert.ok(!r.skipped.some((s) => s.endsWith("/events.db") || s.endsWith("/cwd")));
+});
+
+test("test_import_says_the_claude_login_is_not_copied", () => {
+  const r = importHome(SOURCE, fresh());
+  assert.ok(r.notes.includes("claude/.credentials.json not copied: /login again in the web UI"));
 });

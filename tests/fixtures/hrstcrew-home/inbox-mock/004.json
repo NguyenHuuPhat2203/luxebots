@@ -1,0 +1,8 @@
+{
+ "thread": "pdf",
+ "subject": "Lỗi xuất báo cáo PDF trên bản 2.4.1",
+ "sender": "Trần Quốc Bảo <bao.tran@khachhang.example>",
+ "to": "to: you@hrst.example",
+ "received": "2026-11-14T19:00:00Z",
+ "body": "Chào anh,\n\nTừ khi lên bản 2.4.1, nút Xuất PDF ở màn Báo cáo tháng trả về file trắng với báo cáo trên 50 trang. Bản 2.4.0 không bị. Bên tôi cần gửi báo cáo cho ban giám đốc vào thứ Hai. Khi nào bên anh có bản sửa?"
+}

@@ -1,0 +1,8 @@
+{
+ "thread": "tet",
+ "subject": "Thông báo lịch nghỉ Tết Dương lịch",
+ "sender": "Phòng Nhân sự <hr@hrst.example>",
+ "to": "to: all@hrst.example",
+ "received": "2026-11-13T22:00:00Z",
+ "body": "Toàn thể nhân viên nghỉ Tết Dương lịch 01 ngày theo quy định. Các nhóm có lịch trực gửi danh sách trực về phòng Nhân sự trước thứ Sáu tuần này."
+}
