@@ -15,10 +15,16 @@ const LAYERS: Set<string>[] = [
   new Set(["roster", "inbox"]),
   new Set(["orchestrator"]),
   new Set(["lobby", "context", "routines", "steer", "stats"]),
-  new Set(["ui", "cli", "index"]),
+  new Set(["ui"]),
 ];
 const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
 const SRC = path.resolve(import.meta.dirname, "..", "src");
+
+/** The module a first path segment under `src` belongs to: cli.ts and index.ts are the ui layer. */
+function moduleOf(top: string): string {
+  const name = top.replace(/\.ts$/, "");
+  return name === "cli" || name === "index" ? "ui" : name;
+}
 
 const IMPORT =
   /\b(?:import|export)\s+(?:type\s+)?[\w$*{},\s]*?\sfrom\s*["']([^"']+)["']|\bimport\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
@@ -31,7 +37,7 @@ function importsOf(file: string, source: string): Set<string> {
     if (!spec.startsWith(".")) continue;
     const rel = path.relative(SRC, path.resolve(path.dirname(file), spec));
     if (rel.startsWith("..")) continue;
-    found.add(rel.split(path.sep)[0].replace(/\.ts$/, ""));
+    found.add(moduleOf(rel.split(path.sep)[0]));
   }
   return found;
 }
@@ -43,24 +49,39 @@ function tsFiles(dir: string): string[] {
   });
 }
 
-test("test_an_inner_layer_never_imports_an_outer_one", () => {
+/** Layer violations of the file at `src/<rel>` whose text is `source`. */
+function brokenImports(rel: string, source: string): string[] {
+  const mine = moduleOf(rel.split("/")[0]);
+  const rank = RANK.get(mine);
+  assert.ok(rank !== undefined, `src/${rel} is in no layer: add it to LAYERS`);
   const broken: string[] = [];
-  for (const file of tsFiles(SRC)) {
-    const rel = path.relative(SRC, file).split(path.sep).join("/");
-    const mine = rel.split("/")[0].replace(/\.ts$/, "");
-    const rank = RANK.get(mine);
-    assert.ok(rank !== undefined, `src/${rel} is in no layer: add it to LAYERS`);
-    const deps = [...importsOf(file, readFileSync(file, "utf8"))].filter((d) => d !== mine).sort();
-    for (const dep of deps) {
-      const depRank = RANK.get(dep);
-      if ((depRank ?? LAYERS.length) >= rank) {
-        broken.push(
-          `src/${rel} (layer ${rank}) imports ${dep} (layer ${depRank ?? "?"}): move the shared piece into an inner layer, or have the outer layer pass it in`,
-        );
-      }
+  const deps = [...importsOf(path.join(SRC, rel), source)].filter((d) => d !== mine).sort();
+  for (const dep of deps) {
+    const depRank = RANK.get(dep);
+    if ((depRank ?? LAYERS.length) >= rank) {
+      broken.push(
+        `src/${rel} (layer ${rank}) imports ${dep} (layer ${depRank ?? "?"}): move the shared piece into an inner layer, or have the outer layer pass it in`,
+      );
     }
   }
+  return broken;
+}
+
+test("test_an_inner_layer_never_imports_an_outer_one", () => {
+  const broken = tsFiles(SRC).flatMap((file) =>
+    brokenImports(path.relative(SRC, file).split(path.sep).join("/"), readFileSync(file, "utf8")),
+  );
   assert.ok(broken.length === 0, broken.join("\n"));
+});
+
+test("cli.ts and index.ts are in the ui layer: they may import ui and every inner layer, and inner modules may not import them", () => {
+  assert.deepEqual(brokenImports("cli.ts", `import { s } from "./ui/server.ts";`), []);
+  assert.deepEqual(brokenImports("index.ts", `import { c } from "./cli.ts";`), []);
+  assert.deepEqual(brokenImports("ui/server.ts", `import { d } from "./domain.ts";`), []);
+  assert.deepEqual(brokenImports("cli.ts", `import { d } from "./domain.ts";`), []);
+  assert.equal(brokenImports("domain.ts", `import { s } from "./ui/server.ts";`).length, 1);
+  assert.equal(brokenImports("lobby.ts", `import { c } from "./cli.ts";`).length, 1);
+  assert.equal(brokenImports("aio.ts", `import { i } from "./index.ts";`).length, 1);
 });
 
 test("the import scan sees static, type, re-export, side-effect and dynamic imports, multi-line too", () => {
