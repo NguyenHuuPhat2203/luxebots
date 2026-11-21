@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { FakeBrain } from "../src/brain.ts";
+import * as checks from "../src/checks.ts";
+import { OSError, ValueError, which } from "../src/compat.ts";
+import { type BrainResult, newBrainResult } from "../src/domain.ts";
+import {
+  EventStore,
+  FakeHumanChannel,
+  FakeInfra,
+  Orchestrator,
+  State,
+} from "../src/orchestrator/index.ts";
+import { due, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
+import { InMemorySessionStore } from "../src/sessions.ts";
+import { tmpDir } from "./helpers.ts";
+
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+
+function said(isNew: boolean, report = "", ...requests: string[]): BrainResult {
+  return newBrainResult({
+    session_id: "s",
+    text: "",
+    structured: { new: isNew, report, requests },
+    cost_usd: 0.01,
+  });
+}
+
+function orchOf(brain: FakeBrain): Orchestrator {
+  return new Orchestrator(
+    new EventStore(),
+    brain,
+    new InMemorySessionStore(),
+    new FakeHumanChannel(),
+    new FakeInfra(),
+    {},
+  );
+}
+
+const declare = (repo: string) => {
+  mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
+  const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "console.log('ok')"]);
+  writeFileSync(path.join(repo, checks.FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+};
+
+test("test_when_a_routine_is_due", () => {
+  const mon = new Date(2026, 10, 16, 9, 0); // a Monday
+  assert.deepEqual(splitWhen("daily 08:00 are the tests green?"), [
+    "daily 08:00",
+    "are the tests green?",
+  ]);
+  for (const bad of [
+    "daily 8:00 x",
+    "weekly someday 09:00 x",
+    "every 2m x",
+    "hourly x",
+    "daily 08:000",
+  ]) {
+    assert.throws(() => splitWhen(bad), ValueError);
+  }
+  assert.ok(due("daily 08:00", new Date(2026, 10, 16, 7, 59), mon));
+  assert.ok(!due("daily 08:00", new Date(2026, 10, 16, 8, 0), mon)); // already ran today
+  assert.ok(!due("daily 10:00", new Date(2026, 10, 15, 10, 0), mon)); // today's is still ahead
+  // Friday 17:00 passed while the server was off: it runs once, late.
+  assert.ok(due("weekly fri 17:00", new Date(2026, 10, 13, 16, 0), mon));
+  assert.ok(!due("weekly fri 17:00", new Date(2026, 10, 13, 17, 0), mon));
+  assert.ok(due("every 30m", new Date(2026, 10, 16, 8, 30), mon));
+  assert.ok(!due("every 2h", new Date(2026, 10, 16, 8, 30), mon));
+});
+
+test("test_a_routine_reports_only_what_is_new_and_is_told_its_last_report", async () => {
+  const tmp = tmpDir();
+  let clock = new Date(2026, 10, 16, 7, 0);
+  const brain = new FakeBrain(said(true, "test_api fails since the rename"), said(false));
+  const notes: string[] = [];
+  const file = path.join(tmp, "routines.json");
+  const rs = new Routines(
+    file,
+    tmp,
+    brain,
+    orchOf(brain),
+    (t) => notes.push(t),
+    () => clock,
+  );
+
+  assert.ok(
+    (await rs.command("add daily 08:00 are the tests green?")).includes("added: daily 08:00"),
+  );
+  await rs.tick();
+  assert.equal(brain.requests.length, 0); // added at 07:00: its first run is 08:00
+  clock = new Date(2026, 10, 16, 8, 1);
+  await rs.tick();
+  await rs.tick(); // once a day
+  assert.equal(brain.requests.length, 1);
+  const first = brain.requests[0] as (typeof brain.requests)[number];
+  assert.deepEqual(first.tools, ["Read", "Glob", "Grep"]); // it can neither change nor run
+  assert.ok(first.instruction.includes("first run"));
+  assert.ok(!first.instruction.includes("declared checks"));
+  const rid = (rs.items[0] as (typeof rs.items)[number]).id;
+  assert.deepEqual(notes, [
+    `routine ${rid} · are the tests green?\ntest_api fails since the rename`,
+  ]);
+
+  // The next morning the repo declares a check: the harness runs it for the routine.
+  declare(tmp);
+  clock = new Date(2026, 10, 17, 9, 30); // the server was off at 08:00
+  await rs.tick();
+  const second = (brain.requests[1] as (typeof brain.requests)[number]).instruction;
+  assert.ok(second.includes("- tests: passed"));
+  assert.ok(second.includes("test_api fails since the rename"));
+  assert.equal(notes.length, 1); // nothing new: nobody is told
+
+  const again = new Routines(file, tmp, brain, orchOf(brain), (t) => notes.push(t)); // a restart
+  const item = again.items[0] as (typeof again.items)[number];
+  assert.equal(item.last_report, "test_api fails since the rename");
+  assert.ok(Math.abs(item.cost_usd - 0.02) < 1e-9);
+});
+
+test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => {
+  const tmp = tmpDir();
+  const spec = newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+  const brain = new FakeBrain(
+    said(true, "4 leftovers", "remove unused foo()", "fix README", "drop dep", "x"),
+    spec,
+    spec,
+    spec,
+    said(true, "1 more", "remove bar()"),
+  );
+  const notes: string[] = [];
+  const orch = orchOf(brain);
+  const rs = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, (t) => notes.push(t));
+
+  await rs.command("cleanup weekly fri 17:00");
+  const rid = (rs.items[0] as (typeof rs.items)[number]).id;
+  assert.ok((await rs.command(`run ${rid}`)).includes("reported"));
+  await orch.waitIdle();
+  assert.ok((await rs.command(`run ${rid}`)).includes("reported")); // its three are still open
+
+  const features = orch.features();
+  assert.deepEqual(
+    features.map((f) => f.state),
+    [State.SPEC_REVIEW, State.SPEC_REVIEW, State.SPEC_REVIEW], // a human decides each
+  );
+  const f0 = features[0] as (typeof features)[number];
+  assert.ok(f0.request.includes("remove unused foo()"));
+  assert.equal(orch.links.chat(f0.id), ROUTINES_CHAT);
+  const [n0, n1] = notes as [string, string];
+  assert.equal(n0.split("→ feature").length - 1, 3);
+  assert.ok(n0.includes("(1 more left for a later run"));
+  assert.ok(!n1.includes("→ feature"));
+  assert.ok(n1.includes("(1 more left"));
+});
+
+test("test_a_news_routine_reads_only_the_web_and_a_report_is_handed_the_work_since_the_last", async () => {
+  const git = which("git");
+  if (git === null) return; // git is not installed
+  const tmp = tmpDir();
+  const repo = path.join(tmp, "repo");
+  mkdirSync(repo);
+  const sh = (...args: string[]) =>
+    execFileSync(
+      git,
+      ["-c", "user.name=An", "-c", "user.email=an@x", "-c", "commit.gpgsign=false", ...args],
+      { cwd: repo, stdio: "pipe", windowsHide: true },
+    );
+  writeFileSync(path.join(repo, "api.py"), "x = 1\n", "utf-8");
+  sh("init", "-q");
+  sh("add", "api.py");
+  sh("commit", "-qm", "feat(api): export to CSV");
+  writeFileSync(path.join(repo, "wip.py"), "y = 2\n", "utf-8"); // not committed yet
+  declare(repo);
+  const brain = new FakeBrain(
+    newBrainResult({ session_id: "s-ba", text: "", structured: SPEC }),
+    said(true, "Claude 5 is out"),
+    said(true, "CSV"),
+  );
+  const orch = orchOf(brain);
+  const notes: string[] = [];
+  const rs = new Routines(path.join(tmp, "routines.json"), repo, brain, orch, (t) => notes.push(t));
+
+  const fid = await orch.startFeature("add login", { chat: "web:1" });
+  await orch.waitIdle(); // the AI team's feature waits at its spec gate
+  await rs.command("news daily 08:00 tin AI cho lập trình");
+  await rs.command("report daily 17:30 viết tiếng Việt");
+  for (const r of [...rs.items]) await rs.command(`run ${r.id}`);
+
+  const [news, report] = brain.requests.slice(1) as [
+    (typeof brain.requests)[number],
+    (typeof brain.requests)[number],
+  ];
+  assert.deepEqual(news.tools, ["WebSearch", "WebFetch"]);
+  assert.equal(news.claude_code, false); // no file, no shell
+  assert.ok(news.instruction.includes("Look for news on: tin AI cho lập trình"));
+  assert.ok(!news.instruction.includes("declared checks")); // the repo is not its business
+  assert.deepEqual(report.tools, ["Read", "Glob", "Grep"]);
+  for (const fact of [
+    "feat(api): export to CSV",
+    "?? wip.py",
+    `- ${fid} · T · waiting for a human at the spec gate · $0.00`,
+    "viết tiếng Việt",
+    "- tests: passed",
+  ]) {
+    assert.ok(report.instruction.includes(fact), fact);
+  }
+  const [newsId, reportId] = rs.items.map((r) => r.id);
+  assert.deepEqual(
+    notes.map((n) => n.split("\n")[0]),
+    [`routine ${newsId} · news: tin AI cho lập trình`, `routine ${reportId} · report on repo`],
+  );
+});
+
+test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", async () => {
+  const tmp = tmpDir();
+  const [live, gone] = ["live", "gone"].map((x) => `https://hooks.slack.com/services/T/B/${x}`) as [
+    string,
+    string,
+  ];
+  const got: [string, string][] = [];
+  const post = async (url: string, text: string): Promise<void> => {
+    got.push([url, text]);
+    if (url === gone) throw new OSError("Slack answered 404 no_service");
+  };
+  const brain = new FakeBrain(said(true, "<!channel> & co: tests red"), said(true, "still red"));
+  const notes: string[] = [];
+  const rs = new Routines(
+    path.join(tmp, "routines.json"),
+    tmp,
+    brain,
+    orchOf(brain),
+    (t) => notes.push(t),
+    () => new Date(),
+    post,
+  );
+
+  await rs.command("add daily 08:00 are the tests green?");
+  const item = rs.items[0] as (typeof rs.items)[number];
+  const rid = item.id;
+  await assert.rejects(rs.command(`slack ${rid} https://example.com/hook`), (e) => {
+    assert.ok(e instanceof ValueError); // never another site
+    assert.match(e.message, /not a Slack incoming webhook/);
+    return true;
+  });
+  await assert.rejects(rs.command(`slack ${rid} ${gone}`), /Slack answered 404 no_service/); // a wrong URL is said at once
+  assert.ok((await rs.command(`slack ${rid} ${live}`)).includes("test message"));
+  await rs.command(`run ${rid}`);
+  item.slack = gone; // the channel was deleted since
+  await rs.command(`run ${rid}`);
+
+  assert.deepEqual(
+    got.map(([u]) => u.split("/").at(-1)),
+    ["gone", "live", "live", "gone"],
+  );
+  assert.ok((got[1] as [string, string])[1].includes("posts its reports here"));
+  // The post escapes what it sends (slack.post); the note is the report as it is.
+  assert.equal(
+    (got[2] as [string, string])[1],
+    `routine ${rid} · are the tests green?\n<!channel> & co: tests red`,
+  );
+  assert.equal(notes[0], `routine ${rid} · are the tests green?\n<!channel> & co: tests red`);
+  assert.equal(
+    notes.at(-1),
+    `routine ${rid}: the report did not reach Slack: Slack answered 404 no_service`,
+  );
+  // a routines.json written by Python (same keys) loads
+  const file = path.join(tmp, "py.json");
+  writeFileSync(
+    file,
+    JSON.stringify(
+      [
+        {
+          id: "ab12",
+          when: "every 1h",
+          prompt: "p",
+          model: "m",
+          cleanup: false,
+          last_run: "2026-11-16T08:00:00",
+          last_report: "",
+          cost_usd: 0.0,
+          report: false,
+          news: false,
+          slack: "",
+          memory: false,
+        },
+      ],
+      null,
+      1,
+    ),
+    "utf-8",
+  );
+  const loaded = new Routines(file, tmp, brain, orchOf(brain), () => {});
+  assert.equal((loaded.items[0] as (typeof loaded.items)[number]).when, "every 1h");
+  assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
+});
