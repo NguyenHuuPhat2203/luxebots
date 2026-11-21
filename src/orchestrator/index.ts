@@ -1,4 +1,5 @@
 export { FakeHumanChannel, FakeInfra, HumanChannel, Infra } from "./ports.ts";
+export { Orchestrator } from "./service.ts";
 export type { Action, Event, Limits } from "./state.ts";
 export {
   AskHuman,
