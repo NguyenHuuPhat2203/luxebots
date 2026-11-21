@@ -510,7 +510,7 @@ test("graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes
   assert.equal(q.get("client_id"), "client-1");
   assert.equal(q.get("response_type"), "code");
   assert.equal(q.get("code_challenge_method"), "S256");
-  assert.ok(q.get("scope")?.includes("Mail.Read") && q.get("scope")?.includes("Calendars.Read"));
+  assert.equal(q.get("scope"), "openid profile offline_access Mail.Read Calendars.Read");
   const body = new URLSearchParams(sent[0]?.[1]);
   assert.ok(sent[0]?.[0].endsWith("/tenant-1/oauth2/v2.0/token"));
   assert.equal(body.get("grant_type"), "authorization_code");
@@ -518,11 +518,16 @@ test("graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes
   assert.equal(body.get("redirect_uri"), q.get("redirect_uri"));
   const verifier = body.get("code_verifier") as string;
   assert.equal(createHash("sha256").update(verifier).digest("base64url"), q.get("code_challenge"));
+  assert.equal(body.get("scope"), "openid profile offline_access Mail.Read");
   assert.ok(existsSync(file));
   assert.ok(!readFileSync(file).toString("latin1").includes("rt1") || process.platform !== "win32");
   const later = new GraphAuth(file, "client-1", "tenant-1", http, open);
   assert.equal(await later.token(), "at2"); // expired: refreshed with the sealed refresh token
   assert.ok(sent[1]?.[1].includes("refresh_token=rt1"));
+  assert.equal(
+    new URLSearchParams(sent[1]?.[1]).get("scope"),
+    "openid profile offline_access Mail.Read",
+  );
 });
 
 test("graph_auth_says_when_microsoft_answers_with_something_that_is_not_json", async () => {

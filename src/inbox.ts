@@ -353,7 +353,7 @@ export class GraphSource extends MailSource {
         start: `${String(e.start.dateTime).slice(0, 19)}Z`, // Graph answers in UTC unless asked otherwise
         end: `${String(e.end.dateTime).slice(0, 19)}Z`,
         subject: e.subject || "(no subject)",
-        where: (e.location ?? {}).displayName ?? "",
+        where: e.location?.displayName ?? "",
         all_day: Boolean(e.isAllDay),
       }));
   }
@@ -378,7 +378,7 @@ export class GraphSource extends MailSource {
 }
 
 function toMail(m: Json): Mail {
-  const who = (m.from ?? {}).emailAddress ?? {};
+  const who = m.from?.emailAddress ?? {};
   const sender = `${who.name ?? ""} <${who.address ?? ""}>`.trim();
   const to = (
     [
@@ -398,7 +398,7 @@ function toMail(m: Json): Mail {
     subject: m.subject || "(no subject)",
     sender,
     received: m.receivedDateTime,
-    body: (m.body ?? {}).content ?? "",
+    body: m.body?.content ?? "",
     to,
   };
 }
@@ -525,7 +525,7 @@ export class GraphAuth {
 
   private async keep(result: Json | null, username = ""): Promise<Json> {
     if (!result || !("access_token" in result)) {
-      const why = (result ?? {}).error_description || "sign in with /inbox login";
+      const why = result?.error_description || "sign in with /inbox login";
       throw new InboxError(`not signed in to Microsoft: ${why}`);
     }
     this.cache = {
@@ -539,10 +539,13 @@ export class GraphAuth {
     return result;
   }
 
-  private scope(): string {
-    return ["openid", "profile", "offline_access", ...GraphAuth.SCOPES, ...GraphAuth.CALENDAR].join(
-      " ",
-    );
+  /**
+   * What msal sends: `openid profile offline_access Mail.Read` to /token, and the calendar
+   * only on /authorize as an extra scope to consent to (declining it must not stop sign-in).
+   */
+  private scope(consent = false): string {
+    const scopes = ["openid", "profile", "offline_access", ...GraphAuth.SCOPES];
+    return (consent ? [...scopes, ...GraphAuth.CALENDAR] : scopes).join(" ");
   }
 
   /**
@@ -577,7 +580,7 @@ export class GraphAuth {
         client_id: this.clientId,
         response_type: "code",
         redirect_uri: redirectUri,
-        scope: this.scope(),
+        scope: this.scope(true),
         state,
         code_challenge: challenge,
         code_challenge_method: "S256",
@@ -1022,7 +1025,7 @@ export class Inbox {
   private async sumUp(rows: Row[]): Promise<void> {
     const mails = rows.map((r, i) => this.quote(i + 1, r)).join("\n\n");
     const result = await this.ask("inbox", mails, SCHEMA);
-    const list = ((result.structured as Json | null) ?? {}).mails ?? [];
+    const list = (result.structured as Json | null)?.mails ?? [];
     const got = new Map<number, Json>((list as Json[]).map((x) => [x.n, x]));
     rows.forEach((r, i) => {
       // a mail the model skipped is not asked again
