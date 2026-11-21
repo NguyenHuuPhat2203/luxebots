@@ -87,3 +87,13 @@ function roundHalfEven(x: number): number {
   const r = diff < 0.5 ? floor : diff > 0.5 ? floor + 1 : floor % 2 === 0 ? floor : floor + 1;
   return r === 0 && (x < 0 || Object.is(x, -0)) ? -0 : r;
 }
+
+/**
+ * Order of `sorted(paths)` for Path objects: on Windows `PureWindowsPath` compares its
+ * lower-cased parts, so `a2` sorts before `b` and `B` before `C`; elsewhere plain code points.
+ * Ties fall back to the original strings. Plain `str` sorts stay case-sensitive: not this.
+ */
+export function comparePaths(a: string, b: string): number {
+  const [x, y] = process.platform === "win32" ? [a.toLowerCase(), b.toLowerCase()] : [a, b];
+  return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0;
+}

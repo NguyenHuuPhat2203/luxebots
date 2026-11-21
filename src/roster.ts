@@ -17,7 +17,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadPersona, PERSONAS, promptFor, READ_TOOLS, TEAM } from "./agents.ts";
-import { ValueError } from "./compat.ts";
+import { comparePaths, ValueError } from "./compat.ts";
 import { asRole, newSubagent, Role, type Subagent } from "./domain.ts";
 import { home } from "./home.ts";
 
@@ -68,7 +68,7 @@ export class Roster {
     const dirs = existsSync(this.path)
       ? readdirSync(this.path)
           .filter((n) => statSync(path.join(this.path, n)).isDirectory())
-          .sort(byCodePoint)
+          .sort(comparePaths)
       : [];
     for (const name of dirs) {
       const d = path.join(this.path, name);

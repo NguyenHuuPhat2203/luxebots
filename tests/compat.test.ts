@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
+  comparePaths,
   isOSError,
   isoSeconds,
   KeyError,
@@ -70,4 +71,11 @@ test("isOSError is true for OSError and Node system errors, false for a plain Er
   assert.equal(isOSError(fsError), true);
   assert.equal(isOSError(new Error("x")), false);
   assert.equal(isOSError("ENOENT"), false);
+});
+
+test("comparePaths_orders_like_sorted_paths_on_windows", () => {
+  const names = ["b", "A", "a2", "C", "_x"];
+  const want =
+    process.platform === "win32" ? ["_x", "A", "a2", "b", "C"] : ["A", "C", "_x", "a2", "b"];
+  assert.deepEqual([...names].sort(comparePaths), want);
 });

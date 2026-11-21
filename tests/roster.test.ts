@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { ValueError } from "../src/compat.ts";
@@ -20,4 +20,17 @@ test("test_copy_template_makes_a_live_editable_persona", () => {
   for (const bad of ["software-engineer", "nope"]) {
     assert.throws(() => roster.copyTemplate(bad), ValueError);
   }
+});
+
+test("folders_load_in_the_order_python_sorts_paths", () => {
+  const dir = tmpDir();
+  for (const n of ["b", "A", "a2", "C"]) {
+    mkdirSync(path.join(dir, n));
+    writeFileSync(path.join(dir, n, "SOUL.md"), `You are ${n}.`, "utf-8");
+  }
+  const want = process.platform === "win32" ? ["A", "a2", "b", "C"] : ["A", "C", "a2", "b"];
+  assert.deepEqual(
+    new Roster(dir).load().map((a) => a.name),
+    want,
+  );
 });
