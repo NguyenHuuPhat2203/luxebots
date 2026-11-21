@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "./compat.ts";
+import { SequenceMatcher } from "./difflib.ts";
 
 /** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
 function resolveReal(p: string): string {
@@ -54,73 +55,6 @@ function splitLines(buf: Buffer): string[] {
   const lines = text.split(LINE_END);
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
-}
-
-/** `difflib.SequenceMatcher(None, a, b, False).get_opcodes()` (no junk, no autojunk). */
-function opcodes(a: string[], b: string[]): [string, number, number, number, number][] {
-  const b2j = new Map<string, number[]>();
-  b.forEach((elt, j) => {
-    const list = b2j.get(elt);
-    if (list) list.push(j);
-    else b2j.set(elt, [j]);
-  });
-  const longest = (
-    alo: number,
-    ahi: number,
-    blo: number,
-    bhi: number,
-  ): [number, number, number] => {
-    let [besti, bestj, bestsize] = [alo, blo, 0];
-    let j2len = new Map<number, number>();
-    for (let i = alo; i < ahi; i++) {
-      const newj2len = new Map<number, number>();
-      for (const j of b2j.get(a[i]) ?? []) {
-        if (j < blo) continue;
-        if (j >= bhi) break;
-        const k = (j2len.get(j - 1) ?? 0) + 1;
-        newj2len.set(j, k);
-        if (k > bestsize) [besti, bestj, bestsize] = [i - k + 1, j - k + 1, k];
-      }
-      j2len = newj2len;
-    }
-    return [besti, bestj, bestsize];
-  };
-  const queue: [number, number, number, number][] = [[0, a.length, 0, b.length]];
-  const matching: [number, number, number][] = [];
-  while (queue.length > 0) {
-    const [alo, ahi, blo, bhi] = queue.pop() as [number, number, number, number];
-    const [i, j, k] = longest(alo, ahi, blo, bhi);
-    if (k > 0) {
-      matching.push([i, j, k]);
-      if (alo < i && blo < j) queue.push([alo, i, blo, j]);
-      if (i + k < ahi && j + k < bhi) queue.push([i + k, ahi, j + k, bhi]);
-    }
-  }
-  matching.sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
-  const blocks: [number, number, number][] = [];
-  let [i1, j1, k1] = [0, 0, 0];
-  for (const [i2, j2, k2] of matching) {
-    if (i1 + k1 === i2 && j1 + k1 === j2) {
-      k1 += k2;
-    } else {
-      if (k1 > 0) blocks.push([i1, j1, k1]);
-      [i1, j1, k1] = [i2, j2, k2];
-    }
-  }
-  if (k1 > 0) blocks.push([i1, j1, k1]);
-  blocks.push([a.length, b.length, 0]);
-  const ops: [string, number, number, number, number][] = [];
-  let [i, j] = [0, 0];
-  for (const [ai, bj, size] of blocks) {
-    let tag = "";
-    if (i < ai && j < bj) tag = "replace";
-    else if (i < ai) tag = "delete";
-    else if (j < bj) tag = "insert";
-    if (tag !== "") ops.push([tag, i, ai, j, bj]);
-    [i, j] = [ai + size, bj + size];
-    if (size > 0) ops.push(["equal", ai, i, bj, j]);
-  }
-  return ops;
 }
 
 /**
@@ -236,7 +170,7 @@ export class Undo {
       const b = splitLines(now);
       const removed: string[] = [];
       const added: string[] = [];
-      for (const [tag, i1, i2, j1, j2] of opcodes(a, b)) {
+      for (const [tag, i1, i2, j1, j2] of new SequenceMatcher(a, b, false).getOpcodes()) {
         if (tag !== "equal") {
           removed.push(...a.slice(i1, i2));
           added.push(...b.slice(j1, j2));

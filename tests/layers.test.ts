@@ -6,7 +6,7 @@ import { test } from "node:test";
 // Inner -> outer. A module imports only from layers before its own;
 // modules of one package (orchestrator, ui) may import each other.
 const LAYERS: Set<string>[] = [
-  new Set(["aio", "compat"]),
+  new Set(["aio", "compat", "difflib"]),
   new Set(["repo", "undo", "slack", "telegram", "toml"]),
   new Set(["domain", "home", "settings", "users", "background", "checks", "auth"]),
   new Set(["brain", "sessions", "browser", "memory"]),
