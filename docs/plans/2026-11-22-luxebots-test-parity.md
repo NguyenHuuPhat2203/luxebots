@@ -1,6 +1,6 @@
 # Đối chiếu test: hrstcrew (Python) và luxebots
 
-188 hàm test của hrstcrew (không tính `test_workspace_count.py`, không thuộc hrstcrew). Task sở hữu một test là task muộn nhất trong số các module test đó dùng: test được chuyển ở task đó, cùng tên (quy ước R19). Cột cuối ghi file test của luxebots khi đã chuyển; test bỏ thì ghi `bỏ: <lý do>`.
+188 hàm test của hrstcrew (không tính `test_workspace_count.py`, không thuộc hrstcrew). Task sở hữu một test là task muộn nhất trong số các module test đó dùng: test được chuyển ở task đó, cùng tên (quy ước R19). Kết quả 2026-11-22: cả 188 tên đều có trong `tests/*.test.ts` (đếm bằng tên test), không bỏ test nào; luxebots có thêm các test riêng (aio, compat, toml, difflib, importer, cli…).
 
 | Task | Tests |
 | --- | --- |

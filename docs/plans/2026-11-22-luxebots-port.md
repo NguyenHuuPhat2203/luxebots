@@ -1,6 +1,6 @@
 # luxebots: hrstcrew chuyển sang TypeScript
 
-Ngày: 2026-11-22. Trạng thái: **spec đã duyệt, đang code.**
+Ngày: 2026-11-22. Trạng thái: **đã code xong.** 22 task của plan, mỗi task có review riêng, rồi một lần review toàn nhánh và một đợt sửa. 188/188 test của hrstcrew có bản TS cùng tên; chạy thật với haiku (import bản sao dữ liệu thật, một lượt lobby, một feature qua các cổng, một request kiểu VS Code). Những chỗ cố ý khác hrstcrew: mục "Bản port từ hrstcrew" trong `docs/architecture/core.md`.
 
 ## Mục tiêu
 
