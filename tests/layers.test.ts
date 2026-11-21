@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+
+// Inner -> outer. A module imports only from layers before its own;
+// modules of one package (orchestrator, ui) may import each other.
+const LAYERS: Set<string>[] = [
+  new Set(["aio", "compat", "toml"]),
+  new Set(["repo", "undo", "slack", "telegram"]),
+  new Set(["domain", "home", "settings", "users", "background", "checks", "auth"]),
+  new Set(["brain", "sessions", "browser", "memory"]),
+  new Set(["codex"]),
+  new Set(["agents"]),
+  new Set(["roster", "inbox"]),
+  new Set(["orchestrator"]),
+  new Set(["lobby", "context", "routines", "steer", "stats"]),
+  new Set(["ui", "cli", "index"]),
+];
+const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
+const SRC = path.resolve(import.meta.dirname, "..", "src");
+
+const IMPORT =
+  /\b(?:import|export)\s+(?:type\s+)?[\w$*{},\s]*?\sfrom\s*["']([^"']+)["']|\bimport\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
+
+/** Top-level names under `src` that the file imports. */
+function importsOf(file: string, source: string): Set<string> {
+  const found = new Set<string>();
+  for (const m of source.matchAll(IMPORT)) {
+    const spec = m[1] ?? m[2] ?? m[3];
+    if (!spec.startsWith(".")) continue;
+    const rel = path.relative(SRC, path.resolve(path.dirname(file), spec));
+    if (rel.startsWith("..")) continue;
+    found.add(rel.split(path.sep)[0].replace(/\.ts$/, ""));
+  }
+  return found;
+}
+
+function tsFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name);
+    return e.isDirectory() ? tsFiles(p) : e.name.endsWith(".ts") ? [p] : [];
+  });
+}
+
+test("test_an_inner_layer_never_imports_an_outer_one", () => {
+  const broken: string[] = [];
+  for (const file of tsFiles(SRC)) {
+    const rel = path.relative(SRC, file).split(path.sep).join("/");
+    const mine = rel.split("/")[0].replace(/\.ts$/, "");
+    const rank = RANK.get(mine);
+    assert.ok(rank !== undefined, `src/${rel} is in no layer: add it to LAYERS`);
+    const deps = [...importsOf(file, readFileSync(file, "utf8"))].filter((d) => d !== mine).sort();
+    for (const dep of deps) {
+      const depRank = RANK.get(dep);
+      if ((depRank ?? LAYERS.length) >= rank) {
+        broken.push(
+          `src/${rel} (layer ${rank}) imports ${dep} (layer ${depRank ?? "?"}): move the shared piece into an inner layer, or have the outer layer pass it in`,
+        );
+      }
+    }
+  }
+  assert.ok(broken.length === 0, broken.join("\n"));
+});
+
+test("the import scan sees static, type, re-export, side-effect and dynamic imports, multi-line too", () => {
+  const file = path.join(SRC, "agents.ts");
+  const source = `
+    import { A } from "./brain.ts";
+    import type { B } from "./domain.ts";
+    export { C } from "./orchestrator/state.ts";
+    export * as D from "./lobby.ts";
+    import "./settings.ts";
+    const m = await import("./ui/server.ts");
+    import {
+      X,
+      Y as Z,
+    } from "./memory.ts";
+    import fs from "node:fs";
+    import z from "zod";
+    export const f = () => 1;
+  `;
+  assert.deepEqual([...importsOf(file, source)].sort(), [
+    "brain",
+    "domain",
+    "lobby",
+    "memory",
+    "orchestrator",
+    "settings",
+    "ui",
+  ]);
+});
