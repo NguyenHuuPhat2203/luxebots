@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { isAbort } from "../src/aio.ts";
+import { BrainError, FakeBrain } from "../src/brain.ts";
+import { CodexBrain, isCodex, WithCodex } from "../src/codex.ts";
+import {
+  type BrainRequest,
+  newBrainRequest,
+  newBrainResult,
+  type TraceEvent,
+} from "../src/domain.ts";
+import { tmpDir, withEnv } from "./helpers.ts";
+
+/** CodexBrain against a fake `codex` script printing JSONL: no network, no real model. */
+const FAKE = `
+const fs = require("node:fs");
+const stdin = fs.readFileSync(0, "utf8");
+fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), stdin, cwd: process.cwd() }));
+for (const line of fs.readFileSync(process.env.FAKE_EVENTS, "utf8").split("\\n")) console.log(line.trim());
+process.exit(Number(process.env.FAKE_EXIT ?? "0"));
+`;
+
+type Ev = Record<string, unknown>;
+const ev = (...events: Ev[]) => events.map((e) => JSON.stringify(e)).join("\n");
+const item = (kind: string, done: boolean, kw: Ev = {}): Ev => ({
+  type: done ? "item.completed" : "item.started",
+  item: { id: "i1", type: kind, ...kw },
+});
+
+const THREAD = { type: "thread.started", thread_id: "T1" };
+const DONE = {
+  type: "turn.completed",
+  usage: { input_tokens: 100, cached_input_tokens: 60, output_tokens: 7 },
+};
+
+/** The `codex` fixture: `play(events)` is a CodexBrain whose script prints them. */
+function fixture(
+  fn: (play: (...events: Ev[]) => CodexBrain, log: () => Ev, dir: string) => Promise<void>,
+) {
+  return async () => {
+    const dir = tmpDir();
+    const script = path.join(dir, "fake_codex.js");
+    writeFileSync(script, FAKE, "utf8");
+    await withEnv(
+      { FAKE_LOG: path.join(dir, "log.json"), FAKE_EVENTS: path.join(dir, "events.jsonl") },
+      () =>
+        fn(
+          (...events) => {
+            writeFileSync(path.join(dir, "events.jsonl"), ev(...events), "utf8");
+            return new CodexBrain([process.execPath, script]);
+          },
+          () => JSON.parse(readFileSync(path.join(dir, "log.json"), "utf8")),
+          dir,
+        ),
+    );
+  };
+}
+
+function req(dir: string, kw: Partial<BrainRequest> = {}): BrainRequest {
+  return newBrainRequest({
+    system_prompt: "SYS",
+    instruction: "INS",
+    cwd: dir,
+    model: "codex",
+    tools: ["Read"],
+    ...kw,
+  });
+}
+
+test("test_is_codex", () => {
+  assert.ok(isCodex("codex") && isCodex("codex:gpt-5") && !isCodex("opus"));
+});
+
+test(
+  "test_events_become_trace_and_usage",
+  fixture(async (play, _log, dir) => {
+    const brain = play(
+      THREAD,
+      { type: "turn.started" },
+      item("reasoning", true, { text: "hmm" }),
+      item("command_execution", false, { command: "ls" }),
+      item("command_execution", true, { command: "ls", aggregated_output: "boom", exit_code: 2 }),
+      item("web_search", false, { query: "q" }),
+      item("agent_message", true, { text: "answer" }),
+      DONE,
+    );
+    const seen: TraceEvent[] = [];
+    const r = await brain.run(req(dir), (e) => seen.push(e));
+    assert.deepEqual(
+      [r.session_id, r.text, r.is_error, r.cost_usd],
+      ["codex:T1", "answer", false, 0.0],
+    );
+    assert.deepEqual(r.usage, {
+      input: 40,
+      cache_read: 60,
+      cache_write: 0,
+      cache_write_1h: 0,
+      output: 7,
+      context: 0,
+    });
+    assert.deepEqual(
+      seen.slice(0, -1).map((e) => [e.kind, e.tool, e.text]),
+      [
+        ["tool_use", "Bash", "ls"],
+        ["tool_result", null, "boom"],
+        ["tool_use", "WebSearch", "q"],
+        ["text", null, "answer"],
+      ],
+    );
+    assert.deepEqual(seen[1].input, { is_error: true });
+    assert.ok(seen[0].call === seen[1].call && seen[1].call === "i1");
+    const last = seen[seen.length - 1];
+    assert.equal(last.kind, "result");
+    assert.equal(last.input?.tokens, 107);
+    assert.equal(last.input?.is_error, false);
+  }),
+);
+
+test(
+  "test_new_run_argv_and_prompt",
+  fixture(async (play, log, dir) => {
+    const brain = play(THREAD, item("agent_message", true, { text: "ok" }), DONE);
+    const fn = {
+      name: "lookup",
+      description: "d",
+      schema: {},
+      handler: async () => "",
+      read_only: false,
+    };
+    await brain.run(
+      req(dir, { model: "codex:gpt-x", effort: "high", session_id: "claude-abc", functions: [fn] }),
+    );
+    const l = log() as { argv: string[]; stdin: string };
+    const a = l.argv;
+    assert.ok(a[0] === "exec" && !a.includes("resume"));
+    assert.equal(a[a.indexOf("-s") + 1], "read-only");
+    assert.ok(a.includes("--skip-git-repo-check") && a.includes("--json"));
+    assert.equal(a[a.indexOf("-m") + 1], "gpt-x");
+    assert.equal(a[a.indexOf("-C") + 1], dir);
+    assert.ok(a.includes('model_reasoning_effort="high"'));
+    assert.ok(l.stdin.startsWith("SYS\n\nINS") && l.stdin.includes("lookup"));
+  }),
+);
+
+test(
+  "test_resume_argv",
+  fixture(async (play, log, dir) => {
+    const brain = play(THREAD, item("agent_message", true, { text: "ok" }), DONE);
+    const r = await brain.run(req(dir, { session_id: "codex:T9" }));
+    const l = log() as { argv: string[]; stdin: string };
+    assert.deepEqual(l.argv.slice(0, 2), ["exec", "resume"]);
+    assert.ok(l.argv.includes("T9") && !l.argv.includes("-m"));
+    assert.ok(l.argv.includes('sandbox_mode="read-only"'));
+    assert.equal(l.stdin, "INS"); // the thread already holds the system prompt
+    assert.equal(r.session_id, "codex:T1");
+  }),
+);
+
+test(
+  "test_structured_output",
+  fixture(async (play, log, dir) => {
+    const out = { verdict: "ok", notes: ["a"] };
+    const brain = play(THREAD, item("agent_message", true, { text: JSON.stringify(out) }), DONE);
+    const seen: TraceEvent[] = [];
+    const r = await brain.run(req(dir, { output_schema: { type: "object" } }), (e) => seen.push(e));
+    assert.deepEqual(r.structured, out);
+    assert.ok((log().argv as string[]).includes("--output-schema"));
+    assert.deepEqual(
+      seen.map((e) => e.kind),
+      ["result"],
+    );
+    assert.ok(seen[0].text.includes("verdict: ok"));
+  }),
+);
+
+test(
+  "test_failed_turn_is_an_error_result",
+  fixture(async (play, _log, dir) => {
+    const brain = play(
+      THREAD,
+      { type: "error", message: "Reconnecting... 1/5" },
+      { type: "turn.failed", error: { message: "rate limited" } },
+    );
+    const r = await brain.run(req(dir));
+    assert.ok(r.is_error && r.error === "rate limited" && r.session_id === "codex:T1");
+  }),
+);
+
+test(
+  "test_nothing_started_raises",
+  fixture(async (play, _log, dir) => {
+    const brain = play();
+    await withEnv({ FAKE_EXIT: "2" }, () =>
+      assert.rejects(
+        () => brain.run(req(dir)),
+        (e) => e instanceof BrainError && /failed to start/.test(e.message),
+      ),
+    );
+  }),
+);
+
+for (const tool of ["Edit", "Write", "Bash"]) {
+  test(`test_refuses_writer_tools[${tool}]`, async () => {
+    await assert.rejects(
+      () => new CodexBrain([process.execPath]).run(req(tmpDir(), { tools: ["Read", tool] })),
+      (e) => e instanceof BrainError && /read-only/.test(e.message),
+    );
+  });
+}
+
+test("test_missing_binary", async () => {
+  await assert.rejects(
+    () => new CodexBrain([""]).run(req(tmpDir())),
+    (e) => e instanceof BrainError && /not installed/.test(e.message),
+  );
+});
+
+test("test_with_codex_routes_and_keeps_sessions_apart", async () => {
+  const dir = tmpDir();
+  const ok = newBrainResult({ session_id: "s", text: "" });
+  const main = new FakeBrain(ok, ok, ok);
+  const cx = new FakeBrain(ok, ok);
+  const brain = new WithCodex(main, cx);
+  await brain.run(req(dir, { model: "opus", session_id: "codex:T1" }));
+  await brain.run(req(dir, { model: "opus", session_id: "claude-1" }));
+  await brain.run(req(dir, { model: "codex", session_id: "claude-1" }));
+  await brain.run(req(dir, { model: "codex:m", session_id: "codex:T1" }));
+  assert.deepEqual(
+    main.requests.slice(0, 2).map((r) => r.session_id),
+    [null, "claude-1"],
+  );
+  assert.deepEqual(
+    cx.requests.map((r) => r.session_id),
+    [null, "codex:T1"],
+  );
+  await assert.rejects(
+    () => new WithCodex(main, null).run(req(dir)),
+    (e) => e instanceof BrainError && /not available/.test(e.message),
+  );
+});
+
+test("an_abort_signal_kills_the_codex_process_and_the_run_rejects_with_an_abort_error", async () => {
+  const dir = tmpDir();
+  const script = path.join(dir, "slow.js");
+  writeFileSync(
+    script,
+    `console.log(JSON.stringify({type:"thread.started",thread_id:"T"}));setInterval(()=>{},1000);`,
+    "utf8",
+  );
+  const ac = new AbortController();
+  const run = new CodexBrain([process.execPath, script]).run(req(dir), undefined, ac.signal);
+  setTimeout(() => ac.abort(), 300);
+  await assert.rejects(run, (e) => isAbort(e));
+});
