@@ -299,3 +299,17 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
   assert.equal((loaded.items[0] as (typeof loaded.items)[number]).when, "every 1h");
   assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
 });
+
+test("test_routines_json_keeps_the_dataclass_key_order_of_python", async () => {
+  const tmp = tmpDir();
+  const file = path.join(tmp, "routines.json");
+  const brain = new FakeBrain();
+  const rs = new Routines(file, tmp, brain, orchOf(brain), () => {});
+  await rs.command("add daily 08:00 x");
+  await rs.command("memory every 1h");
+  const saved = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>[];
+  const order =
+    "id when prompt model cleanup last_run last_report cost_usd report news slack memory";
+  for (const r of saved) assert.equal(Object.keys(r).join(" "), order);
+  assert.equal(saved.length, 2);
+});

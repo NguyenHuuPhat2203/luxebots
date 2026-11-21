@@ -133,16 +133,18 @@ export interface Routine {
 /** A routine with the dataclass's defaults, in the order routines.json keeps its keys. */
 function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Routine>): Routine {
   return {
-    model: ALIASES.haiku as string,
-    cleanup: false,
-    last_run: "",
-    last_report: "",
-    cost_usd: 0.0,
-    report: false,
-    news: false,
-    slack: "",
-    memory: false,
-    ...init,
+    id: init.id,
+    when: init.when,
+    prompt: init.prompt,
+    model: init.model ?? (ALIASES.haiku as string),
+    cleanup: init.cleanup ?? false,
+    last_run: init.last_run ?? "",
+    last_report: init.last_report ?? "",
+    cost_usd: init.cost_usd ?? 0.0,
+    report: init.report ?? false,
+    news: init.news ?? false,
+    slack: init.slack ?? "",
+    memory: init.memory ?? false,
   };
 }
 
