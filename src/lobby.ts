@@ -1,0 +1,531 @@
+/**
+ * The lobby: the one place a human types. Every message passes the router (an invisible
+ * classification call: department + model/effort, and whether it starts or answers the gated
+ * flow), then goes on: IT work to the developer, the one writer; a big feature into the
+ * gated flow (business-analyst spec -> plan -> coders -> review, a human gate at each step);
+ * an answer to a waiting gate to that gate; a custom department to its own session; a
+ * question about the human's mail to the inbox's agent (the Inbox chat goes straight to it).
+ *
+ * A chat is a lobby conversation with its own sessions and log channel: `""` (web default),
+ * `web:<hex>` (more web chats), `vscode:<hex>` (one per Copilot conversation),
+ * `telegram:<chat>[-<topic>]` (a private chat with the bot). Its cost is not accounted to any
+ * feature.
+ */
+import {
+  DeskAgent,
+  DeveloperAgent,
+  newRoute,
+  type Route,
+  RouterAgent,
+  TechLeadAgent,
+} from "./agents.ts";
+import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
+import type { Background } from "./background.ts";
+import type { Brain } from "./brain.ts";
+import * as checks from "./checks.ts";
+import { ValueError } from "./compat.ts";
+import {
+  ASK_ONLY,
+  DEFAULT_EFFORT,
+  DEFAULT_MODEL,
+  type Image,
+  newTask,
+  Role,
+  type Subagent,
+  type Task,
+  type Toolkit,
+  type TraceEvent,
+} from "./domain.ts";
+import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
+import { Who } from "./memory.ts";
+import { type HumanChannel, State, waitingGate } from "./orchestrator/index.ts";
+import type { Orchestrator } from "./orchestrator/service.ts";
+import { fingerprint } from "./repo.ts";
+import { IT } from "./roster.ts";
+import type { SessionStore } from "./sessions.ts";
+import { ALIASES } from "./settings.ts";
+
+/**
+ * A developer's turn whose change fails the repo's checks goes back to it this many times
+ * before it may end red (a flow's coder: `Limits.max_check_rounds`).
+ */
+const CHECK_ROUNDS = 3;
+
+const red = (n: number): string =>
+  `The repo's checks fail after your change (round ${n} of ${CHECK_ROUNDS}). Fix the code so they` +
+  " pass; do not weaken, skip or delete a check.\n";
+
+/**
+ * What differs between two runs of the same failure: how long it took, an object's address.
+ * `\b` and `\d` of Python are Unicode-aware (R12).
+ */
+const WORD = "[\\p{L}\\p{N}_]";
+const NOISE = new RegExp(
+  `(?<!${WORD})\\p{Nd}+(\\.\\p{Nd}+)?\\s?(ms|s|sec|seconds?)(?!${WORD})|(?<!${WORD})0x[0-9a-fA-F]+(?!${WORD})`,
+  "gu",
+);
+
+type Hear = (chat: string, role: string, ev: TraceEvent) => void;
+
+export interface SayOptions {
+  chat?: string;
+  model?: string | null;
+  effort?: string | null;
+  kit?: Toolkit | null;
+  context?: string;
+  images?: readonly Image[];
+}
+
+export class Lobby {
+  /** Set by the server once it has one: mail questions then go to the inbox's agent. */
+  inbox: Inbox | null = null;
+  /** Set by the server: the human's words in a chat (a `said` fact quotes them). */
+  said: ((chat: string) => string) | null = null;
+
+  private readonly orch: Orchestrator;
+  private readonly brain: Brain;
+  private readonly sessions: SessionStore;
+  private readonly human: HumanChannel;
+  private readonly background: Background;
+  private readonly cwd: string;
+  private readonly onTrace: Hear | null;
+  /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
+  private readonly turns = new Map<string, Lock>();
+  /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
+  private readonly listening = new Map<string, Queue<string>>();
+
+  constructor(
+    orch: Orchestrator,
+    brain: Brain,
+    sessions: SessionStore,
+    human: HumanChannel,
+    background: Background,
+    cwd: string | null = null,
+    onTrace: Hear | null = null,
+  ) {
+    this.orch = orch;
+    this.brain = brain;
+    this.sessions = sessions;
+    this.human = human;
+    this.background = background;
+    this.cwd = cwd ?? process.cwd();
+    this.onTrace = onTrace;
+  }
+
+  /**
+   * `model`/`effort` = the human's explicit pick; null lets the router decide.
+   * Editor turns add `kit` (its tools), `context` (open file, selection, attachments:
+   * for the developer, not the router) and `images`. Returns the turn's handle: done when
+   * every visible line of this turn is out; aborting it stops the agent (Stop).
+   */
+  say(text: string, opts: SayOptions = {}): Handle<void> {
+    const { chat = "", model = null, effort = null, kit = null, context = "", images = [] } = opts;
+    return this.background.spawn((signal) =>
+      this.alone(
+        chat,
+        (s) => this.turn(text, chat, model, effort, kit, context, images, s),
+        signal,
+      ),
+    );
+  }
+
+  /**
+   * A turn the harness itself asks of the chat's developer (/learn, /steer apply):
+   * no router, the model /settings names for it or the default. Returns its handle.
+   */
+  develop(text: string, opts: { chat?: string; kit?: Toolkit | null } = {}): Handle<void> {
+    const { chat = "", kit = null } = opts;
+    const turn = async (signal: AbortSignal): Promise<void> => {
+      const o = this.orch.settings.role(String(Role.SOFTWARE_ENGINEER));
+      const task = newTask({
+        feature_id: chat,
+        instruction: text,
+        cwd: this.cwd,
+        model: o.model || DEFAULT_MODEL,
+        effort: o.effort || DEFAULT_EFFORT,
+      });
+      await this._develop(task, kit, signal);
+    };
+    return this.background.spawn((signal) => this.alone(chat, turn, signal));
+  }
+
+  /**
+   * `text` to the chat's developer if it is at work: it reads it as soon as its
+   * current step is done. False: nobody in the chat is listening; `say` it instead.
+   */
+  tell(chat: string, text: string): boolean {
+    const q = this.listening.get(chat);
+    if (q !== undefined) q.put(text);
+    return q !== undefined;
+  }
+
+  /**
+   * One turn of a chat at a time. Stop (abort) ends what was running or queued: a queued
+   * turn is dropped at once, a running one is waited for until it has stopped and let go
+   * of the chat's lock; either way the chat is told `stopped`.
+   */
+  private async alone(
+    chat: string,
+    turn: (signal: AbortSignal) => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let lock = this.turns.get(chat);
+    if (lock === undefined) {
+      lock = new Lock();
+      this.turns.set(chat, lock);
+    }
+    const started = Promise.withResolvers<void>();
+    const run = lock.run(async () => {
+      started.resolve();
+      signal.throwIfAborted(); // dropped while it waited: it never begins
+      await turn(signal);
+    });
+    run.catch(() => {}); // a dropped turn rejects later, when the lock reaches it
+    try {
+      await abortable(started.promise, signal);
+      await run;
+      signal.throwIfAborted(); // Stop came during a step that cannot be interrupted
+    } catch (e) {
+      if (isAbort(e)) await this.human.notify(chat, "stopped");
+      throw e;
+    }
+  }
+
+  private async turn(
+    text: string,
+    chat: string,
+    model: string | null,
+    effort: string | null,
+    kit: Toolkit | null,
+    context: string,
+    images: readonly Image[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const inbox = this.inbox !== null && this.inbox.config.source !== "" ? this.inbox : null;
+    if (inbox !== null && chat === INBOX_CHAT) {
+      // the inbox's own chat: no router in between
+      const desk = newTask({
+        feature_id: chat,
+        instruction: text,
+        cwd: this.cwd,
+        model: ALIASES.haiku,
+        effort: "low",
+      });
+      await this.mail(inbox, { ...desk, ...picked(model, effort) }, signal);
+      return;
+    }
+    const [waiting, open] = this.gates(chat);
+    const route = await this.route(text, chat, waiting, open, inbox !== null, signal);
+    const o = this.orch.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
+    const task = newTask({
+      feature_id: chat,
+      instruction: context !== "" ? `${text}\n\n${context}` : text,
+      cwd: this.cwd,
+      model: o.model || model || route.model,
+      effort: o.effort || effort || route.effort,
+      images,
+    });
+    const flow = route.department === IT || route.flow === "decide" ? route.flow : "none";
+    // Ask mode (or a company server's web chat) lends nothing to work with: no new
+    // feature, and no answer that would move a feature onto this chat's tools.
+    const locked = kit?.readonly && (flow === "start" || !this.orch.pinned);
+    if (flow !== "none" && locked) {
+      await this.human.notify(chat, ASK_ONLY);
+    } else if (flow === "decide") {
+      await this.decide(chat, text, route, waiting, kit);
+    } else if (route.department === DESK && inbox !== null) {
+      const desk = newTask({
+        feature_id: chat,
+        instruction: text,
+        cwd: this.cwd,
+        model: route.model,
+        effort: route.effort,
+      });
+      await this.mail(inbox, { ...desk, ...picked(model, effort) }, signal);
+    } else if (route.department !== IT) {
+      await this.department(route.department, task, signal);
+    } else if (flow === "start") {
+      const fid = await this.orch.startFeature(text, {
+        model: task.model,
+        effort: task.effort,
+        chat,
+        editor: kit !== null,
+      });
+      await this.human.notify(chat, `feature ${fid} started: ${text.slice(0, 80)}`);
+    } else {
+      await this._develop(task, kit, signal);
+    }
+  }
+
+  private async _develop(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
+    const on = this.onTrace;
+    const trace = on
+      ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
+      : undefined;
+    // Its own tools only: an editor's file tools write `.claude/` themselves (and show
+    // the human the diff); a chat that lends none cannot write at all.
+    const chat = task.feature_id;
+    const g = this.orch.memory;
+    const saved = g ? (name: string, about: string) => g.skillSaved(name, about, chat) : null;
+    const dev = new DeveloperAgent(this.brain, this.sessions, kit, kit ? null : this.cwd, saved);
+    dev.subagents = dev.subagents.map((s) => this.ownModel(s));
+    dev.cacheTtl = this.orch.settings.cacheTtl();
+    if (g) {
+      const said = this.said;
+      const words = task.instruction;
+      const who = new Who("developer", {
+        chat,
+        heard: () => (said ? said(chat) : words),
+        told: (line) => this.human.notify(chat, line),
+      });
+      dev.functions = [...dev.functions, ...g.functions(who, !(kit?.readonly ?? false))];
+      const block = g.brief(who, [], task.instruction);
+      if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
+    }
+    // It listens while it works: what the human types meanwhile reaches it (`tell`), from
+    // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
+    const heard = new Queue<string>();
+    this.listening.set(chat, heard);
+    dev.followUps = (s) => heard.get(s);
+    try {
+      // a broken file: no checks to keep it to
+      if (checks.load(task.cwd).commands.size > 0) {
+        const start = fingerprint(task.cwd);
+        dev.beforeStop = this.checker(task.cwd, chat, start);
+      }
+    } catch (e) {
+      if (!(e instanceof ValueError)) throw e;
+    }
+    try {
+      await dev.run(task, trace, signal);
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      await this.human.notify(chat, `developer could not finish: ${message(e)}`);
+    } finally {
+      this.listening.delete(chat);
+    }
+    const left: string[] = [];
+    for (let n = heard.size; n > 0; n--) left.push(await heard.get());
+    if (left.length > 0) {
+      // told after the run had read its last message: a turn of their own, in
+      // this one, so an editor's response carries it and it keeps the chat's tools
+      await this.turn(left.join("\n\n"), chat, null, null, kit, "", [], signal);
+    }
+  }
+
+  /**
+   * The developer's `before_stop`: once its turn changed the repo (its git
+   * fingerprint moved from `start`; outside git: a file tool wrote), the repo's declared
+   * checks run. Red sends it back with their output, `CHECK_ROUNDS` times or until the
+   * same failure comes twice; how it ended is said in the chat.
+   */
+  private checker(
+    cwd: string,
+    chat: string,
+    start: string | null,
+  ): (edited: boolean) => Promise<string | null> {
+    let rounds = 0;
+    let last = "";
+    let seen = start;
+    let passed = false;
+
+    return async (edited) => {
+      let declared: checks.Checks;
+      try {
+        declared = checks.load(cwd);
+      } catch (e) {
+        if (e instanceof ValueError) return null; // a broken file is not this turn's to fix in passing
+        throw e;
+      }
+      const now = fingerprint(cwd);
+      const changed = now !== null ? now !== seen : edited && !passed;
+      if (declared.commands.size === 0 || !changed) return null;
+      const results = await this.orch.runChecks(cwd, declared);
+      const failed = results.filter((c) => c.ok === false).map((c) => c.name);
+      if (failed.length === 0) {
+        seen = now;
+        passed = true;
+        const ran = results.filter((c) => c.ok === true).map((c) => c.name);
+        const gone = results.filter((c) => c.ok === null).map((c) => c.name);
+        let said = `checks passed: ${ran.join(", ") || "-"}`;
+        said += gone.length > 0 ? `; not run: ${gone.join(", ")}` : "";
+        await this.human.notify(chat, said);
+        return null;
+      }
+      const out = checks.text(results.filter((c) => c.ok === false));
+      rounds += 1;
+      const same = out.replace(NOISE, "#") === last.replace(NOISE, "#");
+      if (same || rounds > CHECK_ROUNDS) {
+        const why = same ? "the same failure twice" : `after ${CHECK_ROUNDS} rounds`;
+        await this.human.notify(chat, `checks still failing (${why}): ${failed.join(", ")}`);
+        return null;
+      }
+      last = out;
+      return red(rounds) + out;
+    };
+  }
+
+  /**
+   * `/settings review <model>` (or `test`): that crew member on a model of its own,
+   * so the one that reads a change is not the one that wrote it. Unset: the developer's.
+   */
+  private ownModel(s: Subagent): Subagent {
+    const o = this.orch.settings.role(s.name);
+    return { ...s, model: o.model || s.model, effort: o.effort || s.effort };
+  }
+
+  /**
+   * For the router: (waiting at a gate, still open), id -> 'gate <g>: <request>' /
+   * '<state>: <request>', latest first. Maps, not objects: a feature id can be all digits.
+   */
+  private gates(chat: string): [Map<string, string>, Map<string, string>] {
+    const waiting = new Map<string, string>();
+    const open = new Map<string, string>();
+    for (const f of this.orch.chatFeatures(chat)) {
+      const w = waitingGate(f);
+      if (w) {
+        const task = w[1] ? ` (task ${w[1]})` : "";
+        waiting.set(f.id, `gate ${w[0]}${task}: ${f.request.slice(0, 100)}`);
+      }
+      if (f.state !== State.DEPLOYED && f.state !== State.HALTED) {
+        open.set(f.id, `${f.state}: ${f.request.slice(0, 100)}`);
+      }
+    }
+    return [waiting, open];
+  }
+
+  /**
+   * Silent: only a quota reading reaches the UI. If routing fails the message still
+   * goes out, to IT at the default model.
+   */
+  private async route(
+    text: string,
+    chat: string,
+    waiting: Map<string, string>,
+    open: Map<string, string>,
+    mail: boolean,
+    signal: AbortSignal,
+  ): Promise<Route> {
+    const o = this.orch.settings.role(String(Role.ROUTER));
+    const task = newTask({
+      feature_id: "",
+      instruction: text,
+      cwd: this.cwd,
+      model: o.model || ALIASES.haiku,
+      effort: o.effort || "low",
+    });
+    const departments = this.orch.roster.departments();
+    if (mail) departments.set(DESK, DESK_FOR);
+    const router = new RouterAgent(this.brain, this.sessions, { departments, waiting, open });
+
+    const trace = (ev: TraceEvent): void => {
+      if (this.onTrace && ev.kind === "rate_limit") this.onTrace(chat, Role.ROUTER, ev);
+    };
+
+    try {
+      const [route] = await router.run(task, trace, signal);
+      return route;
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      return newRoute({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT });
+    }
+  }
+
+  /**
+   * The human answered a gate in words. The router only proposes: the answer counts
+   * when this chat has exactly one gate waiting, or the message itself names the
+   * feature; otherwise ask which. A human gate is never decided on a guess.
+   */
+  private async decide(
+    chat: string,
+    text: string,
+    route: Route,
+    waiting: Map<string, string>,
+    kit: Toolkit | null,
+  ): Promise<void> {
+    const fid = waiting.size === 1 ? (waiting.keys().next().value as string) : route.feature_id;
+    if (!fid || (waiting.size > 1 && !text.includes(fid))) {
+      const gates = [...waiting].map(([k, v]) => `\`${k}\` (${v})`).join("; ");
+      await this.human.notify(
+        chat,
+        `Which gate? Waiting: ${gates}. Name it: \`/approve <id>\` or` +
+          " `/reject <id> <what to change>`.",
+      );
+      return;
+    }
+    const note = await this.orch.decide(fid, route.approved, {
+      reason: route.reason,
+      chat,
+      editor: kit !== null,
+    });
+    await this.human.notify(
+      chat,
+      note ? `feature ${fid} ${note}` : `feature ${fid} is not waiting at a gate`,
+    );
+  }
+
+  /** A custom department answers in its own session per chat; no team, no feature. */
+  private async department(name: string, task: Task, signal: AbortSignal): Promise<void> {
+    const chat = task.feature_id;
+    const a = this.orch.roster.department(name);
+    if (a === null) {
+      // the router only names known departments; the roster changed since
+      await this.human.notify(chat, `unknown department ${name}`);
+      return;
+    }
+    const on = this.onTrace;
+    const trace = on ? (ev: TraceEvent) => on(chat, name, ev) : undefined;
+    try {
+      await new TechLeadAgent(this.brain, this.sessions, Role.TECH_LEAD, {
+        name: a.name,
+        prompt: a.prompt,
+        subagents: [],
+      }).chat(
+        { ...task, feature_id: `department:${name}${chat ? `:${chat}` : ""}` },
+        trace,
+        signal,
+      );
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      await this.human.notify(chat, `${name} could not answer: ${message(e)}`);
+    }
+  }
+
+  /**
+   * The inbox's agent answers about the human's mail, in its own session per chat.
+   * It has tools that read mail and nothing else: mail is text from outside the team.
+   */
+  private async mail(inbox: Inbox, task: Task, signal: AbortSignal): Promise<void> {
+    const chat = task.feature_id;
+    const on = this.onTrace;
+    const trace = on ? (ev: TraceEvent) => on(chat, DESK, ev) : undefined;
+    const session = `department:${DESK}${chat ? `:${chat}` : ""}`;
+    try {
+      const agent = new DeskAgent(this.brain, this.sessions, {
+        name: DESK,
+        prompt: inbox.persona(),
+        functions: inbox.desk(),
+      });
+      await agent.run({ ...task, feature_id: session }, trace, signal);
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      await this.human.notify(chat, `${DESK} could not answer: ${message(e)}`);
+    }
+  }
+}
+
+/** The human's explicit model and effort, as the `Task` fields they override. */
+function picked(
+  model: string | null,
+  effort: string | null,
+): Partial<Pick<Task, "model" | "effort">> {
+  const out: { model?: string; effort?: string } = {};
+  if (model) out.model = model;
+  if (effort) out.effort = effort;
+  return out;
+}
+
+/** Python's `str(e)`. */
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
