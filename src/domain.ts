@@ -157,7 +157,7 @@ export interface BrainRequest {
    * developer); each reaches the model once its current step is done. null: the
    * instruction is the run's only message.
    */
-  readonly follow_ups: (() => Promise<string>) | null;
+  readonly follow_ups: ((signal?: AbortSignal) => Promise<string>) | null;
   /**
    * Called with the path a Claude Code file tool is about to write, before it writes
    * (a coder's task keeps the file as it was, for an undo).

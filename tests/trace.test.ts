@@ -1,0 +1,531 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { isAbort, Queue } from "../src/aio.ts";
+import {
+  BrainError,
+  Budget,
+  ClaudeBrain,
+  Crew,
+  costLine,
+  FakeBrain,
+  MCP_PREFIX,
+  type QueryFn,
+  sdkServer,
+  traceMessage,
+} from "../src/brain.ts";
+import type { BrainRequest, TraceEvent } from "../src/domain.ts";
+import {
+  newBrainRequest,
+  newBrainResult,
+  newFunction,
+  newSandboxPolicy,
+  newSubagent,
+} from "../src/domain.ts";
+import { tmpDir, withEnv } from "./helpers.ts";
+
+// The Python tests build claude_agent_sdk dataclasses (UserMessage, StreamEvent, ...). The TS
+// SDK's messages are the raw wire shapes, so these helpers build those instead:
+//   UserMessage(content=[...], tool_use_result=r)  -> {type:"user", message:{role,content}, tool_use_result}
+//   ToolResultBlock(id, text, is_error=)           -> {type:"tool_result", tool_use_id, content, is_error}
+//   StreamEvent(uuid, session_id, event)           -> {type:"stream_event", event, uuid, session_id}
+//   AssistantMessage(content, model, message_id=)  -> {type:"assistant", message:{id, model, content}}
+//   ResultMessage(...)                             -> {type:"result", ...} (same snake_case fields)
+const asMessage = (m: unknown) => m as SDKMessage; // test fixtures are partial SDK messages
+
+const toolResult = (id: string, content: unknown, isError = false) => ({
+  type: "tool_result",
+  tool_use_id: id,
+  content,
+  ...(isError ? { is_error: true } : {}),
+});
+
+const userMessage = (content: unknown, toolUseResult?: unknown) =>
+  asMessage({
+    type: "user",
+    message: { role: "user", content },
+    parent_tool_use_id: null,
+    ...(toolUseResult === undefined ? {} : { tool_use_result: toolUseResult }),
+  });
+
+const streamEvent = (event: unknown) =>
+  asMessage({ type: "stream_event", event, parent_tool_use_id: null, uuid: "u", session_id: "s" });
+
+const assistant = (content: unknown[], id: string, parent: string | null = null) =>
+  asMessage({
+    type: "assistant",
+    message: { id, model: "m", role: "assistant", content },
+    parent_tool_use_id: parent,
+    uuid: `uuid-${id}`,
+    session_id: "s",
+  });
+
+const resultMessage = (extra: Record<string, unknown>) =>
+  asMessage({
+    type: "result",
+    subtype: "success",
+    duration_ms: 1,
+    duration_api_ms: 1,
+    is_error: false,
+    num_turns: 1,
+    session_id: "s1",
+    result: "ok",
+    usage: {},
+    ...extra,
+  });
+
+function events(message: SDKMessage): TraceEvent[] {
+  const out: TraceEvent[] = [];
+  traceMessage(message, (e) => out.push(e));
+  return out;
+}
+
+test("test_edit_result_becomes_unified_diff", () => {
+  const msg = userMessage([toolResult("t1", "The file a.py has been updated")], {
+    filePath: "a.py",
+    structuredPatch: [
+      {
+        oldStart: 1,
+        oldLines: 2,
+        newStart: 1,
+        newLines: 2,
+        lines: [" x = 1", "-y = 2", "+y = 3"],
+      },
+    ],
+  });
+  const [ev, ...rest] = events(msg);
+  assert.equal(rest.length, 0);
+  assert.equal(ev?.kind, "diff");
+  assert.equal(ev?.text, "--- a.py\n+++ a.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3");
+});
+
+test("test_fresh_write_shows_whole_file_as_added", () => {
+  const msg = userMessage([toolResult("t2", "File created")], {
+    type: "create",
+    filePath: "b.py",
+    content: "z = 9\nw = 0\n",
+    structuredPatch: [],
+    originalFile: null,
+  });
+  const [ev, ...rest] = events(msg);
+  assert.equal(rest.length, 0);
+  assert.ok(ev?.kind === "diff" && ev.text.endsWith("@@ -0,0 +1,2 @@\n+z = 9\n+w = 0"));
+});
+
+test("test_plain_tool_result_stays_tool_result", () => {
+  const msg = userMessage([toolResult("t3", "1\tdef add(a, b):")], { type: "text" });
+  const [ev, ...rest] = events(msg);
+  assert.equal(rest.length, 0);
+  assert.ok(ev?.kind === "tool_result" && ev.text.startsWith("1\tdef add"));
+});
+
+test("test_text_delta_streams_as_delta_event", () => {
+  const delta = { type: "text_delta", text: "Hel" };
+  const [out, ...rest] = events(streamEvent({ type: "content_block_delta", index: 0, delta }));
+  assert.equal(rest.length, 0);
+  assert.ok(out?.kind === "delta" && out.text === "Hel");
+  assert.deepEqual(events(streamEvent({ type: "message_stop" })), []);
+});
+
+test("test_tool_json_and_background_agents_are_flagged_not_read_from_text", () => {
+  const piece = { type: "input_json_delta", partial_json: '{"file' };
+  const [j] = events(streamEvent({ type: "content_block_delta", index: 1, delta: piece }));
+  assert.deepEqual([j?.kind, j?.text, j?.input], ["delta", '{"file', { json: true }]);
+
+  const launched = userMessage([toolResult("a1", "launched, any wording")], {
+    isAsync: true,
+    status: "async_launched",
+    agentId: "x",
+  });
+  const [r] = events(launched);
+  assert.deepEqual([r?.kind, r?.input], ["tool_result", { async: true }]);
+
+  const hidden = new Set<string>();
+  const out: TraceEvent[] = [];
+  const so = assistant([{ type: "tool_use", id: "so1", name: "StructuredOutput", input: {} }], "m");
+  traceMessage(so, (e) => out.push(e), 0, hidden);
+  traceMessage(userMessage([toolResult("so1", "any ack")]), (e) => out.push(e), 0, hidden);
+  assert.deepEqual(out, []);
+});
+
+test("test_a_failed_tool_is_flagged_on_its_result", () => {
+  const msg = userMessage([toolResult("t4", "Exit code 1", true)]);
+  const [ev, ...rest] = events(msg);
+  assert.equal(rest.length, 0);
+  assert.ok(ev?.kind === "tool_result");
+  assert.deepEqual(ev.input, { is_error: true });
+});
+
+test("test_the_main_agent_is_told_once_to_wrap_up_past_its_request_budget", async () => {
+  const b = new Budget(2);
+  const said = (data: Record<string, unknown>) => b.hook(data);
+  const call = (mid: string, parent: string | null = null) =>
+    assistant([{ type: "text", text: "x" }], mid, parent);
+  for (const m of [call("m1"), call("m1"), call("s1", "t1")]) b.count(m);
+  assert.deepEqual(await said({ tool_name: "Read" }), {}); // 1 call so far
+  b.count(call("m2"));
+  assert.deepEqual(await said({ tool_name: "Read", agent_id: "a1" }), {}); // a subagent's
+  assert.deepEqual(await said({ tool_name: "StructuredOutput" }), {});
+  const out = (await said({ tool_name: "Read" })) as {
+    hookSpecificOutput: { additionalContext: string };
+  };
+  const notice = out.hookSpecificOutput.additionalContext;
+  assert.ok(notice.includes("Wrap up now"));
+  assert.deepEqual(await said({ tool_name: "Read" }), {}); // once
+});
+
+test("test_a_changed_file_sends_the_agent_back_once_to_spawn_its_missing_crew", async () => {
+  const c = new Crew(["review", "test"]);
+  const spawn = (name: string) => ({ tool_name: "Agent", tool_input: { subagent_type: name } });
+  await c.tool({ tool_name: "Write", agent_id: "a1" });
+  await c.tool({ tool_name: "Write", tool_input: { file_path: "C:\\r\\.venv\\.gitignore" } });
+  assert.deepEqual(await c.stop({}), {}); // nothing of its own changed (a venv's .gitignore is setup)
+  await c.tool(spawn("review")); // before any change: does not count
+  await c.tool({ tool_name: `${MCP_PREFIX}replace_string_in_file` });
+  await c.tool(spawn("test"));
+  const back = (await c.stop({})) as { decision: string; reason: string };
+  assert.ok(back.decision === "block" && back.reason.includes("spawn review."));
+  assert.deepEqual(await c.stop({}), {}); // once
+  const done = new Crew(["review", "test"]);
+  for (const data of [{ tool_name: "Edit" }, spawn("review"), spawn("test")]) await done.tool(data);
+  assert.deepEqual(await done.stop({}), {});
+});
+
+/** What `query(...)` of the SDK would give: a fake that records its options and prompt. */
+function fakeQuery(
+  messages: (params: {
+    prompt: string | AsyncIterable<SDKUserMessage>;
+    options: Options;
+  }) => AsyncGenerator<SDKMessage>,
+  asked: Options[] = [],
+): QueryFn {
+  return (params) => {
+    asked.push(params.options);
+    return messages(params);
+  };
+}
+
+test("test_a_resumed_session_is_charged_and_budgeted_for_this_run_only", async () => {
+  const totals = [0.04, 0.1][Symbol.iterator]();
+  const asked: Options[] = [];
+  const query = fakeQuery(async function* () {
+    yield resultMessage({ total_cost_usd: totals.next().value });
+  }, asked);
+  const ledger = path.join(tmpDir(), "costs.json");
+  const ask = newBrainRequest({
+    system_prompt: "",
+    instruction: "hi",
+    cwd: tmpDir(),
+    max_budget_usd: 2.0,
+  });
+  const first = await new ClaudeBrain({ ledger, query }).run(ask);
+  const rows: TraceEvent[] = [];
+  const restarted = new ClaudeBrain({ ledger, query });
+  const second = await restarted.run({ ...ask, session_id: "s1" }, (e) => rows.push(e));
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  assert.ok(first.cost_usd === 0.04 && close(second.cost_usd, 0.06));
+  const last = rows.at(-1);
+  assert.ok(last?.kind === "result" && close(last.input?.cost_usd as number, 0.06));
+  assert.ok(close(asked[1]?.maxBudgetUsd as number, 2.04));
+});
+
+test("test_follow_ups_stream_in_after_the_instruction_until_the_runs_result", async () => {
+  const sent: SDKUserMessage[] = [];
+  const query = fakeQuery(async function* ({ prompt }) {
+    assert.ok(typeof prompt !== "string");
+    const stream = prompt[Symbol.asyncIterator]();
+    sent.push((await stream.next()).value as SDKUserMessage); // the instruction
+    sent.push((await stream.next()).value as SDKUserMessage); // typed while it worked
+    yield resultMessage({ total_cost_usd: 0.01, result: "done" });
+    for (let r = await stream.next(); !r.done; r = await stream.next()) sent.push(r.value); // ends: nothing more was typed
+  });
+  const heard = new Queue<string>();
+  heard.put("use the new endpoint");
+  const ask = newBrainRequest({
+    system_prompt: "",
+    instruction: "fix the login",
+    cwd: tmpDir(),
+    follow_ups: (signal) => heard.get(signal),
+  });
+  const result = await new ClaudeBrain({ query }).run(ask);
+  heard.put("rename it"); // after the run: the next turn's
+  assert.equal(result.text, "done");
+  assert.deepEqual(
+    sent.map((m) => m.message.content),
+    [[{ type: "text", text: "fix the login" }], "use the new endpoint"],
+  );
+  assert.equal(heard.size, 1);
+});
+
+// --- TS-only seams: the SDK's shapes, the in-process MCP server, abort, env ---------------
+
+test("rate_limit_and_task_messages_keep_the_field_names_hrstcrew_wrote", () => {
+  const rate = asMessage({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status: "allowed_warning",
+      rateLimitType: "five_hour",
+      utilization: 0.8,
+      resetsAt: 123,
+    },
+    uuid: "u",
+    session_id: "s",
+  });
+  const [r] = events(rate);
+  assert.equal(r?.kind, "rate_limit");
+  assert.equal(r?.text, "allowed_warning (five_hour)");
+  assert.deepEqual(r?.input, {
+    status: "allowed_warning",
+    type: "five_hour",
+    utilization: 0.8,
+    resets_at: 123,
+  });
+
+  const task = asMessage({
+    type: "system",
+    subtype: "task_progress",
+    task_id: "k",
+    tool_use_id: "call1",
+    description: "reviewing",
+    usage: { total_tokens: 5, tool_uses: 2, duration_ms: 90 },
+    last_tool_name: "Read",
+    uuid: "u",
+    session_id: "s",
+  });
+  const [t] = events(task);
+  assert.equal(t?.kind, "task");
+  assert.equal(t?.text, "reviewing");
+  assert.equal(t?.call, "call1");
+  assert.deepEqual(t?.input, {
+    status: "running",
+    last_tool: "Read",
+    total_tokens: 5,
+    tool_uses: 2,
+    duration_ms: 90,
+  });
+});
+
+test("a_tool_call_and_a_result_line_read_like_the_python_ones", () => {
+  const [use] = events(
+    assistant(
+      [{ type: "tool_use", id: "c1", name: `${MCP_PREFIX}recall`, input: { query: "login" } }],
+      "m1",
+    ),
+  );
+  assert.deepEqual(
+    [use?.kind, use?.text, use?.tool, use?.call],
+    ["tool_use", "login", "recall", "c1"],
+  );
+  const [agent] = events(
+    assistant(
+      [
+        {
+          type: "tool_use",
+          id: "c2",
+          name: "Agent",
+          input: { subagent_type: "review", description: "look" },
+        },
+      ],
+      "m2",
+    ),
+  );
+  assert.equal(agent?.text, "review: look");
+  const [odd] = events(
+    assistant(
+      [{ type: "tool_use", id: "c3", name: "X", input: { a: "it's", b: [1, true, null] } }],
+      "m3",
+    ),
+  );
+  assert.equal(odd?.text, `{'a': "it's", 'b': [1, True, None]}`); // str(dict), like Python
+  const [done] = events(
+    resultMessage({ total_cost_usd: 0.04, usage: { input_tokens: 1200, output_tokens: 300 } }),
+  );
+  assert.equal(done?.text, "$0.040  1.5k tok  0s");
+  assert.equal(
+    costLine({ cost_usd: 0.0625, tokens: 250, duration_ms: 3999 }),
+    "$0.062  0.2k tok  3s",
+  );
+});
+
+test("the_run_options_carry_the_request_to_the_sdk", async () => {
+  const cwd = tmpDir();
+  mkdirSync(path.join(cwd, ".claude", "skills", "deploy"), { recursive: true });
+  writeFileSync(path.join(cwd, ".claude", "skills", "deploy", "SKILL.md"), "x");
+  mkdirSync(path.join(cwd, ".claude", "skills", "empty"), { recursive: true });
+  const asked: Options[] = [];
+  const query = fakeQuery(async function* () {
+    yield resultMessage({ total_cost_usd: 0 });
+  }, asked);
+  const fn = newFunction({
+    name: "recall",
+    description: "d",
+    schema: { type: "object", properties: {} },
+    handler: async () => "ok",
+  });
+  const ask: BrainRequest = newBrainRequest({
+    system_prompt: "be brief",
+    instruction: "go",
+    cwd,
+    tools: ["Read"],
+    functions: [fn],
+    subagents: [
+      newSubagent({ name: "review", description: "d", prompt: "p", tools: ["Read", "recall"] }),
+    ],
+    max_turns: 30,
+    sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
+    before_write: () => {},
+  });
+  await withEnv({ CLAUDECODE: "1", LUXE_PROBE: "p" }, async () => {
+    const brain = new ClaudeBrain({
+      sandbox: true,
+      disk: false,
+      env: { ANTHROPIC_API_KEY: "" },
+      query,
+    });
+    await brain.run(ask);
+    await brain.run(
+      { ...ask, claude_code: false, tools: [], functions: [], subagents: [] },
+      () => {},
+    );
+  });
+  const [o, plain] = asked as [Options, Options];
+  assert.equal(o.env?.CLAUDECODE, undefined);
+  assert.equal(o.env?.LUXE_PROBE, "p");
+  assert.equal(o.env?.ANTHROPIC_API_KEY, ""); // a blank credential survives the merge
+  assert.equal(o.env?.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, "1");
+  assert.deepEqual(o.systemPrompt, { type: "preset", preset: "claude_code", append: "be brief" });
+  assert.deepEqual(o.tools, ["Read", "Skill"]);
+  assert.deepEqual(o.skills, ["deploy"]);
+  assert.deepEqual(o.allowedTools, ["Read", "mcp__luxebots__recall"]);
+  assert.deepEqual(o.agents?.review?.tools, ["Read", "mcp__luxebots__recall"]);
+  assert.equal(o.mcpServers?.luxebots?.type, "sdk");
+  assert.equal(o.maxTurns, 45);
+  assert.deepEqual(Object.keys(o.hooks ?? {}).sort(), ["PostToolUse", "PreToolUse", "Stop"]);
+  assert.equal(o.hooks?.Stop?.[0]?.timeout, 3600);
+  assert.equal(o.includePartialMessages, false);
+  assert.deepEqual(o.settingSources, ["project"]);
+  assert.ok(o.disallowedTools?.includes("Bash") && o.disallowedTools.includes("Write"));
+  assert.deepEqual(o.sandbox?.network?.allowedDomains, ["example.com"]);
+  assert.equal(o.sandbox?.failIfUnavailable, true);
+  assert.equal(o.permissionMode, "acceptEdits");
+  assert.ok(o.abortController instanceof AbortController);
+  assert.equal(plain.systemPrompt, "be brief");
+  assert.deepEqual(plain.settingSources, []);
+  assert.equal(plain.hooks, undefined);
+  assert.equal(plain.settings, undefined);
+  assert.equal(plain.includePartialMessages, true);
+  assert.deepEqual(plain.mcpServers, {});
+});
+
+test("the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", async () => {
+  const schema = {
+    type: "object",
+    properties: { n: { type: "integer", maximum: 3 }, mode: { enum: ["a", "b"] } },
+    required: ["n"],
+  };
+  const calls: unknown[] = [];
+  const server = sdkServer([
+    newFunction({
+      name: "add",
+      description: "adds",
+      schema,
+      read_only: true,
+      handler: async (args) => {
+        calls.push(args);
+        return `got ${args.n}`;
+      },
+    }),
+    newFunction({
+      name: "boom",
+      description: "fails",
+      schema: { type: "object", properties: {} },
+      handler: async () => {
+        throw new Error("nope");
+      },
+    }),
+  ]);
+  assert.equal(server.type, "sdk");
+  assert.equal(server.name, "luxebots");
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" });
+  await Promise.all([server.instance.connect(b), client.connect(a)]);
+  const listed = await client.listTools();
+  assert.deepEqual(listed.tools[0]?.inputSchema, schema);
+  assert.deepEqual(listed.tools[0]?.annotations, { readOnlyHint: true });
+  assert.equal(listed.tools[1]?.annotations, undefined);
+  const ok = await client.callTool({ name: "add", arguments: { n: 2 } });
+  assert.deepEqual(ok.content, [{ type: "text", text: "got 2" }]);
+  assert.deepEqual(calls, [{ n: 2 }]);
+  const bad = await client.callTool({ name: "add", arguments: { n: 9 } });
+  assert.equal(bad.isError, true);
+  assert.equal(calls.length, 1); // the handler never saw the invalid arguments
+  const boom = await client.callTool({ name: "boom", arguments: {} });
+  assert.deepEqual([boom.isError, boom.content], [true, [{ type: "text", text: "nope" }]]);
+  await assert.rejects(client.callTool({ name: "missing", arguments: {} }), /not found/);
+  await client.close();
+});
+
+test("an_abort_signal_stops_the_sdk_query_and_the_run_rejects_with_an_abort_error", async () => {
+  for (const how of ["throws", "ends"]) {
+    let closed = false;
+    const started = Promise.withResolvers<void>();
+    const query: QueryFn = ({ options }) => {
+      const signal = options.abortController?.signal as AbortSignal;
+      // biome-ignore lint/correctness/useYield: a stream that ends or throws without a message
+      const gen = (async function* (): AsyncGenerator<SDKMessage> {
+        started.resolve();
+        await once(signal, "abort");
+        if (how === "throws") throw new Error("Claude Code process aborted by user");
+      })();
+      return Object.assign(gen, {
+        close() {
+          closed = true;
+        },
+      });
+    };
+    const stop = new AbortController();
+    const run = new ClaudeBrain({ query }).run(
+      newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() }),
+      undefined,
+      stop.signal,
+    );
+    await started.promise;
+    stop.abort();
+    await assert.rejects(run, (e) => isAbort(e));
+    assert.ok(closed);
+  }
+  const gone = AbortSignal.abort();
+  await assert.rejects(
+    new ClaudeBrain({ query: async function* () {} as unknown as QueryFn }).run(
+      newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() }),
+      undefined,
+      gone,
+    ),
+    (e) => isAbort(e),
+  );
+});
+
+test("a_run_with_no_result_is_a_brain_error_and_fake_brain_runs_dry", async () => {
+  const query = fakeQuery(async function* () {});
+  await assert.rejects(
+    new ClaudeBrain({ query }).run(
+      newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() }),
+    ),
+    new BrainError("claude exited without a ResultMessage"),
+  );
+  const fake = new FakeBrain(newBrainResult({ session_id: "s", text: "hi" }));
+  const rows: TraceEvent[] = [];
+  const ask = newBrainRequest({ system_prompt: "", instruction: "x", cwd: "." });
+  assert.equal((await fake.run(ask, (e) => rows.push(e))).text, "hi");
+  assert.deepEqual(
+    rows.map((r) => [r.kind, r.text]),
+    [["result", "hi"]],
+  );
+  assert.deepEqual(fake.requests, [ask]);
+  await assert.rejects(fake.run(ask), new BrainError("FakeBrain: no scripted result left"));
+});
