@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import { Background } from "../src/background.ts";
+import { home, slug } from "../src/home.ts";
+import { Settings } from "../src/settings.ts";
+import { LOCAL, Users } from "../src/users.ts";
+import { tmpDir, withEnv } from "./helpers.ts";
+
+test("slug_matches_hrstcrew", () => {
+  assert.equal(
+    slug("D:\\Work\\hrst-ai-multi-agent-coding\\workspaces"),
+    "D-Work-hrst-ai-multi-agent-coding-workspaces",
+  );
+  assert.equal(slug("D:\\tmp\\memlive\\repo"), "D-tmp-memlive-repo");
+});
+
+test("home_is_luxebots_home_or_dot_luxebots_next_to_src", async () => {
+  assert.equal(home(), process.env.LUXEBOTS_HOME);
+  await withEnv({ LUXEBOTS_HOME: undefined }, () => {
+    assert.equal(home(), path.resolve(import.meta.dirname, "..", ".luxebots"));
+  });
+});
+
+test("settings_keep_aliases_and_the_cache_ttl", () => {
+  const s = new Settings(path.join(tmpDir(), "s", "settings.json"));
+  assert.match(s.describe(), /^no overrides/);
+  s.set("coder", "sonnet", "high");
+  s.setCacheTtl("1h");
+  assert.deepEqual(s.role("coder"), { model: "claude-sonnet-5-5", effort: "high" });
+  assert.equal(s.cacheTtl(), "1h");
+  assert.equal(
+    s.describe(),
+    "coder: claude-sonnet-5-5 / high\ncache: conversations stay cached for 1h",
+  );
+  s.set("coder", null);
+  assert.deepEqual(s.role("coder"), { model: null, effort: null });
+});
+
+test("users_hash_keys_and_know_who_holds_one", () => {
+  const u = new Users(path.join(tmpDir(), "users.json"));
+  const key = u.add("ann", true);
+  assert.deepEqual(u.who(key), { name: "ann", admin: true });
+  assert.equal(u.who("hc_nope"), null);
+  assert.throws(() => u.add("Bad Name"), /lowercase letters/);
+  assert.deepEqual(LOCAL, { name: "", admin: true });
+  assert.ok(u.remove("ann") && !u.remove("ann"));
+  assert.deepEqual(u.all(), []);
+});
+
+test("background_waits_for_every_task_even_a_failing_one", async () => {
+  const bg = new Background();
+  const seen: number[] = [];
+  const h = bg.spawn(async () => {
+    await new Promise((r) => setTimeout(r, 10));
+    seen.push(1);
+  });
+  bg.spawn(async () => {
+    throw new Error("boom");
+  });
+  await bg.waitIdle();
+  assert.deepEqual(seen, [1]);
+  assert.ok(h.done);
+});

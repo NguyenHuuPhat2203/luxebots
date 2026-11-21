@@ -1,0 +1,67 @@
+/**
+ * Where luxebots keeps its own state: self-contained next to the install, never inside a project.
+ *
+ * <install>/.luxebots  = the folder holding `src/` (override: LUXEBOTS_HOME)
+ *   claude/             Claude identity (CLAUDE_CONFIG_DIR), one login for every repo
+ *   settings.json       /settings per-role model and effort
+ *   session_costs.json  what each Claude session has cost so far (see ClaudeBrain)
+ *   agents/<name>/      custom personas and departments (/agents copy <role>)
+ *   projects/<slug>/    events.db + sessions.json of one repo; routines.json (src/routines.ts);
+ *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
+ *                       shots/<feature>/ QA's screenshots of the running app (src/browser.ts)
+ *   inbox.json, inbox.db, inbox.token, inbox-mock/   the Outlook inbox (see src/inbox.ts)
+ *   users.json          company server (`luxebots serve`): who may use it, keys hashed
+ *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty
+ */
+import { readdirSync } from "node:fs";
+import path from "node:path";
+
+export function home(): string {
+  return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", ".luxebots");
+}
+
+export function slug(text: string): string {
+  return text.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+/** Per-repo state folder, named after the resolved path (`D--Work-app`), like Claude does. */
+export function projectDir(repo: string): string {
+  return path.join(home(), "projects", slug(path.resolve(repo)));
+}
+
+/**
+ * Where the agents working in `repo` keep their memory (Claude Code's auto memory): the
+ * notes they write about the project and the human, read at the start of every session.
+ */
+export function memoryDir(repo: string): string {
+  return path.join(projectDir(repo), "memory");
+}
+
+/** The memory's files, `MEMORY.md` (the index Claude Code reads first) first. */
+export function memoryFiles(repo: string): string[] {
+  const dir = memoryDir(repo);
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => /\.md$/i.test(n));
+  } catch {
+    return [];
+  }
+  const key = (n: string) => [n !== "MEMORY.md", n] as const;
+  names.sort((a, b) => {
+    const [ka, kb] = [key(a), key(b)];
+    return ka[0] !== kb[0]
+      ? Number(ka[0]) - Number(kb[0])
+      : ka[1] < kb[1]
+        ? -1
+        : ka[1] > kb[1]
+          ? 1
+          : 0;
+  });
+  return names.map((n) => path.join(dir, n));
+}
+
+/** The memory file called `name`; null unless it is a plain `.md` name (no path). */
+export function memoryFile(repo: string, name: string): string | null {
+  const ok = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(name);
+  return ok ? path.join(memoryDir(repo), name) : null;
+}
