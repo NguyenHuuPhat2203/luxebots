@@ -114,6 +114,8 @@ Thay `task.cancel()` và `CancelledError` (chi tiết ở mục "Huỷ một lư
 
 - `dict` có key có thể trông như số nguyên: dùng `Map`, vì object JS xếp key số lên đầu. Key luôn là chữ: object thường được.
 - `sorted(xs, key=f)` thành `[...xs].sort(cmp)` với hàm so sánh rõ ràng (sort của JS ổn định). So sánh tuple: viết từng phần.
+- `sorted()` trên đối tượng `Path` (kết quả `glob`, `iterdir`, danh sách đường dẫn): trên Windows Python so sánh không phân biệt hoa thường. Dùng `comparePaths` (`compat`). `sorted()` trên chuỗi thường (tên trong `os.walk`, key) vẫn so theo code point.
+- `Path.resolve()` trên Windows trả đúng cách viết hoa thường trên đĩa và đi theo link: dùng `path.resolve` rồi `fs.realpathSync.native` (đường dẫn chưa có thì giữ bản `path.resolve`).
 - `//` thành `Math.floor(a / b)`. `%` khi toán hạng có thể âm: `((a % b) + b) % b`.
 - `set` thành `Set`. `collections.Counter` thành `Map<string, number>`.
 

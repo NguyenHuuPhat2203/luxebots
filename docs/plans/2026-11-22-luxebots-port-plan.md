@@ -231,7 +231,7 @@ export function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T
 **Interfaces — Produces:** `Inbox`, `INBOX_CHAT`, `DESK`, `DESK_FOR`, tên khác theo R3; `Inbox.command(arg): Promise<string>`, `round()`.
 
 **Ghi chú:**
-- Đăng nhập Microsoft bằng luồng device code viết với `fetch` (`/oauth2/v2.0/devicecode`, `/oauth2/v2.0/token`, làm mới token), thay `msal`. Token lưu `<home>/inbox.token` dạng JSON của luxebots, khoá bằng DPAPI qua PowerShell (`[Security.Cryptography.ProtectedData]`, phạm vi CurrentUser, dữ liệu đi qua stdin) trên Windows; nơi khác dùng quyền file `0600`.
+- Đăng nhập Microsoft như `acquire_token_interactive` của `msal` mà `inbox.py` dùng: luồng authorization code với PKCE, mở trình duyệt hệ thống, redirect về `http://localhost:<cổng>` do một server `node:http` tạm nghe; đổi code lấy token và làm mới token bằng `fetch` (`/oauth2/v2.0/authorize`, `/oauth2/v2.0/token`), thay `msal`. Không dùng device code: app Azure của người dùng chỉ khai redirect `http://localhost`. Token lưu `<home>/inbox.token` dạng JSON của luxebots, khoá bằng DPAPI qua PowerShell (`[Security.Cryptography.ProtectedData]`, phạm vi CurrentUser, dữ liệu đi qua stdin) trên Windows; nơi khác dùng quyền file `0600`.
 - Microsoft Graph bằng `fetch`. MCP server đọc mail qua `Client` của `@modelcontextprotocol/sdk` (stdio hoặc streamable HTTP).
 - Nguồn `mock` như Python.
 

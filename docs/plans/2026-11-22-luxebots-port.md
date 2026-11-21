@@ -29,7 +29,7 @@ Trong lúc chuyển, hrstcrew Python đóng băng: chỉ sửa lỗi. Tính năn
   - chạy: `@anthropic-ai/claude-agent-sdk@0.3.330`, `zod@4.6.7`, `@anthropic-ai/sdk@1.12.0`, `@modelcontextprotocol/sdk@1.32.2`, `playwright-core@1.65.1`;
   - dev: `typescript@7.0.2`, `@types/node@24`, `@biomejs/biome@2.6.8`;
   - web: đúng các gói và phiên bản trong `hrstcrew/ui/web/package-lock.json` (`npm ci`).
-- **Phần còn lại dùng thứ có sẵn:** `node:http` (server, SSE), `node:sqlite` (có FTS5, đã thử `unicode61 remove_diacritics 2`), `node:test`, `fetch`, `WebSocket`, `child_process`; đăng nhập Microsoft (device code) bằng `fetch` thay `msal`; DPAPI qua PowerShell thay `pywin32`.
+- **Phần còn lại dùng thứ có sẵn:** `node:http` (server, SSE), `node:sqlite` (có FTS5, đã thử `unicode61 remove_diacritics 2`), `node:test`, `fetch`, `WebSocket`, `child_process`; đăng nhập Microsoft (authorization code với PKCE qua trình duyệt, như `msal`) bằng `node:http` và `fetch` thay `msal`; DPAPI qua PowerShell thay `pywin32`.
 - **Chuyển sát bản gốc:** cùng module, cùng tầng, cùng tên khái niệm; quy ước chi tiết ở [2026-11-22-luxebots-porting-rules.md](2026-11-22-luxebots-porting-rules.md).
 - **Giữ nguyên tuyệt đối:** schema SQLite, key JSON trên đĩa, payload event, route và body HTTP, message SSE. Web UI không phải sửa logic; dữ liệu của hrstcrew đọc được.
 - **Đổi tên:** sản phẩm, CLI, home, biến môi trường, MCP server, cookie, model id trong VS Code: `hrstcrew` thành `luxebots` (bảng ở quy ước chuyển). File repo tự khai (`<repo>/.hrstcrew/checks.toml`) thành `<repo>/.luxebots/checks.toml`; repo chưa có file mới thì đọc file cũ, để repo đang dùng hrstcrew khỏi phải sửa.
