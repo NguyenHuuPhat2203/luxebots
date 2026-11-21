@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { signals, Undo } from "../src/undo.ts";
@@ -64,4 +64,22 @@ test("test_signals_point_at_an_edited_test_a_silenced_check_and_check_config", (
     "silences a check: api.py: x = 1  # noqa: E501",
   ]);
   assert.deepEqual(hints, ["adds tests: tests/test_new.py (+2)"]); // a new test is only worth knowing
+});
+
+test("test_keep_follows_a_link_to_the_workspace_and_keeps_dot_dot_names", () => {
+  const tmp = tmpDir();
+  const repo = path.join(tmp, "repo");
+  mkdirSync(repo);
+  write(path.join(repo, "..env.bak"), "old\n");
+  const link = path.join(tmp, "link");
+  symlinkSync(repo, link, "junction");
+  const kept = new Undo(path.join(tmp, "undo"), repo);
+  kept.keep(path.join(link, "new.py")); // a write reported through the link, file not there yet
+  kept.keep(path.join(repo, "..env.bak")); // in the repo, though its name starts with ".."
+  write(path.join(repo, "new.py"), "x\n");
+  write(path.join(repo, "..env.bak"), "new\n");
+  assert.deepEqual(
+    kept.diffs().map(([p]) => p),
+    ["new.py", "..env.bak"],
+  );
 });

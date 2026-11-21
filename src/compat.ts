@@ -11,6 +11,16 @@ export class KeyError extends Error {
   override name = "KeyError";
 }
 
+/** Python's `OSError`: why a file, a process or the network failed. */
+export class OSError extends Error {
+  override name = "OSError";
+}
+
+/** True for `OSError` and for Node system errors (ENOENT, EACCES, ECONNREFUSED, ETIMEDOUT...). */
+export function isOSError(e: unknown): boolean {
+  return e instanceof OSError || (e instanceof Error && "code" in e && typeof e.code === "string");
+}
+
 /** `datetime.now().isoformat(timespec="seconds")`: local time, `YYYY-MM-DDTHH:MM:SS`, no zone. */
 export function isoSeconds(d: Date = new Date()): string {
   const p = (n: number, width = 2) => String(n).padStart(width, "0");

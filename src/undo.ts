@@ -5,9 +5,34 @@
  * their own undo, and a file a shell command changes is not seen at all, as with Claude
  * Code's checkpoints. From the same copies: what the change shows a reviewer (`signals`).
  */
-import { mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "./compat.ts";
+
+/** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
+function resolveReal(p: string): string {
+  const full = path.resolve(p);
+  const rest: string[] = [];
+  let dir = full;
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(dir), ...rest);
+    } catch {
+      const parent = path.dirname(dir);
+      if (parent === dir) return full;
+      rest.unshift(path.basename(dir));
+      dir = parent;
+    }
+  }
+}
 
 type Manifest = Record<string, { before: string | null; after: string | null }>;
 
@@ -19,8 +44,9 @@ function isFile(p: string): boolean {
   }
 }
 
-// splitlines() breaks on these too (built from a string: the linter dislikes control characters in a literal)
-const LINE_END = new RegExp("\\r\\n|[\\n\\r\\v\\f\\x1c\\x1d\\x1e\\x85\\u2028\\u2029]");
+// splitlines() breaks on these control characters too
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters are the point
+const LINE_END = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
 /** Python's `bytes.decode("utf-8", "replace").splitlines()`. */
 function splitLines(buf: Buffer): string[] {
@@ -132,9 +158,11 @@ export class Undo {
    * outside the repo is not kept.
    */
   keep(file: string): void {
-    const full = path.resolve(this.cwd, file);
-    const rel = path.relative(path.resolve(this.cwd), full);
-    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return;
+    const full = resolveReal(path.resolve(this.cwd, file));
+    const rel = path.relative(resolveReal(this.cwd), full);
+    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      return;
+    }
     const posix = rel.split(path.sep).join("/");
     const files = this.load();
     if (posix in files) return;

@@ -4,14 +4,9 @@
  * back. The URL is the secret (whoever holds it can post to that channel): it is kept in the
  * harness's home and never echoed.
  */
-import { ValueError } from "./compat.ts";
+import { OSError, ValueError } from "./compat.ts";
 
 export const PREFIX = "https://hooks.slack.com/services/";
-
-/** Python's `OSError`: why a note did not arrive. */
-export class OSError extends Error {
-  override name = "OSError";
-}
 
 /**
  * `url` when it is a Slack incoming webhook; ValueError otherwise (a typo, or another

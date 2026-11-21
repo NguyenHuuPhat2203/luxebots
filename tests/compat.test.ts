@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { isoSeconds, KeyError, pyRound, sha256Hex, ValueError, which } from "../src/compat.ts";
+import {
+  isOSError,
+  isoSeconds,
+  KeyError,
+  OSError,
+  pyRound,
+  sha256Hex,
+  ValueError,
+  which,
+} from "../src/compat.ts";
 
 test("isoSeconds formats local time as YYYY-MM-DDTHH:MM:SS with no zone", () => {
   assert.equal(isoSeconds(new Date(2026, 10, 20, 11, 55, 47)), "2026-11-20T11:55:47");
@@ -47,4 +57,17 @@ test("ValueError and KeyError are Errors that carry their own name", () => {
   assert.equal(v.name, "ValueError");
   assert.equal(v.message, "bad");
   assert.equal(new KeyError("k").name, "KeyError");
+});
+
+test("isOSError is true for OSError and Node system errors, false for a plain Error", () => {
+  assert.equal(isOSError(new OSError("x")), true);
+  let fsError: unknown;
+  try {
+    readFileSync("D:/no/such/file/here");
+  } catch (e) {
+    fsError = e;
+  }
+  assert.equal(isOSError(fsError), true);
+  assert.equal(isOSError(new Error("x")), false);
+  assert.equal(isOSError("ENOENT"), false);
 });

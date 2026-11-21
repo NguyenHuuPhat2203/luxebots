@@ -6,7 +6,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { which } from "./compat.ts";
 
@@ -93,7 +93,13 @@ function files(repo: string): string[] {
   const walk = (dir: string, rel: string): boolean => {
     const dirs: string[] = [];
     const names: string[] = [];
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return true; // os.walk has no onerror: an unreadable folder is skipped
+    }
+    for (const e of entries) {
       let isDir = e.isDirectory();
       if (e.isSymbolicLink()) {
         try {

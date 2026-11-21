@@ -3,14 +3,10 @@
  * agents write turned into the HTML Telegram shows. The token is the secret (whoever holds it
  * is the bot): it stays out of every error.
  */
+import { OSError } from "./compat.ts";
 
 export const API = "https://api.telegram.org";
 export const LIMIT = 3500; // characters per message; Telegram takes 4096 after its own parsing
-
-/** Python's `OSError`: why a call failed. */
-export class OSError extends Error {
-  override name = "OSError";
-}
 
 /** Why a network call failed, without the URL (it holds the token). */
 function reason(e: unknown): string {
