@@ -5,13 +5,13 @@ Quay lại [core.md](core.md).
 
 ## Flow có cổng từ chat
 
-(2026-11-11, `lobby._say/_decide`, `orchestrator.waiting_gates`, `Orchestrator.decide`):
+(2026-11-11, `lobby._say/decide`, `orchestrator.waitingGates`, `Orchestrator.decide`):
 router đặt `flow`.
 
 - `start` = việc IT lớn cần spec + plan (tính năng mới, nhiều thành phần/file, API hay màn hình mới) → `orch.start_feature` với model/effort của lượt, chat nhận `feature <fid> started: …`.
 - `decide` = tin trả lời một cổng: router thấy danh sách `fid (gate <g>[ (task t)]: <request>)` của chat và chỉ **đề xuất** (`feature_id`, `approved`, `reason`).
 - Lobby chỉ thực thi khi chat có **đúng một** cổng đang chờ, hoặc tin nêu rõ id feature; còn lại hỏi "Which gate?" kèm danh sách, không bao giờ duyệt theo đoán.
-- Lệnh rõ ràng luôn chạy: `/approve [<fid>]` (bỏ id = cổng duy nhất của chat), `/reject <fid> <cần sửa gì>` (`Commands._gate`, không qua router).
+- Lệnh rõ ràng luôn chạy: `/approve [<fid>]` (bỏ id = cổng duy nhất của chat), `/reject <fid> <cần sửa gì>` (`Commands.gate`, không qua router).
 
 Mọi cách duyệt (web card, lời, lệnh, hộp chọn VS Code) đi qua `Orchestrator.decide`:
 
@@ -19,15 +19,15 @@ Mọi cách duyệt (web card, lời, lệnh, hộp chọn VS Code) đi qua `Orc
 - ghi chat + nơi gửi vào `Links`,
 - trả câu "spec approved"/"plan rejected: …".
 
-Trong chat VS Code mỗi agent của feature chỉ còn `▸ role · fid` và `✓ role · fid · N tools · $ · thời gian` (`_Lines._feature_agent`), rồi phiếu cổng.
+Trong chat VS Code mỗi agent của feature chỉ còn `▸ role · fid` và `✓ role · fid · N tools · $ · thời gian` (`Lines.featureAgent`), rồi phiếu cổng.
 
 ## Hộp chọn cổng
 
 (2026-11-11):
 
 - web: phiếu ở đầu panel là danh sách 2 mục Approve / Reject (chuột, hoặc ↑↓ + Enter; Reject mở ô "cần sửa gì", Esc lùi), giữ details và sửa spec/plan; palette có `/approve`, `/reject` mở danh sách feature đang chờ.
-- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`_gate_question`: các câu hỏi mở của spec nếu có, rồi Approve/Reject với `allowFreeformInput: false`)
-  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`_EditorTurn.gates` → `gate_answer`).
+- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`gateQuestion`: các câu hỏi mở của spec nếu có, rồi Approve/Reject với `allowFreeformInput: false`)
+  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.gates` → `gateAnswer`).
 - Approve duyệt ngay.
 - Reject gửi thêm một hộp chỉ có ô nhập "cần sửa gì" (`ask["rejecting"]`, giống web): có chữ thì reject kèm lý do đó, bỏ qua thì quay lại Approve/Reject như Esc trên web.
 - Chỉ một lựa chọn được bấm mới duyệt; bỏ qua (hoặc auto-reply/Autopilot, chỉ trả free text) thì cổng vẫn chờ và chat nhắc lệnh.
@@ -47,14 +47,14 @@ Feature nào có `waiting` (kể cả cổng change) thì phiếu duyệt (AskCa
 ## Sửa spec/plan tại cổng
 
 `AskHuman.data` mang object; card có nút `edit` (JSON).
-Approve gửi `output` → `_on_spec_approved`/`_on_plan_approved` thay bản của agent (plan được validate ở server, 400 nếu sai).
+Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của agent (plan được validate ở server, 400 nếu sai).
 
 ## Sự kiện có cấu trúc, không đọc chữ
 
 (2026-11-11):
 không lớp nào suy trạng thái từ câu chữ.
 
-- `Orchestrator.on_state` (sau mỗi event) đẩy `{type:"state", state, cost_usd, chat}` và, khi người trả lời cổng, `{type:"decision", gate, task_id, approved}` (không lưu log).
+- `Orchestrator.onState` (sau mỗi event) đẩy `{type:"state", state, cost_usd, chat}` và, khi người trả lời cổng, `{type:"decision", gate, task_id, approved}` (không lưu log).
 - `GET /api/features` có `waiting {gate, task_id}` và `chat`.
 - Chat VS Code theo feature qua `state.chat` (thay regex `feature <fid>` trên note), lượt kết thúc khi không còn agent nào của feature đang chạy (`Orchestrator.running`, đếm job) thay vì đoán "HALTED"/"deployed" trong text.
 - Từ CLI:
@@ -62,13 +62,13 @@ không lớp nào suy trạng thái từ câu chữ.
   - tool lỗi (`ToolResultBlock.is_error`) → `tool_result.input.is_error`;
   - kết quả `StructuredOutput` ẩn theo id call (thay "Structured output provided");
   - mảnh JSON tham số tool gắn `input = {json: true}` (thay cờ đoán ranh giới khối).
-- Nguồn chat (`web`/`vscode`) lấy từ `chat_source()` một chỗ.
+- Nguồn chat (`web`/`vscode`) lấy từ `chatSource()` một chỗ.
 - Một endpoint log cho mọi kênh: `GET /api/log?channel=`.
 - Văn phòng 3D đóng cổng theo `decision`, đóng hết theo `state=halted`/`reset`.
 
 ## Memory trên phiếu cổng
 
-Agent trong flow ghi fact và xin thôi đúng fact cũ, nhưng mọi thứ đó chờ cổng của task (xem [agents.md](agents.md)). Khi hỏi người, `_execute` nối vào text của phiếu mục `Memory (kept if you approve):` (`Graph.pending_text`): dòng `+ #41 project: <text> (about <names>; <source>)` cho mỗi fact chờ, dòng `- #18 "<text>": <why>` cho mỗi lời xin thôi (`why` đã chứa `replaced by #n`). Fact và lời xin không thuộc task nào đi theo cổng kế tiếp của feature, loại nào cũng được.
+Agent trong flow ghi fact và xin thôi đúng fact cũ, nhưng mọi thứ đó chờ cổng của task (xem [agents.md](agents.md)). Khi hỏi người, `execute` nối vào text của phiếu mục `Memory (kept if you approve):` (`Graph.pendingText`): dòng `+ #41 project: <text> (about <names>; <source>)` cho mỗi fact chờ, dòng `- #18 "<text>": <why>` cho mỗi lời xin thôi (`why` đã chứa `replaced by #n`). Fact và lời xin không thuộc task nào đi theo cổng kế tiếp của feature, loại nào cũng được.
 
 Khi cổng được trả lời, `_remember` gọi `Graph.settle` cho từng quyết định mới (theo feature và task của cổng):
 
@@ -79,7 +79,7 @@ Khi cổng được trả lời, `_remember` gọi `Graph.settle` cho từng quy
 
 ## Vòng đời
 
-(`ui/commands.py`):
+(`ui/commands.ts`):
 
 - `/clear` (lobby: xoá lịch sử + session lead, cost không có),
 - `/new` (session lead mới, giữ lịch sử),

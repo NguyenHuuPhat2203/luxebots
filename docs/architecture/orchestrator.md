@@ -37,10 +37,10 @@ Sơ đồ trên là flow có sẵn. Repo có thể bỏ bước (spec, qa, secur
 
 | Module | Pattern | Vai trò |
 | --- | --- | --- |
-| `orchestrator/state.py` | State (bảng `(State, EventKind) → handler`), Command (`Action`) | `step(feature, event) -> [Action]` thuần. `Feature.replay(events)` dựng lại state. |
-| `orchestrator/store.py` | Event sourcing | `EventStore` SQLite append-only; state = fold(events). |
-| `orchestrator/ports.py` | Port/Adapter | `HumanChannel` (Slack), `Infra` (staging, deploy) + fakes. |
-| `orchestrator/service.py` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; agent chạy nền, kết quả quay lại thành event. |
+| `orchestrator/state.ts` | State (bảng `(State, EventKind) → handler`), Command (`Action`) | `step(feature, event) -> [Action]` thuần. `Feature.replay(events)` dựng lại state. |
+| `orchestrator/store.ts` | Event sourcing | `EventStore` SQLite append-only; state = fold(events). |
+| `orchestrator/ports.ts` | Port/Adapter | `HumanChannel` (Slack), `Infra` (staging, deploy) + fakes. |
+| `orchestrator/service.ts` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; agent chạy nền, kết quả quay lại thành event. |
 
 Luồng một event:
 
@@ -81,11 +81,11 @@ QA và security (`ReviewAgent`, rubric review của Codex) trả `{findings: [{t
 
 ## Chạy tiếp sau restart
 
-(2026-11-17, `state.in_flight`, `Orchestrator.resume`, `server.lifespan`)
+(2026-11-17, `state.inFlight`, `Orchestrator.resume`, `server.lifespan`)
 
 Server dừng giữa lúc agent đang chạy thì event `AGENT_FINISHED` không bao giờ tới. Trước đây feature đứng yên tới khi `/delete` chạy lại từ đầu.
 
-- `in_flight(feature_id, events)` (thuần): replay log, ghi lại mỗi việc được giao (`RunAgent` theo `(role, task_id)`, `BringUpStaging`, `Deploy`) và gạch đi khi event trả lời nó tới. Phần còn lại là việc bị cắt. Feature đang chờ cổng, `HALTED` hoặc `DEPLOYED` thì không có gì.
+- `inFlight(feature_id, events)` (thuần): replay log, ghi lại mỗi việc được giao (`RunAgent` theo `(role, task_id)`, `BringUpStaging`, `Deploy`) và gạch đi khi event trả lời nó tới. Phần còn lại là việc bị cắt. Feature đang chờ cổng, `HALTED` hoặc `DEPLOYED` thì không có gì.
 - `Orchestrator.resume()` giao lại đúng các việc đó, kèm ghi chú `picking up after a restart: <role>`. Hai coder đang chạy song song mà một người đã xong thì chỉ người bị cắt chạy lại.
 - Agent được báo trong đề bài là nó bị cắt giữa chừng: session của nó dừng ở lượt hoàn tất gần nhất, còn file nó đã viết vẫn nằm trên đĩa, nên phải đọc lại trước khi làm.
 - Feature đang có việc chạy trong tiến trình này thì bỏ qua, nên gọi lại không chạy trùng.
@@ -105,15 +105,15 @@ Server dừng giữa lúc agent đang chạy thì event `AGENT_FINISHED` không 
 
 Idempotency: Slack retry cùng `trigger_id` → bỏ qua nếu `(feature, gate, task_id)` đã có APPROVED/REJECTED sau lần hỏi gần nhất.
 
-`SlackChannel(HumanChannel)` dùng `urllib.request` (stdlib), không thêm SDK. Endpoint nhận interaction: FastAPI hoặc `http.server`, quyết khi code.
+`SlackChannel(HumanChannel)` dùng `fetch` của Node, không thêm SDK. Endpoint nhận interaction: `node:http`, quyết khi code.
 
 ## Infra (chưa code)
 
-- `bring_up_staging`: `docker compose up` từ bản mới nhất mỗi repo, chờ health check, ghi lại `ReleaseSet` (commit mỗi repo) vào payload `STAGING_READY`.
+- `bringUpStaging`: `docker compose up` từ bản mới nhất mỗi repo, chờ health check, ghi lại `ReleaseSet` (commit mỗi repo) vào payload `STAGING_READY`.
 - `deploy`: deploy đúng `ReleaseSet` đã pass; rollback = deploy `ReleaseSet` trước.
 
 ## Giới hạn hiện tại
 
-- State của feature giữ trong RAM giữa các event (`Orchestrator._features`, khoá theo số event và id event cuối của nó trong log): chỉ replay lại khi log đổi ngoài tiến trình này. Feature trả về từ `feature()` là dùng chung, chỉ đọc; `handle` bước trên một bản sao.
+- State của feature giữ trong RAM giữa các event (`Orchestrator.features`, khoá theo số event và id event cuối của nó trong log): chỉ replay lại khi log đổi ngoài tiến trình này. Feature trả về từ `feature()` là dùng chung, chỉ đọc; `handle` bước trên một bản sao.
 - Chưa có git: `Changeset` chỉ là mô tả; mở PR/merge là việc của adapter sau.
 - Lỗi tạm thời của agent được thử lại (5, 20, 60 giây), hết quota thì chờ tới giờ reset, lượt treo bị dừng sau 20 phút im lặng hoặc 3 giờ: xem "Retry và giới hạn thời gian" trong [agents.md](agents.md).

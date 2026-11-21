@@ -25,7 +25,7 @@ Python:
 
 OS đến từ khối môi trường trong prompt preset của Claude Code (xem "GĐ1 nâng chất lượng").
 
-`SandboxPolicy` chặn cứng (Claude Code `disallowed_tools`, đường web):
+`SandboxPolicy` chặn cứng (Claude Code `disallowedTools`, đường web):
 
 - `git push/commit/reset/checkout/switch/restore/stash/rebase/merge/clean`, `rm -r`, `rm -fr`, `sudo`, `curl/wget`;
 - Windows không có sandbox OS.
@@ -38,15 +38,15 @@ Plan prompt liệt kê tool từng role để không giao việc role không là
 
 ## Retry và giới hạn thời gian
 
-(`Limits.retry_backoff_s`, `Orchestrator._run_agent`, `Agent._watched`, giới hạn thời gian từ 2026-11-18)
+(`Limits.retry_backoff_s`, `Orchestrator.runAgent`, `Agent.watched`, giới hạn thời gian từ 2026-11-18)
 
 - Lỗi tạm thời của một agent trong feature (`AgentError`/`BrainError`: provider lỗi, CLI chết, lượt bị dừng vì giới hạn thời gian) được thử lại sau 5, 20 rồi 60 giây, mỗi lần một ghi chú `retry n/3`; hết lượt thì `AGENT_FAILED` → `HALTED` kèm lý do.
 - Coder được thử lại thì đề bài có thêm một câu: lần trước dừng giữa chừng, thứ đã ghi vẫn trên đĩa, đọc lại trước khi làm.
-- Hết quota của subscription thì chờ tới giờ reset (`_wait_rate_limit`), không đốt lượt thử lại.
+- Hết quota của subscription thì chờ tới giờ reset (`waitRateLimit`), không đốt lượt thử lại.
 - Lỗi parse hay plan sai thì `HALTED` ngay, không thử lại.
 - Mỗi lượt agent (của feature, developer ở lobby, routine, router) có hai giới hạn thời gian:
-  - `idle_s` = 20 phút không có dấu hiệu làm việc (không chữ, không tool call, không kết quả);
-  - `run_s` = 3 giờ cho cả lượt.
+  - `idleS` = 20 phút không có dấu hiệu làm việc (không chữ, không tool call, không kết quả);
+  - `runS` = 3 giờ cho cả lượt.
 - Quá một trong hai thì lượt bị huỷ và thành `AgentError` (`no sign of work for 20 min: stopped`, `still running after 3 h: stopped`):
   - trong feature: được thử lại như trên;
   - ở lobby: thành ghi chú `developer could not finish`;
@@ -68,35 +68,35 @@ theo cách Cursor / Claude Code / Devin làm, một agent duy nhất ghi code (R
 - developer sửa bug thật trong phạm vi (tối đa 2 vòng review) rồi tự chạy test, cả test mới;
 - repo có khai báo lệnh kiểm thì Stop hook chạy chúng trước khi developer dừng, đỏ thì gửi nó lại (tối đa 3 lần): xem "Developer ở lobby sửa tới khi xanh" trong [harness-loop.md](harness-loop.md).
 
-Chắc chắn có crew: `BrainRequest.after_edits` + Stop hook (`brain._Crew`):
+Chắc chắn có crew: `BrainRequest.after_edits` + Stop hook (`brain.Crew`):
 
 - agent chính đã ghi file (không tính file của subagent và `.gitignore` trong `.venv/`) mà chưa spawn đủ thì bị gửi lại một lần, kèm tên còn thiếu.
 
 Mô tả subagent có "Use proactively …" theo docs Claude Code (sub-agents, "Understand automatic delegation").
 
-Chạy thật 2026-11-11 (haiku, repo nháp): sửa `app.py` → `review` 10,2–13,3 s và `test` 11,3–18,5 s chạy chồng nhau → tạo `.venv`, pytest pass, $0.007.
+Chạy thật 2026-11-11 (haiku, repo nháp): sửa `app.ts` → `review` 10,2–13,3 s và `test` 11,3–18,5 s chạy chồng nhau → tạo `.venv`, pytest pass, $0.007.
 
 Việc lớn đi flow có cổng (xem "Flow có cổng từ chat" trong [lobby-and-gates.md](lobby-and-gates.md)).
 
 Model: `/settings software-engineer` > composer chọn tay > router > default.
 
-Model riêng cho crew (2026-11-16, `Lobby._own_model`): `/settings review <model>` hoặc `/settings test <model>`.
+Model riêng cho crew (2026-11-16, `Lobby.ownModel`): `/settings review <model>` hoặc `/settings test <model>`.
 Mặc định subagent dùng model của developer; đặt `review` sang model khác để bên soi không cùng điểm mù với bên viết.
 Soi bằng model của hãng khác: Codex chạy được các role chỉ đọc trong flow (xem "Codex" bên dưới); crew là subagent bên trong Claude Code nên không đặt sang Codex được.
 
 Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/skills/` (xem "/learn" trong [harness-loop.md](harness-loop.md)).
 
-**Lái khi đang làm** (2026-11-17, `Lobby.tell`, `BrainRequest.follow_ups`, `brain._prompt`), như OpenMausBot:
+**Lái khi đang làm** (2026-11-17, `Lobby.tell`, `BrainRequest.follow_ups`, `brain.prompt`), như OpenMausBot:
 
 - Mọi chat (web hoặc VS Code): tin gõ lúc developer của chat đang làm không chờ hết lượt mà vào hàng đợi của lượt đó; brain gửi nó thành user message kế tiếp trong cùng lượt. Claude Code đọc tin ngay khi tool call đang chạy xong; tin tới đúng lúc lượt vừa xong thì thành một lượt nữa trong cùng run.
-- Kết quả của run về rồi thì luồng tin đóng; tin chưa kịp đọc thành một lượt nữa của chat (qua router), chạy ngay trong lượt này (`_develop` gọi `_turn`), với cùng bộ tool, nên response VS Code đang mở mang luôn nó.
+- Kết quả của run về rồi thì luồng tin đóng; tin chưa kịp đọc thành một lượt nữa của chat (qua router), chạy ngay trong lượt này (`_develop` gọi `turn`), với cùng bộ tool, nên response VS Code đang mở mang luôn nó.
 - Dòng tin đó hiện nhãn `while it works` (`told` trong tin `human`).
 - VS Code: "Steer with message" của nó đi vào lượt đang chạy, xem "Lái khi đang làm" trong [vscode.md](vscode.md). Lệnh `/` không bao giờ đi vào lượt đang chạy.
 - Đã chạy thật (2026-11-17, haiku): tin "kết thúc bằng PINEAPPLE" gửi lúc tool Glob đang chạy, agent làm theo ngay trong câu trả lời đó.
 
 ## Codex: não thứ hai
 
-(2026-11-17, `hrstcrew/codex.py`), như "second opinion from another model" của OpenMausBot:
+(2026-11-17, `src/codex.ts`), như "second opinion from another model" của OpenMausBot:
 
 - `/settings <role> codex` (model mặc định của Codex) hoặc `codex:<model>` → `Task.model` → `WithCodex` gửi lượt đó sang `CodexBrain` (một process `codex exec --json` mỗi lượt), lượt khác sang `ClaudeBrain`.
 - Chỉ role đọc: business-analyst, tech-lead, quality-assurance, devops-engineer, router. `/settings` từ chối coder và crew; `CodexBrain` từ chối request có tool ghi hoặc Bash. Luôn `-s read-only`.
@@ -104,12 +104,12 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 - Session: `codex:<thread>`, lượt sau `codex exec resume`. Đổi role qua lại giữa hai hãng thì hội thoại bắt đầu lại: không bên nào resume hội thoại của bên kia.
 - Lượt đầu: system prompt nối trước instruction (`codex exec` không có cờ cho nó). `output_schema` → `--output-schema`. Tool của harness (trình duyệt của QA, tool editor cho mượn) không có ở đây: prompt có một dòng nói vậy. Subagent bị bỏ: tech-lead trên Codex lập plan mà không hỏi team.
 - Chi phí $0: gói ChatGPT không báo giá; token vào `usage` (input gồm cả phần cache).
-- Server công ty không có Codex (`WithCodex(..., None)`): nó sẽ chạy trên đĩa của server.
+- Server công ty không có Codex (`new WithCodex(brain, null)`): nó sẽ chạy trên đĩa của server.
 - Chưa chạy thật (2026-11-17): login Codex CLI trên máy này đã hết hạn (`refresh_token_invalidated`). Chưa kiểm: sandbox read-only có chặn ghi trên Windows không, Codex có nhận schema review chặt không, dạng sự kiện JSONL (`agent_message`, `command_execution`, `turn.completed`) có khớp test không. Kiểm những điều này trước khi đặt role nào sang Codex.
 
 ## Bộ nhớ của agent
 
-(2026-11-17, `home.memory_dir`, `ClaudeBrain`), như memory xem và sửa được của OpenMausBot:
+(2026-11-17, `home.memoryDir`, `ClaudeBrain`), như memory xem và sửa được của OpenMausBot:
 
 - Dùng auto memory của Claude Code: agent tự ghi điều học được (người sửa sai, ý thích của người, điều về project mà code không nói), mỗi session đọc lại `MEMORY.md` (200 dòng đầu) và các file chủ đề.
 - Harness chỉ định thư mục qua `--settings` (`autoMemoryDirectory`): `<home>/projects/<slug>/memory/`, chung cho mọi agent chạy như Claude Code trong repo đó. Router và agent inbox (`claude_code=False`) không có bộ nhớ; role không có Write (reviewer) chỉ đọc.
@@ -118,7 +118,7 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 - Server công ty: thư mục bộ nhớ nằm trên server; `/memory` chỉ chỗ web UI (đồ thị thì `/memory` trả tổng quan, vì graph cũng nằm trên server).
 - Đã chạy thật (2026-11-17, haiku): "nhớ là luôn trả lời tiếng Việt" → `MEMORY.md` và `response-language-vietnamese.md` trong đúng thư mục đó.
 
-### Đồ thị bộ nhớ (`memory.py`)
+### Đồ thị bộ nhớ (`memory.ts`)
 
 (2026-11-20, giai đoạn 1 và 2: nối vào orchestrator và lobby, rồi dọn dẹp và routine; `docs/plans/2026-11-19-memory-graph.md`)
 
@@ -134,7 +134,7 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 ## COMMON.md
 
 (2026-11-06, `personas/COMMON.md`):
-quy tắc chung cho mọi role kể cả department custom, nối vào sau persona trong `Agent._turn` (copy persona không bỏ được), và từ 2026-11-11 nối cả vào prompt của mọi subagent (consultant của tech-lead, crew của developer, consultant custom).
+quy tắc chung cho mọi role kể cả department custom, nối vào sau persona trong `Agent.turn` (copy persona không bỏ được), và từ 2026-11-11 nối cả vào prompt của mọi subagent (consultant của tech-lead, crew của developer, consultant custom).
 
 Gồm 2 dòng chính sách Anthropic AUP:
 
@@ -143,7 +143,7 @@ Gồm 2 dòng chính sách Anthropic AUP:
 
 ## Router
 
-(2026-11-10, `agents.RouterAgent`, `lobby._route`; thay conversationalist):
+(2026-11-10, `agents.RouterAgent`, `lobby.route`; thay conversationalist):
 input đi vào router trước, router không phải thành viên đội và không nói gì.
 
 - 1 call haiku 5.5 low, không tool, **stateless** (`Agent.stateless`: không resume, không lưu session), persona `personas/router/` → JSON `{department, model, effort, flow, feature_id, approved, reason}`.
@@ -152,13 +152,13 @@ input đi vào router trước, router không phải thành viên đội và kh�
 - Router chạy với mọi tin (2026-11-11: bỏ đường tắt "không có gì để quyết", vì router còn quyết flow).
 - Transcript chỉ thấy `▶ you <tin>` rồi tới agent đích; UI chỉ nhận `rate_limit` của router (thanh quota).
 - Model: `/settings software-engineer` > composer chọn tay > router > default; model của router: `/settings router` > haiku/low.
-- Test chạy với `HRSTCREW_HOME` tạm (`tests/conftest.py`), không đọc `.hrstcrew/agents` thật.
+- Test chạy với `LUXEBOTS_HOME` tạm (`tests/setup.ts`), không đọc `.luxebots/agents` thật.
 
 ## Persona = file
 
-(`hrstcrew/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 role kể cả router, cộng `developer/`, `review/`, `test/`):
-rules của kind nằm trong BEHAVIOR.md, code chỉ append fact (tool per role, danh sách phòng ban) + `_NARRATE`.
-`/agents copy <role>` chép 1:1 sang `.hrstcrew/agents/<role>/` (+ `agent.json {"role"}`) → override sống ngay; không copy thì default y nguyên.
+(`src/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 role kể cả router, cộng `developer/`, `review/`, `test/`):
+rules của kind nằm trong BEHAVIOR.md, code chỉ append fact (tool per role, danh sách phòng ban) + `NARRATE`.
+`/agents copy <role>` chép 1:1 sang `.luxebots/agents/<role>/` (+ `agent.json {"role"}`) → override sống ngay; không copy thì default y nguyên.
 
 ## GĐ1 nâng chất lượng
 
@@ -166,10 +166,10 @@ rules của kind nằm trong BEHAVIOR.md, code chỉ append fact (tool per role,
 
 1. **Chạy như Claude Code trong repo** (`BrainRequest.claude_code`, `ClaudeBrain.run`):
    - system prompt = preset `claude_code` + `append` persona (giữ hướng dẫn tool/phạm vi/kiểm chứng của Claude Code và khối môi trường có OS, đo +2.760 token/lượt),
-   - `setting_sources=["project"]` (CLAUDE.md, `.claude/rules`, hooks, agents, skills của repo; không đọc `~/.claude`),
+   - `settingSources=["project"]` (CLAUDE.md, `.claude/rules`, hooks, agents, skills của repo; không đọc `~/.claude`),
    - skill của repo (`.claude/skills/<name>/SKILL.md`, thêm tool `Skill` khi có; skill có sẵn của CLI ẩn vì có cái sửa settings),
    - `includeGitInstructions: false`.
-   - Router giữ prompt riêng, không đọc repo (`claude_code = False`).
+   - Router giữ prompt riêng, không đọc repo (`claude_code: false`).
    - Claude Code không đọc `AGENTS.md` khi đã có `CLAUDE.md`: repo dùng dòng `@AGENTS.md` trong `CLAUDE.md`.
 2. **Spec kiểm được** (`Spec`, `Criterion`, `Question`, `Verify`):
    - tiêu chí Given/When/Then kèm `verify: read|run|human`, tối đa 3 câu hỏi có lựa chọn đề xuất;
@@ -179,7 +179,7 @@ rules của kind nằm trong BEHAVIOR.md, code chỉ append fact (tool per role,
    - `Changeset.status = changed|no_change` (không cần đổi là kết quả hợp lệ),
    - `files` do harness lấy từ lần gọi tool ghi thành công (`CoderAgent.run`: Edit/Write và tool VS Code, apply_patch),
    - luật phạm vi kiểu Codex (sửa đúng gốc, không sửa bug không liên quan, chỉ sửa file của task).
-4. **Review theo rubric Codex** (`Finding`, `Report`, `Limits.block_*`), **chặn vòng lặp**, **re-review khoanh vùng**, **coder chạy tuần tự trừ khi file không giao nhau**: xem `orchestrator.md` mục "Review" và "Plan và DAG".
+4. **Review theo rubric Codex** (`Finding`, `Report`, `Limits.block*`), **chặn vòng lặp**, **re-review khoanh vùng**, **coder chạy tuần tự trừ khi file không giao nhau**: xem `orchestrator.md` mục "Review" và "Plan và DAG".
 
 Chạy thật với haiku 2026-11-11 trên repo tạm:
 

@@ -5,31 +5,31 @@ Quay lại [core.md](core.md).
 
 ## CLI + home
 
-(2026-11-06, `hrstcrew/home.py`):
+(2026-11-06, `src/home.ts`):
 
-- Package đổi tên `harness` → `hrstcrew`.
-- `hrstcrew [--port]` (console script, = `python -m hrstcrew.ui`).
+- Package đổi tên `harness` → `luxebots`; bản TypeScript chạy thẳng bằng Node 24, không có bước build cho server.
+- `luxebots [--port]` = `node src/cli.ts [--port]` (`npm start`); `node src/cli.ts serve`, `user`, `import` xem [core.md](core.md).
 - Không có cờ `--repo` (bỏ 2026-11-16): chat từ VS Code dùng workspace đang mở; còn lại (chat gõ trong web UI) dùng project mặc định `workspaces/` dưới thư mục khởi động (tự tạo nếu chưa có).
-- State tự chứa **cạnh chỗ cài**: `<checkout>/.hrstcrew/` (thư mục chứa package `hrstcrew/`; đổi bằng `HRSTCREW_HOME`):
+- State tự chứa **cạnh chỗ cài**: `<checkout>/.luxebots/` (thư mục chứa `src/`; đổi bằng `LUXEBOTS_HOME`):
   - `claude/` identity (login 1 lần), `settings.json`, `agents/` dùng chung mọi repo;
   - `projects/<slug-của-repo>/events.db + sessions.json` theo từng repo.
 - Không ghi gì vào repo.
-- MCP server in-process tên `hrstcrew` (`mcp__hrstcrew__start_feature`).
+- MCP server in-process tên `luxebots` (`mcp__luxebots__start_feature`).
 
 ## Identity riêng
 
-(`hrstcrew/auth.py`):
+(`src/auth.ts`):
 
-- `CLAUDE_CONFIG_DIR=~/.hrstcrew/claude` cho mọi process `claude` (qua `ClaudeAgentOptions.env`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
+- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `ClaudeAgentOptions.env`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
 - Lệnh `/` trong ô chat (cùng `POST /api/lobby`) không tới agent: `/login` (hiện link OAuth), `/code <mã>`, `/status`, `/logout`, `/settings`, `/clear`, `/new`, `/compact`, `/delete <fid>`.
 - Nói với lead khi chưa login → 409.
 
 ## Login: subscription hoặc Anthropic API key, chỉ một
 
-(2026-11-10, `auth.py`, `ui/commands.py`, `web/src/CommandBox.tsx`):
+(2026-11-10, `auth.ts`, `ui/commands.ts`, `web/src/CommandBox.tsx`):
 
 - `/login subscription` → xoá key, nếu chưa đăng nhập thì OAuth (`/code`).
-- `/login api <key>` → kiểm tra bằng 1 call `GET /v1/models` (401 → từ chối, giữ nguyên subscription) → `claude auth logout` trên `.hrstcrew/claude` → lưu `.hrstcrew/anthropic_api_key` → `ANTHROPIC_API_KEY` trong `ClaudeAuth.env` (dict `ClaudeBrain` giữ tham chiếu: lượt sau dùng luôn).
+- `/login api <key>` → kiểm tra bằng 1 call `GET /v1/models` (401 → từ chối, giữ nguyên subscription) → `claude auth logout` trên `.luxebots/claude` → lưu `.luxebots/anthropic_api_key` → `ANTHROPIC_API_KEY` trong `ClaudeAuth.env` (dict `ClaudeBrain` giữ tham chiếu: lượt sau dùng luôn).
 - Không bao giờ có 2 credential cùng lúc; `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` của host bị để rỗng cho process `claude` (rỗng = không đặt).
 - Login Claude Code của host (`~/.claude`) không bị đọc hay sửa: mọi lệnh `claude` chạy với `CLAUDE_CONFIG_DIR` riêng.
 - `/logout` đăng xuất cách đang dùng.
@@ -38,7 +38,7 @@ Quay lại [core.md](core.md).
 
 ## /settings
 
-(`hrstcrew/settings.py`, `.hrstcrew/settings.json`):
+(`src/settings.ts`, `.luxebots/settings.json`):
 
 - `/settings <role> <model|sonnet|opus|haiku> [low|medium|high]`, `/settings <role> default`.
 - `/settings <role> codex` hoặc `codex:<model>`: role chỉ đọc (business-analyst, tech-lead, quality-assurance, devops-engineer, router) chạy trên Codex CLI, dùng login Codex của người dùng ở `~/.codex`; coder và crew bị từ chối. Xem "Codex" trong [agents.md](agents.md).
@@ -48,7 +48,7 @@ Quay lại [core.md](core.md).
 ## Quota
 
 `RateLimitEvent` của SDK → `TraceEvent(kind=rate_limit)`.
-Orchestrator giữ `rate_limit` cuối, `_wait_rate_limit` ngủ tới `resets_at` khi `rejected` thay vì đốt retry.
+Orchestrator giữ `rate_limit` cuối, `waitRateLimit` ngủ tới `resets_at` khi `rejected` thay vì đốt retry.
 `GET /api/status`; sidebar hiện thanh quota.
 
 ## Model/effort per feature
@@ -62,14 +62,14 @@ Chat và lobby dùng cùng lựa chọn.
 
 - Claude Code tính chi phí của một session từ lúc nó bắt đầu: khi resume, `total_cost_usd` và cả `max_budget_usd` gồm mọi lượt trước (đo với CLI 2.1.322: ba lượt resume báo $0.000045, $0.000093, $0.000144; lượt resume với budget $0.0001 dừng `error_max_budget_usd`).
 - Trước đây mỗi lượt bị tính lại cả quá khứ (cột chi phí danh sách chat, `Feature.cost_usd`, dòng `$` trong VS Code) và một chat dài sẽ chết khi tổng vượt budget.
-- `ClaudeBrain` giữ tổng của từng session (`_totals`, ghi ra `session_costs.json`): `BrainResult.cost_usd` và dòng `result` chỉ còn phần lượt này thêm vào (`_since`), budget truyền cho CLI = tổng cũ + budget của lượt.
+- `ClaudeBrain` giữ tổng của từng session (`totals`, ghi ra `session_costs.json`): `BrainResult.cost_usd` và dòng `result` chỉ còn phần lượt này thêm vào (`since`), budget truyền cho CLI = tổng cũ + budget của lượt.
 - Session có trước sổ này: lượt đầu sau khi nâng cấp vẫn bị tính cả quá khứ một lần.
 
 ## Project theo workspace
 
-(2026-11-06, `ui/server.py` `Project`/`build_project`):
+(2026-11-06, `ui/server.ts` `Project`/`buildProject`):
 
-- Mỗi repo = 1 `Project` (orchestrator, lobby, context, events.db, sessions.json riêng trong `~/.hrstcrew/projects/<slug>/`).
+- Mỗi repo = 1 `Project` (orchestrator, lobby, context, events.db, sessions.json riêng trong `~/.luxebots/projects/<slug>/`).
 - CLI build 1 cho project mặc định `workspaces/`; `/v1/chat/completions` đọc workspace VS Code gửi:
   - Ask: `Current working directory` trong `<environment_context>` ở system prompt;
   - Agent: `the following folders:\n- <path>` trong `<workspace_info>` ở user message đầu;

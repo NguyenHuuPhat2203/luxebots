@@ -6,9 +6,9 @@ Quay lại [core.md](core.md).
 
 ## Lệnh kiểm do repo khai báo (GĐ2)
 
-(2026-11-16, `hrstcrew/checks.py`, `Orchestrator._checks`, `state._on_change_done`)
+(2026-11-16, `src/checks.ts`, `Orchestrator.checks`, `state.onChangeDone`)
 
-Repo khai báo lệnh trong `<repo>/.hrstcrew/checks.toml`; harness chạy, model không chọn lệnh và không bỏ qua được:
+Repo khai báo lệnh trong `<repo>/.luxebots/checks.toml`; harness chạy, model không chọn lệnh và không bỏ qua được:
 
 ```toml
 auto_approve_change = false   # true: thay đổi qua hết lệnh kiểm thì cổng change tự qua
@@ -18,9 +18,10 @@ run = ".venv/Scripts/python -m pytest -q"   # hoặc danh sách: ["npm", "test"]
 timeout = 300                               # giây, mặc định 300
 ```
 
-- Dùng TOML vì có sẵn trong stdlib (`tomllib`); kế hoạch cũ ghi `checks.yaml`.
+- Repo của hrstcrew chỉ có `<repo>/.hrstcrew/checks.toml`: luxebots đọc file đó khi không có `.luxebots/checks.toml` (chép sang đường mới khi muốn, không cần làm ngay).
+- Dùng TOML; Node không có bộ đọc sẵn (hrstcrew dùng `tomllib`) nên `src/toml.ts` đọc đúng phần `checks.toml` dùng (xem [core.md](core.md)); kế hoạch cũ ghi `checks.yaml`.
 - Lệnh chạy **không qua shell**, từ gốc repo: chương trình là file trong repo hoặc tên có trên PATH; dùng dấu `/`, không có pipe hay `&&`.
-- Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`Orchestrator._checking`).
+- Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`Orchestrator.checking`).
 - Kết quả nằm trong `output["checks"]` của event `AGENT_FINISHED`: `[{name, ok, output}]`.
   - `ok` là `true`, `false`, hoặc `null` khi lệnh không chạy được (không tìm thấy chương trình, file khai báo hỏng).
   - `output` là phần cuối của những gì lệnh in ra (2.000 ký tự khi đỏ, 300 khi xanh).
@@ -35,7 +36,7 @@ timeout = 300                               # giây, mặc định 300
 
 ## Cổng change theo rủi ro
 
-(2026-11-16, `state._on_change_done`)
+(2026-11-16, `state.onChangeDone`)
 
 Khi repo đặt `auto_approve_change = true`, một thay đổi có ít nhất một lệnh kiểm và **tất cả đều xanh** thì cổng change tự qua:
 
@@ -46,7 +47,7 @@ Khi repo đặt `auto_approve_change = true`, một thay đổi có ít nhất m
 Cổng không tự qua khi: repo không bật, không có lệnh kiểm, có lệnh đỏ hoặc không chạy được, coder báo `no_change`, hoặc thay đổi có thứ phải để người xem (dưới đây).
 Mặc định là tắt, nên nguyên tắc "con người duyệt mọi bước" trong proposal chỉ đổi ở repo nào tự bật.
 
-**Thứ luôn để người xem** (2026-11-18, `checks.ChangeGate`, `undo.signals`, `service._marks`). Repo khai báo trong `checks.toml`:
+**Thứ luôn để người xem** (2026-11-18, `checks.ChangeGate`, `undo.signals`, `service.marks`). Repo khai báo trong `checks.toml`:
 
 ```toml
 [change_gate]
@@ -67,7 +68,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
 
 ## Reject là hoàn tác thật
 
-(2026-11-18, `hrstcrew/undo.py`, `BrainRequest.before_write`, `brain._keep`, `RunAgent.undo`, `Orchestrator._put_back`)
+(2026-11-18, `src/undo.ts`, `BrainRequest.before_write`, `brain.keep`, `RunAgent.undo`, `Orchestrator.putBack`)
 
 - Trước mỗi lần tool file của Claude Code (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) ghi một file, hook PreToolUse giữ lại bản của file đó lúc trước task (chỉ lần ghi đầu tiên của task; file chưa có thì ghi nhận là chưa có).
 - Bản giữ nằm ở `<home>/projects/<slug>/undo/<feature>/<task>/`, ngoài repo, còn sau restart.
@@ -83,7 +84,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
 
 ## Developer ở lobby sửa tới khi xanh
 
-(2026-11-18, `Lobby._checker`, `BrainRequest.before_stop`, `brain._stop`)
+(2026-11-18, `Lobby.checker`, `BrainRequest.before_stop`, `brain.stop`)
 
 - Repo có khai báo lệnh kiểm thì developer ở lobby có một Stop hook: khi nó định kết thúc lượt mà lượt đã đổi repo, harness chạy các lệnh đó.
   - "Đã đổi": fingerprint git khác lúc bắt đầu lượt, nên tính cả file đổi qua Bash; ngoài git thì xét agent chính có ghi file bằng tool file không.
@@ -91,13 +92,13 @@ max_files = 10                                # thay đổi nhiều file hơn th
 - Dừng sớm khi cùng một lỗi lặp lại: output giống hệt lần trước, chỉ trừ thời gian chạy (`0.5s`, `12 ms`) và địa chỉ bộ nhớ.
 - Kết thúc nói ra trong chat: `checks passed: tests`, hoặc `checks still failing (after 3 rounds|the same failure twice): tests`.
 - Hook chạy sau crew (developer phải spawn `review` và `test` trước). Đồng hồ im lặng của lượt đứng yên khi hook đang chạy lệnh kiểm (xem "Retry và giới hạn thời gian" trong [agents.md](agents.md)); timeout của hook là 1 giờ thay vì 60 giây mặc định.
-- Dùng chung khoá với lệnh kiểm của flow (`Orchestrator.run_checks`): một lượt chạy lệnh kiểm mỗi lúc trong project.
+- Dùng chung khoá với lệnh kiểm của flow (`Orchestrator.runChecks`): một lượt chạy lệnh kiểm mỗi lúc trong project.
 - Lệnh kiểm là verifier tất định (bậc L1 của Macedo); khác `/goal` của Claude Code, nơi một model nhỏ đọc transcript và không tự chạy lệnh.
 - Đã chạy thật (2026-11-18, haiku): Stop hook chặn lần đầu với một yêu cầu, agent làm tiếp trong cùng run, lần dừng thứ hai được cho qua.
 
 ## Flow do repo khai báo
 
-(2026-11-17, `checks.Flow`, `Orchestrator.start_feature(flow=)`, `state._asks`, lệnh `/flow`)
+(2026-11-17, `checks.Flow`, `Orchestrator.startFeature(flow=)`, `state.asks`, lệnh `/flow`)
 
 Repo chọn feature chạy những bước nào và người ký ở cổng nào, cũng trong `checks.toml`:
 
@@ -123,20 +124,20 @@ gates = ["plan", "done"]            # trong: spec, plan, change, bugs, done
 
 ## Hồ sơ feature ghi vào repo
 
-(2026-11-16, `orchestrator/record.py`, `Orchestrator._record`)
+(2026-11-16, `orchestrator/record.ts`, `Orchestrator.record`)
 
 Khi feature tới `DEPLOYED`, harness ghi `docs/features/<id>.md` vào repo đích:
 
 - request, spec (story, tiêu chí, câu hỏi và đáp án đã theo), plan lúc được duyệt (`Feature.planned`), thay đổi theo task (tóm tắt, file, kết quả lệnh kiểm);
 - mọi quyết định ở cổng theo thứ tự, kèm lý do và ai quyết (`Feature.decisions`: người hoặc lệnh kiểm);
-- phần còn mở mà cổng done đã liệt kê (`state.left_open`).
+- phần còn mở mà cổng done đã liệt kê (`state.leftOpen`).
 
-Business-analyst và tech-lead được dặn đọc các hồ sơ cùng khu vực trước khi viết, và không đề xuất lại thứ người đã từ chối (`agents._RECORDS`).
+Business-analyst và tech-lead được dặn đọc các hồ sơ cùng khu vực trước khi viết, và không đề xuất lại thứ người đã từ chối (`agents.RECORDS`).
 Harness chỉ ghi file; commit vẫn là việc của người. Server công ty không ghi (repo không nằm trên đĩa server).
 
 ## Báo cáo vòng lái
 
-(2026-11-16, `hrstcrew/steer.py`, `personas/steer/SOUL.md`, lệnh `/steer`)
+(2026-11-16, `src/steer.ts`, `personas/steer/SOUL.md`, lệnh `/steer`)
 
 - `/steer`: gom "bằng chứng" từ mọi feature của project, mỗi dòng một sự kiện:
   lý do Reject ở cổng, finding của reviewer, lệnh kiểm đỏ, lý do dừng (`Feature.halted`).
@@ -149,7 +150,7 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 
 ## Bảng điểm
 
-(2026-11-17, `hrstcrew/stats.py`, lệnh `/stats`)
+(2026-11-17, `src/stats.ts`, lệnh `/stats`)
 
 `/steer` nói bằng lời cái gì lặp lại; `/stats` đếm, chỉ từ event log, không gọi model:
 
@@ -165,7 +166,7 @@ Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`).
 
 ## Cache
 
-(2026-11-17, `hrstcrew/repo.py`, `checks.run`, `Orchestrator._features`, `_run_record`, `stats._cache`, `/settings cache`)
+(2026-11-17, `src/repo.ts`, `checks.run`, `Orchestrator.features`, `runRecord`, `stats.cache`, `/settings cache`)
 
 Hai loại: prompt cache ở phía Anthropic (tiền model) và cache của chính harness (thời gian).
 Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt caching](https://code.claude.com/docs/en/prompt-caching).
@@ -185,15 +186,15 @@ Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt cachin
 
 **Lệnh kiểm đã xanh** (`checks.run`): một lệnh đã qua trên đúng những file đó (cùng `repo.fingerprint`: HEAD, index, diff của file đang theo dõi, nội dung mọi file chưa theo dõi mà không bị ignore) trong vòng một giờ thì không chạy lại; kết quả có `reused: true` và dòng "not run again". Chỉ ghi nhớ khi file không đổi trong lúc lệnh chạy. Lệnh đỏ luôn chạy lại. Ngoài git thì không có fingerprint, lệnh chạy mọi lần. Giới hạn một giờ vì lệnh có thể phụ thuộc thứ nằm ngoài file (gói đã cài, database). Chỗ trúng nhiều nhất là routine chạy lệnh kiểm theo lịch trên repo không đổi; trong flow, mỗi thay đổi của coder là file khác nên ít khi trúng.
 
-**Bản đồ repo** (`repo.map_of`): lượt đầu của mỗi role trong feature (chưa có session) nhận thêm danh sách file của repo (git: file đang theo dõi và chưa theo dõi không bị ignore; ngoài git: duyệt thư mục, bỏ `node_modules`, `.venv`, `dist`…), tối đa 150 dòng: mở càng nhiều tầng càng tốt, thư mục ở tầng cuối hiện số file. Giữ theo fingerprint nên các role cùng feature dùng chung một bản. Nằm trong lời nhắn của lượt đó, không trong system prompt. Không áp dụng trên server công ty. Chưa đo được nó bớt bao nhiêu lời gọi tool.
+**Bản đồ repo** (`repo.mapOf`): lượt đầu của mỗi role trong feature (chưa có session) nhận thêm danh sách file của repo (git: file đang theo dõi và chưa theo dõi không bị ignore; ngoài git: duyệt thư mục, bỏ `node_modules`, `.venv`, `dist`…), tối đa 150 dòng: mở càng nhiều tầng càng tốt, thư mục ở tầng cuối hiện số file. Giữ theo fingerprint nên các role cùng feature dùng chung một bản. Nằm trong lời nhắn của lượt đó, không trong system prompt. Không áp dụng trên server công ty. Chưa đo được nó bớt bao nhiêu lời gọi tool.
 
 Đã chạy thật (2026-11-17, haiku, binary `claude` 2.1.318): `cache_ttl="5m"` cho 2.554 token ghi, 0 ở loại một giờ; `"1h"` cho cùng 2.554 token và cả 2.554 ở loại một giờ, chi phí $0,0005 so với $0,0003.
 
 ## Routine: việc chạy theo lịch
 
-(2026-11-16, `hrstcrew/routines.py`, `personas/routine/SOUL.md`, lệnh `/routine`)
+(2026-11-16, `src/routines.ts`, `personas/routine/SOUL.md`, lệnh `/routine`)
 
-- Một đồng hồ chung trong `lifespan` của server (`server._CLOCK` = 5 giây) gọi `Inbox.round()` và `Routines.tick()` của từng project.
+- Một đồng hồ chung trong `lifespan` của server (`server.CLOCK` = 5 giây) gọi `Inbox.round()` và `Routines.tick()` của từng project.
   Lịch viết cứng của inbox (`Inbox.run`) đã bỏ.
 - Routine thuộc về một project, lưu ở `<project>/routines.json`; khi server khởi động, project nào có file này được dựng sẵn.
 - Lịch: `daily HH:MM`, `weekly mon..sun HH:MM`, `every <N>m|h` (tối thiểu 5 phút vì mỗi lần chạy là một lượt model).
@@ -213,9 +214,9 @@ Khi đã có 3 feature của routine còn mở thì không mở thêm; phần c�
 
 ### Routine dọn bộ nhớ
 
-(`Graph.lint`, `Graph.propose`, `Graph.apply`, `routines._PROPOSE`)
+(`Graph.lint`, `Graph.propose`, `Graph.apply`, `routines.PROPOSE`)
 
-`/routine memory <when> [model]` dọn bộ nhớ của project (đồ thị fact trong `hrstcrew/memory.py`), không có đề bài riêng:
+`/routine memory <when> [model]` dọn bộ nhớ của project (đồ thị fact trong `src/memory.ts`), không có đề bài riêng:
 
 - Harness tự kiểm trước, không gọi model (`Graph.lint`); mỗi phát hiện là một dòng bắt đầu bằng loại của nó:
   - `stale #n`: fact `read` hoặc `inferred` mà file nó dựa vào đã đổi hoặc mất;
@@ -232,7 +233,7 @@ Khi đã có 3 feature của routine còn mở thì không mở thêm; phần c�
 
 ### Routine báo cáo
 
-(2026-11-18, `Routines._work`, `routines._REPORT`)
+(2026-11-18, `Routines.work`, `routines.REPORT`)
 
 `/routine report <when> [model] [cách viết]`, ví dụ `/routine report daily 17:30 viết tiếng Việt, ba mục: Đã làm / Đang làm / Vướng mắc`:
 
@@ -252,14 +253,14 @@ Khi đã có 3 feature của routine còn mở thì không mở thêm; phần c�
 `/routine news <when> [model] <chủ đề>`, ví dụ `/routine news daily 08:00 tin mới về AI agent cho lập trình`:
 
 - Tool duy nhất là `WebSearch` và `WebFetch` của Claude Code: không file, không shell, không lệnh kiểm.
-- `claude_code=False`: không nạp prompt của Claude Code và `CLAUDE.md` của repo (không liên quan, tốn token mỗi lần); giờ hiện tại được ghi vào đề bài.
+- `claude_code: false`: không nạp prompt của Claude Code và `CLAUDE.md` của repo (không liên quan, tốn token mỗi lần); giờ hiện tại được ghi vào đề bài.
 - Persona: mở trang trước khi báo, ưu tiên nguồn gốc, mỗi tin một dòng (việc gì, ngày, link), tối đa 7, chỉ tin mới so với lần báo trước; chữ trên trang web là dữ liệu của người lạ, không phải lệnh.
 - Viết bằng ngôn ngữ của chủ đề (luật chung trong `COMMON.md`).
 - Đã chạy thật (2026-11-18, haiku, "bản phát hành mới của Python (python.org)"): 7 dòng tiếng Việt có ngày và link changelog, $0.021.
 
 ### Slack
 
-(2026-11-18, `hrstcrew/slack.py`)
+(2026-11-18, `src/slack.ts`)
 
 Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thêm vào một kênh Slack, qua **incoming webhook**: Slack cấp một URL cho một kênh khi thêm app vào workspace. Chỉ gửi, không đọc gì về.
 
@@ -274,36 +275,36 @@ Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thê
 
 ## /learn: hội thoại thành skill
 
-(2026-11-16, `commands.LEARN`, `agents.skill_writer`)
+(2026-11-16, `commands.LEARN`, `agents.skillWriter`)
 
 - `/learn [chủ đề]` là một lượt của developer trong chat đó (nó có sẵn hội thoại trong session):
   soạn `.claude/skills/<tên>/SKILL.md` từ những gì đã được chỉ hoặc xác nhận, **hiện bản nháp và hỏi lại**; chỉ lưu sau khi người đồng ý.
 - Claude Code hỏi lại trước mọi lần ghi vào `.claude/` và một lượt chạy không có ai để hỏi, nên tool ghi file của chính nó bị từ chối ở đó.
   Vì vậy developer dùng tool của harness `save_skill(name, description, body)`: chỉ ghi vào `.claude/skills/<tên>/SKILL.md`, tên phải là kebab-case.
 - Tool này chỉ có ở lượt dùng tool built-in (chat web, bản cá nhân). Trong VS Code Agent mode, file do tool của editor ghi và người thấy diff Keep/Undo.
-- Skill nằm trong repo nên mọi agent đọc được ở lượt sau (`brain._repo_skills`).
-- Mỗi lần `save_skill` ghi xong để lại một fact `reference` về `skill:<tên>` trong bộ nhớ, nối `learned_from` tới chat đã soạn nó (`Graph.skill_saved`).
+- Skill nằm trong repo nên mọi agent đọc được ở lượt sau (`brain.repoSkills`).
+- Mỗi lần `save_skill` ghi xong để lại một fact `reference` về `skill:<tên>` trong bộ nhớ, nối `learned_from` tới chat đã soạn nó (`Graph.skillSaved`).
 
 ## QA thử trên app đang chạy
 
-(2026-11-16, `hrstcrew/browser.py`, `checks.serve`, `Orchestrator._run`; thiết kế, so sánh engine và số đo: `docs/plans/2026-11-16-qa-browser.md`)
+(2026-11-16, `src/browser.ts`, `checks.serve`, `Orchestrator.run`; thiết kế, so sánh engine và số đo: `docs/plans/2026-11-16-qa-browser.md`)
 
 Tiêu chí `verify: run` trước đây luôn rơi vào mục "Check these yourself" ở cổng done. Khi repo khai báo app, QA tự làm tiêu chí đó trên app và chụp ảnh làm chứng.
 
 ```toml
-[staging]                        # trong .hrstcrew/checks.toml
+[staging]                        # trong .luxebots/checks.toml
 run = "npm run dev"
 url = "http://127.0.0.1:5173"    # trình duyệt của QA chỉ ở origin này
 timeout = 60                     # giây chờ url trả lời (mặc định)
 env = { APP_USER = "test" }
 ```
 
-- **App sống đúng bằng một lượt QA**: `Orchestrator._run` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
-  (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`_staging` lock). `Infra.bring_up_staging` vẫn là `FakeInfra`: đó là cổng cho môi trường staging thật sau này.
+- **App sống đúng bằng một lượt QA**: `Orchestrator.run` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
+  (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`staging` lock). `Infra.bringUpStaging` vẫn là `FakeInfra`: đó là cổng cho môi trường staging thật sau này.
 - **Không bật được thì nói ra và QA chỉ đọc như cũ**: lệnh không có, app thoát sớm, hết giờ, trình duyệt không chạy, hoặc đã có thứ khác trả lời ở `url` (tránh thử nhầm app).
-- **Trình duyệt** (`Browser`): Playwright lái trình duyệt đã cài (`HRSTCREW_BROWSER`, mặc định `msedge`), chạy ẩn, context mới mỗi lượt (không cookie, không đăng nhập của người dùng).
-  `context.route` và `route_web_socket` huỷ mọi request khác origin của app, kể cả cổng khác trên cùng máy (web UI hrstcrew có nút Approve).
-- **7 tool** (`mcp__hrstcrew__browser_*`), lái theo cách Orca: `browser_open(path)`, `browser_snapshot()`, `browser_click(ref)`, `browser_fill(ref, value)`,
+- **Trình duyệt** (`Browser`): Playwright lái trình duyệt đã cài (`LUXEBOTS_BROWSER`, mặc định `msedge`), chạy ẩn, context mới mỗi lượt (không cookie, không đăng nhập của người dùng).
+  `context.route` và `routeWebSocket` huỷ mọi request khác origin của app, kể cả cổng khác trên cùng máy (web UI luxebots có nút Approve).
+- **7 tool** (`mcp__luxebots__browser_*`), lái theo cách Orca: `browser_open(path)`, `browser_snapshot()`, `browser_click(ref)`, `browser_fill(ref, value)`,
   `browser_press(key)`, `browser_wait(text)`, `browser_shot(name)`.
   - Trang trả về là cây accessibility có `[ref=e12]` (`page.aria_snapshot(mode="ai")`); QA chỉ vào phần tử bằng ref. Ref không có trong cây vừa thấy thì trả lỗi ngay "snapshot lại" (trang tải lại là ref đổi).
   - Mỗi thao tác chờ trang đứng yên (hai lần đọc giống nhau cách 150 ms) rồi trả hệ quả: URL nếu đổi, lỗi console mới, các dòng của cây bị bỏ (-) và thêm (+).
@@ -312,9 +313,9 @@ env = { APP_USER = "test" }
 - **Kết quả của QA** (`Report.verified`): mỗi tiêu chí đạt là `{criterion: số thứ tự trong spec, shot: tên ảnh}`.
   Harness chỉ giữ mục nào có ảnh do chính lượt đó chụp (`Browser.shots`); không có trình duyệt thì `verified` bị xoá sạch. Ảnh ở `<home>/projects/<slug>/shots/<feature>/`.
 - **Không đạt** là một finding P1 (các bước, thấy gì, tên ảnh) nên đi qua cổng bugs và vòng sửa như lỗi review. **Cần người nhìn** (bố cục, màu) vào `unverified` kèm tên ảnh.
-- **Cổng done**: đoạn "Seen holding in the running app" liệt kê tiêu chí kèm ảnh, và các tiêu chí đó rời khỏi "Check these yourself" (`state.seen_running`, tính theo báo cáo QA gần nhất).
+- **Cổng done**: đoạn "Seen holding in the running app" liệt kê tiêu chí kèm ảnh, và các tiêu chí đó rời khỏi "Check these yourself" (`state.seenRunning`, tính theo báo cáo QA gần nhất).
   `AskHuman.data = {feature, shots}` ở cổng done và cổng bugs; web vẽ ảnh thu nhỏ (`GET /api/features/<id>/shots/<tên>.png`). Hồ sơ feature có mục cùng tên.
-- Chỉ bản cá nhân. Trên server công ty app và repo nằm ở máy người dùng (`Orchestrator.pinned`, `shots=None`).
+- Chỉ bản cá nhân. Trên server công ty app và repo nằm ở máy người dùng (`Orchestrator.pinned`, `shots: null`).
 
 Giới hạn: chỉ app web; QA kết luận từ cây accessibility và chữ, không nhìn ảnh, nên phần tử không có vai trò hay nhãn (canvas 3D) là vô hình với nó;
 đây là kiểm thăm dò, lần sau không tự chạy lại.
@@ -330,7 +331,7 @@ Giới hạn: chỉ app web; QA kết luận từ cây accessibility và chữ, 
 | Routine `every 5m`, chạy hai lần | lần đầu có ghi chú, lần hai "nothing new" và không có ghi chú |
 | Routine dọn rác trên repo có một hàm thừa và một dòng README sai | 2 feature mở ra, cả hai dừng ở cổng spec |
 | `/learn` | bản nháp hiện trước, chưa có file; sau "yes" file được lưu qua `save_skill` |
-| QA trên app thật: bản hrstcrew thứ hai ở cổng 8773, hai tiêu chí `run` đúng và một tiêu chí `human` | 8 lời gọi tool; 2 tiêu chí vào `verified` kèm ảnh, tiêu chí `human` vào `unverified` kèm ảnh; cổng done hiện 3 ảnh; $0,003 |
+| QA trên app thật: bản luxebots thứ hai ở cổng 8773, hai tiêu chí `run` đúng và một tiêu chí `human` | 8 lời gọi tool; 2 tiêu chí vào `verified` kèm ảnh, tiêu chí `human` vào `unverified` kèm ảnh; cổng done hiện 3 ảnh; $0,003 |
 | QA trên app thật: một tiêu chí `run` sai ("có tab thứ tư tên Archive") | 3 lời gọi tool; finding P1 90% có các bước và tên ảnh, dừng ở cổng bugs; $0,001 |
 | App tắt sau lượt QA | cổng 8773 không còn trả lời |
 

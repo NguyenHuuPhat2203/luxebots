@@ -5,7 +5,7 @@ Quay lại [core.md](core.md).
 
 ## Văn phòng 3D
 
-(`hrstcrew/ui/web/src/office/`, sân khấu bên trái của trang; `three` lazy-load thành chunk riêng ~150 KB gzip.)
+(`web/src/office/`, sân khấu bên trái của trang; `three` lazy-load thành chunk riêng ~150 KB gzip.)
 
 Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D dựng thủ tục (2026-11-17). Bản này không có file asset nào: mọi thứ ghép từ hình khối bo tròn trong code.
 
@@ -27,7 +27,7 @@ Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D 
 
 Office nhận **SSE thô** (`App.subscribe`), không phải transcript đã merge (tool_use thay dòng live tại chỗ nên không xuất hiện qua `msgs`).
 
-Check: `node src/office/director.check.ts` (trong `make test`).
+Check: `node src/office/director.check.ts` (chạy trong `web/`, cùng `npm run build`).
 
 Đã chạy thật 2026-11-17 (trình duyệt, cue giả lập qua `Director`): lead ra kệ lấy sách → về đọc; SE/QA gõ laptop sáng; subagent vào cửa, xếp hàng trước bàn, `+N` khi quá 4; BA và tech-lead cầm giấy ra bàn họp mỗi người một chỗ; theme tối; quota đỏ; reduced motion nhảy thẳng tới chỗ. Khoảng 390 nghìn tam giác mỗi khung (cả lượt đổ bóng).
 
@@ -49,7 +49,7 @@ Check: `node src/office/director.check.ts` (trong `make test`).
 
 **Dòng việc** trên thẻ tên:
 
-- tool đang chạy `Edit app.py · 12s` (basename/lệnh cắt ngắn, đếm từ `tool_use` tới `tool_result`),
+- tool đang chạy `Edit app.ts · 12s` (basename/lệnh cắt ngắn, đếm từ `tool_use` tới `tool_result`),
 - xong lượt `$0.04 · 31s` (`cost_usd`, `duration_ms`) rồi mờ;
 - subagent hiện text `task`.
 
@@ -69,7 +69,7 @@ Check: `node src/office/director.check.ts` (trong `make test`).
 - ký hiệu biến mất thay vì mờ,
 - quota hết: đèn đỏ sáng đứng (bình thường thì nhấp nháy).
 
-**Tab** `(N) hrstcrew` khi N feature có `waiting` (`App.tsx`).
+**Tab** `(N) luxebots` khi N feature có `waiting` (`App.tsx`).
 
 ## Khách và cổng
 

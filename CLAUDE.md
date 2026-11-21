@@ -3,21 +3,53 @@
 `luxebots` is a human-gated multi-agent software team harness: AI agents with roles (business analyst, tech lead, coders, QA, ...) run on a model provider, and a human approves each gate.
 TypeScript on Node 24 (run directly, no build step for the server), source in `src/`, React web UI in `web/`, tests in `tests/`.
 
-It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Python, frozen: bug fixes only). The port is in progress: spec `docs/plans/2026-11-22-luxebots-port.md`, plan `docs/plans/2026-11-22-luxebots-port-plan.md`, porting rules `docs/plans/2026-11-22-luxebots-porting-rules.md` (read them before touching `src/`).
+It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Python, frozen: bug fixes only). Spec `docs/plans/2026-11-22-luxebots-port.md`, plan `docs/plans/2026-11-22-luxebots-port-plan.md`, porting rules `docs/plans/2026-11-22-luxebots-porting-rules.md` (read them before touching `src/`).
 
 ## Map
 
-`src/` mirrors hrstcrew's modules one to one (`hrstcrew/x.py` → `src/x.ts`), plus:
+`src/` (one line per module, from its JSDoc; `src/x.ts` ports `hrstcrew/x.py`):
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
-- `compat.ts`: Python behaviours the port must keep (`isoSeconds`, `pyRound`, `which`, `ValueError`, `KeyError`).
-- `toml.ts`: the TOML a repo's `.luxebots/checks.toml` uses (Node has no TOML parser).
-- `importer.ts`: `luxebots import`, a copy of hrstcrew's home that leaves the source untouched.
+- `compat.ts`: Python's small standard-library pieces Node lacks: errors, isoformat, round, `which`, `comparePaths`.
+- `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher` and `unifiedDiff`.
+- `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
+- `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports.
+- `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `ClaudeBrain`, `FakeBrain`.
+- `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
+- `sessions.ts`: `SessionStore` = (feature_id, role) → provider session id, so an agent resumes its conversation.
+- `memory.ts`: the project's memory as a typed graph in SQLite (`node:sqlite`), with the tools agents remember and recall with.
+- `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
+- `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
+- `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them.
+- `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
+- `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department.
+- `settings.ts`: per-role model/effort overrides edited with `/settings`.
+- `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
+- `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
+- `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
+- `repo.ts`: what the harness reads of a repo without a model: a fingerprint of its files and a short map of them.
+- `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and what the change's diff shows a reviewer.
+- `slack.ts`: a note posted to a Slack channel through an incoming webhook (send only).
+- `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
+- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`, falls back to `.hrstcrew/checks.toml`).
+- `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
+- `inbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; its agent answers mail questions.
+- `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
+- `steer.ts`: what keeps going wrong across features, with a rule or a check proposed for each.
+- `stats.ts`: the scorecard: how a project's features went, in numbers from its event log.
+- `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
+- `orchestrator/`: the gated flow only: `state.ts` pure state machine, `service.ts` event in → persist → step → actions, `store.ts` event log + UI log, `ports.ts` ports and fakes, `record.ts` the record a deployed feature leaves in its repo.
+- `ui/`: `server.ts` node:http app + SSE hub, `commands.ts` slash commands, `editor_tools.ts` VS Code runs the tools, `telegram_chat.ts` Telegram as a chat window; `cli.ts` and `index.ts` are the entry points.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
+
+Elsewhere:
+- `web/`: React + TS (Vite) web UI; `web/src/office/` is the 3D office (three.js, every shape built in code, no asset files).
+- `tests/`: `node:test` suite; `FakeBrain`, no network; test names are the Python test names (`tests/setup.ts` isolates `LUXEBOTS_HOME`).
+- `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules.
 
 ## Layers
 
-`aio/compat/toml → repo/undo/slack/telegram → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → ui/cli`.
-An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`.
+`aio/compat/difflib → repo/undo/slack/telegram/toml → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
+An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks
 
@@ -51,4 +83,4 @@ Web UI, in `web/`:
 
 ## Architecture docs
 
-Start at `docs/architecture/core.md`. Topic files: `agents.md`, `harness-loop.md`, `lobby-and-gates.md`, `vscode.md`, `chat-apps.md`, `web-ui.md`, `office.md`, `auth-and-settings.md`, `company-server.md`, `inbox.md`, `orchestrator.md`. They still describe hrstcrew's Python files until the port's last task rewrites their paths.
+Start at `docs/architecture/core.md` (layers, patterns, invariants, what differs from hrstcrew, index). Topic files: `agents.md`, `harness-loop.md`, `lobby-and-gates.md`, `vscode.md`, `chat-apps.md`, `web-ui.md`, `office.md`, `auth-and-settings.md`, `company-server.md`, `inbox.md`, `orchestrator.md`.

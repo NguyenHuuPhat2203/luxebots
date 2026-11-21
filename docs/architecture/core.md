@@ -1,5 +1,7 @@
 # Harness core
 
+Bản TypeScript (Node 24) của hrstcrew, giữ nguyên thiết kế; mục [Bản port](#bản-port-từ-hrstcrew) ghi chỗ khác.
+
 Phạm vi: lớp lõi để một agent có vai trò chạy được trên não AI qua subscription. Chưa có orchestrator, webhook, repo/PR, staging, deploy — làm ở system design.
 
 ## Lớp
@@ -13,7 +15,7 @@ classDiagram
     Brain <|-- CodexBrain
     Brain <|-- WithCodex : by model
 
-    class SessionStore { <<abstract>> +get/set/clear(channel, role) +roles(channel) +clear_all(channel) }
+    class SessionStore { <<abstract>> +get/set/clear(channel, role) +roles(channel) +clearAll(channel) }
     SessionStore <|-- InMemorySessionStore
     SessionStore <|-- JsonSessionStore
 
@@ -23,48 +25,48 @@ classDiagram
     Agent <|-- ReviewAgent : Report (quality-assurance, devops-engineer)
     Agent <|-- TechLeadAgent : Plan (run) / text (chat)
     Agent <|-- DeveloperAgent : text
-    Agent <|-- ConversationalistAgent : Route
+    Agent <|-- RouterAgent : Route
     Agent o-- Brain
     Agent o-- SessionStore
 
-    class Orchestrator { +handle(Event) +start_feature() +delete(fid) }
+    class Orchestrator { +handle(Event) +startFeature() +delete(fid) }
     class Lobby { +say(text) }
     class Context { +new/clear/compact(channel) }
     Lobby --> DeveloperAgent : every message
 ```
 
-- `hrstcrew/domain.py`: Value objects: `Role` (7: lead, ba, ai, se, ui, qa, devops), `Task`, `BrainRequest/Result`, `Spec`, `Plan/PlanTask`, `Changeset`, `Bug`, `Report`.
+- `src/domain.ts`: Value objects: `Role` (7: lead, ba, ai, se, ui, qa, devops), `Task`, `BrainRequest/Result`, `Spec`, `Plan/PlanTask`, `Changeset`, `BugKind`, `Report`.
   - Phụ thuộc: không.
-- `hrstcrew/brain.py`: `Brain` + `ClaudeBrain` (adapter `claude-agent-sdk`) + `FakeBrain`.
+- `src/brain.ts`: `Brain` + `ClaudeBrain` (adapter `@anthropic-ai/claude-agent-sdk`) + `FakeBrain`.
   - Phụ thuộc: domain, home, SDK.
-- `hrstcrew/codex.py`: `CodexBrain` (CLI `codex exec --json`, chỉ role đọc) + `WithCodex` (gửi mỗi lượt sang hãng mà model của nó chỉ), xem "Codex" trong [agents.md](agents.md).
+- `src/codex.ts`: `CodexBrain` (CLI `codex exec --json`, chỉ role đọc) + `WithCodex` (gửi mỗi lượt sang hãng mà model của nó chỉ), xem "Codex" trong [agents.md](agents.md).
   - Phụ thuộc: brain, checks, domain.
-- `hrstcrew/sessions.py`: `SessionStore` + JSON / in-memory; key `(channel, role)`, channel = feature id hoặc `""` (lobby).
+- `src/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, role)`, channel = feature id hoặc `""` (lobby).
   - Phụ thuộc: domain.
-- `hrstcrew/memory.py`: `Graph` = bộ nhớ của project dưới dạng đồ thị có kiểu trong SQLite (`<project>/memory.db`): fact về feature, file và chủ đề, cùng các tool `recall`, `remember`, `forget` cho agent; orchestrator và lobby nối vào, xem "Bộ nhớ của agent" trong [agents.md](agents.md).
+- `src/memory.ts`: `Graph` = bộ nhớ của project dưới dạng đồ thị có kiểu trong SQLite (`<project>/memory.db`): fact về feature, file và chủ đề, cùng các tool `recall`, `remember`, `forget` cho agent; orchestrator và lobby nối vào, xem "Bộ nhớ của agent" trong [agents.md](agents.md).
   - Phụ thuộc: domain.
-- `hrstcrew/agents.py`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent`, `DeveloperAgent`, `ConversationalistAgent`.
+- `src/agents.ts`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent`, `DeveloperAgent`, `RouterAgent`.
   - `agent(role, …)` factory.
   - `TEAM` (consultant của tech-lead), `CREW` (review/test của developer).
   - Phụ thuộc: brain, sessions, domain.
-- `hrstcrew/roster.py`: Agent custom từ file.
-  - `.hrstcrew/agents/<name>/*.md` (sorted, nối lại = system prompt, không cắt gọt) + `agent.json` (`{"role": "software-engineer"}` → thay persona role built-in; không `role` → consultant cho tech-lead, `description`/`tools` tuỳ chọn).
+- `src/roster.ts`: Agent custom từ file.
+  - `.luxebots/agents/<name>/*.md` (sắp bằng `comparePaths`, nối lại = system prompt, không cắt gọt) + `agent.json` (`{"role": "software-engineer"}` → thay persona role built-in; không `role` → consultant cho tech-lead, `description`/`tools` tuỳ chọn).
   - `Agent.name` = tên folder hoặc role.
   - `/agents` liệt kê.
   - Phụ thuộc: agents.
-- `hrstcrew/background.py`: `Background.spawn/wait_idle` — task nền dùng chung.
+- `src/background.ts`: `Background.spawn/waitIdle` — task nền dùng chung.
   - Phụ thuộc: không.
-- `hrstcrew/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `UiLog` (log UI), ports, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`.
+- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `UiLog` (log UI), ports, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`.
   - Phụ thuộc: agents.
-- `hrstcrew/lobby.py`: `Lobby.say`: cửa duy nhất con người gõ.
+- `src/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
   - Mỗi tin qua router (im lặng) → phòng ban: IT → `DeveloperAgent` (writer duy nhất, crew `review`/`test` là subagent), phòng ban custom → session riêng.
-  - Mỗi chat một lượt một lúc (`_turns`: lượt sau chờ vì dùng chung session của chat; chat khác chạy song song); tin gõ lúc developer của chat đang làm đi vào lượt đó (`Lobby.tell`, từ web hoặc "Steer with message" của VS Code, xem "Lái khi đang làm" trong [agents.md](agents.md)).
+  - Mỗi chat một lượt một lúc (`turns`: lượt sau chờ vì dùng chung session của chat; chat khác chạy song song); tin gõ lúc developer của chat đang làm đi vào lượt đó (`Lobby.tell`, từ web hoặc "Steer with message" của VS Code, xem "Lái khi đang làm" trong [agents.md](agents.md)).
   - Phụ thuộc: orchestrator, agents.
-- `hrstcrew/context.py`: `Context.new/clear/compact(channel)`: thao tác lên context window (session Claude), không chạm state/cost.
+- `src/context.ts`: `Context.new/clear/compact(channel)`: thao tác lên context window (session Claude), không chạm state/cost.
   - Phụ thuộc: sessions, brain.
-- `hrstcrew/ui/commands.py`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.delete / log (`/search`) / thư mục bộ nhớ (`/memory`).
+- `src/ui/commands.ts`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.delete / log (`/search`) / thư mục bộ nhớ (`/memory`).
   - Phụ thuộc: trên.
-- `hrstcrew/ui/server.py`: Routes + SSE hub; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby).
+- `src/ui/server.ts`: Routes + SSE hub; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby).
   - Phụ thuộc: trên.
 
 Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id → Context · prompt tự do → Lobby · auth → Auth · chuỗi lệnh → commands.
@@ -78,7 +80,7 @@ Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id �
 - session phòng ban custom `department:<name>`.
 
 Đây là định danh thật (enum `Role`, thư mục `personas/`, khoá session/settings, schema plan, web UI).
-State cũ dùng tên ngắn không đọc được: xoá `events.db` + `sessions.json` trong `.hrstcrew/projects/*`.
+State cũ dùng tên ngắn không đọc được: xoá `events.db` + `sessions.json` trong `.luxebots/projects/*`.
 
 **Một cửa (UI).** Chỉ gõ ở lobby.
 Lobby có nhiều **chat** (2026-11-11): mỗi chat là một kênh log + session riêng (`Task.feature_id` = id chat):
@@ -94,45 +96,45 @@ Lobby có nhiều **chat** (2026-11-11): mỗi chat là một kênh log + sessio
 | Pattern | Ở đâu | Lý do tồn tại |
 | --- | --- | --- |
 | Strategy | `Brain` | Research chốt 3 provider khả dĩ (Claude, Codex, Copilot). Đổi provider = thêm 1 class, agents không đổi. |
-| Adapter | `ClaudeBrain` | Cô lập `ClaudeAgentOptions`/`ResultMessage` khỏi domain; binary `claude` giữ OAuth, harness không chạm token. |
+| Adapter | `ClaudeBrain` | Cô lập `Options`/`SDKMessage` của SDK khỏi domain; binary `claude` giữ OAuth, harness không chạm token. |
 | Template Method | `Agent.run` | Thuật toán cố định: resume session → hỏi brain → lưu session → parse. Role chỉ khai báo prompt/tool/schema/`parse`. |
 | Repository | `SessionStore` | Mỗi `(FEAT-ID, role)` giữ một hội thoại qua nhiều webhook; cần sống qua restart host. |
-| Simple factory | `agent(role, …)` | Orchestrator map `Role → Agent` không cần `if/elif`; role là data (`PROMPTS`), kind là class. |
+| Simple factory | `agent(role, …)` | Orchestrator map `Role → Agent` không cần `if/elif`; role là data (persona file trong `src/personas/`), kind là class. |
 
 OOP: đóng gói (`Agent` giấu brain/session/budget sau `_`), trừu tượng (`Brain`, `SessionStore`, `Agent`), kế thừa (role agents), đa hình (`Brain.run`, `Agent.parse`).
 
 ## Bất biến
 
-- `BrainRequest.tools` vừa **giới hạn** vừa **tự duyệt** tool (`tools=` + `allowed_tools=` trong SDK). Agent đọc-only không bao giờ có `Edit/Write/Bash`.
+- `BrainRequest.tools` vừa **giới hạn** vừa **tự duyệt** tool (`tools` + `allowedTools` trong SDK). Agent đọc-only không bao giờ có `Edit/Write/Bash`.
 - Mọi agent có `max_turns` và `max_budget_usd`.
-  - `max_turns` là ngân sách mềm theo kiểu omp (2026-11-11, `brain._Budget`): agent chính gọi model đủ số lần đó thì kết quả tool kế tiếp kèm lời nhắc gói lại, một lần (PostToolUse hook; bỏ qua tool của subagent và `StructuredOutput`), và SDK dừng hẳn ở 1,5×.
+  - `max_turns` là ngân sách mềm theo kiểu omp (2026-11-11, `Budget` trong `brain.ts`): agent chính gọi model đủ số lần đó thì kết quả tool kế tiếp kèm lời nhắc gói lại, một lần (PostToolUse hook; bỏ qua tool của subagent và `StructuredOutput`), và SDK dừng hẳn ở 1,5×.
   - Subagent không spawn subagent (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`; mặc định Claude Code cho lồng 3 tầng).
   - Chạy thật với haiku: ngân sách 3, yêu cầu đọc 5 file → dừng sau 3 file, báo còn `d.txt`, `e.txt`, không lỗi; với depth 1, subagent còn `Read` nhưng mất `Agent`.
 - `session_id` luôn được lưu kể cả khi lỗi, để lần sau tiếp tục thay vì làm lại từ đầu.
 - Output của role đi qua `output_schema` (structured output của SDK) → `parse` không regex text.
-- `setting_sources=["project"]` cho agent làm việc trên repo (đọc `CLAUDE.md`, `.claude/` của repo), `[]` cho router; không bao giờ nạp settings user của máy host (`CLAUDE_CONFIG_DIR` riêng của hrstcrew).
+- `settingSources: ["project"]` cho agent làm việc trên repo (đọc `CLAUDE.md`, `.claude/` của repo), `[]` cho router; không bao giờ nạp settings user của máy host (`CLAUDE_CONFIG_DIR` riêng của luxebots).
 
 ## Chạy
 
 ```bash
-.venv/Scripts/python.exe -m pytest -q tests -p no:cacheprovider   # FakeBrain + FakeHumanChannel + FakeInfra
-.venv/Scripts/python.exe -m ruff check hrstcrew tests
+npm run check   # tsc --noEmit
+npm run lint    # Biome
+npm test        # node --test; FakeBrain + FakeHumanChannel + FakeInfra, không mạng
 ```
 
-Smoke thật (tốn quota subscription, ~$0.01): `ClaudeBrain().run(BrainRequest(..., output_schema=...))` trả `structured={'passed': True, 'bugs': []}` — đã chạy 2026-11-05 với Claude Code 2.1.318.
+Smoke thật (tốn quota subscription, ~$0.01; đã chạy với bản Python): `new ClaudeBrain().run(newBrainRequest({ ..., output_schema }))` trả ``structured = { passed: true, bugs: [] }`` — đã chạy 2026-11-05 với Claude Code 2.1.318.
 
 ## Trace và UI
 
 `Brain.run(request, trace)` phát `TraceEvent(kind=delta|text|tool_use|tool_result|diff|result)` cho từng bước.
-`Agent.run(task, trace)` chuyển tiếp; `Orchestrator(on_trace=...)` nhận `(feature_id, role, event)`.
+`Agent.run(task, trace)` chuyển tiếp; `Orchestrator(onTrace=...)` nhận `(feature_id, role, event)`.
 Chỉ để người xem, không dùng cho logic.
-`delta` = từng mẩu text khi model đang gõ (`include_partial_messages`), UI gộp vào một dòng live rồi `text` thay thế.
-Agent có `output_schema` mặc định không viết text (tool → JSON), nên `agents._NARRATE` bắt mọi role nói 1–2 câu trước mỗi bước — không có nó thì không có gì để stream.
+`delta` = từng mẩu text khi model đang gõ (`includePartialMessages`), UI gộp vào một dòng live rồi `text` thay thế.
+Agent có `output_schema` mặc định không viết text (tool → JSON), nên `NARRATE` (trong `agents.ts`) bắt mọi role nói 1–2 câu trước mỗi bước — không có nó thì không có gì để stream.
 
-UI chat (`hrstcrew/ui/`): React + TS (Vite) trong `hrstcrew/ui/web/`, build ra `static/dist`, Starlette serve + SSE (`WebHumanChannel` thay Slack; không WebSocket — chỉ cần một chiều server→browser, trả lời là POST).
+UI chat (`src/ui/`): React + TS (Vite) trong `web/`, build ra `web/dist`, `node:http` serve + SSE (`WebHumanChannel` thay Slack; không WebSocket — chỉ cần một chiều server→browser, trả lời là POST).
 
-- `make install` → `make dev` (một terminal: Python :8765 + Vite :5173 hot reload, Ctrl+C tắt cả hai) hoặc `make run` (build + serve :8765); `make test`.
-- Biến: `PORT`, `REPO` (mặc định `sessions_dev_test`).
+- `npm start` trong `web/` = Vite :5173 hot reload (dev); `npm run build` trong `web/` ra `web/dist`, server `node src/cli.ts --port 8765` phục vụ thư mục đó. Biến môi trường `PORT`/`REPO` của Makefile cũ không còn: cổng là `--port`, project theo workspace (xem [auth-and-settings.md](auth-and-settings.md)).
 - Dark/light: nút ☀/☾ ở sidebar, nhớ qua `localStorage`, mặc định theo OS.
 - Hiệu năng: SSE gom theo `requestAnimationFrame` (một render/frame dù hàng trăm delta), dòng transcript `memo`.
 - Transcript: text, `⚙ tool`, `↳ result`, diff màu (từ `structuredPatch` của Edit/Write), `✔ result`, card cổng Approve/Reject.
@@ -140,11 +142,49 @@ UI chat (`hrstcrew/ui/`): React + TS (Vite) trong `hrstcrew/ui/web/`, build ra `
 
 ## Chưa làm
 
-- Adapter Slack (`SlackChannel`) và endpoint nhận interaction — hợp đồng trong `orchestrator.md`.
+- Adapter Slack (`SlackChannel`) và endpoint nhận interaction — hợp đồng trong `orchestrator.md` (chỉ có `slack.ts`, gửi một chiều).
 - Adapter Infra: staging compose, deploy script, `ReleaseSet`.
 - Git hosting: clone repo nhóm vào `repos[role]`, mở PR từ `Changeset`.
 - MCP tools ngoài: chưa cần; `BrainRequest.functions` (in-process) có sẵn khi cần.
-- `CodexBrain`, `CopilotBrain`.
+- `CopilotBrain`.
+
+## Bản port từ hrstcrew
+
+luxebots là bản TypeScript của hrstcrew (Python, đã đóng băng, chỉ sửa lỗi). Luật port ở `docs/plans/2026-11-22-luxebots-porting-rules.md`, spec ở `docs/plans/2026-11-22-luxebots-port.md`. `src/x.ts` ứng với `hrstcrew/x.py`; dữ liệu trên đĩa (events.db, memory.db, JSON, thư mục project) giữ nguyên định dạng để hai bên đọc chung.
+
+| Python | TypeScript |
+| --- | --- |
+| `python -m hrstcrew.ui`, `hrstcrew` | `node src/cli.ts`, `npm start` |
+| Starlette + uvicorn | `node:http` |
+| `sqlite3` | `node:sqlite` |
+| `pytest` | `node:test` (`tests/*.test.ts`, tên test giữ tên hàm Python) |
+| `asyncio` (huỷ task) | `AbortSignal` + `aio.ts` |
+| `HRSTCREW_*`, `.hrstcrew/` | `LUXEBOTS_*`, `.luxebots/` |
+| `snake_case` hàm, method | `camelCase`; class, hằng, key dữ liệu giữ tên Python |
+
+Module mới so với hrstcrew:
+
+- `src/aio.ts` (tầng 0): phần asyncio mà Promise không có: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (trả `Handle` có `signal`), `isAbort`. Huỷ = một `AbortSignal` đi xuống mọi chỗ chờ; `isAbort` phân biệt nó với lỗi thật.
+- `src/compat.ts` (tầng 0): hành vi Python mà port phải giữ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `isoSeconds` (isoformat), `pyRound` (làm tròn chẵn), `which`, `sha256Hex`, `comparePaths`.
+- `src/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk) và `unifiedDiff`, đúng phần `difflib` mà `undo.ts` và `browser.ts` dùng.
+- `src/toml.ts` (tầng 1): bộ đọc TOML nhỏ (`parseToml`) cho `checks.toml`: bảng, mảng bảng, khoá chấm, chuỗi, số, bool, mảng, bảng inline; không đọc ngày giờ.
+- `src/importer.ts` (tầng ngay trong `ui`): `importHome(source, target, { force })`.
+- `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `import`).
+
+**Lệnh `import`**: `node src/cli.ts import [<hrstcrew home>] [--force]` chép state của hrstcrew sang home của luxebots; nguồn chỉ được đọc. Nguồn mặc định là home hrstcrew của máy này. Từ chối nếu đích đã có (trừ `--force`) hoặc nguồn trùng đích.
+
+- Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json`; mỗi project: `events.db` và `memory.db` (bản chụp bằng `VACUUM INTO` trên kết nối chỉ đọc, nên an toàn khi hrstcrew đang ghi), `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`; `claude/` trừ file có `credential` hoặc `token` trong tên.
+- Chép nhưng tắt: `telegram.json` (`on=false`; một bot chỉ poll từ một nơi).
+- Không chép: `inbox.token` (chạy `/inbox login` lại) và mọi thứ khác trong thư mục (liệt kê ở `skipped`).
+- Đừng chạy luxebots và hrstcrew cùng lúc trên một dữ liệu: routine và digest sẽ đăng hai lần.
+
+**Quyết định cố ý đổi hành vi so với hrstcrew:**
+
+- Đăng nhập Microsoft của inbox chạy trong trình duyệt hệ thống: auth code + PKCE về `http://localhost:<cổng>` do server `node:http` tạm nhận, như `msal.acquire_token_interactive` của hrstcrew (không dùng device code, để hợp app registration có redirect `http://localhost`). Chi tiết ở [inbox.md](inbox.md).
+- `Orchestrator.delete()` dừng (abort và chờ) các agent của feature đang chạy rồi mới xoá; hrstcrew để chúng chạy tiếp (lỗi của bản Python).
+- `checks.toml` của repo đọc ở `<repo>/.luxebots/checks.toml`; repo chỉ có `<repo>/.hrstcrew/checks.toml` thì đọc file đó (và cổng change coi cả hai file là file cấu hình của lệnh kiểm). Chi tiết ở [harness-loop.md](harness-loop.md).
+- Mọi chỗ Python `sorted(Path…)` dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch so với hrstcrew.
+- `Orchestrator.store` và `.sessions` public (readonly) để `ui/server.ts` đọc.
 
 ## Chỉ mục chủ đề
 

@@ -47,14 +47,14 @@ Ba popover (tìm, bộ nhớ, chuông) đóng cùng một cách: bấm ra ngoài
 (2026-11-10):
 
 - Không dùng ký tự (☀ ✓ ⚙ …) làm icon.
-- SVG Lucide (ISC, `LICENSE` kèm theo) lưu trong repo ở `hrstcrew/ui/web/public/assets/icons/`, Vite chép vào `dist/assets/icons/`, server serve qua mount `/assets`.
+- SVG Lucide (ISC, `LICENSE` kèm theo) lưu trong repo ở `web/public/assets/icons/`, Vite chép vào `dist/assets/icons/`, server serve qua mount `/assets`.
 - `Icon.tsx` vẽ bằng CSS `mask` + `background: currentColor` nên icon ăn theo màu chữ và theme.
 - Thêm icon: tải file SVG vào thư mục đó, thêm tên vào `IconName`.
 
 ## Composer
 
 Model sonnet/opus/haiku + effort.
-Gõ `/` mở bảng lệnh (`COMMANDS` trong `Composer.tsx`, phản chiếu `HELP` của `ui/commands.py`): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi.
+Gõ `/` mở bảng lệnh (`COMMANDS` trong `Composer.tsx`, phản chiếu `HELP` của `ui/commands.ts`): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi.
 Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặc chat VS Code đang mở trên web) đi thẳng vào lượt của developer và hiện nhãn `while it works` (xem "Lái khi đang làm" trong [agents.md](agents.md)).
 
 ## Lệnh có lựa chọn → menu từng bước
@@ -72,7 +72,7 @@ Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặ
 
 - `TraceEvent` có `call` (id tool call) và `parent` (id Agent call mà bước đó chạy bên trong).
 - Stream: `content_block_start` → delta `{start:true}` mở dòng live (mảnh JSON tham số tool mang `{json:true}`, thấy prompt đang được gõ); `text` thay dòng live text, `tool_use` thay dòng live cùng `call`.
-- Subagent native của Claude Code không stream token (chỉ AssistantMessage có `parent_tool_use_id`), nhưng CLI phát `Task*` → `TraceEvent(kind=task)` với tiến độ ("Reading test_calc.py") và `summary` khi xong.
+- Subagent native của Claude Code không stream token (chỉ AssistantMessage có `parent_tool_use_id`), nhưng CLI phát `Task*` → `TraceEvent(kind=task)` với tiến độ ("Reading test_calc.ts") và `summary` khi xong.
 - Agent chạy nền trả `tool_result` ngay (`input.async`, từ `isAsync` của SDK) nên card chỉ "done" khi task về trạng thái terminal.
 - UI:
   - `AgentCard` (avatar, mô tả, dot nhấp nháy + bước đang làm, 2 bước gần nhất, kết quả),
