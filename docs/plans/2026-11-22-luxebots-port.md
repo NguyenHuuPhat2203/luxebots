@@ -58,11 +58,11 @@ Kiểm: `npm run check` (`tsc --noEmit`), `npm run lint` (`biome check`), `npm t
 
 ## Tầng
 
-Như hrstcrew, cộng `aio`, `compat` và `toml` ở tầng trong cùng. Tầng trong không bao giờ import tầng ngoài; `tests/layers.test.ts` giữ luật này.
+Như hrstcrew, cộng `aio`, `compat`, `difflib` (tầng 0) và `toml` (tầng 1, vì nó dùng `ValueError` của `compat`). Tầng trong không bao giờ import tầng ngoài; `tests/layers.test.ts` giữ luật này.
 
 ```
-0: aio, compat, toml
-1: repo, undo, slack, telegram
+0: aio, compat, difflib
+1: repo, undo, slack, telegram, toml
 2: domain, home, settings, users, background, checks, auth
 3: brain, sessions, browser, memory
 4: codex

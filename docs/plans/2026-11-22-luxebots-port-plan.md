@@ -195,11 +195,14 @@ export function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T
 
 ### Task 9: browser
 
-**Python:** `browser.py`. **Files:** `src/browser.ts`. Test `tests/browser_qa.t9.test.ts` (Owner = T9).
+**Python:** `browser.py`. **Files:** `src/browser.ts`, `src/difflib.ts` (tầng 0), sửa `src/undo.ts`. Test `tests/browser_qa.t9.test.ts` (Owner = T9), test mới `tests/difflib.test.ts`.
 
-**Interfaces — Produces:** tên public của `browser` theo R3 (tool cho QA, một origin).
+**Interfaces — Produces:** tên public của `browser` theo R3 (tool cho QA, một origin). `difflib.ts`: `class SequenceMatcher { constructor(a: string[], b: string[], autojunk = true); getOpcodes(): [tag, i1, i2, j1, j2][]; getGroupedOpcodes(n = 3) }`, `unifiedDiff(a, b, fromfile = "", tofile = "", n = 3): string[]`, cùng kết quả với `difflib` của Python (kể cả luật autojunk khi `b` có từ 200 dòng).
 
-**Ghi chú:** `playwright-core` 1.65 (cùng phiên bản với Playwright Python đang dùng), `chromium.launch({ channel })` trên trình duyệt đã cài, chặn origin khác bằng `page.route` và `page.routeWebSocket`, snapshot ARIA kiểu `"ai"` như Python.
+**Ghi chú:**
+- `playwright-core` 1.65 (cùng phiên bản với Playwright Python đang dùng), `chromium.launch({ channel })` trên trình duyệt đã cài, chặn origin khác bằng `page.route` và `page.routeWebSocket`, snapshot ARIA kiểu `"ai"` như Python.
+- `browser.py` dùng `difflib.unified_diff(..., n=0)`, `undo.py` dùng `SequenceMatcher(None, a, b, False).get_opcodes()`. Hai chỗ dùng chung `src/difflib.ts`: bỏ bản `opcodes` riêng trong `undo.ts` (Task 2 đã xong, task này nhận sửa file đó), test của undo vẫn xanh.
+- Test `difflib` so với kết quả của Python trên vài cặp danh sách (dòng lặp, chèn, xoá, một cặp từ 200 dòng có dòng xuất hiện dày để bật autojunk), giá trị mong đợi lấy bằng Python ghi thẳng vào test.
 
 - [ ] Chuyển test: đỏ. - [ ] Chuyển module. - [ ] Xanh, check, lint. - [ ] Báo cáo.
 

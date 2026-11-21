@@ -65,6 +65,7 @@ export type Role = (typeof Role)[keyof typeof Role];
 
 - Exception riêng thành `class XError extends Error`, đặt `name = "XError"`.
 - `ValueError`, `KeyError` mà code bắt theo kiểu: dùng `ValueError`, `KeyError` trong `src/compat.ts`.
+- `OSError` của Python (gồm `URLError`, `TimeoutError`, `ConnectionError`, lỗi file): ném `OSError` của `src/compat.ts`; bắt bằng `isOSError(e)`, hàm này nhận cả `OSError` đó lẫn lỗi hệ thống của Node (có `code` dạng chuỗi như `ENOENT`, `ECONNREFUSED`). `fetch` hỏng vì mạng (ném `TypeError`) thì đổi thành `OSError` ngay chỗ gọi, như `URLError` của Python. Không module nào tự định nghĩa lớp `OSError` riêng.
 - Thông báo lỗi giữ nguyên từng chữ: test, UI và agent đọc chúng.
 
 ## R9. Bất đồng bộ
@@ -91,6 +92,7 @@ Thay `task.cancel()` và `CancelledError` (chi tiết ở mục "Huỷ một lư
 - Chờ một Promise không tự nghe signal được thì bọc `abortable(p, signal)` (`aio`).
 - `except asyncio.CancelledError:` thành `catch (e) { if (isAbort(e)) { …; throw e } … }`.
 - `Background.spawn(fn)` trả `{ promise, abort() }`. Chỗ Python giữ `asyncio.Task` thì giữ handle này.
+- Huỷ thì gọi `abort()` không đối số, cả với `AbortController` lẫn `Handle`. `isAbort(e)` chỉ nhận ra lỗi huỷ mặc định; huỷ kèm lý do (`abort("vì…")`) làm `fetch` ném đúng chuỗi lý do đó và `isAbort` trả false.
 
 ## R11. Thời gian
 
