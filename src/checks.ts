@@ -30,12 +30,12 @@
  * A command is run without a shell from the repo root (forward slashes; no pipes, no `&&`):
  * a program path inside the repo, or a name found on PATH.
  */
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, type StdioOptions, spawn } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { sleep, timeout } from "./aio.ts";
+import { abortable, isAbort, sleep, timeout } from "./aio.ts";
 import { ValueError, which } from "./compat.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
@@ -365,18 +365,21 @@ function program(repo: string, name: string): string | null {
   return which(name);
 }
 
-/** Start `prog`: resolves once the process exists, rejects (an OSError) when it cannot start. */
-function launch(
+/**
+ * Start `prog`: resolves once the process exists, rejects (an OSError) when it cannot start.
+ * It leads its own process group (not on Windows), for `stop`.
+ */
+export function launch(
   prog: string,
   args: string[],
-  opts: { cwd: string; env?: NodeJS.ProcessEnv; stdout: number },
+  opts: { cwd: string; env?: NodeJS.ProcessEnv; stdio: StdioOptions },
 ): Promise<ChildProcess> {
   const options = {
     cwd: opts.cwd,
     env: opts.env,
-    stdio: ["ignore", opts.stdout, opts.stdout] as ["ignore", number, number],
+    stdio: opts.stdio,
     windowsHide: true,
-    detached: process.platform !== "win32", // its own process group, for `stop`
+    detached: process.platform !== "win32",
   };
   // Node refuses to start a .cmd or .bat directly (Windows runs those through cmd.exe).
   // ponytail: quotes doubled for cmd.exe; arguments with % or ^ may still be read by it.
@@ -426,11 +429,16 @@ function exited(proc: ChildProcess): Promise<void> {
  * git fingerprint, within `REUSE_S`) is not run again: its result says so (`reused`).
  * A pass counts for reuse only when the files did not change while the checks ran.
  */
-export async function run(repo: string, declared?: Checks): Promise<CheckResult[]> {
-  const before = fingerprint(repo);
+export async function run(
+  repo: string,
+  declared?: Checks,
+  signal?: AbortSignal,
+): Promise<CheckResult[]> {
+  const before = await fingerprint(repo);
   const out: CheckResult[] = [];
   const ran: [string, string][] = [];
   for (const [name, [argv, limit]] of (declared ?? load(repo)).commands) {
+    signal?.throwIfAborted();
     const key = JSON.stringify([path.resolve(repo), name, argv]);
     const hit = passed.get(key);
     const now = performance.now() / 1000;
@@ -445,7 +453,10 @@ export async function run(repo: string, declared?: Checks): Promise<CheckResult[
       let proc: ChildProcess;
       try {
         if (prog === null) throw new Error(`not found: ${argv[0]}`);
-        proc = await launch(prog, argv.slice(1), { cwd: repo, stdout: output.fd });
+        proc = await launch(prog, argv.slice(1), {
+          cwd: repo,
+          stdio: ["ignore", output.fd, output.fd],
+        });
       } catch (e) {
         out.push({ name, ok: null, output: `could not run: ${(e as Error).message}` });
         continue;
@@ -453,12 +464,13 @@ export async function run(repo: string, declared?: Checks): Promise<CheckResult[
       let ok: boolean;
       let said: string;
       try {
-        await timeout(exited(proc), limit * 1000);
+        await abortable(timeout(exited(proc), limit * 1000), signal);
         ok = proc.exitCode === 0;
         said = output.read().trim();
       } catch (e) {
-        if ((e as Error).name !== "TimeoutError") throw e;
+        if (!isAbort(e) && (e as Error).name !== "TimeoutError") throw e;
         await stop(proc);
+        if (isAbort(e)) throw e;
         ok = false;
         said = `timed out after ${limit}s`;
       }
@@ -469,7 +481,7 @@ export async function run(repo: string, declared?: Checks): Promise<CheckResult[
       output.dispose();
     }
   }
-  if (before && ran.length > 0 && fingerprint(repo) === before) {
+  if (before && ran.length > 0 && (await fingerprint(repo)) === before) {
     for (const [key, said] of ran) passed.set(key, [before, performance.now() / 1000, said]);
   }
   return out;
@@ -536,7 +548,7 @@ export async function serve<T>(repo: string, s: Staging, body: () => Promise<T>)
       proc = await launch(prog, s.argv.slice(1), {
         cwd: repo,
         env: { ...process.env, ...s.env },
-        stdout: said.fd,
+        stdio: ["ignore", said.fd, said.fd],
       });
     } catch (e) {
       throw new StagingError(`could not run: ${(e as Error).message}`);

@@ -4,11 +4,15 @@
  * turn. The fingerprint needs git; outside a repository there is none, and the map comes
  * from a walk that skips the usual dependency and build folders.
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
+import type { Dirent } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { which } from "./compat.ts";
+
+const execFileAsync = promisify(execFile);
 
 const SKIP = new Set([
   ".git", ".luxebots", ".hrstcrew", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
@@ -19,16 +23,17 @@ const MAP_LINES = 150;
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 
 /** A git command's output, null when git is missing, fails, or `repo` is no repository. */
-function git(repo: string, ...args: string[]): Buffer | null {
+async function git(repo: string, ...args: string[]): Promise<Buffer | null> {
   const exe = which("git");
   if (exe === null) return null;
   try {
-    return execFileSync(exe, ["-C", repo, ...args], {
+    const { stdout } = await execFileAsync(exe, ["-C", repo, ...args], {
+      encoding: "buffer",
       timeout: 30_000,
       windowsHide: true,
       maxBuffer: 1 << 30,
-      stdio: ["ignore", "pipe", "ignore"],
     });
+    return stdout;
   } catch {
     return null;
   }
@@ -52,18 +57,18 @@ function byCodePoint(a: string, b: string): number {
  * Equal fingerprints mean equal files (ignored ones aside: dependencies, build output).
  * null when `repo` is not in a git repository.
  */
-export function fingerprint(repo: string): string | null {
-  const head = git(repo, "rev-parse", "--verify", "-q", "HEAD");
+export async function fingerprint(repo: string): Promise<string | null> {
+  const head = await git(repo, "rev-parse", "--verify", "-q", "HEAD");
   const parts: Buffer[] = [head !== null && head.length > 0 ? head : Buffer.from("no commit")];
   for (const args of [
     ["ls-files", "-s", "-z"],
     ["diff", "--binary", "--no-color", "--no-ext-diff"],
   ]) {
-    const out = git(repo, ...args);
+    const out = await git(repo, ...args);
     if (out === null) return null;
     parts.push(out);
   }
-  const others = git(repo, "ls-files", "-z", "--others", "--exclude-standard");
+  const others = await git(repo, "ls-files", "-z", "--others", "--exclude-standard");
   if (others === null) return null;
   const h = createHash("sha256");
   for (const p of parts) h.update(Buffer.concat([p, Buffer.from("\0")]));
@@ -72,7 +77,7 @@ export function fingerprint(repo: string): string | null {
     try {
       h.update(
         createHash("sha256")
-          .update(readFileSync(path.join(repo, name)))
+          .update(await readFile(path.join(repo, name)))
           .digest(),
       );
     } catch {
@@ -86,16 +91,16 @@ export function fingerprint(repo: string): string | null {
  * Relative paths, forward slashes: git's (tracked and untracked, not ignored), else a
  * walk that skips `SKIP` and stops at `WALK_LIMIT` files.
  */
-function files(repo: string): string[] {
-  const tracked = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+async function files(repo: string): Promise<string[]> {
+  const tracked = await git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
   if (tracked !== null) return nulList(tracked).sort(byCodePoint);
   const found: string[] = [];
-  const walk = (dir: string, rel: string): boolean => {
+  const walk = async (dir: string, rel: string): Promise<boolean> => {
     const dirs: string[] = [];
     const names: string[] = [];
     let entries: Dirent[];
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return true; // os.walk has no onerror: an unreadable folder is skipped
     }
@@ -103,7 +108,7 @@ function files(repo: string): string[] {
       let isDir = e.isDirectory();
       if (e.isSymbolicLink()) {
         try {
-          isDir = statSync(path.join(dir, e.name)).isDirectory();
+          isDir = (await stat(path.join(dir, e.name))).isDirectory();
         } catch {
           isDir = false;
         }
@@ -114,11 +119,11 @@ function files(repo: string): string[] {
     for (const n of names.sort(byCodePoint)) found.push(rel === "" ? n : `${rel}/${n}`);
     if (found.length >= WALK_LIMIT) return false;
     for (const d of dirs.filter((x) => !SKIP.has(x)).sort(byCodePoint)) {
-      if (!walk(path.join(dir, d), rel === "" ? d : `${rel}/${d}`)) return false;
+      if (!(await walk(path.join(dir, d), rel === "" ? d : `${rel}/${d}`))) return false;
     }
     return true;
   };
-  walk(repo, "");
+  await walk(repo, "");
   return found;
 }
 
@@ -186,11 +191,11 @@ export function tree(fileList: string[], lines: number = MAP_LINES): string {
  * The repo's map (`tree`), kept per repo while its fingerprint holds (outside git:
  * walked again every time).
  */
-export function mapOf(repo: string): string {
-  const fp = fingerprint(repo);
+export async function mapOf(repo: string): Promise<string> {
+  const fp = await fingerprint(repo);
   const hit = maps.get(repo);
   if (fp !== null && hit !== undefined && hit[0] === fp) return hit[1];
-  const text = tree(files(repo));
+  const text = tree(await files(repo));
   if (fp !== null) maps.set(repo, [fp, text]);
   return text;
 }

@@ -3,7 +3,7 @@
  * Read-only roles only (Codex reviews, Claude writes): it runs in Codex's read-only sandbox
  * and refuses a request that needs to write files or run commands.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import {
   closeSync,
   mkdirSync,
@@ -18,7 +18,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { abortable } from "./aio.ts";
 import { Brain, BrainError, costLine, SNIPPET } from "./brain.ts";
-import { stop } from "./checks.ts";
+import { launch, stop } from "./checks.ts";
 import { which } from "./compat.ts";
 import {
   type BrainRequest,
@@ -116,7 +116,10 @@ export class CodexBrain extends Brain {
     const said = openSync(saidFile, "w");
     let proc: ChildProcess;
     try {
-      proc = await launch(argv, request.cwd, said);
+      proc = await launch(argv[0], argv.slice(1), {
+        cwd: request.cwd,
+        stdio: ["pipe", "pipe", said],
+      });
     } catch (e) {
       throw new BrainError(`codex: cannot start ${argv[0]}: ${(e as Error).message}`);
     } finally {
@@ -146,30 +149,6 @@ export class CodexBrain extends Brain {
     const tail = readFileSync(saidFile, "utf8").trim().slice(-TAIL);
     return run.finish(proc.exitCode, tail, Math.trunc(performance.now() - started));
   }
-}
-
-/** Start codex: resolves once the process exists, rejects when it cannot start. */
-function launch(argv: string[], cwd: string, said: number): Promise<ChildProcess> {
-  const options = {
-    cwd,
-    stdio: ["pipe", "pipe", said] as ["pipe", "pipe", number],
-    windowsHide: true,
-    detached: process.platform !== "win32", // its own process group, for `stop`
-  };
-  // Node refuses to start a .cmd or .bat directly (npm installs codex as codex.cmd).
-  // ponytail: quotes doubled for cmd.exe; arguments with % or ^ may still be read by it.
-  const batch = process.platform === "win32" && /\.(cmd|bat)$/i.test(argv[0]);
-  const child = batch
-    ? spawn(
-        process.env.ComSpec ?? "cmd.exe",
-        ["/d", "/s", "/c", `"${argv.map((a) => `"${a.replaceAll('"', '""')}"`).join(" ")}"`],
-        { ...options, windowsVerbatimArguments: true },
-      )
-    : spawn(argv[0], argv.slice(1), options);
-  const { promise, resolve, reject } = Promise.withResolvers<ChildProcess>();
-  child.once("spawn", () => resolve(child));
-  child.once("error", reject);
-  return promise;
 }
 
 /** Folds the JSONL events of one run into a result, tracing the visible ones. */

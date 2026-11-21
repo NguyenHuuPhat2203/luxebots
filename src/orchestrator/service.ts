@@ -418,8 +418,12 @@ export class Orchestrator {
    * The repo's declared checks, one run at a time in the whole project: a coder's and
    * the lobby developer's would share a port, a database, a build folder.
    */
-  async runChecks(repo: string, declared: checks.Checks): Promise<checks.CheckResult[]> {
-    return this.checking.run(() => checks.run(repo, declared));
+  async runChecks(
+    repo: string,
+    declared: checks.Checks,
+    signal?: AbortSignal,
+  ): Promise<checks.CheckResult[]> {
+    return this.checking.run(() => checks.run(repo, declared, signal), signal);
   }
 
   /**
@@ -747,7 +751,7 @@ export class Orchestrator {
     if (!resumed && this.repos[role] !== undefined && !this.pinned) {
       // A first turn gets the repo's files listed: one map instead of each agent
       // listing folders with tools (kept while the files stay the same).
-      const files = mapOf(task.cwd);
+      const files = await mapOf(task.cwd);
       task = { ...task, instruction: task.instruction + MAP.replace("{files}", () => files) };
     }
     if (this.memory) {

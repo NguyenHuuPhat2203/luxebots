@@ -75,8 +75,9 @@ export class Lock {
   private held = false;
   private waiters: Array<() => void> = [];
 
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.held) await park(this.waiters);
+  /** `signal` only ends the wait for the lock, not `fn` (which gets the signal itself). */
+  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.held) await park(this.waiters, signal);
     this.held = true;
     try {
       return await fn();

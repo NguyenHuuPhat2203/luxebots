@@ -290,8 +290,8 @@ export class Lobby {
     try {
       // a broken file: no checks to keep it to
       if (checks.load(task.cwd).commands.size > 0) {
-        const start = fingerprint(task.cwd);
-        dev.beforeStop = this.checker(task.cwd, chat, start);
+        const start = await fingerprint(task.cwd);
+        dev.beforeStop = this.checker(task.cwd, chat, start, signal);
       }
     } catch (e) {
       if (!(e instanceof ValueError)) throw e;
@@ -323,6 +323,7 @@ export class Lobby {
     cwd: string,
     chat: string,
     start: string | null,
+    signal?: AbortSignal,
   ): (edited: boolean) => Promise<string | null> {
     let rounds = 0;
     let last = "";
@@ -337,10 +338,10 @@ export class Lobby {
         if (e instanceof ValueError) return null; // a broken file is not this turn's to fix in passing
         throw e;
       }
-      const now = fingerprint(cwd);
+      const now = await fingerprint(cwd);
       const changed = now !== null ? now !== seen : edited && !passed;
       if (declared.commands.size === 0 || !changed) return null;
-      const results = await this.orch.runChecks(cwd, declared);
+      const results = await this.orch.runChecks(cwd, declared, signal);
       const failed = results.filter((c) => c.ok === false).map((c) => c.name);
       if (failed.length === 0) {
         seen = now;

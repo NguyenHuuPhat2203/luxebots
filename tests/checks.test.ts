@@ -13,6 +13,6 @@ test("test_the_repo_map_shows_as_many_levels_as_fit", () => {
   assert.equal(tree(files, 4), "src/ (3 files)\ntests/ (1 file)\nREADME.md");
 });
 
-test("test_the_repo_map_of_a_missing_folder_is_no_files", () => {
-  assert.equal(mapOf(path.join(tmpDir(), "missing")), "(no files)");
+test("test_the_repo_map_of_a_missing_folder_is_no_files", async () => {
+  assert.equal(await mapOf(path.join(tmpDir(), "missing")), "(no files)");
 });
