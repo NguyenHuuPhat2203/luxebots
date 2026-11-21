@@ -265,6 +265,51 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
   assert.equal(said, "checks still failing (the same failure twice): tests");
 });
 
+test("a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async () => {
+  // Stop reaches the check the developer's hook started: it ends promptly (no "checks
+  // passed" afterwards) and the project's checks lock is free for the next run.
+  const repo = tmpDir();
+  mkdirSync(path.join(repo, ".luxebots"));
+  const argv = (code: string) =>
+    JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
+  const hang = "require('fs').writeFileSync('started.txt', '1'); setInterval(() => {}, 1000)";
+  writeFileSync(path.join(repo, checks.FILE), `[checks.hang]\nrun = ${argv(hang)}\n`, "utf-8");
+
+  class Checking extends FakeBrain {
+    ended: unknown = null;
+
+    override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+      try {
+        await request.before_stop?.(true);
+      } catch (e) {
+        this.ended = e;
+        throw e;
+      }
+      return super.run(request, trace);
+    }
+  }
+
+  const brain = new Checking(result(ROUTE, { session_id: "s-r" }));
+  const human = new FakeHumanChannel();
+  const sessions = new InMemorySessionStore();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, new FakeInfra(), {});
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, repo);
+
+  const turn = lobby.say("fix it", { chat: "web:1" });
+  while (!existsSync(path.join(repo, "started.txt"))) await sleep(20);
+  turn.abort();
+  await assert.rejects(turn.promise, { name: "AbortError" });
+  await orch.waitIdle();
+  assert.equal((brain.ended as Error).name, "AbortError");
+  assert.ok(!human.notices.some(([, said]) => said.startsWith("checks passed")));
+
+  const ok = checks.load(repo);
+  ok.commands.set("ok", [[process.execPath.replaceAll("\\", "/"), "-e", "0"], 30]);
+  ok.commands.delete("hang");
+  const [only] = await orch.runChecks(repo, ok);
+  assert.equal(only.ok, true);
+});
+
 test("test_router_starts_the_gated_flow_and_answers_its_gate_in_words", async () => {
   // A big feature goes into the flow; a later "ok" for the waiting gate approves it,
   // "no, ..." rejects it with the human's words as the reason. The router sees the gates.
