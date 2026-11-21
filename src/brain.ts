@@ -733,7 +733,9 @@ export function traceMessage(
       tool_use_id?: string;
     };
     const status = m.status ?? "running";
-    const text = m.summary || (m.description ?? "");
+    // Python's summary is only on the notification; progress and start show `description`.
+    const text =
+      (message.subtype === "task_notification" ? m.summary : "") || (m.description ?? "");
     let info: Json = { status, last_tool: m.last_tool_name ?? null };
     if (truthy(m.usage)) info = { ...info, ...m.usage }; // tokens/tool_uses/duration_ms per subagent
     trace(newTraceEvent({ kind: "task", text, input: info, call: m.tool_use_id ?? null }));

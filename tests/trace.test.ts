@@ -292,6 +292,7 @@ test("rate_limit_and_task_messages_keep_the_field_names_hrstcrew_wrote", () => {
     task_id: "k",
     tool_use_id: "call1",
     description: "reviewing",
+    summary: "the SDK's own progress summary", // Python's progress message has none
     usage: { total_tokens: 5, tool_uses: 2, duration_ms: 90 },
     last_tool_name: "Read",
     uuid: "u",
@@ -308,6 +309,22 @@ test("rate_limit_and_task_messages_keep_the_field_names_hrstcrew_wrote", () => {
     tool_uses: 2,
     duration_ms: 90,
   });
+
+  // Only the notification's summary replaces the description.
+  const [done] = events(
+    asMessage({
+      type: "system",
+      subtype: "task_notification",
+      task_id: "k",
+      tool_use_id: "call1",
+      status: "completed",
+      summary: "all reviewed",
+      description: "reviewing",
+      uuid: "u",
+      session_id: "s",
+    }),
+  );
+  assert.equal(done?.text, "all reviewed");
 });
 
 test("a_tool_call_and_a_result_line_read_like_the_python_ones", () => {
