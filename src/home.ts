@@ -13,7 +13,7 @@
  *   users.json          company server (`luxebots serve`): who may use it, keys hashed
  *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty
  */
-import { readdirSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 export function home(): string {
@@ -26,7 +26,12 @@ export function slug(text: string): string {
 
 /** Per-repo state folder, named after the resolved path (`D--Work-app`), like Claude does. */
 export function projectDir(repo: string): string {
-  return path.join(home(), "projects", slug(path.resolve(repo)));
+  // Path.resolve(): the real on-disk spelling (case, links); a missing path stays as given
+  let real = path.resolve(repo);
+  try {
+    real = realpathSync.native(real);
+  } catch {}
+  return path.join(home(), "projects", slug(real));
 }
 
 /**

@@ -185,12 +185,7 @@ export class ClaudeAuth {
       child.once("error", reject);
       out.once("end", resolve);
     });
-    try {
-      await timeout(done, 30_000);
-    } catch (e) {
-      child.kill(); // Python leaves it running; an orphan `claude` is worse
-      throw e;
-    }
+    await timeout(done, 30_000);
     return Buffer.concat(chunks).toString("utf-8");
   }
 
