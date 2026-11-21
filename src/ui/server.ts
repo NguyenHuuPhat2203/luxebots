@@ -49,8 +49,9 @@ import { JsonSessionStore } from "../sessions.ts";
 import { EFFORTS, Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { LOCAL, type User, type Users } from "../users.ts";
-import { Commands, type TelegramCommand } from "./commands.ts";
+import { Commands } from "./commands.ts";
 import { ASK, Bridge, NO_TOOLS, type OutCall, remoteNote, toolkit, WAIT } from "./editor_tools.ts";
+import { TelegramChat } from "./telegram_chat.ts";
 
 export const DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
 export const COOKIE = "luxebots_key"; // company server: the web UI's personal key
@@ -586,9 +587,6 @@ class EditorChat {
 
 type Step = string | OutCall[];
 
-/** What the server needs of the Telegram bot (Task 20): `/telegram` and a loop to run. */
-type Telegram = TelegramCommand & { run(signal: AbortSignal): Promise<void> };
-
 /**
  * One editor turn across requests: its lines, tool bridge, running agent task, and
  * the gate slips it put to the editor's question picker (call id -> ask).
@@ -1043,9 +1041,17 @@ export function createApp(
   const inbox = remote ? null : new Inbox(root, brain, mailNote);
   if (defaultProject) defaultProject.lobby.inbox = inbox;
   // Personal install only, like the inbox: a company server would need a bot per user.
-  // Task 20: when `!remote`, tg = new TelegramChat(root, Hub({ current, projects, command, known, switch, loggedIn, lines }))
-  // biome-ignore lint/style/useConst: Task 20 assigns it
-  let tg: Telegram | null = null;
+  const tg = remote
+    ? null
+    : new TelegramChat(root, {
+        current: () => current(""),
+        projects: () => new Set(projects.values()),
+        command: (p, text, chat) => commands(p).run(text, chat, nothing),
+        known: () => known(""),
+        switch: (ws) => use(projectFor("", ws)),
+        loggedIn: () => auth.loggedIn(),
+        lines: (chat) => new Lines(new Set(), chat, true),
+      });
 
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
