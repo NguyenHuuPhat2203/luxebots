@@ -3,3 +3,5 @@
 *.jpg binary
 *.ico binary
 *.db binary
+# Fixtures are data written by hrstcrew (some with CRLF on purpose): no conversion.
+tests/fixtures/hrstcrew-home/** -text
