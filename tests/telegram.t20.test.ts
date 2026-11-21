@@ -235,3 +235,22 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
   assert.deepEqual(saved.allow, [42]);
   assert.ok(!(await tg.command("")).includes("123:good"));
 });
+
+test("test_stopping_the_bot_does_not_wait_for_a_send_that_never_answers", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [tg, bot] = bridge(dir, p, [ME]);
+  const call = bot.call.bind(bot);
+  bot.call = async (method, wait, params) =>
+    method === "sendMessage" ? new Promise<Json>(() => {}) : call(method, wait, params);
+  const stop = new AbortController();
+  const server = tg.run(stop.signal);
+  await p.channel.notify(CHAT, "one");
+  await p.channel.notify("telegram:43", "two");
+  await sleep(1300); // the flusher is now stuck in its first send
+  assert.equal(tg.outs.size, 2);
+  const t = Date.now();
+  stop.abort();
+  await server;
+  assert.ok(Date.now() - t < 1000);
+});

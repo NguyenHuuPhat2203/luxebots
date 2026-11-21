@@ -185,7 +185,7 @@ export class TelegramChat implements TelegramCommand {
       for (const c of this.pumps.values()) c.abort();
       this.pumps.clear();
       stopFlushing.abort();
-      await flushing;
+      // not awaited: a send in flight has no signal, and shutdown must not wait for Telegram
     }
   }
 
@@ -456,6 +456,7 @@ export class TelegramChat implements TelegramCommand {
         await sleep(1000, signal);
         if (!(this.bot && this.config.on)) continue;
         for (const [chat, out] of [...this.outs]) {
+          if (signal.aborted) return;
           try {
             await this.flush(chat, out);
           } catch (e) {
