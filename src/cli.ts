@@ -12,12 +12,14 @@
  * lends, and never get a tool that touches the server's disk.
  *
  * `luxebots import [<hrstcrew home>] [--force]` copies what a hrstcrew install kept
- * (features, chats, memory, settings, agents, the Claude login) into this home.
+ * (features, chats, memory, settings, agents, the inbox) into this home; the Claude login
+ * is not copied: /login again in the web UI.
  */
 import { mkdirSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { timeout } from "./aio.ts";
 import { ClaudeAuth } from "./auth.ts";
 import { ClaudeBrain } from "./brain.ts";
 import { CodexBrain, WithCodex } from "./codex.ts";
@@ -126,11 +128,15 @@ async function main(): Promise<void> {
   await app.start();
   const server = createServer(app.handler);
   server.listen(port, "127.0.0.1");
-  process.once("SIGINT", async () => {
-    await app.stop();
-    server.closeAllConnections();
-    server.close();
-  });
+  let leaving = false;
+  const leave = () => {
+    if (leaving) return;
+    leaving = true;
+    // exit() runs the SDK's exit handler, which kills its child `claude` processes
+    void shutdown(server, () => app.stop()).then(() => process.exit(0));
+  };
+  process.on("SIGINT", leave);
+  process.on("SIGTERM", leave);
 }
 
 const OPTIONS = {
