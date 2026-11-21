@@ -173,9 +173,9 @@ Module mới so với hrstcrew:
 
 **Lệnh `import`**: `node src/cli.ts import [<hrstcrew home>] [--force]` chép state của hrstcrew sang home của luxebots; nguồn chỉ được đọc. Nguồn mặc định là home hrstcrew của máy này. Từ chối nếu đích đã có (trừ `--force`) hoặc nguồn trùng đích.
 
-- Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json`; mỗi project: `events.db` và `memory.db` (bản chụp bằng `VACUUM INTO` trên kết nối chỉ đọc, nên an toàn khi hrstcrew đang ghi), `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`; `claude/` trừ file có `credential` hoặc `token` trong tên.
+- Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json`, `inbox-mock/` (hộp thư giả), `inbox.db` (kho thư của inbox, bản chụp `VACUUM INTO` như `events.db`: không có nó vòng đầu tóm tắt lại cả hộp thư và digest 09:00 có thể gửi hai lần); mỗi project, cả dưới `projects/` lẫn `users/<tên>/projects/<slug>/` của server công ty: `events.db` và `memory.db` (bản chụp bằng `VACUUM INTO` trên kết nối chỉ đọc, chờ khoá tối đa 5 giây, nên an toàn khi hrstcrew đang ghi), `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`, `cwd/`; `claude/` trừ file có `credential` hoặc `token` trong tên.
 - Chép nhưng tắt: `telegram.json` (`on=false`; một bot chỉ poll từ một nơi).
-- Không chép: `inbox.token` (chạy `/inbox login` lại) và mọi thứ khác trong thư mục (liệt kê ở `skipped`).
+- Không chép: `inbox.token` (chạy `/inbox login` lại), `claude/.credentials.json` (đăng nhập Claude: `/login` lại trên web UI; báo thành một ghi chú) và mọi thứ khác (liệt kê ở `skipped`, kể cả file lạ trong thư mục project, dạng `projects/<p>/<tên>`).
 - Đừng chạy luxebots và hrstcrew cùng lúc trên một dữ liệu: routine và digest sẽ đăng hai lần.
 
 **Quyết định cố ý đổi hành vi so với hrstcrew:**
@@ -183,6 +183,8 @@ Module mới so với hrstcrew:
 - Đăng nhập Microsoft của inbox chạy trong trình duyệt hệ thống: auth code + PKCE về `http://localhost:<cổng>` do server `node:http` tạm nhận, như `msal.acquire_token_interactive` của hrstcrew (không dùng device code, để hợp app registration có redirect `http://localhost`). Chi tiết ở [inbox.md](inbox.md).
 - `Orchestrator.delete()` dừng (abort và chờ) các agent của feature đang chạy rồi mới xoá; hrstcrew để chúng chạy tiếp (lỗi của bản Python).
 - `checks.toml` của repo đọc ở `<repo>/.luxebots/checks.toml`; repo chỉ có `<repo>/.hrstcrew/checks.toml` thì đọc file đó (và cổng change coi cả hai file là file cấu hình của lệnh kiểm). Chi tiết ở [harness-loop.md](harness-loop.md).
+- `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
+- Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
 - Mọi chỗ Python `sorted(Path…)` dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch so với hrstcrew.
 - `Orchestrator.store` và `.sessions` public (readonly) để `ui/server.ts` đọc.
 

@@ -20,7 +20,7 @@ Quay lại [core.md](core.md).
 
 (`src/auth.ts`):
 
-- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `ClaudeAgentOptions.env`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
+- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `options.env` của SDK, do `ClaudeBrain` dựng trong `src/brain.ts`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
 - Lệnh `/` trong ô chat (cùng `POST /api/lobby`) không tới agent: `/login` (hiện link OAuth), `/code <mã>`, `/status`, `/logout`, `/settings`, `/clear`, `/new`, `/compact`, `/delete <fid>`.
 - Nói với lead khi chưa login → 409.
 
@@ -53,7 +53,7 @@ Orchestrator giữ `rate_limit` cuối, `waitRateLimit` ngủ tới `resets_at` 
 
 ## Model/effort per feature
 
-Composer chọn (mặc định `claude-sonnet-5-5`/`medium`, nhớ `localStorage`), lưu trong event REQUESTED → `Feature.model/effort` → `Task` → `BrainRequest` → `ClaudeAgentOptions(model, effort)`.
+Composer chọn (mặc định `claude-sonnet-5-5`/`medium`, nhớ `localStorage`), lưu trong event REQUESTED → `Feature.model/effort` → `Task` → `BrainRequest` → `Options` của SDK (`model`, `effort`, do `ClaudeBrain` dựng).
 Chat và lobby dùng cùng lựa chọn.
 
 ## Chi phí theo lượt

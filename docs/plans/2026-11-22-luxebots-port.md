@@ -94,7 +94,7 @@ Bản TS khác bản Python ở những chỗ đã đối chiếu (bản đối 
 ## Nhập dữ liệu
 
 `luxebots import [<home của hrstcrew>]`, mặc định `D:/Work/hrst-ai-multi-agent-coding/.hrstcrew`. Chỉ đọc bên nguồn.
-- Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json`, mỗi project (`events.db`, `memory.db` qua `backup()` của `node:sqlite` để vẫn đúng khi hrstcrew đang chạy; `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`), và `claude/` trừ file credential (transcript để agent nối tiếp cuộc nói chuyện).
+- Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json`, `inbox.db` (kho mail của inbox, chụp như `events.db`) và `inbox-mock/` (hộp mail giả), mỗi project dưới `projects/` và `users/<tên>/projects/` của server công ty (`events.db`, `memory.db` chụp bằng `VACUUM INTO` trên kết nối chỉ đọc để vẫn đúng khi hrstcrew đang chạy; `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`), và `claude/` trừ file credential (transcript để agent nối tiếp cuộc nói chuyện; đăng nhập bằng subscription thì `/login` lại).
 - Chép nhưng tắt: `telegram.json` với `on: false` (Telegram chỉ cho một nơi poll một bot).
 - Không chép: token Microsoft (`inbox.token`): `/inbox login` lại.
 - Đã có `.luxebots` thì từ chối, trừ khi có `--force`.

@@ -107,7 +107,7 @@ export function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T
 **Python:** `hrstcrew/repo.py`, `undo.py`, `slack.py`, `telegram.py`.
 **Files:** Create `src/repo.ts`, `src/undo.ts`, `src/slack.ts`, `src/telegram.ts`. Test `tests/checks.test.ts`, `tests/undo.test.ts`, `tests/telegram.test.ts` (chỉ test Owner = T2).
 
-**Interfaces — Produces:** tên public của bốn module theo R3. `slack.post` và `telegram.Bot.call`/`download` thành `async` (Python gọi chúng qua `to_thread`); `Bot.call(method, wait = 30, params)` nhận tham số Telegram trong một object (`timeout` của `getUpdates` nằm trong object đó, không đụng thời gian chờ HTTP). `repo.fingerprint`, `repo.mapOf`, `Undo.*` giữ đồng bộ (`execFileSync`).
+**Interfaces — Produces:** tên public của bốn module theo R3. `slack.post` và `telegram.Bot.call`/`download` thành `async` (Python gọi chúng qua `to_thread`); `Bot.call(method, wait = 30, params)` nhận tham số Telegram trong một object (`timeout` của `getUpdates` nằm trong object đó, không đụng thời gian chờ HTTP). `repo.fingerprint`, `repo.mapOf` cũng thành `async` vì mọi chỗ gọi trong Python đi qua `to_thread` (sửa ở đợt sửa cuối, R-15); `Undo.*` giữ đồng bộ.
 
 **Ghi chú:** `undo.diffs()` dùng `difflib.SequenceMatcher(None, a, b, False).get_opcodes()`: viết lại thuật toán đó (không junk) trong `undo.ts`, cùng kết quả. Regex `_TESTS`, `_SILENCED` theo R12. `repo.py` bỏ qua cả `.luxebots` và `.hrstcrew`.
 

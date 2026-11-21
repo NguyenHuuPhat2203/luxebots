@@ -89,6 +89,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
 - Repo có khai báo lệnh kiểm thì developer ở lobby có một Stop hook: khi nó định kết thúc lượt mà lượt đã đổi repo, harness chạy các lệnh đó.
   - "Đã đổi": fingerprint git khác lúc bắt đầu lượt, nên tính cả file đổi qua Bash; ngoài git thì xét agent chính có ghi file bằng tool file không.
 - Đỏ thì Stop hook gửi developer lại kèm output (`round n of 3`, câu "do not weaken, skip or delete a check"), tối đa 3 lần.
+- Stop (huỷ lượt) đi tới cả lệnh kiểm đang chạy: `checker` → `orch.runChecks(…, signal)` → `checks.run(…, signal)` dừng cả cây process như khi hết giờ, rồi nhả khoá lệnh kiểm; không còn dòng "checks passed" sau Stop.
 - Dừng sớm khi cùng một lỗi lặp lại: output giống hệt lần trước, chỉ trừ thời gian chạy (`0.5s`, `12 ms`) và địa chỉ bộ nhớ.
 - Kết thúc nói ra trong chat: `checks passed: tests`, hoặc `checks still failing (after 3 rounds|the same failure twice): tests`.
 - Hook chạy sau crew (developer phải spawn `review` và `test` trước). Đồng hồ im lặng của lượt đứng yên khi hook đang chạy lệnh kiểm (xem "Retry và giới hạn thời gian" trong [agents.md](agents.md)); timeout của hook là 1 giờ thay vì 60 giây mặc định.
