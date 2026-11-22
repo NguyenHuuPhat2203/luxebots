@@ -1,0 +1,462 @@
+/**
+ * A messaging app as a chat window, the part that does not depend on the app (Template Method):
+ * a private chat with the bot is a lobby chat (`<name>:<chat>`). What an allowed user types is a
+ * turn, a steer of the developer at work or a `/` command; the chat's turns, the features it set
+ * off and their gate slips come back through an outbox sent once a second. The inbox digest and
+ * the routines' reports go to every allowed user.
+ *
+ * A subclass is one transport (Telegram, Discord): it brings the messages in (`receive`), sends
+ * text, shows a running turn, sends a gate slip with its buttons and checks a token. It keeps its
+ * own state, such as a poll offset or the message it is editing, keyed by chat if it needs any.
+ * `<home>/<name>.json` = token, on/off, allowed user ids, reports on/off.
+ */
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { type Handle, isAbort, sleep } from "../aio.ts";
+import { isOSError } from "../compat.ts";
+import type { Image } from "../domain.ts";
+import { INBOX_CHAT } from "../inbox.ts";
+import type { Gate } from "../orchestrator/index.ts";
+import { ROUTINES_CHAT } from "../routines.ts";
+import type { Lines, Project } from "./server.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: the apps' events and the log's messages are JSON, read by key
+export type Json = Record<string, any>;
+
+// Typed in a chat these would put a key or a bot's token on the app's servers.
+export const REFUSED = ["/login", "/code", "/logout", "/telegram", "/discord"];
+
+// ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
+export const DIGITS = /^[0-9]+$/;
+
+export interface Config<Id extends string | number> {
+  token: string;
+  name: string; // the bot's username, shown by `/<app>`
+  on: boolean;
+  allow: Id[];
+  reports: boolean; // the inbox digest and the routines' reports go to the app too
+}
+
+/** What the server lends the bridge: it owns the projects and the commands. */
+export interface Hub {
+  current: () => Project; // the project the web UI shows: a new turn runs there
+  projects: () => Iterable<Project>; // every project built, whose messages to follow
+  command: (p: Project, text: string, chat: string) => Promise<void>;
+  known: () => string[]; // the repos /repo can switch to
+  switch: (ws: string) => void;
+  loggedIn: () => Promise<boolean>;
+  lines: (chat: string) => Lines; // a chat's `Lines`, gate slips kept apart (`box`)
+}
+
+/** One chat's outbox, sent once a second. */
+export interface Out {
+  lines: Lines;
+  text: string;
+  turn: Handle<void> | null; // its lobby turn, while one runs
+  live: boolean; // its developer is writing (a turn a command started too)
+  slips: [Project, Json][];
+}
+
+/** What a transport hands `receive` for one message of a user. */
+export interface Incoming<Id extends string | number> {
+  user: Id;
+  chat: string; // `<name>:<chat>`, the key of the chat's outbox and log
+  text: string; // as typed, or the caption of an image
+  images: () => Promise<Image[]>; // fetched only for an allowed user
+  reply: (text: string) => Promise<void>; // plain text back to where it came from
+}
+
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** `Path.resolve()`: absolute, links followed when the path exists. */
+function resolved(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+export abstract class ChatBridge<Id extends string | number> {
+  readonly config: Config<Id>;
+  error = ""; // the last thing that failed: a poll (cleared by the next), a send
+  readonly outs = new Map<string, Out>();
+
+  protected readonly hub: Hub;
+  protected readonly name: string; // "telegram": the file, the command and the chats' prefix
+  protected readonly label: string; // "Telegram": what a user reads
+  protected readonly prefix: string; // "telegram:"
+
+  private readonly file: string;
+  private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
+  // ponytail: in memory, a slip from before a restart answers "use /approve"
+  private readonly slips = new Map<string, [Project, string, Json]>();
+  private readonly rejecting = new Map<string, [Project, Json]>(); // chat -> slip
+  private readonly strangers = new Set<Id>();
+
+  /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
+  protected constructor(root: string, hub: Hub, name: string) {
+    this.hub = hub;
+    this.name = name;
+    this.label = name[0].toUpperCase() + name.slice(1);
+    this.prefix = `${name}:`;
+    this.file = path.join(root, `${name}.json`);
+    const saved: Json = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf-8")) : {};
+    this.config = {
+      token: saved.token ?? "",
+      name: saved.name ?? "",
+      on: saved.on ?? true,
+      allow: saved.allow ?? [],
+      reports: saved.reports ?? true,
+    };
+  }
+
+  // -- hooks: what a transport brings ---------------------------------------------------
+
+  /** What `/<name>` answers when no token is set yet. */
+  protected abstract readonly noBot: string;
+  /** `/start`'s answer; null where the app has no such command. */
+  protected abstract readonly hello: string | null;
+  /** A client for the token is made and the bot can send. */
+  protected abstract get connected(): boolean;
+  /** The transport's own loop, until `signal` aborts: messages in through `receive`. */
+  protected abstract serve(signal: AbortSignal): Promise<void>;
+  /** A whole message out. */
+  protected abstract sendText(chat: string, text: string): Promise<void>;
+  /** `text` cut into messages the app takes. */
+  protected abstract split(text: string): string[];
+  /**
+   * What a turn that runs shows while it is written: `tail` is its last, unfinished piece;
+   * `running` false = it ended (finish what was shown). Called on every flush, after the
+   * whole messages went; `out.slips` not empty = a slip goes next, show nothing.
+   */
+  protected abstract writing(chat: string, out: Out, tail: string, running: boolean): Promise<void>;
+  /** A slip out (`parts` is never empty) with Approve / Reject buttons answered by `key`. */
+  protected abstract sendSlip(chat: string, parts: string[], key: string): Promise<void>;
+  /** The chat that takes `user`'s digests and reports (a DM may need to be opened first). */
+  protected abstract reportChat(user: Id): string | Promise<string>;
+  /** `/<name> allow|deny <text>`: the user id `text` names, or null. */
+  protected abstract parseUser(text: string): Id | null;
+  /**
+   * `/<name> token`: check `token` and make it the client; the bot's name. An OSError says
+   * why it was refused, and the client in use stays as it was.
+   */
+  protected abstract connect(token: string): Promise<string>;
+
+  // -- in -------------------------------------------------------------------------------
+
+  /** As long as the server runs (until `signal` aborts): messages in, the projects' messages out. */
+  async run(signal: AbortSignal): Promise<void> {
+    const stopFlushing = new AbortController(); // the flusher ends with `run`, however it ends
+    const flushing = this.flushing(stopFlushing.signal);
+    flushing.catch(() => {});
+    try {
+      await this.serve(signal);
+    } catch (e) {
+      if (!isAbort(e)) throw e;
+    } finally {
+      for (const c of this.pumps.values()) c.abort();
+      this.pumps.clear();
+      stopFlushing.abort();
+      // not awaited: a send in flight has no signal, and shutdown must not wait for the app
+    }
+  }
+
+  /** One message of an allowed user, or the first of a stranger. */
+  protected async receive(m: Incoming<Id>): Promise<void> {
+    const user = m.user;
+    if (!this.config.allow.includes(user)) {
+      if (!this.strangers.has(user)) {
+        this.strangers.add(user);
+        await m.reply(
+          `luxebots does not know you. Your ${this.label} id is ${user}: the owner of this` +
+            ` server can type \`/${this.name} allow ${user}\` in its web UI.`,
+        );
+      }
+      return;
+    }
+    const chat = m.chat;
+    const text = m.text.trim();
+    const images = await m.images();
+    const p = this.hub.current();
+    this.follow();
+    const say = (t: string) => p.channel.notify(chat, t);
+
+    if (!text && images.length === 0) {
+      await say("luxebots reads text and photos only");
+      return;
+    }
+    if (text.startsWith("/")) {
+      const r = this.rejecting.get(chat);
+      this.rejecting.delete(chat);
+      if (r !== undefined) {
+        await say(`not rejected: \`/reject ${r[1].feature_id} <what to change>\``);
+      }
+      const i = text.indexOf(" ");
+      const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
+      if (REFUSED.includes(cmd)) {
+        await say(`${cmd}: type it in the web UI or VS Code (keys stay off ${this.label})`);
+      } else if (cmd === "/start" && this.hello !== null) {
+        await say(this.hello);
+      } else if (cmd === "/repo") {
+        await say(this.repo(arg.trim()));
+      } else if (cmd === "/stop") {
+        await say(this.stop(chat) ? "stopping" : "nothing is running here");
+      } else {
+        await this.hub.command(p, text, chat);
+      }
+      return;
+    }
+    const r = this.rejecting.get(chat);
+    this.rejecting.delete(chat);
+    if (r !== undefined) {
+      await this.decide(r[0], chat, r[1], false, text);
+      return;
+    }
+    if (!(await this.hub.loggedIn())) {
+      await say("not logged in: type /login in the web UI");
+      return;
+    }
+    const told = images.length === 0 && p.lobby.tell(chat, text);
+    p.channel.push({
+      type: "human",
+      feature_id: chat,
+      text,
+      at: Math.trunc(Date.now() / 1000),
+      ...(told ? { told: true } : {}),
+    });
+    if (!told) this.out(chat).turn = p.lobby.say(text, { chat, images });
+  }
+
+  /** Cancel the chat's running turn; false when none runs. */
+  protected stop(chat: string): boolean {
+    const turn = this.outs.get(chat)?.turn;
+    if (!turn || turn.done) return false;
+    turn.abort();
+    return true;
+  }
+
+  private repo(arg: string): string {
+    const repos = this.hub.known();
+    const now = resolved(this.hub.current().repo);
+    if (!arg) {
+      const rows = repos.map((r, i) => `${i + 1}. ${r}${r === now ? " (now)" : ""}`);
+      return `projects (\`/repo <n>\` switches):\n${rows.join("\n")}`;
+    }
+    if (!DIGITS.test(arg) || Number(arg) < 1 || Number(arg) > repos.length) {
+      return `usage: /repo <1..${repos.length}>`;
+    }
+    this.hub.switch(repos[Number(arg) - 1]);
+    return `now in ${repos[Number(arg) - 1]}`;
+  }
+
+  /** The slip a button answers (once: it is forgotten), or undefined after a restart. */
+  protected takeSlip(key: string): [Project, string, Json] | undefined {
+    const slip = this.slips.get(key);
+    this.slips.delete(key);
+    return slip;
+  }
+
+  /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
+  protected expectReason(chat: string, p: Project, ask: Json): void {
+    this.rejecting.set(chat, [p, ask]);
+  }
+
+  /** Approve or reject the slip's gate, and tell the chat what came of it. */
+  protected async decide(
+    p: Project,
+    chat: string,
+    ask: Json,
+    approved: boolean,
+    reason: string,
+  ): Promise<void> {
+    const fid: string = ask.feature_id;
+    const note = await p.orch.decide(fid, approved, {
+      reason,
+      at: [ask.gate as Gate, ask.task_id ?? null],
+      chat,
+    });
+    await p.channel.notify(chat, `feature ${fid} ${note || "is not waiting at that gate"}`);
+  }
+
+  // -- out ------------------------------------------------------------------------------
+
+  protected out(chat: string): Out {
+    let out = this.outs.get(chat);
+    if (out === undefined) {
+      out = { lines: this.hub.lines(chat), text: "", turn: null, live: false, slips: [] };
+      this.outs.set(chat, out);
+    }
+    return out;
+  }
+
+  /** A follower for every project built since the last look. */
+  follow(): void {
+    for (const p of this.hub.projects()) {
+      if (!this.pumps.has(p)) {
+        const c = new AbortController();
+        this.pumps.set(p, c);
+        this.pump(p, c.signal).catch(() => {});
+      }
+    }
+  }
+
+  private async pump(p: Project, signal: AbortSignal): Promise<void> {
+    const q = p.channel.subscribe();
+    try {
+      while (true) {
+        const msg = await q.get(signal);
+        try {
+          await this.take(p, msg);
+        } catch (e) {
+          // one odd message must not stop the rest
+          this.error = `follow: ${errorText(e)}`;
+        }
+      }
+    } catch (e) {
+      if (!isAbort(e)) throw e;
+    } finally {
+      p.channel.unsubscribe(q);
+    }
+  }
+
+  /** `msg` into the outbox of the chat it belongs to, if any. */
+  private take(p: Project, msg: Json): Promise<void> | void {
+    const fid: string = msg.feature_id ?? "";
+    if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
+      if (msg.type === "notify" && this.config.reports && this.connected) {
+        return this.report(`\n${msg.text}\n`);
+      }
+      return;
+    }
+    const chat = fid.startsWith(this.prefix) ? fid : fid ? p.orch.links.chat(fid) : null;
+    if (!chat?.startsWith(this.prefix)) return;
+    const out = this.out(chat);
+    const own = (msg.parent ?? null) === null ? msg.kind : null;
+    if (fid !== chat) {
+      out.lines.fids.add(fid);
+    } else if (own === "delta") {
+      out.live = true;
+    } else if (own === "result" || msg.type === "notify") {
+      out.live = false;
+    }
+    const asks = out.lines.asks.length;
+    const line = out.lines.call(msg);
+    if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
+    for (let ask = out.lines.asks.shift(); ask !== undefined; ask = out.lines.asks.shift()) {
+      out.slips.push([p, ask]);
+    }
+  }
+
+  private async report(text: string): Promise<void> {
+    for (const user of this.config.allow) this.out(await this.reportChat(user)).text += text;
+  }
+
+  private async flushing(signal: AbortSignal): Promise<void> {
+    try {
+      while (true) {
+        await sleep(1000, signal);
+        if (!(this.connected && this.config.on)) continue;
+        for (const [chat, out] of [...this.outs]) {
+          if (signal.aborted) return;
+          try {
+            await this.flush(chat, out);
+          } catch (e) {
+            // ponytail: dropped, not retried
+            this.error = `send: ${errorText(e)}`;
+            out.text = "";
+            out.slips = [];
+          }
+        }
+      }
+    } catch (e) {
+      if (!isAbort(e)) throw e;
+    }
+  }
+
+  /** Whole messages out; a running turn's last piece shown by `writing`; then gate slips. */
+  async flush(chat: string, out: Out): Promise<void> {
+    if (out.turn?.done) {
+      // every line of it is out: none to come
+      out.turn = null;
+      out.live = false;
+    }
+    const running = out.live || out.turn !== null;
+    const parts = this.split(out.text);
+    const tail =
+      running && parts.length > 0 && out.slips.length === 0 ? (parts.pop() as string) : "";
+    for (const part of parts) await this.sendText(chat, part);
+    out.text = tail;
+    await this.writing(chat, out, tail, running);
+    for (let s = out.slips.shift(); s !== undefined; s = out.slips.shift()) {
+      const [p, ask] = s;
+      const key = randomBytes(4).toString("hex");
+      this.slips.set(key, [p, chat, ask]);
+      const task = ask.task_id ? ` · task ${ask.task_id}` : "";
+      const slip = `**Gate \`${ask.gate}\` · ${ask.feature_id}${task}**\n${ask.text}`;
+      const cut = this.split(slip);
+      await this.sendSlip(chat, cut.length > 0 ? cut : [slip], key);
+    }
+  }
+
+  // -- /<name> --------------------------------------------------------------------------
+
+  /** `/<name>`, typed in the web UI or VS Code. Never echoes the token. */
+  async command(arg: string): Promise<string> {
+    const c = this.config;
+    const w = arg.split(/\s+/).filter(Boolean);
+    if (w.length === 0) {
+      if (!this.connected) return this.noBot;
+      const who = c.allow.join(", ") || `nobody yet (/${this.name} allow <user id>)`;
+      const error = this.error ? `; last error: ${this.error}` : "";
+      return `${this.label} @${c.name}: ${c.on ? "on" : "off"}, for ${who}; reports ${c.reports ? "on" : "off"}${error}`;
+    }
+    if (w[0] === "token" && w.length === 2) {
+      let name: string;
+      try {
+        name = await this.connect(w[1]);
+      } catch (e) {
+        if (!isOSError(e)) throw e;
+        return `token refused: ${errorText(e)}`;
+      }
+      c.token = w[1];
+      c.name = name;
+      c.on = true;
+      this.save();
+      return (
+        `connected as @${c.name}. Message it from ${this.label}: it answers with your id,` +
+        ` then /${this.name} allow <id>`
+      );
+    }
+    if ((w[0] === "allow" || w[0] === "deny") && w.length === 2) {
+      const id = this.parseUser(w[1]);
+      if (id !== null) {
+        if (w[0] === "allow" && !c.allow.includes(id)) c.allow.push(id);
+        else if (w[0] === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
+        this.save();
+        return `${this.label} is for ${c.allow.join(", ") || "nobody"}`;
+      }
+    }
+    if ((w[0] === "on" || w[0] === "off") && w.length === 1) {
+      c.on = w[0] === "on";
+      this.save();
+      return `${this.label} ${w[0]}`;
+    }
+    if (w[0] === "reports" && (w[1] === "on" || w[1] === "off") && w.length === 2) {
+      c.reports = w[1] === "on";
+      this.save();
+      return `inbox digest and routine reports in ${this.label}: ${w[1]}`;
+    }
+    return (
+      `usage: /${this.name} [token <bot token> | allow <user id> | deny <user id> | on | off |` +
+      " reports on|off]"
+    );
+  }
+
+  private save(): void {
+    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
+  }
+}

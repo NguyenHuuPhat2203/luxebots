@@ -8,8 +8,9 @@ import { OSError } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/index.ts";
+import type { Hub } from "../src/ui/chat_bridge.ts";
 import { buildProject, Lines, type Project } from "../src/ui/server.ts";
-import { type BotApi, type Hub, TelegramChat } from "../src/ui/telegram_chat.ts";
+import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
 import { tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API params and updates are JSON, read by key
