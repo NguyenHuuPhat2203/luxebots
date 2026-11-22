@@ -120,5 +120,6 @@ Idempotency: Slack retry cùng `trigger_id` → bỏ qua nếu `(feature, gate, 
 ## Giới hạn hiện tại
 
 - State của feature giữ trong RAM giữa các event (`Orchestrator.features`, khoá theo số event và id event cuối của nó trong log): chỉ replay lại khi log đổi ngoài tiến trình này. Feature trả về từ `feature()` là dùng chung, chỉ đọc; `handle` bước trên một bản sao.
+- Log không replay được (một event do bản cũ ghi mà `step` giờ từ chối, ví dụ plan sửa tay sai kiểu) thì `Feature.replay` halt đúng feature đó (`halted`: `its event log cannot be replayed: …`, giữ phần đã replay được), không làm hỏng danh sách feature, stats hay routine của cả project; `resume` bỏ qua feature đã halt và không gửi thông báo (trạng thái HALTED cùng lý do hiện trong danh sách).
 - Chưa có git: `Changeset` chỉ là mô tả; mở PR/merge là việc của adapter sau.
 - Lỗi tạm thời của agent được thử lại (5, 20, 60 giây), hết quota thì chờ tới giờ reset, lượt treo bị dừng sau 20 phút im lặng hoặc 3 giờ: xem "Retry và giới hạn thời gian" trong [agents.md](agents.md).

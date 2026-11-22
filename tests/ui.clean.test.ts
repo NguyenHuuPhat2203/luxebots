@@ -363,7 +363,20 @@ test("test_the_assets_route_never_leaves_the_assets_folder", async () => {
 test("test_a_hand_edited_plan_whose_tasks_is_null_is_a_400_not_a_crash", async () => {
   const { server } = await personalServer();
   try {
-    for (const output of [{ tasks: null }, { tasks: "x" }, { tasks: [null] }, {}]) {
+    const files = {
+      id: "a",
+      role: "software-engineer",
+      instruction: "i",
+      depends_on: [],
+      files: "a.ts",
+    };
+    for (const output of [
+      { tasks: null },
+      { tasks: "x" },
+      { tasks: [null] },
+      { tasks: [files] },
+      {},
+    ]) {
       const r = await fetch(`${server.url}/api/features/abc/decide`, {
         method: "POST",
         headers: { "content-type": "application/json" },

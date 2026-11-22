@@ -5,7 +5,7 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { fixed, type Json, ValueError } from "../compat.ts";
+import { errorText, fixed, type Json, ValueError } from "../compat.ts";
 import {
   asEffort,
   BugKind,
@@ -374,9 +374,21 @@ export class Feature {
     this.runs = init.runs ?? [];
   }
 
+  /**
+   * The feature its log says. A log that cannot be replayed (an event an older version wrote
+   * that `step` now refuses) halts that feature, with what replayed before the refusal kept:
+   * one bad log must never take the project's other features down with it.
+   */
   static replay(feature_id: string, events: Event[], limits: Limits = DEFAULT_LIMITS): Feature {
     const f = new Feature(feature_id);
-    for (const e of events) step(f, e, limits);
+    for (const e of events) {
+      try {
+        step(f, e, limits);
+      } catch (err) {
+        halt(f, `its event log cannot be replayed: ${errorText(err)}`);
+        break;
+      }
+    }
     return f;
   }
 }

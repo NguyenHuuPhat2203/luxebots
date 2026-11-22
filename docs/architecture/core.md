@@ -198,6 +198,7 @@ Module mới so với hrstcrew:
 - Đăng nhập Microsoft của inbox chạy trong trình duyệt hệ thống: auth code + PKCE về `http://localhost:<cổng>` do server `node:http` tạm nhận, như `msal.acquire_token_interactive` của hrstcrew (không dùng device code, để hợp app registration có redirect `http://localhost`). Chi tiết ở [inbox.md](inbox.md).
 - `Orchestrator.delete()` dừng (abort và chờ) các agent của feature đang chạy rồi mới xoá; hrstcrew để chúng chạy tiếp (lỗi của bản Python).
 - `Orchestrator.handle` chạy `step` trên bản sao trước rồi mới ghi event vào log; hrstcrew ghi trước. Event mà `step` từ chối (ví dụ plan sai dạng) không vào log, nên feature không bị kẹt không replay được.
+- `Feature.replay` bắt lỗi của `step`: log không replay được halt đúng feature đó (`its event log cannot be replayed: …`); hrstcrew để lỗi ném ra, làm hỏng `features()` của cả project.
 - `checks.toml` của repo đọc ở `<repo>/.luxebots/checks.toml`; repo chỉ có `<repo>/.hrstcrew/checks.toml` thì đọc file đó (và cổng change coi cả hai file là file cấu hình của lệnh kiểm). Chi tiết ở [harness-loop.md](harness-loop.md).
 - `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
 - Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.

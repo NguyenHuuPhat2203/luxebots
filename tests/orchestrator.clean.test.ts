@@ -341,6 +341,38 @@ test("test_an_event_the_state_machine_refuses_is_not_written_to_the_log", async 
   assert.equal(Feature.replay("F", store.load("F")).state, State.PLANNING); // and it still replays
 });
 
+test("test_a_log_that_cannot_be_replayed_halts_its_own_feature_not_the_project", async () => {
+  // a plan hand-edited before `planFromDict` checked value types
+  const store = new EventStore();
+  store.append(newEvent("G", EventKind.REQUESTED, { request: "good" }));
+  store.append(newEvent("G", EventKind.AGENT_FINISHED, { role: "business-analyst", output: SPEC }));
+  store.append(newEvent("B", EventKind.REQUESTED, { request: "bad" }));
+  store.append(newEvent("B", EventKind.AGENT_FINISHED, { role: "business-analyst", output: SPEC }));
+  store.append(newEvent("B", EventKind.APPROVED, { gate: "spec", task_id: null }));
+  store.append(
+    newEvent("B", EventKind.AGENT_FINISHED, {
+      role: "tech-lead",
+      output: { tasks: [{ ...API, files: "a.ts" }] },
+    }),
+  );
+  const human = new FakeHumanChannel();
+  const orch = new Orchestrator(
+    store,
+    new FakeBrain(),
+    new InMemorySessionStore(),
+    human,
+    {},
+    lobbyDeps(),
+  );
+  const [good, bad] = orch.features();
+  assert.equal(good.id, "G");
+  assert.equal(good.state, State.SPEC_REVIEW);
+  assert.equal(bad.state, State.HALTED);
+  assert.ok(bad.halted.startsWith("its event log cannot be replayed: "), bad.halted);
+  assert.equal(bad.request, "bad"); // what replayed before the refusal is kept
+  assert.equal(await orch.resume(), 0); // neither feature has work in flight; nothing throws
+});
+
 test("test_a_spec_edited_at_the_gate_with_no_criteria_or_questions_replays_and_reads_as_empty", () => {
   // a spec edit with fields missing is accepted: `{"title": "x"}` reaches the log as it is
   const log = [

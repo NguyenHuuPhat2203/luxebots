@@ -237,6 +237,8 @@ export class Orchestrator {
     this.rememberAll();
     let started = 0;
     for (const fid of this._pinned ? [] : this.store.featureIds()) {
+      // A halted feature has nothing in flight; one whose log cannot be replayed is halted by `feature`.
+      if (this.feature(fid).state === State.HALTED) continue;
       const actions = inFlight(fid, this.store.load(fid), this.limits);
       if (actions.length === 0 || this.running(fid)) continue;
       const names = actions.map((a) => (a.kind === "run_agent" ? a.role : a.kind)).join(", ");
