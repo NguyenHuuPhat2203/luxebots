@@ -8,8 +8,9 @@ import { FEEDS, type Me, type Msg } from "./types";
  *  transcript of every channel the page has seen. The transcript is the server's log of a channel (`load`, once per
  *  channel) with what the SSE stream brings after it; the feed chats (inbox, routines) load at the start, for the
  *  bell's `notes` (their dated lines, oldest first). `subscribe` hands out the raw stream for views that need
- *  every event as it came (the office animates tool calls the transcript merges in place). `notify` adds a line
- *  only this page sees (a 409 from the server). */
+ *  every event as it came (the office animates tool calls the transcript merges in place, the chat's live region speaks
+ *  them); history never goes through it. `notify` adds a line only this page sees (a 409 from the server) and tells the
+ *  same listeners. */
 export function useFeed(status: StatusBody | null) {
   const [features, setFeatures] = useState<FeatureSummary[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -46,7 +47,11 @@ export function useFeed(status: StatusBody | null) {
       if (hist.length) setMsgs((p) => withHistory(p, hist));
     });
   }, []);
-  const notify = useCallback((channel: string, text: string) => setMsgs((p) => [...p, { type: "notify", feature_id: channel, text }]), []);
+  const notify = useCallback((channel: string, text: string) => {
+    const m: Msg = { type: "notify", feature_id: channel, text };
+    for (const fn of listeners.current) fn(m);
+    setMsgs((p) => [...p, m]);
+  }, []);
   useEffect(() => FEEDS.forEach(load), [load]);
   const notes = useMemo(() => msgs.filter(isNote).sort((a, b) => a.at - b.at), [msgs]);
 

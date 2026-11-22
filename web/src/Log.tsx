@@ -1,24 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import AgentCard from "./AgentCard";
-import type { ChatView, Item } from "./feed";
+import type { ChatView } from "./feed";
 import FeatureRun from "./FeatureRun";
 import GateRecord from "./GateRecord";
-import { linkify } from "./shared";
+import { linkify, type Subscribe } from "./shared";
 import Transcript from "./Transcript";
-import { FEEDS } from "./types";
+import { FEEDS, type Msg } from "./types";
 
-/** What a screen reader is told of a new line: the developer's finished words and results, and notes. */
-const spoken = (m: Item) =>
-  "rows" in m ? undefined : m.type === "notify" ? m.text : m.type === "trace" && (m.kind === "text" || m.kind === "result") ? `${m.role}: ${m.text}` : undefined;
-/** How long after a chat opens its lines count as history (they load a moment after it). */
-const HISTORY_MS = 1500;
+/** What a screen reader is told of a new message: the developer's finished words and results, and notes. */
+const spoken = (m: Msg) =>
+  m.type === "notify" ? m.text : m.type === "trace" && !m.parent && (m.kind === "text" || m.kind === "result") ? `${m.role}: ${m.text}` : undefined;
 
 /** The open chat's transcript, one element per item (App keys it by chat, so a chat switch starts it afresh). It keeps to the
  *  bottom while new lines arrive, unless the human scrolled up; a line the human just sent brings it back to the bottom.
  *  `jump` (a search hit's row id) scrolls to that line and flashes it once the line is on screen (collapsed cards have
- *  none), then calls `onJumped`. The live region says only lines that arrive while the chat is open: what was on screen at
- *  the start, and the history that loads just after it, is not read out. */
-export default function Log(p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & { jump: { id: number } | null; onJumped: () => void }) {
+ *  none), then calls `onJumped`. The live region says the messages of `chat` that `subscribe` brings (the stream, and
+ *  this page's own notes): history never goes through it, so it is never read out. */
+export default function Log(
+  p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & { chat: string; subscribe: Subscribe; jump: { id: number } | null; onJumped: () => void },
+) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const { items, jump, onJumped } = p;
@@ -40,14 +40,15 @@ export default function Log(p: Pick<ChatView, "items" | "steps" | "tasks" | "res
     onJumped();
   }, [jump, items.length]);
   const [said, setSaid] = useState("");
-  const opened = useRef(Date.now());
-  const heard = useRef(new Set<Item>());
-  useEffect(() => {
-    const m = items.findLast(spoken);
-    if (!m || heard.current.has(m)) return;
-    heard.current.add(m);
-    if (Date.now() - opened.current > HISTORY_MS) setSaid(spoken(m)?.slice(0, 300) ?? ""); // ponytail: a history slower than this is read out once
-  }, [items]);
+  const { chat, subscribe } = p;
+  useEffect(
+    () =>
+      subscribe((m) => {
+        const text = m.feature_id === chat ? spoken(m) : undefined;
+        if (text) setSaid(text.slice(0, 300));
+      }),
+    [subscribe, chat],
+  );
   return (
     <>
       <div

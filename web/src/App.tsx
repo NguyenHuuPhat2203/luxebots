@@ -154,7 +154,7 @@ export default function App(p: { status: StatusBody | null }) {
           </div>
         )}
         <p className="sr-only" role="status">{gate ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you` : ""}</p>
-        <Log key={selected} items={items} steps={steps} tasks={tasks} results={results} slips={slips} jump={jump} onJumped={clearJump} />
+        <Log key={selected} chat={selected} subscribe={subscribe} items={items} steps={steps} tasks={tasks} results={results} slips={slips} jump={jump} onJumped={clearJump} />
         <Composer features={features.map((f) => f.id)} waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))} onSend={send} onOpen={open} />
       </aside>
     </div>
