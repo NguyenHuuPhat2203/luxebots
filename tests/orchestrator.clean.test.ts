@@ -20,6 +20,7 @@ import {
   State,
   step,
   taskOf,
+  title,
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -269,4 +270,10 @@ test("test_the_spec_slip_and_record_skip_a_string_criterion_of_an_older_log", ()
   const f = new Feature("F", { state: State.DONE_REVIEW, spec: legacy });
   const spec = record(f).split("## Spec")[1].split("##")[0];
   assert.ok(spec.includes("- [run] ac2") && !spec.includes("undefined"), spec);
+});
+
+test("test_a_feature_with_an_empty_request_is_called_by_its_id", () => {
+  assert.equal(title(new Feature("F9")), "F9");
+  assert.equal(title(new Feature("F9", { request: " \n " })), "F9");
+  assert.equal(title(new Feature("F9", { request: "add  a\nbutton" })), "add a button");
 });

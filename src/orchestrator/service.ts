@@ -364,7 +364,7 @@ export class Orchestrator {
    * since belong to the gates still to come.
    */
   private remember(g: Graph, f: Feature, before: number, planned = false, settle = true): void {
-    g.feature(f.id, title(f) || f.id, f.request);
+    g.feature(f.id, title(f), f.request);
     if (f.planned && !planned) {
       g.planned(
         f.id,
