@@ -4,6 +4,8 @@
 
 **Goal:** Sửa hết những gì báo cáo audit nêu: 8 lỗi thật, các lỗi nhỏ, và các phát hiện thiết kế 5.1–5.12. Mọi hành vi giữ nguyên, trừ chỗ task ghi rõ là đổi.
 
+Trạng thái: **đã xong** (2026-11-22). 18 task, mỗi task có review riêng; review toàn nhánh "With fixes", một đợt sửa (`2b13ef9`, `447aa62`), re-review "Ready". 448/448 test. Việc để lại và lý do: dòng "Trạng thái" của báo cáo audit.
+
 **Spec:** `docs/research/2026-11-22-audit-clean-code-solid.md`. Không làm những gì ghi ở mục 7 của báo cáo.
 
 **Repo:** `D:/Side_Projects/luxebots` (nhánh `main`, chỉ commit local), riêng Task 2 làm ở `D:/Work/hrst-ai-multi-agent-coding`.
