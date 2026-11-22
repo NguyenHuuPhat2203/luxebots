@@ -49,6 +49,7 @@ Quay lại [core.md](core.md).
 - `/settings <role> codex` hoặc `codex:<model>`: role chỉ đọc (business-analyst, tech-lead, quality-assurance, devops-engineer, router) chạy trên Codex CLI, dùng login Codex của người dùng ở `~/.codex`; coder và crew bị từ chối. Xem "Codex" trong [agents.md](agents.md).
 - Ưu tiên khi spawn: override của role > model chọn ở composer > model của feature; áp cho role trong flow và subagent của lead (`Subagent.model/effort` → `AgentDefinition`).
 - `/settings cache 1h|5m|default`: prompt cache của hội thoại agent (feature và developer ở lobby) sống bao lâu, qua biến `CLAUDE_CODE_PROMPT_CACHE_TTL` của Claude Code. `default` để Claude Code tự chọn: một giờ khi dùng subscription trong hạn mức, năm phút với API key. Cache một giờ ghi đắt hơn (2× giá input so với 1,25×); `/stats` tính giùm có đáng không. Xem "Cache" trong [harness-loop.md](harness-loop.md).
+- Bảng alias model (`ALIASES`, `modelOf(alias)`) và các TTL hợp lệ (`TTLS`, `asTtl`) nằm ở `domain.ts`, cạnh `DEFAULT_MODEL`; `settings.ts` chỉ giữ file override. `settings.json` sửa tay mà có TTL lạ (vd. `"2h"`) thì `cacheTtl()` coi như `default` (như effort lạ), không đưa thẳng vào env của `claude`. File hỏng (`settings.json`, file session, ledger chi phí) báo lỗi có tên file.
 
 ### API của hai mục Account và Models
 

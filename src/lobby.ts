@@ -26,6 +26,7 @@ import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
 import { errorText, ValueError } from "./compat.ts";
 import {
+  ALIASES,
   type BrainRequest,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -49,7 +50,7 @@ import { isOpen, waitingGate } from "./orchestrator/state.ts";
 import { fingerprint } from "./repo.ts";
 import { IT, type Roster } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
-import { ALIASES, type Settings } from "./settings.ts";
+import type { Settings } from "./settings.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =

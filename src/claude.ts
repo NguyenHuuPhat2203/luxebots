@@ -3,7 +3,7 @@
  * runs (budget, crew, undo, stop), the in-process MCP server that lends it the harness's
  * tools, and the reading of its messages into trace lines.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type {
   AgentDefinition,
@@ -30,8 +30,8 @@ import {
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
 import { abortError, Event } from "./aio.ts";
 import { Brain, BrainError, resultEvent, runCost, SNIPPET } from "./brain.ts";
-import { errorText, type Json, pyStr, splitLines } from "./compat.ts";
-import type { BrainRequest, BrainResult, HarnessTool, Trace, Usage } from "./domain.ts";
+import { errorText, type Json, pyStr, readJson, splitLines } from "./compat.ts";
+import type { BrainRequest, BrainResult, HarnessTool, Trace, Ttl, Usage } from "./domain.ts";
 import { describe, FILE_WRITERS, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
 
@@ -127,7 +127,7 @@ class Ledger {
 
   constructor(file: string | null) {
     this.file = file;
-    this.totals = file !== null && existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : {};
+    this.totals = file === null ? {} : readJson<Record<string, number>>(file, {});
   }
 
   /** What the session had cost; 0 for one older than the ledger (its first run here is charged its whole past). */
@@ -350,20 +350,20 @@ function promptTokens(u: StartEvent["message"]["usage"]): number {
 }
 
 /** The conversation's cache lifetime, for Claude Code (2.1.242 and later). */
-function ttl(value: string | null): Record<string, string> {
+function ttl(value: Ttl | null): Record<string, string> {
   return value ? { CLAUDE_CODE_PROMPT_CACHE_TTL: value } : {};
 }
 
 // Claude Code's built-ins that touch the machine it runs on (`ClaudeBrain({disk: false})`).
 const DISK = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Bash"];
-// omp's limits. Subagents never spawn their own (Claude Code's default nests 3 deep).
+// Limits on what a run may spawn. Subagents never spawn their own (Claude Code's default nests 3 deep).
 const LIMITS = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1" };
 const WRAP_UP = (n: number) =>
   `You have used your budget of ${n} model calls. Wrap up now: start nothing new, finish` +
   " the step you are on and give your final answer, saying what is left undone.";
 
 /**
- * omp's soft request budget for one run: once the main agent has made `soft` model
+ * The soft request budget for one run: once the main agent has made `soft` model
  * calls, its next tool result carries a wrap-up notice, once. `max_turns` at 1.5x stays
  * the hard stop.
  */
@@ -500,6 +500,8 @@ function repoSkills(cwd: string): string[] {
     .sort();
 }
 
+type UserContent = SDKUserMessage["message"]["content"];
+
 /**
  * Plain text; or streamed user messages: the instruction (with any images), then each
  * follow-up the human types while the run works, until `done` (its result is in). Claude
@@ -509,10 +511,10 @@ function repoSkills(cwd: string): string[] {
 function prompt(request: BrainRequest, done: Event): string | AsyncIterable<SDKUserMessage> {
   const more = request.follow_ups;
   if (request.images.length === 0 && more === null) return request.instruction;
-  const content = [
+  const content: UserContent = [
     ...request.images.map((i) => ({
-      type: "image",
-      source: { type: "base64", media_type: i.media_type, data: i.data },
+      type: "image" as const,
+      source: { type: "base64" as const, media_type: i.media_type, data: i.data },
     })),
     { type: "text", text: request.instruction },
   ];
@@ -540,13 +542,8 @@ function prompt(request: BrainRequest, done: Event): string | AsyncIterable<SDKU
   return stream();
 }
 
-function user(content: string | Json[]): SDKUserMessage {
-  // any at the SDK boundary: image blocks are plain JSON
-  return {
-    type: "user",
-    message: { role: "user", content },
-    parent_tool_use_id: null,
-  } as unknown as SDKUserMessage;
+function user(content: UserContent): SDKUserMessage {
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
 }
 
 /** A run's own cost, from its session's total and what the session had cost before it. */

@@ -40,6 +40,19 @@ export function asRole(x: unknown): Role {
 }
 
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
+
+/** The model aliases a person types (`/settings`, `/routine`) and the model each stands for. */
+export const ALIASES = {
+  sonnet: "claude-sonnet-5-5",
+  opus: "claude-opus-5-5",
+  haiku: "claude-haiku-5-5",
+} as const satisfies Record<string, string>;
+
+/** The model an alias stands for; undefined for a name that is none (`toString` too). */
+export function modelOf(alias: string): string | undefined {
+  return Object.entries(ALIASES).find(([a]) => a === alias)?.[1];
+}
+
 /** The reasoning efforts both providers take. */
 export const EFFORTS = ["low", "medium", "high"] as const;
 export type Effort = (typeof EFFORTS)[number];
@@ -48,6 +61,15 @@ export const DEFAULT_EFFORT: Effort = "medium";
 /** `x` as an Effort; null for anything that is none. */
 export function asEffort(x: unknown): Effort | null {
   return EFFORTS.find((e) => e === x) ?? null;
+}
+
+/** How long a conversation's prompt cache can live. */
+export const TTLS = ["5m", "1h"] as const;
+export type Ttl = (typeof TTLS)[number];
+
+/** `x` as a Ttl; null for anything that is none. */
+export function asTtl(x: unknown): Ttl | null {
+  return TTLS.find((t) => t === x) ?? null;
 }
 
 /** The image types the model API takes. */
@@ -168,7 +190,7 @@ export interface BrainRequest {
    * How long the conversation's prompt cache lives: "1h" or "5m"; null leaves it to
    * Claude Code (an hour on a subscription within its usage, five minutes otherwise).
    */
-  readonly cache_ttl: string | null;
+  readonly cache_ttl: Ttl | null;
   /**
    * Waits for the next message the human types while this run works (a chat's
    * developer); each reaches the model once its current step is done. null: the
@@ -555,21 +577,44 @@ export class Plan {
   }
 }
 
-/** A plan from its machine form; a ValueError for a missing `tasks`/`id`/`role`/`instruction` or a bad role. */
+/**
+ * A plan from its machine form; a ValueError for a missing `tasks`/`id`/`role`/`instruction`,
+ * a value of the wrong type, or a bad role. A human can edit the plan at its gate: the JSON
+ * is checked, not trusted.
+ */
 export function planFromDict(d: Record<string, unknown>): Plan {
   const need = (o: Record<string, unknown>, k: string): unknown => {
     if (!Object.hasOwn(o, k)) throw new ValueError(`missing ${k}`);
     return o[k];
   };
-  const tasks = need(d, "tasks") as Record<string, unknown>[];
+  const text = (o: Record<string, unknown>, k: string): string => {
+    const v = need(o, k);
+    if (typeof v !== "string") throw new ValueError(`${k} must be a string`);
+    return v;
+  };
+  const texts = (o: Record<string, unknown>, k: string): string[] => {
+    const v = o[k] ?? [];
+    if (!Array.isArray(v) || !v.every((x): x is string => typeof x === "string")) {
+      throw new ValueError(`${k} must be a list of strings`);
+    }
+    return [...v];
+  };
+  const tasks = need(d, "tasks");
+  if (!Array.isArray(tasks)) throw new ValueError("tasks must be a list");
   return new Plan(
-    tasks.map((t) => ({
-      id: need(t, "id") as string,
-      role: asRole(need(t, "role")),
-      instruction: need(t, "instruction") as string,
-      depends_on: [...((t.depends_on as string[] | undefined) ?? [])],
-      files: [...((t.files as string[] | undefined) ?? [])],
-    })),
+    tasks.map((t: unknown) => {
+      if (typeof t !== "object" || t === null || Array.isArray(t)) {
+        throw new ValueError("each task must be an object");
+      }
+      const o: Record<string, unknown> = { ...t };
+      return {
+        id: text(o, "id"),
+        role: asRole(need(o, "role")),
+        instruction: text(o, "instruction"),
+        depends_on: texts(o, "depends_on"),
+        files: texts(o, "files"),
+      };
+    }),
   );
 }
 

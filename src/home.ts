@@ -27,7 +27,7 @@ export function slug(text: string): string {
 
 /** Per-repo state folder, named after the resolved path (`D--Work-app`), like Claude does. */
 export function projectDir(repo: string): string {
-  // Path.resolve(): the real on-disk spelling (case, links); a missing path stays as given
+  // the real on-disk spelling (case, links); a path that does not exist stays as given
   let real = path.resolve(repo);
   try {
     real = realpathSync.native(real);

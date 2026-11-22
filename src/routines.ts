@@ -34,14 +34,13 @@ import {
   readJson,
   ValueError,
 } from "./compat.ts";
-import { newBrainRequest } from "./domain.ts";
+import { ALIASES, modelOf, newBrainRequest } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
 import type { Graph } from "./memory.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { type Feature, isOpen, State, title, waitingGate } from "./orchestrator/state.ts";
 import type { Links } from "./orchestrator/store.ts";
 import { gitRun } from "./repo.ts";
-import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
 import type { RoutineKind, RoutineStatus } from "./wire.ts";
 
@@ -565,9 +564,8 @@ export class Routines {
     const cut = rest.indexOf(" ");
     const first = cut < 0 ? rest : rest.slice(0, cut);
     const more = cut < 0 ? "" : rest.slice(cut + 1);
-    const [model, prompt] = Object.hasOwn(ALIASES, first)
-      ? [ALIASES[first], more.trim()]
-      : ["", rest];
+    const aliased = modelOf(first);
+    const [model, prompt] = aliased === undefined ? ["", rest] : [aliased, more.trim()];
     const k = KINDS[kind];
     if ((k.fixed !== null && prompt !== "") || (k.asks && prompt === "")) {
       throw new ValueError(USAGE);

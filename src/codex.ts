@@ -4,15 +4,7 @@
  * and refuses a request that needs to write files or run commands.
  */
 import type { ChildProcess } from "node:child_process";
-import {
-  closeSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -51,27 +43,47 @@ export function isCodex(model: string): boolean {
 /** What a request without any special ask looks like: the baseline for "was this field set". */
 const PLAIN = newBrainRequest({ system_prompt: "", instruction: "", cwd: "" });
 
+/** The note a request field earns in the prompt when the caller set it; null: Codex honours the field, or it needs none. */
+type Note = ((request: BrainRequest) => string | null) | null;
+
+const named = (name: string, set: boolean): string | null => (set ? name : null);
+
 /**
- * What the request asks of its engine that Codex cannot do here, as the prompt names it, so
- * the model does not plan with a team or a limit it does not have. A field counts when the
- * caller set it: `max_turns`, `max_budget_usd` and `sandbox` when they differ from
- * `newBrainRequest`'s. Not listed: `tools` (the read-only sandbox is the limit, and `run`
- * refuses the writers) and `claude_code` (Claude Code's repo settings: no meaning here).
+ * What the request asks of its engine that Codex cannot do here, field by field, as the
+ * prompt names it, so the model does not plan with a team or a limit it does not have. The
+ * table names every `BrainRequest` field: a new one does not compile until it is given a
+ * note or null. The keys' order is the note's order. A field counts when the caller set
+ * it: `max_turns`, `max_budget_usd` and `sandbox` when they differ from `newBrainRequest`'s.
+ * `tools` is null (the read-only sandbox is the limit, and `run` refuses the writers) and
+ * so is `claude_code` (Claude Code's repo settings: no meaning here).
  */
+const NOTES = {
+  functions: (r) =>
+    r.functions.length > 0 ? `tools ${r.functions.map((f) => f.name).join(", ")}` : null,
+  subagents: (r) =>
+    r.subagents.length > 0 ? `subagents ${r.subagents.map((s) => s.name).join(", ")}` : null,
+  after_edits: (r) => named("after_edits", r.after_edits.length > 0),
+  max_turns: (r) => named("max_turns", r.max_turns !== PLAIN.max_turns),
+  max_budget_usd: (r) => named("max_budget_usd", r.max_budget_usd !== PLAIN.max_budget_usd),
+  sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
+  cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
+  follow_ups: (r) => named("follow_ups", r.follow_ups !== null),
+  before_write: (r) => named("before_write", r.before_write !== null),
+  before_stop: (r) => named("before_stop", r.before_stop !== null),
+  system_prompt: null,
+  instruction: null,
+  cwd: null,
+  model: null,
+  effort: null,
+  session_id: null,
+  tools: null,
+  output_schema: null,
+  images: null,
+  claude_code: null,
+} satisfies Record<keyof BrainRequest, Note>;
+
 function unavailable(request: BrainRequest): string[] {
-  const asked: [string, boolean][] = [
-    [`tools ${request.functions.map((f) => f.name).join(", ")}`, request.functions.length > 0],
-    [`subagents ${request.subagents.map((s) => s.name).join(", ")}`, request.subagents.length > 0],
-    ["after_edits", request.after_edits.length > 0],
-    ["max_turns", request.max_turns !== PLAIN.max_turns],
-    ["max_budget_usd", request.max_budget_usd !== PLAIN.max_budget_usd],
-    ["sandbox", JSON.stringify(request.sandbox) !== JSON.stringify(PLAIN.sandbox)],
-    ["cache_ttl", request.cache_ttl !== null],
-    ["follow_ups", request.follow_ups !== null],
-    ["before_write", request.before_write !== null],
-    ["before_stop", request.before_stop !== null],
-  ];
-  return asked.filter(([, set]) => set).map(([what]) => what);
+  return Object.values(NOTES).flatMap((note) => (note === null ? [] : (note(request) ?? [])));
 }
 
 export class CodexBrain extends Brain {
@@ -116,7 +128,7 @@ export class CodexBrain extends Brain {
     // Never the user's own config.toml (its MCP servers, its sandbox): login stays theirs.
     argv.push("--json", "--skip-git-repo-check", "--ignore-user-config");
     argv.push(...(resume ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
-    if (!resume) argv.push("-C", String(request.cwd));
+    if (!resume) argv.push("-C", request.cwd);
     if (request.model.startsWith(PREFIX)) argv.push("-m", request.model.slice(PREFIX.length));
     argv.push("-c", `model_reasoning_effort="${request.effort}"`);
     if (request.output_schema !== null) {
@@ -144,7 +156,6 @@ export class CodexBrain extends Brain {
   ): Promise<BrainResult> {
     if (signal?.aborted) throw abortError(signal);
     const started = performance.now();
-    mkdirSync(tmp, { recursive: true });
     const saidFile = path.join(tmp, "said.txt");
     const said = openSync(saidFile, "w");
     let proc: ChildProcess;
@@ -271,7 +282,7 @@ class Run {
           newTraceEvent({ kind: "tool_use", text: item.command || "", tool: "Bash", call }),
         );
       } else {
-        const bad = item.exit_code !== 0 && item.exit_code !== null && item.exit_code !== undefined;
+        const bad = item.exit_code != null && item.exit_code !== 0;
         const out = String(item.aggregated_output || "")
           .trim()
           .slice(0, SNIPPET);

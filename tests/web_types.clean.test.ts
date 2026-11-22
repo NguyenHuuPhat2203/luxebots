@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CREW } from "../src/agents.ts";
-import { Role, EFFORTS as SERVER_EFFORTS } from "../src/domain.ts";
+import { ALIASES, Role, EFFORTS as SERVER_EFFORTS, TTLS } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
 import { PENDING_HEAD as SERVER_PENDING_HEAD } from "../src/memory/model.ts";
 import { Gate } from "../src/orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../src/routines.ts";
-import { ALIASES, TTLS } from "../src/settings.ts";
 import { PENDING_HEAD } from "../web/src/feed.ts";
 import { colorFor, ROLE_COLOR } from "../web/src/office/colors.ts";
 import { GATE_ROLE } from "../web/src/office/director.ts";

@@ -3,8 +3,9 @@
  *
  * Lets an agent resume its own conversation on the next webhook for the same feature.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { readJson } from "./compat.ts";
 import { Role } from "./domain.ts";
 
 export abstract class SessionStore {
@@ -86,13 +87,6 @@ export class JsonSessionStore extends SessionStore {
   }
 
   private load(): Map<string, string> {
-    let text: string;
-    try {
-      text = readFileSync(this.path, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return new Map();
-      throw e;
-    }
-    return new Map(Object.entries(JSON.parse(text) as Record<string, string>));
+    return new Map(Object.entries(readJson<Record<string, string>>(this.path, {})));
   }
 }

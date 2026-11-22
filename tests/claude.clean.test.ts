@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { HookCallback, HookInput, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { BrainError } from "../src/brain.ts";
 import { ClaudeBrain, type QueryFn } from "../src/claude.ts";
-import { newBrainRequest, newSubagent } from "../src/domain.ts";
+import { ValueError } from "../src/compat.ts";
+import { type BrainRequest, newBrainRequest, newSubagent } from "../src/domain.ts";
 import { tmpDir } from "./helpers.ts";
 
 const ask = () => newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
@@ -121,4 +122,106 @@ test("test_a_result_without_the_cache_split_still_yields_its_run", async () => {
   assert.equal(result.text, "done");
   assert.equal(result.cost_usd, 0.5);
   assert.equal(result.usage.cache_write_1h, 0);
+});
+
+test("test_a_broken_ledger_file_is_an_error_that_names_the_file", () => {
+  const file = path.join(tmpDir(), "costs.json");
+  writeFileSync(file, "{not json");
+  assert.throws(
+    () => new ClaudeBrain({ query: finished, ledger: file }),
+    (e) => e instanceof ValueError && e.message.startsWith(file),
+  );
+});
+
+const signal = new AbortController().signal;
+const base = { session_id: "s", transcript_path: "", cwd: "" };
+
+/** The hooks of one run, as the SDK gets them. */
+async function hooksOf(request: Partial<BrainRequest>): Promise<NonNullable<Options["hooks"]>> {
+  let hooks: Options["hooks"];
+  const query: QueryFn = (params) => {
+    hooks = params.options.hooks;
+    return finished(params);
+  };
+  await new ClaudeBrain({ query }).run({ ...ask(), tools: ["Read"], ...request });
+  assert.ok(hooks);
+  return hooks;
+}
+
+const run = (hook: HookCallback | undefined, input: HookInput) => {
+  assert.ok(hook);
+  return hook(input, undefined, { signal });
+};
+
+const preTool = (tool_name: string, tool_input: unknown): HookInput => ({
+  ...base,
+  hook_event_name: "PreToolUse",
+  tool_name,
+  tool_input,
+  tool_use_id: "u",
+});
+
+const postTool = (tool_name: string, tool_input: unknown): HookInput => ({
+  ...base,
+  hook_event_name: "PostToolUse",
+  tool_name,
+  tool_input,
+  tool_response: null,
+  tool_use_id: "u",
+});
+
+const stopping: HookInput = { ...base, hook_event_name: "Stop", stop_hook_active: false };
+
+test("test_the_file_a_claude_code_tool_is_about_to_write_goes_to_before_write", async () => {
+  const kept: string[] = [];
+  const hooks = await hooksOf({ before_write: (p) => kept.push(p) });
+  const matcher = hooks.PreToolUse?.[0];
+  assert.equal(matcher?.matcher, "Edit|Write|MultiEdit|NotebookEdit");
+  const keep = matcher?.hooks[0];
+  await run(keep, preTool("Write", { file_path: "a.ts" }));
+  await run(keep, preTool("NotebookEdit", { notebook_path: "n.ipynb" }));
+  await run(keep, preTool("Read", { file_path: "b.ts" })); // reads nothing to keep
+  await run(keep, preTool("Edit", {})); // no path
+  await run(keep, postTool("Write", { file_path: "c.ts" })); // another event
+  assert.deepEqual(kept, ["a.ts", "n.ipynb"]);
+});
+
+test("test_without_before_write_no_file_is_kept", async () => {
+  assert.equal((await hooksOf({})).PreToolUse, undefined);
+});
+
+test("test_before_stop_sends_the_agent_back_to_work_with_its_text", async () => {
+  const asked: boolean[] = [];
+  const says = ["checks failed", null];
+  const hooks = await hooksOf({
+    before_stop: async (wroteFile) => {
+      asked.push(wroteFile);
+      return says.shift() ?? null;
+    },
+  });
+  const stop = hooks.Stop?.[0]?.hooks[0];
+  assert.deepEqual(await run(stop, stopping), { decision: "block", reason: "checks failed" });
+  await run(hooks.PostToolUse?.[0]?.hooks[1], postTool("Write", { file_path: "a.ts" }));
+  assert.deepEqual(await run(stop, stopping), {}); // it said nothing: the agent may stop
+  assert.deepEqual(asked, [false, true]);
+});
+
+test("test_the_crew_is_asked_for_before_before_stop_is", async () => {
+  let asked = 0;
+  const hooks = await hooksOf({
+    after_edits: ["review"],
+    before_stop: async () => {
+      asked++;
+      return null;
+    },
+  });
+  await run(hooks.PostToolUse?.[0]?.hooks[1], postTool("Write", { file_path: "a.ts" }));
+  const back = await run(hooks.Stop?.[0]?.hooks[0], stopping);
+  assert.ok("decision" in back && back.decision === "block");
+  assert.equal(asked, 0);
+});
+
+test("test_a_stop_without_before_stop_lets_the_agent_stop", async () => {
+  const hooks = await hooksOf({});
+  assert.deepEqual(await run(hooks.Stop?.[0]?.hooks[0], stopping), {});
 });

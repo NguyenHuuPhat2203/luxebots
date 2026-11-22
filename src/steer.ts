@@ -11,11 +11,10 @@ import path from "node:path";
 import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
 import type { Brain } from "./brain.ts";
 import { fixed, ValueError } from "./compat.ts";
-import { type Finding, newBrainRequest } from "./domain.ts";
+import { ALIASES, type Finding, newBrainRequest } from "./domain.ts";
 import { FILE } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import type { Feature } from "./orchestrator/state.ts";
-import { ALIASES } from "./settings.ts";
 import type { Proposal, ProposalRow } from "./wire.ts";
 
 export const USAGE = "usage: /steer (what keeps repeating, with a fix for each) | /steer apply <n>";

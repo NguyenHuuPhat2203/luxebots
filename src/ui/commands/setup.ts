@@ -1,9 +1,9 @@
 /** /settings /agents: which model each role runs on, and the custom agents. */
 import { CREW } from "../../agents.ts";
 import { isCodex } from "../../codex.ts";
-import { asEffort, CODER_ROLES, EFFORTS, Role } from "../../domain.ts";
+import { ALIASES, asEffort, asTtl, CODER_ROLES, EFFORTS, Role } from "../../domain.ts";
 import type { Roster } from "../../roster.ts";
-import { ALIASES, type Settings, TTLS } from "../../settings.ts";
+import type { Settings } from "../../settings.ts";
 import type { SettingsStatus } from "../../wire.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
@@ -13,11 +13,12 @@ async function settingsCmd(s: Settings, parts: string[], say: Say): Promise<void
   if (parts.length === 0) {
     await say(s.describe());
   } else if (parts[0] === "cache") {
-    const ttl = parts.length > 1 ? parts[1] : "";
-    if (![...TTLS, "default"].includes(ttl)) {
+    const arg = parts.length > 1 ? parts[1] : "";
+    const ttl = asTtl(arg);
+    if (ttl === null && arg !== "default") {
       await say("usage: /settings cache 1h | 5m | default (Claude Code's own choice)");
     } else {
-      s.setCacheTtl(ttl === "default" ? null : ttl);
+      s.setCacheTtl(ttl);
       await say(s.describe());
     }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {

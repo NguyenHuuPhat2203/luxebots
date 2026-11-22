@@ -4,16 +4,11 @@
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { asEffort, type Effort } from "./domain.ts";
+import { readJson } from "./compat.ts";
+import { asEffort, asTtl, type Effort, modelOf, type Ttl } from "./domain.ts";
 
-export const ALIASES: Record<string, string> = {
-  sonnet: "claude-sonnet-5-5",
-  opus: "claude-opus-5-5",
-  haiku: "claude-haiku-5-5",
-};
-export const TTLS = ["5m", "1h"] as const;
 const CACHE = "cache"; // the key holding {"ttl": ...}; every other key is a role
 
 interface RoleModel {
@@ -40,8 +35,7 @@ export class Settings {
     if (model === null && effort === null) {
       delete data[name];
     } else {
-      const m = model ?? "";
-      data[name] = { model: Object.hasOwn(ALIASES, m) ? (ALIASES[m] as string) : model, effort };
+      data[name] = { model: modelOf(model ?? "") ?? model, effort };
     }
     this.save(data);
   }
@@ -50,11 +44,11 @@ export class Settings {
    * How long an agent's conversation stays in the prompt cache: "5m", "1h", or null for
    * Claude Code's default (an hour on a subscription within its usage, else 5m).
    */
-  cacheTtl(): string | null {
-    return this.load()[CACHE]?.ttl ?? null;
+  cacheTtl(): Ttl | null {
+    return asTtl(this.load()[CACHE]?.ttl);
   }
 
-  setCacheTtl(ttl: string | null): void {
+  setCacheTtl(ttl: Ttl | null): void {
     const data = this.load();
     if (ttl === null) delete data[CACHE];
     else data[CACHE] = { ttl };
@@ -82,7 +76,6 @@ export class Settings {
   }
 
   private load(): Data {
-    if (!existsSync(this.path)) return {};
-    return JSON.parse(readFileSync(this.path, "utf-8"));
+    return readJson<Data>(this.path, {});
   }
 }

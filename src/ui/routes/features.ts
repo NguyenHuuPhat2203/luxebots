@@ -82,7 +82,7 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
       try {
         planFromDict(out);
       } catch (e) {
-        if (e instanceof ValueError || e instanceof TypeError) {
+        if (e instanceof ValueError) {
           return sendJson(res, { error: `invalid plan: ${e.message}` }, 400);
         }
         throw e;

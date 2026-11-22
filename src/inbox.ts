@@ -43,6 +43,7 @@ import {
   ValueError,
 } from "./compat.ts";
 import {
+  ALIASES,
   type BrainResult,
   fenced,
   type HarnessTool,
@@ -62,7 +63,6 @@ import {
   utc,
   via,
 } from "./mailbox.ts";
-import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
 import type { InboxStatus } from "./wire.ts";
 

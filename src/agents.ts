@@ -40,6 +40,7 @@ import type {
   Usage,
 } from "./domain.ts";
 import {
+  ALIASES,
   asBugKind,
   asEffort,
   asRole,
@@ -50,6 +51,7 @@ import {
   EFFORTS,
   type Effort,
   FILE_WRITERS,
+  modelOf,
   newBrainRequest,
   newChangeset,
   newHarnessTool,
@@ -57,10 +59,10 @@ import {
   newSubagent,
   planFromDict,
   Role,
+  type Ttl,
   Verify,
 } from "./domain.ts";
 import type { SessionStore } from "./sessions.ts";
-import { ALIASES } from "./settings.ts";
 
 export const READ_TOOLS: readonly string[] = ["Read", "Glob", "Grep"];
 const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
@@ -138,7 +140,7 @@ export interface AgentOptions {
    */
   kit?: Toolkit | null;
   /** how long its conversation stays cached (`BrainRequest`) */
-  cacheTtl?: string | null;
+  cacheTtl?: Ttl | null;
   /** what the human types meanwhile */
   followUps?: BrainRequest["follow_ups"];
   /** see `BrainRequest.before_write` */
@@ -205,7 +207,7 @@ export abstract class Agent<T> {
   private readonly afterEdits: readonly string[];
   /** `Toolkit.note` of the kit it was lent */
   private readonly note: string;
-  private readonly cacheTtl: string | null;
+  private readonly cacheTtl: Ttl | null;
   private readonly followUps: BrainRequest["follow_ups"];
   private readonly beforeWrite: BrainRequest["before_write"];
   private readonly beforeStop: BrainRequest["before_stop"];
@@ -910,11 +912,12 @@ export class RouterAgent extends Agent<Route> {
     let flow: string = d.flow ?? "none";
     const fid: string = d.feature_id ?? "";
     if (flow === "decide" && this.waiting.size === 0) flow = "none"; // nothing waits: an ordinary message
-    if (!Object.hasOwn(ALIASES, d.model)) throw new KeyError(`'${d.model}'`);
+    const model = modelOf(d.model);
+    if (model === undefined) throw new KeyError(`'${d.model}'`);
     // A misread id stays empty: the lobby asks which gate instead of guessing one.
     return newRoute({
       department,
-      model: ALIASES[d.model],
+      model,
       effort: asEffort(d.effort) ?? DEFAULT_EFFORT,
       flow,
       feature_id: flow === "decide" && this.waiting.has(fid) ? fid : "",

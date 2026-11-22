@@ -19,7 +19,7 @@ export const ROLES: Role[] = [
   "quality-assurance",
   "devops-engineer",
 ];
-/** The models a person picks from (= src/settings.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
+/** The models a person picks from (= src/domain.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
 export const MODELS = [
   { id: "claude-sonnet-5-5", alias: "sonnet", label: "sonnet 5.5" },
   { id: "claude-opus-5-5", alias: "opus", label: "opus 5.5" },
@@ -27,7 +27,7 @@ export const MODELS = [
 ];
 /** `auto` (the router chooses), then the efforts of EFFORTS in src/domain.ts. */
 export const EFFORTS = ["auto", "low", "medium", "high"];
-/** The prompt cache lifetimes: `default`, then TTLS of src/settings.ts. */
+/** The prompt cache lifetimes: `default`, then TTLS of src/domain.ts. */
 export const CACHES = ["default", "5m", "1h"];
 /** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
 export type ModelPick = { model: string; effort: string };
