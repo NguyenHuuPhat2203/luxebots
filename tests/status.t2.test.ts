@@ -88,13 +88,7 @@ test("test_inbox_status_has_no_slack_url_or_mcp_headers", () => {
 test("test_using_api_key_follows_set_and_drop", async () => {
   const a = fakeCli({ out: "" }).auth(path.join(tmpDir(), "claude"));
   assert.equal(a.usingApiKey(), false);
-  const realFetch = globalThis.fetch;
-  try {
-    globalThis.fetch = (async () => new Response("{}", { status: 200 })) as typeof fetch;
-    await a.setApiKey("sk-ant-good");
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+  await a.setApiKey("sk-ant-good");
   assert.equal(a.usingApiKey(), true);
   assert.equal(a.env[KEY_ENV], "sk-ant-good");
   a.dropApiKey();
