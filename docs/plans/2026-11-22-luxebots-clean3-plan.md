@@ -293,3 +293,34 @@ Việc:
   - không còn export không ai dùng;
   - `any` chỉ ở biên.
 - [ ] Báo cáo audit lần 3: thêm dòng trạng thái.
+
+## Vòng 4 (sau audit lần 4)
+
+Audit lần 4 (`docs/research/2026-11-22-audit4-clean-code-solid.md`, commit `addb840`) cho CC 4,69, còn CA, OOP và SOLID đều 5. Hai phát hiện giữ điểm dưới 5. Bản đầy đủ ở `.superpowers/sdd/2026-11-22-luxebots-clean3-plan/audit4-<phần>.md`. Task 11 và 12 chạy song song, trên các file rời nhau.
+
+### Task 11: lobby: token của hộp thư cũ
+
+**Nguồn:** Lobby #1–#6 trong `audit4-lobby.md`.
+
+**Sở hữu:** `src/inbox.ts`, `src/graph.ts`, `src/mailbox.ts`, `src/routines.ts`, và test của chúng. Được sửa ở chỗ gọi: chỗ dựng `Routines` trong `src/ui/project.ts`.
+
+Việc:
+- [ ] #1 (H): `use()` xoá cache token (`inbox.token`) dưới khoá, trước khi dựng `GraphAuth` mới. Test đỏ trên mã cũ: một cache còn hạn, rồi `setup b c`, thì `token()` phải báo chưa đăng nhập.
+- [ ] #2: `/inbox login` không ghi đè hộp thư đã đổi trong lúc chờ đăng nhập. Sau `await`, nếu `auth` không còn là cái đã đăng nhập thì không ghi `owner` hay token. Có test.
+- [ ] #3: routine có `runsChecks` coi file checks hỏng (`ValueError`) là "không có check", như lobby. Dùng chung một chỗ, nếu cả hai cùng cần.
+- [ ] #4: `Routines` nhận các cộng tác viên ở cuối qua option object.
+- [ ] #5 và #6: chú thích "the one cast" cho đúng; bỏ giá trị gác `"this account"`.
+
+### Task 12: orchestrator: test idle và các L rẻ
+
+**Nguồn:** Orchestrator #1–#4, #6 và #7 trong `audit4-orchestrator.md`.
+
+**Sở hữu:** `src/agents.ts`, `src/orchestrator/*.ts`, và test của chúng.
+
+Việc:
+- [ ] #1 (M): test idle của `Agent.watched` (`tests/orchestrator.test.ts`) có biên an toàn: ngưỡng idle đủ xa nhịp làm việc để máy bận không làm hỏng, mà ca treo và ca tổng thời gian vẫn kiểm đúng điều chúng kiểm.
+- [ ] #2: `finished` và `onlySeen` trả về đúng kiểu đầu ra (`Change`, `Review`, `Spec` hay `Json`), không phải `object`.
+- [ ] #3: chuẩn hoá spec dạng cũ (tiêu chí là chuỗi, thiếu `questions`) một lần, chỗ spec vào feature; bỏ các chỗ gác ở sau.
+- [ ] #4: `Orchestrator.remember` nhận option object thay hai boolean theo vị trí.
+- [ ] #6: `Agent.functions` thành private; test kiểm qua request.
+- [ ] #7: ghi một dòng lý do vì sao agent của desk và department giữ khoá session `tech-lead`, hoặc đổi sang khoá theo tên mà không làm mất session đang có.
