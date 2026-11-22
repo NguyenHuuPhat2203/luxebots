@@ -597,6 +597,10 @@ export class Orchestrator {
       case "notify":
         await this.human.notify(fid, action.text);
         break;
+      default: {
+        const unreachable: never = action;
+        throw new Error(`unhandled action ${JSON.stringify(unreachable)}`);
+      }
     }
   }
 

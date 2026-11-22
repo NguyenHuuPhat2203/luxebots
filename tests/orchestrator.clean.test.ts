@@ -11,8 +11,10 @@ import {
   FakeInfra,
   Orchestrator,
 } from "../src/orchestrator/index.ts";
-import { criterionLine, specText } from "../src/orchestrator/slips.ts";
+import { record } from "../src/orchestrator/record.ts";
+import { criterionLine, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
+  DEFAULT_LIMITS,
   EventKind,
   Feature,
   isOpen,
@@ -100,6 +102,15 @@ test("test_criterion_lines_are_bulleted_or_numbered_the_same_way_everywhere", ()
   assert.equal(criterionLine(c), "- [run] it works");
   assert.equal(criterionLine(c, "2."), "2. [run] it works");
   assert.ok(specText({ ...SPEC, acceptance_criteria: [c] }).includes("\n- [run] it works"));
+});
+
+test("test_a_string_criterion_from_an_older_log_is_not_listed_as_undefined", () => {
+  const legacy = { ...SPEC, acceptance_criteria: ["it works", { text: "ac2", verify: "run" }] };
+  const f = new Feature("F", { state: State.DONE_REVIEW, spec: legacy as unknown as Spec });
+  const left = leftOpen(f, DEFAULT_LIMITS).join("\n");
+  assert.ok(left.includes("- ac2") && !left.includes("undefined"), left);
+  const open = record(f).split("## Left open")[1]; // the spec section itself prints what it has
+  assert.ok(open?.includes("- ac2") && !open.includes("undefined"), open);
 });
 
 test("test_deployed_and_halted_features_are_not_open", () => {

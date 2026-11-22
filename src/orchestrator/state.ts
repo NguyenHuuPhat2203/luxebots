@@ -476,6 +476,13 @@ export function inFlight(
         case "deploy":
           open.set(EventKind.DEPLOYED, a);
           break;
+        case "ask_human":
+        case "notify":
+          break;
+        default: {
+          const unreachable: never = a;
+          throw new Error(`unhandled action ${JSON.stringify(unreachable)}`);
+        }
       }
     }
   }

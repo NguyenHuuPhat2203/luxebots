@@ -107,8 +107,11 @@ export function leftOpen(f: Feature, limits: Limits): string[] {
   }
   const seen = seenRunning(f);
   const check = new Set<string>([
+    // an older log's criteria may be plain strings: nobody can verify those, so none is listed
     ...(f.spec?.acceptance_criteria ?? [])
-      .filter((c) => c.verify !== "read" && !seen.has(c.text))
+      .filter(
+        (c) => typeof c === "object" && c !== null && c.verify !== "read" && !seen.has(c.text),
+      )
       .map((c) => c.text),
     ...f.reports.flatMap(([, r]) => r.unverified),
   ]);
