@@ -107,6 +107,8 @@ export class Gateway {
   interval?: number;
   /** First wait in ms before a reconnect (doubles up to 30 s); for tests. */
   backoff = 1000;
+  /** Base ms of the 1-5x wait before identifying again after an invalid session; for tests. */
+  invalidMs = 1000;
   private token: string;
   private intents: number;
   // biome-ignore lint/suspicious/noExplicitAny: an event's data is whatever its type carries
@@ -116,6 +118,8 @@ export class Gateway {
   private resumeUrl = "";
   private seq: number | null = null;
   private failures = 0;
+  private queue: Promise<void> = Promise.resolve(); // events reach onEvent one at a time, in order
+  private invalid = false;
 
   constructor(
     token: string,
@@ -143,6 +147,10 @@ export class Gateway {
         return;
       }
       if (NOT_RESUMABLE.has(code)) this.forget();
+      if (this.invalid) {
+        this.invalid = false; // Discord asks for 1-5 s before identifying again
+        await sleep(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
+      }
       await sleep(Math.min(this.backoff * 2 ** this.failures, 30_000), signal);
       this.failures++;
     }
@@ -183,13 +191,19 @@ export class Gateway {
       ws.addEventListener("close", (e) => end(e.code));
       ws.addEventListener("error", () => {});
       ws.addEventListener("message", (e) => {
-        const p = JSON.parse(String(e.data)) as {
+        let p: {
           op: number;
           t?: string;
           s?: number | null;
           // biome-ignore lint/suspicious/noExplicitAny: payload shape depends on the opcode
           d: any;
         };
+        try {
+          p = JSON.parse(String(e.data));
+        } catch {
+          ws.close(4000); // a frame we cannot read: reconnect (and resume)
+          return end(4000);
+        }
         if (typeof p.s === "number") this.seq = p.s;
         switch (p.op) {
           case 10: {
@@ -217,7 +231,10 @@ export class Gateway {
             end(4000);
             break;
           case 9:
-            if (!p.d) this.forget();
+            if (!p.d) {
+              this.forget();
+              this.invalid = true;
+            }
             ws.close(4000);
             end(4000);
             break;
@@ -225,11 +242,9 @@ export class Gateway {
             if (p.t === "READY") {
               this.sessionId = p.d.session_id;
               this.resumeUrl = p.d.resume_gateway_url;
-              this.failures = 0;
             }
-            Promise.resolve()
-              .then(() => this.onEvent(p.t as string, p.d))
-              .catch(() => {}); // a handler's failure must not drop the connection
+            if (p.t === "READY" || p.t === "RESUMED") this.failures = 0;
+            this.queue = this.queue.then(() => this.onEvent(p.t as string, p.d)).catch(() => {}); // a handler's failure must not drop the connection
             break;
         }
       });
@@ -249,6 +264,7 @@ export function pieces(text: string, limit = LIMIT): string[] {
     let cut = text.lastIndexOf("\n", limit - 1);
     if (cut < Math.floor(limit / 2)) cut = -1;
     cut = cut > 0 ? cut + 1 : limit;
+    if (cut === limit && /[\ud800-\udbff]/.test(text[cut - 1])) cut--; // not inside a surrogate pair
     out.push(text.slice(0, cut));
     text = text.slice(cut);
   }
