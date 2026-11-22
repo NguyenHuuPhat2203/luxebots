@@ -128,8 +128,9 @@ test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
   const real = globalThis.fetch;
   let hit = false;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    if (String(input).includes("api.")) hit = true;
-    return real(input, init);
+    if (!String(input).includes("api.")) return real(input, init);
+    hit = true; // a regressed guard: answer here, never on the network
+    return Response.json({ ok: false, description: "stubbed" }, { status: 401 });
   }) as typeof fetch;
   try {
     for (const said of ["/telegram token 123:abc", "/discord  token abc.def"]) {
