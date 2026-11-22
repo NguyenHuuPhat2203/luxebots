@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { ago, useDismiss } from "./shared";
-import type { Chat, FeatureSummary } from "../../src/wire.ts";
-
-type Hit = { channel: string; id: number; role: string | null; text: string; at: number | null };
+import type { Chat, FeatureSummary, Hit } from "../../src/wire.ts";
 
 /** The snippet with each match in <mark> (case-insensitive, any script). */
 function marked(text: string, q: string) {

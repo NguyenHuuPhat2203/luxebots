@@ -4,7 +4,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";
-import type { Chat } from "./wire.ts";
+import type { Chat, Hit } from "./wire.ts";
 
 /**
  * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`) or a chat
@@ -20,17 +20,6 @@ export function chatSource(channel: string, apps: Iterable<string>): string | nu
 
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
 export const SEARCH = "/search ";
-
-/** A /search hit: the line's channel and place, and a snippet of its text. */
-export interface Hit {
-  channel: string;
-  id: number;
-  type: string | null;
-  role: string | null;
-  kind: string | null;
-  text: string;
-  at: number | null;
-}
 
 /** What humans saw per channel (traces, asks, notes). Never replayed into state. */
 export class UiLog {

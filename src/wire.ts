@@ -64,6 +64,17 @@ export interface Chat {
   source: string | null;
 }
 
+/** One row of GET /api/search: a /search hit, the line's channel and place, and a snippet of its text. */
+export interface Hit {
+  channel: string;
+  id: number;
+  type: string | null;
+  role: string | null;
+  kind: string | null;
+  text: string;
+  at: number | null;
+}
+
 /** One row of GET /api/commands: a slash command, its arguments (as typed, "" for none) and what it does. */
 export type CommandRow = readonly [name: string, args: string, about: string];
 

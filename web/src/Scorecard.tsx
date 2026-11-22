@@ -37,7 +37,7 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
                 <tr key={w.week}>
                   <td>{w.week}</td><td>{w.started}</td><td>{w.deployed}</td>
                   <td>{w.signed_first_pct !== null ? `${Math.round(w.signed_first_pct)}%` : "none"}</td>
-                  <td>{w.avg_cost_usd !== null ? usd(w.avg_cost_usd) : "none"}</td>
+                  <td>{usd(w.avg_cost_usd)}</td>
                 </tr>
               ))}
             </tbody>
