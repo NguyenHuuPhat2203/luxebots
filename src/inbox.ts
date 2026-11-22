@@ -1361,7 +1361,7 @@ export class Inbox {
       mock.seed(this.now());
       return (
         `inbox: using the mock mailbox ${mock.folder} (a JSON file there is a` +
-        " mail; add one to see it arrive). /inbox fetches now."
+        " mail; add one to see it arrive). Fetch now in Settings › Connections (or /inbox from VS Code)."
       );
     }
     if (head === "setup" && parts.length === 3) {
@@ -1371,7 +1371,7 @@ export class Inbox {
     if (head === "login" && parts.length === 1 && this.config.source === "graph") {
       this.config.owner = await this.auth().login();
       this.save();
-      return `inbox: signed in to Microsoft as ${this.config.owner}. /inbox fetches now.`;
+      return `inbox: signed in to Microsoft as ${this.config.owner}. Fetch now in Settings › Connections (or /inbox from VS Code).`;
     }
     if ((head === "on" || head === "off") && parts.length === 1) {
       this.config.on = head === "on";
