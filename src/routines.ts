@@ -25,6 +25,7 @@ import * as checks from "./checks.ts";
 import {
   dayMonthTime,
   errorText,
+  fixed,
   hourMinute,
   isOSError,
   isoDate,
@@ -36,7 +37,7 @@ import {
 import { newBrainRequest } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
-import { type Feature, isOpen, State, waitingGate } from "./orchestrator/state.ts";
+import { type Feature, isOpen, State, title, waitingGate } from "./orchestrator/state.ts";
 import { gitRun } from "./repo.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
@@ -579,7 +580,7 @@ export class Routines {
           .map(
             (r) =>
               `${r.id} · ${r.when} · ${r.model}${r.slack !== "" ? " · slack" : ""}${r.paused ? " · paused" : ""}` +
-              ` · last run ${r.last_run.slice(0, 16).replace("T", " ")} · $${r.cost_usd.toFixed(3)}` +
+              ` · last run ${r.last_run.slice(0, 16).replace("T", " ")} · $${fixed(r.cost_usd, 3)}` +
               ` · ${this.title(r)}`,
           )
           .join("\n");
@@ -628,8 +629,6 @@ async function show(repo: string, args: string[]): Promise<string> {
 
 /** One feature in a report routine's facts: id · title · where it is · cost so far. */
 function featureLine(f: Feature): string {
-  const title =
-    (f.spec?.title as string | undefined) || f.request.trim().split("\n", 1)[0]?.slice(0, 80);
   const w = waitingGate(f);
   const where =
     w !== null
@@ -637,5 +636,5 @@ function featureLine(f: Feature): string {
       : f.state === State.HALTED
         ? `halted: ${f.halted}`
         : String(f.state);
-  return `- ${f.id} · ${title} · ${where} · $${f.cost_usd.toFixed(2)}`;
+  return `- ${f.id} · ${title(f)} · ${where} · $${fixed(f.cost_usd, 2)}`;
 }

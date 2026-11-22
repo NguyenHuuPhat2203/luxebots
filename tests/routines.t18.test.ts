@@ -8,14 +8,10 @@ import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
 import { newBrainResult, Role, type Toolkit } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import {
-  EventKind,
-  EventStore,
-  FakeHumanChannel,
-  Gate,
-  newEvent,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
 import { evidence, Steer } from "../src/steer.ts";

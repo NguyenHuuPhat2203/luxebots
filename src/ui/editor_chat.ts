@@ -13,9 +13,15 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { abortable, isAbort, type Queue, sleep, spawn } from "../aio.ts";
 import { isDir, type Json, KeyError, resolveReal } from "../compat.ts";
-import { type Image, type Question, Toolkit } from "../domain.ts";
+import {
+  asEffort,
+  asImageType,
+  type Effort,
+  type Image,
+  type Question,
+  Toolkit,
+} from "../domain.ts";
 import { asGate } from "../orchestrator/state.ts";
-import { EFFORTS } from "../settings.ts";
 import type { User } from "../users.ts";
 import { type Commands, refusal } from "./commands.ts";
 import { ASK, Bridge, NO_TOOLS, type OutCall, remoteNote, toolkit, WAIT } from "./editor_tools.ts";
@@ -45,8 +51,8 @@ interface EditorHost {
 }
 
 /** Composer effort -> explicit pick; null (the router decides) for auto and for anything that is no effort. */
-export function effortPick(pick: unknown): string | null {
-  return EFFORTS.find((e) => e === pick) ?? null;
+export function effortPick(pick: unknown): Effort | null {
+  return asEffort(pick);
 }
 
 // Copilot wraps the user's words in housekeeping for its own model: the words sit in
@@ -243,7 +249,8 @@ export function images(messages: Json[]): Image[] {
     .map((p) => p.image_url?.url ?? "")
     .flatMap((u) => {
       const h = DATA_URL.exec(u);
-      return h ? [{ media_type: h[1], data: h[2] }] : [];
+      const media_type = asImageType(h?.[1]);
+      return h && media_type ? [{ media_type, data: h[2] }] : [];
     });
 }
 

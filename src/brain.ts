@@ -5,7 +5,8 @@
  * the scripted `FakeBrain` here. Agents depend only on `Brain`, so a provider's SDK is
  * loaded by the module that needs it, never by the tests that only script a brain.
  */
-import { pyRound, pyStr } from "./compat.ts";
+import { abortError } from "./aio.ts";
+import { fixed, pyStr } from "./compat.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -15,7 +16,6 @@ import {
   type TraceEvent,
   type Usage,
 } from "./domain.ts";
-import { EFFORTS } from "./settings.ts";
 
 /** Provider failed to produce any result (crash, auth, no CLI). */
 export class BrainError extends Error {
@@ -25,11 +25,6 @@ export class BrainError extends Error {
 /** A request this provider can never serve here (no CLI, a role it may not run): retrying changes nothing. */
 export class Unsupported extends Error {
   override name = "Unsupported";
-}
-
-/** The reasoning effort a request names, if it is one both providers take; else none. */
-export function effortOf(effort: string | null): (typeof EFFORTS)[number] | undefined {
-  return EFFORTS.find((e) => e === effort);
 }
 
 export abstract class Brain {
@@ -59,7 +54,7 @@ export class FakeBrain extends Brain {
     trace?: Trace,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw abortError(signal);
     this.requests.push(request);
     const result = this.results.shift();
     if (result === undefined) throw new BrainError("FakeBrain: no scripted result left");
@@ -76,13 +71,12 @@ export class FakeBrain extends Brain {
 }
 
 /**
- * `$0.040  1.2k tok  3s`: Python's `:.3f`, `:.1f` and `//`. `pyRound` stays here: an exact
- * binary tie ($0.0625, 1250 tokens) goes to the even digit as Python's does, and `toFixed`
- * would round it up.
+ * `$0.040  1.2k tok  3s`: Python's `:.3f`, `:.1f` and `//`. An exact binary tie ($0.0625,
+ * 1250 tokens) goes to the even digit, as `fixed` does everywhere.
  */
 export function costLine(c: Pick<RunCost, "cost_usd" | "tokens" | "duration_ms">): string {
-  const cost = pyRound(c.cost_usd, 3).toFixed(3);
-  const tokens = pyRound(c.tokens / 1000, 1).toFixed(1);
+  const cost = fixed(c.cost_usd, 3);
+  const tokens = fixed(c.tokens / 1000, 1);
   return `$${cost}  ${tokens}k tok  ${Math.floor(c.duration_ms / 1000)}s`;
 }
 

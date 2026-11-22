@@ -26,8 +26,8 @@ import { planFromDict, Role, type Toolkit } from "../domain.ts";
 import { memoryFile, memoryFiles, projectDir, slug } from "../home.ts";
 import { INBOX_CHAT, type Inbox } from "../inbox.ts";
 import type { Outcome } from "../memory.ts";
-import { Gate, type Orchestrator, waitingGate } from "../orchestrator/index.ts";
-import { asGate } from "../orchestrator/state.ts";
+import type { Orchestrator } from "../orchestrator/service.ts";
+import { asGate, Gate, title, waitingGate } from "../orchestrator/state.ts";
 import { card } from "../stats.ts";
 import { chatSource } from "../uilog.ts";
 import { LOCAL, type Users } from "../users.ts";
@@ -258,7 +258,7 @@ export function createApp(
     }
     return {
       id: fid,
-      title: f.spec?.title || f.request.split(/\s+/).filter(Boolean).join(" ").slice(0, 80),
+      title: title(f),
       state: String(f.state),
       halted: f.halted,
       waiting: w ? { gate: String(w[0]), task_id: w[1] } : null,

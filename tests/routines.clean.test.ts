@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { FakeBrain } from "../src/brain.ts";
+import { costLine, FakeBrain } from "../src/brain.ts";
 import { which } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
-import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { kindOf, Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
@@ -68,4 +70,34 @@ test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
   const told = brain.requests[0].instruction;
   assert.match(told, /Commits since then \(git log\):\n\(git: fatal: not a git repository/);
   assert.match(told, /Uncommitted changes \(git status\):\n\(git: fatal: not a git repository/);
+});
+
+test("test_the_routine_list_and_the_cost_line_print_an_exact_tie_the_same_way", async () => {
+  const tmp = tmpDir();
+  const file = path.join(tmp, "routines.json");
+  writeFileSync(
+    file,
+    JSON.stringify([
+      {
+        id: "ab12",
+        when: "daily 08:00",
+        prompt: "x",
+        last_run: "2026-11-16T07:00:00",
+        cost_usd: 0.0625,
+      },
+    ]),
+    "utf-8",
+  );
+  const brain = new FakeBrain();
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    new InMemorySessionStore(),
+    new FakeHumanChannel(),
+    {},
+  );
+  const routines = new Routines(file, tmp, brain, orch, () => undefined);
+  const cost = (await routines.command("")).match(/\$\d+\.\d+/)?.[0];
+  assert.equal(cost, "$0.062");
+  assert.ok(costLine({ cost_usd: 0.0625, tokens: 0, duration_ms: 0 }).startsWith(cost as string));
 });

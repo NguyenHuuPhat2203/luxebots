@@ -6,19 +6,19 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { asEffort, type Effort } from "./domain.ts";
 
 export const ALIASES: Record<string, string> = {
   sonnet: "claude-sonnet-5-5",
   opus: "claude-opus-5-5",
   haiku: "claude-haiku-5-5",
 };
-export const EFFORTS = ["low", "medium", "high"] as const;
 export const TTLS = ["5m", "1h"] as const;
 const CACHE = "cache"; // the key holding {"ttl": ...}; every other key is a role
 
 interface RoleModel {
   readonly model: string | null;
-  readonly effort: string | null;
+  readonly effort: Effort | null;
 }
 
 type Data = Record<string, Record<string, string | null>>;
@@ -32,10 +32,10 @@ export class Settings {
 
   role(name: string): RoleModel {
     const d = this.load()[name] ?? {};
-    return { model: d.model ?? null, effort: d.effort ?? null };
+    return { model: d.model ?? null, effort: asEffort(d.effort) };
   }
 
-  set(name: string, model: string | null, effort: string | null = null): void {
+  set(name: string, model: string | null, effort: Effort | null = null): void {
     const data = this.load();
     if (model === null && effort === null) {
       delete data[name];

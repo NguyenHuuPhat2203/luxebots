@@ -1,5 +1,5 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
-import { type Json, pyRound } from "../compat.ts";
+import { fixed, type Json } from "../compat.ts";
 import type { RunCost } from "../domain.ts";
 
 /** The messages of the channel that no log keeps: the UI only needs to see them go by. */
@@ -123,8 +123,8 @@ export class Lines {
     const tools = this.runs.get(run) as number;
     this.runs.delete(run);
     const c = (msg.input ?? {}) as Partial<RunCost>;
-    const bits = [`${tools} tools`, `$${pyRound(c.cost_usd ?? 0, 3).toFixed(3)}`];
-    if (c.duration_ms) bits.push(`${pyRound(c.duration_ms / 1000).toFixed(0)}s`);
+    const bits = [`${tools} tools`, `$${fixed(c.cost_usd ?? 0, 3)}`];
+    if (c.duration_ms) bits.push(`${fixed(c.duration_ms / 1000, 0)}s`);
     const mark = c.is_error ? "✗" : "✓";
     return `${start ?? ""}${mark} ${msg.role} · ${fid} · ${bits.join(" · ")}\n`;
   }

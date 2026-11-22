@@ -5,9 +5,10 @@ import { test } from "node:test";
 import { BrainError, FakeBrain, Unsupported } from "../src/brain.ts";
 import { CodexBrain, WithCodex } from "../src/codex.ts";
 import {
+  asEffort,
   type BrainRequest,
   newBrainRequest,
-  newFunction,
+  newHarnessTool,
   newSandboxPolicy,
   newSubagent,
 } from "../src/domain.ts";
@@ -51,7 +52,12 @@ test("test_a_plain_request_carries_no_unavailable_note", async () => {
 });
 
 test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", async () => {
-  const fn = newFunction({ name: "recall", description: "d", schema: {}, handler: async () => "" });
+  const fn = newHarnessTool({
+    name: "recall",
+    description: "d",
+    schema: {},
+    handler: async () => "",
+  });
   const { stdin } = await sent({
     functions: [fn],
     subagents: [newSubagent({ name: "review", description: "d", prompt: "p" })],
@@ -71,11 +77,13 @@ test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", as
   );
 });
 
-test("test_an_effort_codex_does_not_take_is_not_passed_to_its_config", async () => {
-  const { argv } = await sent({ effort: 'x"\nsandbox_mode="danger-full-access' });
-  assert.ok(!argv.some((a) => a.startsWith("model_reasoning_effort")));
-  assert.ok(!argv.some((a) => a.includes("danger-full-access")));
+test("test_the_effort_goes_into_codex_config", async () => {
   assert.ok((await sent({ effort: "low" })).argv.includes('model_reasoning_effort="low"'));
+});
+
+test("test_only_a_real_effort_parses_so_none_reaches_codex_config_as_text", () => {
+  assert.equal(asEffort('x"\nsandbox_mode="danger-full-access'), null);
+  assert.equal(asEffort("high"), "high");
 });
 
 test("test_an_unservable_request_is_not_a_retryable_brain_error", async () => {

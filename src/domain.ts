@@ -39,12 +39,29 @@ export function asRole(x: unknown): Role {
 }
 
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
-/** low | medium | high */
-export const DEFAULT_EFFORT = "medium";
+/** The reasoning efforts both providers take. */
+export const EFFORTS = ["low", "medium", "high"] as const;
+export type Effort = (typeof EFFORTS)[number];
+export const DEFAULT_EFFORT: Effort = "medium";
+
+/** `x` as an Effort; null for anything that is none. */
+export function asEffort(x: unknown): Effort | null {
+  return EFFORTS.find((e) => e === x) ?? null;
+}
+
+/** The image types the model API takes. */
+export type ImageType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+
+/** `x` as an ImageType; null for any other media type. */
+export function asImageType(x: unknown): ImageType | null {
+  return x === "image/jpeg" || x === "image/png" || x === "image/gif" || x === "image/webp"
+    ? x
+    : null;
+}
 
 /** An image the human attached (pasted in the editor chat): base64 bytes + media type. */
 export interface Image {
-  readonly media_type: string;
+  readonly media_type: ImageType;
   readonly data: string;
 }
 
@@ -57,7 +74,7 @@ export interface Task {
   readonly instruction: string;
   readonly cwd: string;
   readonly model: string;
-  readonly effort: string;
+  readonly effort: Effort;
   readonly images: readonly Image[];
 }
 
@@ -124,7 +141,7 @@ export interface BrainRequest {
   readonly instruction: string;
   readonly cwd: string;
   readonly model: string;
-  readonly effort: string;
+  readonly effort: Effort;
   readonly session_id: string | null;
   readonly tools: readonly string[];
   readonly output_schema: Record<string, unknown> | null;
@@ -137,7 +154,7 @@ export interface BrainRequest {
   /** of those, the ones it spawns once it changed a file */
   readonly after_edits: readonly string[];
   /** harness-side tools the model may call */
-  readonly functions: readonly Function[];
+  readonly functions: readonly HarnessTool[];
   /** sent with the instruction as one user message */
   readonly images: readonly Image[];
   /**
@@ -206,7 +223,7 @@ export interface Subagent {
   readonly tools: readonly string[];
   /** null = inherit the spawning agent's model */
   readonly model: string | null;
-  readonly effort: string | null;
+  readonly effort: Effort | null;
 }
 
 export function newSubagent(
@@ -221,7 +238,7 @@ export function newSubagent(
  * the same model message (MCP `readOnlyHint`); any other tool runs alone, in order.
  * `schema` is a JSON Schema.
  */
-export interface Function {
+export interface HarnessTool {
   readonly name: string;
   readonly description: string;
   readonly schema: Record<string, unknown>;
@@ -229,9 +246,9 @@ export interface Function {
   readonly read_only: boolean;
 }
 
-export function newFunction(
-  init: Pick<Function, "name" | "description" | "schema" | "handler"> & Partial<Function>,
-): Function {
+export function newHarnessTool(
+  init: Pick<HarnessTool, "name" | "description" | "schema" | "handler"> & Partial<HarnessTool>,
+): HarnessTool {
   return { read_only: false, ...init };
 }
 
@@ -244,10 +261,6 @@ export function fenced(what: string, text: string): string {
   return `--- ${what} ${mark} ---\n${text}\n--- end ${mark} ---`;
 }
 
-/** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
-export const ASK_ONLY =
-  "Ask mode is read-only: switch to Agent mode to start a feature or answer a gate";
-
 /**
  * Tools the editor a request came from lends to every agent that request sets off:
  * `functions` = the editor's tools served over in-process MCP, `swap` = Claude Code
@@ -258,13 +271,13 @@ export const ASK_ONLY =
  * prompt of each agent and subagent.
  */
 export class Toolkit {
-  readonly functions: readonly Function[];
+  readonly functions: readonly HarnessTool[];
   readonly swap: Readonly<Record<string, readonly string[]>>;
   readonly readonly: boolean;
   readonly note: string;
 
   constructor(
-    functions: readonly Function[],
+    functions: readonly HarnessTool[],
     swap: Readonly<Record<string, readonly string[]>>,
     readonly_ = false,
     note = "",
@@ -444,17 +457,22 @@ export interface Finding {
   readonly owner: Role;
 }
 
+/** An acceptance criterion QA saw hold: its number in the spec from 1, and the screenshot showing it. */
+export interface Verified {
+  readonly criterion: number;
+  readonly shot: string;
+}
+
 /**
  * QA / security-review output. Which findings block is the harness's call (`Limits`),
  * not the reviewer's; `unverified` = what reading cannot settle, left to the human;
- * `verified` = acceptance criteria QA saw hold in the running app, each `{criterion:
- * its number in the spec from 1, shot: the screenshot showing it}`.
+ * `verified` = acceptance criteria QA saw hold in the running app.
  */
 export interface Report {
   readonly findings: readonly Finding[];
   readonly unverified: readonly string[];
   readonly summary: string;
-  readonly verified: readonly Record<string, unknown>[];
+  readonly verified: readonly Verified[];
 }
 
 export const CODER_ROLES: ReadonlySet<Role> = new Set([

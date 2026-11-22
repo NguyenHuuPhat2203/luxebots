@@ -28,10 +28,10 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
-import { Event, isAbort } from "./aio.ts";
-import { Brain, BrainError, effortOf, resultEvent, runCost, SNIPPET } from "./brain.ts";
+import { abortError, Event } from "./aio.ts";
+import { Brain, BrainError, resultEvent, runCost, SNIPPET } from "./brain.ts";
 import { errorText, type Json, pyStr, splitLines } from "./compat.ts";
-import type { BrainRequest, BrainResult, Function as Fn, Trace, Usage } from "./domain.ts";
+import type { BrainRequest, BrainResult, HarnessTool, Trace, Usage } from "./domain.ts";
 import { describe, FILE_WRITERS, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
 
@@ -59,14 +59,14 @@ function unprefixed(name: string): string {
 }
 
 /**
- * The in-process MCP server for `fns`: `tools/list` returns each `Function.schema` (JSON
+ * The in-process MCP server for `fns`: `tools/list` returns each `HarnessTool.schema` (JSON
  * Schema) as it is, `tools/call` validates the arguments against it and runs the handler.
  * A handler that throws, bad arguments and an unknown tool all come back as error results
  * for the model. The TS SDK's `createSdkMcpServer` wants Zod, so the
  * server is built by hand; the SDK only needs `{type: "sdk", name, instance}` with an
  * `instance.connect(transport)`.
  */
-export function sdkServer(fns: readonly Fn[]): McpSdkServerConfigWithInstance {
+export function sdkServer(fns: readonly HarnessTool[]): McpSdkServerConfigWithInstance {
   const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
   const byName = new Map(fns.map((f) => [f.name, f]));
   const validator = new AjvJsonSchemaValidator();
@@ -194,12 +194,11 @@ export class ClaudeBrain extends Brain {
     const skills = cc ? repoSkills(request.cwd) : []; // [] hides the CLI's bundled ones
     const subagents: Record<string, AgentDefinition> = {};
     for (const s of request.subagents) {
-      const effort = effortOf(s.effort);
       subagents[s.name] = {
         description: s.description,
         prompt: s.prompt,
         ...(s.model !== null ? { model: s.model } : {}),
-        ...(effort !== undefined ? { effort } : {}),
+        ...(s.effort !== null ? { effort: s.effort } : {}),
         tools: s.tools.map((t) => (fns.has(t) ? `${MCP_PREFIX}${t}` : t)),
       };
     }
@@ -233,7 +232,7 @@ export class ClaudeBrain extends Brain {
           ? { type: "json_schema", schema: request.output_schema }
           : undefined,
       model: request.model,
-      effort: effortOf(request.effort),
+      effort: request.effort,
       // The repo's CLAUDE.md and .claude/ (rules, hooks, agents, skills); never the
       // user's own ~/.claude (the isolated CLAUDE_CONFIG_DIR is luxebots's).
       settingSources: cc ? ["project"] : [],
@@ -331,13 +330,6 @@ function toResult(message: SDKResultMessage, spent: number, context: number): Br
     error: message.is_error ? errors || text || message.subtype : null,
     usage: usage(message.usage, context),
   };
-}
-
-/** The abort error `isAbort` knows: the signal's own reason, else a fresh AbortError. */
-function abortError(signal: AbortSignal): unknown {
-  return isAbort(signal.reason)
-    ? signal.reason
-    : new DOMException("This operation was aborted", { name: "AbortError", cause: signal.reason });
 }
 
 /** A run's token counts from the API's usage (the run's total) -> `BrainResult.usage`. */

@@ -16,16 +16,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { abortable } from "./aio.ts";
-import {
-  Brain,
-  BrainError,
-  effortOf,
-  resultEvent,
-  runCost,
-  SNIPPET,
-  Unsupported,
-} from "./brain.ts";
+import { abortable, abortError } from "./aio.ts";
+import { Brain, BrainError, resultEvent, runCost, SNIPPET, Unsupported } from "./brain.ts";
 import { errorText, which } from "./compat.ts";
 import {
   type BrainRequest,
@@ -126,8 +118,7 @@ export class CodexBrain extends Brain {
     argv.push(...(resume ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
     if (!resume) argv.push("-C", String(request.cwd));
     if (request.model.startsWith(PREFIX)) argv.push("-m", request.model.slice(PREFIX.length));
-    const effort = effortOf(request.effort);
-    if (effort !== undefined) argv.push("-c", `model_reasoning_effort="${effort}"`);
+    argv.push("-c", `model_reasoning_effort="${request.effort}"`);
     if (request.output_schema !== null) {
       const schema = path.join(tmp, "schema.json");
       writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
@@ -151,7 +142,7 @@ export class CodexBrain extends Brain {
     trace: Trace | undefined,
     signal: AbortSignal | undefined,
   ): Promise<BrainResult> {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw abortError(signal);
     const started = performance.now();
     mkdirSync(tmp, { recursive: true });
     const saidFile = path.join(tmp, "said.txt");

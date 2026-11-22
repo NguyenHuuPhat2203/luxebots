@@ -6,14 +6,10 @@ import { FakeBrain } from "../src/brain.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
 import { newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import {
-  EventKind,
-  EventStore,
-  FakeHumanChannel,
-  Gate,
-  newEvent,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 

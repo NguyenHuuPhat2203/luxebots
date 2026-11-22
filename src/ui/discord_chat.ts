@@ -15,7 +15,7 @@
 import { sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
-import type { Image } from "../domain.ts";
+import { asImageType, type Image } from "../domain.ts";
 import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
 
 export const PREFIX = "discord:";
@@ -206,12 +206,10 @@ export class DiscordChat extends ChatBridge<string> {
       images: async (): Promise<Image[]> => {
         const out: Image[] = [];
         for (const a of m.attachments ?? []) {
-          if (!String(a.content_type ?? "").startsWith("image/")) continue;
+          const media_type = asImageType(String(a.content_type ?? "").split(";")[0]);
+          if (media_type === null) continue;
           const raw = await this.api().download(a.url);
-          out.push({
-            media_type: String(a.content_type).split(";")[0],
-            data: Buffer.from(raw).toString("base64"),
-          });
+          out.push({ media_type, data: Buffer.from(raw).toString("base64") });
         }
         return out;
       },

@@ -13,18 +13,10 @@ import { Background } from "../background.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
-import {
-  errorText,
-  fixed,
-  isOSError,
-  type Json,
-  pyG,
-  pyRepr,
-  splitLines,
-  ValueError,
-} from "../compat.ts";
+import { errorText, fixed, isOSError, type Json, pyG, pyRepr, ValueError } from "../compat.ts";
 import {
   CODER_ROLES,
+  type Effort,
   newTask,
   Plan,
   planToDict,
@@ -63,6 +55,7 @@ import {
   type RunRecord,
   State,
   step,
+  title,
   waitingGates,
 } from "./state.ts";
 import { type EventStore, Links } from "./store.ts";
@@ -118,7 +111,7 @@ interface Ran {
 
 /** A review's output with only what has its screenshot counted as seen in the app. */
 function onlySeen(report: Review, seen: readonly string[]): object {
-  const verified = (report.verified as { criterion: number; shot: string }[])
+  const verified = report.verified
     .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
     .filter((v) => seen.includes(v.shot));
   return { ...report, shots: seen, verified };
@@ -159,7 +152,7 @@ interface OrchestratorOptions {
 
 interface StartOptions {
   model?: string | null;
-  effort?: string | null;
+  effort?: Effort | null;
   bypass?: boolean;
   chat?: string;
   editor?: boolean;
@@ -371,9 +364,7 @@ export class Orchestrator {
    * since belong to the gates still to come.
    */
   private remember(g: Graph, f: Feature, before: number, planned = false, settle = true): void {
-    const request = f.request.trim();
-    const name = f.spec?.title || (request === "" ? f.id : splitLines(request)[0]);
-    g.feature(f.id, name, f.request);
+    g.feature(f.id, title(f) || f.id, f.request);
     if (f.planned && !planned) {
       g.planned(
         f.id,

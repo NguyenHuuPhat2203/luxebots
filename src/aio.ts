@@ -15,7 +15,7 @@ export function isAbort(e: unknown): boolean {
 }
 
 /** The error a wait throws when `signal` aborts: its reason if that is an AbortError, else a new one. */
-function abortError(signal: AbortSignal): unknown {
+export function abortError(signal: AbortSignal): unknown {
   return isAbort(signal.reason)
     ? signal.reason
     : new DOMException("This operation was aborted", { name: "AbortError", cause: signal.reason });

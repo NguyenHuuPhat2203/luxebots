@@ -5,13 +5,10 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  type Feature,
-  Orchestrator,
-  State,
-} from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { type Feature, State } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 

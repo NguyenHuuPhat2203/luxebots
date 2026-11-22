@@ -14,14 +14,16 @@ import type { ClaudeAuth } from "../auth.ts";
 import { isCodex } from "../codex.ts";
 import { errorText, isFile, pyRepr, pyReprJson } from "../compat.ts";
 import type { Context } from "../context.ts";
-import { ASK_ONLY, CODER_ROLES, describe, Role, type Toolkit } from "../domain.ts";
+import { asEffort, CODER_ROLES, describe, EFFORTS, Role, type Toolkit } from "../domain.ts";
 import { FILE, Flow } from "../flow.ts";
 import { memoryFile, memoryFiles, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
+import { ASK_ONLY } from "../lobby.ts";
 import { exportVault } from "../memory_export.ts";
-import { type Orchestrator, waitingGate } from "../orchestrator/index.ts";
+import type { Orchestrator } from "../orchestrator/service.ts";
+import { waitingGate } from "../orchestrator/state.ts";
 import type { Routines } from "../routines.ts";
-import { ALIASES, EFFORTS, type Settings, TTLS } from "../settings.ts";
+import { ALIASES, type Settings, TTLS } from "../settings.ts";
 import * as stats from "../stats.ts";
 import { USAGE as STEER_USAGE, type Steer } from "../steer.ts";
 import { chatSource, SEARCH, type UiLog } from "../uilog.ts";
@@ -570,7 +572,7 @@ export class Commands {
     } else if (parts.length === 1 || parts[1] === "default") {
       s.set(parts[0], null);
       await say(`${parts[0]}: back to the composer's model`);
-    } else if (parts.length > 2 && !(EFFORTS as readonly string[]).includes(parts[2])) {
+    } else if (parts.length > 2 && asEffort(parts[2]) === null) {
       await say(`effort must be one of ${EFFORTS.join(", ")}`);
     } else if (
       isCodex(parts[1]) &&
@@ -579,7 +581,7 @@ export class Commands {
       const readers = roles.filter((r) => !CODER_ROLES.has(r as Role)).join(", ");
       await say(`codex only reads here, it never writes: one of ${readers}`);
     } else {
-      s.set(parts[0], parts[1], parts.length > 2 ? parts[2] : null);
+      s.set(parts[0], parts[1], asEffort(parts[2]));
       await say(s.describe());
     }
   }

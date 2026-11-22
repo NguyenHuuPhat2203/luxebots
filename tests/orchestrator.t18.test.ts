@@ -4,9 +4,12 @@ import { DeveloperAgent } from "../src/agents.ts";
 import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
-import { type BrainResult, newBrainResult, newFunction, Toolkit } from "../src/domain.ts";
+import { type BrainResult, newBrainResult, newHarnessTool, Toolkit } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { EventStore, FakeHumanChannel, Orchestrator, State } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { State } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
@@ -111,7 +114,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
   // still cannot start a feature.
   const nop = async (): Promise<string> => "";
   const kit = new Toolkit(
-    [newFunction({ name: "read_file", description: "", schema: {}, handler: nop })],
+    [newHarnessTool({ name: "read_file", description: "", schema: {}, handler: nop })],
     { Read: ["read_file"], Glob: [], Grep: [], Edit: [], Write: [] },
   );
   const brain = new FakeBrain(

@@ -38,21 +38,21 @@ import {
   comparePaths,
   dayMonthTime,
   errorText,
+  fixed,
   hourMinute,
   isOSError,
   isoDate,
   type Json,
   KeyError,
-  pyRound,
   readJson,
   ValueError,
 } from "./compat.ts";
 import {
   type BrainResult,
-  type Function as Fn,
   fenced,
+  type HarnessTool,
   newBrainRequest,
-  newFunction,
+  newHarnessTool,
 } from "./domain.ts";
 import {
   GRAPH,
@@ -1038,7 +1038,7 @@ export class Inbox {
    * `inbox_calendar` (the mailbox itself: through the MCP server of inbox.json when it
    * answers, else through what the fetch reads and stored).
    */
-  desk(): Fn[] {
+  desk(): HarnessTool[] {
     const listed = async (args: Json): Promise<string> => {
       let failed = "";
       try {
@@ -1087,7 +1087,7 @@ export class Inbox {
 
     const number = { type: "integer", description: "the #n of the mail in inbox_list" };
     return [
-      newFunction({
+      newHarnessTool({
         name: "inbox_list",
         description:
           "Fetch new mail, then list the mail the human was shown: one entry per" +
@@ -1106,7 +1106,7 @@ export class Inbox {
         },
         handler: listed,
       }),
-      newFunction({
+      newHarnessTool({
         name: "inbox_read",
         description:
           "The whole mail #n: sender, recipients, body, and the mails before it in its conversation.",
@@ -1114,7 +1114,7 @@ export class Inbox {
         handler: read,
         read_only: true,
       }),
-      newFunction({
+      newHarnessTool({
         name: "inbox_calendar",
         description: "The owner's meetings today.",
         schema: { type: "object", properties: {} },
@@ -1196,7 +1196,7 @@ export class Inbox {
     if (parts.length === 0) {
       await this.sync();
       const spent = this.spent();
-      return `${this.digest()}\n(model cost of the inbox so far: $${pyRound(spent, 3).toFixed(3)})`;
+      return `${this.digest()}\n(model cost of the inbox so far: $${fixed(spent, 3)})`;
     }
     if (head === "mock" && parts.length === 1) {
       this.use("mock", "", "", MOCK_OWNER);

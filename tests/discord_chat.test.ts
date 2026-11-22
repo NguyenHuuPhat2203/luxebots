@@ -7,7 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { OSError } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
-import { State } from "../src/orchestrator/index.ts";
+import { State } from "../src/orchestrator/state.ts";
 import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
 import { buildProject, type Project } from "../src/ui/project.ts";

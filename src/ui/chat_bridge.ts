@@ -17,7 +17,7 @@ import { type Handle, isAbort, sleep } from "../aio.ts";
 import { errorText, isOSError, pieces, resolveReal } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
-import type { Gate } from "../orchestrator/index.ts";
+import type { Gate } from "../orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
 import type { BotStatus } from "../wire.ts";
 import { APP_ARGS, refusal } from "./commands.ts";

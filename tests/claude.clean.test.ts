@@ -35,7 +35,7 @@ test("test_a_brain_error_from_inside_the_stream_is_not_wrapped_twice", async () 
   await assert.rejects(new ClaudeBrain({ query }).run(ask()), (e) => e === failed);
 });
 
-test("test_an_effort_the_providers_do_not_take_is_left_to_the_default", async () => {
+test("test_no_effort_is_left_to_the_default", async () => {
   const asked: Options[] = [];
   const query: QueryFn = ({ options }) => {
     asked.push(options);
@@ -44,14 +44,14 @@ test("test_an_effort_the_providers_do_not_take_is_left_to_the_default", async ()
   const brain = new ClaudeBrain({ query });
   const subagents = [
     newSubagent({ name: "a", description: "d", prompt: "p", effort: "high" }),
-    newSubagent({ name: "b", description: "d", prompt: "p", effort: "turbo" }),
+    newSubagent({ name: "b", description: "d", prompt: "p", effort: null }),
   ];
-  for (const effort of ["high", "turbo"]) {
+  for (const effort of ["high", "low"] as const) {
     await brain.run({ ...ask(), effort, subagents }).catch(() => undefined); // no result: a BrainError
   }
   assert.deepEqual(
     asked.map((o) => o.effort),
-    ["high", undefined],
+    ["high", "low"],
   );
   assert.equal(asked[0]?.agents?.a?.effort, "high");
   assert.equal(asked[0]?.agents?.b?.effort, undefined);

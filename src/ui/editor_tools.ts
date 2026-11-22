@@ -28,7 +28,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { timeout } from "../aio.ts";
 import type { Json } from "../compat.ts";
-import { newFunction, type Function as ToolFunction, Toolkit } from "../domain.ts";
+import { type HarnessTool, newHarnessTool, Toolkit } from "../domain.ts";
 
 export const WAIT = 600; // ponytail: 10 min for the human to Keep/Undo; then the call fails and Claude goes on
 
@@ -43,7 +43,7 @@ const STANDS_IN: Readonly<Record<string, readonly string[]>> = {
   Write: ["create_file", "create_directory"],
   Bash: ["run_in_terminal"],
 };
-/** Tools that change nothing (`Function.read_only`): a message's calls to them run at once. */
+/** Tools that change nothing (`HarnessTool.read_only`): a message's calls to them run at once. */
 const READS: ReadonlySet<string> = new Set([
   ...["Read", "Glob", "Grep"].flatMap((k) => STANDS_IN[k]),
   "get_changed_files",
@@ -175,10 +175,10 @@ export function toolkit(bridge: Bridge, tools: Json[], mode: string): Toolkit | 
   return ASK; // wrap mode without the editor's edit tools
 }
 
-function passthrough(bridge: Bridge, f: EditorFunction): ToolFunction {
+function passthrough(bridge: Bridge, f: EditorFunction): HarnessTool {
   const name = f.name;
   const schema = { type: "object", properties: {}, ...(f.parameters || {}) };
-  return newFunction({
+  return newHarnessTool({
     name,
     description: f.description ?? "",
     schema,
@@ -244,13 +244,13 @@ function wrapped(bridge: Bridge, offered: Map<string, EditorFunction>): Toolkit 
     return f ? [passthrough(bridge, f)] : [];
   });
   const fns = [
-    newFunction({
+    newHarnessTool({
       name: "vscode_edit",
       description: "Replace a string in a file; VS Code shows the diff.",
       schema: EDIT,
       handler: edit,
     }),
-    newFunction({
+    newHarnessTool({
       name: "vscode_write",
       description: "Create a file, or overwrite one in VS Code.",
       schema: WRITE,

@@ -28,7 +28,7 @@ import type { BrainRequest, TraceEvent } from "../src/domain.ts";
 import {
   newBrainRequest,
   newBrainResult,
-  newFunction,
+  newHarnessTool,
   newSandboxPolicy,
   newSubagent,
 } from "../src/domain.ts";
@@ -418,7 +418,7 @@ test("the_run_options_carry_the_request_to_the_sdk", async () => {
   const query = fakeQuery(async function* () {
     yield resultMessage({ total_cost_usd: 0 });
   }, asked);
-  const fn = newFunction({
+  const fn = newHarnessTool({
     name: "recall",
     description: "d",
     schema: { type: "object", properties: {} },
@@ -487,7 +487,7 @@ test("the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", a
   };
   const calls: unknown[] = [];
   const server = sdkServer([
-    newFunction({
+    newHarnessTool({
       name: "add",
       description: "adds",
       schema,
@@ -497,7 +497,7 @@ test("the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", a
         return `got ${args.n}`;
       },
     }),
-    newFunction({
+    newHarnessTool({
       name: "boom",
       description: "fails",
       schema: { type: "object", properties: {} },

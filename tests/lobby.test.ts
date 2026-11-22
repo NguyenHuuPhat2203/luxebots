@@ -4,7 +4,9 @@ import { Event } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 
 const ROUTE = {

@@ -10,7 +10,6 @@ import {
   KeyError,
   OSError,
   pyG,
-  pyRound,
   readJson,
   relativeTo,
   sha256Hex,
@@ -37,25 +36,20 @@ test("which finds node on PATH and returns null for a missing command", () => {
   assert.equal(which("no-such-command-luxebots"), null);
 });
 
-test("pyRound rounds half to even like Python's round()", () => {
-  assert.equal(pyRound(2.5), 2);
-  assert.equal(pyRound(3.5), 4);
-  assert.equal(pyRound(0.5), 0);
-  assert.equal(pyRound(1.5), 2);
-  assert.equal(pyRound(-0.5), -0);
-  assert.equal(pyRound(-1.5), -2);
-  assert.equal(pyRound(2.4), 2);
-  assert.equal(pyRound(2.6), 3);
-});
-
-test("pyRound with digits rounds the exact binary value, half to even on exact ties", () => {
-  assert.equal(pyRound(0.125, 2), 0.12);
-  assert.equal(pyRound(0.375, 2), 0.38);
-  assert.equal(pyRound(2.675, 2), 2.67);
-  assert.equal(pyRound(0.165, 2), 0.17);
-  assert.equal(pyRound(1.2345, 3), 1.234);
-  assert.equal(pyRound(1250, -2), 1200);
-  assert.equal(pyRound(1350, -2), 1400);
+test("fixed rounds half to even like Python's round(), on the exact binary value", () => {
+  assert.equal(fixed(2.5, 0), "2");
+  assert.equal(fixed(3.5, 0), "4");
+  assert.equal(fixed(0.5, 0), "0");
+  assert.equal(fixed(1.5, 0), "2");
+  assert.equal(fixed(-1.5, 0), "-2");
+  assert.equal(fixed(2.4, 0), "2");
+  assert.equal(fixed(2.6, 0), "3");
+  assert.equal(fixed(0.125, 2), "0.12");
+  assert.equal(fixed(0.375, 2), "0.38");
+  assert.equal(fixed(2.675, 2), "2.67");
+  assert.equal(fixed(0.165, 2), "0.17");
+  assert.equal(fixed(1.2345, 3), "1.234");
+  assert.equal(fixed(0.0625, 3), "0.062");
 });
 
 test("ValueError and KeyError are Errors that carry their own name", () => {

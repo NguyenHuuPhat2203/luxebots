@@ -5,7 +5,7 @@
 import { isAbort } from "./aio.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
-import { errorText, pyRound } from "./compat.ts";
+import { errorText, fixed } from "./compat.ts";
 import { newBrainRequest, type Role } from "./domain.ts";
 import type { HumanChannel } from "./orchestrator/ports.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -66,7 +66,7 @@ export class Context {
       this.sessions.set(channel, role, result.session_id);
       await this.human.notify(
         channel,
-        `${role}: context compacted ($${pyRound(result.cost_usd, 3).toFixed(3)})`,
+        `${role}: context compacted ($${fixed(result.cost_usd, 3)})`,
       );
     } catch (e) {
       if (isAbort(e)) throw e;

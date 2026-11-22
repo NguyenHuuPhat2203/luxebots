@@ -6,7 +6,7 @@
  * conversations kept their prompt cache.
  */
 
-import { isoDate, pyRound } from "./compat.ts";
+import { fixed, isoDate } from "./compat.ts";
 import type { Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
@@ -16,7 +16,6 @@ import type { Scorecard } from "./wire.ts";
 const AUTHOR: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" }; // whose work the gate judges
 const WEEKS = 6; // how many of the latest weeks are listed
 
-const fixed = (x: number, n: number): string => pyRound(x, n).toFixed(n);
 /** `f"{x:.0%}"` */
 const percent = (x: number): string => `${fixed(x * 100, 0)}%`;
 

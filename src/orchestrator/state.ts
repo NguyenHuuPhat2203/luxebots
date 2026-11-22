@@ -5,8 +5,9 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { type Json, pyRound, ValueError } from "../compat.ts";
+import { fixed, type Json, ValueError } from "../compat.ts";
 import {
+  asEffort,
   asRole,
   BugKind,
   type Changeset,
@@ -14,6 +15,7 @@ import {
   DEFAULT_MODEL,
   describe,
   disjoint,
+  type Effort,
   type Finding,
   newPlanTask,
   Plan,
@@ -107,7 +109,7 @@ type Requested = {
   request: string;
   bypass?: boolean;
   model?: string | null;
-  effort?: string | null;
+  effort?: Effort | null;
   /** the repo's flow, as it read when the feature started */
   flow?: { name: string; steps: string[]; gates: unknown[] };
 };
@@ -258,7 +260,7 @@ interface FeatureInit {
   request?: string;
   bypass?: boolean;
   model?: string;
-  effort?: string;
+  effort?: Effort;
   state?: State;
   spec?: Spec | null;
   plan?: Plan | null;
@@ -288,7 +290,7 @@ export class Feature {
   request: string;
   bypass: boolean;
   model: string;
-  effort: string;
+  effort: Effort;
   state: State;
   spec: Spec | null;
   plan: Plan | null;
@@ -401,16 +403,22 @@ export function waitingGates(f: Feature): [Gate, string | null][] {
   return gate ? [[gate, null]] : [];
 }
 
+/** `text` on one line (whitespace collapsed), cut to `limit` characters with an ellipsis. */
+export function oneLine(text: string, limit = 200): string {
+  const line = text.split(/\s+/).filter(Boolean).join(" ");
+  return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
+}
+
+/** What a feature is called: its spec's title, else its request on one line. */
+export function title(f: Feature, limit = 80): string {
+  return f.spec?.title || oneLine(f.request, limit);
+}
+
 export function waitingGate(f: Feature): [Gate, string | null] | null {
   return waitingGates(f)[0] ?? null;
 }
 
 type Handler = (f: Feature, e: Event, limits: Limits) => Action[];
-
-/** `f"{x:.{n}f}"`: rounds a tie to even, as Python does. */
-function fixed(x: number, n: number): string {
-  return pyRound(x, n).toFixed(n);
-}
 
 export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
   if (e.kind === EventKind.AGENT_FAILED) {
@@ -537,7 +545,7 @@ function onRequested(f: Feature, e: Event): Action[] {
   f.request = p.request;
   f.bypass = Boolean(p.bypass ?? false);
   f.model = p.model || DEFAULT_MODEL;
-  f.effort = p.effort || DEFAULT_EFFORT;
+  f.effort = asEffort(p.effort) ?? DEFAULT_EFFORT;
   if (p.flow) {
     f.flow = p.flow.name;
     f.steps = new Set<string>(p.flow.steps);

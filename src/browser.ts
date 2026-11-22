@@ -13,7 +13,7 @@ import path from "node:path";
 import { chromium, type Locator, type Page, type Browser as PwBrowser } from "playwright-core";
 import { splitLines } from "./compat.ts";
 import { SequenceMatcher } from "./difflib.ts";
-import { type Function as DomainFunction, fenced, newFunction } from "./domain.ts";
+import { fenced, type HarnessTool, newHarnessTool } from "./domain.ts";
 
 // The installed browser Playwright drives (its "channel"): Edge ships with Windows. Elsewhere
 // set LUXEBOTS_BROWSER to `chrome`, or to `chromium` after `playwright install chromium`.
@@ -219,11 +219,11 @@ export class Browser {
     return await this.act(() => doIt(this.page.locator(`aria-ref=${ref}`)));
   }
 
-  tools(): DomainFunction[] {
+  tools(): HarnessTool[] {
     const page = this.page;
     const ref = "an element's ref from the page tree you saw last, like e12";
     return [
-      newFunction({
+      newHarnessTool({
         name: "browser_open",
         description: "Open a page of the app under test and return it as a tree with element refs.",
         schema: args({ path: 'path inside the app, like "/" or "/settings"' }),
@@ -238,32 +238,32 @@ export class Browser {
           );
         },
       }),
-      newFunction({
+      newHarnessTool({
         name: "browser_snapshot",
         description: "The current page as a tree with element refs.",
         schema: args({}),
         handler: async () => Browser.wrap(await this.look()),
         read_only: true,
       }),
-      newFunction({
+      newHarnessTool({
         name: "browser_click",
         description: "Click an element.",
         schema: args({ ref }),
         handler: (a) => this.on(a, (el) => el.click()),
       }),
-      newFunction({
+      newHarnessTool({
         name: "browser_fill",
         description: "Replace the value of a text field.",
         schema: args({ ref, value: "the text to put in" }),
         handler: (a) => this.on(a, (el) => el.fill(String(a.value ?? ""))),
       }),
-      newFunction({
+      newHarnessTool({
         name: "browser_press",
         description: "Press a key where the focus is.",
         schema: args({ key: "a key name: Enter, Escape, Tab, ArrowDown" }),
         handler: (a) => this.act(() => page.keyboard.press(String(a.key ?? ""))),
       }),
-      newFunction({
+      newHarnessTool({
         name: "browser_wait",
         description: "Wait until a text shows on the page (25 s at most). No error: it is there.",
         schema: args({ text: "text to wait for" }),
@@ -272,7 +272,7 @@ export class Browser {
           return this.act(() => seen.waitFor({ timeout: 25_000 }));
         },
       }),
-      newFunction({
+      newHarnessTool({
         name: "browser_shot",
         description: "Save a screenshot of the page as evidence; returns its file name.",
         schema: args({ name: "lowercase-kebab-case, what it shows: bell-open" }),

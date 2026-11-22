@@ -15,7 +15,9 @@ import {
   type Trace,
 } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { EventStore, Orchestrator, State } from "../src/orchestrator/index.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { State } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import type { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { ASK_TOOL } from "../src/ui/editor_chat.ts";

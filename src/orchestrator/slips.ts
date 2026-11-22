@@ -3,7 +3,7 @@
  * slips (spec, change, bugs, done), what the reviews left open, and the prompt of a review.
  * Pure: no I/O, and nothing here changes a feature.
  */
-import { pyDumps, pyRound, splitLines } from "../compat.ts";
+import { fixed, pyDumps, splitLines } from "../compat.ts";
 import { type Criterion, describe, type Finding, Role, type Spec } from "../domain.ts";
 import { text as checksText } from "../flow.ts";
 import type { Change, Feature, Limits, Review } from "./state.ts";
@@ -58,7 +58,7 @@ export function findingsText(found: readonly Finding[]): string {
   return found
     .map(
       (x) =>
-        `- [P${x.priority} · ${pyRound(x.confidence * 100)}%] ${x.title}` +
+        `- [P${x.priority} · ${fixed(x.confidence * 100, 0)}%] ${x.title}` +
         ` (${x.owner} · ${x.location})` +
         splitLines(x.body)
           .map((ln) => `\n  ${ln}`)
@@ -79,7 +79,7 @@ function qa(f: Feature): Review | null {
 export function seenRunning(f: Feature): Map<string, string> {
   const criteria = f.spec?.acceptance_criteria ?? [];
   const out = new Map<string, string>();
-  for (const v of (qa(f)?.verified ?? []) as { criterion: number; shot: string }[]) {
+  for (const v of qa(f)?.verified ?? []) {
     if (0 < v.criterion && v.criterion <= criteria.length) {
       out.set(criteria[v.criterion - 1].text, v.shot);
     }

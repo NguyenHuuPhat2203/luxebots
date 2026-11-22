@@ -211,7 +211,7 @@ export function pyG(x: number): string {
 }
 
 /** Python `round(x, ndigits)`: half to even, on the exact binary value of `x`. */
-export function pyRound(x: number, ndigits = 0): number {
+function pyRound(x: number, ndigits = 0): number {
   if (!Number.isFinite(x)) return x;
   if (ndigits <= 0) {
     const m = 10 ** -ndigits;

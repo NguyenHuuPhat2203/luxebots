@@ -10,16 +10,10 @@ import { Role, type TraceEvent } from "../domain.ts";
 import { memoryDir, projectDir } from "../home.ts";
 import { Lobby } from "../lobby.ts";
 import { Graph } from "../memory.ts";
-import {
-  type Event,
-  EventKind,
-  EventStore,
-  type Feature,
-  type Gate,
-  HumanChannel,
-  Links,
-  Orchestrator,
-} from "../orchestrator/index.ts";
+import { HumanChannel } from "../orchestrator/ports.ts";
+import { Orchestrator } from "../orchestrator/service.ts";
+import { type Event, EventKind, type Feature, type Gate } from "../orchestrator/state.ts";
+import { EventStore, Links } from "../orchestrator/store.ts";
 import { Roster } from "../roster.ts";
 import { ROUTINES_CHAT, Routines } from "../routines.ts";
 import { JsonSessionStore } from "../sessions.ts";

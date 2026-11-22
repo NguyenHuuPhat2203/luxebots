@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
 import { newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
-import { EventStore, FakeHumanChannel, Orchestrator, RunAgent } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   EventKind,
   Feature,
@@ -13,8 +14,10 @@ import {
   inFlight,
   newEvent,
   newLimits,
+  RunAgent,
   State,
 } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
 import { tmpDir } from "./helpers.ts";

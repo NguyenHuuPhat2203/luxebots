@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ClaudeAuth } from "../src/auth.ts";
 import type { Context } from "../src/context.ts";
-import type { Orchestrator } from "../src/orchestrator/index.ts";
+import type { Orchestrator } from "../src/orchestrator/service.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
 

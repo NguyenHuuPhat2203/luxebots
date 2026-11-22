@@ -17,7 +17,7 @@ import type {
   BrainRequest,
   BrainResult,
   Changeset,
-  Function as Fn,
+  HarnessTool,
   Image,
   Plan,
   Report,
@@ -32,14 +32,18 @@ import type {
 } from "./domain.ts";
 import {
   asBugKind,
+  asEffort,
   asRole,
   asVerify,
   BugKind,
   CODER_ROLES,
+  DEFAULT_EFFORT,
+  EFFORTS,
+  type Effort,
   FILE_WRITERS,
   newBrainRequest,
   newChangeset,
-  newFunction,
+  newHarnessTool,
   newSandboxPolicy,
   newSubagent,
   planFromDict,
@@ -47,7 +51,7 @@ import {
   Verify,
 } from "./domain.ts";
 import type { SessionStore } from "./sessions.ts";
-import { ALIASES, EFFORTS } from "./settings.ts";
+import { ALIASES } from "./settings.ts";
 
 export const READ_TOOLS: readonly string[] = ["Read", "Glob", "Grep"];
 const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
@@ -131,7 +135,7 @@ export interface AgentOptions {
   /** consultants it may spawn */
   subagents?: readonly Subagent[];
   /** its own tools beyond the built-ins (memory, browser, skills) */
-  functions?: readonly Fn[];
+  functions?: readonly HarnessTool[];
   /**
    * The editor's tools for this agent: each file built-in is swapped for the editor's
    * stand-ins (same read/write scope), the rest kept; so are the subagents'. Lent tools are
@@ -161,12 +165,12 @@ interface Kind {
 /** `tools`, `functions` and `subagents` as the agent runs with them, and the kit's note. */
 function equipped(
   tools: readonly string[],
-  functions: readonly Fn[],
+  functions: readonly HarnessTool[],
   subagents: readonly Subagent[],
   kit: Toolkit | null,
 ): {
   tools: readonly string[];
-  functions: readonly Fn[];
+  functions: readonly HarnessTool[];
   subagents: readonly Subagent[];
   note: string;
 } {
@@ -196,7 +200,7 @@ export abstract class Agent<T> {
   readonly subagents: readonly Subagent[];
   /** subagents due once it changed a file */
   readonly afterEdits: readonly string[];
-  readonly functions: readonly Fn[];
+  readonly functions: readonly HarnessTool[];
   /** `Toolkit.note` of the kit it was lent */
   readonly note: string;
   readonly cacheTtl: string | null;
@@ -734,7 +738,7 @@ function argStr(args: Record<string, unknown>, key: string): string {
 export function skillWriter(
   repo: string,
   saved?: ((name: string, about: string) => void) | null,
-): Fn {
+): HarnessTool {
   async function save(args: Record<string, unknown>): Promise<string> {
     const name = argStr(args, "name");
     const about = argStr(args, "description").split(/\s+/).filter(Boolean).join(" ");
@@ -750,7 +754,7 @@ export function skillWriter(
     return `saved .claude/skills/${name}/SKILL.md`;
   }
 
-  return newFunction({
+  return newHarnessTool({
     name: "save_skill",
     description:
       "Save a skill of this repo (.claude/skills/<name>/SKILL.md), replacing it if it" +
@@ -832,7 +836,7 @@ export class DeskAgent extends Agent<string> {
 export interface Route {
   readonly department: string;
   readonly model: string;
-  readonly effort: string;
+  readonly effort: Effort;
   readonly flow: string;
   readonly feature_id: string;
   readonly approved: boolean;
@@ -910,7 +914,7 @@ export class RouterAgent extends Agent<Route> {
     return newRoute({
       department,
       model: ALIASES[d.model],
-      effort: d.effort,
+      effort: asEffort(d.effort) ?? DEFAULT_EFFORT,
       flow,
       feature_id: flow === "decide" && this.waiting.has(fid) ? fid : "",
       approved: Boolean(d.approved),

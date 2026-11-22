@@ -4,7 +4,7 @@
  * as the same `error: ...` the model was always told.
  */
 import { type Json, pyRepr, pyStr, ValueError } from "./compat.ts";
-import { newFunction, type Function as Tool } from "./domain.ts";
+import { type HarnessTool, newHarnessTool } from "./domain.ts";
 import { type Graph, KINDS, MAX_ABOUT, type Outcome, SOURCES, type Who } from "./memory.ts";
 
 function pyType(v: unknown): string {
@@ -43,7 +43,7 @@ function items(v: unknown): unknown[] {
 }
 
 /** The tools an agent gets: recall always, remember and forget when it may write. */
-export function memoryTools(g: Graph, who: Who, write: boolean): readonly Tool[] {
+export function memoryTools(g: Graph, who: Who, write: boolean): readonly HarnessTool[] {
   const recall = async (a: Json): Promise<string> =>
     g.recall(
       who,
@@ -94,7 +94,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Tool[]
 
   const strings = { type: "array", items: { type: "string" } };
   const tools = [
-    newFunction({
+    newHarnessTool({
       name: "recall",
       description:
         "What the team recorded about this project: facts about files, features and " +
@@ -114,7 +114,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Tool[]
       handler: recall,
       read_only: true,
     }),
-    newFunction({
+    newHarnessTool({
       name: "remember",
       description:
         "Record one fact about this project's code, product or decisions for the agents " +
@@ -139,7 +139,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Tool[]
       },
       handler: remember,
     }),
-    newFunction({
+    newHarnessTool({
       name: "forget",
       description:
         "Mark a fact as no longer true, with why (and the fact that replaces it, if " +

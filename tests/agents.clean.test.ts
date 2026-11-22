@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DeveloperAgent, TechLeadAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { newBrainResult, newFunction, newTask, Toolkit } from "../src/domain.ts";
+import { newBrainResult, newHarnessTool, newTask, Toolkit } from "../src/domain.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 
 const nop = async (): Promise<string> => "";
-const fn = (name: string) => newFunction({ name, description: "", schema: {}, handler: nop });
+const fn = (name: string) => newHarnessTool({ name, description: "", schema: {}, handler: nop });
 
 test("test_the_planners_prompt_names_the_coder_roles_in_plain_words", async () => {
   const brain = new FakeBrain(

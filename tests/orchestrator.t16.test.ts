@@ -10,21 +10,17 @@ import {
   type BrainRequest,
   type BrainResult,
   newBrainResult,
-  newFunction,
+  newHarnessTool,
   Role,
   Toolkit,
   type Trace,
 } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
-import {
-  EventKind,
-  EventStore,
-  FakeHumanChannel,
-  newEvent,
-  Orchestrator,
-  State,
-} from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
 import { tmpDir } from "./helpers.ts";
@@ -387,8 +383,8 @@ test("test_agents_use_the_tools_of_where_their_request_came_from", async () => {
   // read/write scope); approving a gate on the web switches the next agents to built-ins;
   // approving in the editor switches them back.
   const nop = async (): Promise<string> => "";
-  const read = newFunction({ name: "read_file", description: "", schema: {}, handler: nop });
-  const edit = newFunction({
+  const read = newHarnessTool({ name: "read_file", description: "", schema: {}, handler: nop });
+  const edit = newHarnessTool({
     name: "replace_string_in_file",
     description: "",
     schema: {},

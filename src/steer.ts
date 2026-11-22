@@ -10,7 +10,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
 import type { Brain } from "./brain.ts";
-import { pyRound, ValueError } from "./compat.ts";
+import { fixed, ValueError } from "./compat.ts";
 import { type Finding, newBrainRequest } from "./domain.ts";
 import { FILE } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
@@ -122,7 +122,7 @@ export class Steer {
     );
     if (result.is_error) throw new Error(result.error || result.text);
     this.proposals = (result.structured as { patterns: Proposal[] } | null)?.patterns ?? [];
-    const head = `steer: ${lines.length} events in ${features.length} features ($${pyRound(result.cost_usd, 3).toFixed(3)})`;
+    const head = `steer: ${lines.length} events in ${features.length} features ($${fixed(result.cost_usd, 3)})`;
     if (this.proposals.length === 0) return `${head}: nothing repeats`;
     const out = [`${head}, ${this.proposals.length} repeat:`];
     this.proposals.forEach((p, i) => {

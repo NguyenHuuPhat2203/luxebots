@@ -7,7 +7,7 @@ import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
 import { Inbox } from "../src/inbox.ts";
-import type { Orchestrator } from "../src/orchestrator/index.ts";
+import type { Orchestrator } from "../src/orchestrator/service.ts";
 import type { Settings } from "../src/settings.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { ADMIN, COMMANDS, Commands, HELP, refusal } from "../src/ui/commands.ts";

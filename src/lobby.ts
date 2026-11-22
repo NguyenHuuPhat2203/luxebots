@@ -26,10 +26,10 @@ import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
 import { errorText, ValueError } from "./compat.ts";
 import {
-  ASK_ONLY,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
-  type Function as Fn,
+  type Effort,
+  type HarnessTool,
   type Image,
   newTask,
   Role,
@@ -42,13 +42,17 @@ import { text as checksText } from "./flow.ts";
 import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
 import { Who } from "./memory.ts";
 import { memoryTools } from "./memory_tools.ts";
-import type { HumanChannel } from "./orchestrator/index.ts";
+import type { HumanChannel } from "./orchestrator/ports.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { isOpen, waitingGate } from "./orchestrator/state.ts";
 import { fingerprint } from "./repo.ts";
 import { IT } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
 import { ALIASES } from "./settings.ts";
+
+/** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
+export const ASK_ONLY =
+  "Ask mode is read-only: switch to Agent mode to start a feature or answer a gate";
 
 /**
  * A developer's turn whose change fails the repo's checks goes back to it this many times
@@ -75,7 +79,7 @@ type Hear = (chat: string, role: string, ev: TraceEvent) => void;
 interface SayOptions {
   chat?: string;
   model?: string | null;
-  effort?: string | null;
+  effort?: Effort | null;
   kit?: Toolkit | null;
   context?: string;
   images?: readonly Image[];
@@ -86,7 +90,7 @@ interface Turn {
   text: string;
   chat: string;
   model: string | null;
-  effort: string | null;
+  effort: Effort | null;
   kit: Toolkit | null;
   context: string;
   images: readonly Image[];
@@ -240,7 +244,7 @@ export class Lobby {
     const { text, chat, model, effort, kit } = t;
     const inbox = this.inbox?.ready() ? this.inbox : null;
     // the desk's task: the router's model and effort unless the human picked one
-    const desk = (base: { model: string; effort: string }): Task => ({
+    const desk = (base: { model: string; effort: Effort }): Task => ({
       ...newTask({ feature_id: chat, instruction: text, cwd: this.cwd, ...base }),
       ...picked(model, effort),
     });
@@ -296,7 +300,7 @@ export class Lobby {
       : undefined;
     const chat = task.feature_id;
     const g = this.orch.memory;
-    let remembering: readonly Fn[] = [];
+    let remembering: readonly HarnessTool[] = [];
     if (g) {
       const said = this.said;
       const words = task.instruction;
@@ -578,9 +582,9 @@ export class Lobby {
 /** The human's explicit model and effort, as the `Task` fields they override. */
 function picked(
   model: string | null,
-  effort: string | null,
+  effort: Effort | null,
 ): Partial<Pick<Task, "model" | "effort">> {
-  const out: { model?: string; effort?: string } = {};
+  const out: { model?: string; effort?: Effort } = {};
   if (model) out.model = model;
   if (effort) out.effort = effort;
   return out;

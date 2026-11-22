@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { Context } from "../src/context.ts";
 import { newBrainResult, planFromDict, Role } from "../src/domain.ts";
-import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type By,
   type Decision,
@@ -14,6 +15,7 @@ import {
   type Run,
   State,
 } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { scorecard } from "../src/stats.ts";
 import { UiLog } from "../src/uilog.ts";

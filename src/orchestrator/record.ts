@@ -4,9 +4,9 @@
  * The harness's own log never reaches an agent; a file in the repo does, so the next
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
-import { pyRound } from "../compat.ts";
+import { fixed } from "../compat.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
-import { By, DEFAULT_LIMITS, type Feature, type Limits } from "./state.ts";
+import { By, DEFAULT_LIMITS, type Feature, type Limits, oneLine, title } from "./state.ts";
 
 export const PATH = "docs/features/{id}.md";
 
@@ -14,16 +14,11 @@ function said(ok: boolean | null): string {
   return ok === true ? "passed" : ok === false ? "FAILED" : "not run";
 }
 
-function oneLine(text: string, limit = 200): string {
-  const line = text.split(/\s+/).filter(Boolean).join(" ");
-  return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
-}
-
 export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
   const spec = f.spec;
   const out: string[] = [
-    `# ${spec?.title || oneLine(f.request, 80)}`,
-    `Feature \`${f.id}\` · cost $${pyRound(f.cost_usd, 2).toFixed(2)} · fix rounds: ${f.fix_round}`,
+    `# ${title(f)}`,
+    `Feature \`${f.id}\` · cost $${fixed(f.cost_usd, 2)} · fix rounds: ${f.fix_round}`,
     `## Request\n${f.request.trim()}`,
   ];
   if (spec) {

@@ -5,7 +5,9 @@ import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { Graph, Who } from "../src/memory.ts";
-import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 

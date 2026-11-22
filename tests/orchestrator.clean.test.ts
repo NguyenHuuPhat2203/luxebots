@@ -5,8 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role, type Spec } from "../src/domain.ts";
-import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
 import { criterionLine, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
   DEFAULT_LIMITS,
@@ -20,6 +21,7 @@ import {
   step,
   taskOf,
 } from "../src/orchestrator/state.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { scorecard } from "../src/stats.ts";
 import { tmpDir } from "./helpers.ts";
