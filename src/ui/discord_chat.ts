@@ -118,7 +118,7 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
 
   /** One Gateway event. A failure is told to the chat it came from, never stops the bot. */
   async event(type: string, d: Json): Promise<void> {
-    if (d.guild_id) return; // DMs only
+    if (d.guild_id && type === "MESSAGE_CREATE") return; // DMs only
     try {
       if (type === "MESSAGE_CREATE") await this.message(d);
       else if (type === "INTERACTION_CREATE") await this.interaction(d);
@@ -172,6 +172,10 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   }
 
   private async interaction(d: Json): Promise<void> {
+    if (d.guild_id) {
+      await this.answer(d, 6); // DMs only: nothing runs, but Discord is answered
+      return;
+    }
     const user = String(d.user?.id ?? d.member?.user?.id ?? "");
     if (!this.config.allow.includes(user)) {
       await this.answer(d, 4, { content: "not allowed", flags: 64 });
@@ -218,6 +222,8 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
             },
           ],
         });
+      } else {
+        await this.answer(d, 6);
       }
     } else if (d.type === 5 && id.startsWith("why")) {
       const key = id.slice(3);
@@ -231,6 +237,8 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
       const reason: string = d.data.components?.[0]?.components?.[0]?.value ?? "";
       await this.answer(d, 7, { components: [] });
       await this.decide(slip[0], slip[1], slip[2], false, reason);
+    } else {
+      await this.answer(d, 6); // every interaction gets one answer
     }
   }
 
@@ -285,9 +293,9 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
           const m = await this.post(this.channel(chat), tail, STOP);
           this.lives.set(chat, { id: m.id, text: tail, at: now });
         } else if (tail !== live.text && now - live.at >= EDIT_EVERY) {
-          live.at = now;
-          live.text = tail;
           await this.edit(this.channel(chat), live.id, tail, STOP);
+          live.at = now; // after it went: a failed edit is tried again with the next flush
+          live.text = tail;
         }
       } else if (live !== undefined) {
         // nothing left to show (the turn ended, or a slip is next): the message as it stands

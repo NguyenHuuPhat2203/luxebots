@@ -455,3 +455,53 @@ test("test_a_wrong_token_is_reported_and_the_gateway_is_not_retried", async () =
   await server;
   assert.ok(Date.now() - t < 1000);
 });
+
+test("test_every_interaction_gets_one_answer", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const base = { id: "i3", token: "tok", channel_id: CHANNEL, user: { id: ME } };
+  const events: Json[] = [
+    { ...base, type: 3, guild_id: "1", data: { custom_id: "stop" } }, // a server's
+    { ...base, type: 3, data: { custom_id: "zzz" } }, // an id we never made
+    { ...base, type: 5, data: { custom_id: "other", components: [] } }, // a modal we never opened
+    { ...base, type: 2, data: {} }, // not a button or a modal
+  ];
+  for (const e of events) await dc.event("INTERACTION_CREATE", e);
+  assert.deepEqual(
+    rest.answers().map((a) => a.type),
+    [6, 6, 6, 6],
+  );
+  assert.equal(rest.calls.length, 4); // and nothing else ran
+});
+
+test("test_a_failed_preview_edit_is_tried_again", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  let now = 0;
+  dc.clock = () => now;
+  const out = {
+    lines: new Lines(new Set(), CHAT, true),
+    text: "a",
+    turn: null,
+    live: true,
+    slips: [],
+  };
+  dc.outs.set(CHAT, out);
+  await dc.flush(CHAT, out); // opens it
+  const call = rest.call.bind(rest);
+  let failing = true;
+  rest.call = async (method, path, body) => {
+    if (method === "PATCH" && failing) throw new OSError("Discord unreachable: down");
+    return call(method, path, body);
+  };
+  out.text = "ab";
+  now = 2000;
+  await dc.flush(CHAT, out); // the edit fails
+  assert.equal(rest.to("PATCH", "/channels").length, 0);
+  failing = false;
+  now = 2100; // less than 1.5 s later, but the tail never went out
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("PATCH", "/channels").at(-1)?.content, "ab");
+});
