@@ -74,4 +74,9 @@ export class FakeAuth extends ClaudeAuth {
   override async status(): Promise<Record<string, unknown>> {
     return { loggedIn: this.ok };
   }
+
+  /** Answers from `ok` at every call: the real one keeps its answer for 30 s. */
+  override async loggedIn(): Promise<boolean> {
+    return this.ok;
+  }
 }
