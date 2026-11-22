@@ -16,6 +16,7 @@ import {
   isOpen,
   newEvent,
   newLimits,
+  payloadOf,
   planOf,
   State,
   step,
@@ -322,4 +323,13 @@ test("test_the_stores_mark_counts_a_features_events_and_names_its_last", () => {
   assert.deepEqual(store.mark("F"), [2, 3]);
   store.delete("F");
   assert.deepEqual(store.mark("F"), [0, 0]);
+});
+
+test("test_reading_an_event_as_another_kind_throws_instead_of_returning_a_mistyped_payload", () => {
+  const e = newEvent("F", EventKind.AGENT_FINISHED, { role: Role.BUSINESS_ANALYST, output: {} });
+  assert.equal(payloadOf(e, EventKind.AGENT_FINISHED).role, Role.BUSINESS_ANALYST);
+  assert.throws(
+    () => payloadOf(e, EventKind.APPROVED),
+    /feature F: agent_finished event read as approved/,
+  );
 });

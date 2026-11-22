@@ -140,9 +140,14 @@ type Finished = {
 type Failed = { role: Role; task_id?: string | null; reason: string };
 type Answered = { task_id?: string | null; reason?: string; output?: unknown };
 
-/** What `e` carries, read as the payload of `kind` (the one place the log's `Json` is cast). */
-export const payloadOf = <K extends EventKind>(e: Event, _kind: K): Payloads[K] =>
-  e.payload as Payloads[K];
+/**
+ * What `e` carries, read as the payload of `kind` (the one place the log's `Json` is cast);
+ * an event of another kind is a programming error.
+ */
+export function payloadOf<K extends EventKind>(e: Event, kind: K): Payloads[K] {
+  if (e.kind !== kind) throw new Error(`feature ${e.feature_id}: ${e.kind} event read as ${kind}`);
+  return e.payload as Payloads[K];
+}
 
 // --- Actions (what the service must do next) ---------------------------------
 
