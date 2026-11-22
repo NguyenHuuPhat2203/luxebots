@@ -6,7 +6,7 @@ Quay lại [core.md](core.md).
 
 ## Lệnh kiểm do repo khai báo (GĐ2)
 
-(2026-11-16, `src/checks.ts`, `Orchestrator.checks`, `state.onChangeDone`)
+(2026-11-16, `src/checks.ts`, `AgentRunner.gateChecks`, `state.onChangeDone`)
 
 Repo khai báo lệnh trong `<repo>/.luxebots/checks.toml`; harness chạy, model không chọn lệnh và không bỏ qua được:
 
@@ -23,7 +23,7 @@ timeout = 300                               # giây, mặc định 300
 - Mã chia ba module: `src/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `ChangeGate`, `CheckResult`, `text`; `state.ts` chỉ import file này), `src/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
 - `checks.toml` sai thì báo bằng câu rõ, kèm tên file: `.luxebots/checks.toml: checks.tests: no run`, `staging: no run`, `staging: no url`; `timeout` của check và của staging phải là số (giây), sai thì `checks.tests.timeout: a number of seconds, not "5"` (TOML đã trả về số, không đổi chuỗi thành số).
 - Lệnh chạy **không qua shell**, từ gốc repo: chương trình là file trong repo hoặc tên có trên PATH; dùng dấu `/`, không có pipe hay `&&`.
-- Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`Orchestrator.checking`).
+- Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`AgentRunner.checking`).
 - Kết quả nằm trong `output["checks"]` của event `AGENT_FINISHED`: `[{name, ok, output}]`.
   - `ok` là `true`, `false`, hoặc `null` khi lệnh không chạy được (không tìm thấy chương trình, file khai báo hỏng).
   - `output` là phần cuối của những gì lệnh in ra (2.000 ký tự khi đỏ, 300 khi xanh).
@@ -70,7 +70,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
 
 ## Reject là hoàn tác thật
 
-(2026-11-18, `src/undo.ts`, `BrainRequest.before_write`, `brain.keep`, `RunAgent.undo`, `Orchestrator.putBack`)
+(2026-11-18, `src/undo.ts`, `BrainRequest.before_write`, `brain.keep`, `RunAgent.undo`, `AgentRunner.putBack`)
 
 - Trước mỗi lần tool file của Claude Code (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) ghi một file, hook PreToolUse giữ lại bản của file đó lúc trước task (chỉ lần ghi đầu tiên của task; file chưa có thì ghi nhận là chưa có).
 - Bản giữ nằm ở `<home>/projects/<slug>/undo/<feature>/<task>/`, ngoài repo, còn sau restart.
@@ -301,7 +301,7 @@ Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thê
 
 ## QA thử trên app đang chạy
 
-(2026-11-16, `src/browser.ts`, `checks.serve`, `Orchestrator.run`; thiết kế, so sánh engine và số đo: `docs/plans/2026-11-16-qa-browser.md`)
+(2026-11-16, `src/browser.ts`, `checks.serve`, `AgentRunner.once`; thiết kế, so sánh engine và số đo: `docs/plans/2026-11-16-qa-browser.md`)
 
 Tiêu chí `verify: run` trước đây luôn rơi vào mục "Check these yourself" ở cổng done. Khi repo khai báo app, QA tự làm tiêu chí đó trên app và chụp ảnh làm chứng.
 

@@ -4,14 +4,15 @@
  * from `node:crypto`.
  */
 import { randomBytes } from "node:crypto";
-import { pyRepr, ValueError } from "./compat.ts";
+import { pyRepr, pyReprJson, ValueError } from "./compat.ts";
 
-/** The member of `values` whose value is `x`; a ValueError names `kind` when there is none. */
-function member<T extends string>(kind: string, values: Record<string, T>, x: unknown): T {
+/**
+ * Python's `Enum(x)` for a value that may be no member: the member of `values` whose value is
+ * `x`; else a ValueError worded as Python words it (`'x' is not a valid Gate`, `None ...`).
+ */
+export function member<T extends string>(kind: string, values: Record<string, T>, x: unknown): T {
   const found = Object.values(values).find((v) => v === x);
-  if (found === undefined) {
-    throw new ValueError(`${typeof x === "string" ? pyRepr(x) : String(x)} is not a valid ${kind}`);
-  }
+  if (found === undefined) throw new ValueError(`${pyReprJson(x)} is not a valid ${kind}`);
   return found;
 }
 

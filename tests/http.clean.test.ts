@@ -102,7 +102,12 @@ test("test_a_decision_naming_a_gate_that_does_not_exist_is_a_400_not_a_500", asy
   const logged = mock.method(console, "error", () => {});
   const server = await startServer(app);
   try {
-    for (const body of [{ gate: "nope", approved: true }, { approved: true }, { gate: 7 }]) {
+    const cases: [object, string][] = [
+      [{ gate: "nope", approved: true }, "invalid gate: 'nope' is not a valid Gate"],
+      [{ approved: true }, "invalid gate: None is not a valid Gate"],
+      [{ gate: 7 }, "invalid gate: 7 is not a valid Gate"],
+    ];
+    for (const [body, said] of cases) {
       const r = await fetch(`${server.url}/api/features/abc/decide`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -110,7 +115,7 @@ test("test_a_decision_naming_a_gate_that_does_not_exist_is_a_400_not_a_500", asy
       });
       assert.equal(r.status, 400, JSON.stringify(body));
       const error = ((await r.json()) as { error: string }).error;
-      assert.match(error, /^invalid gate: .* is not a valid Gate$/);
+      assert.equal(error, said);
     }
     assert.equal(logged.mock.callCount(), 0); // a mistake of the sender, not a fault in the server
   } finally {

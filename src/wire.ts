@@ -322,3 +322,9 @@ export interface MemoryBody {
   facts: FactRow[];
   files: { name: string; text: string; updated: number }[];
 }
+
+/**
+ * The `data` of a done or bugs gate slip: the screenshots QA took of the running app; `note` is
+ * the acceptance criterion a screenshot is the proof of, when it is one.
+ */
+export type Shots = { feature: string; shots: { name: string; note: string }[] };

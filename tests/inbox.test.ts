@@ -172,6 +172,7 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
     return true;
   });
   assert.ok((await inbox.command(`slack ${live}`)).includes("a test message is there now"));
+  assert.equal(readJson<Json>(file, {}).slack, live); // saved to inbox.json
   assert.deepEqual(posted, [[live, "luxebots: the inbox's daily digest (09:00) comes here."]]);
   await inbox.tick(); // 08:00: a note in the Inbox chat only
   clock = new Date(2026, 10, 16, 9, 1);

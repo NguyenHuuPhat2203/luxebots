@@ -5,7 +5,7 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { fixed, type Json, ValueError } from "../compat.ts";
+import { fixed, type Json } from "../compat.ts";
 import {
   asEffort,
   asRole,
@@ -17,6 +17,7 @@ import {
   disjoint,
   type Effort,
   type Finding,
+  member,
   newPlanTask,
   Plan,
   type PlanTask,
@@ -79,16 +80,6 @@ export const EventKind = {
   DEPLOYED: "deployed",
 } as const;
 export type EventKind = (typeof EventKind)[keyof typeof EventKind];
-
-/** Python's `Enum(x)` for a value that may be no member. */
-function member<T extends string>(kind: string, values: Record<string, T>, x: unknown): T {
-  const found = Object.values(values).find((v) => v === x);
-  if (found === undefined) {
-    const shown = typeof x === "string" ? `'${x}'` : String(x);
-    throw new ValueError(`${shown} is not a valid ${kind}`);
-  }
-  return found;
-}
 
 export const asGate = (x: unknown): Gate => member("Gate", Gate, x);
 export const asEventKind = (x: unknown): EventKind => member("EventKind", EventKind, x);

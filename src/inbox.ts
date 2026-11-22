@@ -471,7 +471,7 @@ export class Inbox {
     );
     if (result.is_error) throw new InboxError(result.error || result.text);
     const total = this.spent() + result.cost_usd;
-    this.store.set("cost_usd", total.toFixed(4));
+    this.store.set("cost_usd", fixed(total, 4));
     return result;
   }
 

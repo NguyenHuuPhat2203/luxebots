@@ -2,7 +2,7 @@
 
 Ngày: 2026-11-22. Commit: `848668f`, sau kế hoạch dọn lần 1. Phạm vi: `src/` (19.178 dòng, 57 file), `web/src/` (4.128 dòng), `tests/` (448 test, tất cả qua). Báo cáo không sửa mã.
 
-Trạng thái: đã làm theo plan `docs/plans/2026-11-22-luxebots-clean2-plan.md` (13 task); chờ đo lại. Để lại có chủ ý: tên file test chưa đổi theo chủ đề (`*.t<N>.test.ts`); web vẫn định dạng số bằng `toFixed` của JS (chỉ để hiển thị; `fixed` của `compat.ts` là của `src/`); `.r-tech-lead` còn dùng màu nhấn vàng (chờ chủ repo xác nhận luật màu); `as unknown as` còn lại trong `tests/` chỉ để dựng `fetch` giả, tin SDK và stub kiểu, không với vào phần private.
+Trạng thái: đã làm theo plan `docs/plans/2026-11-22-luxebots-clean2-plan.md` (13 task) và vòng sửa cuối; chờ đo lại. Để lại có chủ ý (cùng danh sách với `core.md`, mục "Quyết định cố ý đổi hành vi"): tên file test chưa đổi theo chủ đề (`*.t<N>.test.ts`); màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu; `toFixed` của web (chỉ để hiển thị, web không import được `compat.ts`). `as unknown as` còn lại trong `tests/` chỉ để dựng `fetch` giả, tin SDK và stub kiểu, không với vào phần private.
 
 Mục tiêu chủ repo đặt ra: mỗi tiêu chí từ 4,5 trở lên, được thì 5. Báo cáo này là điểm đo đầu; cùng cách đo sẽ chạy lại ở cuối.
 

@@ -222,7 +222,8 @@ Module mới so với hrstcrew:
 - Body request của web không phải JSON hợp lệ hoặc không phải object thì trả 400 kèm lý do ("the body is not valid JSON", "the body must be a JSON object"); `/api/lobby` không có `text` kiểu chuỗi cũng 400.
 - Update Telegram hỏng đặt `event: <lý do>` vào `error` trong trạng thái của bot (bản đầu không ghi lại) và bot vẫn chạy tiếp.
 - Routine báo cáo giữ lý do khi git không cho kết quả: `(git is not installed)`, `(git: fatal: not a git repository…)`, `(git did not run: …)`; một bộ chạy git duy nhất (`repo.gitRun`), `repo.git` chỉ trả `Buffer | null`.
-- Một quy tắc làm tròn: mọi số tiền và số hiển thị qua `fixed` (hoà về chẵn, như f-string của Python). Chi phí trong danh sách routine trước đây dùng `toFixed` (hoà lên, `$0.063`); nay `$0.062`.
+- Một quy tắc làm tròn trong `src/`: mọi số tiền và số hiển thị qua `fixed` (hoà về chẵn, như f-string của Python), kể cả `cost_usd` của inbox lưu bằng `fixed(total, 4)`. Chi phí trong danh sách routine trước đây dùng `toFixed` (hoà lên, `$0.063`); nay `$0.062`. Ngoại lệ: web vẫn định dạng bằng `toFixed` của JS (chỉ để hiển thị; web không import được `compat.ts`, và chi phí tính từ giá token hầu như không rơi đúng vào hoà nhị phân ở 3 chữ số).
+- Một giá trị không phải thành viên của enum (`Gate`, `Role`, `EventKind`, `Verify`, `BugKind`) được nêu như Python: `'x' is not a valid Gate`, giá trị thiếu hay `null` là `None` (một hàm `member` ở `domain.ts`; trước đây hai hàm, và `gate` thiếu hiện `undefined`).
 - Tên feature qua một hàm `title(f)` (`orchestrator/state.ts`): tiêu đề của spec, không có thì yêu cầu gộp trên một dòng (quá 80 ký tự thì cắt còn 79 và `…`), yêu cầu rỗng thì id của feature. Dùng ở sidebar, báo cáo routine, tên feature trong bộ nhớ và hồ sơ feature; hrstcrew (và bản trước) hiện dòng đầu cắt 80 ký tự, hoặc rỗng.
 - `Unsupported` (Codex không có CLI, request cần tool ghi, `WithCodex` không có Codex) là một lớp lỗi riêng, không phải `BrainError`: `runAgent` dừng ngay, không thử lại (trước đây coi như lỗi thử lại được).
 - `gate` sai hay thiếu ở body quyết định trả 400 `invalid gate: …` (trước đây 500).
@@ -234,7 +235,7 @@ Module mới so với hrstcrew:
 - `Roster.copyTemplate` chỉ nhận tên có thật trong `Role`: tên rỗng, `developer` hay thư mục lạ bị từ chối với danh sách template (hrstcrew sửa cùng lỗi).
 - Chờ giữa các lần thử lại và chờ quota (`sleep`) là option của `Orchestrator`/`AgentRunner`; chỉ test truyền, chạy thật dùng `sleep` thật, chữ và độ trễ không đổi.
 
-Đã để lại có chủ ý (audit `docs/research/2026-11-22-audit2-clean-code-solid.md`): tên file test chưa đổi theo chủ đề (file `*.t<N>.test.ts` giữ tên theo số task của bản Python); `tests/mailbox_server.ts` giữ tên dù là MCP server giả.
+Đã để lại có chủ ý (cùng danh sách với dòng "Trạng thái" của audit `docs/research/2026-11-22-audit2-clean-code-solid.md`): tên file test chưa đổi theo chủ đề (`*.t<N>.test.ts`); màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu; `toFixed` của web.
 
 ## Chỉ mục chủ đề
 

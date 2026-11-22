@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
 
-/** The `data` of a done or bugs gate: screenshots QA took of the running app; `note` = the
- *  acceptance criterion a screenshot is the proof of, when it is one. */
-export type Shots = { feature: string; shots: { name: string; note: string }[] };
+import type { Shots } from "../../src/wire.ts";
+
 const TITLE: Record<string, string> = {
   spec: "Spec ready",
   plan: "Plan ready",

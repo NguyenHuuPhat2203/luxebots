@@ -6,6 +6,7 @@
 import { fixed, pyDumps, splitLines } from "../compat.ts";
 import { type Criterion, describe, type Finding, Role, type Spec } from "../domain.ts";
 import { text as checksText } from "../flow.ts";
+import type { Shots } from "../wire.ts";
 import type { Change, Feature, Limits, Review } from "./state.ts";
 
 /** `json.dumps(obj, indent=2)`: how an object is put in a prompt. */
@@ -86,9 +87,6 @@ export function seenRunning(f: Feature): Map<string, string> {
   }
   return out;
 }
-
-/** The screenshots a gate slip shows: `{feature, shots: [{name, note}]}`. */
-type Shots = { feature: string; shots: { name: string; note: string }[] };
 
 /**
  * The done gate's pictures: every screenshot of QA's last review, with the criterion
