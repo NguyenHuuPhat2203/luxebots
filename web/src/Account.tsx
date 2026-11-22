@@ -26,12 +26,13 @@ export default function Account() {
   return (
     <div className="tab">
       {error && <p className="tab-reply">{error}</p>}
+      {!data && !error && <p className="tab-reply">Asking who is signed in…</p>}
       {data && (
         <>
           <section className="conn">
             <h3>{data.logged_in ? "Signed in" : "Not signed in"}</h3>
             <dl className="facts">
-              <dt>With</dt><dd>{data.method === "none" ? "nothing" : data.method}</dd>
+              {data.method !== "none" && <><dt>With</dt><dd>{data.method}</dd></>}
               {data.email && <><dt>Email</dt><dd>{data.email}</dd></>}
               {rl && <><dt>Quota</dt><dd>{rl.type?.replaceAll("_", " ") ?? "quota"}, {rl.utilization != null ? `${Math.round(rl.utilization * 100)}%` : rl.status}{rl.resets_at ? `, resets ${new Date(rl.resets_at * 1000).toLocaleTimeString()}` : ""}</dd></>}
             </dl>
