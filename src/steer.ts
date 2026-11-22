@@ -132,6 +132,23 @@ export class Steer {
     return out.join("\n");
   }
 
+  /** The last report's proposals, numbered as `/steer apply <n>`. */
+  status(): {
+    n: number;
+    kind: "rule" | "check";
+    problem: string;
+    seen: number;
+    proposal: string;
+  }[] {
+    return this.proposals.map((p, i) => ({
+      n: i + 1,
+      kind: p.kind,
+      problem: p.problem,
+      seen: p.seen,
+      proposal: p.proposal,
+    }));
+  }
+
   /** Proposal #n of the last report. */
   proposal(n: string): Json {
     // ponytail: ASCII digits only; Python's str.isdigit also takes other Unicode digits

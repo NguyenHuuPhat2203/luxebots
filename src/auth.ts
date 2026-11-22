@@ -103,6 +103,10 @@ export class ClaudeAuth {
     return had;
   }
 
+  usingApiKey(): boolean {
+    return Boolean(this.env[KEY_ENV]);
+  }
+
   // biome-ignore lint/suspicious/noExplicitAny: JSON from `auth status --json`, read by key
   async status(): Promise<Record<string, any>> {
     const out = await this.run("auth", "status", "--json");

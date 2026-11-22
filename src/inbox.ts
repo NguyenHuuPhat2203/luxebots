@@ -917,6 +917,32 @@ export class Inbox {
     writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
   }
 
+  /** What the settings sheet shows: no Slack webhook URL, no MCP URL or headers. */
+  status(): {
+    source: "graph" | "mock" | "";
+    owner: string;
+    on: boolean;
+    digest_at: string;
+    interval_s: number;
+    keep_days: number;
+    skip: string[];
+    slack: boolean;
+    cost_usd: number;
+  } {
+    const c = this.config;
+    return {
+      source: c.source as "graph" | "mock" | "",
+      owner: c.owner,
+      on: c.on,
+      digest_at: c.digest_at,
+      interval_s: c.interval_s,
+      keep_days: c.keep_days,
+      skip: [...c.skip],
+      slack: Boolean(c.slack),
+      cost_usd: Number(this.store.get("cost_usd") || 0),
+    };
+  }
+
   private auth(): GraphAuth {
     const c = this.config;
     return new GraphAuth(path.join(this.root, "inbox.token"), c.client_id, c.tenant_id);
