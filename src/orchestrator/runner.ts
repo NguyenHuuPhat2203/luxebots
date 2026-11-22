@@ -224,7 +224,7 @@ export class AgentRunner {
   async run(feature_id: string, action: RunAgent, signal: AbortSignal): Promise<Event> {
     const { role, task_id } = action;
     const trace = (ev: TraceEvent): void => {
-      if (ev.kind === "rate_limit") this.limit = ev.input as RateLimit | null;
+      if (ev.kind === "rate_limit") this.limit = ev.input;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
     let brief = await this.brief(feature_id, action);

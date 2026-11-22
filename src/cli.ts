@@ -105,7 +105,7 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
 
 /**
  * `LUXEBOTS_EDITOR_TOOLS` as a mode (unset or empty: the endpoint's default, `mcp`). A word that
- * is no mode is a usage error: it must not pass for `wrap`.
+ * is no mode is a usage error: it must not pass for `wrap`. Exported for its test only.
  */
 export function editorToolsOf(value: string | undefined): EditorTools | undefined {
   if (value === undefined || value === "") return undefined;
