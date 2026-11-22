@@ -23,31 +23,45 @@ import {
 } from "../domain.ts";
 import { asGate } from "../orchestrator/state.ts";
 import type { User } from "../users.ts";
-import { type Commands, refusal } from "./commands.ts";
-import { ASK, Bridge, NO_TOOLS, type OutCall, remoteNote, toolkit, WAIT } from "./editor_tools.ts";
+import type { AskMsg, ChannelMsg } from "../wire.ts";
+import { refusal } from "./commands/table.ts";
+import {
+  ASK,
+  Bridge,
+  NO_TOOLS,
+  type OutCall,
+  remoteNote,
+  type ToolDef,
+  toolkit,
+  WAIT,
+} from "./editor_tools.ts";
 import { type Req, sendJson, sse } from "./http.ts";
-import { Lines, type Msg } from "./lines.ts";
+import { Lines } from "./lines.ts";
 import type { Project } from "./project.ts";
+import type { Projects } from "./projects.ts";
 
 /** Ends every refusal of a secret on the editor path. */
 const LEAKED =
   "In a chat's first message Copilot may already have sent it to GitHub to title the chat: replace it.";
 
-/**
- * What the endpoint needs of the server around it: the projects, the login, and the
- * commands of the chat box.
- */
+/** What the endpoint needs of the server around it: the projects and the login. */
 interface EditorHost {
-  readonly remote: boolean;
+  readonly projects: Projects;
   /** What agents get when no editor lends tools. */
   readonly nothing: Toolkit | null;
   loggedIn(): Promise<boolean>;
-  known(user: string): string[];
-  projectFor(user: string, ws: string | null): Project;
-  current(user: string): Project;
-  /** Point the user's web UI at the project; the browser reloads. */
-  use(p: Project): void;
-  commands(p: Project, wait: boolean, signal: AbortSignal): Commands;
+}
+
+/** `tools`: what an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`: mcp, wrap or native), read once by the CLI. */
+interface EditorOptions {
+  readonly tools: string;
+}
+
+/** One message of an editor request, as far as what is read of it. */
+interface EditorMessage {
+  role?: unknown;
+  content?: unknown;
+  tool_call_id?: unknown;
 }
 
 /** Composer effort -> explicit pick; null (the router decides) for auto and for anything that is no effort. */
@@ -63,11 +77,18 @@ const EDITOR_NOISE =
   /<(current_datetime|system_reminder|context|editorContext|attachments|tagged_files|reminderInstructions|environment_info|workspace_info)>.*?<\/\1>\s*/gs;
 const USER_REQUEST = /<(userRequest|prompt)>(.*?)<\/\1>/s;
 
+/** A content part of a message, as far as its text and an image. */
+interface ContentPart {
+  type?: unknown;
+  text?: unknown;
+  image_url?: { url?: string };
+}
+
 /** One message's text; content parts are joined (Python `str(None)` is "None"). */
-function text(m: Json): string {
+function text(m: EditorMessage): string {
   let c = m.content ?? (Object.hasOwn(m, "content") ? null : "");
   if (Array.isArray(c)) {
-    c = (c as Json[])
+    c = (c as ContentPart[])
       .filter((p) => p.type === "text")
       .map((p) => p.text ?? "")
       .join("");
@@ -81,12 +102,25 @@ function request(s: string): string {
   return (hit ? hit[2] : s).replace(EDITOR_NOISE, "").trim();
 }
 
-export function lastUserText(messages: Json[]): string {
+export function lastUserText(messages: EditorMessage[]): string {
   const m = messages.findLast((x) => x.role === "user");
   return m ? request(text(m)) : "";
 }
 
 export const ASK_TOOL = "vscode_askQuestions"; // VS Code's own question picker, offered in Agent mode
+
+/** One question of VS Code's question picker. */
+interface PickerQuestion {
+  header: string;
+  question: string;
+  options?: { label: string; recommended?: boolean }[];
+  allowFreeformInput?: boolean;
+}
+
+/** The arguments of a `vscode_askQuestions` call. */
+interface PickerArgs {
+  questions: PickerQuestion[];
+}
 
 /**
  * A gate slip as the arguments of VS Code's question picker: the spec's open questions
@@ -95,7 +129,7 @@ export const ASK_TOOL = "vscode_askQuestions"; // VS Code's own question picker,
  * auto-reply/Autopilot answers with. A picked Reject comes back as one more picker
  * (`rejecting`): what should change.
  */
-function gateQuestion(ask: Msg): Json {
+function gateQuestion(ask: AskMsg): PickerArgs {
   const fid = ask.feature_id;
   const gate = ask.gate;
   const task = ask.task_id ? ` of task ${ask.task_id}` : "";
@@ -134,7 +168,7 @@ interface Picked {
  * The spec with the human's picks on its open questions (`answer`); null when the
  * picker left them all alone (the spec's recommended answers stand).
  */
-function answered(ask: Msg, answers: Json): Json | null {
+function answered(ask: AskMsg, answers: Json): Json | null {
   const spec: Json = ask.data ?? {};
   let hit = false;
   const questions = ((spec.questions ?? []) as Json[]).map((q, i) => {
@@ -169,7 +203,11 @@ function winParts(p: string): string[] {
  * a folder on the user's machine. When it names none (Ask mode sometimes), the known
  * workspace holding a file the prompt mentions (open file, attachment), deepest first.
  */
-export function editorCwd(messages: Json[], known: string[] = [], remote = false): string | null {
+export function editorCwd(
+  messages: EditorMessage[],
+  known: string[] = [],
+  remote = false,
+): string | null {
   for (const m of messages) {
     const hit = ["system", "user"].includes(String(m.role)) ? EDITOR_CWD.exec(text(m)) : null;
     if (hit) {
@@ -197,7 +235,7 @@ export function editorCwd(messages: Json[], known: string[] = [], remote = false
 const ENVIRONMENT = /<environment_info>(.*?)<\/environment_info>/s;
 
 /** What Copilot says about the user's machine (OS, default shell), on one line. */
-function environment(messages: Json[]): string {
+function environment(messages: EditorMessage[]): string {
   for (const m of messages) {
     const hit = m.role === "user" ? ENVIRONMENT.exec(text(m)) : null;
     if (hit) return hit[1].split(/\s+/).filter(Boolean).join(" ");
@@ -211,7 +249,7 @@ function environment(messages: Json[]): string {
  * opened with the same words in one workspace share a chat; Copilot summarizing a long
  * history changes the first request and starts a new one.
  */
-export function chatId(messages: Json[], repo: string): string {
+export function chatId(messages: EditorMessage[], repo: string): string {
   const users = messages.filter((m) => m.role === "user").map(text);
   const asked = users.filter((t) => USER_REQUEST.test(t)); // Agent mode: skip context-only
   const first = (asked.length > 0 ? asked : users.length > 0 ? users : [""])[0];
@@ -226,24 +264,18 @@ export function chatId(messages: Json[], repo: string): string {
 const EDITOR_KEEP = /<(editorContext|attachments|tagged_files)>.*?<\/\1>/gs;
 const DATA_URL = /^data:(image\/[\p{L}\p{N}_.+-]+);base64,(.+)/su;
 
-function lastUser(messages: Json[]): Json {
+function lastUser(messages: EditorMessage[]): EditorMessage {
   return messages.findLast((m) => m.role === "user") ?? {};
 }
 
-export function editorContext(messages: Json[]): string {
+export function editorContext(messages: EditorMessage[]): string {
   return [...text(lastUser(messages)).matchAll(EDITOR_KEEP)].map((h) => h[0]).join("\n");
 }
 
-/** A content part of a message, as far as an image. */
-interface ImagePart {
-  type?: unknown;
-  image_url?: { url?: string };
-}
-
 /** Pasted images (`image_url` data URLs) of the last user message; remote URLs skipped. */
-export function images(messages: Json[]): Image[] {
+export function images(messages: EditorMessage[]): Image[] {
   const c = lastUser(messages).content;
-  const parts = (Array.isArray(c) ? c : []) as ImagePart[];
+  const parts: ContentPart[] = Array.isArray(c) ? c : [];
   return parts
     .filter((p) => p.type === "image_url")
     .map((p) => p.image_url?.url ?? "")
@@ -262,7 +294,7 @@ export function images(messages: Json[]): Image[] {
  */
 class EditorChat {
   bridge = new Bridge();
-  offered: Json[] = [];
+  offered: ToolDef[] = [];
   note = "";
 }
 
@@ -308,12 +340,12 @@ class EditorTurn {
   readonly task: Job;
   readonly project: Project;
   readonly chat: string;
-  readonly gates = new Map<string, Msg>();
+  readonly gates = new Map<string, AskMsg>();
   /** The ids of the calls its last response ended with: the editor answers them in its next request. */
   calls = new Set<string>();
   /** Aborted by `stop`: ends the turn's `it` at its next wait. */
   private readonly stopped = new AbortController();
-  private readonly queue: Queue<Msg>;
+  private readonly queue: Queue<ChannelMsg>;
   private readonly tools: boolean;
 
   /** `queue` = the project channel's, subscribed before the turn's jobs started. */
@@ -323,7 +355,7 @@ class EditorTurn {
     task: Job,
     project: Project,
     chat: string,
-    queue: Queue<Msg>,
+    queue: Queue<ChannelMsg>,
     tools: boolean,
   ) {
     this.bridge = bridge;
@@ -359,7 +391,7 @@ class EditorTurn {
           yield "\n*still running; send a message here to pick it up again*\n";
           break;
         }
-        let msg: Msg | null = null;
+        let msg: ChannelMsg | null = null;
         const tick = new AbortController();
         const timer = setTimeout(() => tick.abort(), tools ? 100 : 500);
         try {
@@ -373,7 +405,7 @@ class EditorTurn {
         const line = msg === null ? null : lines.call(msg);
         if (line !== null) yield line;
         const calls = tools ? this.bridge.take() : []; // this chat's calls, any agent
-        for (let ask = lines.asks.shift(); ask !== undefined; ask = lines.asks.shift()) {
+        for (const ask of lines.takeAsks()) {
           // a gate slip -> the editor's question picker
           const cid = `gate_${randomBytes(8).toString("hex")}`;
           this.gates.set(cid, ask);
@@ -392,24 +424,19 @@ class EditorTurn {
 
 /** What a request of the editor says that is read here; the rest of its JSON is not. */
 interface ChatBody {
-  messages?: Json[];
-  tools?: Json[];
+  messages?: EditorMessage[];
+  tools?: ToolDef[];
   stream?: unknown;
   stream_options?: { include_usage?: unknown };
   reasoning_effort?: unknown;
-}
-
-/** An OpenAI function schema, as far as its name. */
-interface ToolDef {
-  function?: { name?: unknown };
 }
 
 /** One request's own: what its response says about itself. */
 interface Completion {
   readonly res: ServerResponse;
   readonly body: ChatBody;
-  readonly messages: Json[];
-  readonly tools: Json[];
+  readonly messages: EditorMessage[];
+  readonly tools: ToolDef[];
   readonly rid: string;
   readonly created: number;
   readonly user: User;
@@ -425,25 +452,89 @@ function chunk(c: Completion, delta: Json, finish: string | null = null): Json {
   };
 }
 
+/**
+ * The features a turn's response follows: with tools on offer, the chat's features still
+ * running (their agents' tool calls need an open response of this chat to go out through),
+ * and the ones the settled turns followed.
+ */
+function follow(p: Project, chat: string, tools: ToolDef[], stalled: EditorTurn[]): Set<string> {
+  const running = tools.length > 0 ? p.links.features(chat).filter((f) => p.orch.running(f)) : [];
+  return new Set([...running, ...stalled.flatMap((t) => [...t.lines.fids])]);
+}
+
+/**
+ * Starts what the last user message asks: the human's line in the log (a command is not
+ * logged: the web UI does the same), then the command, or the chat's developer, unless the
+ * words went to one already at work (`told`). Returns the project channel's queue, subscribed
+ * before the jobs start so nothing they say is missed, and the jobs the turn waits on.
+ */
+function startJobs(
+  c: Completion,
+  p: Project,
+  chat: string,
+  said: string,
+  kit: Toolkit | null,
+  stalled: EditorTurn[],
+): { queue: Queue<ChannelMsg>; jobs: Job[] } {
+  const command = said.startsWith("/");
+  const ctx = editorContext(c.messages);
+  const imgs = images(c.messages);
+  const told =
+    stalled.length > 0 &&
+    !command &&
+    imgs.length === 0 &&
+    p.lobby.tell(chat, ctx ? `${said}\n\n${ctx}` : said);
+  if (!command) {
+    p.channel.push({
+      type: "human",
+      feature_id: chat,
+      text: said,
+      at: c.created,
+      ...(told ? { told: true } : {}),
+    });
+  }
+  const queue = p.channel.subscribe();
+  const jobs: Job[] = stalled.map((t) => t.task);
+  if (command) {
+    // its answer is a note in `chat`; the response stays open for a turn it asks of the developer
+    jobs.push(
+      spawn((signal) =>
+        p.commands.run(said, { chat, kit, admin: c.user.admin, via: "editor", signal }),
+      ),
+    );
+  } else if (!told) {
+    jobs.push(
+      p.lobby.say(said, {
+        chat,
+        effort: effortPick(c.body.reasoning_effort),
+        kit,
+        context: ctx,
+        images: imgs,
+      }),
+    );
+  }
+  return { queue, jobs };
+}
+
 export class EditorEndpoint {
   private readonly host: EditorHost;
+  private readonly mode: string;
   private readonly editors = new Map<string, EditorChat>(); // in memory: a restart drops calls in flight
   /** Turns waiting on the editor to run their calls (see editor_tools.ts). */
   private readonly waiting = new Set<EditorTurn>();
 
-  constructor(host: EditorHost) {
+  constructor(host: EditorHost, opts: EditorOptions) {
     this.host = host;
+    this.mode = opts.tools;
   }
 
   /**
    * What an editor request offering `tools` lends: the editor's tools (Agent mode),
-   * read-only (Ask mode, nothing offered), or null (`LUXEBOTS_EDITOR_TOOLS=native`).
-   * A company server lends the editor's tools or none at all, never a built-in.
+   * read-only (Ask mode, nothing offered), or null (`native` mode). A company server
+   * lends the editor's tools or none at all, never a built-in.
    */
-  private lend(e: EditorChat, tools: Json[]): Toolkit | null {
-    if (!this.host.remote) {
-      return toolkit(e.bridge, tools, process.env.LUXEBOTS_EDITOR_TOOLS ?? "mcp");
-    }
+  private lend(e: EditorChat, tools: ToolDef[]): Toolkit | null {
+    if (!this.host.projects.remote) return toolkit(e.bridge, tools, this.mode);
     const kit = toolkit(e.bridge, tools, "mcp");
     if (kit === null || kit === ASK) return NO_TOOLS;
     return new Toolkit(kit.functions, kit.swap, kit.readonly, e.note);
@@ -478,7 +569,7 @@ export class EditorEndpoint {
    * Approve / Reject (Esc on the web card). Anything else (skipped, auto-reply) leaves
    * it waiting.
    */
-  private async gateAnswer(t: EditorTurn, ask: Msg, answer: string): Promise<void> {
+  private async gateAnswer(t: EditorTurn, ask: AskMsg, answer: string): Promise<void> {
     const fid = ask.feature_id;
     const gate = ask.gate ?? "";
     const rejecting = Boolean(ask.rejecting);
@@ -498,11 +589,11 @@ export class EditorEndpoint {
     const picked = (name: string) => Array.isArray(pick) && pick.length === 1 && pick[0] === name;
     if (rejecting) {
       if (!why) {
-        t.lines.asks.push({ ...ask, rejecting: false });
+        t.lines.requeue({ ...ask, rejecting: false });
         return;
       }
     } else if (picked("Reject")) {
-      t.lines.asks.push({ ...ask, rejecting: true });
+      t.lines.requeue({ ...ask, rejecting: true });
       return;
     } else if (!picked("Approve")) {
       const note = `gate still waiting: \`/approve ${fid}\` or \`/reject ${fid} <what to change>\``;
@@ -642,12 +733,16 @@ export class EditorEndpoint {
    * cancels the call: no result). Each call gets its own and this response carries those
    * turns on; the chat's developer at work reads the text after its current step.
    */
-  private async settleStalled(chat: string, p: Project, messages: Json[]): Promise<EditorTurn[]> {
+  private async settleStalled(
+    chat: string,
+    p: Project,
+    messages: EditorMessage[],
+  ): Promise<EditorTurn[]> {
     const stalled = [...this.waiting].filter((t) => t.chat === chat && t.project === p);
     const ran = new Map(
       messages
         .filter((m) => m.role === "tool")
-        .map((m) => [String(m.tool_call_id), text(m)] as const),
+        .map((m) => [String(m.tool_call_id ?? ""), text(m)] as const),
     );
     for (const t of stalled) {
       const got = new Map(this.release(t).map((i) => [i, ran.get(i) ?? NOT_RUN] as const));
@@ -658,96 +753,89 @@ export class EditorEndpoint {
     return stalled;
   }
 
-  /** The last user message is one lobby turn (or a command) in the workspace the editor names. */
-  private async newTurn(c: Completion): Promise<void> {
-    const { res, body, messages, tools, user, created } = c;
-    const host = this.host;
-    const said = lastUserText(messages);
-    if (!said) return sendJson(res, { error: "no user message" }, 400);
-    const refused = refusal(said);
-    if (refused)
-      return sendJson(res, { error: `luxebots: ${refused}, not the editor. ${LEAKED}` }, 400);
-    if (!(await host.loggedIn())) {
-      return sendJson(res, { error: "luxebots: not logged in" }, 409);
+  /** The last user message when the request may be served; else the refusal is sent and this is null. */
+  private async admit(c: Completion): Promise<string | null> {
+    const said = lastUserText(c.messages);
+    if (!said) {
+      sendJson(c.res, { error: "no user message" }, 400);
+      return null;
     }
-    const ws = editorCwd(messages, host.known(user.name), host.remote);
-    // No workspace named: the default project; on a company server, where they last worked.
-    const p = host.remote && ws === null ? host.current(user.name) : host.projectFor(user.name, ws);
-    host.use(p); // the web UI follows the editor's workspace
-    const chat = chatId(messages, p.repo);
+    const refused = refusal(said, "editor");
+    if (refused) {
+      sendJson(c.res, { error: `luxebots: ${refused}, not the editor. ${LEAKED}` }, 400);
+      return null;
+    }
+    if (!(await this.host.loggedIn())) {
+      sendJson(c.res, { error: "luxebots: not logged in" }, 409);
+      return null;
+    }
+    return said;
+  }
+
+  /** What the chat lends, made the first time and told what its latest request offers. */
+  private chatOf(chat: string, p: Project, c: Completion): EditorChat {
     let editor = this.editors.get(chat);
     if (editor === undefined) {
       editor = new EditorChat();
       this.editors.set(chat, editor);
     }
-    if (tools.length > 0) {
+    if (c.tools.length > 0) {
       // an Ask-mode request in this chat keeps its features on the Agent tools
-      editor.offered = tools;
-      editor.note = host.remote ? remoteNote(p.workspace, environment(messages)) : "";
+      editor.offered = c.tools;
+      editor.note = this.host.projects.remote
+        ? remoteNote(p.workspace, environment(c.messages))
+        : "";
     }
-    const stream = Boolean(body.stream);
-    const kit = stream ? this.lend(editor, tools) : host.nothing; // this turn's
-    const defs = tools as ToolDef[]; // OpenAI function schemas, from the editor
-    const box = stream && defs.some((t) => t.function?.name === ASK_TOOL);
-    const command = said.startsWith("/");
-    const stalled = await this.settleStalled(chat, p, messages);
-    const ctx = editorContext(messages);
-    const imgs = images(messages);
-    const told =
-      stalled.length > 0 &&
-      !command &&
-      imgs.length === 0 &&
-      p.lobby.tell(chat, ctx ? `${said}\n\n${ctx}` : said);
-    if (!command) {
-      // commands are not logged (web UI does the same)
-      p.channel.push({
-        type: "human",
-        feature_id: chat,
-        text: said,
-        at: created,
-        ...(told ? { told: true } : {}),
-      });
+    return editor;
+  }
+
+  /** The response of a turn that is not streamed: its lines, joined. */
+  private async reply(c: Completion, t: EditorTurn): Promise<void> {
+    if (c.body.stream) return this.respond(c, t);
+    let content = "";
+    for (let r = await t.it.next(); !r.done; r = await t.it.next()) {
+      if (typeof r.value === "string") content += r.value;
     }
-    const q = p.channel.subscribe(); // before the jobs start: nothing they say is missed
-    const jobs: Job[] = stalled.map((t) => t.task);
-    if (command) {
-      // its answer is a note in `chat`
-      jobs.push(spawn((signal) => host.commands(p, true, signal).run(said, chat, kit, user.admin)));
-    } else if (!told) {
-      jobs.push(
-        p.lobby.say(said, {
-          chat,
-          effort: effortPick(body.reasoning_effort),
-          kit,
-          context: ctx,
-          images: imgs,
-        }),
-      );
-    }
-    // With tools on offer, also follow the chat's features still running: their agents'
-    // tool calls need an open response of this chat to go out through.
-    const orch = p.orch;
-    const follow = new Set(
-      tools.length > 0 ? p.links.features(chat).filter((f) => orch.running(f)) : [],
-    );
-    for (const t of stalled) for (const f of t.lines.fids) follow.add(f);
+    return sendJson(c.res, {
+      id: c.rid,
+      object: "chat.completion",
+      created: c.created,
+      model: "luxebots",
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }],
+    });
+  }
+
+  /** The last user message is one lobby turn (or a command) in the workspace the editor names. */
+  private async newTurn(c: Completion): Promise<void> {
+    const said = await this.admit(c);
+    if (said === null) return;
+    const { projects } = this.host;
+    const ws = editorCwd(c.messages, projects.known(c.user.name), projects.remote);
+    // No workspace named: the default project; on a company server, where they last worked.
+    const p =
+      projects.remote && ws === null
+        ? projects.current(c.user.name)
+        : projects.for(c.user.name, ws);
+    projects.use(p); // the web UI follows the editor's workspace
+    const chat = chatId(c.messages, p.repo);
+    const editor = this.chatOf(chat, p, c);
+    const stream = Boolean(c.body.stream);
+    const kit = stream ? this.lend(editor, c.tools) : this.host.nothing; // this turn's
+    const box = stream && c.tools.some((t) => t.function?.name === ASK_TOOL);
+    const stalled = await this.settleStalled(chat, p, c.messages);
+    const { queue, jobs } = startJobs(c, p, chat, said, kit, stalled);
     const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);
-    const lines = new Lines(follow, chat, box, drawn);
-    lines.asks.push(...stalled.flatMap((t) => t.lines.asks)); // not yet put to the editor
-    const t = new EditorTurn(editor.bridge, lines, together(jobs), p, chat, q, tools.length > 0);
-    if (!stream) {
-      let content = "";
-      for (let r = await t.it.next(); !r.done; r = await t.it.next()) {
-        if (typeof r.value === "string") content += r.value;
-      }
-      return sendJson(res, {
-        id: c.rid,
-        object: "chat.completion",
-        created,
-        model: "luxebots",
-        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }],
-      });
-    }
-    return this.respond(c, t);
+    const lines = new Lines(follow(p, chat, c.tools, stalled), chat, box, drawn);
+    for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
+    const t = new EditorTurn(
+      editor.bridge,
+      lines,
+      together(jobs),
+      p,
+      chat,
+      queue,
+      c.tools.length > 0,
+    );
+    return this.reply(c, t);
   }
 }

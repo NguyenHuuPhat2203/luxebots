@@ -1,12 +1,9 @@
-/** The projects of one process: which are built, which one each user's web UI shows, and the commands they run. */
+/** The projects of one process: which are built, which one each user's web UI shows. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { abortable, isAbort } from "../aio.ts";
 import type { Brain } from "../brain.ts";
 import { errorText, isDir, isFile } from "../compat.ts";
-import type { Toolkit } from "../domain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../home.ts";
-import { Commands } from "./commands.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
 
 /** What the routes read of the process: the registry and the objects every project shares. */
@@ -134,50 +131,5 @@ export class Projects {
         await p.channel.notify("", `cut-off work was not picked up: ${errorText(e)}`);
       }
     }
-  }
-
-  /**
-   * The commands of `p`, made for one call. `wait`: only the editor asks for it. A turn a
-   * command asks of the developer is part of the command (the editor's response stays open
-   * for it), else it runs on after the command returns; the command's replies name the
-   * editor's commands, not the web UI's buttons. `signal` stops a command that waits.
-   */
-  commands(
-    p: Project,
-    wait = false,
-    signal?: AbortSignal,
-    say?: (text: string) => Promise<void>,
-  ): Commands {
-    const develop = async (chat: string, text: string, kit: Toolkit | null): Promise<void> => {
-      const turn = p.lobby.develop(text, { chat, kit });
-      if (wait) {
-        try {
-          await abortable(turn.promise, signal);
-        } catch (e) {
-          if (isAbort(e)) turn.abort();
-          throw e;
-        }
-      }
-    };
-    return new Commands(
-      this.shared.auth,
-      p.settings,
-      p.roster,
-      p.memory,
-      p.context,
-      p.orch,
-      (chat, text) => (say ? say(text) : p.channel.notify(chat, text)),
-      (fid) => p.channel.push({ type: "reset", feature_id: fid }),
-      {
-        inbox: this.shared.inbox,
-        routines: p.routines,
-        steer: p.steer,
-        develop,
-        log: p.log,
-        repo: this.remote ? null : p.repo, // a company server's memory is on its disk
-        editor: wait,
-        chats: this.shared.apps,
-      },
-    );
   }
 }

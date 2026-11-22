@@ -7,18 +7,24 @@ import { abortable, sleep } from "../src/aio.ts";
 import { ClaudeAuth } from "../src/auth.ts";
 import { type Brain, FakeBrain } from "../src/brain.ts";
 import { compose, type Personal } from "../src/cli.ts";
+import { Context } from "../src/context.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
 import { type Mail, MailSource } from "../src/mailbox.ts";
+import type { HumanChannel } from "../src/orchestrator/ports.ts";
+import type { Orchestrator } from "../src/orchestrator/service.ts";
 import { Links } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
+import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
 import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
+import type { Call } from "../src/ui/commands/part.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { Projects } from "../src/ui/projects.ts";
 import type { App } from "../src/ui/server.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
+import { UiLog } from "../src/uilog.ts";
 import type { Users } from "../src/users.ts";
 
 const made: string[] = [];
@@ -134,16 +140,31 @@ export function personalApp(
     auth?: ClaudeAuth;
     repo?: string;
     period?: number;
+    editorTools?: string;
   } = {},
 ): PersonalApp {
   const repo = opts.repo ?? path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const personal = { repo, inbox: opts.inbox ?? null, bots: opts.bots ?? null };
   const { app, projects } = compose(
-    { auth: opts.auth ?? new FakeAuth(), brain, users: null, personal },
+    {
+      auth: opts.auth ?? new FakeAuth(),
+      brain,
+      users: null,
+      personal,
+      editorTools: opts.editorTools,
+    },
     opts.period,
   );
   return { app, projects, project: projects.for("", ""), repo };
+}
+
+/** Where a command is typed in the web UI's default chat: the owner's, no editor tools. */
+export const WEB: Call = { chat: "", kit: null, admin: true, via: "web" };
+
+/** A `Context` of its own (memory-only sessions and log) over `orch`'s background tasks. */
+export function contextFor(brain: Brain, human: HumanChannel, orch: Orchestrator): Context {
+  return new Context(new InMemorySessionStore(), new UiLog(), brain, human, orch.background);
 }
 
 /** A company server for `users` built through `compose`, with no editor tools to lend and nothing on its disk. */

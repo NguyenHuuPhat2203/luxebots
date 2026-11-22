@@ -1,0 +1,72 @@
+/** /settings /agents: which model each role runs on, and the custom agents. */
+import { CREW } from "../../agents.ts";
+import { isCodex } from "../../codex.ts";
+import { asEffort, CODER_ROLES, EFFORTS, Role } from "../../domain.ts";
+import type { Roster } from "../../roster.ts";
+import { ALIASES, type Settings, TTLS } from "../../settings.ts";
+import type { SettingsStatus } from "../../wire.ts";
+import { type Part, partition, type Say, words } from "./part.ts";
+
+/** /settings | /settings <role> <model> [effort] | /settings <role> default */
+async function settingsCmd(s: Settings, parts: string[], say: Say): Promise<void> {
+  const roles: string[] = Object.values(Role);
+  if (parts.length === 0) {
+    await say(s.describe());
+  } else if (parts[0] === "cache") {
+    const ttl = parts.length > 1 ? parts[1] : "";
+    if (![...TTLS, "default"].includes(ttl)) {
+      await say("usage: /settings cache 1h | 5m | default (Claude Code's own choice)");
+    } else {
+      s.setCacheTtl(ttl === "default" ? null : ttl);
+      await say(s.describe());
+    }
+  } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
+    const crew = CREW.map((c) => c.name).join(", ");
+    await say(`unknown role ${parts[0]}; roles: ${roles.join(", ")}; subagents: ${crew}`);
+  } else if (parts.length === 1 || parts[1] === "default") {
+    s.set(parts[0], null);
+    await say(`${parts[0]}: back to the composer's model`);
+  } else if (parts.length > 2 && asEffort(parts[2]) === null) {
+    await say(`effort must be one of ${EFFORTS.join(", ")}`);
+  } else if (
+    isCodex(parts[1]) &&
+    (CODER_ROLES.has(parts[0] as Role) || !roles.includes(parts[0]))
+  ) {
+    const readers = roles.filter((r) => !CODER_ROLES.has(r as Role)).join(", ");
+    await say(`codex only reads here, it never writes: one of ${readers}`);
+  } else {
+    s.set(parts[0], parts[1], asEffort(parts[2]));
+    await say(s.describe());
+  }
+}
+
+export function setupCommands(settings: Settings, roster: Roster): Part {
+  return {
+    "/settings": (arg, { say }) => settingsCmd(settings, words(arg), say),
+    "/agents": async (arg, { say }) => {
+      const [sub, role] = partition(arg);
+      if (sub === "copy") {
+        const dst = roster.copyTemplate(role.trim());
+        return say(`copied to ${dst}: edit SOUL.md / BEHAVIOR.md there; it is live now`);
+      }
+      return say(roster.describe());
+    },
+  };
+}
+
+/** What the Models tab shows: every role and subagent with its override, and the choices. */
+export function settingsStatus(s: Settings): SettingsStatus {
+  const row = (name: string, subagent: boolean) => {
+    const { model, effort } = s.role(name);
+    return { name, subagent, codex: !subagent && !CODER_ROLES.has(name as Role), model, effort };
+  };
+  return {
+    roles: [
+      ...Object.values(Role).map((r) => row(r, false)),
+      ...CREW.map((c) => row(c.name, true)),
+    ],
+    models: Object.values(ALIASES),
+    efforts: [...EFFORTS],
+    cache: s.cacheTtl(),
+  };
+}

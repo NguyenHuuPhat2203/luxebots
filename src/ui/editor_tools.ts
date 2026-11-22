@@ -14,7 +14,7 @@
  * `readOnlyHint`, so Claude Code runs a message's reads at once and they reach VS Code in one
  * response; edits and the terminal go one call at a time, in order.
  *
- * Modes (`LUXEBOTS_EDITOR_TOOLS`):
+ * Modes (`LUXEBOTS_EDITOR_TOOLS`, read once by the CLI and given to `EditorEndpoint`):
  * - `mcp` (default): every built-in file tool off, the editor's tools under their own names
  *   (the OpenCode / Amp shape).
  * - `wrap` (fallback): Read/Glob/Grep stay built-in; `vscode_edit` / `vscode_write` take the
@@ -147,14 +147,19 @@ interface EditorFunction {
   parameters?: Json;
 }
 
+/** A tool of a request's `tools`: an OpenAI function schema, as far as it is read. */
+export interface ToolDef {
+  function?: Partial<EditorFunction>;
+}
+
 /**
  * The tools an editor request lends to every agent it sets off; null = built-ins
  * (`native` mode). No tools offered (Ask mode) = read-only.
  */
-export function toolkit(bridge: Bridge, tools: Json[], mode: string): Toolkit | null {
+export function toolkit(bridge: Bridge, tools: ToolDef[], mode: string): Toolkit | null {
   if (mode === "native") return null;
   const offered = new Map<string, EditorFunction>();
-  for (const t of tools as { function?: Partial<EditorFunction> }[]) {
+  for (const t of tools) {
     // one cast, at the editor border
     const f = t.function ?? {};
     if (typeof f.name === "string" && ALLOWED.has(f.name) && NAME.test(f.name)) {

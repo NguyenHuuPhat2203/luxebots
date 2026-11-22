@@ -2,20 +2,19 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
-import type { Context } from "../src/context.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { Gate } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
-import type { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import type { Settings } from "../src/settings.ts";
-import { Commands } from "../src/ui/commands.ts";
-import { tmpDir } from "./helpers.ts";
+import { Steer } from "../src/steer.ts";
+import { featureCommands } from "../src/ui/commands/features.ts";
+import { Commands } from "../src/ui/commands/index.ts";
+import { steerCommands } from "../src/ui/commands/steer.ts";
+import { contextFor, tmpDir, WEB } from "./helpers.ts";
 
 const TASK = {
   id: "api",
@@ -50,23 +49,22 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   const say = async (_chat: string, text: string): Promise<void> => {
     out.push(text);
   };
-  const none = null as never;
+  const reset = () => {};
+  const develop = async (): Promise<void> => {};
   const cmds = new Commands(
-    none as ClaudeAuth,
-    none as Settings,
-    none as Roster,
-    null,
-    none as Context,
-    orch,
+    [
+      featureCommands(orch, contextFor(brain, human, orch), reset),
+      steerCommands(orch, new Steer(orch, brain, tmp), null, develop),
+    ],
     say,
-    () => {},
   );
+  const web = { ...WEB, chat: "web:1" };
 
-  await cmds.run("/flow", "web:1");
-  await cmds.run("/flow nope fix the README", "web:1");
-  await cmds.run("/flow docs fix the README", "web:1");
+  await cmds.run("/flow", web);
+  await cmds.run("/flow nope fix the README", web);
+  await cmds.run("/flow docs fix the README", web);
   await orch.waitIdle();
-  await cmds.run("/stats", "web:1");
+  await cmds.run("/stats", web);
 
   assert.equal(out.length, 4);
   const [listed, refused, started] = out;

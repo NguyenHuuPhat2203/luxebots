@@ -5,7 +5,8 @@
 import type { ServerResponse } from "node:http";
 import { card } from "../../stats.ts";
 import type { AccountStatus, Connections, ScorecardBody } from "../../wire.ts";
-import { ADMIN, appRows, COMMANDS, settingsStatus } from "../commands.ts";
+import { settingsStatus } from "../commands/setup.ts";
+import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
 import { field, type Req, type Route, type RouteHandler, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
@@ -55,9 +56,13 @@ export function settingsRoutes(
       const p = cur(req);
       const said: string[] = [];
       const collect = async (t: string) => void said.push(t);
-      await projects
-        .commands(p, false, undefined, collect)
-        .run(command, "", nothing, req.user.admin);
+      await p.commands.run(command, {
+        chat: "",
+        kit: nothing,
+        admin: req.user.admin,
+        via: "web",
+        say: collect,
+      });
       sendJson(res, { reply: said.join("\n"), status: await spec.status(p) });
     };
     const pattern = new RegExp(`^\\/api\\/${name}$`);
@@ -123,7 +128,7 @@ export function settingsRoutes(
     ...area("scorecard", {
       commands: ["/steer"],
       accepts: (c) => c === "/steer", // only the report; `/steer apply` starts a developer turn
-      status: (p): ScorecardBody => ({ stats: card(p.orch), steer: p.steer?.status() ?? [] }),
+      status: (p): ScorecardBody => ({ stats: card(p.orch), steer: p.steer.status() }),
     }),
     [["GET"], /^\/api\/connections$/, connections],
     [["POST"], /^\/api\/connections\/(?<app>[^/]+)$/, connect],

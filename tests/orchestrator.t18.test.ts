@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DeveloperAgent } from "../src/agents.ts";
-import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
-import type { Context } from "../src/context.ts";
 import {
   type BrainResult,
   newBrainResult,
@@ -16,12 +14,11 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
-import type { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import type { Settings } from "../src/settings.ts";
-import { Commands } from "../src/ui/commands.ts";
+import { featureCommands } from "../src/ui/commands/features.ts";
+import { Commands } from "../src/ui/commands/index.ts";
 import { ASK, NO_TOOLS } from "../src/ui/editor_tools.ts";
-import { lobbyDeps } from "./helpers.ts";
+import { contextFor, lobbyDeps, WEB } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -98,20 +95,13 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   await orch.waitIdle();
   assert.equal(orch.feature(a).state, State.PLAN_REVIEW);
   assert.equal(orch.feature(b).state, State.SPEC_REVIEW);
-  const none = null as never;
   const commands = new Commands(
-    none as ClaudeAuth,
-    none as Settings,
-    none as Roster,
-    null,
-    none as Context,
-    orch,
+    [featureCommands(orch, contextFor(brain, human, orch), () => {})],
     say,
-    () => {},
   );
-  await commands.run(`/approve ${b}`, "web:1");
+  await commands.run(`/approve ${b}`, { ...WEB, chat: "web:1" });
   await orch.waitIdle();
-  await commands.run(`/reject ${b}`, "web:9"); // it now waits at the plan gate
+  await commands.run(`/reject ${b}`, { ...WEB, chat: "web:9" }); // it now waits at the plan gate
 
   assert.equal(orch.feature(b).state, State.PLANNING); // plan sent back, by the command
   assert.equal(said[0], `feature ${b} spec approved`);

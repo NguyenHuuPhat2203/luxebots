@@ -208,3 +208,88 @@ export interface ScorecardBody {
   stats: Scorecard | null;
   steer: ProposalRow[];
 }
+
+/** What a trace line's `input` carries that the server reads: a run's cost (`result`), a stream's markers (`delta`). */
+export interface TraceInput {
+  start?: boolean;
+  json?: boolean;
+  cost_usd?: number;
+  tokens?: number;
+  duration_ms?: number;
+  /** the prompt of the run's last model call: what an editor shows as used */
+  context_tokens?: number;
+  output_tokens?: number;
+  is_error?: boolean;
+  [other: string]: unknown;
+}
+
+/**
+ * One message of a project's channel, as the server sends it and the web UI reads it (SSE and
+ * the log). Every send goes through `WebHumanChannel.push`, so each shape is checked once.
+ * `feature_id` is the channel: a feature's id or a chat's. `id` = the log row, absent on
+ * the messages no log keeps (`state`, `decision`, `reset`, `connections` and a trace's `delta`).
+ */
+export type ChannelMsg =
+  /** every feature event; `chat` = the lobby chat that owns it */
+  | {
+      type: "state";
+      feature_id: string;
+      state: string;
+      cost_usd: number;
+      chat: string | null;
+      id?: number;
+    }
+  /** `at` (unix s): a notification, listed by the bell */
+  | { type: "notify"; feature_id: string; text: string; at?: number; id?: number }
+  /** /clear or /delete: drop that channel's transcript */
+  | { type: "reset"; feature_id: string; id?: number }
+  /** the web UI switched repo: reload */
+  | { type: "project"; feature_id: string; repo: string; id?: number }
+  /** a bot was connected, changed or removed: the Connections tab reloads */
+  | { type: "connections"; feature_id: string; id?: number }
+  /** `told`: typed while the chat's developer worked, it read it then; `at`: unix s */
+  | { type: "human"; feature_id: string; text: string; at?: number; told?: boolean; id?: number }
+  /** a gate slip; `rejecting`: the editor's picker asks what should change */
+  | {
+      type: "ask";
+      feature_id: string;
+      gate: string;
+      text: string;
+      task_id: string | null;
+      data?: Record<string, unknown> | null;
+      rejecting?: boolean;
+      id?: number;
+    }
+  /** a human answered a gate, from anywhere */
+  | {
+      type: "decision";
+      feature_id: string;
+      gate: string;
+      task_id: string | null;
+      approved: boolean;
+      id?: number;
+    }
+  /** one visible step of an agent run; `call` = the tool call's id, `parent` = the Agent call a subagent step ran inside */
+  | {
+      type: "trace";
+      feature_id: string;
+      role: string;
+      kind:
+        | "delta"
+        | "text"
+        | "tool_use"
+        | "tool_result"
+        | "diff"
+        | "result"
+        | "rate_limit"
+        | "task";
+      text: string;
+      tool?: string | null;
+      input?: TraceInput | null;
+      call?: string | null;
+      parent?: string | null;
+      id?: number;
+    };
+
+/** A gate slip as the channel carries it. */
+export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;

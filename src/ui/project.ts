@@ -1,7 +1,7 @@
 /** One repository the agents work in: its event log, sessions, lobby, and the channel its UI listens on. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Queue } from "../aio.ts";
+import { abortable, isAbort, Queue } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
@@ -28,12 +28,22 @@ import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { UiLog } from "../uilog.ts";
+import type { ChannelMsg } from "../wire.ts";
 import type { ChatBridge } from "./chat_bridge.ts";
-import { LIVE, type Msg } from "./lines.ts";
+import { appCommands } from "./commands/apps.ts";
+import { authCommands } from "./commands/auth.ts";
+import { featureCommands } from "./commands/features.ts";
+import { inboxCommands, routineCommands } from "./commands/inbox.ts";
+import { Commands } from "./commands/index.ts";
+import { memoryCommands } from "./commands/memory.ts";
+import { contextCommands } from "./commands/session.ts";
+import { setupCommands } from "./commands/setup.ts";
+import { type Develop, steerCommands } from "./commands/steer.ts";
+import { LIVE } from "./lines.ts";
 
 export class WebHumanChannel extends HumanChannel {
   private readonly log: UiLog | null;
-  private readonly subs = new Set<Queue<Msg>>();
+  private readonly subs = new Set<Queue<ChannelMsg>>();
 
   /**
    * Broadcast hub: every message goes to all SSE subscribers; everything but `delta`,
@@ -45,19 +55,19 @@ export class WebHumanChannel extends HumanChannel {
     this.log = log;
   }
 
-  push(msg: Msg): void {
-    const live = LIVE.includes(msg.type) || msg.kind === "delta";
+  push(msg: ChannelMsg): void {
+    const live = LIVE.includes(msg.type) || (msg.type === "trace" && msg.kind === "delta");
     if (this.log && !live) msg.id = this.log.append(msg.feature_id, msg);
     for (const q of this.subs) q.put(msg);
   }
 
-  subscribe(): Queue<Msg> {
-    const q = new Queue<Msg>();
+  subscribe(): Queue<ChannelMsg> {
+    const q = new Queue<ChannelMsg>();
     this.subs.add(q);
     return q;
   }
 
-  unsubscribe(q: Queue<Msg>): void {
+  unsubscribe(q: Queue<ChannelMsg>): void {
     this.subs.delete(q);
   }
 
@@ -112,7 +122,7 @@ export interface Project {
   readonly channel: WebHumanChannel;
   readonly user: string;
   readonly workspace: string;
-  readonly steer: Steer | null;
+  readonly steer: Steer;
   readonly routines: Routines | null;
   /** What the project's agents remember; null: nothing. */
   readonly memory: Graph | null;
@@ -122,6 +132,8 @@ export interface Project {
   readonly roster: Roster;
   /** Which chat each feature answers to. */
   readonly links: Links;
+  /** The slash commands of this project, built once; each call says where it was typed. */
+  readonly commands: Commands;
 }
 
 /** A company server's project: where its log and sessions go, whose it is, and the workspace as that user's editor names it. */
@@ -147,6 +159,39 @@ export interface Shared {
   readonly nothing: Toolkit | null;
 }
 
+/**
+ * The slash commands of a built project: each area gets only what it touches. `remote`: a
+ * company server's project, whose memory is on the server's disk, not a repo here.
+ */
+function commandsOf(p: Omit<Project, "commands">, shared: Shared, remote: boolean): Commands {
+  const apps = [...shared.apps.keys()];
+  const reset = (fid: string): void => p.channel.push({ type: "reset", feature_id: fid });
+  const develop: Develop = async (chat, text, kit, signal) => {
+    const turn = p.lobby.develop(text, { chat, kit });
+    if (signal === undefined) return; // the turn runs on after the command returns
+    try {
+      await abortable(turn.promise, signal);
+    } catch (e) {
+      if (isAbort(e)) turn.abort();
+      throw e;
+    }
+  };
+  return new Commands(
+    [
+      authCommands(shared.auth),
+      setupCommands(p.settings, p.roster),
+      contextCommands(p.context, reset),
+      featureCommands(p.orch, p.context, reset),
+      inboxCommands(shared.inbox, apps),
+      routineCommands(p.routines),
+      steerCommands(p.orch, p.steer, p.memory, develop),
+      memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
+      appCommands(shared.apps),
+    ],
+    (chat, text) => p.channel.notify(chat, text),
+    shared.apps,
+  );
+}
 /**
  * `state` = a company server's project: where its log and sessions go (default:
  * `projectDir(repo)`) and whose it is (see `Project`).
@@ -228,7 +273,7 @@ export function buildProject(
         channel.note(ROUTINES_CHAT, text),
       );
   const steer = new Steer(orch, brain, repo);
-  return {
+  const built = {
     repo,
     orch,
     lobby,
@@ -244,4 +289,5 @@ export function buildProject(
     roster,
     links,
   };
+  return { ...built, commands: commandsOf(built, shared, state !== null) };
 }

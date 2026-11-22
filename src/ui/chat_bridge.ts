@@ -19,9 +19,9 @@ import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
-import type { BotStatus } from "../wire.ts";
-import { APP_ARGS, refusal } from "./commands.ts";
-import { Lines, type Msg } from "./lines.ts";
+import type { BotStatus, ChannelMsg } from "../wire.ts";
+import { APP_ARGS, refusal } from "./commands/table.ts";
+import { Lines } from "./lines.ts";
 import type { Project } from "./project.ts";
 
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
@@ -428,7 +428,7 @@ export abstract class ChatBridge<Id extends string | number> {
 
   /** What to tell a user whose `text` holds a secret (see `refusal`), or null when it holds none. */
   protected refused(text: string): string | null {
-    const why = refusal(text);
+    const why = refusal(text, "app");
     return why && `luxebots: ${why}, not ${this.label}: it would keep it on its servers.`;
   }
 
@@ -574,7 +574,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** `msg` into the outbox of the chat it belongs to, if any. */
-  private take(p: Project, msg: Msg): Promise<void> | void {
+  private take(p: Project, msg: ChannelMsg): Promise<void> | void {
     const fid = msg.feature_id ?? "";
     if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
       if (msg.type === "notify" && this.file.reports && this.connected) {
@@ -585,9 +585,9 @@ export abstract class ChatBridge<Id extends string | number> {
     const chat = fid.startsWith(this.prefix) ? fid : fid ? p.links.chat(fid) : null;
     if (!chat?.startsWith(this.prefix)) return;
     const out = this.out(chat);
-    const own = (msg.parent ?? null) === null ? msg.kind : null;
+    const own = msg.type === "trace" && (msg.parent ?? null) === null ? msg.kind : null;
     if (fid !== chat) {
-      out.lines.fids.add(fid);
+      out.lines.follow(fid);
     } else if (own === "delta") {
       out.live = true;
     } else if (own === "result" || msg.type === "notify") {
@@ -596,9 +596,7 @@ export abstract class ChatBridge<Id extends string | number> {
     const asks = out.lines.asks.length;
     const line = out.lines.call(msg);
     if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
-    for (let ask = out.lines.asks.shift(); ask !== undefined; ask = out.lines.asks.shift()) {
-      out.slips.push([p, ask as Ask]);
-    }
+    for (const ask of out.lines.takeAsks()) out.slips.push([p, ask as Ask]);
   }
 
   private async report(text: string): Promise<void> {

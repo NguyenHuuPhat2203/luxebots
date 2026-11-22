@@ -32,7 +32,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 3. Tool đọc (`READS`: đọc, tìm, `get_errors`, `get_changed_files`, `test_search`) mang MCP `readOnlyHint` (`Function.read_only` -> `brain.sdkServer`) nên Claude Code chạy chúng cùng lúc.
    - Thiếu hint thì Claude Code chạy từng call, mỗi call một vòng Copilot (đo 2026-11-11: 6 `read_file` mất 5,3 s; xem `docs/research/2026-11-11-batch-read-write.md`).
 4. Ghi file và terminal đi từng call, theo thứ tự: `multi_replace_string_in_file` và `apply_patch` không bao giờ được cho mượn, kể cả khi Copilot đưa (quyết định 2026-11-11).
-5. Chế độ `LUXEBOTS_EDITOR_TOOLS`:
+5. Chế độ `LUXEBOTS_EDITOR_TOOLS` (CLI đọc biến một lần ở `realParts` và đưa vào `EditorEndpoint` làm option `tools`; không đọc lại mỗi request; `tests/ui.clean.test.ts` kiểm cả ba chế độ):
    - `mcp` (mặc định, kiểu OpenCode/Amp: tắt mọi built-in file tool, tool của VS Code giữ nguyên tên/schema qua MCP in-process; crew nhận tool thay thế theo `STANDS_IN`, vd Read -> `read_file`, Bash -> `run_in_terminal`),
    - `wrap` (fallback: Read/Glob/Grep built-in, `vscode_edit`/`vscode_write` nhận tham số kiểu Edit/Write rồi gọi `replace_string_in_file`/`create_file`; terminal giữ schema của nó),
    - `native` (bỏ qua tool VS Code, sửa thẳng đĩa như cũ).
@@ -84,12 +84,12 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 (2026-11-11, `chatCompletions`):
 
-- Tin bắt đầu bằng `/` chạy `Commands.run(text, chat)` của project đó trong chat VS Code; câu trả lời (note) stream về Copilot và nằm trong log chat nên web UI cũng thấy; lệnh không ghi thành dòng `human` (như web).
-- Chính sách bí mật là một hàm `refusal` trong `ui/commands.ts`, dùng chung với bridge Telegram/Discord; editor thêm ", not the editor." và `LEAKED` sau câu của nó, trạng thái 400 giữ nguyên.
+- Tin bắt đầu bằng `/` chạy `p.commands.run(text, { chat, kit, admin, via: "editor", signal })` của project đó trong chat VS Code; câu trả lời (note) stream về Copilot và nằm trong log chat nên web UI cũng thấy; lệnh không ghi thành dòng `human` (như web). Có `signal` nên lệnh nhờ developer làm một lượt (`/learn`, `/steer apply`) giữ response mở tới khi lượt xong và dừng lượt đó khi response đóng; web và chat app không đưa `signal`, lượt chạy tiếp sau khi lệnh trả về.
+- Chính sách bí mật là một hàm `refusal(text, via)` trong `ui/commands/table.ts`, dùng chung với bridge Telegram/Discord (`via` là `"editor"` hay `"app"`; web là chủ nên không bị từ chối gì); editor thêm ", not the editor." và `LEAKED` sau câu của nó, trạng thái 400 giữ nguyên.
 - Vẫn từ chối (400) `/login`, `/code` và mọi tin chứa `sk-ant-`, trước mọi việc khác. Guard giữ bí mật **ngoài harness** (không chạy lệnh, không ghi log) và báo người dùng; nó không giữ được bí mật ngoài GitHub: Copilot đặt tiêu đề chat mới từ tin đầu tiên trước khi gọi server, nên tin đầu đã có thể tới model của GitHub. Mọi câu từ chối bí mật có chung đoạn cuối `LEAKED` nói điều đó và bảo thay bí mật ("replace it").
 - Cũng từ chối (400) `/<tên> token …` của mọi app chat (như `/telegram token …`, `/discord token …`) với câu "luxebots: bot tokens go in the web UI (Connections), not the editor." + đoạn cuối chung: token bot vào harness theo cùng đường. Các lệnh con khác (`allow`, `deny`, `ignore`, `on`, `off`, `disconnect`) vẫn chạy từ editor.
 - Cũng từ chối (400) mọi tin chứa `hooks.slack.com/` ("luxebots: Slack webhook URLs go in the web UI (Settings), not the editor." + đoạn cuối chung), dù là `/inbox slack …`, `/routine slack …` hay lời thường: URL webhook là bí mật (ai có nó cũng gửi được vào kênh). Không chạy gì; guard không giữ được URL ngoài GitHub, chỉ giữ nó ngoài harness.
-- Chữ `/help` (lệnh lạ, hay `/search` khi chưa có log) nay dựng từng dòng từ bảng lệnh chung `COMMANDS` của `ui/commands.ts` (dạng `tên đối số (mô tả)`, thứ tự của palette web), không còn là một chuỗi viết tay; `/inbox mock` và `/inbox login` kết thúc bằng "Fetch now with /inbox." khi gõ ở VS Code (và ở Telegram, Discord).
+- Chữ `/help` (lệnh lạ, hay `/search` khi chưa có log) nay dựng từng dòng từ bảng lệnh chung `COMMANDS` của `ui/commands/table.ts` (dạng `tên đối số (mô tả)`, thứ tự của palette web), không còn là một chuỗi viết tay; `/inbox mock` và `/inbox login` kết thúc bằng "Fetch now with /inbox." khi gõ ở VS Code (và ở Telegram, Discord).
 - `/clear`, `/new`, `/help` có thể bị chính VS Code giữ lại; chat Copilot mới đã là session mới.
 - Thay cho ô tìm và nút sách của web UI (2026-11-17):
   - `/search <text>`: dòng khớp của mọi chat và feature (`UiLog.search`), mỗi dòng kèm tên chat; câu trả lời bắt đầu bằng `/search ` và search bỏ qua note đó, nếu không lần tìm sau sẽ thấy chính câu trả lời trước.
@@ -97,7 +97,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 ## Tool theo nơi gửi request
 
-(2026-11-11, `Toolkit`, `AgentOptions.kit`, `Links`, `Orchestrator.useEditor`, `Lobby`):
+(2026-11-11, `Toolkit`, `AgentOptions.kit`, `Links`, option `editorKit` của `Orchestrator`, `Lobby`):
 
 - Request từ VS Code → mọi agent nó kích hoạt dùng tool VS Code: developer, và BA/tech-lead/coder/QA của feature mà tin đó mở hoặc trả lời cổng; request từ web (chat web, nút Approve) → built-in của Claude Code.
 - `AgentOptions.kit` (áp trong constructor của `Agent`, trước `functions`) đổi từng built-in file tool sang tool VS Code tương ứng (`Toolkit.swap`, giữ phạm vi đọc/ghi: QA chỉ nhận tool đọc) và chuyển chúng sang MCP; tool khác (Agent) giữ nguyên, subagent cũng được đổi.
@@ -107,6 +107,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
   - không có response mở thì chờ tới tin kế (tối đa `WAIT`);
   - restart thì lời gọi đang treo mất.
 - Ask mode (Copilot không gửi tool) = `editor_tools.ASK`: developer chỉ đọc, không mở feature và không trả lời cổng (`domain.ASK_ONLY`); một tin Ask trong chat đang Agent không đổi tool của feature.
-- `LUXEBOTS_EDITOR_TOOLS=native` tắt cả cơ chế.
+- `LUXEBOTS_EDITOR_TOOLS=native` tắt cả cơ chế (đọc một lần lúc khởi động).
+- `EditorEndpoint` chỉ biết `EditorHost = { projects, loggedIn, nothing }` và một option `{ tools }`; `newTurn` gọi `admit` (tin có chữ, không lộ bí mật, đã đăng nhập: không thì trả lỗi 400/409), `chatOf` (`EditorChat` của chat, và tool request mời), `startJobs` (dòng `human`, lệnh hoặc lượt developer), `follow` (các feature chat đang chạy) và `reply` (stream hay một khối); tin của editor có kiểu `EditorMessage`, `tools` có kiểu `ToolDef`.
 - Web UI có thẻ chạy agent (`FeatureRun.tsx`, kiểu omp) cho feature có `chat` là chat đang mở.
 - Probe `last_request.json` đã gỡ (2026-11-15); `chat_id` vẫn băm câu mở đầu.

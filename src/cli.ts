@@ -64,6 +64,8 @@ export interface Parts {
   readonly users: Users | null;
   /** personal install (null: a company server, which never has a mailbox or a bot per user) */
   readonly personal: Personal | null;
+  /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`: mcp, wrap or native); default mcp */
+  readonly editorTools?: string;
 }
 
 /**
@@ -73,14 +75,15 @@ export interface Parts {
  * projects reach the editor endpoint, only once they are called.
  */
 export function compose(parts: Parts, period?: number): { app: App; projects: Projects } {
-  const { auth, brain, users, personal } = parts;
+  const { auth, brain, users, personal, editorTools } = parts;
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
   let projects: Projects;
   const hub: Hub = {
     current: () => projects.current(""),
     projects: () => projects.all(),
     // only the bridges call this: text typed in an app, not the web composer's
-    command: (p, text, chat) => projects.commands(p).run(text, chat, nothing, true, true),
+    command: (p, text, chat) =>
+      p.commands.run(text, { chat, kit: nothing, admin: true, via: "app" }),
     known: () => projects.known(""),
     switch: (ws) => projects.use(projects.for("", ws)),
     loggedIn: () => auth.loggedIn(),
@@ -91,16 +94,10 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
   const apps = new Map((personal?.bots?.(hub) ?? []).map((b) => [b.name, b] as const));
   const shared: Shared = { auth, inbox, apps, nothing, editorKit: (chat) => editor.kit(chat) };
   projects = new Projects(brain, shared, personal?.repo ?? null);
-  const editor = new EditorEndpoint({
-    remote: projects.remote,
-    nothing,
-    loggedIn: () => auth.loggedIn(),
-    known: (user) => projects.known(user),
-    projectFor: (user, ws) => projects.for(user, ws),
-    current: (user) => projects.current(user),
-    use: (p) => projects.use(p),
-    commands: (p, wait, signal) => projects.commands(p, wait, signal),
-  });
+  const editor = new EditorEndpoint(
+    { projects, loggedIn: () => auth.loggedIn(), nothing },
+    { tools: editorTools ?? "mcp" },
+  );
   if (personal) projects.for("", ""); // the default project exists from the start
   const app = createApp({ projects, auth, inbox, apps, nothing }, editor, users, period);
   return { app, projects };
@@ -109,12 +106,13 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
 /** The real identity, brain, mailbox and bots of `luxebots` (`serve`: a company server). */
 function realParts(serve: boolean, users: Users): Parts {
   const root = home();
+  const editorTools = process.env.LUXEBOTS_EDITOR_TOOLS ?? "mcp"; // read once, for every request
   const auth = new ClaudeAuth(path.join(root, "claude"));
   const ledger = path.join(root, "session_costs.json");
   if (serve) {
     // No Codex: it would run on this machine's disk.
     const brain = new WithCodex(new ClaudeBrain({ env: auth.env, disk: false, ledger }), null);
-    return { auth, brain, users, personal: null };
+    return { auth, brain, users, personal: null, editorTools };
   }
   const repo = path.join(process.cwd(), "workspaces");
   mkdirSync(repo, { recursive: true });
@@ -126,7 +124,7 @@ function realParts(serve: boolean, users: Users): Parts {
     inbox: (note: (text: string) => void) => new Inbox(root, brain, note),
     bots,
   };
-  return { auth, brain, users: null, personal };
+  return { auth, brain, users: null, personal, editorTools };
 }
 
 /** `luxebots import`: copy `source` into this home and report; exit code 1 when that fails. */

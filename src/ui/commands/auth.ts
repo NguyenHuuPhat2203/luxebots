@@ -1,0 +1,38 @@
+/** /login /code /status /logout: the Claude Code identity the harness runs on. */
+import type { ClaudeAuth } from "../../auth.ts";
+import { pyReprJson } from "../../compat.ts";
+import { describe } from "../../domain.ts";
+import { type Part, partition, type Say } from "./part.ts";
+
+/** Never echoes `arg`: for `api` it is the key. Commands are not logged. */
+async function login(auth: ClaudeAuth, arg: string, say: Say): Promise<void> {
+  const [method, key] = partition(arg);
+  if (method === "api") {
+    await auth.setApiKey(key);
+    await say("using your Anthropic API key (billed per token); subscription signed out");
+  } else if (method === "subscription") {
+    auth.dropApiKey();
+    const s = await auth.status();
+    if (s.loggedIn) {
+      await say(`using the subscription as ${s.email || "this account"}`);
+      return;
+    }
+    const url = await auth.startLogin();
+    await say(`Open this link, sign in, then paste the code in the login box:\n${url}`);
+  } else {
+    await say("usage: /login subscription | /login api <key> (only one is active)");
+  }
+}
+
+export function authCommands(auth: ClaudeAuth): Part {
+  return {
+    "/login": (arg, { say }) => login(auth, arg, say),
+    "/code": async (arg, { say }) => {
+      const s = await auth.submitCode(arg);
+      const who = s.email || s.authMethod;
+      await say(s.loggedIn ? `logged in as ${who}` : `login failed: ${pyReprJson(s)}`);
+    },
+    "/status": async (_arg, { say }) => say(describe(await auth.status())),
+    "/logout": async (_arg, { say }) => say(await auth.logout()),
+  };
+}

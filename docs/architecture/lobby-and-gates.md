@@ -11,7 +11,7 @@ router đặt `flow`.
 - `start` = việc IT lớn cần spec + plan (tính năng mới, nhiều thành phần/file, API hay màn hình mới) → `orch.start_feature` với model/effort của lượt, chat nhận `feature <fid> started: …`.
 - `decide` = tin trả lời một cổng: router thấy danh sách `fid (gate <g>[ (task t)]: <request>)` của chat và chỉ **đề xuất** (`feature_id`, `approved`, `reason`).
 - Lobby chỉ thực thi khi chat có **đúng một** cổng đang chờ, hoặc tin nêu rõ id feature; còn lại hỏi "Which gate?" kèm danh sách, không bao giờ duyệt theo đoán.
-- Lệnh rõ ràng luôn chạy: `/approve [<fid>]` (bỏ id = cổng duy nhất của chat), `/reject <fid> <cần sửa gì>` (`Commands.gate`, không qua router).
+- Lệnh rõ ràng luôn chạy: `/approve [<fid>]` (bỏ id = cổng duy nhất của chat), `/reject <fid> <cần sửa gì>` (`featureCommands` trong `ui/commands/features.ts`, không qua router).
 
 `Lobby.turn` chọn nhánh bằng `switch` trên `Destination` có nhánh `default` kiểu `never`: thêm một đích mới mà quên `case` thì lỗi lúc biên dịch, tin không bị bỏ rơi. Lượt của developer tách `remembering` (công cụ và đoạn nhắc từ memory) và `gate` (checks của repo thành `before_stop`) khỏi `_develop`.
 
@@ -81,7 +81,7 @@ Khi cổng được trả lời, `_remember` gọi `Graph.settle` cho từng quy
 
 ## Vòng đời
 
-(`ui/commands.ts`):
+(`ui/commands/`):
 
 - `/clear` (lobby: xoá lịch sử + session lead, cost không có),
 - `/new` (session lead mới, giữ lịch sử),
@@ -92,3 +92,24 @@ Khi cổng được trả lời, `_remember` gọi `Graph.settle` cho từng quy
 
 Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 `/reset <role>` và chat-với-role đã bỏ.
+
+### Lệnh theo mảng
+
+`Commands` (`ui/commands/index.ts`) được dựng một lần cho mỗi project (`buildProject` → `p.commands`), từ các mảng `Part`, mỗi mảng chỉ nhận đúng cộng tác viên của nó:
+
+| Mảng | Lệnh | Nhận |
+|---|---|---|
+| `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
+| `setupCommands` | `/settings` `/agents` | `settings`, `roster` |
+| `contextCommands` | `/clear` `/new` `/compact` | `context`, `reset` |
+| `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `context`, `reset` |
+| `inboxCommands` | `/inbox` | `inbox` (null: server công ty), tên các app |
+| `routineCommands` | `/routine` | `routines` (null: server công ty) |
+| `steerCommands` | `/steer` `/stats` `/learn` | `orch`, `steer`, `memory`, `develop` |
+| `memoryCommands` | `/search` `/memory` | `log`, `memory`, `repo` (null: server công ty), tên các app |
+| `appCommands` | `/<tên app>` | map `apps` |
+
+- Mảng nhận null thì mọi lệnh của nó trả `unavailable(lệnh)` ("… is not available on a company server yet").
+- Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/steer apply`) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` của `buildProject`).
+- `Commands.run` giữ chính sách chung ở một chỗ: `/logout` và lệnh của app bị từ chối khi `via` là `"app"` (`refusal` của `ui/commands/table.ts`), `ADMIN` cho admin, lệnh lạ in `HELP`, và khối bắt lỗi ("`<lệnh> failed: …`"). Một lệnh chỉ có trong một mảng (trùng thì `Commands` ném lỗi lúc dựng).
+- `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `refusal`. Test `tests/commands.clean.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng.

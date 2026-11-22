@@ -58,7 +58,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     let chat = field(body, "chat");
     chat = chatSource(chat, apps.keys()) ? chat : ""; // never a feature's channel
     if (text.startsWith("/")) {
-      await projects.commands(p).run(text, chat, nothing, req.user.admin);
+      await p.commands.run(text, { chat, kit: nothing, admin: req.user.admin, via: "web" });
       return sendJson(res, { ok: true });
     }
     if (!(await auth.loggedIn())) {

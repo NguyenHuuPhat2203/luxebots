@@ -3,22 +3,21 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
-import type { Context } from "../src/context.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { Graph, Who } from "../src/memory.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
-import type { Roster } from "../src/roster.ts";
 import { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { Settings } from "../src/settings.ts";
 import { Steer } from "../src/steer.ts";
-import { Commands } from "../src/ui/commands.ts";
-import { tmpDir } from "./helpers.ts";
+import { Commands } from "../src/ui/commands/index.ts";
+import { memoryCommands } from "../src/ui/commands/memory.ts";
+import { steerCommands } from "../src/ui/commands/steer.ts";
+import { UiLog } from "../src/uilog.ts";
+import { tmpDir, WEB } from "./helpers.ts";
 
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
@@ -52,8 +51,6 @@ function linted(tmp: string): Graph {
   writeFileSync(path.join(tmp, "notes", "api.md"), "The limit is in `src/api.py`.\n", "utf-8");
   return g;
 }
-
-const none = null as never;
 
 test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async () => {
   const tmp = tmpDir();
@@ -93,21 +90,8 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
     asked.push(text);
   };
   const say = async (): Promise<void> => {};
-  const cmds = new Commands(
-    none as ClaudeAuth,
-    none as Settings,
-    none as Roster,
-    g,
-    none as Context,
-    orch,
-    say,
-    () => {},
-    {
-      steer,
-      develop,
-    },
-  );
-  await cmds.run("/steer apply 1", "web:1");
+  const cmds = new Commands([steerCommands(orch, steer, g, develop)], say);
+  await cmds.run("/steer apply 1", { ...WEB, chat: "web:1" });
   assert.ok(asked.length > 0);
   const out = g.agents.recall(DEV, "run ruff");
   assert.ok(out.includes("the human chose to add this check: run ruff (problem: lint drift)"));
@@ -136,16 +120,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
   const say = async (_chat: string, text: string): Promise<void> => {
     said.push(text);
   };
-  const cmds = new Commands(
-    none as ClaudeAuth,
-    new Settings(path.join(tmp, "s.json")),
-    none as Roster,
-    g,
-    none as Context,
-    orch,
-    say,
-    () => {},
-  );
+  const cmds = new Commands([memoryCommands(new UiLog(), g, null, [])], say);
   return { rs, notes, cmds, said };
 }
 
@@ -166,7 +141,7 @@ test("test_the_memory_routine_proposes_and_apply_carries_one_out", async () => {
   assert.ok((await rs.command("memory daily 08:00")).includes("added"));
   assert.ok(rs.list[0].memory && rs.list[0].model);
   assert.ok((await rs.command(`run ${rs.list[0].id}`)).includes("routine"));
-  await cmds.run("/memory apply 1", "web:1");
+  await cmds.run("/memory apply 1", { ...WEB, chat: "web:1" });
 
   assert.ok(notes[0].includes("2 duplicates") && notes[0].includes("1. retire #1: duplicate"));
   assert.ok(notes[0].endsWith("/memory apply <n> applies one."));

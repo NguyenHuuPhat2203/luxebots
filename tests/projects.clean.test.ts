@@ -87,7 +87,8 @@ test("test_use_points_the_web_ui_at_a_project_and_tells_the_one_it_left", async 
   projects.use(target);
   assert.equal(projects.current(""), target);
   const told = await q.get();
-  assert.deepEqual([told.type, told.repo], ["project", other]);
+  assert.ok(told.type === "project");
+  assert.equal(told.repo, other);
   projects.use(target); // already there: nothing to tell
   assert.equal(q.size, 0);
 });
