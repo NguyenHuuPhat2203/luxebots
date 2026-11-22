@@ -139,10 +139,11 @@ test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
         messages: [{ role: "user", content: said }],
       });
       assert.equal(r.status, 400);
-      assert.equal(
-        ((await r.json()) as Json).error,
-        "luxebots: bot tokens go in the web UI (Connections), not the editor",
+      const error = ((await r.json()) as Json).error as string;
+      assert.ok(
+        error.startsWith("luxebots: bot tokens go in the web UI (Connections), not the editor."),
       );
+      assert.ok(error.endsWith("to title the chat: replace it."));
     }
     assert.equal(hit, false);
     const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;

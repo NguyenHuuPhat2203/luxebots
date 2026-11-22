@@ -165,6 +165,8 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 
 Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`).
 
+API (2026-11-22): `GET /api/scorecard` → `{stats: card(orch) | null, steer: Steer.status()}`: số liệu có cấu trúc của `/stats` (cùng `compute`, nên khớp chữ của lệnh) và đề xuất của báo cáo `/steer` gần nhất. `POST /api/scorecard` chỉ nhận `/steer` trơn (báo cáo, gọi model); `/steer apply <n>` bắt đầu một lượt của developer trong một chat nên bị 400. Trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat.
+
 ## Cache
 
 (2026-11-17, `src/repo.ts`, `checks.run`, `Orchestrator.features`, `runRecord`, `stats.cache`, `/settings cache`)
@@ -275,6 +277,10 @@ Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thê
 - Gửi lỗi (kênh bị xoá, webhook bị tắt) thành một ghi chú trong chat Routines hay Inbox, kèm lý do Slack trả (`no_service`, `channel_not_found`); báo cáo vẫn nằm trên web, bản tổng hợp không gửi lại lần hai.
 - Chưa chạy với Slack thật (chưa có webhook); test dùng một server HTTP trên máy đóng vai Slack.
 - Không có ở server công ty (ở đó không có routine và inbox).
+
+### API
+
+(2026-11-22) `GET /api/routines` → `Routines.status()`: `[{id, kind, when, model, prompt, slack: bool, paused, last_run, next_run, cost_usd}]`, không có URL Slack. `POST /api/routines` nhận `{command}` bắt đầu bằng `/routine`, chạy qua `Commands.run` rồi trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat. 404 trên server công ty (không có routine ở đó).
 
 ## /learn: hội thoại thành skill
 

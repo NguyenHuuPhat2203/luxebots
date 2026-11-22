@@ -20,7 +20,7 @@ import type { Inbox } from "../inbox.ts";
 import { type Orchestrator, type UiLog, waitingGate } from "../orchestrator/index.ts";
 import { SEARCH } from "../orchestrator/store.ts";
 import type { Routines } from "../routines.ts";
-import { EFFORTS, type Settings, TTLS } from "../settings.ts";
+import { ALIASES, EFFORTS, type Settings, TTLS } from "../settings.ts";
 import * as stats from "../stats.ts";
 import { USAGE as STEER_USAGE, type Steer } from "../steer.ts";
 
@@ -480,6 +480,34 @@ export class Commands {
       await say(s.describe());
     }
   }
+}
+
+/** What the Models tab shows: every role and subagent with its override, and the choices. */
+export function settingsStatus(s: Settings): {
+  roles: {
+    name: string;
+    subagent: boolean;
+    codex: boolean;
+    model: string | null;
+    effort: string | null;
+  }[];
+  models: string[];
+  efforts: string[];
+  cache: string | null;
+} {
+  const row = (name: string, subagent: boolean) => {
+    const { model, effort } = s.role(name);
+    return { name, subagent, codex: model !== null && isCodex(model), model, effort };
+  };
+  return {
+    roles: [
+      ...Object.values(Role).map((r) => row(r, false)),
+      ...CREW.map((c) => row(c.name, true)),
+    ],
+    models: Object.values(ALIASES),
+    efforts: [...EFFORTS],
+    cache: s.cacheTtl(),
+  };
 }
 
 /** Python's `repr` of a str the human typed. */

@@ -34,7 +34,7 @@ Quay lại [core.md](core.md).
 - Login Claude Code của host (`~/.claude`) không bị đọc hay sửa: mọi lệnh `claude` chạy với `CLAUDE_CONFIG_DIR` riêng.
 - `/logout` đăng xuất cách đang dùng.
 - Lệnh `/` không vào log, không echo key.
-- `/v1/chat/completions` từ chối tin bắt đầu bằng `/` hoặc `sk-ant-` (400); Agent mode bọc tin trong `<userRequest>`, server chỉ lấy phần đó.
+- `/v1/chat/completions` từ chối tin bắt đầu bằng `/login`, `/code` hoặc chứa `sk-ant-` (400), và cho biết Copilot có thể đã gửi tin đầu lên GitHub để đặt tiêu đề (xem [vscode.md](vscode.md)); Agent mode bọc tin trong `<userRequest>`, server chỉ lấy phần đó.
 
 ## /settings
 
@@ -44,6 +44,14 @@ Quay lại [core.md](core.md).
 - `/settings <role> codex` hoặc `codex:<model>`: role chỉ đọc (business-analyst, tech-lead, quality-assurance, devops-engineer, router) chạy trên Codex CLI, dùng login Codex của người dùng ở `~/.codex`; coder và crew bị từ chối. Xem "Codex" trong [agents.md](agents.md).
 - Ưu tiên khi spawn: override của role > model chọn ở composer > model của feature; áp cho role trong flow và subagent của lead (`Subagent.model/effort` → `AgentDefinition`).
 - `/settings cache 1h|5m|default`: prompt cache của hội thoại agent (feature và developer ở lobby) sống bao lâu, qua biến `CLAUDE_CODE_PROMPT_CACHE_TTL` của Claude Code. `default` để Claude Code tự chọn: một giờ khi dùng subscription trong hạn mức, năm phút với API key. Cache một giờ ghi đắt hơn (2× giá input so với 1,25×); `/stats` tính giùm có đáng không. Xem "Cache" trong [harness-loop.md](harness-loop.md).
+
+### API của hai mục Account và Models
+
+(2026-11-22, `server.ts` `area`, `commands.settingsStatus`; chỉ admin, người khác nhận 403)
+
+- `GET /api/account` → `{logged_in, method: "subscription"|"api key"|"none", email, rate_limit}`: `method` từ `ClaudeAuth.usingApiKey()` và `logged_in`, `email` từ `auth.status()` khi đã đăng nhập. Không bao giờ có key.
+- `GET /api/settings` → `{roles: [{name, subagent, codex, model, effort}], models, efforts, cache}`.
+- `POST` của mỗi route nhận `{command}` là cả dòng lệnh có `/` và trả `{reply, status}`: `/api/account` nhận `/login`, `/code`, `/logout`; `/api/settings` nhận `/settings`. Từ đầu khác thì 400. Lệnh chạy qua đúng `Commands.run` như ô chat; khác ở chỗ câu trả lời được thu lại (tham số `say` của `commands()`) thay vì đăng vào chat, nên không vào log.
 
 ## Quota
 

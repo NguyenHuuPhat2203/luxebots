@@ -96,6 +96,8 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 
 `/inbox [mock | setup <client-id> <tenant-id> | login | on | off | skip [<chữ>] | unskip <chữ> | keep <ngày> | slack <url>|off]` (`Inbox.command`); đổi nguồn thì xoá mail và cursor của nguồn cũ. Việc khác hỏi bằng lời (xem "Agent inbox").
 
+API (2026-11-22; personal install, 404 trên server công ty): `GET /api/inbox` → `Inbox.status()` = `{source, owner, on, digest_at, interval_s, keep_days, skip, slack: bool, cost_usd}`, không có URL Slack, URL hay header MCP. `POST /api/inbox` nhận `{command}` bắt đầu bằng `/inbox` **và có đối số** (`/inbox` trơn là một lần fetch, không phải cài đặt: 400), chạy qua `Commands.run` rồi trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat. VS Code từ chối URL Slack: xem [vscode.md](vscode.md).
+
 ### Phụ thuộc và kiểm chứng
 
 Phụ thuộc: `@modelcontextprotocol/sdk` (gọi MCP server bằng code); mã hoá token dùng DPAPI qua `powershell.exe` trên Windows, nơi khác chỉ có quyền file.

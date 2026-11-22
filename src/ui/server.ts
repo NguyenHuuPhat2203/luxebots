@@ -47,10 +47,11 @@ import { Roster } from "../roster.ts";
 import { ROUTINES_CHAT, Routines } from "../routines.ts";
 import { JsonSessionStore } from "../sessions.ts";
 import { EFFORTS, Settings } from "../settings.ts";
+import { card } from "../stats.ts";
 import { Steer } from "../steer.ts";
 import { LOCAL, type User, type Users } from "../users.ts";
 import type { Hub } from "./chat_bridge.ts";
-import { Commands } from "./commands.ts";
+import { Commands, settingsStatus } from "./commands.ts";
 import { DiscordChat } from "./discord_chat.ts";
 import { ASK, Bridge, NO_TOOLS, type OutCall, remoteNote, toolkit, WAIT } from "./editor_tools.ts";
 import { TelegramChat } from "./telegram_chat.ts";
@@ -58,6 +59,9 @@ import { TelegramChat } from "./telegram_chat.ts";
 export const DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
 export const COOKIE = "luxebots_key"; // company server: the web UI's personal key
 const CLOCK = 5; // seconds between two looks at what is due (the inbox's fetch, the routines)
+/** Ends every refusal of a secret on the editor path. */
+const LEAKED =
+  "In a chat's first message Copilot may already have sent it to GitHub to title the chat: replace it.";
 
 /** A pending job the server can watch and stop: `Handle` (`asyncio.Task`) or several of them. */
 interface Job {
@@ -1117,7 +1121,12 @@ export function createApp(
    * editor's response stays open for it); else it runs on after the command returns.
    * `signal` stops a command that waits.
    */
-  function commands(p: Project, wait = false, signal?: AbortSignal): Commands {
+  function commands(
+    p: Project,
+    wait = false,
+    signal?: AbortSignal,
+    say?: (text: string) => Promise<void>,
+  ): Commands {
     async function develop(chat: string, text: string, kit: Toolkit | null): Promise<void> {
       const turn = p.lobby.develop(text, { chat, kit });
       if (wait) {
@@ -1135,7 +1144,7 @@ export function createApp(
       p.orch.settings,
       p.context,
       p.orch,
-      (chat, text) => p.channel.notify(chat, text),
+      (chat, text) => (say ? say(text) : p.channel.notify(chat, text)),
       (fid) => p.channel.push({ type: "reset", feature_id: fid }),
       {
         inbox,
@@ -1229,6 +1238,85 @@ export function createApp(
     const reply = await a[app].command(body.command);
     sendJson(res, { reply, status: a[app].status() });
   }
+
+  /**
+   * One Settings area: GET its structured status; POST `{command}` runs that one line
+   * through `Commands` (same code as the chat box) and answers `{reply, status}`. The
+   * reply is collected, not posted to a chat. `commands` are the first words it accepts;
+   * `here` false = 404 (not on a company server); `admin` = 403 for others.
+   */
+  function area(spec: {
+    commands: string[];
+    status(p: Project): unknown | Promise<unknown>;
+    admin?: boolean;
+    here?(p: Project): boolean;
+    accepts?(command: string): boolean;
+  }): { get: Route[2]; post: Route[2] } {
+    const refused = (req: Req, res: ServerResponse): boolean => {
+      if (spec.admin && !req.user.admin) {
+        sendJson(res, { error: "this is for the server's admin" }, 403);
+      } else if (spec.here && !spec.here(cur(req))) {
+        sendJson(res, { error: "not available on a company server" }, 404);
+      } else return false;
+      return true;
+    };
+    return {
+      get: async (req, res) => {
+        if (refused(req, res)) return;
+        sendJson(res, await spec.status(cur(req)));
+      },
+      post: async (req, res) => {
+        if (refused(req, res)) return;
+        const body = await req.json();
+        const command = typeof body?.command === "string" ? body.command.trim() : "";
+        const first = command.split(/\s+/)[0];
+        if (!spec.commands.includes(first) || (spec.accepts && !spec.accepts(command))) {
+          return sendJson(res, { error: `not a command of this area: ${first}` }, 400);
+        }
+        const p = cur(req);
+        const said: string[] = [];
+        const collect = async (t: string) => void said.push(t);
+        await commands(p, false, undefined, collect).run(command, "", nothing, req.user.admin);
+        sendJson(res, { reply: said.join("\n"), status: await spec.status(p) });
+      },
+    };
+  }
+
+  const account = area({
+    commands: ["/login", "/code", "/logout"],
+    admin: true,
+    status: async (p) => {
+      const s = await auth.status();
+      const logged_in = Boolean(s.loggedIn);
+      return {
+        logged_in,
+        method: auth.usingApiKey() ? "api key" : logged_in ? "subscription" : "none",
+        email: logged_in && typeof s.email === "string" ? s.email : "",
+        rate_limit: p.orch.rateLimit,
+      };
+    },
+  });
+  const modelSettings = area({
+    commands: ["/settings"],
+    admin: true,
+    status: (p) => settingsStatus(p.orch.settings),
+  });
+  const inboxArea = area({
+    commands: ["/inbox"],
+    here: () => inbox !== null,
+    accepts: (c) => c.split(/\s+/).length > 1, // a bare /inbox is a fetch, not a setting
+    status: () => inbox?.status(),
+  });
+  const routinesArea = area({
+    commands: ["/routine"],
+    here: (p) => p.routines !== null,
+    status: (p) => p.routines?.status(),
+  });
+  const scorecardArea = area({
+    commands: ["/steer"],
+    accepts: (c) => c === "/steer", // only the report; `/steer apply` starts a developer turn
+    status: (p) => ({ stats: card(p.orch), steer: p.steer?.status() ?? [] }),
+  });
 
   async function status(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
@@ -1549,25 +1637,20 @@ export function createApp(
 
     const said = lastUserText(messages);
     if (!said) return sendJson(res, { error: "no user message" }, 400);
-    // Never through the editor: a key or an OAuth code (Copilot also sends the message
-    // to GitHub's own model to title the chat). Other /commands run in this chat.
-    if (
-      said.includes("sk-ant-") ||
-      ["/login", "/code"].includes(said.split(/\s+/).filter(Boolean)[0])
-    ) {
-      return sendJson(
-        res,
-        { error: "luxebots: /login, /code and keys go in the web UI, not the editor" },
-        400,
-      );
-    }
+    // Never through the editor: a key, an OAuth code, a bot token or a Slack webhook URL.
+    // Copilot titles a new chat from its first message before it calls us, so this keeps
+    // the secret out of the harness (and tells the human), not out of GitHub's model.
+    // Other /commands run in this chat.
     const [word, sub] = said.split(/\s+/).filter(Boolean);
+    const refuse = (error: string) => sendJson(res, { error: `luxebots: ${error} ${LEAKED}` }, 400);
+    if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
+      return refuse("/login, /code and keys go in the web UI, not the editor.");
+    }
     if (["/telegram", "/discord"].includes(word) && sub === "token") {
-      return sendJson(
-        res,
-        { error: "luxebots: bot tokens go in the web UI (Connections), not the editor" },
-        400,
-      );
+      return refuse("bot tokens go in the web UI (Connections), not the editor.");
+    }
+    if (said.includes("hooks.slack.com/")) {
+      return refuse("Slack webhook URLs go in the web UI (Settings), not the editor.");
     }
     if (!(await auth.loggedIn())) {
       return sendJson(res, { error: "luxebots: not logged in" }, 409);
@@ -1730,6 +1813,16 @@ export function createApp(
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, authed(shot)],
     [["GET"], /^\/api\/log$/, authed(channelLog)],
     [["GET"], /^\/api\/status$/, authed(status)],
+    [["GET"], /^\/api\/account$/, authed(account.get)],
+    [["POST"], /^\/api\/account$/, authed(account.post)],
+    [["GET"], /^\/api\/settings$/, authed(modelSettings.get)],
+    [["POST"], /^\/api\/settings$/, authed(modelSettings.post)],
+    [["GET"], /^\/api\/inbox$/, authed(inboxArea.get)],
+    [["POST"], /^\/api\/inbox$/, authed(inboxArea.post)],
+    [["GET"], /^\/api\/routines$/, authed(routinesArea.get)],
+    [["POST"], /^\/api\/routines$/, authed(routinesArea.post)],
+    [["GET"], /^\/api\/scorecard$/, authed(scorecardArea.get)],
+    [["POST"], /^\/api\/scorecard$/, authed(scorecardArea.post)],
     [["GET"], /^\/api\/connections$/, authed(connections)],
     [["POST"], /^\/api\/connections\/(?<app>[^/]+)$/, authed(connect)],
     [["POST"], /^\/api\/project$/, authed(switchProject)],

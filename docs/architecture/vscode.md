@@ -85,8 +85,9 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 (2026-11-11, `chatCompletions`):
 
 - Tin bắt đầu bằng `/` chạy `Commands.run(text, chat)` của project đó trong chat VS Code; câu trả lời (note) stream về Copilot và nằm trong log chat nên web UI cũng thấy; lệnh không ghi thành dòng `human` (như web).
-- Vẫn từ chối (400) `/login`, `/code` và mọi tin chứa `sk-ant-`: Copilot gửi tin lên model của GitHub để đặt tiêu đề/đoán ý định, key sẽ rời máy.
-- Cũng từ chối (400) `/telegram token …` và `/discord token …` với câu "luxebots: bot tokens go in the web UI (Connections), not the editor", trước mọi việc khác: token bot rời máy theo cùng đường. Các lệnh con khác (`allow`, `deny`, `ignore`, `on`, `off`, `disconnect`) vẫn chạy từ editor.
+- Vẫn từ chối (400) `/login`, `/code` và mọi tin chứa `sk-ant-`, trước mọi việc khác. Guard giữ bí mật **ngoài harness** (không chạy lệnh, không ghi log) và báo người dùng; nó không giữ được bí mật ngoài GitHub: Copilot đặt tiêu đề chat mới từ tin đầu tiên trước khi gọi server, nên tin đầu đã có thể tới model của GitHub. Mọi câu từ chối bí mật có chung đoạn cuối `LEAKED` nói điều đó và bảo thay bí mật ("replace it").
+- Cũng từ chối (400) `/telegram token …` và `/discord token …` với câu "luxebots: bot tokens go in the web UI (Connections), not the editor." + đoạn cuối chung: token bot vào harness theo cùng đường. Các lệnh con khác (`allow`, `deny`, `ignore`, `on`, `off`, `disconnect`) vẫn chạy từ editor.
+- Cũng từ chối (400) mọi tin chứa `hooks.slack.com/` ("luxebots: Slack webhook URLs go in the web UI (Settings), not the editor." + đoạn cuối chung), dù là `/inbox slack …`, `/routine slack …` hay lời thường: URL webhook là bí mật (ai có nó cũng gửi được vào kênh). Không chạy gì; guard không giữ được URL ngoài GitHub, chỉ giữ nó ngoài harness.
 - `/clear`, `/new`, `/help` có thể bị chính VS Code giữ lại; chat Copilot mới đã là session mới.
 - Thay cho ô tìm và nút sách của web UI (2026-11-17):
   - `/search <text>`: dòng khớp của mọi chat và feature (`UiLog.search`), mỗi dòng kèm tên chat; câu trả lời bắt đầu bằng `/search ` và search bỏ qua note đó, nếu không lần tìm sau sẽ thấy chính câu trả lời trước.
