@@ -13,9 +13,9 @@
  */
 import { randomInt } from "node:crypto";
 import { abortable, isAbort, sleep } from "../aio.ts";
-import { isOSError } from "../compat.ts";
+import { isOSError, pieces } from "../compat.ts";
 import type { Image } from "../domain.ts";
-import { Bot, html, pieces } from "../telegram.ts";
+import { Bot, html, LIMIT } from "../telegram.ts";
 import { ChatBridge, DIGITS, errorText, type Hub, type Json, type Out } from "./chat_bridge.ts";
 import type { TelegramCommand } from "./commands.ts";
 
@@ -213,7 +213,7 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
   // -- out ------------------------------------------------------------------------------
 
   protected split(text: string): string[] {
-    return pieces(text);
+    return pieces(text, LIMIT);
   }
 
   protected async writing(chat: string, out: Out, tail: string, running: boolean): Promise<void> {

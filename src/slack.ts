@@ -4,7 +4,7 @@
  * back. The URL is the secret (whoever holds it can post to that channel): it is kept in the
  * harness's home and never echoed.
  */
-import { OSError, ValueError } from "./compat.ts";
+import { OSError, reason, ValueError } from "./compat.ts";
 
 export const PREFIX = "https://hooks.slack.com/services/";
 
@@ -38,8 +38,7 @@ export async function post(url: string, text: string): Promise<void> {
   } catch (e) {
     if (e instanceof ValueError) throw e;
     // The URL is the secret: a network error is reported without it.
-    const cause = (e as { cause?: { message?: string } }).cause?.message ?? (e as Error).message;
-    throw new OSError(`Slack unreachable: ${cause}`);
+    throw new OSError(`Slack unreachable: ${reason(e)}`);
   }
   const said = (await res.text()).trim().slice(0, 200);
   if (!res.ok) throw new OSError(`Slack answered ${res.status} ${said}`.trim());

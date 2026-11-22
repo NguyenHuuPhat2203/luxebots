@@ -3,7 +3,7 @@
  * resume) over the platform WebSocket, and the cut of a reply into 2000-character
  * messages. The token is the secret (whoever holds it is the bot): it stays out of every error.
  */
-import { OSError } from "./compat.ts";
+import { OSError, reason } from "./compat.ts";
 
 export const API = "https://discord.com/api/v10";
 export const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
@@ -12,11 +12,6 @@ export const LIMIT = 2000; // characters per message
 
 const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]); // the token or the request is wrong: retrying cannot help
 const NOT_RESUMABLE = new Set([4007, 4009]);
-
-/** Why a network call failed, without the URL. */
-function reason(e: unknown): string {
-  return (e as { cause?: { message?: string } }).cause?.message ?? (e as Error).message;
-}
 
 /** Waits `ms`; returns early when `signal` aborts. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -257,21 +252,4 @@ export class Gateway {
   }
 
   private period = 41_250;
-}
-
-/**
- * `text` in messages of at most `limit` characters, cut at a line end when one is near.
- * ponytail: a cut inside a code block shows its fences as text; split by block if it shows.
- */
-export function pieces(text: string, limit = LIMIT): string[] {
-  const out: string[] = [];
-  while (text.length > limit) {
-    let cut = text.lastIndexOf("\n", limit - 1);
-    if (cut < Math.floor(limit / 2)) cut = -1;
-    cut = cut > 0 ? cut + 1 : limit;
-    if (cut === limit && /[\ud800-\udbff]/.test(text[cut - 1])) cut--; // not inside a surrogate pair
-    out.push(text.slice(0, cut));
-    text = text.slice(cut);
-  }
-  return text.trim().length > 0 ? [...out, text] : out;
 }

@@ -4,7 +4,7 @@
  * is random (256 bits), so a plain hash is enough: there is no password to guess.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex, ValueError } from "./compat.ts";
 
@@ -34,7 +34,9 @@ export class Users {
 
   private save(data: Data): void {
     mkdirSync(path.dirname(this.path), { recursive: true });
-    writeFileSync(this.path, JSON.stringify(data, null, 1), "utf-8");
+    const tmp = `${this.path}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data, null, 1), "utf-8");
+    renameSync(tmp, this.path); // a crash mid-write never leaves half a file
   }
 
   /**

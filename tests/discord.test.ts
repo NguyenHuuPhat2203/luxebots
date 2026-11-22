@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { OSError } from "../src/compat.ts";
-import { Gateway, pieces, Rest, type WebSocketLike } from "../src/discord.ts";
+import { OSError, pieces } from "../src/compat.ts";
+import { Gateway, LIMIT, Rest, type WebSocketLike } from "../src/discord.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 
@@ -158,10 +158,10 @@ test("test_rest_headers_retry_after_429_and_errors_without_token", async () => {
 
 test("test_pieces_cut_at_line_ends_within_2000", () => {
   const text = "line\n".repeat(1000);
-  const parts = pieces(text);
+  const parts = pieces(text, LIMIT);
   assert.ok(parts.length > 1);
   assert.ok(parts.join("") === text && parts.every((x) => x.length <= 2000 && x.endsWith("\n")));
-  assert.deepEqual(pieces("short"), ["short"]);
+  assert.deepEqual(pieces("short", LIMIT), ["short"]);
 });
 
 test("test_gateway_events_run_in_order_one_at_a_time", async () => {
@@ -242,7 +242,7 @@ test("test_gateway_garbage_frame_closes_for_resume", async () => {
 
 test("test_pieces_never_split_a_surrogate_pair", () => {
   const text = `${"a".repeat(1999)}\u{1F600}tail`;
-  const parts = pieces(text);
+  const parts = pieces(text, LIMIT);
   assert.equal(parts.join(""), text);
   assert.ok(parts.every((x) => x.length <= 2000 && !/[\ud800-\udbff]$/.test(x)));
 });

@@ -171,3 +171,26 @@ export function comparePaths(a: string, b: string): number {
   const [x, y] = process.platform === "win32" ? [a.toLowerCase(), b.toLowerCase()] : [a, b];
   return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0;
 }
+
+/** Why a network call failed, without the URL (it can hold the token). */
+export function reason(e: unknown): string {
+  return (e as { cause?: { message?: string } }).cause?.message ?? (e as Error).message;
+}
+
+/**
+ * `text` in messages of at most `limit` characters, cut at a line end when one is near,
+ * never inside a surrogate pair.
+ * ponytail: a cut inside a code block shows its fences as text; split by block if it shows.
+ */
+export function pieces(text: string, limit: number): string[] {
+  const out: string[] = [];
+  while (text.length > limit) {
+    let cut = text.lastIndexOf("\n", limit - 1);
+    if (cut < Math.floor(limit / 2)) cut = -1;
+    cut = cut > 0 ? cut + 1 : limit;
+    if (cut === limit && /[\ud800-\udbff]/.test(text[cut - 1])) cut--; // not inside a surrogate pair
+    out.push(text.slice(0, cut));
+    text = text.slice(cut);
+  }
+  return text.trim().length > 0 ? [...out, text] : out;
+}

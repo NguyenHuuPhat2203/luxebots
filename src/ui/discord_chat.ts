@@ -13,8 +13,8 @@
  * the VS Code path.
  */
 import { sleep } from "../aio.ts";
-import { isOSError } from "../compat.ts";
-import { DIRECT_MESSAGES, Gateway, pieces, Rest } from "../discord.ts";
+import { isOSError, pieces } from "../compat.ts";
+import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import type { Image } from "../domain.ts";
 import { ChatBridge, DIGITS, errorText, type Hub, type Json, type Out } from "./chat_bridge.ts";
 import type { DiscordCommand } from "./commands.ts";
@@ -278,7 +278,7 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   // -- out ------------------------------------------------------------------------------
 
   protected split(text: string): string[] {
-    return pieces(text);
+    return pieces(text, LIMIT);
   }
 
   private async post(channel: string, content: string, components?: Json[]): Promise<Json> {
