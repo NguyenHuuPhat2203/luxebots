@@ -246,3 +246,20 @@ test("test_pieces_never_split_a_surrogate_pair", () => {
   assert.equal(parts.join(""), text);
   assert.ok(parts.every((x) => x.length <= 2000 && !/[\ud800-\udbff]$/.test(x)));
 });
+
+test("test_gateway_shows_a_drop_it_retries_and_clears_it_when_connected_again", async () => {
+  const { gw, sockets, ac, done } = rig();
+  const a = sockets[0];
+  a.recv({ op: 10, d: { heartbeat_interval: 10 } });
+  a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
+  assert.equal(gw.error, "");
+  a.emit("close", { code: 1006 });
+  await until(() => sockets.length >= 2, "a second socket");
+  assert.equal(gw.error, "closed 1006, reconnecting");
+  const b = sockets[1];
+  b.recv({ op: 10, d: { heartbeat_interval: 10 } });
+  b.recv({ op: 0, s: 2, t: "RESUMED", d: {} });
+  assert.equal(gw.error, ""); // connected again
+  ac.abort();
+  await done;
+});

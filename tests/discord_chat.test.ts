@@ -39,6 +39,7 @@ class FakeRest implements RestApi {
   downloads: string[] = [];
   token = "";
   n = 0;
+  noApp = false; // `GET /applications/@me` fails
 
   /** A client for `token`: a new object over the same record, as `new Rest(token)` is. */
   make = (token: string): FakeRest => {
@@ -53,6 +54,10 @@ class FakeRest implements RestApi {
     this.calls.push([method, path, body]);
     if (path === "/users/@me") return { username: "crewbot" };
     if (path === "/users/@me/channels") return { id: "dm9" };
+    if (path === "/applications/@me") {
+      if (this.noApp) throw new OSError("Discord answered 403 Forbidden");
+      return { id: "4242" };
+    }
     return { id: `m${++this.n}` };
   }
 
@@ -83,6 +88,7 @@ class FakeGateway {
   made = 0;
   closed = 0;
   feed: ((type: string, data: Json) => Promise<void>) | null = null;
+  last: GatewayApi | null = null; // the session made last
   failWith = "";
 
   make = (_token: string, onEvent: (type: string, data: Json) => Promise<void>): GatewayApi => {
@@ -102,6 +108,7 @@ class FakeGateway {
         this.closed++;
       },
     };
+    this.last = g;
     return g;
   };
 }
@@ -283,16 +290,16 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.equal(reject.style, 4);
 
   // a stranger's press does nothing
-  await dc.event("INTERACTION_CREATE", press(approve.custom_id, { user: { id: "999" } }));
+  await dc.interact(press(approve.custom_id, { user: { id: "999" } }));
   assert.deepEqual(rest.answers().at(-1), {
     type: 4,
     data: { content: "not allowed", flags: 64 },
   });
   assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
 
-  await dc.event("INTERACTION_CREATE", press(approve.custom_id));
+  await dc.interact(press(approve.custom_id));
   assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
-  await dc.event("INTERACTION_CREATE", press(approve.custom_id)); // again: nothing more happens
+  await dc.interact(press(approve.custom_id)); // again: nothing more happens
   assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
   await p.orch.waitIdle();
   await settle(dc);
@@ -303,14 +310,14 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   // Reject opens a modal; a closed modal leaves the buttons working
   const [, reject2] = slip();
   const key = reject2.custom_id.slice(1);
-  await dc.event("INTERACTION_CREATE", press(reject2.custom_id));
+  await dc.interact(press(reject2.custom_id));
   const modal = rest.answers().at(-1) as Json;
   assert.equal(modal.type, 9);
   assert.equal(modal.data.custom_id, `why${key}`);
   const input = modal.data.components[0].components[0];
   assert.equal(input.style, 2);
   assert.equal(input.label, "What should change?");
-  await dc.event("INTERACTION_CREATE", press(reject2.custom_id));
+  await dc.interact(press(reject2.custom_id));
   assert.equal(rest.answers().at(-1)?.type, 9);
   assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
 
@@ -318,7 +325,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
     type: 5,
     data: { custom_id: `why${key}`, components: [{ components: [{ value: "add logout" }] }] },
   });
-  await dc.event("INTERACTION_CREATE", submit);
+  await dc.interact(submit);
   assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
   await p.orch.waitIdle();
   await settle(dc);
@@ -326,7 +333,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.ok(said().includes("plan rejected: add logout"));
 
   // a slip from before a restart: told so, only to the user, and its buttons go
-  await dc.event("INTERACTION_CREATE", press(`a${"0".repeat(8)}`));
+  await dc.interact(press(`a${"0".repeat(8)}`));
   const old = rest.answers().at(-1) as Json;
   assert.equal(old.type, 4);
   assert.equal(old.data.flags, 64);
@@ -356,7 +363,7 @@ test("test_the_stop_button_cancels_the_running_turn", async () => {
     user: { id: ME },
     data: { custom_id: "stop" },
   };
-  await dc.event("INTERACTION_CREATE", stop);
+  await dc.interact(stop);
   assert.equal(aborted, 1);
   assert.equal(rest.answers().at(-1)?.type, 6);
 });
@@ -467,7 +474,7 @@ test("test_every_interaction_gets_one_answer", async () => {
     { ...base, type: 5, data: { custom_id: "other", components: [] } }, // a modal we never opened
     { ...base, type: 2, data: {} }, // not a button or a modal
   ];
-  for (const e of events) await dc.event("INTERACTION_CREATE", e);
+  for (const e of events) await dc.interact(e);
   assert.deepEqual(
     rest.answers().map((a) => a.type),
     [6, 6, 6, 6],
@@ -504,4 +511,123 @@ test("test_a_failed_preview_edit_is_tried_again", async () => {
   now = 2100; // less than 1.5 s later, but the tail never went out
   await dc.flush(CHAT, out);
   assert.equal(rest.to("PATCH", "/channels").at(-1)?.content, "ab");
+});
+
+test("test_an_interaction_is_answered_while_a_message_is_still_being_handled", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const release = Promise.withResolvers<Uint8Array>();
+  rest.download = () => release.promise; // an attachment that is slow to come
+  const image = { url: "https://cdn/a.png", content_type: "image/png" };
+  const message = dc.event("MESSAGE_CREATE", dm(ME, "", { attachments: [image] }));
+  let handled = false;
+  message.then(() => {
+    handled = true;
+  });
+  const press = { id: "i9", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
+  await dc.event("INTERACTION_CREATE", { ...press, data: { custom_id: "stop" } });
+  await sleep(20);
+  assert.equal(handled, false); // the message is still waiting
+  assert.deepEqual(
+    rest.answers().map((a) => a.type),
+    [6], // and the Stop press is answered
+  );
+  release.resolve(new Uint8Array([1]));
+  await message;
+});
+
+test("test_a_failed_answer_leaves_the_slip_and_a_second_click_decides_once", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const decided: [string, boolean][] = [];
+  p.orch.decide = (async (fid: string, approved: boolean) => {
+    decided.push([fid, approved]);
+    return "done";
+  }) as typeof p.orch.decide;
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const ask = { feature_id: "f1", gate: "spec", text: "t" };
+  const out = {
+    lines: new Lines(new Set(), CHAT, true),
+    text: "",
+    turn: null,
+    live: false,
+    slips: [[p, ask]] as Out["slips"],
+  };
+  dc.outs.set(CHAT, out);
+  await dc.flush(CHAT, out);
+  const approve = (rest.posts().at(-1) as Json).components[0].components[0].custom_id;
+  const click = { id: "i5", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
+
+  const call = rest.call.bind(rest);
+  let failing = true;
+  rest.call = async (method, path, body) => {
+    if (failing && path.includes("/callback")) throw new OSError("Discord unreachable: late");
+    return call(method, path, body);
+  };
+  await dc.interact({ ...click, data: { custom_id: approve } });
+  assert.equal(decided.length, 0); // not answered: not decided, and the key is not burned
+  assert.ok(dc.error.startsWith("event:"));
+  failing = false;
+  const again = { ...click, data: { custom_id: approve } };
+  await Promise.all([dc.interact(again), dc.interact(again)]); // two quick clicks
+  assert.deepEqual(decided, [["f1", true]]);
+});
+
+test("test_a_new_token_answers_with_the_invite_link_and_the_steps", async () => {
+  const dir = tmpDir();
+  const hub: Hub = {
+    current: () => {
+      throw new Error("unused");
+    },
+    projects: () => [],
+    command: async () => {},
+    known: () => [],
+    switch: () => {},
+    loggedIn: async () => true,
+    lines: () => new Lines(new Set()),
+  };
+  const rest = new FakeRest();
+  const dc = new DiscordChat(dir, hub, { rest: rest.make, gateway: new FakeGateway().make });
+  const none = await dc.command("");
+  assert.ok(none.includes("Interactions Endpoint") && none.includes("send it a message"));
+  const said = await dc.command("token 123.good");
+  assert.ok(said.startsWith("connected as @crewbot."));
+  assert.ok(
+    said.includes("https://discord.com/oauth2/authorize?client_id=4242&scope=bot&permissions=0"),
+  );
+  assert.ok(said.includes("send it a message") && said.includes("/discord allow <id>"));
+  assert.ok(!said.includes("123.good"));
+  assert.ok((await dc.command("")).includes("To reach it"));
+
+  // the application call fails: the token is kept, the steps come without the link
+  rest.noApp = true;
+  const bare = await dc.command("token 456.good");
+  assert.ok(!bare.includes("oauth2") && bare.includes("send it a message"));
+  assert.ok(!bare.includes("456.good"));
+  assert.equal(JSON.parse(readFileSync(path.join(dir, "discord.json"), "utf-8")).token, "456.good");
+});
+
+test("test_a_gateway_drop_shows_in_the_command_and_a_token_change_still_opens_a_session", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, , gateway] = bridge(dir, p, [ME]);
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(20);
+  (gateway.last as GatewayApi).error = "closed 1006, reconnecting";
+  await sleep(650);
+  assert.ok((await dc.command("")).includes("gateway: closed 1006, reconnecting"));
+  (gateway.last as GatewayApi).error = ""; // connected again
+  await sleep(650);
+  assert.ok(!(await dc.command("")).includes("gateway"));
+
+  // a token change while a drop is being retried: the new session opens (not a fatal stop)
+  (gateway.last as GatewayApi).error = "unreachable, reconnecting";
+  await dc.command("token 123.good");
+  for (let i = 0; i < 40 && gateway.made < 2; i++) await sleep(50);
+  assert.equal(gateway.made, 2);
+  assert.ok(!dc.error.startsWith("gateway: unreachable"));
+  stop.abort();
+  await server;
 });

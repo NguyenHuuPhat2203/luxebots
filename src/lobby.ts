@@ -8,8 +8,8 @@
  *
  * A chat is a lobby conversation with its own sessions and log channel: `""` (web default),
  * `web:<hex>` (more web chats), `vscode:<hex>` (one per Copilot conversation),
- * `telegram:<chat>[-<topic>]` (a private chat with the bot). Its cost is not accounted to any
- * feature.
+ * `telegram:<chat>[-<topic>]` (a private chat with the bot), `discord:<channel>` (a DM with
+ * the bot). Its cost is not accounted to any feature.
  */
 import {
   DeskAgent,

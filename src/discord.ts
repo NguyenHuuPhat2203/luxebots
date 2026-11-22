@@ -101,7 +101,7 @@ export interface WebSocketLike {
 }
 
 export class Gateway {
-  /** Why the Gateway stopped for good (a wrong token), "" while it runs. */
+  /** Why the Gateway is not connected: a wrong token (it stopped for good) or a drop it retries; "" while it runs. */
   error = "";
   /** Heartbeat period in ms in place of Discord's; for tests. */
   interval?: number;
@@ -146,6 +146,8 @@ export class Gateway {
         this.error = `Discord closed the connection with ${code}`;
         return;
       }
+      // run only returns for good on abort or a fatal code, so a text here means "trying again"
+      this.error = code === 0 ? "unreachable, reconnecting" : `closed ${code}, reconnecting`;
       if (NOT_RESUMABLE.has(code)) this.forget();
       if (this.invalid) {
         this.invalid = false; // Discord asks for 1-5 s before identifying again
@@ -243,7 +245,10 @@ export class Gateway {
               this.sessionId = p.d.session_id;
               this.resumeUrl = p.d.resume_gateway_url;
             }
-            if (p.t === "READY" || p.t === "RESUMED") this.failures = 0;
+            if (p.t === "READY" || p.t === "RESUMED") {
+              this.failures = 0;
+              this.error = ""; // connected again
+            }
             this.queue = this.queue.then(() => this.onEvent(p.t as string, p.d)).catch(() => {}); // a handler's failure must not drop the connection
             break;
         }

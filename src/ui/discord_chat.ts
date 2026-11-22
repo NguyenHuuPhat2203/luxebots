@@ -49,6 +49,10 @@ interface Live {
 
 const STOP = [{ type: 1, components: [{ type: 2, style: 2, label: "Stop", custom_id: "stop" }] }];
 const NO_MENTION = { parse: [] };
+// A bot shares no server with its owner, so it cannot be messaged until it joins one.
+const REACH =
+  " the bot to a server you are in (it needs no permissions), open its profile there and send it" +
+  " a message: it answers with your id, then /discord allow <id>.";
 
 export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   rest: RestApi | null;
@@ -56,7 +60,10 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   clock: () => number = () => performance.now();
 
   protected readonly noBot =
-    "Discord: no bot yet. Make one in the Discord developer portal, then /discord token <it>";
+    "Discord: no bot yet. Make one in the Discord developer portal (no privileged intent and no" +
+    " Interactions Endpoint URL needed), then /discord token <it>: the reply has its invite link." +
+    " Add" +
+    REACH;
   protected readonly hello = null;
 
   private readonly makeRest: (token: string) => RestApi;
@@ -65,6 +72,7 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly taken = new Set<string>(); // slip keys already answered
+  private appId = ""; // the bot's application, for its invite link
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
     super(root, hub, "discord");
@@ -97,40 +105,60 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
       const end = new AbortController();
       const abort = () => end.abort();
       signal.addEventListener("abort", abort);
+      const gateway = this.makeGateway(this.token, (type, data) => this.event(type, data));
       const watch = setInterval(() => {
         if (this.rest !== rest || !this.config.on) end.abort();
+        // a drop it is retrying shows in /discord while it lasts
+        const live = gateway.error ? `gateway: ${gateway.error}` : "";
+        if (live || this.error.startsWith("gateway")) this.error = live;
       }, 500);
-      const gateway = this.makeGateway(this.token, (type, data) => this.event(type, data));
       try {
         await gateway.run(end.signal);
       } finally {
         clearInterval(watch);
         signal.removeEventListener("abort", abort);
+        if (this.error.startsWith("gateway")) this.error = "";
       }
       if (signal.aborted) return;
-      if (gateway.error) {
-        // a wrong token: retrying cannot help until there is another
+      // the run ends for good only on abort or a fatal close: a wrong token, retrying cannot help
+      if (gateway.error && !end.signal.aborted) {
         this.error = `gateway: ${gateway.error}`;
         while (this.rest === rest) await sleep(2000, signal);
       }
     }
   }
 
-  /** One Gateway event. A failure is told to the chat it came from, never stops the bot. */
+  /**
+   * One Gateway event. A message failing is told to its chat, never stops the bot. An
+   * interaction is not awaited: the Gateway hands events over one at a time, and Discord wants
+   * its answer within 3 s, which a slow message ahead of it would use up.
+   */
   async event(type: string, d: Json): Promise<void> {
-    if (d.guild_id && type === "MESSAGE_CREATE") return; // DMs only
+    if (type === "INTERACTION_CREATE") {
+      void this.interact(d);
+      return;
+    }
+    if (type !== "MESSAGE_CREATE" || d.guild_id) return; // DMs only
     try {
-      if (type === "MESSAGE_CREATE") await this.message(d);
-      else if (type === "INTERACTION_CREATE") await this.interaction(d);
+      await this.message(d);
     } catch (e) {
       this.error = `event: ${errorText(e)}`;
-      if (type === "MESSAGE_CREATE" && d.channel_id) {
+      if (d.channel_id) {
         try {
           await this.post(String(d.channel_id), `failed: ${errorText(e)}`);
         } catch {
           // the chat cannot be told either
         }
       }
+    }
+  }
+
+  /** One interaction, answered; a failure is recorded, never thrown. */
+  async interact(d: Json): Promise<void> {
+    try {
+      await this.interaction(d);
+    } catch (e) {
+      this.error = `event: ${errorText(e)}`;
     }
   }
 
@@ -188,14 +216,16 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
         await this.answer(d, 6);
         this.stop(chat);
       } else if (id[0] === "a") {
-        const slip = this.takeSlip(id.slice(1));
-        if (slip === undefined) {
-          if (this.taken.has(id.slice(1))) await this.answer(d, 7, { components: [] });
+        const key = id.slice(1);
+        if (this.slip(key) === undefined) {
+          if (this.taken.has(key)) await this.answer(d, 7, { components: [] });
           else await this.restart(d);
           return;
         }
-        this.taken.add(id.slice(1));
-        await this.answer(d, 7, { components: [] }); // the buttons go: one answer per slip
+        await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
+        const slip = this.takeSlip(key);
+        if (slip === undefined) return; // another click decided it meanwhile
+        this.taken.add(key);
         await this.decide(slip[0], slip[1], slip[2], true, "");
       } else if (id[0] === "r") {
         const slip = this.slip(id.slice(1));
@@ -227,15 +257,16 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
       }
     } else if (d.type === 5 && id.startsWith("why")) {
       const key = id.slice(3);
-      const slip = this.takeSlip(key);
-      if (slip === undefined) {
+      if (this.slip(key) === undefined) {
         if (this.taken.has(key)) await this.answer(d, 6);
         else await this.restart(d);
         return;
       }
-      this.taken.add(key);
       const reason: string = d.data.components?.[0]?.components?.[0]?.value ?? "";
-      await this.answer(d, 7, { components: [] });
+      await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
+      const slip = this.takeSlip(key);
+      if (slip === undefined) return; // another submit decided it meanwhile
+      this.taken.add(key);
       await this.decide(slip[0], slip[1], slip[2], false, reason);
     } else {
       await this.answer(d, 6); // every interaction gets one answer
@@ -346,6 +377,27 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
     const me = await rest.call("GET", "/users/@me");
     this.rest = rest;
     this.token = token;
+    try {
+      this.appId = String((await rest.call("GET", "/applications/@me")).id);
+    } catch (e) {
+      if (!isOSError(e)) throw e;
+      this.appId = ""; // the token is good: the steps come without the link
+    }
     return me.username;
+  }
+
+  /** A new token's reply carries the steps to reach the bot; so does the status while nobody is allowed. */
+  override async command(arg: string): Promise<string> {
+    const said = await super.command(arg);
+    if (said.startsWith("connected as @")) {
+      const invite = this.appId
+        ? `Invite link: https://discord.com/oauth2/authorize?client_id=${this.appId}&scope=bot&permissions=0\nOpen it and add`
+        : "Add";
+      return `connected as @${this.config.name}. ${invite}${REACH}`;
+    }
+    if (said.startsWith("Discord @") && this.config.allow.length === 0) {
+      return `${said}. To reach it: add${REACH}`;
+    }
+    return said;
   }
 }

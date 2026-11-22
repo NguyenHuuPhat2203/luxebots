@@ -48,9 +48,14 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 
 **Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
 
-**Cài:** tạo bot trong Discord developer portal; `/discord token <token>` ở web UI hoặc VS Code (kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token); nhắn bot, bot trả id; `/discord allow <id>`. User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `on`/`off`, `reports on|off`.
+**Cài:**
+1. Tạo ứng dụng và bot trong Discord developer portal. Không cần intent đặc quyền nào và không cần Interactions Endpoint URL (nút và modal đến qua Gateway).
+2. `/discord token <token>` ở web UI hoặc VS Code: kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token. Rồi `GET /applications/@me` lấy id ứng dụng và trả link mời `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=0` (gọi lỗi thì vẫn lưu token, trả các bước không có link).
+3. Bot mới chưa chung server nào với người dùng nên chưa nhắn riêng được (và report DM lỗi 50007): mở link, thêm bot vào một server bạn có mặt (không cần quyền gì), mở hồ sơ bot ở đó rồi nhắn cho nó; bot trả id; `/discord allow <id>`. Các bước này cũng nằm trong câu trả lời khi chưa có bot và trong `/discord` khi chưa ai được phép.
 
-**Nhận:** `serve` chạy một `Gateway` cho mỗi token (intent `DIRECT_MESSAGES`), nghe `MESSAGE_CREATE` và `INTERACTION_CREATE`. Token đổi hoặc `off` thì phiên cũ đóng, phiên mới mở trong khoảng 0,5 s. Gateway dừng vì token sai (4004…) thì ghi `gateway: …`, không thử lại tới khi có token mới. Tắt server thì abort đóng websocket, không treo. Ảnh: attachment có `content_type` `image/*`, tải bằng `Rest.download` (CDN không cần token).
+User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `on`/`off`, `reports on|off`.
+
+**Nhận:** `serve` chạy một `Gateway` cho mỗi token (intent `DIRECT_MESSAGES`), nghe `MESSAGE_CREATE` và `INTERACTION_CREATE`. Gateway giao event từng cái một, nên `INTERACTION_CREATE` không được chờ: nó chạy ngay (lỗi ghi vào `event: …`), vì Discord chỉ cho 3 giây để trả lời mà một tin chậm phía trước (lệnh, tải ảnh, kiểm đăng nhập) có thể ăn hết. Token đổi hoặc `off` thì phiên cũ đóng, phiên mới mở trong khoảng 0,5 s. Mất kết nối thì Gateway tự nối lại và `/discord` hiện `gateway: closed <code>, reconnecting` (hay `unreachable, reconnecting`) cho tới khi READY/RESUMED. Chỉ khi dừng hẳn vì token sai (4004…) mới ghi `gateway: …` và không thử lại tới khi có token mới. Tắt server thì abort đóng websocket, không treo. Ảnh: attachment có `content_type` `image/*`, tải bằng `Rest.download` (CDN không cần token).
 
 **Gửi:** mọi tin gửi với `allowed_mentions: {parse: []}`, cắt 2000 ký tự.
 - Tin đang viết: phần cuối chưa xong nằm trong một tin thật có nút **Stop**, sửa (PATCH) tối đa mỗi 1,5 s. Tin chữ kế tiếp của chat (`sendText`) tiếp quản tin đó: sửa nó thành chữ ấy, bỏ nút, quên nó, nên phần đã xong hay câu trả lời cuối không hiện hai lần. Hết lượt mà không còn gì để gửi thì `writing` tự sửa tin thành nội dung cuối, bỏ nút. Sửa/mở tin lỗi mạng thì bỏ qua (ghi `send:`), tin thật vẫn đến.
@@ -58,8 +63,8 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 - Report (digest inbox, routine): `POST /users/@me/channels` mở DM một lần, nhớ trong bộ nhớ.
 
 **Phiếu cổng:** tin có nút Approve (xanh, `a<key>`) và Reject (đỏ, `r<key>`).
-- Approve: lấy phiếu (`takeSlip`), trả type 7 bỏ nút, rồi `orch.decide`. Bấm lại thì chỉ bỏ nút.
-- Reject: chỉ đọc phiếu (`slip`) và mở modal `why<key>` ("What should change?", ô nhập dài). Đóng modal thì nút vẫn dùng được; gửi modal mới lấy phiếu, trả type 7 và từ chối với lý do đó.
+- Approve: tra phiếu (`slip`), trả type 7 bỏ nút, và chỉ khi trả lời được mới lấy phiếu (`takeSlip`) rồi `orch.decide`; trả lời lỗi thì phiếu còn nguyên, bấm lần nữa vẫn quyết được. Hai lần bấm sát nhau chỉ quyết một lần (chỉ lần lấy được phiếu mới quyết). Bấm lại sau khi đã quyết thì chỉ bỏ nút.
+- Reject: chỉ đọc phiếu (`slip`) và mở modal `why<key>` ("What should change?", ô nhập dài). Đóng modal thì nút vẫn dùng được; gửi modal thì trả type 7 trước, rồi mới lấy phiếu và từ chối với lý do đó (cùng quy tắc như Approve).
 - User không được phép bấm: type 4 ephemeral "not allowed", không gì chạy. Phiếu từ trước khi khởi động lại (khoá nằm trong bộ nhớ): type 4 ephemeral "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>." và bỏ nút của tin đó.
 
 **Chưa làm:** chạy thật với bot thật (cần token của người dùng).
