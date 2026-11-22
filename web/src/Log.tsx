@@ -48,13 +48,13 @@ export default function Log(
     setTimeout(() => el.classList.remove("flash"), 1600);
     onJumped();
   }, [jump, items.length]);
-  const [said, setSaid] = useState("");
+  const [said, setSaid] = useState({ text: "", n: 0 }); // `n` counts arrivals: the same text twice still changes what the region holds
   const { chat, subscribe } = p;
   useEffect(
     () =>
       subscribe((m) => {
         const text = m.feature_id === chat ? spoken(m) : undefined;
-        if (text) setSaid(text.slice(0, 300));
+        if (text) setSaid((s) => ({ text: text.slice(0, 300), n: s.n + 1 }));
       }),
     [subscribe, chat],
   );
@@ -100,7 +100,8 @@ export default function Log(
         )}
       </div>
       <p className="sr-only" role="status">
-        {said}
+        {said.text}
+        {said.n % 2 === 0 ? "" : "\u200b"}
       </p>
     </>
   );
