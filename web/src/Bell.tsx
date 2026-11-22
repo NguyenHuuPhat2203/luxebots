@@ -91,7 +91,7 @@ function Bell(p: {
   const requests = Object.values(p.conns ?? {}).flatMap((s) =>
     s.requests.map((r): Row => ({
       key: `r:${s.app}:${r.id}`,
-      head: `${r.name} wants to chat on ${s.app === "telegram" ? "Telegram" : "Discord"}`,
+      head: `${r.name} wants to chat on ${s.label}`,
       sub: r.text,
       when: ago(r.at),
       fresh: true,

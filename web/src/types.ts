@@ -55,8 +55,8 @@ export type Msg =
       id?: number;
     };
 export type Trace = Extract<Msg, { type: "trace" }>;
-/** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `telegram:<chat>[-<topic>]` Telegram chats, `discord:<channel>` Discord DMs, `FEEDS` the notes the harness posts on its own. */
-export type Chat = { id: string; title: string; updated: number; cost_usd: number; source: "web" | "vscode" | "telegram" | "discord" };
+/** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `<app>:<chat>` the chats of a chat app (`telegram:<chat>[-<topic>]`, `discord:<channel>`), `FEEDS` the notes the harness posts on its own. */
+export type Chat = { id: string; title: string; updated: number; cost_usd: number; source: string };
 /** The chat the inbox posts to (= src/inbox.ts INBOX_CHAT). */
 export const INBOX = "web:inbox";
 /** The chat the routines post to (= src/routines.ts ROUTINES_CHAT). */
@@ -67,7 +67,8 @@ export const FEEDS: readonly string[] = [INBOX, ROUTINES];
 export const CREW: readonly string[] = ["review", "test"];
 /** One bot connection, as GET /api/connections says it. Never holds the token. Ids are strings. */
 export type Status = {
-  app: "telegram" | "discord";
+  app: string; // the name `/api/connections/<app>` and `/<app>` use
+  label: string; // what a user reads: "Telegram"
   connected: boolean;
   name: string;
   link: string;
@@ -77,7 +78,7 @@ export type Status = {
   allow: { id: string; name: string }[];
   requests: { id: string; name: string; text: string; at: number }[]; // `at`: unix s
 };
-export type Connections = Record<Status["app"], Status>;
+export type Connections = Record<string, Status>;
 
 /** The Settings sheet's tabs, in order. */
 export const TABS = ["account", "models", "connections", "routines", "scorecard"] as const;

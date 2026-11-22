@@ -101,7 +101,11 @@ const FAKE_BOT: BotApi = {
 export function chatsFor(root: string, brain: Brain): MakeChats {
   return (hub, note) => ({
     inbox: new Inbox(root, brain, note),
-    telegram: new TelegramChat(root, hub, () => FAKE_BOT),
-    discord: new DiscordChat(root, hub),
+    apps: new Map(
+      [new TelegramChat(root, hub, () => FAKE_BOT), new DiscordChat(root, hub)].map((b) => [
+        b.name,
+        b,
+      ]),
+    ),
   });
 }

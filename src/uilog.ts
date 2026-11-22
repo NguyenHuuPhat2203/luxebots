@@ -6,15 +6,15 @@ import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";
 
 /**
- * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`),
- * "telegram" (`telegram:<chat>[-<topic>]`) or "discord" (`discord:<channel>`); null for a
- * feature's channel (a bare id).
+ * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`) or a chat
+ * app in `apps` (`<app>:<chat>`, such as `telegram:<chat>[-<topic>]`); null for a feature's
+ * channel (a bare id).
  */
-export function chatSource(channel: string): string | null {
+export function chatSource(channel: string, apps: Iterable<string>): string | null {
   if (channel === "") return "web";
   const i = channel.indexOf(":");
   const head = channel.slice(0, i);
-  return i >= 0 && ["web", "vscode", "telegram", "discord"].includes(head) ? head : null;
+  return i >= 0 && ["web", "vscode", ...apps].includes(head) ? head : null;
 }
 
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
@@ -96,7 +96,8 @@ export class UiLog {
    * lines, inbox notes), cost = its results.
    * ponytail: scans every chat row; index a chats table when logs get big.
    */
-  chats(): Chat[] {
+  chats(apps: Iterable<string>): Chat[] {
+    const names = [...apps];
     const out = new Map<string, Chat>();
     const rows = this.db
       .prepare(
@@ -107,7 +108,7 @@ export class UiLog {
       const m = JSON.parse(msg);
       let c = out.get(chat);
       if (c === undefined) {
-        c = { id: chat, title: "", updated: 0, cost_usd: 0.0, source: chatSource(chat) };
+        c = { id: chat, title: "", updated: 0, cost_usd: 0.0, source: chatSource(chat, names) };
         out.set(chat, c);
       }
       if (Object.hasOwn(m, "at")) c.updated = m.at;

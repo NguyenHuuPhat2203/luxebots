@@ -17,7 +17,6 @@ import { errorText, isOSError, type Json, pieces } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
 import { ChatBridge, DIGITS, type Hub, type Out } from "./chat_bridge.ts";
-import type { TelegramCommand } from "./commands.ts";
 
 export const PREFIX = "telegram:";
 export const UPDATES = ["message", "callback_query", "stopped_message_generation"];
@@ -70,7 +69,7 @@ function person(u: TUser | undefined): string {
   return full || (u?.username ? `@${u.username}` : String(u?.id ?? ""));
 }
 
-export class TelegramChat extends ChatBridge<number> implements TelegramCommand {
+export class TelegramChat extends ChatBridge<number> {
   private bot: BotApi | null;
 
   protected readonly noBot =

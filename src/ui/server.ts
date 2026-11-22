@@ -31,14 +31,12 @@ import { asGate } from "../orchestrator/state.ts";
 import { card } from "../stats.ts";
 import { chatSource } from "../uilog.ts";
 import { LOCAL, type Users } from "../users.ts";
-import type { Hub } from "./chat_bridge.ts";
-import { ADMIN, COMMANDS, Commands, settingsStatus } from "./commands.ts";
-import type { DiscordChat } from "./discord_chat.ts";
+import type { ChatBridge, Hub } from "./chat_bridge.ts";
+import { ADMIN, appRows, COMMANDS, Commands, settingsStatus } from "./commands.ts";
 import { EditorEndpoint, effortPick } from "./editor_chat.ts";
 import { NO_TOOLS } from "./editor_tools.ts";
 import { BadRequest, field, Req, SameOrigin, sendFile, sendJson, sendPlain, sse } from "./http.ts";
 import { buildProject, type Project } from "./project.ts";
-import type { TelegramChat } from "./telegram_chat.ts";
 
 export const DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
 export const COOKIE = "luxebots_key"; // company server: the web UI's personal key
@@ -64,11 +62,10 @@ export interface App {
   stop(): Promise<void>;
 }
 
-/** The mailbox and the two chat bots of a personal install: the CLI builds them, the app only runs them. */
+/** The mailbox and the chat apps (by name, such as `telegram`) of a personal install: the CLI builds them, the app only runs them. */
 export interface Chats {
   readonly inbox: Inbox;
-  readonly telegram: TelegramChat;
-  readonly discord: DiscordChat;
+  readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
 }
 
 /**
@@ -293,8 +290,7 @@ export function createApp(
   };
   const chats = remote || makeChats === null ? null : makeChats(chatHub, mailNote);
   const inbox = chats?.inbox ?? null;
-  const tg = chats?.telegram ?? null;
-  const dc = chats?.discord ?? null;
+  const apps = chats?.apps ?? new Map<string, ChatBridge<string | number>>();
   if (defaultProject) defaultProject.lobby.useInbox(inbox);
 
   const lifespan = new AbortController();
@@ -303,7 +299,7 @@ export function createApp(
   /**
    * What runs unasked, as long as the server does. At the start: the work of every
    * known project that the last run was stopped in the middle of. Then one clock for
-   * the inbox's fetch and the routines of every project, and the Telegram and Discord bots.
+   * the inbox's fetch and the routines of every project, and the chat apps.
    */
   async function start(): Promise<void> {
     if (!remote) {
@@ -342,8 +338,7 @@ export function createApp(
     }
 
     tasks = [clock(lifespan.signal)];
-    if (tg) tasks.push(tg.run(lifespan.signal));
-    if (dc) tasks.push(dc.run(lifespan.signal));
+    for (const app of apps.values()) tasks.push(app.run(lifespan.signal));
     // a bot or the clock that dies of a strange error leaves its line in the log
     for (const t of tasks) t.catch((e) => console.error(e));
   }
@@ -392,8 +387,7 @@ export function createApp(
         log: p.log,
         repo: remote ? null : p.repo, // a company server's memory is on its disk
         editor: wait,
-        telegram: tg,
-        discord: dc,
+        chats: apps,
       },
     );
   }
@@ -457,25 +451,21 @@ export function createApp(
     sendFile(res, path.join(shots, fid, name));
   }
 
-  /** The chat apps (personal install only), by the name `/api/connections/<app>` uses. */
-  const apps = () => (tg && dc ? { telegram: tg, discord: dc } : null);
-
   async function connections(_req: Req, res: ServerResponse): Promise<void> {
-    const a = apps();
-    if (a === null) return sendJson(res, { error: "no connections here" }, 404);
-    sendJson(res, { telegram: a.telegram.status(), discord: a.discord.status() });
+    if (chats === null) return sendJson(res, { error: "no connections here" }, 404);
+    sendJson(res, Object.fromEntries([...apps].map(([name, app]) => [name, app.status()])));
   }
 
+  /** One chat app (personal install only), by the name `/api/connections/<app>` uses. */
   async function connect(req: Req, res: ServerResponse): Promise<void> {
-    const a = apps();
-    const app = req.params.app as "telegram" | "discord";
-    if (a === null || !Object.hasOwn(a, app)) return sendJson(res, { error: "no such app" }, 404);
+    const app = apps.get(req.params.app);
+    if (app === undefined) return sendJson(res, { error: "no such app" }, 404);
     const body = await req.json();
     if (typeof body.command !== "string") {
       return sendJson(res, { error: "command must be a string" }, 400);
     }
-    const reply = await a[app].command(body.command);
-    sendJson(res, { reply, status: a[app].status() });
+    const reply = await app.command(body.command);
+    sendJson(res, { reply, status: app.status() });
   }
 
   /**
@@ -591,7 +581,7 @@ export function createApp(
       return sendJson(res, { error: "text must be a string" }, 400);
     const text = body.text.trim();
     let chat = field(body, "chat");
-    chat = chatSource(chat) ? chat : ""; // never a feature's channel
+    chat = chatSource(chat, apps.keys()) ? chat : ""; // never a feature's channel
     if (text.startsWith("/")) {
       await commands(p).run(text, chat, nothing, req.user.admin);
       return sendJson(res, { ok: true });
@@ -625,7 +615,7 @@ export function createApp(
   }
 
   async function chatList(req: Req, res: ServerResponse): Promise<void> {
-    sendJson(res, cur(req).log.chats());
+    sendJson(res, cur(req).log.chats(apps.keys()));
   }
 
   async function search(req: Req, res: ServerResponse): Promise<void> {
@@ -713,7 +703,11 @@ export function createApp(
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, authed(shot)],
     [["GET"], /^\/api\/log$/, authed(channelLog)],
     [["GET"], /^\/api\/status$/, authed(status)],
-    [["GET"], /^\/api\/commands$/, authed(async (_, res) => sendJson(res, COMMANDS))],
+    [
+      ["GET"],
+      /^\/api\/commands$/,
+      authed(async (_, res) => sendJson(res, [...COMMANDS, ...appRows(apps)])),
+    ],
     [["GET"], /^\/api\/account$/, authed(account.get)],
     [["POST"], /^\/api\/account$/, authed(account.post)],
     [["GET"], /^\/api\/settings$/, authed(modelSettings.get)],

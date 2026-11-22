@@ -73,7 +73,7 @@ classDiagram
   - Phụ thuộc: sessions, brain.
 - `src/ui/commands.ts`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.delete / log (`/search`) / thư mục bộ nhớ (`/memory`).
   - Phụ thuộc: trên.
-- `src/ui/server.ts`: Routes + registry project + auth + vòng đời; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400. `createApp` nhận `MakeChats` từ `cli.ts` (Inbox + bot Telegram/Discord); không có thì bản cá nhân chạy không inbox, không bot.
+- `src/ui/server.ts`: Routes + registry project + auth + vòng đời; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400. `createApp` nhận `MakeChats` từ `cli.ts` (Inbox + map `apps` các bridge chat, theo tên: Telegram, Discord; xem [chat-apps.md](chat-apps.md)); không có thì bản cá nhân chạy không inbox, không bot.
   - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse), `project.ts` (Project, buildProject, WebHumanChannel), `lines.ts` (Lines, Msg), `editor_chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`).
 
 Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id → Context · prompt tự do → Lobby · auth → Auth · chuỗi lệnh → commands.

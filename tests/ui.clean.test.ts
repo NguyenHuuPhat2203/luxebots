@@ -10,10 +10,9 @@ import { Inbox } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
 import { EventStore, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import type { DiscordChat } from "../src/ui/discord_chat.ts";
+import type { ChatBridge } from "../src/ui/chat_bridge.ts";
 import { buildProject, newProject, WebHumanChannel } from "../src/ui/project.ts";
 import { createApp, type MakeChats } from "../src/ui/server.ts";
-import type { TelegramChat } from "../src/ui/telegram_chat.ts";
 import { UiLog } from "../src/uilog.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
@@ -121,12 +120,14 @@ test("test_a_bot_that_dies_leaves_its_error_in_the_log", async () => {
   const project = buildProject(path.join(dir, "repo"), brain, home);
   const boom = new Error("bot died");
   // only `run` is read here: the other bot idles
-  const dies = { run: async () => Promise.reject(boom) } as unknown as TelegramChat;
-  const idles = { run: async () => {} } as unknown as DiscordChat;
+  const dies = { run: async () => Promise.reject(boom) } as unknown as ChatBridge<number>;
+  const idles = { run: async () => {} } as unknown as ChatBridge<string>;
   const chats: MakeChats = (_hub, note) => ({
     inbox: new Inbox(home, brain, note),
-    telegram: dies,
-    discord: idles,
+    apps: new Map<string, ChatBridge<string | number>>([
+      ["telegram", dies],
+      ["discord", idles],
+    ]),
   });
   const logged = mock.method(console, "error", () => {});
   const app = createApp(project, new FakeAuth(), brain, home, null, chats);

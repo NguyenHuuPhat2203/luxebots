@@ -44,7 +44,7 @@ function Sidebar(p: {
     localStorage.setItem("theme-pick", next);
     setTheme(next);
   };
-  const waiting = p.conns ? p.conns.telegram.requests.length + p.conns.discord.requests.length : 0;
+  const waiting = Object.values(p.conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
   return (
     <header className="panel-head">
       <div className="panel-top">
@@ -54,7 +54,7 @@ function Sidebar(p: {
         {p.conns && (
           <div className="bell">
             <button type="button"
-              title="Connect Telegram and Discord, and the Outlook inbox"
+              title="Connect the chat apps and the Outlook inbox"
               aria-label={waiting ? `Connections, ${waiting} waiting` : "Connections"}
               aria-expanded={p.sheet === "connections"}
               onClick={() => p.setSheet(p.sheet === "connections" ? null : "connections")}

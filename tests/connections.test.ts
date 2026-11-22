@@ -261,6 +261,7 @@ for (const [name, make] of APPS) {
       "app",
       "connected",
       "error",
+      "label",
       "link",
       "name",
       "on",

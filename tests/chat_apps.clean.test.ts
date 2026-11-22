@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { FakeBrain } from "../src/brain.ts";
+import { ChatBridge, type Hub } from "../src/ui/chat_bridge.ts";
+import { buildProject } from "../src/ui/project.ts";
+import { createApp, type MakeChats } from "../src/ui/server.ts";
+import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
+type Json = Record<string, any>;
+
+/** A third chat app: the transport does nothing, the base class does all the rest. */
+class Matrix extends ChatBridge<string> {
+  protected readonly noBot = "no bot";
+  constructor(root: string, hub: Hub) {
+    super(root, hub, "matrix");
+  }
+  protected readonly hello = null;
+  protected get connected(): boolean {
+    return true;
+  }
+  protected async serve(): Promise<void> {}
+  protected async sendText(): Promise<void> {}
+  protected split(text: string): string[] {
+    return [text];
+  }
+  protected async writing(): Promise<void> {}
+  protected async sendSlip(): Promise<void> {}
+  protected reportChat(user: string): string {
+    return `matrix:${user}`;
+  }
+  protected parseUser(text: string): string | null {
+    return text || null;
+  }
+  protected async connect(): Promise<{ name: string; link: string }> {
+    return { name: "bot", link: "" };
+  }
+  protected drop(): void {}
+}
+
+/** The two built-in apps and a third, made at the one place that builds them. */
+async function withThree() {
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const home = path.join(dir, "home");
+  const brain = new FakeBrain();
+  const project = buildProject(repo, brain, home);
+  const chats: MakeChats = (hub, note) => {
+    const two = chatsFor(home, brain)(hub, note);
+    return { ...two, apps: new Map([...two.apps, ["matrix", new Matrix(home, hub)]]) };
+  };
+  const server = await startServer(createApp(project, new FakeAuth(), brain, home, null, chats));
+  const lobby = (text: string, chat = "") =>
+    fetch(`${server.url}/api/lobby`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, chat }),
+    });
+  /** What the project's channel said to `chat` while `act` ran. */
+  const said = async (chat: string, act: () => Promise<unknown>): Promise<string[]> => {
+    const q = project.channel.subscribe();
+    try {
+      await act();
+      const out: string[] = [];
+      while (q.size > 0) {
+        const m = (await q.get()) as Json;
+        if (m.type === "notify" && m.feature_id === chat) out.push(m.text);
+      }
+      return out;
+    } finally {
+      project.channel.unsubscribe(q);
+    }
+  };
+  return { server, lobby, said };
+}
+
+test("test_a_third_app_is_listed_in_connections_and_in_the_palette", async () => {
+  const { server } = await withThree();
+  try {
+    const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    assert.deepEqual(Object.keys(got), ["telegram", "discord", "matrix"]);
+    assert.deepEqual(
+      Object.values<Json>(got).map((s) => [s.app, s.label]),
+      [
+        ["telegram", "Telegram"],
+        ["discord", "Discord"],
+        ["matrix", "Matrix"],
+      ],
+    );
+    const r = await fetch(`${server.url}/api/connections/matrix`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ command: "allow 7" }),
+    });
+    assert.deepEqual(
+      ((await r.json()) as Json).status.allow.map((p: Json) => p.id),
+      ["7"],
+    );
+    const rows = (await (await fetch(`${server.url}/api/commands`)).json()) as string[][];
+    assert.ok(rows.some(([name]) => name === "/matrix"));
+    assert.equal(rows.filter(([name]) => name === "/telegram").length, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_third_apps_command_answers_in_the_chat_it_was_typed_in", async () => {
+  const { server, lobby, said } = await withThree();
+  try {
+    const got = await said("web:7", () => lobby("/matrix", "web:7"));
+    assert.equal(got.length, 1);
+    assert.ok(got[0].startsWith("Matrix @"), got[0]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_chat_app_chat_may_not_run_another_apps_command_or_logout", async () => {
+  const { server, lobby, said } = await withThree();
+  try {
+    for (const [chat, cmd, label] of [
+      ["matrix:9", "/telegram allow 1", "Matrix"],
+      ["telegram:5", "/matrix allow 1", "Telegram"],
+      ["discord:5", "/logout", "Discord"],
+    ]) {
+      const got = await said(chat, () => lobby(cmd, chat));
+      assert.deepEqual(got, [
+        `${cmd.split(" ")[0]}: type it in the web UI (keys stay off ${label})`,
+      ]);
+    }
+    // the web chat is not an app's: the same command runs
+    const web = await said("", () => lobby("/matrix"));
+    assert.ok(web[0].startsWith("Matrix @"), web[0]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_bot_token_for_a_third_app_is_refused_in_the_editor", async () => {
+  const { server } = await withThree();
+  try {
+    const r = await fetch(`${server.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        stream: false,
+        messages: [{ role: "user", content: "/matrix token 123:abc" }],
+      }),
+    });
+    assert.equal(r.status, 400);
+    assert.ok(
+      ((await r.json()) as Json).error.startsWith(
+        "luxebots: bot tokens go in the web UI (Connections), not the editor.",
+      ),
+    );
+  } finally {
+    await server.close();
+  }
+});

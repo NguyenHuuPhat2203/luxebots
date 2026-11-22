@@ -2,7 +2,7 @@
  * Slash commands typed in the chat box: harness-level, never sent to an agent as typed.
  * Each command touches exactly one thing: auth, settings, the lobby's context window,
  * a feature's events, the inbox, the project's routines, its steering report, its scorecard,
- * its flows, its log (search), the agents' memory of it, the Telegram bot or the Discord bot.
+ * its flows, its log (search), the agents' memory of it, the chat apps' bots.
  */
 
 import { realpathSync, unlinkSync } from "node:fs";
@@ -29,6 +29,20 @@ import { chatSource, SEARCH, type UiLog } from "../uilog.ts";
 
 /** A slash command: its name, its arguments (as typed, "" for none) and what it does. */
 export type CommandRow = readonly [name: string, args: string, about: string];
+
+/** What every chat app's `/<name>` takes (`ChatBridge.command`). */
+const APP_ARGS =
+  "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]";
+
+/** The palette row of a chat app's `/<name>`. */
+const appRow = (name: string, about: string): CommandRow => [`/${name}`, APP_ARGS, about];
+
+/** The rows of the chat apps that `COMMANDS` does not name: what `GET /api/commands` adds. */
+export function appRows(chats: ReadonlyMap<string, ChatCommand>): CommandRow[] {
+  return [...chats]
+    .filter(([name]) => !COMMANDS.some(([row]) => row === `/${name}`))
+    .map(([name, app]) => appRow(name, `chat from ${app.label}`));
+}
 
 /**
  * Every command the chat box takes, in the order the palette lists them: the one place
@@ -88,16 +102,8 @@ export const COMMANDS: readonly CommandRow[] = [
     "[<file|feature|topic|#id> | forget <id> [why] | keep <id> | rm <id|file.md> | apply <n> | export]",
     "facts the team recorded (with sources) and the auto memory's files; export for Obsidian",
   ],
-  [
-    "/telegram",
-    "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]",
-    "chat from Telegram: a bot you make with @BotFather",
-  ],
-  [
-    "/discord",
-    "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]",
-    "chat from Discord DMs: a bot you make in the Discord developer portal",
-  ],
+  appRow("telegram", "chat from Telegram: a bot you make with @BotFather"),
+  appRow("discord", "chat from Discord DMs: a bot you make in the Discord developer portal"),
 ];
 
 export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
@@ -112,8 +118,8 @@ export function refusal(said: string): string | null {
   if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
     return "/login, /code and keys go in the web UI";
   }
-  if (["/telegram", "/discord"].includes(word) && sub === "token") {
-    return "bot tokens go in the web UI (Connections)";
+  if (word?.startsWith("/") && sub === "token") {
+    return "bot tokens go in the web UI (Connections)"; // any app's `/<name> token`
   }
   if (said.includes("hooks.slack.com/")) {
     return "Slack webhook URLs go in the web UI (Settings)";
@@ -152,13 +158,9 @@ export const ADMIN: readonly string[] = [
 
 type Say = (text: string) => Promise<void>;
 
-/** What `Commands` needs of the Telegram bot (task 20's `TelegramChat`). */
-export interface TelegramCommand {
-  command(arg: string): Promise<string>;
-}
-
-/** What `Commands` needs of the Discord bot (`DiscordChat`). */
-export interface DiscordCommand {
+/** What `Commands` needs of a chat app: its `/<name>` and what a user reads of it. */
+export interface ChatCommand {
+  readonly label: string;
   command(arg: string): Promise<string>;
 }
 
@@ -186,14 +188,14 @@ export class Commands {
     | null;
   private readonly log: UiLog | null;
   private readonly repo: string | null;
-  private readonly telegram: TelegramCommand | null;
-  private readonly discord: DiscordCommand | null;
+  private readonly chats: ReadonlyMap<string, ChatCommand>;
   private readonly editor: boolean;
 
   /**
    * `say(chat, text)` answers in that chat; `reset(channel)` drops its transcript;
-   * `inbox`, `routines` and `telegram`: null on a company server (it would hold every
-   * user's mailbox sign-in; a routine needs the repo on this disk; a bot per user);
+   * `inbox` and `routines`: null on a company server (it would hold every user's mailbox
+   * sign-in; a routine needs the repo on this disk); `chats` = the chat apps by name (none
+   * there: a bot per user);
    * `develop(chat, text, kit)` has that chat's developer do `text` with those tools;
    * `log` is what /search reads; `repo` names the memory /memory shows (null on a
    * company server: its files are on the server, the web UI shows them); `editor`: typed
@@ -213,8 +215,7 @@ export class Commands {
       develop?: ((chat: string, text: string, kit: Toolkit | null) => Promise<void>) | null;
       log?: UiLog | null;
       repo?: string | null;
-      telegram?: TelegramCommand | null;
-      discord?: DiscordCommand | null;
+      chats?: ReadonlyMap<string, ChatCommand>;
       editor?: boolean;
     } = {},
   ) {
@@ -230,8 +231,7 @@ export class Commands {
     this.develop = opts.develop ?? null;
     this.log = opts.log ?? null;
     this.repo = opts.repo ?? null;
-    this.telegram = opts.telegram ?? null;
-    this.discord = opts.discord ?? null;
+    this.chats = opts.chats ?? new Map();
     this.editor = opts.editor ?? false;
   }
 
@@ -245,7 +245,12 @@ export class Commands {
     const say: Say = (t) => this.notify(chat, t);
 
     try {
-      if (ADMIN.includes(cmd) && !admin) {
+      const source = chatSource(chat, this.chats.keys());
+      const origin = source === null ? undefined : this.chats.get(source);
+      if (origin !== undefined && (cmd === "/logout" || this.appOf(cmd) !== undefined)) {
+        // typed in an app's chat these would put a token on its servers or sign the harness out
+        await say(`${cmd}: type it in the web UI (keys stay off ${origin.label})`);
+      } else if (ADMIN.includes(cmd) && !admin) {
         await say(`${cmd} is for this server's admin`);
       } else if (cmd === "/approve" || cmd === "/reject") {
         await this.gate(cmd === "/approve", arg.trim(), chat, kit, say);
@@ -410,15 +415,19 @@ export class Commands {
         return say(HELP);
       case "/memory":
         return say(this.memory(arg));
-      case "/telegram":
-        if (this.telegram === null) return say(unavailable(cmd));
-        return say(await this.telegram.command(arg));
-      case "/discord":
-        if (this.discord === null) return say(unavailable(cmd));
-        return say(await this.discord.command(arg));
-      default:
-        return say(HELP);
+      default: {
+        const app = this.appOf(cmd);
+        if (app !== undefined) return say(await app.command(arg));
+        // a chat app's command with no such app here: a company server has none
+        const isApp = COMMANDS.some(([name, args]) => name === cmd && args === APP_ARGS);
+        return say(isApp ? unavailable(cmd) : HELP);
+      }
     }
+  }
+
+  /** The chat app a `/<name>` command names, if one is here. */
+  private appOf(cmd: string): ChatCommand | undefined {
+    return cmd.startsWith("/") ? this.chats.get(cmd.slice(1)) : undefined;
   }
 
   /**
@@ -447,7 +456,7 @@ export class Commands {
   private inboxHint(arg: string, chat: string, reply: string): string {
     const [head] = words(arg);
     if ((head !== "mock" && head !== "login") || !reply.startsWith("inbox:")) return reply;
-    const button = !this.editor && chatSource(chat) === "web";
+    const button = !this.editor && chatSource(chat, this.chats.keys()) === "web";
     return `${reply} ${button ? "Fetch now in Settings › Connections." : "Fetch now with /inbox."}`;
   }
 
@@ -456,7 +465,7 @@ export class Commands {
     if ([...q].length < 2) return "usage: /search <text> (2 characters or more)";
     const hits = log.search(q);
     if (hits.length === 0) return `${SEARCH}"${q}": nothing`;
-    const titles = new Map(log.chats().map((c) => [c.id, c.title]));
+    const titles = new Map(log.chats(this.chats.keys()).map((c) => [c.id, c.title]));
     const rows = hits.map((h) => {
       const where = titles.get(h.channel) || `feature ${h.channel}`;
       const who = h.role || (h.type === "human" ? "you" : "note");

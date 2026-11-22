@@ -1,23 +1,24 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ago, useLock, useResource, useRun } from "./shared";
 import type { Connections as Conns, Inbox, Status } from "./types";
 
-const APPS = {
+/** What the card says of an app it knows: how to get a bot token, and how to reach the bot once it is on. Any other app gets the generic steps. */
+const APPS: Record<string, { steps: ReactNode[]; reach?: string }> = {
   telegram: {
-    title: "Telegram",
     steps: [
       <>Open <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> in Telegram and send <code>/newbot</code>.</>,
       <>Copy the token it gives you and paste it below.</>,
     ],
   },
   discord: {
-    title: "Discord",
     steps: [
       <>Open the <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Developer Portal</a> and make a New Application.</>,
       <>Bot, then Reset Token: copy it and paste it below. No privileged intent or Interactions Endpoint URL is needed.</>,
     ],
+    reach: " Invite the bot to a server you are in, open its profile there, and message it.",
   },
-} as const;
+};
+const GENERIC: (typeof APPS)[string] = { steps: [<>Make a bot in the app, copy its token and paste it below.</>] };
 
 /** The Connections tab: each chat app card connects a bot, shows how to reach it, and lists who waits for the owner's
  *  Allow and who can talk; then the Outlook inbox card. `conns` is App's copy of GET /api/connections; while the tab
@@ -29,9 +30,8 @@ export default function Connections(p: { conns: Conns; reload: () => void; fetch
   }, [p.reload]);
   return (
     <div className="tab">
-      <p className="conn-reach">Chat with the team from Telegram or Discord DMs. Strangers who write to the bot wait here until you allow them.</p>
-      <AppCard s={p.conns.telegram} reload={p.reload} />
-      <AppCard s={p.conns.discord} reload={p.reload} />
+      <p className="conn-reach">Chat with the team from {Object.values(p.conns).map((s) => s.label).join(" or ")}. Strangers who write to the bot wait here until you allow them.</p>
+      {Object.values(p.conns).map((s) => <AppCard key={s.app} s={s} reload={p.reload} />)}
       <InboxCard fetchInbox={p.fetchInbox} />
     </div>
   );
@@ -41,7 +41,7 @@ export default function Connections(p: { conns: Conns; reload: () => void; fetch
  *  button runs the same `/<app> <command>` the chat command does, one at a time (`busy` locks them until the answer),
  *  and the server's answer or its reason for refusing shows under the card. */
 function AppCard({ s, reload }: { s: Status; reload: () => void }) {
-  const a = APPS[s.app];
+  const a = APPS[s.app] ?? GENERIC;
   const { busy, reply, run } = useRun(`/api/connections/${s.app}`, reload);
   const [token, setToken] = useState("");
   const connect = () => {
@@ -54,7 +54,7 @@ function AppCard({ s, reload }: { s: Status; reload: () => void }) {
   if (!s.connected)
     return (
       <section className="conn">
-        <h3>{a.title}</h3>
+        <h3>{s.label}</h3>
         <ol>
           {a.steps.map((step, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of steps, never reordered
@@ -62,7 +62,7 @@ function AppCard({ s, reload }: { s: Status; reload: () => void }) {
           ))}
         </ol>
         <form onSubmit={(e) => { e.preventDefault(); connect(); }}>
-          <input type="password" autoComplete="off" placeholder="Bot token" aria-label={`${a.title} bot token`} value={token} onChange={(e) => setToken(e.target.value)} />
+          <input type="password" autoComplete="off" placeholder="Bot token" aria-label={`${s.label} bot token`} value={token} onChange={(e) => setToken(e.target.value)} />
           <button className="primary" type="submit" disabled={!!busy}>Connect</button>
         </form>
         {note}
@@ -70,11 +70,11 @@ function AppCard({ s, reload }: { s: Status; reload: () => void }) {
     );
   return (
     <section className="conn">
-      <h3>{a.title} {s.name && <small>@{s.name}</small>}<small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
+      <h3>{s.label} {s.name && <small>@{s.name}</small>}<small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
       <p className="conn-reach">
         How to reach:{" "}
         {s.link ? <a href={s.link} target="_blank" rel="noreferrer">{s.link}</a> : "not known yet"}
-        {s.app === "discord" && " Invite the bot to a server you are in, open its profile there, and message it."}
+        {a.reach}
       </p>
       <label><input type="checkbox" checked={s.on} disabled={!!busy} onChange={(e) => run(e.target.checked ? "on" : "off")} /> Bot</label>
       <label><input type="checkbox" checked={s.reports} disabled={!!busy} onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)} /> Reports</label>
@@ -105,7 +105,7 @@ function AppCard({ s, reload }: { s: Status; reload: () => void }) {
         ))}
       </ul>
       {note}
-      <button type="button" disabled={!!busy} onClick={() => confirm(`Disconnect ${a.title}? Its users stay for the next token.`) && run("disconnect")}>Disconnect</button>
+      <button type="button" disabled={!!busy} onClick={() => confirm(`Disconnect ${s.label}? Its users stay for the next token.`) && run("disconnect")}>Disconnect</button>
     </section>
   );
 }

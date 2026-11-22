@@ -23,10 +23,6 @@ import { refusal } from "./commands.ts";
 import { Lines, type Msg } from "./lines.ts";
 import type { Project } from "./project.ts";
 
-// Typed in a chat these would put a bot's token on the app's servers, or sign the harness out
-// (`refusal` in commands.ts holds what no chat takes at all: keys, codes, tokens, webhooks).
-export const REFUSED = ["/logout", "/telegram", "/discord"];
-
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
 export const DIGITS = /^[0-9]+$/;
 
@@ -45,6 +41,7 @@ export interface Request extends Person {
 /** What the web UI shows of a bot. Never holds the token. */
 export interface Status {
   app: string;
+  label: string; // what a user reads: "Telegram"
   connected: boolean;
   name: string;
   link: string;
@@ -112,8 +109,8 @@ export abstract class ChatBridge<Id extends string | number> {
   readonly outs = new Map<string, Out>();
 
   protected readonly hub: Hub;
-  protected readonly name: string; // "telegram": the file, the command and the chats' prefix
-  protected readonly label: string; // "Telegram": what a user reads
+  readonly name: string; // "telegram": the file, the command and the chats' prefix
+  readonly label: string; // "Telegram": what a user reads
   protected readonly prefix: string; // "telegram:"
 
   private readonly file: string;
@@ -298,9 +295,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     const i = text.indexOf(" ");
     const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
-    if (REFUSED.includes(cmd)) {
-      await say(`${cmd}: type it in the web UI (keys stay off ${this.label})`);
-    } else if (cmd === "/start" && this.hello !== null) {
+    if (cmd === "/start" && this.hello !== null) {
       await say(this.hello);
     } else if (cmd === "/repo") {
       await say(this.repo(arg.trim()));
@@ -603,6 +598,7 @@ export abstract class ChatBridge<Id extends string | number> {
     const c = this.config;
     return {
       app: this.name,
+      label: this.label,
       connected: this.connected,
       name: c.name,
       link: c.link,

@@ -17,7 +17,6 @@ import { errorText, isOSError, type Json, pieces } from "../compat.ts";
 import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import type { Image } from "../domain.ts";
 import { ChatBridge, DIGITS, type Hub, type Out } from "./chat_bridge.ts";
-import type { DiscordCommand } from "./commands.ts";
 
 export const PREFIX = "discord:";
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
@@ -81,7 +80,7 @@ const REACH =
   " the bot to a server you are in (it needs no permissions), open its profile there and send it" +
   " a message: it waits under Connections in the web UI until you Allow it (or /discord allow <id>).";
 
-export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
+export class DiscordChat extends ChatBridge<string> {
   private rest: RestApi | null;
   private readonly clock: () => number;
 

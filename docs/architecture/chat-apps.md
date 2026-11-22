@@ -1,6 +1,6 @@
 # Ứng dụng chat
 
-Telegram và Discord làm ô chat, dựng chung trên `ChatBridge`.
+Telegram và Discord làm ô chat, dựng chung trên `ChatBridge`. Server giữ chúng trong một map `apps` theo tên (xem "Thêm một app chat" cuối trang).
 Quay lại [core.md](core.md).
 
 ## Telegram
@@ -20,10 +20,10 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 - Long polling `getUpdates` (`timeout` 10 s): không cần URL công khai, không thư viện mới (`fetch` của Node, như `slack.ts`; mỗi lời gọi nhận `AbortSignal` hết hạn sau thời gian chờ). `Bot.call` nhận thời gian chờ HTTP là `wait`, để `timeout` là tham số của Telegram (bản đầu trùng tên, vòng poll chết ngay lần gọi đầu mà không báo; test `test_the_bot_polls_and_answers_while_the_server_runs` chạy chính vòng này).
 - Không lỗi nào dừng được bot: poll lỗi (mất mạng, token sai) thì thử lại sau 5 s; một update, một message hay một lần gửi lỗi thì bỏ qua cái đó và ghi vào lỗi gần nhất. Gọi thật Bot API với token giả: `poll: Telegram answered 401 Unauthorized`, vòng vẫn chạy.
 - Chỉ chat riêng của user được phép. Người lạ thành yêu cầu chờ chủ bấm Allow hay Ignore (xem "Người lạ thành yêu cầu" ở phần Discord, chung cho cả hai); tên là `first_name last_name`, hay `@username`, hay id. `link` là `https://t.me/<name>` (config cũ có `name` mà chưa có `link` được điền lúc khởi tạo).
-- Chat `telegram:<chat_id>`; topic trong chat riêng (chế độ topic của bot) là `telegram:<chat_id>-<topic_id>`. `chatSource` trả `"telegram"`, web UI liệt kê như chat thường.
+- Chat `telegram:<chat_id>`; topic trong chat riêng (chế độ topic của bot) là `telegram:<chat_id>-<topic_id>`. `chatSource(channel, apps)` trả `"telegram"` (tên app trong map `apps`), web UI liệt kê như chat thường.
 - Chữ: giống `POST /api/lobby` (dòng `human` vào log, `Lobby.tell` khi developer đang làm, không thì `Lobby.say`). Ảnh: ảnh lớn nhất qua `getFile`, caption là chữ.
 - Project = project đang active của web UI; `/repo` liệt kê repo đã mở, `/repo <n>` đổi (web UI đổi theo).
-- Bí mật không đi qua server Telegram: `refusal` của `ui/commands.ts` (chính sách chung cho mọi đường vào) chặn mọi tin có `sk-ant-`, `hooks.slack.com/`, `/login`, `/code`, `/telegram token`, `/discord token`, dù là lệnh hay lời thường: không chạy gì, không đưa tới agent, không ghi log, chỉ trả "… go in the web UI, not Telegram". Danh sách riêng của bridge `REFUSED` (`/logout`, `/telegram`, `/discord`) bị từ chối nguyên lệnh. `/start` chào, `/stop` huỷ lượt đang chạy; lệnh khác qua `Commands.run`.
+- Bí mật không đi qua server Telegram: `refusal` của `ui/commands.ts` (chính sách chung cho mọi đường vào) chặn mọi tin có `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<tên> token` với mọi tên (token bot của app nào cũng vậy, kể cả app chưa có), dù là lệnh hay lời thường: không chạy gì, không đưa tới agent, không ghi log, chỉ trả "… go in the web UI, not Telegram". Lệnh `/logout` và `/<app>` của bất kỳ app nào gõ trong chat của một app thì `Commands.run` từ chối nguyên lệnh ("`<lệnh>`: type it in the web UI (keys stay off Telegram)"; chat web và VS Code không bị chặn). `/start` chào, `/stop` huỷ lượt đang chạy; lệnh khác qua `Commands.run`.
 
 **Gửi:**
 - Mỗi project đã dựng có một subscriber trên channel của nó (`follow`, `pump`). Message đi tới chat Telegram nếu chat đó là `feature_id`, hoặc `orch.links` nói feature thuộc chat đó; note của `web:inbox`/`web:routines` tới mọi user được phép khi `reports` bật.
@@ -46,7 +46,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 
 Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ bản cá nhân, chỉ DM: tin từ server Discord (có `guild_id`) và tin của bot khác bị bỏ qua; không đăng ký lệnh slash với Discord (lệnh `/` gõ như chữ). `chatSource` trả `"discord"`.
 
-**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lời bị từ chối (`refusal` của `commands.ts`: key, mã, token, URL webhook; cộng `REFUSED`: `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. Móc `reach` của lớp con (mặc định `""`) là các bước để chạm tới bot: lớp cha nối nó vào câu "connected as" và dòng trạng thái khi chưa ai được phép (Discord đặt link mời và các bước ở đó). `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
+**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lời bị từ chối (`refusal` của `commands.ts`: key, mã, token, URL webhook), lệnh cấu hình `/<app>`. `name` (`telegram`) và `label` (`Telegram`) của bridge là công khai: tên là khoá trong map `apps`, nhãn là chữ người dùng đọc (`Status.label`). Móc `reach` của lớp con (mặc định `""`) là các bước để chạm tới bot: lớp cha nối nó vào câu "connected as" và dòng trạng thái khi chưa ai được phép (Discord đặt link mời và các bước ở đó). `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
 
 **Người lạ thành yêu cầu** (`receive`, chung cho cả hai app): người chưa được phép nhắn lần đầu thì thành một yêu cầu `{id, name, text, at, chat}` trong `<home>/<app>.json` (tên hiện của họ từ `Incoming.who`; `text` 200 ký tự đầu hoặc `(a photo)`; tối đa 20, bỏ cái cũ nhất). Bot trả đúng một lần: "I asked the owner of this bot to let you in…". Họ nhắn thêm khi yêu cầu còn chờ (kể cả sau khi server khởi động lại, yêu cầu vẫn nằm trong file), hay sau khi bị Ignore trong cùng lần chạy: bot im lặng, không thêm yêu cầu (`strangers` trong bộ nhớ, Ignore không lưu lâu dài).
 - `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai. Allow cũng bỏ id khỏi `strangers`, nên người bị Remove rồi nhắn lại trong cùng lần chạy thành yêu cầu mới.
@@ -76,10 +76,28 @@ User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ
 
 **Chưa làm:** chạy thật với bot thật (cần token của người dùng).
 
+## Thêm một app chat
+
+Server không biết tên app nào: nó giữ `Chats.apps: ReadonlyMap<string, ChatBridge>` do `cli.ts` dựng (`createApp` nhận qua `MakeChats`), và mọi chỗ cần danh sách app đọc map đó:
+
+| Chỗ | Đọc map để |
+|---|---|
+| `server.ts` | chạy `app.run` trong lifespan; `GET /api/connections` (`{<tên>: Status}`); `POST /api/connections/<tên>`; `GET /api/commands` (thêm hàng `/<tên>` nếu `COMMANDS` chưa có); `chatSource` của `POST /api/lobby` |
+| `commands.ts` | `/<tên> …` chạy `bridge.command`; từ chối `/logout` và `/<app>` gõ trong chat của app; `chatSource` cho gợi ý của `/inbox` và tên chat của `/search` |
+| `uilog.ts` | `chatSource(channel, apps)` và `UiLog.chats(apps)`: nguồn của chat `<tên>:<chat>` |
+| web | `Connections`, `Bell`, `Sidebar` lặp qua `GET /api/connections` và dùng `Status.label` |
+
+Để thêm app thứ ba:
+1. Viết một lớp con của `ChatBridge<Id>` (các móc `serve`, `sendText`, `split`, `writing`, `sendSlip`, `reportChat`, `parseUser`, `connect`, `drop`, `noBot`, `hello`; tên truyền cho `super`). File config là `<home>/<tên>.json`.
+2. Thêm bridge vào danh sách trong `cli.ts` (`makeChats`): `[new TelegramChat(root, hub), new DiscordChat(root, hub), new MyChat(root, hub)]`; khoá của map là `bridge.name`.
+3. Tuỳ chọn: một hàng trong `COMMANDS` nếu muốn câu mô tả riêng (không có thì palette hiện "chat from <nhãn>"); các bước lấy token và lời nhắc cách tới bot ở `APPS` của `web/src/Connections.tsx` (không có thì thẻ hiện các bước chung); `OPENS` trong `web/src/types.ts` nếu muốn `/<tên>` trơn mở tab Connections.
+
+Test `tests/chat_apps.clean.test.ts` chứng minh: một lớp con nhỏ trong test xuất hiện ở `/api/connections`, trả lời `/<tên>`, bị chặn token ở VS Code, mà không sửa `server.ts` hay `commands.ts`. Tên file `<tên>.json` và các câu trả lời không đổi.
+
 ## API cho tab Connections
 
-- `GET /api/connections` -> `{telegram: Status, discord: Status}` (`ChatBridge.status()`, không có token).
+- `GET /api/connections` -> `{<tên app>: Status}`, theo thứ tự map (`telegram`, `discord`); `Status.label` là tên hiển thị (`ChatBridge.status()`, không có token).
 - `POST /api/connections/<app> {command}` -> `{reply, status}`: `command` là phần sau `/<app>` (`allow 7`, `token <t>`, `disconnect`...), cùng `ChatBridge.command` với lệnh `/telegram`, `/discord`. App lạ: 404; `command` không phải chuỗi: 400.
 - Server công ty: cả hai route trả 404 (không có bot). Cả hai dùng `authed` như các route khác.
 - Mỗi lần `Hub.changed` (request, allow, tên, lệnh đổi config) đẩy `{type: "connections", feature_id: ""}` lên kênh SSE của project hiện tại; tin này là live (không vào `UiLog`) và `Lines` không in nó, nên tab chỉ việc `GET` lại.
-- Token chỉ nhận qua web UI: VS Code từ chối `/telegram token` và `/discord token` (xem [vscode.md](vscode.md)).
+- Token chỉ nhận qua web UI: VS Code từ chối `/<tên> token` của mọi app, như `/telegram token` và `/discord token` (xem [vscode.md](vscode.md)).

@@ -126,11 +126,13 @@ async function main(): Promise<void> {
     const repo = path.join(process.cwd(), "workspaces");
     mkdirSync(repo, { recursive: true });
     const brain = new WithCodex(new ClaudeBrain({ env: auth.env, ledger }), new CodexBrain());
-    // a personal install's mailbox and chat bots; a company server would need a set per user
+    // a personal install's mailbox and chat apps (a third app is one more bridge in this list);
+    // a company server would need a set per user
     const chats: MakeChats = (hub, note) => ({
       inbox: new Inbox(root, brain, note),
-      telegram: new TelegramChat(root, hub),
-      discord: new DiscordChat(root, hub),
+      apps: new Map(
+        [new TelegramChat(root, hub), new DiscordChat(root, hub)].map((b) => [b.name, b]),
+      ),
     });
     app = createApp(buildProject(repo, brain, root), auth, brain, root, null, chats);
     console.log(`repo ${repo}\nhome ${root}\nhttp://127.0.0.1:${port}`);
