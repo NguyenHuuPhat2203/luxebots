@@ -117,7 +117,7 @@ export type Stats = {
   first_answers: { who: string; gate: string; signed: number; asked: number }[];
   without_human: { by: string; count: number }[];
   cost_per_change: number | null; changes_approved: number; changes_sent_back: number;
-  deployed_means: { cost_usd: number; fix_rounds: number; median_hours: number | null } | null;
+  deployed_means: { cost_usd: number; fix_rounds: number; median_s: number } | null;
   failed_checks: { name: string; count: number }[];
   weeks: { week: string; started: number; deployed: number; signed_first_pct: number | null; avg_cost_usd: number | null }[];
   cache: Record<string, number>;

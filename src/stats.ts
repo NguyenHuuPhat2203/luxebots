@@ -6,11 +6,11 @@
  * conversations kept their prompt cache.
  */
 
-import { pyRound } from "./compat.ts";
-import { Role, type Usage } from "./domain.ts";
+import { isoDate, pyRound } from "./compat.ts";
+import type { Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
-import { type Feature, type Json, State } from "./orchestrator/state.ts";
+import { By, type Feature, isOpen, type Run, State } from "./orchestrator/state.ts";
 
 const AUTHOR: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" }; // whose work the gate judges
 const WEEKS = 6; // how many of the latest weeks are listed
@@ -34,23 +34,13 @@ function count(c: Map<string, number>, key: string, n = 1): void {
  * the same gate asked again (the rework after a reject) does not count.
  */
 function firstAnswers(f: Feature): [string, boolean][] {
-  const coder = new Map<string, string>();
-  for (const p of [f.planned, f.plan]) {
-    if (p) for (const t of p.tasks) coder.set(t.id, String(t.role));
-  }
   const seen = new Set<string>();
   const out: [string, boolean][] = [];
   for (const d of f.decisions) {
     const key = JSON.stringify([d.gate, d.task_id]);
-    if (d.by !== "human" || seen.has(key)) continue;
+    if (d.by !== By.HUMAN || seen.has(key)) continue;
     seen.add(key);
-    const task: string = d.task_id || "";
-    const at = task.indexOf("-");
-    const owner = at < 0 ? "" : task.slice(at + 1); // a fix task is `fix<round>-<role>`
-    const who =
-      AUTHOR[d.gate] ||
-      coder.get(task) ||
-      ((Object.values(Role) as string[]).includes(owner) ? owner : "");
+    const who = AUTHOR[d.gate] || d.role;
     out.push([who ? `${d.gate} · ${who}` : d.gate, d.approved]);
   }
   return out;
@@ -70,8 +60,8 @@ function k(tokens: number): string {
 }
 
 /** A run's token counts (`{}` for one that reported none). */
-const usageOf = (run: Json): Partial<Usage> => run.usage ?? {};
-const counted = (run: Json): boolean => Object.keys(usageOf(run)).length > 0;
+const usageOf = (run: Run): Partial<Usage> => run.usage ?? {};
+const counted = (run: Run): boolean => Object.keys(usageOf(run)).length > 0;
 
 // Cache prices in units of an uncached input token (Anthropic's prompt caching pricing).
 const WRITE_5M = 1.25;
@@ -97,7 +87,7 @@ function cacheNumbers(features: Feature[]): Record<string, number> {
   let rewritten = 0;
   let inHour = 0;
   for (const f of features) {
-    const last = new Map<string, Json>();
+    const last = new Map<string, Run>();
     for (const r of f.runs) {
       const prev = last.get(r.role);
       last.set(r.role, r);
@@ -168,8 +158,6 @@ function median(xs: number[]): number {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-const two = (n: number): string => String(n).padStart(2, "0");
-
 export interface Scorecard {
   features: number;
   deployed: number;
@@ -181,7 +169,7 @@ export interface Scorecard {
   cost_per_change: number | null;
   changes_approved: number; // approved / sent back change gates, behind cost_per_change
   changes_sent_back: number;
-  deployed_means: { cost_usd: number; fix_rounds: number; median_hours: number } | null;
+  deployed_means: { cost_usd: number; fix_rounds: number; median_s: number } | null;
   failed_checks: { name: string; count: number }[];
   weeks: {
     week: string;
@@ -221,13 +209,13 @@ export function compute(
       asked: asked.get(w) as number,
     }));
   const own = new Map<string, number>();
-  for (const f of features) for (const d of f.decisions) if (d.by !== "human") count(own, d.by);
+  for (const f of features) for (const d of f.decisions) if (d.by !== By.HUMAN) count(own, d.by);
   // Everything spent, over the coders' changes that got through their gate (Macedo's cost
   // per accepted change): what a passed change costs, the reworks and reviews included.
   const changes = features
     .flatMap((f) => f.decisions)
     .filter((d) => d.gate === "change")
-    .map((d) => d.approved as boolean);
+    .map((d) => d.approved);
   const ok = changes.filter(Boolean).length;
   let deployed_means: Scorecard["deployed_means"] = null;
   if (deployed.length > 0) {
@@ -238,7 +226,7 @@ export function compute(
     deployed_means = {
       cost_usd: sum(deployed.map((f) => f.cost_usd)) / deployed.length,
       fix_rounds: sum(deployed.map((f) => f.fix_round)) / deployed.length,
-      median_hours: median(deployed.map(span)) / 3600,
+      median_s: median(deployed.map(span)),
     };
   }
   const failed = new Map<string, number>();
@@ -251,7 +239,7 @@ export function compute(
       day.getMonth(),
       day.getDate() - ((day.getDay() + 6) % 7),
     );
-    const key = `${monday.getFullYear()}-${two(monday.getMonth() + 1)}-${two(monday.getDate())}`;
+    const key = isoDate(monday);
     byWeek.set(key, [...(byWeek.get(key) ?? []), f]);
   }
   const weeks: Scorecard["weeks"] = [];
@@ -273,7 +261,7 @@ export function compute(
     features: features.length,
     deployed: deployed.length,
     halted,
-    open: features.length - deployed.length - halted,
+    open: features.filter(isOpen).length,
     cost_usd: spent,
     first_answers,
     without_human: mostCommon(own).map(([by, n]) => ({ by, count: n })),
@@ -316,7 +304,7 @@ export function render(c: Scorecard | null): string {
     out.push(
       `A deployed feature: $${fixed(d.cost_usd, 2)},` +
         ` ${fixed(d.fix_rounds, 1)} fix rounds,` +
-        ` ${took(Math.round(d.median_hours * 7200) / 2)} from request to deploy (median)`,
+        ` ${took(d.median_s)} from request to deploy (median)`,
     );
   }
   if (c.failed_checks.length > 0) {

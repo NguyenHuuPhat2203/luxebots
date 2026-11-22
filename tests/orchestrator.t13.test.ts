@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { Role } from "../src/domain.ts";
+import { Role, type Spec } from "../src/domain.ts";
 import {
   type Action,
   AskHuman,
@@ -19,7 +19,7 @@ import {
 import { Links } from "../src/orchestrator/store.ts";
 import { tmpDir } from "./helpers.ts";
 
-const SPEC = {
+const SPEC: Spec = {
   title: "T",
   user_stories: ["s"],
   acceptance_criteria: [{ text: "ac1", verify: "read" }],
@@ -172,7 +172,7 @@ test("test_a_fix_round_that_changes_none_of_the_findings_moves_on", () => {
 });
 
 test("test_findings_below_the_bar_do_not_block_and_reach_the_done_gate", () => {
-  const human = { text: "fits a phone screen", verify: "human" };
+  const human = { text: "fits a phone screen", verify: "human" as const };
   const spec = { ...SPEC, acceptance_criteria: [...SPEC.acceptance_criteria, human] };
   const f = new Feature("F10", { state: State.QA, spec });
   const nit = { ...FINDING, title: "rename handler", priority: 2 };

@@ -5,14 +5,8 @@
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
 import { pyRound } from "../compat.ts";
-import {
-  DEFAULT_LIMITS,
-  type Feature,
-  type Json,
-  type Limits,
-  leftOpen,
-  seenRunning,
-} from "./state.ts";
+import { criterionLine, leftOpen, seenRunning } from "./slips.ts";
+import { By, DEFAULT_LIMITS, type Feature, type Limits } from "./state.ts";
 
 export const PATH = "docs/features/{id}.md";
 
@@ -26,18 +20,17 @@ function oneLine(text: string, limit = 200): string {
 }
 
 export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
-  const spec: Json = f.spec ?? {};
-  const has = (x: unknown) => Array.isArray(x) && x.length > 0;
+  const spec = f.spec;
   const out: string[] = [
-    `# ${spec.title || oneLine(f.request, 80)}`,
+    `# ${spec?.title || oneLine(f.request, 80)}`,
     `Feature \`${f.id}\` · cost $${pyRound(f.cost_usd, 2).toFixed(2)} · fix rounds: ${f.fix_round}`,
     `## Request\n${f.request.trim()}`,
   ];
-  if (Object.keys(spec).length > 0) {
-    const lines = spec.user_stories.map((s: string) => `- ${s}`);
+  if (spec) {
+    const lines = spec.user_stories.map((s) => `- ${s}`);
     lines.push("", "Acceptance criteria:");
-    lines.push(...spec.acceptance_criteria.map((c: Json) => `- [${c.verify}] ${c.text}`));
-    if (has(spec.questions)) {
+    lines.push(...spec.acceptance_criteria.map((c) => criterionLine(c)));
+    if ((spec.questions ?? []).length > 0) {
       lines.push("", "Open questions and the answer the spec went with:");
       for (const q of spec.questions) lines.push(`- ${q.question} ${q.options[q.recommended]}`);
     }
@@ -58,9 +51,9 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
     const lines: string[] = [];
     for (const [task, change] of f.shipped) {
       lines.push(`- \`${task}\`: ${oneLine(change.summary, 400)}`);
-      if (has(change.files)) lines.push(`  files: ${change.files.join(", ")}`);
-      if (has(change.checks)) {
-        const text = change.checks.map((c: Json) => `${c.name} ${said(c.ok)}`).join(", ");
+      if (change.files.length > 0) lines.push(`  files: ${change.files.join(", ")}`);
+      if (change.checks && change.checks.length > 0) {
+        const text = change.checks.map((c) => `${c.name} ${said(c.ok)}`).join(", ");
         lines.push(`  checks: ${text}`);
       }
     }
@@ -70,7 +63,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
     const lines = f.decisions.map((d) => {
       const where = d.gate + (d.task_id ? ` (task ${d.task_id})` : "");
       const verdict = d.approved ? "approved" : "rejected";
-      const by = d.by === "human" ? "" : ` by ${d.by}`;
+      const by = d.by === By.HUMAN ? "" : ` by ${d.by}`;
       const why = d.reason ? `: ${oneLine(d.reason, 400)}` : "";
       return `- ${where}: ${verdict}${by}${why}`;
     });

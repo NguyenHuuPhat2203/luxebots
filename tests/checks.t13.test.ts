@@ -80,6 +80,7 @@ test("test_a_change_gate_passes_on_its_own_only_with_green_checks_and_the_repos_
       approved: true,
       reason: "checks passed: tests",
       by: "checks",
+      role: Role.SOFTWARE_ENGINEER,
     },
   ]);
   // Nothing changed, or a check that could not run: a person looks.

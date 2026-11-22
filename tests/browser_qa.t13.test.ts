@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Role } from "../src/domain.ts";
+import { Role, type Spec } from "../src/domain.ts";
 import { record } from "../src/orchestrator/record.ts";
 import {
   type AskHuman,
@@ -12,7 +12,7 @@ import {
   step,
 } from "../src/orchestrator/state.ts";
 
-const SPEC = {
+const SPEC: Spec = {
   title: "Bell",
   user_stories: ["s"],
   acceptance_criteria: [

@@ -10,7 +10,16 @@ import {
   Orchestrator,
   UiLog,
 } from "../src/orchestrator/index.ts";
-import { EventKind, Feature, newEvent, State } from "../src/orchestrator/state.ts";
+import {
+  type By,
+  type Decision,
+  EventKind,
+  Feature,
+  type Gate,
+  newEvent,
+  type Run,
+  State,
+} from "../src/orchestrator/state.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { scorecard } from "../src/stats.ts";
 import { tmpDir } from "./helpers.ts";
@@ -84,18 +93,18 @@ test("test_context_and_delete", async () => {
 });
 
 test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate", () => {
-  const d = (gate: string, ok: boolean, task: string | null = null, by = "human") => ({
-    gate,
-    task_id: task,
-    approved: ok,
-    reason: "",
-    by,
-  });
+  const d = (
+    gate: Gate,
+    ok: boolean,
+    task: string | null = null,
+    by: By = "human",
+    role?: Role,
+  ): Decision => ({ gate, task_id: task, approved: ok, reason: "", by, ...(role && { role }) });
   const answers = [
     d("spec", false),
     d("spec", true),
     d("plan", true),
-    d("change", true, "api"),
+    d("change", true, "api", "human", Role.SOFTWARE_ENGINEER),
     d("change", true, "fix1-software-engineer", "checks"),
     d("bugs", true),
     d("done", true),
@@ -150,12 +159,12 @@ function usage(read: number, write: number, held: number) {
 
 test("test_the_scorecard_tells_whether_an_hour_long_cache_would_pay", () => {
   const run = (
-    role: string,
+    role: Role,
     start: number,
     at: number,
     resumed: boolean,
-    use: Record<string, number>,
-  ) => ({
+    use: Run["usage"],
+  ): Run => ({
     role,
     task_id: null,
     start,

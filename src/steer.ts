@@ -12,9 +12,9 @@ import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
 import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
 import { pyRound, ValueError } from "./compat.ts";
-import { newBrainRequest } from "./domain.ts";
+import { type Finding, newBrainRequest } from "./domain.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
-import type { Feature, Json } from "./orchestrator/state.ts";
+import type { Feature } from "./orchestrator/state.ts";
 import { ALIASES } from "./settings.ts";
 
 export const USAGE = "usage: /steer (what keeps repeating, with a fix for each) | /steer apply <n>";
@@ -51,6 +51,14 @@ const APPLY: Record<string, string> = {
     " exists and passes in this repo as it is now. Change nothing else.",
 };
 
+/** One thing that keeps going wrong, with the rule or check that would stop it. */
+export interface Proposal {
+  problem: string;
+  seen: number;
+  kind: "rule" | "check";
+  proposal: string;
+}
+
 /** One line per thing that went wrong, the feature's id first. */
 export function evidence(features: Feature[]): string[] {
   const out: string[] = [];
@@ -60,7 +68,7 @@ export function evidence(features: Feature[]): string[] {
         out.push(`${f.id} · a human rejected the ${d.gate} gate: ${d.reason}`);
       }
     }
-    const found = new Map<string, [string, Json]>();
+    const found = new Map<string, [string, Finding]>();
     for (const [who, r] of f.reports) for (const x of r.findings) found.set(x.title, [who, x]);
     for (const [who, x] of found.values()) {
       out.push(`${f.id} · ${who} found (P${x.priority}): ${x.title}`);
@@ -80,7 +88,7 @@ export class Steer {
   private readonly brain: Brain;
   private readonly repo: string;
   /** of the last report, in this process only */
-  proposals: Json[] = [];
+  proposals: Proposal[] = [];
 
   constructor(orch: Orchestrator, brain: Brain, repo: string) {
     this.orch = orch;
@@ -120,7 +128,7 @@ export class Steer {
       }),
     );
     if (result.is_error) throw new Error(result.error || result.text);
-    this.proposals = (result.structured as Json | null)?.patterns ?? [];
+    this.proposals = (result.structured as { patterns: Proposal[] } | null)?.patterns ?? [];
     const head = `steer: ${lines.length} events in ${features.length} features ($${pyRound(result.cost_usd, 3).toFixed(3)})`;
     if (this.proposals.length === 0) return `${head}: nothing repeats`;
     const out = [`${head}, ${this.proposals.length} repeat:`];
@@ -133,13 +141,7 @@ export class Steer {
   }
 
   /** The last report's proposals, numbered as `/steer apply <n>`. */
-  status(): {
-    n: number;
-    kind: "rule" | "check";
-    problem: string;
-    seen: number;
-    proposal: string;
-  }[] {
+  status(): (Proposal & { n: number })[] {
     return this.proposals.map((p, i) => ({
       n: i + 1,
       kind: p.kind,
@@ -150,7 +152,7 @@ export class Steer {
   }
 
   /** Proposal #n of the last report. */
-  proposal(n: string): Json {
+  proposal(n: string): Proposal {
     // ponytail: ASCII digits only; Python's str.isdigit also takes other Unicode digits
     if (!(/^[0-9]+$/.test(n) && Number(n) > 0 && Number(n) <= this.proposals.length)) {
       throw new ValueError(`no proposal #${n}: run /steer first, then pick one of its numbers`);

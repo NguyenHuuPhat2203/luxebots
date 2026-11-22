@@ -5,25 +5,36 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { pyRound, ValueError } from "../compat.ts";
+import { type Json, pyRound, ValueError } from "../compat.ts";
 import {
   asRole,
   BugKind,
+  type Changeset,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   describe,
   disjoint,
+  type Finding,
   newPlanTask,
   Plan,
   type PlanTask,
   planFromDict,
+  type Report,
   Role,
+  type Spec,
+  type Usage,
 } from "../domain.ts";
-import { text as checksText, STEPS } from "../flow.ts";
-
-/** Agent outputs, event payloads and reports are JSON from outside: any at this edge. */
-// biome-ignore lint/suspicious/noExplicitAny: JSON from the model and the event log
-export type Json = Record<string, any>;
+import { type CheckResult, text as checksText, GATES, STEPS } from "../flow.ts";
+import {
+  blocks,
+  changeText,
+  doneText,
+  dump,
+  findingsText,
+  reviewText,
+  shotsOf,
+  specText,
+} from "./slips.ts";
 
 export const State = {
   NEW: "new",
@@ -43,14 +54,18 @@ export const State = {
 } as const;
 export type State = (typeof State)[keyof typeof State];
 
+export type Gate = (typeof GATES)[number];
 export const Gate = {
   SPEC: "spec",
   PLAN: "plan",
   CHANGE: "change",
   BUGS: "bugs",
   DONE: "done",
-} as const;
-export type Gate = (typeof Gate)[keyof typeof Gate];
+} as const satisfies { [K in Gate as Uppercase<K>]: K }; // every gate of `GATES`, and no other
+
+/** Who answered at a gate: a human, or what let it pass on its own (checks, the flow). */
+export const By = { HUMAN: "human", CHECKS: "checks", FLOW: "flow" } as const;
+export type By = (typeof By)[keyof typeof By];
 
 export const EventKind = {
   REQUESTED: "requested", // {request, bypass}
@@ -79,6 +94,7 @@ export const asEventKind = (x: unknown): EventKind => member("EventKind", EventK
 export interface Event {
   readonly feature_id: string;
   readonly kind: EventKind;
+  /** What the log holds: each handler reads it as the shape its kind carries, once. */
   readonly payload: Json;
 }
 
@@ -86,9 +102,33 @@ export function newEvent(feature_id: string, kind: EventKind, payload: Json = {}
   return { feature_id, kind, payload };
 }
 
+// The payloads, by kind (aliases, not interfaces: a payload is a `Json`).
+type Requested = {
+  request: string;
+  bypass?: boolean;
+  model?: string | null;
+  effort?: string | null;
+  /** the repo's flow, as it read when the feature started */
+  flow?: { name: string; steps: string[]; gates: unknown[] };
+};
+type Finished = {
+  role: Role;
+  task_id?: string | null;
+  output: unknown;
+  cost_usd?: number;
+  run?: RunRecord;
+  /** the repo lets a change that passes its checks skip its gate */
+  auto?: boolean;
+};
+type Failed = { role: string; reason: string };
+type Answered = { task_id?: string | null; reason?: string; output?: unknown };
+
+const payload = <T>(e: Event): T => e.payload as T;
+
 // --- Actions (what the service must do next) ---------------------------------
 
 export class RunAgent {
+  readonly kind = "run_agent";
   readonly role: Role;
   readonly instruction: string;
   readonly task_id: string | null;
@@ -103,6 +143,7 @@ export class RunAgent {
 }
 
 export class AskHuman {
+  readonly kind = "ask_human";
   readonly gate: Gate;
   readonly text: string;
   readonly task_id: string | null;
@@ -116,17 +157,23 @@ export class AskHuman {
   }
 }
 
-export class BringUpStaging {}
+export class BringUpStaging {
+  readonly kind = "staging";
+}
 
-export class Deploy {}
+export class Deploy {
+  readonly kind = "deploy";
+}
 
 export class Notify {
+  readonly kind = "notify";
   readonly text: string;
   constructor(text: string) {
     this.text = text;
   }
 }
 
+/** What the service does next: switch on `kind`. */
 export type Action = RunAgent | AskHuman | BringUpStaging | Deploy | Notify;
 
 export interface Limits {
@@ -158,20 +205,69 @@ export function newLimits(init: Partial<Limits> = {}): Limits {
 
 export const DEFAULT_LIMITS = newLimits();
 
+/**
+ * A coder's change as the feature keeps it: what the coder reported, with what the
+ * service added: the results of the repo's checks, what is held for a human, and hints.
+ */
+export interface Change extends Changeset {
+  checks?: CheckResult[];
+  held?: string[];
+  hints?: string[];
+}
+
+/** A review: what the reviewer reported, plus the screenshots the service kept (QA's). */
+export interface Review extends Report {
+  shots?: string[];
+}
+
+/**
+ * One answer at a gate. `by` is human, or what let the gate pass on its own: checks, flow.
+ * `role`: at the change gate, the coder of the task (a fix task's too).
+ */
+export interface Decision {
+  gate: Gate;
+  task_id: string | null;
+  approved: boolean;
+  reason: string;
+  by: By;
+  role?: Role;
+}
+
+/**
+ * What a finished agent run used: when it started and ended (epoch s), whether its session
+ * existed already, its tokens, the model and built-in tools it ran with, and what differed
+ * from the role's last run on a resumed session (`changed`).
+ */
+export interface RunRecord {
+  start: number;
+  at: number;
+  resumed: boolean;
+  usage: Partial<Usage>;
+  model: string;
+  tools: string[];
+  changed: string[];
+}
+
+/** A finished agent run, in order. Older logs have none. */
+export interface Run extends RunRecord {
+  role: Role;
+  task_id: string | null;
+}
+
 export interface FeatureInit {
   request?: string;
   bypass?: boolean;
   model?: string;
   effort?: string;
   state?: State;
-  spec?: Json | null;
+  spec?: Spec | null;
   plan?: Plan | null;
   done_tasks?: Set<string>;
   dispatched?: Set<string>;
-  changes?: Map<string, Json>;
-  shipped?: Map<string, Json>;
-  reports?: [string, Json][];
-  findings?: Json[];
+  changes?: Map<string, Change>;
+  shipped?: Map<string, Change>;
+  reports?: [string, Review][];
+  findings?: Finding[];
   findings_by?: string;
   fix_round?: number;
   cost_usd?: number;
@@ -180,11 +276,11 @@ export interface FeatureInit {
   touched?: Map<string, string[]>;
   check_rounds?: Map<string, number>;
   check_failed?: string[];
-  decisions?: Json[];
+  decisions?: Decision[];
   flow?: string;
   steps?: ReadonlySet<string>;
   gates?: ReadonlySet<Gate>;
-  runs?: Json[];
+  runs?: Run[];
 }
 
 export class Feature {
@@ -194,18 +290,18 @@ export class Feature {
   model: string;
   effort: string;
   state: State;
-  spec: Json | null;
+  spec: Spec | null;
   plan: Plan | null;
   done_tasks: Set<string>;
   dispatched: Set<string>;
   /** this round's tasks */
-  changes: Map<string, Json>;
+  changes: Map<string, Change>;
   /** every approved change */
-  shipped: Map<string, Json>;
+  shipped: Map<string, Change>;
   /** (reviewer, report) */
-  reports: [string, Json][];
+  reports: [string, Review][];
   /** the blocking ones a fix round works on */
-  findings: Json[];
+  findings: Finding[];
   /** the reviewer that filed them */
   findings_by: string;
   fix_round: number;
@@ -220,23 +316,16 @@ export class Feature {
   check_rounds: Map<string, number>;
   /** names of checks that failed */
   check_failed: string[];
-  /**
-   * Every answer at a gate, in order: {gate, task_id, approved, reason, by}; `by` is
-   * human, or what let the gate pass on its own: checks, flow.
-   */
-  decisions: Json[];
+  /** Every answer at a gate, in order. */
+  decisions: Decision[];
   /** The repo's flow the feature was started with ("" = the built-in one). */
   flow: string;
   /** the steps it runs */
   steps: ReadonlySet<string>;
   /** the gates a human signs at */
   gates: ReadonlySet<Gate>;
-  /**
-   * Every finished agent run, in order: {role, task_id, start, at (epoch s), resumed (its
-   * session existed), usage (`BrainResult.usage`), model, tools, changed (what differed
-   * from the role's last run on a resumed session)}. Older logs have none.
-   */
-  runs: Json[];
+  /** Every finished agent run, in order. */
+  runs: Run[];
 
   constructor(id: string, init: FeatureInit = {}) {
     this.id = id;
@@ -264,7 +353,7 @@ export class Feature {
     this.decisions = init.decisions ?? [];
     this.flow = init.flow ?? "";
     this.steps = init.steps ?? new Set(STEPS);
-    this.gates = init.gates ?? new Set(Object.values(Gate));
+    this.gates = init.gates ?? new Set<Gate>(GATES);
     this.runs = init.runs ?? [];
   }
 
@@ -273,6 +362,23 @@ export class Feature {
     for (const e of events) step(f, e, limits);
     return f;
   }
+}
+
+/** Neither deployed nor halted: still on its way. */
+export const isOpen = (f: Feature): boolean =>
+  f.state !== State.DEPLOYED && f.state !== State.HALTED;
+
+/** The feature's plan; a handler that needs one runs only once it has been made. */
+export function planOf(f: Feature): Plan {
+  if (f.plan === null) throw new Error(`feature ${f.id} has no plan yet`);
+  return f.plan;
+}
+
+/** The plan's task `id`. */
+export function taskOf(f: Feature, id: string): PlanTask {
+  const task = planOf(f).tasks.find((t) => t.id === id);
+  if (task === undefined) throw new Error(`feature ${f.id}: its plan has no task ${id}`);
+  return task;
 }
 
 const GATE_AT: Partial<Record<State, Gate>> = {
@@ -301,20 +407,6 @@ export function waitingGate(f: Feature): [Gate, string | null] | null {
 
 type Handler = (f: Feature, e: Event, limits: Limits) => Action[];
 
-/** Python truthiness of a JSON value. */
-function truthy(x: unknown): boolean {
-  if (x === null || x === undefined || x === "" || x === 0 || x === false) return false;
-  if (Array.isArray(x)) return x.length > 0;
-  if (x instanceof Map || x instanceof Set) return x.size > 0;
-  if (typeof x === "object") return Object.keys(x).length > 0;
-  return true;
-}
-
-/** Python `float` text: `50.0`, not `50`. */
-function pyFloat(x: number): string {
-  return Number.isInteger(x) ? x.toFixed(1) : String(x);
-}
-
 /** `f"{x:.{n}f}"`: rounds a tie to even, as Python does. */
 function fixed(x: number, n: number): string {
   return pyRound(x, n).toFixed(n);
@@ -322,27 +414,31 @@ function fixed(x: number, n: number): string {
 
 export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
   if (e.kind === EventKind.AGENT_FAILED) {
-    return halt(f, `${e.payload.role} failed: ${e.payload.reason}`);
+    const p = payload<Failed>(e);
+    return halt(f, `${p.role} failed: ${p.reason}`);
   }
   if (e.kind === EventKind.AGENT_FINISHED) {
-    f.cost_usd += e.payload.cost_usd ?? 0.0;
-    const run = e.payload.run;
-    if (truthy(run)) {
-      f.runs.push({ role: String(e.payload.role), task_id: e.payload.task_id ?? null, ...run });
-    }
+    const p = payload<Finished>(e);
+    f.cost_usd += p.cost_usd ?? 0.0;
+    if (p.run) f.runs.push({ role: p.role, task_id: p.task_id ?? null, ...p.run });
     if (f.cost_usd > limits.max_cost_usd) {
-      return halt(f, `cost ${fixed(f.cost_usd, 2)} USD over limit ${pyFloat(limits.max_cost_usd)}`);
+      return halt(
+        f,
+        `cost ${fixed(f.cost_usd, 2)} USD over limit ${fixed(limits.max_cost_usd, 2)}`,
+      );
     }
   }
   const handler = HANDLERS.get(`${f.state}|${e.kind}`);
   if (handler === undefined) return [new Notify(`ignored ${e.kind} in state ${f.state}`)];
-  if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
-    f.decisions.push({
-      gate: String(GATE_AT[f.state]),
-      task_id: e.payload.task_id ?? null,
+  const gate = GATE_AT[f.state];
+  if ((e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) && gate !== undefined) {
+    const p = payload<Answered>(e);
+    answer(f, {
+      gate,
+      task_id: p.task_id ?? null,
       approved: e.kind === EventKind.APPROVED,
-      reason: e.payload.reason || "",
-      by: "human",
+      reason: p.reason || "",
+      by: By.HUMAN,
     });
   }
   return handler(f, e, limits);
@@ -360,20 +456,30 @@ export function inFlight(
 ): Action[] {
   const f = new Feature(feature_id);
   const open = new Map<string, Action>();
-  const agentKey = (role: string, task_id: unknown) => JSON.stringify([role, task_id ?? null]);
+  const agentKey = (role: string, task_id: string | null | undefined) =>
+    JSON.stringify([role, task_id ?? null]);
   for (const e of events) {
     if (e.kind === EventKind.AGENT_FINISHED || e.kind === EventKind.AGENT_FAILED) {
-      open.delete(agentKey(String(e.payload.role), e.payload.task_id));
+      const p = payload<Failed & Finished>(e);
+      open.delete(agentKey(p.role, p.task_id));
     } else {
       open.delete(e.kind);
     }
     for (const a of step(f, e, limits)) {
-      if (a instanceof RunAgent) open.set(agentKey(String(a.role), a.task_id), a);
-      else if (a instanceof BringUpStaging) open.set(EventKind.STAGING_READY, a);
-      else if (a instanceof Deploy) open.set(EventKind.DEPLOYED, a);
+      switch (a.kind) {
+        case "run_agent":
+          open.set(agentKey(a.role, a.task_id), a);
+          break;
+        case "staging":
+          open.set(EventKind.STAGING_READY, a);
+          break;
+        case "deploy":
+          open.set(EventKind.DEPLOYED, a);
+          break;
+      }
     }
   }
-  return f.state === State.HALTED || f.state === State.DEPLOYED ? [] : [...open.values()];
+  return isOpen(f) ? [...open.values()] : [];
 }
 
 /** A human signs at this gate: the flow keeps it, and `bypass` drops spec and plan. */
@@ -381,9 +487,15 @@ function asks(f: Feature, gate: Gate): boolean {
   return f.gates.has(gate) && !(f.bypass && (gate === Gate.SPEC || gate === Gate.PLAN));
 }
 
+/** Record an answer at a gate; at the change gate with the task's coder. */
+function answer(f: Feature, d: Decision): void {
+  const role = d.gate === Gate.CHANGE ? f.plan?.tasks.find((t) => t.id === d.task_id)?.role : null;
+  f.decisions.push(role ? { ...d, role } : d);
+}
+
 /** A gate that passed without a human: on green checks, or because the flow keeps none. */
-function own(f: Feature, gate: Gate, task_id: string | null, reason: string, by: string): void {
-  f.decisions.push({ gate: String(gate), task_id, approved: true, reason, by });
+function own(f: Feature, gate: Gate, task_id: string | null, reason: string, by: By): void {
+  answer(f, { gate, task_id, approved: true, reason, by });
 }
 
 function halt(f: Feature, reason: string): Action[] {
@@ -392,198 +504,18 @@ function halt(f: Feature, reason: string): Action[] {
   return [new Notify(`HALTED: ${reason}`)];
 }
 
-/**
- * `json.dumps(obj, ensure_ascii=False, indent=indent)`: Python's separators, Maps as
- * objects in insertion order (a plain object would put numeric-looking keys first).
- * No `indent`: one line, `", "` and `": "` as Python writes it.
- */
-export function pyDumps(obj: unknown, indent?: number): string {
-  const nl = (depth: number) => (indent === undefined ? "" : `\n${" ".repeat(indent * depth)}`);
-  const itemSep = indent === undefined ? ", " : ",";
-  const walk = (x: unknown, depth: number): string => {
-    if (x === null || typeof x !== "object") return JSON.stringify(x) ?? "null";
-    if (Array.isArray(x)) {
-      if (x.length === 0) return "[]";
-      const items = x.map((v) => `${nl(depth + 1)}${walk(v, depth + 1)}`);
-      return `[${items.join(itemSep)}${nl(depth)}]`;
-    }
-    const entries = x instanceof Map ? [...x] : Object.entries(x);
-    const items = entries
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${nl(depth + 1)}${JSON.stringify(String(k))}: ${walk(v, depth + 1)}`);
-    return items.length === 0 ? "{}" : `{${items.join(itemSep)}${nl(depth)}}`;
-  };
-  return walk(obj, 0);
-}
-
-const dump = (obj: unknown): string => pyDumps(obj, 2);
-
-/** Python `str.splitlines()`. */
-function splitlines(s: string): string[] {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the separators str.splitlines() knows
-  const lines = s.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
-  if (lines.at(-1) === "") lines.pop();
-  return lines;
-}
-
-/**
- * The spec gate slip: stories, criteria with who can check each, and the open
- * questions with the answer the spec assumes (*).
- */
-function specText(spec: Json): string {
-  const lines: string[] = [
-    spec.title,
-    ...spec.user_stories.map((s: string) => `- ${s}`),
-    "",
-    "Acceptance criteria:",
-  ];
-  lines.push(...spec.acceptance_criteria.map((c: Json) => `- [${c.verify}] ${c.text}`));
-  if (truthy(spec.questions)) {
-    lines.push("", "Questions (approving keeps the answers marked *):");
-    spec.questions.forEach((q: Json, i: number) => {
-      lines.push(`${i + 1}. ${q.question}`);
-      q.options.forEach((o: string, j: number) => {
-        lines.push(`   ${j === q.recommended ? "*" : "-"} ${o}`);
-      });
-    });
-  }
-  return lines.join("\n");
-}
-
-function blocks(x: Json, limits: Limits): boolean {
-  return x.priority <= limits.block_priority && x.confidence >= limits.block_confidence;
+/** The spec or plan a human changed before approving; null when they sent nothing. */
+function edited<T>(x: unknown): T | null {
+  return typeof x === "object" && x !== null && Object.keys(x).length > 0 ? (x as T) : null;
 }
 
 /** Two finding lists name the same problems (titles, case and spacing aside). */
-function same(a: Json[], b: Json[]): boolean {
-  const key = (xs: Json[]) =>
-    new Set(
-      xs.map((x) =>
-        x.title
-          .toLowerCase()
-          .replaceAll("ß", "ss") // casefold
-          .split(/\s+/)
-          .filter(Boolean)
-          .join(" "),
-      ),
-    );
+function same(a: Finding[], b: Finding[]): boolean {
+  const key = (xs: Finding[]) =>
+    new Set(xs.map((x) => x.title.toLowerCase().split(/\s+/).filter(Boolean).join(" ")));
   const ka = key(a);
   const kb = key(b);
   return ka.size === kb.size && [...ka].every((k) => kb.has(k));
-}
-
-/** `- [P1 · 90%] title (owner · path:line)`, then the body indented. */
-function findingsText(found: Json[]): string {
-  return found
-    .map(
-      (x) =>
-        `- [P${x.priority} · ${pyRound(x.confidence * 100)}%] ${x.title}` +
-        ` (${x.owner} · ${x.location})` +
-        splitlines(x.body)
-          .map((ln) => `\n  ${ln}`)
-          .join(""),
-    )
-    .join("\n");
-}
-
-/** QA's last report ({} before its first): what it saw in the app is as old as that. */
-function qa(f: Feature): Json {
-  for (let i = f.reports.length - 1; i >= 0; i--) {
-    if (f.reports[i][0] === Role.QUALITY_ASSURANCE) return f.reports[i][1];
-  }
-  return {};
-}
-
-/**
- * The acceptance criteria QA saw hold in the running app in its last review -> the
- * screenshot showing each (the service keeps only screenshots that exist).
- */
-export function seenRunning(f: Feature): Map<string, string> {
-  const criteria: Json[] = f.spec?.acceptance_criteria ?? [];
-  const out = new Map<string, string>();
-  for (const v of qa(f).verified ?? []) {
-    if (0 < v.criterion && v.criterion <= criteria.length) {
-      out.set(criteria[v.criterion - 1].text, v.shot);
-    }
-  }
-  return out;
-}
-
-/**
- * The done gate's pictures: every screenshot of QA's last review, with the criterion
- * it shows when it is the proof of one.
- */
-function shotsOf(f: Feature): Json | null {
-  const proves = new Map([...seenRunning(f)].map(([text, shot]) => [shot, text]));
-  const shots = ((qa(f).shots ?? []) as string[]).map((n) => ({
-    name: n,
-    note: proves.get(n) ?? "",
-  }));
-  return shots.length > 0 ? { feature: f.id, shots } : null;
-}
-
-/**
- * What the reviews left, a paragraph each: findings still open (no progress, or rounds
- * used up), notes below the blocking bar, and what only a run or a person can check
- * (less what QA saw hold in the running app).
- */
-export function leftOpen(f: Feature, limits: Limits = DEFAULT_LIMITS): string[] {
-  const latest = new Map(f.reports); // reviewer -> its last report
-  const still = [...latest.values()].flatMap((r) =>
-    r.findings.filter((x: Json) => blocks(x, limits)),
-  );
-  const notes = new Map<string, Json>();
-  for (const [, r] of f.reports) {
-    for (const x of r.findings) if (!blocks(x, limits)) notes.set(x.title, x);
-  }
-  const criteria: unknown[] = f.spec?.acceptance_criteria ?? [];
-  const seen = seenRunning(f);
-  const check = new Set<string>([
-    ...criteria
-      .filter(
-        (c): c is Json =>
-          typeof c === "object" && c !== null && !Array.isArray(c) && (c as Json).verify !== "read",
-      )
-      .filter((c) => !seen.has(c.text))
-      .map((c) => c.text as string),
-    ...f.reports.flatMap(([, r]) => r.unverified as string[]),
-  ]);
-  const parts: string[] = [];
-  if (still.length > 0) parts.push(`Not fixed:\n${findingsText(still)}`);
-  if (notes.size > 0) {
-    parts.push(`Notes (below the bar, they do not block):\n${findingsText([...notes.values()])}`);
-  }
-  if (check.size > 0) {
-    parts.push(
-      `Check these yourself, reading cannot settle them:\n${[...check].map((c) => `- ${c}`).join("\n")}`,
-    );
-  }
-  return parts;
-}
-
-/** Deploy? plus what QA saw in the running app and what the reviews left. */
-function doneText(f: Feature, limits: Limits): string {
-  const parts = leftOpen(f, limits);
-  const notFixed = parts.length > 0 && parts[0].startsWith("Not fixed:");
-  const ran = (
-    [
-      ["qa", "QA"],
-      ["security", "security"],
-    ] as const
-  )
-    .filter(([s]) => f.steps.has(s))
-    .map(([, name]) => name);
-  const head = notFixed
-    ? "Findings below were not fixed. Deploy anyway?"
-    : ran.length > 0
-      ? `${ran.join(" and ")} passed. Deploy to prod?`
-      : `The ${f.flow} flow has no review. Deploy to prod?`;
-  const seen = seenRunning(f);
-  if (seen.size > 0) {
-    const lines = [...seen].map(([text, shot]) => `- ${text} (${shot})`).join("\n");
-    parts.unshift(`Seen holding in the running app (screenshot):\n${lines}`);
-  }
-  return [head, ...parts].join("\n\n");
 }
 
 function askDone(f: Feature, limits: Limits): Action[] {
@@ -594,15 +526,15 @@ function askDone(f: Feature, limits: Limits): Action[] {
 // --- Handlers ----------------------------------------------------------------
 
 function onRequested(f: Feature, e: Event): Action[] {
-  f.request = e.payload.request;
-  f.bypass = Boolean(e.payload.bypass ?? false);
-  f.model = e.payload.model || DEFAULT_MODEL;
-  f.effort = e.payload.effort || DEFAULT_EFFORT;
-  const flow = e.payload.flow; // the repo's flow, as it read when the feature started
-  if (truthy(flow)) {
-    f.flow = flow.name;
-    f.steps = new Set<string>(flow.steps);
-    f.gates = new Set((flow.gates as unknown[]).map(asGate));
+  const p = payload<Requested>(e);
+  f.request = p.request;
+  f.bypass = Boolean(p.bypass ?? false);
+  f.model = p.model || DEFAULT_MODEL;
+  f.effort = p.effort || DEFAULT_EFFORT;
+  if (p.flow) {
+    f.flow = p.flow.name;
+    f.steps = new Set<string>(p.flow.steps);
+    f.gates = new Set(p.flow.gates.map(asGate));
   }
   if (!f.steps.has("spec")) {
     return startPlanning(f, `Plan this request (this flow writes no spec):\n${f.request}`);
@@ -612,22 +544,26 @@ function onRequested(f: Feature, e: Event): Action[] {
 }
 
 function onSpecDone(f: Feature, e: Event): Action[] {
-  f.spec = e.payload.output;
-  if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(f.spec)}`);
+  const spec = payload<Finished>(e).output as Spec;
+  f.spec = spec;
+  if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
   f.state = State.SPEC_REVIEW;
-  return [new AskHuman(Gate.SPEC, specText(f.spec as Json), null, f.spec)];
+  return [new AskHuman(Gate.SPEC, specText(spec), null, spec)];
 }
 
 function onSpecApproved(f: Feature, e: Event): Action[] {
-  const out = e.payload.output;
-  if (truthy(out)) f.spec = out; // human edited the spec before approving
+  // a human may edit the spec before approving
+  f.spec = edited<Spec>(payload<Answered>(e).output) ?? f.spec;
   return startPlanning(f, `Plan the approved spec:\n${dump(f.spec)}`);
 }
 
 function onSpecRejected(f: Feature, e: Event): Action[] {
   f.state = State.SPEC_DRAFTING;
   return [
-    new RunAgent(Role.BUSINESS_ANALYST, `Revise the spec. Reviewer feedback: ${e.payload.reason}`),
+    new RunAgent(
+      Role.BUSINESS_ANALYST,
+      `Revise the spec. Reviewer feedback: ${payload<Answered>(e).reason}`,
+    ),
   ];
 }
 
@@ -637,26 +573,27 @@ function startPlanning(f: Feature, instruction: string): Action[] {
 }
 
 function onPlanDone(f: Feature, e: Event): Action[] {
-  f.plan = planFromDict(e.payload.output);
+  const out = payload<Finished>(e).output as Json;
+  f.plan = planFromDict(out);
   if (!asks(f, Gate.PLAN)) return startExecuting(f);
   f.state = State.PLAN_REVIEW;
-  return [new AskHuman(Gate.PLAN, describe(e.payload.output), null, e.payload.output)];
+  return [new AskHuman(Gate.PLAN, describe(out), null, out)];
 }
 
 function onPlanApproved(f: Feature, e: Event): Action[] {
-  const out = e.payload.output;
-  if (truthy(out)) f.plan = planFromDict(out); // human edited the plan before approving
+  const out = edited<Json>(payload<Answered>(e).output); // a human may edit the plan before approving
+  if (out) f.plan = planFromDict(out);
   return startExecuting(f);
 }
 
 function onPlanRejected(f: Feature, e: Event): Action[] {
-  return startPlanning(f, `Revise the plan. Reviewer feedback: ${e.payload.reason}`);
+  return startPlanning(f, `Revise the plan. Reviewer feedback: ${payload<Answered>(e).reason}`);
 }
 
 function startExecuting(f: Feature): Action[] {
-  if (f.plan === null) throw new Error("AssertionError");
+  const plan = planOf(f);
   f.state = State.EXECUTING;
-  if (!f.fix_round) f.planned = f.plan;
+  if (!f.fix_round) f.planned = plan;
   f.done_tasks = new Set();
   f.dispatched = new Set();
   f.changes = new Map();
@@ -669,10 +606,10 @@ function startExecuting(f: Feature): Action[] {
  * feature (two of its tasks at once would both resume it).
  */
 function dispatchReady(f: Feature): Action[] {
-  if (f.plan === null) throw new Error("AssertionError");
-  const busy = f.plan.tasks.filter((t) => f.dispatched.has(t.id) && !f.done_tasks.has(t.id));
+  const plan = planOf(f);
+  const busy = plan.tasks.filter((t) => f.dispatched.has(t.id) && !f.done_tasks.has(t.id));
   const start: PlanTask[] = [];
-  for (const t of f.plan.ready(f.done_tasks)) {
+  for (const t of plan.ready(f.done_tasks)) {
     if (!f.dispatched.has(t.id) && busy.every((b) => t.role !== b.role && disjoint(t, b))) {
       busy.push(t);
       start.push(t);
@@ -680,27 +617,6 @@ function dispatchReady(f: Feature): Action[] {
   }
   for (const t of start) f.dispatched.add(t.id);
   return start.map((t) => new RunAgent(t.role, t.instruction, t.id));
-}
-
-/**
- * The change gate slip: what the coder reports, what the repo's checks said, then what
- * to look at first (`would`: why the gate would have passed on its own) and what is worth
- * knowing.
- */
-function changeText(out: Json, would = ""): string {
-  const rest = Object.fromEntries(
-    Object.entries(out).filter(([k]) => !["checks", "held", "hints"].includes(k)),
-  );
-  let body = describe(rest);
-  if (truthy(out.checks)) body += `\n\nChecks:\n${checksText(out.checks)}`;
-  if (truthy(out.held)) {
-    const head = would ? `Look at these first (it would have passed on its own: ${would})` : "";
-    body += `\n\n${head || "Look at these first"}:\n${out.held.map((h: string) => `- ${h}`).join("\n")}`;
-  }
-  if (truthy(out.hints)) {
-    body += `\n\nAlso:\n${out.hints.map((h: string) => `- ${h}`).join("\n")}`;
-  }
-  return body;
 }
 
 /**
@@ -712,60 +628,60 @@ function changeText(out: Json, would = ""): string {
  * a test edited, a check silenced). Otherwise the human decides, with all that on the slip.
  */
 function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
-  if (f.plan === null) throw new Error("AssertionError");
-  const task_id: string = e.payload.task_id;
-  const out: Json = { ...e.payload.output };
+  planOf(f);
+  const p = payload<Finished>(e);
+  const task_id = p.task_id as string;
+  const reported = p.output as Change;
   // Every run of the task counts: a rework's own writes are not the whole change.
-  f.touched.set(task_id, [...new Set([...(f.touched.get(task_id) ?? []), ...(out.files ?? [])])]);
-  out.files = f.touched.get(task_id);
-  const results: Json[] = out.checks || [];
+  const files = [...new Set([...(f.touched.get(task_id) ?? []), ...(reported.files ?? [])])];
+  f.touched.set(task_id, files);
+  const change: Change = { ...reported, files };
+  const results = change.checks ?? [];
   const failed = results.filter((c) => c.ok === false);
   f.check_failed.push(...failed.map((c) => c.name));
   if (failed.length > 0 && (f.check_rounds.get(task_id) ?? 0) < limits.max_check_rounds) {
     f.check_rounds.set(task_id, (f.check_rounds.get(task_id) ?? 0) + 1);
-    const task = f.plan.tasks.find((t) => t.id === task_id);
-    if (task === undefined) throw new Error("StopIteration");
     return [
       new RunAgent(
-        task.role,
+        taskOf(f, task_id).role,
         "The repo's checks failed on your change. Fix the code so they pass; do not" +
-          ` weaken, skip or delete a check.\n${checksText(failed as never)}`,
+          ` weaken, skip or delete a check.\n${checksText(failed)}`,
         task_id,
       ),
     ];
   }
-  f.changes.set(task_id, out);
+  f.changes.set(task_id, change);
   const names = results.map((c) => c.name).join(", ");
   let why = "";
-  let by = "";
-  if (out.status !== "changed" || !results.every((c) => c.ok === true)) {
+  let by: By | null = null;
+  if (change.status !== "changed" || !results.every((c) => c.ok === true)) {
     // nothing changed, a red check or one that could not run: a person looks
-  } else if (results.length > 0 && truthy(e.payload.auto)) {
+  } else if (results.length > 0 && p.auto) {
     why = `checks passed: ${names}`;
-    by = "checks";
+    by = By.CHECKS;
   } else if (!f.gates.has(Gate.CHANGE)) {
     why = `the ${f.flow} flow keeps no change gate`;
-    by = "flow";
+    by = By.FLOW;
   }
-  if (!by || truthy(out.held)) {
-    return [new AskHuman(Gate.CHANGE, changeText(out, why), task_id)];
+  if (by === null || (change.held?.length ?? 0) > 0) {
+    return [new AskHuman(Gate.CHANGE, changeText(change, why), task_id)];
   }
   own(f, Gate.CHANGE, task_id, why, by);
-  const said = by === "checks" ? `checks passed (${names})` : why;
+  const said = by === By.CHECKS ? `checks passed (${names})` : why;
   const note = `change (task ${task_id}): ${said}; the gate passed on its own`;
   return [new Notify(note), ...changeApproved(f, task_id, limits)];
 }
 
 function onChangeApproved(f: Feature, e: Event, limits: Limits): Action[] {
-  return changeApproved(f, e.payload.task_id, limits);
+  return changeApproved(f, payload<Answered>(e).task_id as string, limits);
 }
 
 /** Every task in: staging for the reviewers the flow has, or straight to the done gate. */
 function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
-  if (f.plan === null) throw new Error("AssertionError");
+  const plan = planOf(f);
   f.done_tasks.add(task_id);
-  f.shipped.set(task_id, f.changes.get(task_id) as Json);
-  if (f.done_tasks.size < f.plan.tasks.length) return dispatchReady(f);
+  f.shipped.set(task_id, f.changes.get(task_id) as Change);
+  if (f.done_tasks.size < plan.tasks.length) return dispatchReady(f);
   if (!(f.steps.has("qa") || f.steps.has("security"))) return askDone(f, limits);
   f.state = State.STAGING;
   return [new BringUpStaging()];
@@ -777,44 +693,22 @@ function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
  * the change that was just sent back).
  */
 function onChangeRejected(f: Feature, e: Event): Action[] {
-  if (f.plan === null) throw new Error("AssertionError");
-  const task_id: string = e.payload.task_id;
-  const task = f.plan.tasks.find((t) => t.id === task_id);
-  if (task === undefined) throw new Error("StopIteration");
+  const p = payload<Answered>(e);
+  const task_id = p.task_id as string;
+  const task = taskOf(f, task_id);
   f.changes.delete(task_id);
   f.check_rounds.delete(task_id);
-  return [new RunAgent(task.role, `Rework. Lead feedback: ${e.payload.reason}`, task_id, true)];
+  return [new RunAgent(task.role, `Rework. Lead feedback: ${p.reason}`, task_id, true)];
 }
 
 function onStagingReady(f: Feature): Action[] {
   return review(f, f.steps.has("qa") ? Role.QUALITY_ASSURANCE : Role.DEVOPS_ENGINEER);
 }
 
-/**
- * Run a reviewer. After a fix round the one that filed the findings checks only those
- * and the fix; a reviewer new to the feature sees every approved change.
- */
+/** Run a reviewer (`reviewText`: what it is asked). */
 function review(f: Feature, role: Role): Action[] {
   f.state = role === Role.QUALITY_ASSURANCE ? State.QA : State.SECURITY;
-  const criteria = dump(f.spec?.acceptance_criteria ?? []);
-  let text: string;
-  if (f.fix_round && f.findings_by === role) {
-    text =
-      `Re-review after fix round ${f.fix_round}. Check only these findings from your last` +
-      ` review:\n${dump(f.findings)}\nand the fix:\n${dump(f.changes)}\nReport a listed` +
-      " finding again only if it is still there, a new one only if the fix introduced it.";
-  } else if (f.fix_round && role === Role.QUALITY_ASSURANCE) {
-    text =
-      "This fix answers security findings. Check it breaks none of the acceptance" +
-      ` criteria:\n${criteria}\nThe fix:\n${dump(f.changes)}`;
-  } else if (role === Role.QUALITY_ASSURANCE) {
-    text =
-      `Review the change against the acceptance criteria:\n${criteria}\n` +
-      `The change, by task:\n${dump(f.shipped)}`;
-  } else {
-    text = `Security-review the change, by task:\n${dump(f.shipped)}`;
-  }
-  return [new RunAgent(role, text)];
+  return [new RunAgent(role, reviewText(f, role))];
 }
 
 /**
@@ -823,10 +717,11 @@ function review(f: Feature, role: Role): Action[] {
  * them, a person decides instead of a halt.
  */
 function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
-  const role = asRole(e.payload.role);
-  const report: Json = e.payload.output;
+  const p = payload<Finished>(e);
+  const role = asRole(p.role);
+  const report = p.output as Review;
   f.reports.push([String(role), report]);
-  const blocking: Json[] = report.findings.filter((x: Json) => blocks(x, limits));
+  const blocking = report.findings.filter((x) => blocks(x, limits));
   let note = "";
   if (blocking.length > 0 && f.fix_round && f.findings_by === role && same(blocking, f.findings)) {
     note = `${role}: the last fix round changed none of its findings`;
@@ -837,7 +732,7 @@ function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
     f.findings_by = String(role);
     if (!f.gates.has(Gate.BUGS)) {
       const why = `the ${f.flow} flow keeps no bugs gate`;
-      own(f, Gate.BUGS, null, why, "flow");
+      own(f, Gate.BUGS, null, why, By.FLOW);
       const said = `bugs: ${why}; fixing ${blocking.length} finding(s)`;
       return [new Notify(said), ...onBugsConfirmed(f)];
     }
@@ -861,7 +756,7 @@ function onBugsConfirmed(f: Feature): Action[] {
       `Plan a joint fix for these integration findings:\n${dump(f.findings)}`,
     );
   }
-  const byOwner = new Map<string, Json[]>();
+  const byOwner = new Map<string, Finding[]>();
   for (const x of f.findings) {
     const xs = byOwner.get(x.owner) ?? [];
     xs.push(x);
@@ -886,7 +781,7 @@ function onBugsRejected(f: Feature, e: Event): Action[] {
   return [
     new RunAgent(
       role,
-      `Review again. The human disagrees with these findings: ${e.payload.reason}\n${dump(f.findings)}`,
+      `Review again. The human disagrees with these findings: ${payload<Answered>(e).reason}\n${dump(f.findings)}`,
     ),
   ];
 }
@@ -902,7 +797,7 @@ function onDeployed(f: Feature): Action[] {
 }
 
 function onDoneRejected(f: Feature, e: Event): Action[] {
-  return halt(f, `deploy declined: ${e.payload.reason || "no reason given"}`);
+  return halt(f, `deploy declined: ${payload<Answered>(e).reason || "no reason given"}`);
 }
 
 const HANDLERS = new Map<string, Handler>([

@@ -5,8 +5,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { type Json, pyDumps } from "../compat.ts";
 import type { RunCost } from "../domain.ts";
-import { asEventKind, type Event, type EventKind, type Json, pyDumps } from "./state.ts";
+import { asEventKind, type Event } from "./state.ts";
 
 /**
  * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`),
@@ -112,7 +113,7 @@ export class EventStore {
       .all(feature_id) as { kind: string; payload: string }[];
     return rows.map((r) => ({
       feature_id,
-      kind: asEventKind(r.kind) as EventKind,
+      kind: asEventKind(r.kind),
       payload: JSON.parse(r.payload),
     }));
   }
@@ -151,6 +152,26 @@ export class EventStore {
 
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
 export const SEARCH = "/search ";
+
+/** A lobby chat in the sidebar: its first human line, when it last moved, what its runs cost. */
+export interface Chat {
+  id: string;
+  title: string;
+  updated: number;
+  cost_usd: number;
+  source: string | null;
+}
+
+/** A /search hit: the line's channel and place, and a snippet of its text. */
+export interface Hit {
+  channel: string;
+  id: number;
+  type: string | null;
+  role: string | null;
+  kind: string | null;
+  text: string;
+  at: number | null;
+}
 
 /** What humans saw per channel (traces, asks, notes). Never replayed into state. */
 export class UiLog {
@@ -208,8 +229,8 @@ export class UiLog {
    * lines, inbox notes), cost = its results.
    * ponytail: scans every chat row; index a chats table when logs get big.
    */
-  chats(): Json[] {
-    const out = new Map<string, Json>();
+  chats(): Chat[] {
+    const out = new Map<string, Chat>();
     const rows = this.db
       .prepare(
         "SELECT feature_id, msg FROM log WHERE feature_id = '' OR feature_id LIKE '%:%' ORDER BY id",
@@ -239,10 +260,10 @@ export class UiLog {
    * Streaming deltas, quota lines and /search answers are not content.
    * ponytail: scans rows newest-first until `limit`; SQLite FTS5 when logs get big.
    */
-  search(text: string, limit = 30): Json[] {
+  search(text: string, limit = 30): Hit[] {
     if (text === "") return [];
     const find = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu"); // Unicode case folding
-    const out: Json[] = [];
+    const out: Hit[] = [];
     const rows = this.db
       .prepare("SELECT id, feature_id, msg FROM log ORDER BY id DESC")
       .iterate() as Iterable<{ id: number; feature_id: string; msg: string }>;

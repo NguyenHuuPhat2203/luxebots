@@ -155,6 +155,30 @@ export function pyRound(x: number, ndigits = 0): number {
   return Number(x.toFixed(ndigits));
 }
 
+/**
+ * `json.dumps(obj, ensure_ascii=False, indent=indent)`: Python's separators, Maps as
+ * objects in insertion order (a plain object would put numeric-looking keys first).
+ * No `indent`: one line, `", "` and `": "` as Python writes it.
+ */
+export function pyDumps(obj: unknown, indent?: number): string {
+  const nl = (depth: number) => (indent === undefined ? "" : `\n${" ".repeat(indent * depth)}`);
+  const itemSep = indent === undefined ? ", " : ",";
+  const walk = (x: unknown, depth: number): string => {
+    if (x === null || typeof x !== "object") return JSON.stringify(x) ?? "null";
+    if (Array.isArray(x)) {
+      if (x.length === 0) return "[]";
+      const items = x.map((v) => `${nl(depth + 1)}${walk(v, depth + 1)}`);
+      return `[${items.join(itemSep)}${nl(depth)}]`;
+    }
+    const entries = x instanceof Map ? [...x] : Object.entries(x);
+    const items = entries
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${nl(depth + 1)}${JSON.stringify(String(k))}: ${walk(v, depth + 1)}`);
+    return items.length === 0 ? "{}" : `{${items.join(itemSep)}${nl(depth)}}`;
+  };
+  return walk(obj, 0);
+}
+
 function roundHalfEven(x: number): number {
   const floor = Math.floor(x);
   const diff = x - floor;

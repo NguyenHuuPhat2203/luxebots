@@ -152,7 +152,7 @@ test("test_a_change_to_a_held_path_waits_for_a_human_though_its_checks_pass", as
 
   assert.deepEqual(human.asked, [["F", Gate.CHANGE, "api"]]); // green and opted in, yet held
   const change = orch.feature("F").changes.get("api");
-  assert.equal(change?.checks[0].ok, true);
+  assert.equal(change?.checks?.[0].ok, true);
   assert.deepEqual(change?.held, [
     "touches auth/login.py (auth/)",
     "silences a check: auth/login.py: token = 1  # noqa: S105",

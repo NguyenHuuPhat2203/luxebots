@@ -4,7 +4,8 @@
  * Real adapters (Slack, docker-compose staging, deploy script) plug in here.
  * Humans answer through the adapter by emitting APPROVED/REJECTED events.
  */
-import type { Gate, Json } from "./state.ts";
+import type { Json } from "../compat.ts";
+import type { Gate } from "./state.ts";
 
 export abstract class HumanChannel {
   /** Present a decision to the right human; the answer arrives later as an event. */

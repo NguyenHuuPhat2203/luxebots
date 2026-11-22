@@ -174,7 +174,7 @@ export function buildProject(
         type: "decision",
         feature_id: f.id,
         gate: String(e.payload.gate),
-        task_id: e.payload.task_id ?? null,
+        task_id: (e.payload.task_id as string | undefined) ?? null,
         approved: e.kind === EventKind.APPROVED,
       });
     }

@@ -68,7 +68,7 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
     { memory: g },
   );
   const steer = new Steer(orch, new FakeBrain(), tmp);
-  steer.proposals = [{ kind: "check", problem: "lint drift", proposal: "run ruff" }];
+  steer.proposals = [{ kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" }];
   const asked: string[] = [];
   const develop = async (_chat: string, text: string): Promise<void> => {
     asked.push(text);

@@ -158,14 +158,14 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 `/steer` nói bằng lời cái gì lặp lại; `/stats` đếm, chỉ từ event log, không gọi model:
 
 - số feature theo trạng thái và tổng chi phí;
-- tỉ lệ người ký ngay lần đầu được hỏi, theo từng cổng và người làm ra thứ được duyệt (`spec · business-analyst`, `plan · tech-lead`, `change · <role của task>`, `bugs`, `done`). Câu trả lời cho cùng một cổng được hỏi lại sau khi Reject không tính;
+- tỉ lệ người ký ngay lần đầu được hỏi, theo từng cổng và người làm ra thứ được duyệt (`spec · business-analyst`, `plan · tech-lead`, `change · <role của task>`, `bugs`, `done`). Role của task được `step` ghi vào quyết định (`Decision.role`) lúc replay, kể cả task sửa lỗi `fix<n>-<role>`; `/stats` không đọc ngược id của task. Câu trả lời cho cùng một cổng được hỏi lại sau khi Reject không tính;
 - số cổng tự qua (`by: checks`, `by: flow`);
 - chi phí mỗi thay đổi được duyệt: mọi thứ đã chi (của mọi feature, gồm spec, plan, review, bản làm lại) chia cho số lần cổng change được duyệt (người, `checks` hay `flow`), kèm số lần bị gửi lại (2026-11-18; chỉ số "cost per accepted change" của Macedo);
 - mỗi feature đã deploy: chi phí trung bình, số vòng sửa trung bình, trung vị thời gian từ yêu cầu tới deploy (gồm cả lúc chờ người);
 - lệnh kiểm nào đỏ bao nhiêu lần;
 - khi có từ hai tuần trở lên: mỗi tuần (theo ngày feature bắt đầu, 6 tuần gần nhất) có bao nhiêu feature, bao nhiêu đã deploy, tỉ lệ ký lần đầu, chi phí mỗi feature. Đây là chỗ xem một luật mới từ `/steer apply` có giúp không.
 
-Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`).
+Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`). `Scorecard.deployed_means.median_s` là trung vị bằng giây; `/stats` và web tự đổi ra phút hoặc giờ.
 
 API (2026-11-22): `GET /api/scorecard` → `{stats: card(orch) | null, steer: Steer.status()}`: số liệu có cấu trúc của `/stats` (cùng `compute`, nên khớp chữ của lệnh) và đề xuất của báo cáo `/steer` gần nhất. `POST /api/scorecard` chỉ nhận `/steer` trơn (báo cáo, gọi model); `/steer apply <n>` bắt đầu một lượt của developer trong một chat nên bị 400. Trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat.
 

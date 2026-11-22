@@ -6,12 +6,12 @@ import { ClaudeAuth, KEY_ENV } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Inbox } from "../src/inbox.ts";
-import { Feature, State } from "../src/orchestrator/state.ts";
+import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
 import { compute, render, scorecard } from "../src/stats.ts";
 import { Steer } from "../src/steer.ts";
 import { tmpDir } from "./helpers.ts";
 
-const dec = (gate: string, approved: boolean, by = "human") => ({
+const dec = (gate: Gate, approved: boolean, by: By = "human"): Decision => ({
   gate,
   task_id: null,
   approved,
@@ -49,7 +49,7 @@ test("test_card_numbers_match_the_stats_text", () => {
   ]);
   assert.deepEqual(c.without_human, [{ by: "checks", count: 1 }]);
   assert.equal(c.cost_per_change, 0.5);
-  assert.equal(c.deployed_means?.median_hours, 0.5);
+  assert.equal(c.deployed_means?.median_s, 1800);
   assert.deepEqual(c.failed_checks, [{ name: "tests", count: 1 }]);
   assert.equal(c.weeks.length, 2);
   assert.deepEqual(c.cache, {});

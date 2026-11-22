@@ -13,7 +13,7 @@ import { Background } from "../background.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
-import { isOSError, pyRound, ValueError } from "../compat.ts";
+import { isOSError, type Json, pyRepr, pyRound, splitLines, ValueError } from "../compat.ts";
 import {
   CODER_ROLES,
   newTask,
@@ -35,22 +35,22 @@ import { Settings } from "../settings.ts";
 import { signals, Undo } from "../undo.ts";
 import type { HumanChannel, Infra } from "./ports.ts";
 import { PATH, record } from "./record.ts";
+import { criterionLine } from "./slips.ts";
 import {
   type Action,
-  AskHuman,
-  BringUpStaging,
+  By,
+  type Change,
   DEFAULT_LIMITS,
-  Deploy,
   type Event,
   EventKind,
   Feature,
   Gate,
   inFlight,
-  type Json,
   type Limits,
-  Notify,
   newEvent,
+  type Review,
   RunAgent,
+  type RunRecord,
   State,
   step,
   waitingGates,
@@ -77,14 +77,14 @@ const OLD_FILE = ".hrstcrew/checks.toml";
  * repo's `[change_gate]` on every file the task wrote, what its diff shows), and what is
  * only worth knowing. A change made with an editor's tools has no kept copies: no diff.
  */
-function marks(repo: string, files: string[], kept: Undo | null): Record<string, string[]> {
+function marks(repo: string, files: string[], kept: Undo | null): Pick<Change, "held" | "hints"> {
   let [held, hints] = kept ? signals(kept.diffs()) : [[], []];
   try {
     held = [...checks.load(repo).change_gate.held(files), ...held]; // a broken file is on the slip already, as checks
   } catch (e) {
     if (!(e instanceof ValueError)) throw e;
   }
-  const out: Record<string, string[]> = {};
+  const out: Pick<Change, "held" | "hints"> = {};
   if (held.length > 0) out.held = held;
   if (hints.length > 0) out.hints = hints;
   return out;
@@ -103,10 +103,6 @@ function deepcopy<T>(x: T): T {
   for (const [k, v] of Object.entries(x)) out[k] = deepcopy(v);
   return out;
 }
-
-/** Python's `splitlines()[0]` of a non-empty text: its first line. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the separators str.splitlines() knows
-const FIRST_LINE = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
 export interface OrchestratorOptions {
   limits?: Limits;
@@ -256,13 +252,11 @@ export class Orchestrator {
     for (const fid of this.pinned ? [] : this.store.featureIds()) {
       const actions = inFlight(fid, this.store.load(fid), this.limits);
       if (actions.length === 0 || this.running(fid)) continue;
-      const names = actions
-        .map((a) => (a instanceof RunAgent ? String(a.role) : a.constructor.name))
-        .join(", ");
+      const names = actions.map((a) => (a.kind === "run_agent" ? a.role : a.kind)).join(", ");
       await this.human.notify(fid, `picking up after a restart: ${names}`);
       const feature = this.feature(fid);
       for (let a of actions) {
-        if (a instanceof RunAgent) {
+        if (a.kind === "run_agent") {
           // A reject's undo ran when the rework started: again, it would undo
           // the rework's own writes.
           a = new RunAgent(a.role, a.instruction + CUT_OFF, a.task_id, false);
@@ -321,7 +315,7 @@ export class Orchestrator {
    */
   private remember(g: Graph, f: Feature, before: number, planned = false, settle = true): void {
     const request = f.request.trim();
-    const name = f.spec?.title || (request === "" ? f.id : request.split(FIRST_LINE)[0]);
+    const name = f.spec?.title || (request === "" ? f.id : splitLines(request)[0]);
     g.feature(f.id, name, f.request);
     if (f.planned && !planned) {
       g.planned(
@@ -337,9 +331,9 @@ export class Orchestrator {
         files = [...(f.planned.tasks.find((t) => t.id === task)?.files ?? [])];
       }
       g.decided(f.id, n, d.gate, task, d.approved, d.by, d.reason, files);
-      if (settle) g.settle(f.id, task, d.approved, d.by === "human");
+      if (settle) g.settle(f.id, task, d.approved, d.by === By.HUMAN);
       if (d.approved && d.gate === Gate.CHANGE && task) {
-        const shipped: string[] | undefined = f.shipped.get(task)?.files;
+        const shipped = f.shipped.get(task)?.files;
         g.changed(f.id, task, shipped && shipped.length > 0 ? shipped : files);
       }
     }
@@ -351,7 +345,7 @@ export class Orchestrator {
    */
   private heard(feature_id: string): string {
     const f = this.feature(feature_id);
-    const said = f.decisions.filter((d) => d.by === "human" && d.reason).map((d) => d.reason);
+    const said = f.decisions.filter((d) => d.by === By.HUMAN && d.reason).map((d) => d.reason);
     return [f.request, ...said].join("\n");
   }
 
@@ -393,7 +387,7 @@ export class Orchestrator {
   private async checks(
     feature_id: string,
     repo: string,
-    files: string[],
+    files: readonly string[],
   ): Promise<[CheckResult[], boolean]> {
     let declared: checks.Checks;
     try {
@@ -581,27 +575,35 @@ export class Orchestrator {
 
   private async execute(feature: Feature, action: Action): Promise<void> {
     const fid = feature.id;
-    if (action instanceof RunAgent) {
-      const { role, instruction, task_id, undo } = action;
-      this.spawn(fid, (signal) => this.runAgent(fid, role, instruction, task_id, undo, signal));
-    } else if (action instanceof AskHuman) {
-      let text = action.text;
-      const more = this.memory ? this.memory.pendingText(fid, action.task_id) : "";
-      if (more) text = `${text}\n\n${more}`;
-      await this.human.ask(feature.id, action.gate, text, action.task_id, action.data);
-    } else if (action instanceof BringUpStaging) {
-      this.spawn(fid, () => this.infraThen(fid, "staging", EventKind.STAGING_READY));
-    } else if (action instanceof Deploy) {
-      this.spawn(fid, () => this.infraThen(fid, "deploy", EventKind.DEPLOYED));
-    } else if (action instanceof Notify) {
-      await this.human.notify(feature.id, action.text);
+    switch (action.kind) {
+      case "run_agent": {
+        const { role, instruction, task_id, undo } = action;
+        this.spawn(fid, (signal) => this.runAgent(fid, role, instruction, task_id, undo, signal));
+        break;
+      }
+      case "ask_human": {
+        let text = action.text;
+        const more = this.memory ? this.memory.pendingText(fid, action.task_id) : "";
+        if (more) text = `${text}\n\n${more}`;
+        await this.human.ask(fid, action.gate, text, action.task_id, action.data);
+        break;
+      }
+      case "staging":
+        this.spawn(fid, () => this.infraThen(fid, "staging", EventKind.STAGING_READY));
+        break;
+      case "deploy":
+        this.spawn(fid, () => this.infraThen(fid, "deploy", EventKind.DEPLOYED));
+        break;
+      case "notify":
+        await this.human.notify(fid, action.text);
+        break;
     }
   }
 
   /** Subscription quota hit: sleep until the window resets instead of burning retries. */
   private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<void> {
-    const rl = this.rateLimit;
-    if (rl && rl.status === "rejected" && rl.resets_at) {
+    const rl = this.rateLimit as { status?: string; type?: string; resets_at?: number } | null;
+    if (rl?.status === "rejected" && rl.resets_at) {
       const wait = rl.resets_at - Date.now() / 1000;
       if (wait > 0) {
         await this.human.notify(
@@ -664,8 +666,8 @@ export class Orchestrator {
     const stage = this.stage(role, task.cwd);
     if (stage !== null && this.shots !== null) {
       const shots = this.shots;
-      const criteria: Json[] = this.feature(feature_id).spec?.acceptance_criteria ?? [];
-      const numbered = criteria.map((c, i) => `${i + 1}. [${c.verify}] ${c.text}`).join("\n");
+      const criteria = this.feature(feature_id).spec?.acceptance_criteria ?? [];
+      const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
       const note = `${NOTE}Acceptance criteria by number:\n${numbered}`;
       const ran = await this.staging.run(async () => {
         try {
@@ -817,25 +819,29 @@ export class Orchestrator {
       const [output, cost, shots, a] = ran;
       const run = await this.runRecord(feature_id, a, task, resumed, start);
       // `asdict(output)`: the plan is a class, the other outputs are plain objects
-      const out: Json = output instanceof Plan ? planToDict(output) : { ...(output as Json) };
-      const extra: Json = { run };
-      if (Object.hasOwn(out, "verified")) {
+      const body = output instanceof Plan ? planToDict(output) : { ...(output as object) };
+      let out: object = body;
+      const extra: { run: RunRecord; auto?: boolean } = { run };
+      if (Object.hasOwn(body, "verified")) {
         // only what has its screenshot counts as seen in the app
-        const seen: string[] = shots ?? [];
-        out.shots = seen;
-        out.verified = (out.verified as Json[])
+        const report = body as Review;
+        const seen = shots ?? [];
+        const verified = (report.verified as { criterion: number; shot: string }[])
           .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
           .filter((v) => seen.includes(v.shot));
+        out = { ...report, shots: seen, verified };
       }
-      if (CODER_ROLES.has(role) && out.status === "changed") {
-        const [results, auto] = await this.checks(feature_id, task.cwd, out.files);
-        if (results.length > 0) {
-          out.checks = results;
-          extra.auto = auto;
-        }
+      if (CODER_ROLES.has(role) && (body as Change).status === "changed") {
+        const change = body as Change;
+        const [results, auto] = await this.checks(feature_id, task.cwd, change.files);
         const before = this.feature(feature_id).touched.get(task_id ?? "") ?? [];
-        const files = [...new Set([...before, ...out.files])];
-        Object.assign(out, marks(task.cwd, files, kept));
+        const files = [...new Set([...before, ...change.files])];
+        out = {
+          ...change,
+          ...(results.length > 0 && { checks: results }),
+          ...marks(task.cwd, files, kept),
+        };
+        if (results.length > 0) extra.auto = auto;
       }
       if (kept) kept.seal();
       const payload = { ...meta, output: out, cost_usd: cost, ...extra };
@@ -855,7 +861,7 @@ export class Orchestrator {
     task: Task,
     resumed: boolean,
     start: number,
-  ): Promise<Json> {
+  ): Promise<RunRecord> {
     const last = this.feature(feature_id).runs.findLast((r) => r.role === a.role);
     const tools = [...a.tools];
     const changed: string[] = [];
@@ -897,15 +903,4 @@ export class Orchestrator {
     }
     await this.handle(newEvent(feature_id, done));
   }
-}
-
-/** Python's `repr` of a flow name the human typed. */
-function pyRepr(s: string): string {
-  const quote = s.includes("'") && !s.includes('"') ? '"' : "'";
-  const body = s
-    .replaceAll("\\", "\\\\")
-    .replaceAll("\n", "\\n")
-    .replaceAll("\r", "\\r")
-    .replaceAll("\t", "\\t");
-  return quote + (quote === "'" ? body.replaceAll("'", "\\'") : body) + quote;
 }

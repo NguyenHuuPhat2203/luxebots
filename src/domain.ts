@@ -391,15 +391,17 @@ export interface Question {
   readonly question: string;
   readonly options: readonly string[];
   readonly recommended: number;
+  /** the option the human picked at the spec gate, when it is not the recommended one */
+  readonly answer?: string;
 }
 
-/** BA output, waits at human gate 1. */
-export interface Spec {
+/** BA output, waits at human gate 1. A type, not an interface: the gate holds it as a `Json`. */
+export type Spec = {
   readonly title: string;
   readonly user_stories: readonly string[];
   readonly acceptance_criteria: readonly Criterion[];
   readonly questions: readonly Question[];
-}
+};
 
 export function newSpec(
   init: Pick<Spec, "title" | "user_stories" | "acceptance_criteria"> & Partial<Spec>,

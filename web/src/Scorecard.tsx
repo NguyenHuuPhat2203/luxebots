@@ -24,7 +24,7 @@ function Numbers({ s }: { s: Stats }) {
           <dt>Open</dt><dd>{s.open}</dd>
           <dt>Cost</dt><dd>{usd(s.cost_usd)}</dd>
           {s.cost_per_change !== null && <><dt>Per approved change</dt><dd>{usd(s.cost_per_change)}, {s.changes_approved} approved, {s.changes_sent_back} sent back</dd></>}
-          {d && <><dt>A deployed one</dt><dd>{usd(d.cost_usd)}, {d.fix_rounds.toFixed(1)} fix rounds{d.median_hours !== null && `, ${d.median_hours.toFixed(1)} h to deploy (median)`}</dd></>}
+          {d && <><dt>A deployed one</dt><dd>{usd(d.cost_usd)}, {d.fix_rounds.toFixed(1)} fix rounds{`, ${(d.median_s / 3600).toFixed(1)} h to deploy (median)`}</dd></>}
         </dl>
       </section>
       {s.weeks.length > 0 && (

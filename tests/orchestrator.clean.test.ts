@@ -1,0 +1,260 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { FakeBrain } from "../src/brain.ts";
+import { type BrainResult, newBrainResult, Role, type Spec } from "../src/domain.ts";
+import {
+  EventStore,
+  FakeHumanChannel,
+  FakeInfra,
+  Orchestrator,
+} from "../src/orchestrator/index.ts";
+import { criterionLine, specText } from "../src/orchestrator/slips.ts";
+import {
+  EventKind,
+  Feature,
+  isOpen,
+  newEvent,
+  newLimits,
+  planOf,
+  State,
+  step,
+  taskOf,
+} from "../src/orchestrator/state.ts";
+import { InMemorySessionStore } from "../src/sessions.ts";
+import { scorecard } from "../src/stats.ts";
+import { tmpDir } from "./helpers.ts";
+
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+} satisfies Spec;
+const API = {
+  id: "api",
+  role: "software-engineer",
+  instruction: "api",
+  depends_on: [],
+  files: ["api.py"],
+};
+const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const PASS = { findings: [], unverified: [], summary: "correct" };
+
+const finished = (
+  role: Role,
+  output: Record<string, unknown>,
+  task_id: string | null = null,
+  cost = 1.0,
+) => newEvent("F", EventKind.AGENT_FINISHED, { role, task_id, output, cost_usd: cost });
+
+const result = (structured: unknown): BrainResult =>
+  newBrainResult({ session_id: "s", text: "", structured });
+
+test("test_a_handler_that_needs_a_plan_says_which_feature_has_none", () => {
+  const f = new Feature("F7");
+  assert.throws(() => planOf(f), /feature F7 has no plan yet/);
+  assert.throws(() => taskOf(f, "api"), /feature F7 has no plan yet/);
+  f.state = State.EXECUTING;
+  assert.throws(
+    () => step(f, newEvent("F7", EventKind.APPROVED, { gate: "change", task_id: "api" })),
+    /feature F7 has no plan yet/,
+  );
+});
+
+test("test_rejecting_a_task_the_plan_lacks_names_the_task", () => {
+  const f = new Feature("F8", { bypass: true, state: State.PLANNING });
+  step(
+    f,
+    newEvent("F8", EventKind.AGENT_FINISHED, { role: "tech-lead", output: { tasks: [API] } }),
+  );
+  assert.equal(taskOf(f, "api").role, Role.SOFTWARE_ENGINEER);
+  assert.throws(
+    () => step(f, newEvent("F8", EventKind.REJECTED, { gate: "change", task_id: "zz" })),
+    /feature F8: its plan has no task zz/,
+  );
+});
+
+test("test_a_halt_for_cost_shows_cost_and_limit_the_same_way", () => {
+  const f = new Feature("F3", { state: State.SPEC_DRAFTING });
+  const [halt] = step(
+    f,
+    finished(Role.BUSINESS_ANALYST, SPEC, null, 99),
+    newLimits({ max_cost_usd: 10 }),
+  );
+  assert.equal((halt as { text: string }).text, "HALTED: cost 99.00 USD over limit 10.00");
+});
+
+test("test_an_empty_edit_at_the_spec_gate_keeps_the_spec", () => {
+  const f = new Feature("F9", { state: State.SPEC_DRAFTING });
+  step(f, finished(Role.BUSINESS_ANALYST, SPEC));
+  step(f, newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: {} }));
+  assert.equal(f.spec, SPEC);
+  assert.equal(f.state, State.PLANNING);
+});
+
+test("test_criterion_lines_are_bulleted_or_numbered_the_same_way_everywhere", () => {
+  const c = { text: "it works", verify: "run" } as const;
+  assert.equal(criterionLine(c), "- [run] it works");
+  assert.equal(criterionLine(c, "2."), "2. [run] it works");
+  assert.ok(specText({ ...SPEC, acceptance_criteria: [c] }).includes("\n- [run] it works"));
+});
+
+test("test_deployed_and_halted_features_are_not_open", () => {
+  assert.deepEqual(
+    [State.NEW, State.QA, State.DEPLOYING, State.DEPLOYED, State.HALTED].map((state) =>
+      isOpen(new Feature("F", { state })),
+    ),
+    [true, true, true, false, false],
+  );
+  const features = [State.DEPLOYED, State.HALTED, State.PLANNING].map(
+    (state, i) => new Feature(`f${i}`, { state }),
+  );
+  const spans = new Map<string, [number, number]>(features.map((f) => [f.id, [0, 60]]));
+  assert.ok(
+    scorecard(features, spans).startsWith("stats: 3 features: 1 deployed, 1 halted, 1 open"),
+  );
+});
+
+// A log as the code before this clean-up wrote it: Python's separators, no `role` on any
+// decision, the first runs without a `run` record, a fix round whose task is `fix1-<role>`.
+const OLD_LOG: [string, string][] = [
+  [EventKind.REQUESTED, '{"request": "add X", "bypass": true, "model": null, "effort": null}'],
+  [
+    EventKind.AGENT_FINISHED,
+    `{"role": "business-analyst", "task_id": null, "output": ${JSON.stringify(SPEC)}, "cost_usd": 0.1}`,
+  ],
+  [
+    EventKind.AGENT_FINISHED,
+    `{"role": "tech-lead", "task_id": null, "output": {"tasks": [${JSON.stringify(API)}]}, "cost_usd": 0.1}`,
+  ],
+  [
+    EventKind.AGENT_FINISHED,
+    '{"role": "software-engineer", "task_id": "api", "output": {"status": "changed", "summary": "done",' +
+      ' "branch": "feat", "files": ["api.py"], "checks": [{"name": "tests", "ok": true, "output": ""}]},' +
+      ' "cost_usd": 0.2, "auto": true}',
+  ],
+  [EventKind.STAGING_READY, "{}"],
+  [
+    EventKind.AGENT_FINISHED,
+    '{"role": "quality-assurance", "task_id": null, "output": {"findings": [{"title": "500",' +
+      ' "body": "x", "priority": 1, "confidence": 0.9, "location": "api.py:3", "kind": "service",' +
+      ' "owner": "software-engineer"}], "unverified": [], "summary": "broken", "verified": [],' +
+      ' "shots": []}, "cost_usd": 0.1, "run": {"start": 1.5, "at": 9.5, "resumed": false,' +
+      ' "usage": {"input": 5, "cache_read": 0, "cache_write": 0, "cache_write_1h": 0, "output": 1,' +
+      ' "context": 5}, "model": "m", "tools": [], "changed": []}}',
+  ],
+  [EventKind.APPROVED, '{"gate": "bugs", "task_id": null, "reason": ""}'],
+  [
+    EventKind.AGENT_FINISHED,
+    '{"role": "software-engineer", "task_id": "fix1-software-engineer", "output": {"status":' +
+      ' "changed", "summary": "fixed", "branch": "feat", "files": ["api.py"]}, "cost_usd": 0.1}',
+  ],
+  [EventKind.APPROVED, '{"gate": "change", "task_id": "fix1-software-engineer", "reason": ""}'],
+];
+
+test("test_a_log_written_by_older_code_replays_and_names_the_coder_of_each_change", () => {
+  const dir = tmpDir();
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "events.db");
+  const raw = new DatabaseSync(file);
+  raw.exec(
+    "CREATE TABLE events (id INTEGER PRIMARY KEY, feature_id TEXT NOT NULL, kind TEXT NOT NULL," +
+      " payload TEXT NOT NULL, at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))",
+  );
+  const add = raw.prepare("INSERT INTO events(feature_id, kind, payload) VALUES ('F', ?, ?)");
+  for (const [kind, payload] of OLD_LOG) add.run(kind, payload);
+  raw.close();
+
+  const f = Feature.replay("F", new EventStore(file).load("F"));
+  assert.equal(f.state, State.STAGING);
+  assert.equal(f.fix_round, 1);
+  assert.ok(Math.abs(f.cost_usd - 0.6) < 1e-9);
+  assert.deepEqual(
+    f.runs.map((r) => [r.role, r.task_id, r.start]),
+    [["quality-assurance", null, 1.5]],
+  );
+  assert.deepEqual(f.decisions, [
+    {
+      gate: "change",
+      task_id: "api",
+      approved: true,
+      reason: "checks passed: tests",
+      by: "checks",
+      role: "software-engineer",
+    },
+    { gate: "bugs", task_id: null, approved: true, reason: "", by: "human" },
+    {
+      gate: "change",
+      task_id: "fix1-software-engineer",
+      approved: true,
+      reason: "",
+      by: "human",
+      role: "software-engineer",
+    },
+  ]);
+  const card = scorecard([f], new Map([["F", [0, 60]]]));
+  assert.ok(card.includes("- change · software-engineer: 1/1 (100%)"), card);
+  assert.ok(card.includes("- bugs: 1/1 (100%)"), card);
+});
+
+test("test_picking_up_after_a_restart_names_staging_in_words", async () => {
+  const store = new EventStore();
+  for (const e of [
+    newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }),
+    finished(Role.BUSINESS_ANALYST, SPEC),
+    finished(Role.TECH_LEAD, { tasks: [API] }),
+    finished(Role.SOFTWARE_ENGINEER, CHANGE, "api"),
+    newEvent("F", EventKind.APPROVED, { gate: "change", task_id: "api" }), // staging never came up
+  ]) {
+    store.append(e);
+  }
+  const human = new FakeHumanChannel();
+  const infra = new FakeInfra();
+  const orch = new Orchestrator(
+    store,
+    new FakeBrain(result(PASS), result(PASS)),
+    new InMemorySessionStore(),
+    human,
+    infra,
+    {},
+  );
+  assert.equal(await orch.resume(), 1);
+  await orch.waitIdle();
+  assert.deepEqual(infra.calls, ["staging:F"]);
+  assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: staging"));
+});
+
+test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
+  const store = new EventStore();
+  for (const e of [
+    newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }),
+    finished(Role.BUSINESS_ANALYST, SPEC),
+    finished(Role.TECH_LEAD, { tasks: [API] }),
+    finished(Role.SOFTWARE_ENGINEER, CHANGE, "api"),
+    newEvent("F", EventKind.APPROVED, { gate: "change", task_id: "api" }),
+    newEvent("F", EventKind.STAGING_READY),
+    finished(Role.QUALITY_ASSURANCE, PASS),
+    finished(Role.DEVOPS_ENGINEER, PASS),
+    newEvent("F", EventKind.APPROVED, { gate: "done", task_id: null }), // the deploy never ran
+  ]) {
+    store.append(e);
+  }
+  const human = new FakeHumanChannel();
+  const infra = new FakeInfra();
+  const orch = new Orchestrator(
+    store,
+    new FakeBrain(),
+    new InMemorySessionStore(),
+    human,
+    infra,
+    {},
+  );
+  assert.equal(orch.feature("F").state, State.DEPLOYING);
+  assert.equal(await orch.resume(), 1);
+  await orch.waitIdle();
+  assert.deepEqual(infra.calls, ["deploy:F"]);
+  assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
+});
