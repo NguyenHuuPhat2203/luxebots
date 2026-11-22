@@ -179,9 +179,9 @@ export function pyDumps(obj: unknown, indent?: number): string {
   return walk(obj, 0);
 }
 
-/** Python's order of `sorted(strs)`: by code point, not by UTF-16 unit or locale. */
+/** Python's order of `sorted(strs)`: by code point, which is the order of the UTF-8 bytes (not of the UTF-16 units, nor the locale). */
 export function byCodePoint(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
 const two = (n: number): string => String(n).padStart(2, "0");

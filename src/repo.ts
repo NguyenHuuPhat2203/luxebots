@@ -10,7 +10,7 @@ import type { Dirent } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { which } from "./compat.ts";
+import { byCodePoint, which } from "./compat.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -68,11 +68,6 @@ function nulList(out: Buffer): string[] {
     .toString("utf-8")
     .split("\0")
     .filter((p) => p !== "");
-}
-
-/** Python sorts str by code point, which is the order of their UTF-8 bytes. */
-function byCodePoint(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
 /**

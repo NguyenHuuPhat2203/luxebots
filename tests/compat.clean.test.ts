@@ -132,6 +132,13 @@ test("test_by_code_point_orders_by_code_point_not_locale", () => {
   assert.deepEqual(["b", "B", "a"].sort(byCodePoint), ["B", "a", "b"]);
 });
 
+test("test_by_code_point_puts_an_astral_character_after_one_in_the_top_of_the_bmp", () => {
+  assert.ok(byCodePoint("\uFF5E", "😀") < 0); // U+FF5E < U+1F600, though UTF-16 units say otherwise
+  assert.ok(byCodePoint("😀", "\uFF5E") > 0);
+  assert.ok(byCodePoint("a", "b") < 0);
+  assert.equal(byCodePoint("same", "same"), 0);
+});
+
 test("test_read_text_turns_crlf_and_lone_cr_into_lf", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "luxebots-"));
   try {
