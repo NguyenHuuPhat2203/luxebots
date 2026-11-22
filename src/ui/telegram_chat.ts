@@ -79,7 +79,6 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
 
   protected async serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
-      this.follow();
       if (!(this.bot && this.config.on)) {
         await sleep(2000, signal);
         continue;

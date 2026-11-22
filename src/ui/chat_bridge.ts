@@ -124,14 +124,21 @@ export abstract class ChatBridge<Id extends string | number> {
   protected abstract get connected(): boolean;
   /** The transport's own loop, until `signal` aborts: messages in through `receive`. */
   protected abstract serve(signal: AbortSignal): Promise<void>;
-  /** A whole message out. */
+  /**
+   * A whole message out. A transport that shows the unfinished tail in a real message (not a
+   * draft) lets this take that message over: the text sent edits the live message into it and
+   * forgets it, so a finished part or the final reply never shows twice.
+   */
   protected abstract sendText(chat: string, text: string): Promise<void>;
   /** `text` cut into messages the app takes. */
   protected abstract split(text: string): string[];
   /**
    * What a turn that runs shows while it is written: `tail` is its last, unfinished piece;
-   * `running` false = it ended (finish what was shown). Called on every flush, after the
-   * whole messages went; `out.slips` not empty = a slip goes next, show nothing.
+   * `running` false = it ended. Called on every flush, after the whole messages went (so a
+   * `sendText` may have just taken over the live message); `out.slips` not empty = a slip goes
+   * next, show nothing. A transport with a live message opens a new one here for the new tail
+   * when it needs one, and on a turn's end with nothing left to send closes the live message
+   * itself (final content, buttons gone).
    */
   protected abstract writing(chat: string, out: Out, tail: string, running: boolean): Promise<void>;
   /** A slip out (`parts` is never empty) with Approve / Reject buttons answered by `key`. */
@@ -253,6 +260,14 @@ export abstract class ChatBridge<Id extends string | number> {
     return `now in ${repos[Number(arg) - 1]}`;
   }
 
+  /**
+   * The slip a button belongs to, left in place: Discord's Reject reads it to open its modal,
+   * and only the modal's submit `takeSlip`s it, so a closed modal leaves the buttons working.
+   */
+  protected slip(key: string): [Project, string, Json] | undefined {
+    return this.slips.get(key);
+  }
+
   /** The slip a button answers (once: it is forgotten), or undefined after a restart. */
   protected takeSlip(key: string): [Project, string, Json] | undefined {
     const slip = this.slips.get(key);
@@ -358,6 +373,7 @@ export abstract class ChatBridge<Id extends string | number> {
   private async flushing(signal: AbortSignal): Promise<void> {
     try {
       while (true) {
+        this.follow(); // every project built since the last tick, connected or not
         await sleep(1000, signal);
         if (!(this.connected && this.config.on)) continue;
         for (const [chat, out] of [...this.outs]) {
