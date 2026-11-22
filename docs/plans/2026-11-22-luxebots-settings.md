@@ -1,6 +1,10 @@
 # Settings: lệnh trong chat cũng có giao diện
 
-Ngày: 2026-11-22. Trạng thái: **spec đã duyệt, đang code.**
+Ngày: 2026-11-22. Trạng thái: **đã code xong, đã kiểm từng tab trên trình duyệt với một home tạm (không gọi mạng).** Khác spec, sau review:
+- danh sách model là id đầy đủ (`claude-opus-5-5`…), đúng thứ `/settings` lưu;
+- mọi chặn bí mật ở đường VS Code nói thêm: tin đầu của một chat có thể đã tới GitHub (Copilot đặt tên chat), hãy thay bí mật đó.
+
+Mô tả đúng với code: `docs/architecture/web-ui.md`, `auth-and-settings.md`, `inbox.md`, `harness-loop.md`, `vscode.md`.
 
 ## Vì sao, theo ai
 
