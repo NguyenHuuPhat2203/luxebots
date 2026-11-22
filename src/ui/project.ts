@@ -5,7 +5,7 @@ import { abortable, isAbort, Queue } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
-import { type Json, resolveReal } from "../compat.ts";
+import { type Json, resolveReal, unixNow } from "../compat.ts";
 import { Context } from "../context.ts";
 import { Role, type Toolkit, type TraceEvent } from "../domain.ts";
 import { home, memoryDir, projectDir } from "../home.ts";
@@ -28,7 +28,7 @@ import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { UiLog } from "../uilog.ts";
-import type { ChannelMsg, RateLimit } from "../wire.ts";
+import type { ChannelMsg } from "../wire.ts";
 import type { ChatBridge } from "./chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
@@ -40,9 +40,6 @@ import { contextCommands } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { type Develop, steerCommands } from "./commands/steer.ts";
 import { LIVE } from "./lines.ts";
-
-/** Unix seconds: the `at` of a message that carries one. */
-const unixNow = (): number => Math.trunc(Date.now() / 1000);
 
 export class WebHumanChannel extends HumanChannel {
   private readonly log: UiLog | null;
@@ -126,14 +123,7 @@ export class WebHumanChannel extends HumanChannel {
   }
 
   trace(feature_id: string, role: string, event: TraceEvent): void {
-    const { text, tool, call, parent } = event;
-    const line = { type: "trace", feature_id, role, text, tool, call, parent } as const;
-    // `claude.ts` is the one source of a `rate_limit` event, and its `input` is the quota
-    if (event.kind === "rate_limit") {
-      this.push({ ...line, kind: event.kind, input: event.input as unknown as RateLimit });
-    } else {
-      this.push({ ...line, kind: event.kind, input: event.input });
-    }
+    this.push({ type: "trace", feature_id, role, ...event });
   }
 }
 

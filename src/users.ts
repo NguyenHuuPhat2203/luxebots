@@ -6,7 +6,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { sha256Hex, ValueError } from "./compat.ts";
+import { byCodePoint, sha256Hex, ValueError } from "./compat.ts";
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/; // also a folder name: <home>/users/<name>
 
@@ -73,7 +73,7 @@ export class Users {
 
   all(): User[] {
     return Object.entries(this.load())
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .sort(([a], [b]) => byCodePoint(a, b))
       .map(([name, u]) => ({ name, admin: Boolean(u.admin) }));
   }
 }

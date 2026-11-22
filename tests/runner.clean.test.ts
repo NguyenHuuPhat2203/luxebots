@@ -136,7 +136,7 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_before_the_next_run", a
       trace?: Trace,
       signal?: AbortSignal,
     ): Promise<BrainResult> {
-      const input = { status: "rejected", type: "five_hour", resets_at };
+      const input = { status: "rejected" as const, type: "five_hour", resets_at };
       trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
       return super.run(request, trace, signal);
     }

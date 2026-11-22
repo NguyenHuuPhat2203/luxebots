@@ -5,6 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { pyRepr, pyReprJson, ValueError } from "./compat.ts";
+import type { RateLimit } from "./wire.ts";
 
 /**
  * Python's `Enum(x)` for a value that may be no member: the member of `values` whose value is
@@ -333,19 +334,31 @@ type TraceKind =
  * `call` = tool call id (tool_use/tool_result/task); `parent` = the Agent tool call this
  * step happened inside (subagent run), null at top level.
  */
-export interface TraceEvent {
-  readonly kind: TraceKind;
+export type TraceEvent = {
   readonly text: string;
   readonly tool: string | null;
-  readonly input: Record<string, unknown> | null;
   readonly call: string | null;
   readonly parent: string | null;
-}
+} & (
+  | {
+      readonly kind: Exclude<TraceKind, "rate_limit">;
+      readonly input: Record<string, unknown> | null;
+    }
+  | { readonly kind: "rate_limit"; readonly input: RateLimit }
+);
 
-export function newTraceEvent(
-  init: Pick<TraceEvent, "kind" | "text"> & Partial<TraceEvent>,
-): TraceEvent {
-  return { tool: null, input: null, call: null, parent: null, ...init };
+type TraceInit = Partial<Pick<TraceEvent, "tool" | "call" | "parent">> & {
+  readonly text: string;
+} & (
+    | {
+        readonly kind: Exclude<TraceKind, "rate_limit">;
+        readonly input?: Record<string, unknown> | null;
+      }
+    | { readonly kind: "rate_limit"; readonly input: RateLimit }
+  );
+
+export function newTraceEvent(init: TraceInit): TraceEvent {
+  return { tool: null, call: null, parent: null, input: null, ...init };
 }
 
 export type Trace = (event: TraceEvent) => void;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { main, runImport } from "../src/cli.ts";
+import { editorToolsOf, main, runImport } from "../src/cli.ts";
 import { home } from "../src/home.ts";
 import { Users } from "../src/users.ts";
 import { tmpDir, withEnv } from "./helpers.ts";
@@ -99,7 +99,7 @@ test("test_import_of_a_folder_that_is_not_there_exits_1_not_2", () => {
 
 test("test_an_editor_tools_mode_that_is_none_of_the_three_is_a_usage_error_naming_them", async () => {
   await run("user", "add", "alice", "--admin");
-  for (const bad of ["warp", "MCP", ""]) {
+  for (const bad of ["warp", "MCP"]) {
     const r = await withEnv({ LUXEBOTS_EDITOR_TOOLS: bad }, () => run("serve", "--port", "0"));
     assert.equal(r.code, 2, JSON.stringify(bad));
     assert.match(r.err, /^usage: luxebots/);
@@ -111,4 +111,9 @@ test("test_an_editor_tools_mode_that_is_none_of_the_three_is_a_usage_error_namin
     );
     assert.equal(r.out, "");
   }
+});
+
+test("test_an_empty_editor_tools_variable_counts_as_unset", () => {
+  assert.equal(editorToolsOf(""), undefined);
+  assert.equal(editorToolsOf("wrap"), "wrap");
 });

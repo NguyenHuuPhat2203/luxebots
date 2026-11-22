@@ -24,7 +24,7 @@ import { ClaudeAuth } from "./auth.ts";
 import type { Brain } from "./brain.ts";
 import { ClaudeBrain } from "./claude.ts";
 import { CodexBrain, WithCodex } from "./codex.ts";
-import { errorText, ValueError } from "./compat.ts";
+import { errorText, resolveReal, ValueError } from "./compat.ts";
 import { home } from "./home.ts";
 import { importHome } from "./importer.ts";
 import { INBOX_CHAT, Inbox } from "./inbox.ts";
@@ -104,11 +104,11 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
 }
 
 /**
- * `LUXEBOTS_EDITOR_TOOLS` as a mode (unset: the endpoint's default, `mcp`). A word that is no
- * mode is a usage error: it must not pass for `wrap`.
+ * `LUXEBOTS_EDITOR_TOOLS` as a mode (unset or empty: the endpoint's default, `mcp`). A word that
+ * is no mode is a usage error: it must not pass for `wrap`.
  */
-function editorToolsOf(value: string | undefined): EditorTools | undefined {
-  if (value === undefined) return undefined;
+export function editorToolsOf(value: string | undefined): EditorTools | undefined {
+  if (value === undefined || value === "") return undefined;
   const mode = EDITOR_TOOLS.find((m) => m === value);
   if (mode === undefined) {
     const choices = EDITOR_TOOLS.map((m) => `'${m}'`).join(", ");
@@ -248,7 +248,7 @@ async function run(argv: string[]): Promise<number> {
   const { app } = compose(parts);
   console.log(
     parts.personal
-      ? `repo ${parts.personal.repo}\nhome ${root}\nhttp://127.0.0.1:${port}`
+      ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://127.0.0.1:${port}`
       : `company server\nhome ${root}\nhttp://127.0.0.1:${port}`,
   );
   await listen(app, port);

@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Handle, isAbort, sleep } from "../aio.ts";
-import { errorText, isOSError, pieces, resolveReal } from "../compat.ts";
+import { errorText, isOSError, pieces, resolveReal, unixNow } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/state.ts";
@@ -150,7 +150,7 @@ export class BotFile<Id extends string | number> {
         id: String(user),
         name: who,
         text: text.trim().slice(0, 200) || "(a photo)",
-        at: Math.trunc(Date.now() / 1000),
+        at: unixNow(),
         chat,
       });
       if (c.requests.length > MAX_REQUESTS) c.requests.splice(0, c.requests.length - MAX_REQUESTS);

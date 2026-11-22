@@ -9,13 +9,13 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 
 `src/` (one line per module, from its JSDoc; `src/x.ts` ports `hrstcrew/x.py`):
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
-- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates, `splitLines`, `pyRepr`/`pyReprJson`/`pyStr`, `fixed` (an f-string's rounding, half-to-even) and `pyG`, `relativeTo`, `readJson` (a broken file's error names it), `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
-- `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`.
+- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates and `unixNow`, `splitLines`, `byCodePoint`, `pyRepr`/`pyReprJson`/`pyStr`/`pyType`/`pyInt`, `fixed` (an f-string's rounding, half-to-even) and `pyG`, `relativeTo`, `readJson` (a broken file's error names it), `readText`, `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
+- `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
 - `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered, stop it with everything it started.
-- `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `ChangeGate`, a check's result and its text. Pure.
-- `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports.
+- `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `ChangeGate`, a check's result and its text, `signals` (review hints read from a diff) and `fnmatch`. Pure.
+- `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports; also the model aliases (`ALIASES`, `modelOf`) and the cache TTLs (`Ttl`, `asTtl`).
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
 - `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
@@ -36,20 +36,20 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
 - `repo.ts`: what the harness reads of a repo without a model: a fingerprint of its files and a short map of them.
-- `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and what the change's diff shows a reviewer.
-- `slack.ts`: a note posted to a Slack channel through an incoming webhook (send only).
+- `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and the diffs of the change (`flow.ts` reads review hints from them).
+- `slack.ts`: a note posted to a Slack channel through an incoming webhook (send only); `deliver` (post, notify on failure) and `connect` (check, test post, save) are the helpers its callers share.
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
 - `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`, falls back to `.hrstcrew/checks.toml`).
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `mailbox.ts`: where mail comes from: `MailSource` (Graph, a mock one, an MCP server), `Mail`, `Meeting`, `InboxError`; no service.
-- `inbox.ts`: the service over `mailbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; its agent answers mail questions.
+- `inbox.ts`: the service over `mailbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; `Desk` is its agent's side (desk tools, persona, MCP fallback) and answers mail questions.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
 - `steer.ts`: what keeps going wrong across features, with a rule or a check proposed for each.
 - `stats.ts`: the scorecard: how a project's features went, in numbers from its event log.
 - `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
 - `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` the human channel and its fake, `record.ts` the record a deployed feature leaves in its repo.
-- `ui/`: `server.ts` node:http app (`createApp`: routes, lifespan), `projects.ts` `Projects` (the registry of projects), `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `memory`, `settings`, `static`), `http.ts` request/reply/SSE plumbing and `router`/`authed`, `project.ts` `Project`, `buildProject` and the SSE hub channel, `lines.ts` `Lines` (a chat window's text; its messages are `ChannelMsg` of `wire.ts`), `editor_chat.ts` the VS Code endpoint and `editor_messages.ts` how it reads an editor request's messages, `commands/` slash commands (`table.ts` the one table and the rules about where a command is typed, `index.ts` `Commands`, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `steer`, `memory`, `apps`), `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram and `discord_chat.ts` Discord (DMs) on it; `cli.ts` is the entry point (`main`) and `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`.
+- `ui/`: `server.ts` node:http app (`createApp`: routes, lifespan), `projects.ts` `Projects` (the registry of projects), `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `memory`, `settings`, `static`), `http.ts` request/reply/SSE plumbing and `router`/`authed`, `project.ts` `Project`, `buildProject` and `WebHumanChannel` (the SSE hub channel: `human`, `state`, `trace`), `lines.ts` `Lines` (a chat window's text; its messages are `ChannelMsg` of `wire.ts`), `editor_chat.ts` the VS Code endpoint, `editor_messages.ts` how it reads an editor request's messages and `editor_gates.ts` a gate slip as VS Code's question picker and back, `commands/` slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `steer`, `memory`, `apps`), `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram and `discord_chat.ts` Discord (DMs) on it; `cli.ts` is the entry point (`main`) and `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
 Elsewhere:

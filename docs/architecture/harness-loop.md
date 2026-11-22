@@ -314,7 +314,7 @@ env = { APP_USER = "test" }
 ```
 
 - **App sống đúng bằng một lượt QA**: `AgentRunner.inApp` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
-  (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`staging` lock). Staging của flow không còn cổng `Infra`: `execute` tự phát `STAGING_READY` (xem `orchestrator.md`).
+  (Windows `taskkill /T`, nơi khác SIGTERM cho nhóm tiến trình rồi SIGKILL sau một quãng chờ nếu còn sống). Một app mỗi lúc (`staging` lock). Staging của flow không còn cổng `Infra`: `execute` tự phát `STAGING_READY` (xem `orchestrator.md`).
 - **Stop lúc app đang khởi động**: `checks.serve(repo, staging, body, signal)` kiểm signal ở mỗi vòng chờ `url` (mỗi lần hỏi `url` và mỗi quãng nghỉ 300 ms đều nghe signal), nên Stop huỷ ngay, không chờ hết `timeout` (test chứng minh: trước hạn boot timeout), và dừng cả cây tiến trình của app; `AgentRunner` truyền signal của lượt QA vào.
 - **Không bật được thì nói ra và QA chỉ đọc như cũ**: lệnh không có, app thoát sớm, hết giờ, trình duyệt không chạy, hoặc đã có thứ khác trả lời ở `url` (tránh thử nhầm app).
 - **Trình duyệt** (`Browser`): Playwright lái trình duyệt đã cài (`LUXEBOTS_BROWSER`, mặc định `msedge`), chạy ẩn, context mới mỗi lượt (không cookie, không đăng nhập của người dùng).

@@ -11,7 +11,7 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { abortable, isAbort, type Queue, sleep, spawn } from "../aio.ts";
-import type { Json } from "../compat.ts";
+import { type Json, unixNow } from "../compat.ts";
 import { asEffort, Toolkit } from "../domain.ts";
 import { asGate } from "../orchestrator/state.ts";
 import type { User } from "../users.ts";
@@ -405,7 +405,7 @@ export class EditorEndpoint {
       messages: body.messages ?? [],
       tools: Array.isArray(body.tools) ? body.tools : [],
       rid: `chatcmpl-${randomBytes(8).toString("hex")}`,
-      created: Math.trunc(Date.now() / 1000),
+      created: unixNow(),
       user: req.user,
     };
     const results = new Map<string, string>(); // trailing `role: tool` messages = the editor's answers to our calls

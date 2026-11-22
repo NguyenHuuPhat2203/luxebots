@@ -1,7 +1,7 @@
 /**
  * Small helpers the other modules share, in four groups: Python-shaped errors and formats
  * (`ValueError`, `OSError`, `pyRepr`, `pyInt`, `pyG`, `fixed`, `pyDumps`, `splitLines`,
- * `byCodePoint`), dates (`isoDate`, `isoSeconds`...), files and PATH lookups (`isFile`, `which`,
+ * `byCodePoint`), dates (`isoDate`, `isoSeconds`, `unixNow`...), files and PATH lookups (`isFile`, `which`,
  * `resolveReal`, `relativeTo`, `readJson`, `readText`, `sha256Hex`, `comparePaths`), and chat
  * text (`pieces`, `reason`). Nothing here does I/O at import time.
  */
@@ -204,6 +204,11 @@ export function dayMonthTime(d: Date): string {
 /** `datetime.now().isoformat(timespec="seconds")`: local time, `YYYY-MM-DDTHH:MM:SS`, no zone. */
 export function isoSeconds(d: Date = new Date()): string {
   return `${isoDate(d)}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/** Unix seconds, whole: the `at` of a message that carries one. */
+export function unixNow(): number {
+  return Math.trunc(Date.now() / 1000);
 }
 
 export function isFile(p: string): boolean {

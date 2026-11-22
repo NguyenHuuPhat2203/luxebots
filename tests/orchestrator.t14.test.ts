@@ -74,7 +74,7 @@ class QuotaHit extends FakeBrain {
     if (!this.hit) {
       this.hit = true;
       const resets_at = Date.now() / 1000 + 0.2;
-      const input = { status: "rejected", type: "five_hour", resets_at };
+      const input = { status: "rejected" as const, type: "five_hour", resets_at };
       trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
     }
     return super.run(request, trace, signal);

@@ -63,7 +63,7 @@ function args(properties: Record<string, string>): Record<string, unknown> {
 }
 
 function firstLine(e: unknown): string {
-  return errorText(e).split(/\r?\n/)[0];
+  return splitLines(errorText(e))[0] ?? "";
 }
 
 /**
