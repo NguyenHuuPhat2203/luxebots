@@ -94,3 +94,20 @@ test("graph_auth_says_a_network_error_at_the_token_endpoint", async () => {
   const auth = new GraphAuth(path.join(tmpDir(), "t"), "c", "t", http, open);
   await assert.rejects(auth.login(), OSError);
 });
+
+test("graph_auth_retired_hands_out_no_token_even_one_it_holds", async () => {
+  const http = (async () =>
+    new Response(
+      JSON.stringify({ access_token: "at", refresh_token: "rt", expires_in: 3600 }),
+    )) as unknown as typeof fetch;
+  const open = async (url: string) => {
+    const q = new URL(url).searchParams;
+    const port = new URL(q.get("redirect_uri") as string).port;
+    await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
+  };
+  const auth = new GraphAuth(path.join(tmpDir(), "t"), "c", "t", http, open);
+  await auth.login();
+  assert.equal(await auth.token(), "at");
+  auth.retire();
+  await assert.rejects(auth.token(), /not signed in to Microsoft/);
+});

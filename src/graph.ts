@@ -285,8 +285,14 @@ export class GraphAuth {
     }
   }
 
+  /** Retired: no token, not even one held or a refresh that ends after the swap. */
+  private live(): void {
+    if (this.retired) signedOut("the mailbox changed");
+  }
+
   async token(): Promise<string> {
     await this.load();
+    this.live();
     const c = this.cache;
     if (c && c.expires_at - 60 > Date.now() / 1000) return c.access_token;
     if (!c?.refresh_token) signedOut();
@@ -296,7 +302,9 @@ export class GraphAuth {
       refresh_token: c.refresh_token,
       scope: this.scope(),
     });
-    return this.keep(result);
+    const access = await this.keep(result);
+    this.live();
+    return access;
   }
 }
 
