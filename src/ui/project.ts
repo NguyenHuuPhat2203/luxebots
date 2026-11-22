@@ -178,10 +178,11 @@ export function buildProject(
     },
   );
   if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
-  const lobby = new Lobby(orch, brain, sessions, channel, background, repo, (fid, role, ev) =>
-    channel.trace(fid, role as Role, ev),
-  );
-  lobby.said = (chat) => log.said(chat);
+  const lobby = new Lobby(orch, brain, sessions, channel, background, {
+    cwd: repo,
+    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
+    said: (chat) => log.said(chat),
+  });
   const context = new Context(sessions, log, brain, channel, background, repo);
 
   const routineNote = (text: string): void => {

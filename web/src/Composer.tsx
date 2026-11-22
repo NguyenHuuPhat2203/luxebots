@@ -8,30 +8,12 @@ export const stored = (): Pick => ({
   effort: localStorage.getItem("effort") ?? "auto",
 });
 
-/** Slash commands the harness understands (mirrors src/ui/commands.ts HELP). */
-const COMMANDS: [string, string][] = [
-  ["/login", "sign in: subscription or Anthropic API key (only one at a time)"],
-  ["/status", "who is logged in, quota"],
-  ["/logout", "sign out of whichever is in use"],
-  ["/settings", "per-role model and effort (codex for a role that only reads); cache 1h|5m|default: how long conversations stay cached"],
-  ["/agents", "custom personas; copy a built-in template to edit"],
-  ["/clear", "lobby: forget history and context, keep cost"],
-  ["/new", "lobby: fresh session"],
-  ["/compact", "lobby: shrink the context"],
-  ["/delete", "wipe a feature and restart it"],
-  ["/approve", "approve a feature waiting at a gate"],
-  ["/reject", "send a waiting feature back with what to change"],
-  ["/inbox", "Outlook inbox, a digest at 09:00: opens Connections, where Fetch now fetches and sums up (in VS Code, /inbox fetches); skip <sender>, keep <days>, slack <webhook url>|off, mock, setup, login, on, off. Ask the rest in the Inbox chat"],
-  ["/routine", "scheduled read-only runs: add <when> <what>, cleanup <when>, report <when> [how], news <when> <topic>, memory <when>, slack <id> <webhook url>, pause <id>, resume <id>, run <id>, rm <id>"],
-  ["/steer", "what keeps going wrong across features, with a rule or check for each; apply <n>"],
-  ["/stats", "how the features went in numbers: gates signed first time, fix rounds, cost, by week"],
-  ["/flow", "the repo's flows (steps and gates); <name> <request> starts a feature on one"],
-  ["/learn", "the developer turns what this chat taught it into a repo skill"],
-  ["/search", "every chat and feature of this project: <text>"],
-  ["/memory", "facts the team recorded (with sources) and the auto memory; forget <id>, keep <id>, rm <id|file>, apply <n>, export for Obsidian"],
-  ["/telegram", "chat from Telegram: token <bot token> (from @BotFather), allow|ignore|deny <user id>, on, off, reports on|off, disconnect; or Connections in the header"],
-  ["/discord", "chat from Discord DMs: token <bot token> (from the Discord developer portal), allow|ignore|deny <user id>, on, off, reports on|off, disconnect; or Connections in the header"],
-];
+/** One slash command of the harness, as GET /api/commands lists it (src/ui/commands.ts COMMANDS). */
+type CommandRow = [name: string, args: string, about: string];
+
+/** The table, or nothing when the server does not answer (the next `/` asks again). */
+const loadCommands = (set: (rows: CommandRow[]) => void) =>
+  fetch("/api/commands").then((r) => (r.ok ? r.json() : [])).then(set, () => {});
 
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
  *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
@@ -42,13 +24,15 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
   const [cur, setCur] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const [commands, setCommands] = useState<CommandRow[]>([]);
+  useEffect(() => void loadCommands(setCommands), []);
   useEffect(() => {
     localStorage.setItem("model", pick.model);
     localStorage.setItem("effort", pick.effort);
   }, [pick]);
   // Palette: open while the text is a lone `/word` (no space yet); filtered by prefix.
   const word = text.startsWith("/") && !text.includes(" ") ? text : null;
-  const hits = word === null ? [] : COMMANDS.filter(([c]) => c.startsWith(word));
+  const hits = word === null ? [] : commands.filter(([c]) => c.startsWith(word));
   const isBox = (c: string): c is Box => (BOXES as readonly string[]).includes(c);
   const choose = (c: string) => {
     setCur(0);
@@ -73,11 +57,11 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
       {hits.length > 0 && (
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the input's onKeyDown moves the choice
         <ul className="palette" role="listbox">
-          {hits.map(([c, help], i) => (
+          {hits.map(([c, args, about], i) => (
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
             // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the input's keys choose
             <li key={c} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""} onMouseDown={(e) => { e.preventDefault(); choose(c); }}>
-              <b>{c}</b><span>{help}</span>
+              <b>{c}</b><span>{args ? `${args} · ${about}` : about}</span>
             </li>
           ))}
         </ul>
@@ -94,7 +78,7 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
         ref={input}
         value={text}
         placeholder="Ask the team, or type / for commands"
-        onChange={(e) => { setText(e.target.value); setCur(0); }}
+        onChange={(e) => { setText(e.target.value); setCur(0); if (e.target.value === "/" && commands.length === 0) loadCommands(setCommands); }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             // The input owns its Escape: it closes the palette and never the Settings sheet, which leaves a handled key alone.

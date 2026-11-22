@@ -5,7 +5,7 @@
 import { isAbort } from "./aio.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
-import { pyRound } from "./compat.ts";
+import { errorText, pyRound } from "./compat.ts";
 import { newBrainRequest, type Role } from "./domain.ts";
 import type { HumanChannel } from "./orchestrator/ports.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -70,10 +70,7 @@ export class Context {
       );
     } catch (e) {
       if (isAbort(e)) throw e;
-      await this.human.notify(
-        channel,
-        `${role}: compact failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      await this.human.notify(channel, `${role}: compact failed: ${errorText(e)}`);
     }
   }
 }

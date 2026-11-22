@@ -126,7 +126,7 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
     .sent()
     .slice(1)
     .map((m) => m.text as string);
-  assert.ok(texts.some((t) => t.includes("type it in the web UI")));
+  assert.ok(texts.some((t) => t.includes("go in the web UI")));
   assert.ok(!texts.some((t) => t.includes("sk-ant-secret")));
   assert.ok(texts.some((t) => t.includes("<b>Chào</b> &lt;anh&gt;")));
   const log = p.log.load(CHAT);

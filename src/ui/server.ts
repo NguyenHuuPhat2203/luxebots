@@ -32,7 +32,7 @@ import { card } from "../stats.ts";
 import { chatSource } from "../uilog.ts";
 import { LOCAL, type Users } from "../users.ts";
 import type { Hub } from "./chat_bridge.ts";
-import { Commands, settingsStatus } from "./commands.ts";
+import { ADMIN, COMMANDS, Commands, settingsStatus } from "./commands.ts";
 import type { DiscordChat } from "./discord_chat.ts";
 import { EditorEndpoint, effortPick } from "./editor_chat.ts";
 import { NO_TOOLS } from "./editor_tools.ts";
@@ -133,7 +133,7 @@ export function createApp(
         p = buildProject(ws ?? "", brain, root);
       }
       p.orch.useEditor((chat) => editor.kit(chat));
-      p.lobby.inbox = inbox;
+      p.lobby.useInbox(inbox);
       projects.set(k, p);
     }
     return p;
@@ -295,7 +295,7 @@ export function createApp(
   const inbox = chats?.inbox ?? null;
   const tg = chats?.telegram ?? null;
   const dc = chats?.discord ?? null;
-  if (defaultProject) defaultProject.lobby.inbox = inbox;
+  if (defaultProject) defaultProject.lobby.useInbox(inbox);
 
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
@@ -354,8 +354,9 @@ export function createApp(
   }
 
   /**
-   * `wait`: a turn a command asks of the developer is part of the command (an
-   * editor's response stays open for it); else it runs on after the command returns.
+   * `wait`: only the editor asks for it. A turn a command asks of the developer is part of
+   * the command (the editor's response stays open for it), else it runs on after the command
+   * returns; the command's replies name the editor's commands, not the web UI's buttons.
    * `signal` stops a command that waits.
    */
   function commands(
@@ -390,6 +391,7 @@ export function createApp(
         develop,
         log: p.log,
         repo: remote ? null : p.repo, // a company server's memory is on its disk
+        editor: wait,
         telegram: tg,
         discord: dc,
       },
@@ -480,17 +482,18 @@ export function createApp(
    * One Settings area: GET its structured status; POST `{command}` runs that one line
    * through `Commands` (same code as the chat box) and answers `{reply, status}`. The
    * reply is collected, not posted to a chat. `commands` are the first words it accepts;
-   * `here` false = 404 (not on a company server); `admin` = 403 for others.
+   * `here` false = 404 (not on a company server); it is for the admin alone when one of
+   * its commands is in `ADMIN` (403 for others).
    */
   function area(spec: {
     commands: string[];
     status(p: Project): unknown | Promise<unknown>;
-    admin?: boolean;
     here?(p: Project): boolean;
     accepts?(command: string): boolean;
   }): { get: Route[2]; post: Route[2] } {
+    const admin = spec.commands.some((c) => ADMIN.includes(c)); // as `Commands` itself decides
     const refused = (req: Req, res: ServerResponse): boolean => {
-      if (spec.admin && !req.user.admin) {
+      if (admin && !req.user.admin) {
         sendJson(res, { error: "this is for the server's admin" }, 403);
       } else if (spec.here && !spec.here(cur(req))) {
         sendJson(res, { error: "not available on a company server" }, 404);
@@ -520,7 +523,6 @@ export function createApp(
 
   const account = area({
     commands: ["/login", "/code", "/logout"],
-    admin: true,
     status: async (p) => {
       const s = await auth.status();
       const logged_in = Boolean(s.loggedIn);
@@ -534,7 +536,6 @@ export function createApp(
   });
   const modelSettings = area({
     commands: ["/settings"],
-    admin: true,
     status: (p) => settingsStatus(p.orch.settings),
   });
   const inboxArea = area({
@@ -712,6 +713,7 @@ export function createApp(
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, authed(shot)],
     [["GET"], /^\/api\/log$/, authed(channelLog)],
     [["GET"], /^\/api\/status$/, authed(status)],
+    [["GET"], /^\/api\/commands$/, authed(async (_, res) => sendJson(res, COMMANDS))],
     [["GET"], /^\/api\/account$/, authed(account.get)],
     [["POST"], /^\/api\/account$/, authed(account.post)],
     [["GET"], /^\/api\/settings$/, authed(modelSettings.get)],

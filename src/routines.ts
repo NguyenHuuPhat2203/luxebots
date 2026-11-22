@@ -15,24 +15,30 @@
  *
  * <project>/routines.json   the routines, with each one's last run and last report
  */
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { COMMON, loadPersona, PERSONAS, READ_TOOLS } from "./agents.ts";
 import { Lock } from "./aio.ts";
 import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
-import { isOSError, isoSeconds, ValueError, which } from "./compat.ts";
+import {
+  dayMonthTime,
+  errorText,
+  hourMinute,
+  isOSError,
+  isoDate,
+  isoSeconds,
+  type Json,
+  ValueError,
+} from "./compat.ts";
 import { newBrainRequest } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
-import { type Feature, State, waitingGate } from "./orchestrator/index.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
+import { type Feature, isOpen, State, waitingGate } from "./orchestrator/state.ts";
+import { git } from "./repo.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
-
-const execFileAsync = promisify(execFile);
 
 export const ROUTINES_CHAT = "web:routines"; // the lobby chat their reports go to
 const USAGE =
@@ -215,7 +221,7 @@ export function nextRun(when: string, last: Date): Date {
 
 export interface RoutineStatus {
   id: string;
-  kind: "custom" | "cleanup" | "report" | "news" | "memory";
+  kind: Kind;
   when: string;
   model: string;
   prompt: string;
@@ -226,10 +232,77 @@ export interface RoutineStatus {
   cost_usd: number;
 }
 
-const p2 = (n: number) => String(n).padStart(2, "0");
-/** `%d/%m %H:%M` */
-const dayTime = (d: Date) =>
-  `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+export type Kind = "custom" | "cleanup" | "report" | "news" | "memory";
+
+/** What each kind runs with; `title` is what its notes and the list call it. */
+const KINDS: Record<
+  Kind,
+  {
+    persona: string;
+    tools: readonly string[];
+    schema: Json;
+    runsChecks: boolean;
+    /** `add`: the prompt the kind brings itself (null: the human gives it) */
+    fixed: string | null;
+    /** `add`: the human must give one (report: how to write it, if anything) */
+    asks: boolean;
+    title: (r: Routine, repo: string) => string;
+  }
+> = {
+  custom: {
+    persona: "routine",
+    tools: READ_TOOLS,
+    schema: SCHEMA,
+    runsChecks: true,
+    fixed: null,
+    asks: true,
+    title: (r) => r.prompt.slice(0, 60),
+  },
+  cleanup: {
+    persona: "routine",
+    tools: READ_TOOLS,
+    schema: SCHEMA,
+    runsChecks: true,
+    fixed: CLEANUP,
+    asks: false,
+    title: () => "cleanup",
+  },
+  report: {
+    persona: "routine",
+    tools: READ_TOOLS,
+    schema: SCHEMA,
+    runsChecks: true,
+    fixed: null,
+    asks: false,
+    title: (_, repo) => `report on ${path.basename(repo)}`,
+  },
+  news: {
+    persona: "news",
+    tools: WEB,
+    schema: SCHEMA,
+    runsChecks: false,
+    fixed: null,
+    asks: true,
+    title: (r) => `news: ${r.prompt.slice(0, 60)}`,
+  },
+  memory: {
+    persona: "routine",
+    tools: READ_TOOLS,
+    schema: MEMORY_SCHEMA,
+    runsChecks: false,
+    fixed: PROPOSE,
+    asks: false,
+    title: () => "memory clean-up",
+  },
+};
+
+/** The one kind of a routine, from the booleans routines.json keeps: memory wins over cleanup, report, news. */
+export function kindOf(r: Routine): Kind {
+  if (r.memory) return "memory";
+  if (r.cleanup) return "cleanup";
+  if (r.report) return "report";
+  return r.news ? "news" : "custom";
+}
 
 export class Routines {
   items: Routine[];
@@ -276,15 +349,7 @@ export class Routines {
   status(): RoutineStatus[] {
     return this.items.map((r) => ({
       id: r.id,
-      kind: r.memory
-        ? "memory"
-        : r.cleanup
-          ? "cleanup"
-          : r.report
-            ? "report"
-            : r.news
-              ? "news"
-              : "custom",
+      kind: kindOf(r),
       when: r.when,
       model: r.model,
       prompt: r.prompt,
@@ -307,7 +372,7 @@ export class Routines {
           await this.run(r);
         } catch (e) {
           // the clock outlives one bad run
-          this.notify(`routine ${r.id} failed: ${(e as Error).message}`);
+          this.notify(`routine ${r.id} failed: ${errorText(e)}`);
         }
       }
     }
@@ -320,18 +385,19 @@ export class Routines {
       const now = this.now();
       r.last_run = isoSeconds(now);
       this.save();
+      const kind = kindOf(r);
+      const k = KINDS[kind];
       let parts: string[];
-      if (r.news) {
+      if (kind === "news") {
         // without the repo's settings and Claude Code's prompt: the time is said
-        const stamp = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}`;
-        parts = [`It is now ${stamp}. Look for news on: ${r.prompt}`];
-      } else if (r.report) {
+        parts = [`It is now ${isoDate(now)} ${hourMinute(now)}. Look for news on: ${r.prompt}`];
+      } else if (kind === "report") {
         // The first report covers a day; each next one what came after the last.
         const since =
           r.last_report !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
         const facts = await this.work(since);
-        parts = [REPORT.replace("{since}", dayTime(since)), r.prompt, facts];
-      } else if (r.memory) {
+        parts = [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, facts];
+      } else if (kind === "memory") {
         const g = this.orch.memory;
         if (g === null) {
           this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
@@ -347,7 +413,7 @@ export class Routines {
       } else {
         parts = [r.prompt];
       }
-      if (!(r.news || r.memory)) {
+      if (k.runsChecks) {
         const declared = checks.load(this.repo);
         if (declared.commands.size > 0) {
           const results = await checks.run(this.repo, declared);
@@ -363,16 +429,16 @@ export class Routines {
       );
       const result = await this.brain.run(
         newBrainRequest({
-          system_prompt: `${loadPersona(path.join(PERSONAS, r.news ? "news" : "routine"))}\n\n${COMMON}`,
+          system_prompt: `${loadPersona(path.join(PERSONAS, k.persona))}\n\n${COMMON}`,
           instruction: parts.filter((p) => p !== "").join("\n\n"),
           cwd: this.repo,
           model: r.model,
           effort: "low",
-          tools: r.news ? WEB : READ_TOOLS,
-          output_schema: r.memory ? MEMORY_SCHEMA : SCHEMA,
+          tools: k.tools,
+          output_schema: k.schema,
           max_turns: 25,
           max_budget_usd: 0.5,
-          claude_code: !r.news, // the web, not the repo: no CLAUDE.md to load
+          claude_code: kind !== "news", // the web, not the repo: no CLAUDE.md to load
         }),
       );
       r.cost_usd += result.cost_usd;
@@ -384,11 +450,11 @@ export class Routines {
       r.last_report = out.report;
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report as string];
       const memory = this.orch.memory;
-      if (r.memory && memory !== null) {
+      if (kind === "memory" && memory !== null) {
         const shown = memory.propose(out.proposals ?? []);
         if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
       }
-      if (r.cleanup) lines.push(...(await this.openFeatures(out.requests)));
+      if (kind === "cleanup") lines.push(...(await this.openFeatures(out.requests)));
       this.save();
       const text = lines.join("\n");
       this.notify(text);
@@ -397,7 +463,7 @@ export class Routines {
           await this.post(r.slack, text);
         } catch (e) {
           if (!(isOSError(e) || e instanceof ValueError)) throw e;
-          this.notify(`routine ${r.id}: the report did not reach Slack: ${(e as Error).message}`);
+          this.notify(`routine ${r.id}: the report did not reach Slack: ${errorText(e)}`);
         }
       }
       return true;
@@ -409,16 +475,15 @@ export class Routines {
    * changes, and this project's features whose last event came after it.
    */
   private async work(since: Date): Promise<string> {
-    const log = await git(
-      this.repo,
+    const log = await show(this.repo, [
       "log",
       `--since=${isoSeconds(since)}`,
       "-n",
       "50",
       "--date=format:%d/%m %H:%M",
       "--format=%h %ad %an: %s",
-    );
-    let status = (await git(this.repo, "status", "--short")).split(/\r\n|[\n\r]/);
+    ]);
+    let status = (await show(this.repo, ["status", "--short"])).split(/\r\n|[\n\r]/);
     if (status.length === 1 && status[0] === "") status = [];
     if (status.length > LISTED) {
       status = [...status.slice(0, LISTED), `... and ${status.length - LISTED} more`];
@@ -437,10 +502,7 @@ export class Routines {
 
   /** What a routine is about, as its notes and the list name it. */
   private title(r: Routine): string {
-    if (r.memory) return "memory clean-up";
-    if (r.cleanup) return "cleanup";
-    if (r.report) return `report on ${path.basename(this.repo)}`;
-    return r.news ? `news: ${r.prompt.slice(0, 60)}` : r.prompt.slice(0, 60);
+    return KINDS[kindOf(r)].title(r, this.repo);
   }
 
   /**
@@ -449,8 +511,7 @@ export class Routines {
    */
   private async openFeatures(requests: string[]): Promise<string[]> {
     const mine = this.orch.links.features(ROUTINES_CHAT).map((fid) => this.orch.feature(fid));
-    const room =
-      OPEN - mine.filter((f) => f.state !== State.DEPLOYED && f.state !== State.HALTED).length;
+    const room = OPEN - mine.filter(isOpen).length;
     const out: string[] = [];
     for (const request of requests.slice(0, Math.max(room, 0))) {
       const fid = await this.orch.startFeature(REQUEST + request, { chat: ROUTINES_CHAT });
@@ -471,7 +532,8 @@ export class Routines {
    * `kind`: add (`arg` names what to look at), cleanup, report (how to write it, if
    * anything) or news (the topic).
    */
-  private add(kind: string, arg: string): string {
+  private add(verb: string, arg: string): string {
+    const kind: Kind = verb === "add" ? "custom" : (verb as Kind);
     const [when, rest] = splitWhen(arg);
     const cut = rest.indexOf(" ");
     const first = cut < 0 ? rest : rest.slice(0, cut);
@@ -479,16 +541,14 @@ export class Routines {
     const [model, prompt] = Object.hasOwn(ALIASES, first)
       ? [ALIASES[first] as string, more.trim()]
       : ["", rest];
-    if (
-      ((kind === "cleanup" || kind === "memory") && prompt !== "") ||
-      ((kind === "add" || kind === "news") && prompt === "")
-    ) {
+    const k = KINDS[kind];
+    if ((k.fixed !== null && prompt !== "") || (k.asks && prompt === "")) {
       throw new ValueError(USAGE);
     }
     const r = newRoutine({
       id: randomBytes(2).toString("hex"),
       when,
-      prompt: kind === "cleanup" ? CLEANUP : kind === "memory" ? PROPOSE : prompt,
+      prompt: k.fixed ?? prompt,
       model: model || (ALIASES.haiku as string),
       cleanup: kind === "cleanup",
       last_run: isoSeconds(this.now()), // its first run: the next time
@@ -573,25 +633,9 @@ export class Routines {
 }
 
 /** A read-only git command's output in `repo`, or why there is none. */
-async function git(repo: string, ...args: string[]): Promise<string> {
-  const exe = which("git");
-  if (exe === null) return "(git is not installed)";
-  try {
-    const done = await execFileAsync(exe, args, {
-      cwd: repo,
-      encoding: "utf-8",
-      timeout: 30_000,
-      windowsHide: true,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    return done.stdout.trim();
-  } catch (e) {
-    const err = e as { code?: unknown; killed?: boolean; stderr?: string; message: string };
-    if (typeof err.code === "number" && !err.killed) {
-      return `(git: ${(err.stderr ?? "").trim().slice(0, 200)})`;
-    }
-    return `(git did not run: ${err.message})`;
-  }
+async function show(repo: string, args: string[]): Promise<string> {
+  const out = await git(args, repo);
+  return out === null ? "(git did not run here)" : out.toString("utf-8").trim();
 }
 
 /** One feature in a report routine's facts: id · title · where it is · cost so far. */

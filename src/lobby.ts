@@ -24,7 +24,7 @@ import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
-import { ValueError } from "./compat.ts";
+import { errorText, ValueError } from "./compat.ts";
 import {
   ASK_ONLY,
   DEFAULT_EFFORT,
@@ -42,8 +42,9 @@ import { text as checksText } from "./flow.ts";
 import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
 import { Who } from "./memory.ts";
 import { memoryTools } from "./memory_tools.ts";
-import { type HumanChannel, State, waitingGate } from "./orchestrator/index.ts";
+import type { HumanChannel } from "./orchestrator/index.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
+import { isOpen, waitingGate } from "./orchestrator/state.ts";
 import { fingerprint } from "./repo.ts";
 import { IT } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
@@ -80,11 +81,50 @@ export interface SayOptions {
   images?: readonly Image[];
 }
 
+/** One message of a chat with the picks it came with. */
+interface Turn {
+  text: string;
+  chat: string;
+  model: string | null;
+  effort: string | null;
+  kit: Toolkit | null;
+  context: string;
+  images: readonly Image[];
+}
+
+/** Where a message goes. */
+export type Destination = "ask_only" | "decide" | "desk" | "department" | "start" | "developer";
+
+/**
+ * Where the router's `route` sends a message. Pure: `mail` = the inbox is ready, `readonly` =
+ * ask mode, `pinned` = a company server. Ask mode (or a company server's web chat) lends
+ * nothing to work with: no new feature, and no answer that would move a feature onto this
+ * chat's tools.
+ */
+export function classify(
+  route: Route,
+  mail: boolean,
+  readonly: boolean,
+  pinned: boolean,
+): Destination {
+  const flow = route.department === IT || route.flow === "decide" ? route.flow : "none";
+  if (flow !== "none" && readonly && (flow === "start" || !pinned)) return "ask_only";
+  if (flow === "decide") return "decide";
+  if (route.department === DESK && mail) return "desk";
+  if (route.department !== IT) return "department";
+  return flow === "start" ? "start" : "developer";
+}
+
+export interface LobbyOptions {
+  cwd?: string | null;
+  onTrace?: Hear | null;
+  /** The human's words in a chat (a `said` fact quotes them). */
+  said?: ((chat: string) => string) | null;
+}
+
 export class Lobby {
-  /** Set by the server once it has one: mail questions then go to the inbox's agent. */
-  inbox: Inbox | null = null;
-  /** Set by the server: the human's words in a chat (a `said` fact quotes them). */
-  said: ((chat: string) => string) | null = null;
+  /** Mail questions go to the inbox's agent once the server has one (`useInbox`). */
+  private inbox: Inbox | null = null;
 
   private readonly orch: Orchestrator;
   private readonly brain: Brain;
@@ -93,6 +133,7 @@ export class Lobby {
   private readonly background: Background;
   private readonly cwd: string;
   private readonly onTrace: Hear | null;
+  private readonly said: ((chat: string) => string) | null;
   /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
   private readonly turns = new Map<string, Lock>();
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
@@ -104,16 +145,21 @@ export class Lobby {
     sessions: SessionStore,
     human: HumanChannel,
     background: Background,
-    cwd: string | null = null,
-    onTrace: Hear | null = null,
+    opts: LobbyOptions = {},
   ) {
     this.orch = orch;
     this.brain = brain;
     this.sessions = sessions;
     this.human = human;
     this.background = background;
-    this.cwd = cwd ?? process.cwd();
-    this.onTrace = onTrace;
+    this.cwd = opts.cwd ?? process.cwd();
+    this.onTrace = opts.onTrace ?? null;
+    this.said = opts.said ?? null;
+  }
+
+  /** The server's inbox, which exists only after the projects (null: none). */
+  useInbox(inbox: Inbox | null): void {
+    this.inbox = inbox;
   }
 
   /**
@@ -124,13 +170,8 @@ export class Lobby {
    */
   say(text: string, opts: SayOptions = {}): Handle<void> {
     const { chat = "", model = null, effort = null, kit = null, context = "", images = [] } = opts;
-    return this.background.spawn((signal) =>
-      this.alone(
-        chat,
-        (s) => this.turn(text, chat, model, effort, kit, context, images, s),
-        signal,
-      ),
-    );
+    const t: Turn = { text, chat, model, effort, kit, context, images };
+    return this.background.spawn((signal) => this.alone(chat, (s) => this.turn(t, s), signal));
   }
 
   /**
@@ -195,27 +236,17 @@ export class Lobby {
     }
   }
 
-  private async turn(
-    text: string,
-    chat: string,
-    model: string | null,
-    effort: string | null,
-    kit: Toolkit | null,
-    context: string,
-    images: readonly Image[],
-    signal: AbortSignal,
-  ): Promise<void> {
+  private async turn(t: Turn, signal: AbortSignal): Promise<void> {
+    const { text, chat, model, effort, kit } = t;
     const inbox = this.inbox?.ready() ? this.inbox : null;
+    // the desk's task: the router's model and effort unless the human picked one
+    const desk = (base: { model: string; effort: string }): Task => ({
+      ...newTask({ feature_id: chat, instruction: text, cwd: this.cwd, ...base }),
+      ...picked(model, effort),
+    });
     if (inbox !== null && chat === INBOX_CHAT) {
       // the inbox's own chat: no router in between
-      const desk = newTask({
-        feature_id: chat,
-        instruction: text,
-        cwd: this.cwd,
-        model: ALIASES.haiku,
-        effort: "low",
-      });
-      await this.mail(inbox, { ...desk, ...picked(model, effort) }, signal);
+      await this.mail(inbox, desk({ model: ALIASES.haiku as string, effort: "low" }), signal);
       return;
     }
     const [waiting, open] = this.gates(chat);
@@ -223,41 +254,38 @@ export class Lobby {
     const o = this.orch.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
     const task = newTask({
       feature_id: chat,
-      instruction: context !== "" ? `${text}\n\n${context}` : text,
+      instruction: t.context !== "" ? `${text}\n\n${t.context}` : text,
       cwd: this.cwd,
       model: o.model || model || route.model,
       effort: o.effort || effort || route.effort,
-      images,
+      images: t.images,
     });
-    const flow = route.department === IT || route.flow === "decide" ? route.flow : "none";
-    // Ask mode (or a company server's web chat) lends nothing to work with: no new
-    // feature, and no answer that would move a feature onto this chat's tools.
-    const locked = kit?.readonly && (flow === "start" || !this.orch.pinned);
-    if (flow !== "none" && locked) {
-      await this.human.notify(chat, ASK_ONLY);
-    } else if (flow === "decide") {
-      await this.decide(chat, text, route, waiting, kit);
-    } else if (route.department === DESK && inbox !== null) {
-      const desk = newTask({
-        feature_id: chat,
-        instruction: text,
-        cwd: this.cwd,
-        model: route.model,
-        effort: route.effort,
-      });
-      await this.mail(inbox, { ...desk, ...picked(model, effort) }, signal);
-    } else if (route.department !== IT) {
-      await this.department(route.department, task, signal);
-    } else if (flow === "start") {
-      const fid = await this.orch.startFeature(text, {
-        model: task.model,
-        effort: task.effort,
-        chat,
-        editor: kit !== null,
-      });
-      await this.human.notify(chat, `feature ${fid} started: ${text.slice(0, 80)}`);
-    } else {
-      await this._develop(task, kit, signal);
+    switch (classify(route, inbox !== null, kit?.readonly ?? false, this.orch.pinned)) {
+      case "ask_only":
+        await this.human.notify(chat, ASK_ONLY);
+        break;
+      case "decide":
+        await this.decide(chat, text, route, waiting, kit);
+        break;
+      case "desk":
+        await this.mail(inbox as Inbox, desk({ model: route.model, effort: route.effort }), signal);
+        break;
+      case "department":
+        await this.department(route.department, task, signal);
+        break;
+      case "start": {
+        const fid = await this.orch.startFeature(text, {
+          model: task.model,
+          effort: task.effort,
+          chat,
+          editor: kit !== null,
+        });
+        await this.human.notify(chat, `feature ${fid} started: ${text.slice(0, 80)}`);
+        break;
+      }
+      case "developer":
+        await this._develop(task, kit, signal);
+        break;
     }
   }
 
@@ -311,7 +339,7 @@ export class Lobby {
       await dev.run(task, trace, signal);
     } catch (e) {
       if (isAbort(e)) throw e;
-      await this.human.notify(chat, `developer could not finish: ${message(e)}`);
+      await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
     } finally {
       this.listening.delete(chat);
     }
@@ -320,7 +348,16 @@ export class Lobby {
     if (left.length > 0) {
       // told after the run had read its last message: a turn of their own, in
       // this one, so an editor's response carries it and it keeps the chat's tools
-      await this.turn(left.join("\n\n"), chat, null, null, kit, "", [], signal);
+      const again: Turn = {
+        text: left.join("\n\n"),
+        chat,
+        model: null,
+        effort: null,
+        kit,
+        context: "",
+        images: [],
+      };
+      await this.turn(again, signal);
     }
   }
 
@@ -399,7 +436,7 @@ export class Lobby {
         const task = w[1] ? ` (task ${w[1]})` : "";
         waiting.set(f.id, `gate ${w[0]}${task}: ${f.request.slice(0, 100)}`);
       }
-      if (f.state !== State.DEPLOYED && f.state !== State.HALTED) {
+      if (isOpen(f)) {
         open.set(f.id, `${f.state}: ${f.request.slice(0, 100)}`);
       }
     }
@@ -478,29 +515,20 @@ export class Lobby {
 
   /** A custom department answers in its own session per chat; no team, no feature. */
   private async department(name: string, task: Task, signal: AbortSignal): Promise<void> {
-    const chat = task.feature_id;
     const a = this.orch.roster.department(name);
     if (a === null) {
       // the router only names known departments; the roster changed since
-      await this.human.notify(chat, `unknown department ${name}`);
+      await this.human.notify(task.feature_id, `unknown department ${name}`);
       return;
     }
-    const on = this.onTrace;
-    const trace = on ? (ev: TraceEvent) => on(chat, name, ev) : undefined;
-    try {
-      await new TechLeadAgent(this.brain, this.sessions, Role.TECH_LEAD, {
+    // built inside the guarded call: a persona that cannot be read is said in the chat
+    const lead = () =>
+      new TechLeadAgent(this.brain, this.sessions, Role.TECH_LEAD, {
         name: a.name,
         prompt: a.prompt,
         subagents: [],
-      }).chat(
-        { ...task, feature_id: `department:${name}${chat ? `:${chat}` : ""}` },
-        trace,
-        signal,
-      );
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      await this.human.notify(chat, `${name} could not answer: ${message(e)}`);
-    }
+      });
+    await this.answer((t, trace, s) => lead().chat(t, trace, s), name, task, signal);
   }
 
   /**
@@ -508,20 +536,41 @@ export class Lobby {
    * It has tools that read mail and nothing else: mail is text from outside the team.
    */
   private async mail(inbox: Inbox, task: Task, signal: AbortSignal): Promise<void> {
-    const chat = task.feature_id;
-    const on = this.onTrace;
-    const trace = on ? (ev: TraceEvent) => on(chat, DESK, ev) : undefined;
-    const session = `department:${DESK}${chat ? `:${chat}` : ""}`;
-    try {
-      const agent = new DeskAgent(this.brain, this.sessions, {
+    const agent = () =>
+      new DeskAgent(this.brain, this.sessions, {
         name: DESK,
         prompt: inbox.persona(),
         functions: inbox.desk(),
       });
-      await agent.run({ ...task, feature_id: session }, trace, signal);
+    await this.answer((t, trace, s) => agent().run(t, trace, s), DESK, task, signal);
+  }
+
+  /**
+   * What a department and the desk share: `run` answers `task` in the session
+   * `department:<name>[:<chat>]`; a failure is said in the chat, a Stop goes on up.
+   */
+  private async answer(
+    run: (
+      task: Task,
+      trace: ((ev: TraceEvent) => void) | undefined,
+      signal: AbortSignal,
+    ) => Promise<unknown>,
+    name: string,
+    task: Task,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const chat = task.feature_id;
+    const on = this.onTrace;
+    const trace = on ? (ev: TraceEvent) => on(chat, name, ev) : undefined;
+    try {
+      await run(
+        { ...task, feature_id: `department:${name}${chat ? `:${chat}` : ""}` },
+        trace,
+        signal,
+      );
     } catch (e) {
       if (isAbort(e)) throw e;
-      await this.human.notify(chat, `${DESK} could not answer: ${message(e)}`);
+      await this.human.notify(chat, `${name} could not answer: ${errorText(e)}`);
     }
   }
 }
@@ -535,9 +584,4 @@ function picked(
   if (model) out.model = model;
   if (effort) out.effort = effort;
   return out;
-}
-
-/** Python's `str(e)`. */
-function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }

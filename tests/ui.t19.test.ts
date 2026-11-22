@@ -55,9 +55,9 @@ function build(dir: string, brain: Brain, repos: Partial<Record<Role, string>> =
     repos,
     { onTrace: (fid, role, ev) => channel.trace(fid, role, ev) },
   );
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, null, (fid, role, ev) =>
-    channel.trace(fid, role as Role, ev),
-  );
+  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
+    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
+  });
   const context = new Context(sessions, log, brain, channel, orch.background);
   return newProject({ repo: dir, orch, lobby, context, log, channel });
 }

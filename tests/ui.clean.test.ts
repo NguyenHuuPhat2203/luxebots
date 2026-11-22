@@ -33,7 +33,7 @@ async function developerEffort(effort: unknown): Promise<string> {
   const orch = new Orchestrator(new EventStore(path.join(dir, "e.db")), brain, sessions, channel, {
     [Role.SOFTWARE_ENGINEER]: dir,
   });
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, null);
+  const lobby = new Lobby(orch, brain, sessions, channel, orch.background);
   const context = new Context(sessions, log, brain, channel, orch.background);
   const project = newProject({ repo: dir, orch, lobby, context, log, channel });
   const server = await startServer(createApp(project, new FakeAuth(), brain, dir));

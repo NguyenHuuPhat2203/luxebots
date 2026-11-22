@@ -80,7 +80,7 @@ Các popover (tìm, bộ nhớ, ⋯, chuông) đóng cùng một cách: bấm ra
 ## Composer
 
 Model sonnet/opus/haiku + effort.
-Gõ `/` mở bảng lệnh (`COMMANDS` trong `Composer.tsx`, phản chiếu `HELP` của `ui/commands.ts`): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi. Với lệnh trơn có giao diện (bên dưới), Tab chỉ điền `/lệnh ` để gõ đối số; Enter hay bấm mới mở giao diện.
+Gõ `/` mở bảng lệnh (Composer lấy bảng `[tên, đối số, mô tả]` từ `GET /api/commands`, cần đăng nhập; đó là `COMMANDS` của `ui/commands.ts`, chính bảng dựng ra chữ `HELP`; mỗi dòng hiện tên, đối số và mô tả): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi. Nếu `GET /api/commands` lỗi thì palette trống cho tới lần gõ `/` kế tiếp (gõ lại thì hỏi lại, không có vòng lặp thử lại). Chữ `/help` cũng dựng từng dòng từ bảng này (`tên đối số (mô tả)`). Với lệnh trơn có giao diện (bên dưới), Tab chỉ điền `/lệnh ` để gõ đối số; Enter hay bấm mới mở giao diện.
 **Lệnh trơn mở giao diện** (2026-11-22): bảng `OPENS` trong `types.ts`, Enter và palette cùng đọc: gõ hoặc chọn `/status`, `/login` → Settings › Account; `/settings` → Models; `/telegram`, `/discord`, `/inbox` → Connections; `/routine` → Routines; `/stats`, `/steer` → Scorecard; `/search` → ô tìm; `/memory` → bảng Memory. `/lệnh đối số` vẫn gửi và chạy như cũ; `/logout`, `/clear`, `/new`, `/compact`, `/learn`, `/flow` trơn vẫn chạy.
 Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặc chat VS Code đang mở trên web) đi thẳng vào lượt của developer và hiện nhãn `while it works` (xem "Lái khi đang làm" trong [agents.md](agents.md)).
 

@@ -236,7 +236,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     const human = new FakeHumanChannel();
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-    const lobby = new Lobby(orch, brain, sessions, human, orch.background, repo);
+    const lobby = new Lobby(orch, brain, sessions, human, orch.background, { cwd: repo });
 
     lobby.say("fix it", { chat: "web:1" });
     await orch.waitIdle();
@@ -289,7 +289,7 @@ test("a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, repo);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, { cwd: repo });
 
   const turn = lobby.say("fix it", { chat: "web:1" });
   while (!existsSync(path.join(repo, "started.txt"))) await sleep(20);

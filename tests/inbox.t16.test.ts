@@ -82,7 +82,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   const human = new FakeHumanChannel();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
-  lobby.inbox = inbox;
+  lobby.useInbox(inbox);
 
   async function ask(text: string, chat: string): Promise<void> {
     lobby.say(text, { chat });

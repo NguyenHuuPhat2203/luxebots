@@ -30,9 +30,9 @@ async function client() {
     { [Role.SOFTWARE_ENGINEER]: tmp },
     { onTrace: (fid, role, ev) => channel.trace(fid, role, ev) },
   );
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, null, (fid, role, ev) =>
-    channel.trace(fid, role as Role, ev),
-  );
+  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
+    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
+  });
   const context = new Context(sessions, log, brain, channel, orch.background);
   const project: Project = newProject({ repo: tmp, orch, lobby, context, log, channel });
   const server = await startServer(createApp(project, new FakeAuth(), brain, tmp));

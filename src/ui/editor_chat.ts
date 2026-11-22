@@ -17,7 +17,7 @@ import { type Image, type Question, Toolkit } from "../domain.ts";
 import { asGate } from "../orchestrator/state.ts";
 import { EFFORTS } from "../settings.ts";
 import type { User } from "../users.ts";
-import type { Commands } from "./commands.ts";
+import { type Commands, refusal } from "./commands.ts";
 import { ASK, Bridge, NO_TOOLS, type OutCall, remoteNote, toolkit, WAIT } from "./editor_tools.ts";
 import { type Req, sendJson, sse } from "./http.ts";
 import { Lines, type Msg } from "./lines.ts";
@@ -397,26 +397,6 @@ interface ToolDef {
   function?: { name?: unknown };
 }
 
-/**
- * Never through the editor: a key, an OAuth code, a bot token or a Slack webhook URL.
- * Copilot titles a new chat from its first message before it calls us, so this keeps
- * the secret out of the harness (and tells the human), not out of GitHub's model.
- * Other /commands run in this chat. What to tell the human, or null.
- */
-function refusal(said: string): string | null {
-  const [word, sub] = said.split(/\s+/).filter(Boolean);
-  if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
-    return "/login, /code and keys go in the web UI, not the editor.";
-  }
-  if (["/telegram", "/discord"].includes(word) && sub === "token") {
-    return "bot tokens go in the web UI (Connections), not the editor.";
-  }
-  if (said.includes("hooks.slack.com/")) {
-    return "Slack webhook URLs go in the web UI (Settings), not the editor.";
-  }
-  return null;
-}
-
 /** One request's own: what its response says about itself. */
 interface Completion {
   readonly res: ServerResponse;
@@ -678,7 +658,8 @@ export class EditorEndpoint {
     const said = lastUserText(messages);
     if (!said) return sendJson(res, { error: "no user message" }, 400);
     const refused = refusal(said);
-    if (refused) return sendJson(res, { error: `luxebots: ${refused} ${LEAKED}` }, 400);
+    if (refused)
+      return sendJson(res, { error: `luxebots: ${refused}, not the editor. ${LEAKED}` }, 400);
     if (!(await host.loggedIn())) {
       return sendJson(res, { error: "luxebots: not logged in" }, 409);
     }

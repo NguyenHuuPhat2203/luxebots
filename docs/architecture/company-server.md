@@ -26,7 +26,7 @@ Bản cá nhân `luxebots` không đổi hành vi.
    - khối `<environment_info>` của Copilot (OS, shell; thiếu thì đoán theo dạng đường dẫn),
    - "thư mục của process là thư mục trống trên server",
    - "đọc `CLAUDE.md` trước khi sửa".
-5. **Lệnh admin** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/settings`, `/agents` chỉ người có `--admin`.
+5. **Lệnh admin** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/status`, `/settings`, `/agents` chỉ người có `--admin`. Quyền của từng khu Settings suy ra từ đó (khu có lệnh trong `ADMIN` thì 403 với người khác), không khai lần hai.
 6. Nút duyệt cổng trên web giữ feature ở tool của chat VS Code đã mở nó (server không có built-in để lùi về).
 
 Probe `last_request.json` tắt ở chế độ server.

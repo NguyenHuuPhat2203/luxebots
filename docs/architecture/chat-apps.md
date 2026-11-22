@@ -7,7 +7,7 @@ Quay lại [core.md](core.md).
 
 (2026-11-22, `src/telegram.ts`, `src/ui/telegram_chat.ts`, spec `docs/plans/2026-11-22-telegram.md`):
 
-Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nhân; server công ty chưa bật (`Commands` báo "not available").
+Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nhân; server công ty chưa bật (`Commands` báo "/<lệnh> is not available on a company server yet", một hàm `unavailable` cho `/inbox`, `/routine`, `/telegram`, `/discord`).
 
 **Cài:**
 1. Tạo bot với @BotFather, lấy token.
@@ -23,7 +23,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 - Chat `telegram:<chat_id>`; topic trong chat riêng (chế độ topic của bot) là `telegram:<chat_id>-<topic_id>`. `chatSource` trả `"telegram"`, web UI liệt kê như chat thường.
 - Chữ: giống `POST /api/lobby` (dòng `human` vào log, `Lobby.tell` khi developer đang làm, không thì `Lobby.say`). Ảnh: ảnh lớn nhất qua `getFile`, caption là chữ.
 - Project = project đang active của web UI; `/repo` liệt kê repo đã mở, `/repo <n>` đổi (web UI đổi theo).
-- `/login`, `/code`, `/logout`, `/telegram` bị từ chối: key và token không đi qua server Telegram. `/start` chào, `/stop` huỷ lượt đang chạy; lệnh khác qua `Commands.run`.
+- Bí mật không đi qua server Telegram: `refusal` của `ui/commands.ts` (chính sách chung cho mọi đường vào) chặn mọi tin có `sk-ant-`, `hooks.slack.com/`, `/login`, `/code`, `/telegram token`, `/discord token`, dù là lệnh hay lời thường: không chạy gì, không đưa tới agent, không ghi log, chỉ trả "… go in the web UI, not Telegram". Danh sách riêng của bridge `REFUSED` (`/logout`, `/telegram`, `/discord`) bị từ chối nguyên lệnh. `/start` chào, `/stop` huỷ lượt đang chạy; lệnh khác qua `Commands.run`.
 
 **Gửi:**
 - Mỗi project đã dựng có một subscriber trên channel của nó (`follow`, `pump`). Message đi tới chat Telegram nếu chat đó là `feature_id`, hoặc `orch.links` nói feature thuộc chat đó; note của `web:inbox`/`web:routines` tới mọi user được phép khi `reports` bật.
@@ -46,7 +46,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 
 Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ bản cá nhân, chỉ DM: tin từ server Discord (có `guild_id`) và tin của bot khác bị bỏ qua; không đăng ký lệnh slash với Discord (lệnh `/` gõ như chữ). `chatSource` trả `"discord"`.
 
-**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. Móc `reach` của lớp con (mặc định `""`) là các bước để chạm tới bot: lớp cha nối nó vào câu "connected as" và dòng trạng thái khi chưa ai được phép (Discord đặt link mời và các bước ở đó). `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
+**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lời bị từ chối (`refusal` của `commands.ts`: key, mã, token, URL webhook; cộng `REFUSED`: `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. Móc `reach` của lớp con (mặc định `""`) là các bước để chạm tới bot: lớp cha nối nó vào câu "connected as" và dòng trạng thái khi chưa ai được phép (Discord đặt link mời và các bước ở đó). `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
 
 **Người lạ thành yêu cầu** (`receive`, chung cho cả hai app): người chưa được phép nhắn lần đầu thì thành một yêu cầu `{id, name, text, at, chat}` trong `<home>/<app>.json` (tên hiện của họ từ `Incoming.who`; `text` 200 ký tự đầu hoặc `(a photo)`; tối đa 20, bỏ cái cũ nhất). Bot trả đúng một lần: "I asked the owner of this bot to let you in…". Họ nhắn thêm khi yêu cầu còn chờ (kể cả sau khi server khởi động lại, yêu cầu vẫn nằm trong file), hay sau khi bị Ignore trong cùng lần chạy: bot im lặng, không thêm yêu cầu (`strangers` trong bộ nhớ, Ignore không lưu lâu dài).
 - `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai. Allow cũng bỏ id khỏi `strangers`, nên người bị Remove rồi nhắn lại trong cùng lần chạy thành yêu cầu mới.

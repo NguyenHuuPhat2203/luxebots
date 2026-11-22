@@ -63,7 +63,7 @@ test("test_steer_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
     store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
   }
   const orch = new Orchestrator(store, brain, sessions, human, {}, { settings });
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, tmp);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, { cwd: tmp });
   const out: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
     out.push(text);
@@ -136,7 +136,9 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
     newBrainResult({ session_id: "s", text: "ok" }),
   );
   const orch = new Orchestrator(new EventStore(), asked, sessions, new FakeHumanChannel(), {});
-  const lobby = new Lobby(orch, asked, sessions, new FakeHumanChannel(), orch.background, tmp);
+  const lobby = new Lobby(orch, asked, sessions, new FakeHumanChannel(), orch.background, {
+    cwd: tmp,
+  });
 
   await lobby.develop("hi").promise;
   await lobby.develop("hi", { kit: ASK }).promise;

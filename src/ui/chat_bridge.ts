@@ -19,11 +19,13 @@ import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/index.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
+import { refusal } from "./commands.ts";
 import { Lines, type Msg } from "./lines.ts";
 import type { Project } from "./project.ts";
 
-// Typed in a chat these would put a key or a bot's token on the app's servers.
-export const REFUSED = ["/login", "/code", "/logout", "/telegram", "/discord"];
+// Typed in a chat these would put a bot's token on the app's servers, or sign the harness out
+// (`refusal` in commands.ts holds what no chat takes at all: keys, codes, tokens, webhooks).
+export const REFUSED = ["/logout", "/telegram", "/discord"];
 
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
 export const DIGITS = /^[0-9]+$/;
@@ -225,6 +227,11 @@ export abstract class ChatBridge<Id extends string | number> {
 
     if (!text && images.length === 0) {
       await say("luxebots reads text and photos only");
+      return;
+    }
+    const refused = refusal(text);
+    if (refused) {
+      await say(`luxebots: ${refused}, not ${this.label}: it would keep it on its servers.`);
       return;
     }
     if (text.startsWith("/")) {

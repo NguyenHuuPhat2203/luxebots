@@ -5,7 +5,7 @@
  * its flows, its log (search), the agents' memory of it, the Telegram bot or the Discord bot.
  */
 
-import { realpathSync, statSync, unlinkSync } from "node:fs";
+import { realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { CREW } from "../agents.ts";
@@ -13,6 +13,7 @@ import { isAbort } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import * as checks from "../checks.ts";
 import { isCodex } from "../codex.ts";
+import { errorText, isFile, pyRepr } from "../compat.ts";
 import type { Context } from "../context.ts";
 import { ASK_ONLY, CODER_ROLES, describe, Role, type Toolkit } from "../domain.ts";
 import { Flow } from "../flow.ts";
@@ -24,41 +25,104 @@ import type { Routines } from "../routines.ts";
 import { ALIASES, EFFORTS, type Settings, TTLS } from "../settings.ts";
 import * as stats from "../stats.ts";
 import { USAGE as STEER_USAGE, type Steer } from "../steer.ts";
-import { SEARCH, type UiLog } from "../uilog.ts";
+import { chatSource, SEARCH, type UiLog } from "../uilog.ts";
 
-export const HELP =
-  "commands: /login subscription | /login api <key> (only one at a time), /code <code>, " +
-  "/status, /logout, " +
-  "/approve [<feature>], /reject <feature> <what to change> (answer its waiting gate), " +
-  "/settings [<role> <model> [effort]|<role> default|cache 1h|5m|default] (roles, the" +
-  " developer's review and test subagents, how long conversations stay cached; <model>" +
-  " codex or codex:<name> puts a role that only reads on Codex)," +
-  " /agents [copy <role>] (custom personas), " +
-  "/clear (lobby history+context, keep cost), /new (fresh lobby session), " +
-  "/compact (shrink lobby context), /delete <feature> (wipe and restart it, cost 0), " +
-  "/inbox [mock | setup <client-id> <tenant-id> | login | on | off | skip [<sender>] | " +
-  "unskip <sender> | keep <days> | slack <webhook url>|off] (Outlook inbox, summed up, a " +
-  "digest at 09:00, in Slack too; ask the rest in the Inbox chat), " +
-  "/routine [add <when> [model] <what> | cleanup <when> | report <when> [how to write it] | " +
-  "news <when> <topic> | memory <when> [model] | slack <id> <webhook url>|off | pause <id> | " +
-  "resume <id> | run <id> | " +
-  "rm <id>] (scheduled, " +
-  "read-only; <when>: daily HH:MM | weekly mon..sun HH:MM | every <N>m|h), " +
-  "/steer [apply <n>] (what keeps going wrong across features, and a rule or check for it), " +
-  "/stats (how the features went in numbers: gates signed first time, fix rounds, cost), " +
-  "/flow [<name> <request>] (the repo's flows; start a feature on one), " +
-  "/learn [<what>] (this chat's developer turns what it was taught into a repo skill), " +
-  "/search <text> (every chat and feature of this project), " +
-  "/memory [<file|feature|topic|#id> | forget <id> [why] | keep <id> | rm <id|file.md> | " +
-  "apply <n> | export] " +
-  "(what the team remembers of this project: facts with their sources, and the auto memory's " +
-  "files), " +
-  "/telegram [token <bot token> | allow <user id> | deny <user id> | ignore <user id> | " +
-  "disconnect | on | off | reports on|off] " +
-  "(chat from Telegram: a bot you make with @BotFather), " +
-  "/discord [token <bot token> | allow <user id> | deny <user id> | ignore <user id> | " +
-  "disconnect | on | off | reports on|off] " +
-  "(chat from Discord DMs: a bot you make in the Discord developer portal)";
+/** A slash command: its name, its arguments (as typed, "" for none) and what it does. */
+export type CommandRow = readonly [name: string, args: string, about: string];
+
+/**
+ * Every command the chat box takes, in the order the palette lists them: the one place
+ * `/help`'s text is built from and `GET /api/commands` serves to the web UI.
+ */
+export const COMMANDS: readonly CommandRow[] = [
+  [
+    "/login",
+    "subscription | api <key>",
+    "sign in: subscription or Anthropic API key (only one at a time)",
+  ],
+  ["/code", "<code>", "finish a subscription sign-in with the code from its link"],
+  ["/status", "", "who is logged in, quota"],
+  ["/logout", "", "sign out of whichever is in use"],
+  [
+    "/settings",
+    "[<role> <model> [effort] | <role> default | cache 1h|5m|default]",
+    "per-role model and effort (roles, the developer's review and test subagents; <model> codex" +
+      " or codex:<name> puts a role that only reads on Codex); cache: how long conversations" +
+      " stay cached",
+  ],
+  ["/agents", "[copy <role>]", "custom personas; copy a built-in template to edit"],
+  ["/clear", "", "lobby: forget history and context, keep cost"],
+  ["/new", "", "lobby: fresh session"],
+  ["/compact", "", "lobby: shrink the context"],
+  ["/delete", "<feature>", "wipe a feature and restart it, cost 0"],
+  ["/approve", "[<feature>]", "approve a feature waiting at a gate"],
+  ["/reject", "<feature> <what to change>", "send a waiting feature back with what to change"],
+  [
+    "/inbox",
+    "[mock | setup <client-id> <tenant-id> | login | on | off | skip [<sender>] | unskip <sender>" +
+      " | keep <days> | slack <webhook url>|off]",
+    "Outlook inbox, summed up, a digest at 09:00 (in Slack too); ask the rest in the Inbox chat",
+  ],
+  [
+    "/routine",
+    "[add <when> [model] <what> | cleanup <when> | report <when> [how to write it] | news <when>" +
+      " <topic> | memory <when> [model] | slack <id> <webhook url>|off | pause <id> | resume <id>" +
+      " | run <id> | rm <id>]",
+    "scheduled read-only runs; <when>: daily HH:MM | weekly mon..sun HH:MM | every <N>m|h",
+  ],
+  [
+    "/steer",
+    "[apply <n>]",
+    "what keeps going wrong across features, with a rule or check for each",
+  ],
+  [
+    "/stats",
+    "",
+    "how the features went in numbers: gates signed first time, fix rounds, cost, by week",
+  ],
+  ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
+  ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],
+  ["/search", "<text>", "every chat and feature of this project"],
+  [
+    "/memory",
+    "[<file|feature|topic|#id> | forget <id> [why] | keep <id> | rm <id|file.md> | apply <n> | export]",
+    "facts the team recorded (with sources) and the auto memory's files; export for Obsidian",
+  ],
+  [
+    "/telegram",
+    "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]",
+    "chat from Telegram: a bot you make with @BotFather",
+  ],
+  [
+    "/discord",
+    "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]",
+    "chat from Discord DMs: a bot you make in the Discord developer portal",
+  ],
+];
+
+export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
+
+/**
+ * Never through a chat: a key, an OAuth code, a bot's token or a Slack webhook URL. Every way
+ * in asks this, and ends its own refusal with where it was (the editor adds why a title may
+ * already have leaked it). What to tell the human, or null.
+ */
+export function refusal(said: string): string | null {
+  const [word, sub] = said.split(/\s+/).filter(Boolean);
+  if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
+    return "/login, /code and keys go in the web UI";
+  }
+  if (["/telegram", "/discord"].includes(word) && sub === "token") {
+    return "bot tokens go in the web UI (Connections)";
+  }
+  if (said.includes("hooks.slack.com/")) {
+    return "Slack webhook URLs go in the web UI (Settings)";
+  }
+  return null;
+}
+
+/** A command that needs what a company server does not hold. */
+const unavailable = (cmd: string): string => `${cmd} is not available on a company server yet`;
 
 /** What `/learn` asks of the chat's developer, which has the conversation in its session. */
 export const LEARN =
@@ -124,6 +188,7 @@ export class Commands {
   private readonly repo: string | null;
   private readonly telegram: TelegramCommand | null;
   private readonly discord: DiscordCommand | null;
+  private readonly editor: boolean;
 
   /**
    * `say(chat, text)` answers in that chat; `reset(channel)` drops its transcript;
@@ -131,7 +196,8 @@ export class Commands {
    * user's mailbox sign-in; a routine needs the repo on this disk; a bot per user);
    * `develop(chat, text, kit)` has that chat's developer do `text` with those tools;
    * `log` is what /search reads; `repo` names the memory /memory shows (null on a
-   * company server: its files are on the server, the web UI shows them).
+   * company server: its files are on the server, the web UI shows them); `editor`: typed
+   * in VS Code, where the words that point at the web UI point at a command instead.
    */
   constructor(
     auth: ClaudeAuth,
@@ -149,6 +215,7 @@ export class Commands {
       repo?: string | null;
       telegram?: TelegramCommand | null;
       discord?: DiscordCommand | null;
+      editor?: boolean;
     } = {},
   ) {
     this.auth = auth;
@@ -165,6 +232,7 @@ export class Commands {
     this.repo = opts.repo ?? null;
     this.telegram = opts.telegram ?? null;
     this.discord = opts.discord ?? null;
+    this.editor = opts.editor ?? false;
   }
 
   /**
@@ -190,27 +258,13 @@ export class Commands {
           LEARN.replace("{topic}", () => topic),
           kit,
         );
-      } else if (cmd === "/steer" && this.steer && this.develop && words(arg)[0] === "apply") {
-        const n = words(arg).slice(1);
-        if (kit?.readonly) {
-          await say(ASK_ONLY);
-        } else if (n.length !== 1) {
-          await say(STEER_USAGE);
-        } else {
-          const p = this.steer.proposal(n[0]);
-          if (this.orch.memory) {
-            const file = p.kind === "rule" ? "CLAUDE.md" : checks.FILE;
-            this.orch.memory.steered(p.kind, p.problem, p.proposal, file);
-          }
-          await this.develop(chat, this.steer.request(n[0]), kit);
-        }
       } else {
-        await this.dispatch(cmd, arg.trim(), chat, say);
+        await this.dispatch(cmd, arg.trim(), chat, kit, say);
       }
     } catch (e) {
       if (isAbort(e)) throw e;
       // surface CLI/auth problems to the human
-      await say(`${cmd} failed: ${e instanceof Error ? e.message : String(e)}`);
+      await say(`${cmd} failed: ${errorText(e)}`);
     }
   }
 
@@ -292,7 +346,13 @@ export class Commands {
     }
   }
 
-  private async dispatch(cmd: string, arg: string, chat: string, say: Say): Promise<void> {
+  private async dispatch(
+    cmd: string,
+    arg: string,
+    chat: string,
+    kit: Toolkit | null,
+    say: Say,
+  ): Promise<void> {
     switch (cmd) {
       case "/login":
         return this.login(arg, say);
@@ -336,16 +396,13 @@ export class Commands {
         return say(`${arg}: ${restarted ? "wiped and restarted, cost 0" : "wiped"}`);
       }
       case "/inbox":
-        if (this.inbox === null) return say("the inbox is not available on a company server yet");
-        return say(await this.inbox.command(arg));
+        if (this.inbox === null) return say(unavailable(cmd));
+        return say(this.inboxHint(arg, chat, await this.inbox.command(arg)));
       case "/routine":
-        if (this.routines === null) {
-          return say("routines are not available on a company server yet");
-        }
+        if (this.routines === null) return say(unavailable(cmd));
         return say(await this.routines.command(arg));
       case "/steer":
-        if (this.steer && !arg) return say(await this.steer.report());
-        return say(STEER_USAGE);
+        return this.steerCmd(arg, chat, kit, say);
       case "/stats":
         return say(stats.report(this.orch));
       case "/search":
@@ -354,18 +411,44 @@ export class Commands {
       case "/memory":
         return say(this.memory(arg));
       case "/telegram":
-        if (this.telegram === null) {
-          return say("Telegram is not available on a company server yet");
-        }
+        if (this.telegram === null) return say(unavailable(cmd));
         return say(await this.telegram.command(arg));
       case "/discord":
-        if (this.discord === null) {
-          return say("Discord is not available on a company server yet");
-        }
+        if (this.discord === null) return say(unavailable(cmd));
         return say(await this.discord.command(arg));
       default:
         return say(HELP);
     }
+  }
+
+  /**
+   * `/steer`: the report; `/steer apply <n>` has the developer put one proposal into the
+   * repo (the memory notes it first).
+   */
+  private async steerCmd(arg: string, chat: string, kit: Toolkit | null, say: Say): Promise<void> {
+    const [sub, ...n] = words(arg);
+    if (this.steer && !arg) return say(await this.steer.report());
+    if (!this.steer || !this.develop || sub !== "apply") return say(STEER_USAGE);
+    if (kit?.readonly) return say(ASK_ONLY);
+    if (n.length !== 1) return say(STEER_USAGE);
+    const p = this.steer.proposal(n[0]);
+    if (this.orch.memory) {
+      const file = p.kind === "rule" ? "CLAUDE.md" : checks.FILE;
+      this.orch.memory.steered(p.kind, p.problem, p.proposal, file);
+    }
+    await this.develop(chat, this.steer.request(n[0]), kit);
+  }
+
+  /**
+   * The inbox says what happened; where to fetch depends on where the human typed: the web UI
+   * has a button, VS Code and the chat apps only the command. Only the replies that chose a
+   * mailbox get it.
+   */
+  private inboxHint(arg: string, chat: string, reply: string): string {
+    const [head] = words(arg);
+    if ((head !== "mock" && head !== "login") || !reply.startsWith("inbox:")) return reply;
+    const button = !this.editor && chatSource(chat) === "web";
+    return `${reply} ${button ? "Fetch now in Settings › Connections." : "Fetch now with /inbox."}`;
   }
 
   /** The log's lines holding `q`, newest first, each with the chat it is in. */
@@ -512,17 +595,6 @@ export function settingsStatus(s: Settings): {
   };
 }
 
-/** Python's `repr` of a str the human typed. */
-function pyRepr(s: string): string {
-  const quote = s.includes("'") && !s.includes('"') ? '"' : "'";
-  const body = s
-    .replaceAll("\\", "\\\\")
-    .replaceAll("\n", "\\n")
-    .replaceAll("\r", "\\r")
-    .replaceAll("\t", "\\t");
-  return quote + (quote === "'" ? body.replaceAll("'", "\\'") : body) + quote;
-}
-
 /** Python's `str` of the dict `/code` reports on a failed login (JSON values only). */
 // biome-ignore lint/suspicious/noExplicitAny: the CLI's JSON status
 function pyValue(x: any): string {
@@ -537,14 +609,6 @@ function pyValue(x: any): string {
       .join(", ")}}`;
   }
   return String(x);
-}
-
-function isFile(p: string): boolean {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /** `Path.resolve().as_uri()`. */
