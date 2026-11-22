@@ -23,25 +23,50 @@ export default function Sidebar(p: { me: Me | null; rate: RateLimit | null; chil
       {p.me?.user && (
         <div className="who">
           <span>{p.me.user}</span>
-          <button type="button" onClick={signOut}>Sign out</button>
+          <button type="button" onClick={signOut}>
+            Sign out
+          </button>
         </div>
       )}
       {p.me && (p.me.repo || p.me.repos.length > 0) && (
         <label className="channel repo" title={p.me.repo}>
-          <select aria-label="Workspace" value={p.me.repo} onChange={(e) => switchRepo(e.target.value)}>
+          <select
+            aria-label="Workspace"
+            value={p.me.repo}
+            onChange={(e) => switchRepo(e.target.value)}
+          >
             {!p.me.repo && <option value="">Pick a workspace</option>}
             {p.me.repos.map((r) => (
-              <option key={r} value={r}>{r.replace(/^.*[\\/]/, "")}</option>
+              <option key={r} value={r}>
+                {r.replace(/^.*[\\/]/, "")}
+              </option>
             ))}
           </select>
         </label>
       )}
-      {refused && <p className="note" role="alert">{refused}</p>}
+      {refused && (
+        <p className="note" role="alert">
+          {refused}
+        </p>
+      )}
       {p.rate && (
-        <div className={`quota q-${p.rate.status}`} title={p.rate.resets_at ? `Resets ${new Date(p.rate.resets_at * 1000).toLocaleTimeString()}` : ""}>
+        <div
+          className={`quota q-${p.rate.status}`}
+          title={
+            p.rate.resets_at
+              ? `Resets ${new Date(p.rate.resets_at * 1000).toLocaleTimeString()}`
+              : ""
+          }
+        >
           <span>Quota, {p.rate.type?.replaceAll("_", " ")}</span>
           <span>{quotaText(p.rate)}</span>
-          <div className="bar"><div style={{ width: `${Math.round((p.rate.utilization ?? (p.rate.status === "rejected" ? 1 : 0)) * 100)}%` }} /></div>
+          <div className="bar">
+            <div
+              style={{
+                width: `${Math.round((p.rate.utilization ?? (p.rate.status === "rejected" ? 1 : 0)) * 100)}%`,
+              }}
+            />
+          </div>
         </div>
       )}
     </header>

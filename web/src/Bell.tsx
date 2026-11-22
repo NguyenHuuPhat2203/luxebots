@@ -12,7 +12,14 @@ const TABS = [
   ["done", "Done"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
-type Row = { key: string; head: string; sub: string; when: string; fresh: boolean; open: () => void };
+type Row = {
+  key: string;
+  head: string;
+  sub: string;
+  when: string;
+  fresh: boolean;
+  open: () => void;
+};
 
 /** The bell: one place for what wants the human, whichever chat is open.
  *  - Needs you: gates waiting for an answer (until answered), features that stopped on
@@ -33,7 +40,9 @@ function Bell(p: {
 }) {
   const { notes } = p;
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
-  const [acked, setAcked] = useState<string[]>(() => JSON.parse(localStorage.getItem("bell-ack") ?? "[]")); // stopped features opened once
+  const [acked, setAcked] = useState<string[]>(() =>
+    JSON.parse(localStorage.getItem("bell-ack") ?? "[]"),
+  ); // stopped features opened once
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("need");
   const box = useRef<HTMLDivElement>(null);
@@ -56,9 +65,17 @@ function Bell(p: {
   };
   useDismiss(open, box, close);
 
-  const name = (f: FeatureSummary) => [f.title, f.id, f.waiting?.task_id].filter(Boolean).join(" · ");
+  const name = (f: FeatureSummary) =>
+    [f.title, f.id, f.waiting?.task_id].filter(Boolean).join(" · ");
   const chat = (f: FeatureSummary) => () => f.chat !== null && p.onChat(f.chat);
-  const gate = (f: FeatureSummary): Row => ({ key: f.id, head: `Waiting for you: the ${f.waiting?.gate} gate`, sub: name(f), when: "gate", fresh: true, open: () => p.onGate(f) });
+  const gate = (f: FeatureSummary): Row => ({
+    key: f.id,
+    head: `Waiting for you: the ${f.waiting?.gate} gate`,
+    sub: name(f),
+    when: "gate",
+    fresh: true,
+    open: () => p.onGate(f),
+  });
   const stopped = (f: FeatureSummary, fresh: boolean): Row => ({
     key: f.id,
     head: `Stopped: ${f.halted}`,
@@ -74,36 +91,81 @@ function Bell(p: {
   });
   const note = (n: Note, fresh: boolean): Row => {
     const [head, sub = ""] = n.text.split("\n");
-    return { key: `n${n.id}`, head, sub: sub.replace(/^[•\s]+/, ""), when: ago(n.at), fresh, open: () => p.onChat(n.feature_id) };
+    return {
+      key: `n${n.id}`,
+      head,
+      sub: sub.replace(/^[•\s]+/, ""),
+      when: ago(n.at),
+      fresh,
+      open: () => p.onChat(n.feature_id),
+    };
   };
   const requests = Object.values(p.conns ?? {}).flatMap((s) =>
-    s.requests.map((r): Row => ({
-      key: `r:${s.app}:${r.id}`,
-      head: `${r.name} wants to chat on ${s.label}`,
-      sub: r.text,
-      when: ago(r.at),
-      fresh: true,
-      open: () => p.setSheet("connections"),
-    })),
+    s.requests.map(
+      (r): Row => ({
+        key: `r:${s.app}:${r.id}`,
+        head: `${r.name} wants to chat on ${s.label}`,
+        sub: r.text,
+        when: ago(r.at),
+        fresh: true,
+        open: () => p.setSheet("connections"),
+      }),
+    ),
   );
   const halted = p.features.filter((f) => f.state === "halted");
   const rows: Record<Tab, Row[]> = {
-    need: [...p.features.filter((f) => f.waiting).map(gate), ...requests, ...halted.filter((f) => !acked.includes(f.id)).map((f) => stopped(f, true))],
-    info: notes.filter((n) => n.at > seen).reverse().map((n) => note(n, true)),
+    need: [
+      ...p.features.filter((f) => f.waiting).map(gate),
+      ...requests,
+      ...halted.filter((f) => !acked.includes(f.id)).map((f) => stopped(f, true)),
+    ],
+    info: notes
+      .filter((n) => n.at > seen)
+      .reverse()
+      .map((n) => note(n, true)),
     done: [
-      ...notes.filter((n) => n.at <= seen).slice(-SHOWN).reverse().map((n) => note(n, false)),
+      ...notes
+        .filter((n) => n.at <= seen)
+        .slice(-SHOWN)
+        .reverse()
+        .map((n) => note(n, false)),
       ...halted.filter((f) => acked.includes(f.id)).map((f) => stopped(f, false)),
-      ...p.features.filter((f) => f.state === "deployed").slice(-SHOWN).reverse()
-        .map((f): Row => ({ key: f.id, head: `Deployed: ${f.title}`, sub: `feature ${f.id} · $${f.cost_usd.toFixed(2)}`, when: "done", fresh: false, open: chat(f) })),
+      ...p.features
+        .filter((f) => f.state === "deployed")
+        .slice(-SHOWN)
+        .reverse()
+        .map(
+          (f): Row => ({
+            key: f.id,
+            head: `Deployed: ${f.title}`,
+            sub: `feature ${f.id} · $${f.cost_usd.toFixed(2)}`,
+            when: "done",
+            fresh: false,
+            open: chat(f),
+          }),
+        ),
     ],
   };
   const unread = rows.need.length + rows.info.length;
-  const empty = { need: "Nothing is waiting for you.", info: "Nothing new. Mail and routine reports show up here.", done: "Nothing yet." };
+  const empty = {
+    need: "Nothing is waiting for you.",
+    info: "Nothing new. Mail and routine reports show up here.",
+    done: "Nothing yet.",
+  };
   const tabId = (id: Tab) => `${ids}-tab-${id}`;
   // arrow keys, Home and End move between the tabs (the tablist pattern); the tab chosen takes focus
   const moveTab = (key: string) => {
     const at = TABS.findIndex(([id]) => id === tab);
-    const to = key === "ArrowRight" ? at + 1 : key === "ArrowLeft" ? at - 1 : key === "Home" ? 0 : key === "End" ? TABS.length - 1 : null;
+    const to =
+      key === "ArrowRight"
+        ? at + 1
+        : key === "ArrowLeft"
+          ? at - 1
+          : key === "Home"
+            ? 0
+            : key === "End"
+              ? TABS.length - 1
+              : null;
     if (to === null) return false;
     const next = TABS[(to + TABS.length) % TABS.length][0];
     setTab(next);
@@ -113,7 +175,8 @@ function Bell(p: {
 
   return (
     <div className="pop" ref={box}>
-      <button type="button"
+      <button
+        type="button"
         title="Notifications"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
         aria-expanded={open}
@@ -128,9 +191,22 @@ function Bell(p: {
       </button>
       {open && (
         <div className="pop-panel">
-          <div className="bell-tabs" role="tablist" onKeyDown={(e) => moveTab(e.key) && e.preventDefault()}>
+          <div
+            className="bell-tabs"
+            role="tablist"
+            onKeyDown={(e) => moveTab(e.key) && e.preventDefault()}
+          >
             {TABS.map(([id, label]) => (
-              <button type="button" key={id} id={tabId(id)} role="tab" aria-selected={tab === id} aria-controls={`${ids}-panel`} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
+              <button
+                type="button"
+                key={id}
+                id={tabId(id)}
+                role="tab"
+                aria-selected={tab === id}
+                aria-controls={`${ids}-panel`}
+                tabIndex={tab === id ? 0 : -1}
+                onClick={() => setTab(id)}
+              >
                 {label}
                 {id !== "done" && rows[id].length > 0 && <b>{rows[id].length}</b>}
               </button>
@@ -141,7 +217,8 @@ function Bell(p: {
               {rows[tab].length === 0 && <li className="none">{empty[tab]}</li>}
               {rows[tab].map((r) => (
                 <li key={r.key} className={r.fresh ? "new" : undefined}>
-                  <button type="button"
+                  <button
+                    type="button"
                     onClick={() => {
                       close();
                       r.open();

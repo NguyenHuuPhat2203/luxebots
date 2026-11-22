@@ -14,18 +14,31 @@ function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trac
   const status = taskInput(p.task);
   const done = subagentDone(p.task, p.result);
   const failed = done && status.status !== undefined && status.status !== "completed";
-  const summary = done ? (status.status === "completed" ? p.task?.text : p.result?.text) ?? "" : "";
+  const summary = done
+    ? ((status.status === "completed" ? p.task?.text : p.result?.text) ?? "")
+    : "";
   const steps = p.steps.map((s) => ({ ...s, role: name }));
   const visible = open ? steps : steps.slice(-2);
   return (
-    <div className={`agent ${done ? (failed ? "failed" : "done") : "running"}`} data-row={p.call.id}>
-      <button type="button" className="agent-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div
+      className={`agent ${done ? (failed ? "failed" : "done") : "running"}`}
+      data-row={p.call.id}
+    >
+      <button
+        type="button"
+        className="agent-head"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
         <span className={`avatar r-${name}`}>{name.slice(0, 2)}</span>
         <b>{name}</b>
         <span className="agent-desc">{input.description}</span>
         <span className="agent-status">
           {done ? (
-            <><Icon name={failed ? "x" : "check"} /> {failed ? status.status : "done"}, {steps.length} steps</>
+            <>
+              <Icon name={failed ? "x" : "check"} /> {failed ? status.status : "done"},{" "}
+              {steps.length} steps
+            </>
           ) : (
             <>
               <span className="dot" />
@@ -36,12 +49,18 @@ function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trac
       </button>
       {(!done || open) && visible.length > 0 && (
         <div className="agent-steps">
-          {!open && steps.length > 2 && <div className="line dim">… {steps.length - 2} earlier steps</div>}
-          {visible.map((s, i) => <Transcript key={s.id ?? `s${i}`} m={s} />)}
+          {!open && steps.length > 2 && (
+            <div className="line dim">… {steps.length - 2} earlier steps</div>
+          )}
+          {visible.map((s, i) => (
+            <Transcript key={s.id ?? `s${i}`} m={s} />
+          ))}
         </div>
       )}
       {done && summary && (
-        <div className="agent-result">{open || summary.length <= 240 ? summary : `${summary.slice(0, 240)}…`}</div>
+        <div className="agent-result">
+          {open || summary.length <= 240 ? summary : `${summary.slice(0, 240)}…`}
+        </div>
       )}
     </div>
   );

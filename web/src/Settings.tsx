@@ -50,15 +50,35 @@ export default function Settings(p: {
           }}
         >
           {shown.map((t) => (
-            <button type="button" key={t} id={`tab-${t}`} role="tab" aria-selected={t === tab} aria-controls="settings-panel" tabIndex={t === tab ? 0 : -1} onClick={() => p.setTab(t)}>{TAB_NAMES[t]}</button>
+            <button
+              type="button"
+              key={t}
+              id={`tab-${t}`}
+              role="tab"
+              aria-selected={t === tab}
+              aria-controls="settings-panel"
+              tabIndex={t === tab ? 0 : -1}
+              onClick={() => p.setTab(t)}
+            >
+              {TAB_NAMES[t]}
+            </button>
           ))}
         </div>
-        <button type="button" onClick={p.close}>Close</button>
+        <button type="button" onClick={p.close}>
+          Close
+        </button>
       </header>
-      <div className="settings-body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+      <div
+        className="settings-body"
+        id="settings-panel"
+        role="tabpanel"
+        aria-labelledby={`tab-${tab}`}
+      >
         {tab === "account" && <Account />}
         {tab === "models" && <Models />}
-        {tab === "connections" && p.conns && <Connections conns={p.conns} reload={p.reloadConns} fetchInbox={p.fetchInbox} />}
+        {tab === "connections" && p.conns && (
+          <Connections conns={p.conns} reload={p.reloadConns} fetchInbox={p.fetchInbox} />
+        )}
         {tab === "routines" && <Routines />}
         {tab === "scorecard" && <Scorecard apply={p.apply} />}
       </div>

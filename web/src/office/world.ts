@@ -10,8 +10,13 @@ export function hash(name: string): number {
 
 /** Role → shirt, chair, book cover, desk stripe, name-tag dot (the hues of the r-* colours in app.css). */
 export const ROLE_COLOR: Record<string, string> = {
-  "tech-lead": "#f5b301", "business-analyst": "#3b82f6", "ai-engineer": "#e6c700", "software-engineer": "#22b55f",
-  "ui-engineer": "#f0569b", "quality-assurance": "#14b8c8", "devops-engineer": "#f97f2e",
+  "tech-lead": "#f5b301",
+  "business-analyst": "#3b82f6",
+  "ai-engineer": "#e6c700",
+  "software-engineer": "#22b55f",
+  "ui-engineer": "#f0569b",
+  "quality-assurance": "#14b8c8",
+  "devops-engineer": "#f97f2e",
 };
 
 /** Custom agents (roster) have no fixed colour: hash the name to a hue (the violet band is skipped). */
@@ -60,7 +65,13 @@ export class Kit {
     return m;
   }
 
-  private mesh(to: THREE.Object3D, key: string, make: () => THREE.BufferGeometry, at: V3, color: string | THREE.Material) {
+  private mesh(
+    to: THREE.Object3D,
+    key: string,
+    make: () => THREE.BufferGeometry,
+    at: V3,
+    color: string | THREE.Material,
+  ) {
     let g = this.geos.get(key);
     if (!g) {
       g = make();
@@ -75,7 +86,13 @@ export class Kit {
 
   /** Box with rounded edges (a small rounding needs fewer facets). */
   box(to: THREE.Object3D, [w, h, d]: V3, at: V3, color: string | THREE.Material, r = 0.06) {
-    return this.mesh(to, `b${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, r < 0.1 ? 2 : 4, r), at, color);
+    return this.mesh(
+      to,
+      `b${w},${h},${d},${r}`,
+      () => new RoundedBoxGeometry(w, h, d, r < 0.1 ? 2 : 4, r),
+      at,
+      color,
+    );
   }
 
   /** Ball of radius `r`, stretched by `s` (a small one needs fewer facets). */
@@ -88,24 +105,55 @@ export class Kit {
 
   /** The top of a ball, down to `angle` from its pole: hair, a helmet. */
   cap(to: THREE.Object3D, r: number, angle: number, at: V3, color: string | THREE.Material) {
-    const m = this.mesh(to, `h${angle}`, () => new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, angle), at, color);
+    const m = this.mesh(
+      to,
+      `h${angle}`,
+      () => new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, angle),
+      at,
+      color,
+    );
     m.scale.setScalar(r);
     return m;
   }
 
   /** Upright cylinder `h` tall; `top` ≠ `r` tapers it. */
   rod(to: THREE.Object3D, r: number, h: number, at: V3, color: string | THREE.Material, top = r) {
-    return this.mesh(to, `c${r},${top},${h}`, () => new THREE.CylinderGeometry(top, r, h, 24), at, color);
+    return this.mesh(
+      to,
+      `c${r},${top},${h}`,
+      () => new THREE.CylinderGeometry(top, r, h, 24),
+      at,
+      color,
+    );
   }
 
   /** Upright capsule, `h` tall with its round ends. */
   pill(to: THREE.Object3D, r: number, h: number, at: V3, color: string | THREE.Material) {
-    return this.mesh(to, `p${r},${h}`, () => new THREE.CapsuleGeometry(r, h - 2 * r, 6, 16), at, color);
+    return this.mesh(
+      to,
+      `p${r},${h}`,
+      () => new THREE.CapsuleGeometry(r, h - 2 * r, 6, 16),
+      at,
+      color,
+    );
   }
 
   /** Ring (or the upper `arc` of one) facing the viewer. */
-  ring(to: THREE.Object3D, r: number, tube: number, at: V3, color: string | THREE.Material, arc = Math.PI * 2) {
-    return this.mesh(to, `t${r},${tube},${arc}`, () => new THREE.TorusGeometry(r, tube, 8, 24, arc), at, color);
+  ring(
+    to: THREE.Object3D,
+    r: number,
+    tube: number,
+    at: V3,
+    color: string | THREE.Material,
+    arc = Math.PI * 2,
+  ) {
+    return this.mesh(
+      to,
+      `t${r},${tube},${arc}`,
+      () => new THREE.TorusGeometry(r, tube, 8, 24, arc),
+      at,
+      color,
+    );
   }
 
   dispose() {
@@ -118,17 +166,36 @@ export class Kit {
  *  bookcase on the back wall, a lounge on the left, the door in the right wall with a garden path
  *  behind it, a meeting table for human gates. Figures walk along the free lanes at z = AISLE
  *  (front) and z = BACK (along the back wall) and the free columns right of each desk. */
-export const AISLE = 5.4, BACK = -6;
-const ROOM = { x0: -9, x1: 9, z0: -7, z1: 6.5 }, WALL = 2.6, DOOR_Z = -3.6, LANE_X = 8;
-const MEET = { x: 5.6, z: 3.2 }, SHELF_X = -6.8;
+export const AISLE = 5.4,
+  BACK = -6;
+const ROOM = { x0: -9, x1: 9, z0: -7, z1: 6.5 },
+  WALL = 2.6,
+  DOOR_Z = -3.6,
+  LANE_X = 8;
+const MEET = { x: 5.6, z: 3.2 },
+  SHELF_X = -6.8;
 const DESK_AT: Record<string, [number, number]> = {
-  "tech-lead": [-1, -4], "business-analyst": [-4, -0.5], "devops-engineer": [-1, -0.5], "ai-engineer": [2, -0.5],
-  "software-engineer": [-4, 2.5], "ui-engineer": [-1, 2.5], "quality-assurance": [2, 2.5],
+  "tech-lead": [-1, -4],
+  "business-analyst": [-4, -0.5],
+  "devops-engineer": [-1, -0.5],
+  "ai-engineer": [2, -0.5],
+  "software-engineer": [-4, 2.5],
+  "ui-engineer": [-1, 2.5],
+  "quality-assurance": [2, 2.5],
 };
 /** Guest desks for custom agents, handed out in order of first sight. */
-const GUEST_AT: [number, number][] = [[2, -4], [5, -4], [-4, -4], [-7, -0.5]];
+const GUEST_AT: [number, number][] = [
+  [2, -4],
+  [5, -4],
+  [-4, -4],
+  [-7, -0.5],
+];
 const COVERS = Object.values(ROLE_COLOR);
-const CREAM = "#fff6e8", MINT = "#c5eedf", WOOD = "#e8b47c", LEAF = "#5fcf78", BLOSSOM = "#ffb3cf";
+const CREAM = "#fff6e8",
+  MINT = "#c5eedf",
+  WOOD = "#e8b47c",
+  LEAF = "#5fcf78",
+  BLOSSOM = "#ffb3cf";
 /** Repeatable 0..1 noise: the garden and the bookcase look the same on every load. */
 const rnd = (i: number) => {
   const s = Math.sin(i * 127.1) * 43758.5453;
@@ -136,8 +203,26 @@ const rnd = (i: number) => {
 };
 
 /** Daylight, and the dark theme's evening: sky from `top` to `low` at the horizon, the two lights, the lamps indoors. */
-const DAY = { top: "#58b9ff", low: "#dff3ff", sky: "#ffffff", ground: "#f6e9d4", hemi: 1.9, sun: "#fff1dc", power: 2, glow: 0 };
-const DUSK = { top: "#16233f", low: "#4f6f96", sky: "#a3b6dd", ground: "#4a5560", hemi: 1.1, sun: "#c6d8ff", power: 0.7, glow: 75 };
+const DAY = {
+  top: "#58b9ff",
+  low: "#dff3ff",
+  sky: "#ffffff",
+  ground: "#f6e9d4",
+  hemi: 1.9,
+  sun: "#fff1dc",
+  power: 2,
+  glow: 0,
+};
+const DUSK = {
+  top: "#16233f",
+  low: "#4f6f96",
+  sky: "#a3b6dd",
+  ground: "#4a5560",
+  hemi: 1.1,
+  sun: "#c6d8ff",
+  power: 0.7,
+  glow: 75,
+};
 
 export type World = {
   scene: THREE.Scene;
@@ -160,7 +245,8 @@ export type World = {
 };
 
 export function buildWorld(): World {
-  const scene = new THREE.Scene(), kit = new Kit();
+  const scene = new THREE.Scene(),
+    kit = new Kit();
   const owned: { dispose(): void }[] = [kit];
   const { x0, x1, z0, z1 } = ROOM;
 
@@ -176,8 +262,14 @@ export function buildWorld(): World {
     scene.add(mesh);
     return mesh;
   };
-  flat(new THREE.SphereGeometry(220, 24, 16), new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, fog: false }));
-  const lawn = flat(new THREE.CircleGeometry(200, 48), new THREE.MeshLambertMaterial({ color: "#9fe38a" }));
+  flat(
+    new THREE.SphereGeometry(220, 24, 16),
+    new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, fog: false }),
+  );
+  const lawn = flat(
+    new THREE.CircleGeometry(200, 48),
+    new THREE.MeshLambertMaterial({ color: "#9fe38a" }),
+  );
   lawn.rotation.x = -Math.PI / 2;
   lawn.position.y = -0.05;
   lawn.receiveShadow = true;
@@ -198,8 +290,10 @@ export function buildWorld(): World {
   scene.add(hemi, sun, glow, lamp);
   owned.push(skyMap, { dispose: () => sun.shadow.map?.dispose() });
   const dusk = (on: boolean) => {
-    // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
-    const p = on ? DUSK : DAY, g = skyCanvas.getContext("2d")!, fade = g.createLinearGradient(0, 0, 0, 256);
+    const p = on ? DUSK : DAY,
+      // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
+      g = skyCanvas.getContext("2d")!,
+      fade = g.createLinearGradient(0, 0, 0, 256);
     fade.addColorStop(0, p.top);
     fade.addColorStop(0.5, p.low); // the dome's equator is the horizon
     g.fillStyle = fade;
@@ -245,13 +339,30 @@ export function buildWorld(): World {
     const g = group(x, -0.05, z);
     g.scale.setScalar(s);
     kit.rod(g, 0.22, 1.6, [0, 0.8, 0], "#b98552", 0.15);
-    for (const [bx, by, bz, r] of [[0, 2.6, 0, 1.25], [-0.8, 2.1, 0.2, 0.9], [0.8, 2.15, -0.2, 0.95], [0.1, 2.05, 0.75, 0.75]]) kit.ball(g, r, [bx, by, bz], leaf);
+    for (const [bx, by, bz, r] of [
+      [0, 2.6, 0, 1.25],
+      [-0.8, 2.1, 0.2, 0.9],
+      [0.8, 2.15, -0.2, 0.95],
+      [0.1, 2.05, 0.75, 0.75],
+    ])
+      kit.ball(g, r, [bx, by, bz], leaf);
   };
   const bush = (x: number, z: number, s: number) => {
     const g = group(x, -0.05, z);
     g.scale.setScalar(s);
-    for (const [bx, by, r] of [[0, 0.42, 0.6], [-0.55, 0.32, 0.45], [0.55, 0.34, 0.48]]) kit.ball(g, r, [bx, by, 0], "#4fc06a");
-    for (const [bx, by, bz] of [[-0.3, 0.8, 0.3], [0.25, 0.9, 0.2], [0.6, 0.55, 0.35], [-0.65, 0.5, 0.3]]) kit.ball(g, 0.07, [bx, by, bz], "#ffe8f1");
+    for (const [bx, by, r] of [
+      [0, 0.42, 0.6],
+      [-0.55, 0.32, 0.45],
+      [0.55, 0.34, 0.48],
+    ])
+      kit.ball(g, r, [bx, by, 0], "#4fc06a");
+    for (const [bx, by, bz] of [
+      [-0.3, 0.8, 0.3],
+      [0.25, 0.9, 0.2],
+      [0.6, 0.55, 0.35],
+      [-0.65, 0.5, 0.3],
+    ])
+      kit.ball(g, 0.07, [bx, by, bz], "#ffe8f1");
   };
 
   // floor: a plinth, and planks drawn once on a canvas
@@ -265,7 +376,8 @@ export function buildWorld(): World {
   pg.strokeStyle = "#eed9ad";
   pg.lineWidth = 3;
   for (let i = 0; i < 4; i++) {
-    const y = i * 64, x = i % 2 ? 64 : 192;
+    const y = i * 64,
+      x = i % 2 ? 64 : 192;
     pg.beginPath();
     pg.moveTo(0, y + 1.5);
     pg.lineTo(256, y + 1.5);
@@ -278,7 +390,10 @@ export function buildWorld(): World {
   wood.repeat.set(4.5, 5);
   wood.colorSpace = THREE.SRGBColorSpace;
   wood.anisotropy = 8;
-  const floor = flat(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshLambertMaterial({ map: wood }));
+  const floor = flat(
+    new THREE.PlaneGeometry(x1 - x0, z1 - z0),
+    new THREE.MeshLambertMaterial({ map: wood }),
+  );
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, 0.004, (z0 + z1) / 2);
   floor.receiveShadow = true;
@@ -310,7 +425,13 @@ export function buildWorld(): World {
   kit.box(scene, [2.36, 1.16, 0.1], [-3.3, 1.8, z0 + 0.03], "#ffffff", 0.03);
   for (let i = 0; i < 3; i++)
     for (let j = 0; j < 3 - (i % 2); j++)
-      kit.box(scene, [0.5, 0.26, 0.03], [-4.08 + i * 0.78 + (j % 2) * 0.08, 2.14 - j * 0.34, z0 + 0.09], COVERS[(i * 3 + j * 2) % COVERS.length], 0.02);
+      kit.box(
+        scene,
+        [0.5, 0.26, 0.03],
+        [-4.08 + i * 0.78 + (j % 2) * 0.08, 2.14 - j * 0.34, z0 + 0.09],
+        COVERS[(i * 3 + j * 2) % COVERS.length],
+        0.02,
+      );
   const clock = group(-1.25, 2.05, z0 + 0.04);
   clock.rotation.x = Math.PI / 2;
   kit.rod(clock, 0.3, 0.06, [0, 0, 0], "#27323f");
@@ -321,12 +442,22 @@ export function buildWorld(): World {
   // bookcase on the back wall: where the figures fetch a book
   const bz = z0 + 0.26;
   kit.box(scene, [3.1, 2.3, 0.06], [SHELF_X, 1.15, z0 + 0.04], "#cf955c", 0.02);
-  for (const s of [-1, 1]) kit.box(scene, [0.1, 2.3, 0.5], [SHELF_X + s * 1.5, 1.15, bz], WOOD, 0.04);
-  for (let i = 0; i < 5; i++) kit.box(scene, [3, 0.08, 0.5], [SHELF_X, 0.06 + i * 0.55, bz], WOOD, 0.03);
+  for (const s of [-1, 1])
+    kit.box(scene, [0.1, 2.3, 0.5], [SHELF_X + s * 1.5, 1.15, bz], WOOD, 0.04);
+  for (let i = 0; i < 5; i++)
+    kit.box(scene, [3, 0.08, 0.5], [SHELF_X, 0.06 + i * 0.55, bz], WOOD, 0.03);
   for (let i = 0, n = 0; i < 4; i++)
     for (let x = SHELF_X - 1.4; x < SHELF_X + 1.28; n++) {
-      const w = 0.1 + Math.floor(rnd(n) * 3) * 0.03, h = 0.3 + Math.floor(rnd(n + 50) * 3) * 0.06;
-      if (rnd(n + 9) > 0.12) kit.box(scene, [w, h, 0.34], [x + w / 2, 0.1 + i * 0.55 + h / 2, bz + 0.03], COVERS[Math.floor(rnd(n + 3) * COVERS.length)], 0.02);
+      const w = 0.1 + Math.floor(rnd(n) * 3) * 0.03,
+        h = 0.3 + Math.floor(rnd(n + 50) * 3) * 0.06;
+      if (rnd(n + 9) > 0.12)
+        kit.box(
+          scene,
+          [w, h, 0.34],
+          [x + w / 2, 0.1 + i * 0.55 + h / 2, bz + 0.03],
+          COVERS[Math.floor(rnd(n + 3) * COVERS.length)],
+          0.02,
+        );
       x += w + 0.015;
     }
 
@@ -337,7 +468,13 @@ export function buildWorld(): World {
     kit.box(scene, [0.95, 0.62, 0.3], [-8.35, 0.34, 2.9 + s * 1.35], "#6ccab5", 0.13);
     kit.box(scene, [0.7, 0.16, 1.1], [-8.25, 0.5, 2.9 + s * 0.57], "#a5e6d6", 0.07);
     kit.box(scene, [0.05, 0.7, 0.9], [-8.97, 1.75, 2.9 + s * 0.6], "#ffffff", 0.03);
-    kit.box(scene, [0.06, 0.54, 0.74], [-8.96, 1.75, 2.9 + s * 0.6], s < 0 ? "#ffd36b" : "#8fd0ff", 0.03);
+    kit.box(
+      scene,
+      [0.06, 0.54, 0.74],
+      [-8.96, 1.75, 2.9 + s * 0.6],
+      s < 0 ? "#ffd36b" : "#8fd0ff",
+      0.03,
+    );
   }
   kit.ball(scene, 0.24, [-8.4, 0.72, 2.1], "#ffc531", [1, 0.8, 1]);
   kit.rod(scene, 0.32, 0.5, [-8.3, 0.25, 0.75], "#ffffff");
@@ -365,23 +502,79 @@ export function buildWorld(): World {
 
   // garden: the path the visitors take, trees, bushes, flowers, far hills, clouds
   kit.box(scene, [9, 0.1, 1.7], [14, -0.05, DOOR_Z], "#f4e3b8", 0.05);
-  for (let i = 0; i < 9; i++) kit.rod(scene, 0.3, 0.03, [10.2 + i * 0.95, 0.01, DOOR_Z + (i % 2 ? 0.3 : -0.3)], "#e7d19f").scale.z = 0.7;
+  for (let i = 0; i < 9; i++)
+    kit.rod(
+      scene,
+      0.3,
+      0.03,
+      [10.2 + i * 0.95, 0.01, DOOR_Z + (i % 2 ? 0.3 : -0.3)],
+      "#e7d19f",
+    ).scale.z = 0.7;
   for (const [x, z, s, bloom] of [
-    [-12.5, -9.5, 1.1, 0], [-6, -11.5, 1.25, 0], [1, -12.5, 1.05, 1], [8, -11.5, 1.2, 0], [14.5, -9.5, 1.1, 0], [-13.5, -2.5, 1.2, 1],
-    [-13, 5, 1.05, 0], [13.5, 2, 1.15, 1], [15.5, 7.5, 1.1, 0], [-12.5, 11.5, 1, 0], [12.5, 12.5, 0.95, 0], [-19, -14, 1.4, 0], [20, -15, 1.3, 0],
-  ]) tree(x, z, s, bloom ? BLOSSOM : LEAF);
-  for (const [x, z, s] of [[-11, 1, 1], [-10.8, 8.2, 0.9], [-5.5, 9, 1.05], [-1, 9.6, 0.8], [4, 9.2, 1], [9, 9.4, 0.85], [11.2, -0.8, 0.9], [11, 5.4, 1], [-3, -9.2, 0.9], [5, -9.4, 1]])
+    [-12.5, -9.5, 1.1, 0],
+    [-6, -11.5, 1.25, 0],
+    [1, -12.5, 1.05, 1],
+    [8, -11.5, 1.2, 0],
+    [14.5, -9.5, 1.1, 0],
+    [-13.5, -2.5, 1.2, 1],
+    [-13, 5, 1.05, 0],
+    [13.5, 2, 1.15, 1],
+    [15.5, 7.5, 1.1, 0],
+    [-12.5, 11.5, 1, 0],
+    [12.5, 12.5, 0.95, 0],
+    [-19, -14, 1.4, 0],
+    [20, -15, 1.3, 0],
+  ])
+    tree(x, z, s, bloom ? BLOSSOM : LEAF);
+  for (const [x, z, s] of [
+    [-11, 1, 1],
+    [-10.8, 8.2, 0.9],
+    [-5.5, 9, 1.05],
+    [-1, 9.6, 0.8],
+    [4, 9.2, 1],
+    [9, 9.4, 0.85],
+    [11.2, -0.8, 0.9],
+    [11, 5.4, 1],
+    [-3, -9.2, 0.9],
+    [5, -9.4, 1],
+  ])
     bush(x, z, s);
   for (let i = 0; i < 80; i++) {
-    const x = -24 + rnd(i) * 48, z = -17 + rnd(i + 99) * 32;
-    if ((Math.abs(x) < 10.3 && z > -8.3 && z < 7.6) || (x > 9 && Math.abs(z - DOOR_Z) < 1.4)) continue;
-    kit.ball(scene, 0.09, [x, 0.02, z], ["#ffffff", "#ffe066", "#ff9cc2"][i % 3], [1, 0.6, 1]).castShadow = false;
+    const x = -24 + rnd(i) * 48,
+      z = -17 + rnd(i + 99) * 32;
+    if ((Math.abs(x) < 10.3 && z > -8.3 && z < 7.6) || (x > 9 && Math.abs(z - DOOR_Z) < 1.4))
+      continue;
+    kit.ball(
+      scene,
+      0.09,
+      [x, 0.02, z],
+      ["#ffffff", "#ffe066", "#ff9cc2"][i % 3],
+      [1, 0.6, 1],
+    ).castShadow = false;
   }
-  for (const [x, z, r] of [[-60, -110, 45], [35, -125, 55], [110, -70, 40], [-120, -30, 45]]) kit.ball(scene, r, [x, -6, z], "#aee6a0", [1, 0.32, 1]).castShadow = false;
-  const clouds = [[-30, 19, -60, 1.2], [5, 23, -75, 1.5], [38, 18, -55, 1], [-55, 24, -20, 1.3], [60, 22, -15, 1.1]].map(([x, y, z, s]) => {
+  for (const [x, z, r] of [
+    [-60, -110, 45],
+    [35, -125, 55],
+    [110, -70, 40],
+    [-120, -30, 45],
+  ])
+    kit.ball(scene, r, [x, -6, z], "#aee6a0", [1, 0.32, 1]).castShadow = false;
+  const clouds = [
+    [-30, 19, -60, 1.2],
+    [5, 23, -75, 1.5],
+    [38, 18, -55, 1],
+    [-55, 24, -20, 1.3],
+    [60, 22, -15, 1.1],
+  ].map(([x, y, z, s]) => {
     const g = group(x, y, z);
     g.scale.setScalar(s * 3);
-    for (const [bx, by, r] of [[0, 0, 1], [-1.1, -0.15, 0.7], [1.2, -0.1, 0.8], [0.2, 0.5, 0.75]]) kit.ball(g, r, [bx, by, 0], kit.lit("#ffffff"), [1, 0.8, 1]).castShadow = false;
+    for (const [bx, by, r] of [
+      [0, 0, 1],
+      [-1.1, -0.15, 0.7],
+      [1.2, -0.1, 0.8],
+      [0.2, 0.5, 0.75],
+    ])
+      kit.ball(g, r, [bx, by, 0], kit.lit("#ffffff"), [1, 0.8, 1]).castShadow = false;
     return g;
   });
   const cloudX = clouds.map((g) => g.position.x);
@@ -390,7 +583,9 @@ export function buildWorld(): World {
   const props: Record<string, { lid: THREE.MeshLambertMaterial; book: THREE.Object3D }> = {};
   const makeDesk = (x: number, z: number, name: string): Desk => {
     // the figure sits behind the desk, facing the room; the laptop's lid is what the room sees
-    const g = group(x, 0, z), color = colorFor(name), lid = kit.own("#cdd6df");
+    const g = group(x, 0, z),
+      color = colorFor(name),
+      lid = kit.own("#cdd6df");
     kit.box(g, [1.9, 0.08, 0.95], [0, 0.78, 0], "#ffffff", 0.04);
     for (const s of [-1, 1]) kit.box(g, [0.09, 0.76, 0.8], [s * 0.84, 0.38, 0], "#f1e6d3", 0.04);
     kit.box(g, [1.6, 0.46, 0.07], [0, 0.5, 0.36], "#f1e6d3", 0.03);
@@ -437,7 +632,12 @@ export function buildWorld(): World {
       }),
     shelf: { x: SHELF_X, z: BACK, yaw: Math.PI },
     door: { x: 14, z: DOOR_Z, yaw: -Math.PI / 2, exit: { x: LANE_X, z: DOOR_Z } },
-    meeting: [0, 1, -1, 2, -2].map((dx) => ({ x: mx + dx, z: mz - 1.4, yaw: 0, exit: { x: LANE_X, z: mz - 1.4 } })), // far side: faces the room; the exit lane is right of every place
+    meeting: [0, 1, -1, 2, -2].map((dx) => ({
+      x: mx + dx,
+      z: mz - 1.4,
+      yaw: 0,
+      exit: { x: LANE_X, z: mz - 1.4 },
+    })), // far side: faces the room; the exit lane is right of every place
     dispose: () =>
       owned.forEach((o) => {
         o.dispose();

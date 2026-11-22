@@ -9,7 +9,11 @@ import { FEEDS, type Msg } from "./types";
 
 /** What a screen reader is told of a new message: the developer's finished words and results, and notes. */
 const spoken = (m: Msg) =>
-  m.type === "notify" ? m.text : m.type === "trace" && !m.parent && (m.kind === "text" || m.kind === "result") ? `${m.role}: ${m.text}` : undefined;
+  m.type === "notify"
+    ? m.text
+    : m.type === "trace" && !m.parent && (m.kind === "text" || m.kind === "result")
+      ? `${m.role}: ${m.text}`
+      : undefined;
 
 /** The open chat's transcript, one element per item (App keys it by chat, so a chat switch starts it afresh). It keeps to the
  *  bottom while new lines arrive, unless the human scrolled up; a line the human just sent brings it back to the bottom.
@@ -17,7 +21,12 @@ const spoken = (m: Msg) =>
  *  none), then calls `onJumped`. The live region says the messages of `chat` that `subscribe` brings (the stream, and
  *  this page's own notes): history never goes through it, so it is never read out. */
 export default function Log(
-  p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & { chat: string; subscribe: Subscribe; jump: { id: number } | null; onJumped: () => void },
+  p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & {
+    chat: string;
+    subscribe: Subscribe;
+    jump: { id: number } | null;
+    onJumped: () => void;
+  },
 ) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -63,19 +72,36 @@ export default function Log(
           "rows" in m ? (
             <FeatureRun key={m.key} run={m} slips={p.slips} />
           ) : m.type === "trace" && m.kind === "tool_use" && m.tool === "Agent" && m.call ? (
-            <AgentCard key={m.id ?? m.call} call={m} steps={p.steps.get(m.call) ?? []} task={p.tasks.get(m.call)} result={p.results.get(m.call)} />
+            <AgentCard
+              key={m.id ?? m.call}
+              call={m}
+              steps={p.steps.get(m.call) ?? []}
+              task={p.tasks.get(m.call)}
+              result={p.results.get(m.call)}
+            />
           ) : m.type === "trace" ? (
             <Transcript key={m.id ?? `live${i}`} m={m} />
           ) : m.type === "ask" ? (
             <GateRecord key={m.id ?? i} gate={m.gate} text={m.text} data={m.data} />
           ) : m.type === "human" ? (
-            <div key={m.id ?? i} className="line human" data-row={m.id}>▶ <b>you</b> {m.told && <span className="told">while it works</span>}{m.text}</div>
+            <div key={m.id ?? i} className="line human" data-row={m.id}>
+              ▶ <b>you</b> {m.told && <span className="told">while it works</span>}
+              {m.text}
+            </div>
           ) : m.type === "notify" ? (
-            <div key={m.id ?? i} className={FEEDS.includes(m.feature_id) ? "line note mail" : "line note"} data-row={m.id}>• {linkify(m.text)}</div>
+            <div
+              key={m.id ?? i}
+              className={FEEDS.includes(m.feature_id) ? "line note mail" : "line note"}
+              data-row={m.id}
+            >
+              • {linkify(m.text)}
+            </div>
           ) : null,
         )}
       </div>
-      <p className="sr-only" role="status">{said}</p>
+      <p className="sr-only" role="status">
+        {said}
+      </p>
     </>
   );
 }

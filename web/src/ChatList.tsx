@@ -10,30 +10,72 @@ const NAMES: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines"
 const MENU = [
   { label: "New session", text: "/new" },
   { label: "Compact", text: "/compact" },
-  { label: "Clear history", text: "/clear", sure: "Clear this chat's history and context? Its cost stays." },
+  {
+    label: "Clear history",
+    text: "/clear",
+    sure: "Clear this chat's history and context? Its cost stays.",
+  },
   { label: "Save as skill", text: "/learn" },
 ] as const;
 
 /** Chat picker: every web / VS Code conversation as one compact select, a new-chat button, and the ⋯ menu of the open
  *  chat: each item goes through `onSend` like text typed in that chat. */
-export default function ChatList(p: { chats: Chat[]; selected: string; onSelect: (id: string) => void; onNew: () => void; onSend: (text: string) => void }) {
+export default function ChatList(p: {
+  chats: Chat[];
+  selected: string;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onSend: (text: string) => void;
+}) {
   const [menu, setMenu] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useDismiss(menu, box, () => setMenu(false));
   // A brand-new chat is not on the server until its first message.
-  const rows = p.chats.some((c) => c.id === p.selected) ? p.chats : [{ id: p.selected, title: "New chat", updated: Date.now() / 1000, cost_usd: 0, source: "web" as const }, ...p.chats];
+  const rows = p.chats.some((c) => c.id === p.selected)
+    ? p.chats
+    : [
+        {
+          id: p.selected,
+          title: "New chat",
+          updated: Date.now() / 1000,
+          cost_usd: 0,
+          source: "web" as const,
+        },
+        ...p.chats,
+      ];
   return (
     <div className="chats">
-      <select value={p.selected} onChange={(e) => p.onSelect(e.target.value)} title="Chat" aria-label="Chat">
+      <select
+        value={p.selected}
+        onChange={(e) => p.onSelect(e.target.value)}
+        title="Chat"
+        aria-label="Chat"
+      >
         {rows.map((c) => (
           <option key={c.id} value={c.id}>
-            {[NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28), c.source, c.updated ? ago(c.updated) : "", `$${c.cost_usd.toFixed(2)}`].filter(Boolean).join(" · ")}
+            {[
+              NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28),
+              c.source,
+              c.updated ? ago(c.updated) : "",
+              `$${c.cost_usd.toFixed(2)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </option>
         ))}
       </select>
-      <button type="button" onClick={p.onNew}>+ New chat</button>
+      <button type="button" onClick={p.onNew}>
+        + New chat
+      </button>
       <div className="pop" ref={box}>
-        <button type="button" title="This chat" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+        <button
+          type="button"
+          title="This chat"
+          aria-label="Chat menu"
+          aria-haspopup="menu"
+          aria-expanded={menu}
+          onClick={() => setMenu(!menu)}
+        >
           <Icon name="ellipsis" />
         </button>
         {menu && (
@@ -42,7 +84,8 @@ export default function ChatList(p: { chats: Chat[]; selected: string; onSelect:
             <ul className="pop-list" role="menu">
               {MENU.map((m) => (
                 <li key={m.text} role="none">
-                  <button type="button"
+                  <button
+                    type="button"
                     role="menuitem"
                     onClick={() => {
                       setMenu(false);

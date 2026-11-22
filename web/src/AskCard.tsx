@@ -20,10 +20,13 @@ export default function AskCard(p: {
   onDecide: (approved: boolean, reason: string, output?: object) => Promise<string | null>;
 }) {
   const [reason, setReason] = useState("");
-  const qs: Question[] = p.gate === "spec" ? ((p.data as { questions?: Question[] } | null)?.questions ?? []) : [];
+  const qs: Question[] =
+    p.gate === "spec" ? ((p.data as { questions?: Question[] } | null)?.questions ?? []) : [];
   const seen = shotsOf(p.gate, p.data);
   const editable = p.gate === "spec" || p.gate === "plan";
-  const [picked, setPicked] = useState(() => qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)));
+  const [picked, setPicked] = useState(() =>
+    qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)),
+  );
   const [cur, setCur] = useState(0); // 0 Approve, 1 Reject
   const [rejecting, setRejecting] = useState(false);
   const picks = useRef<HTMLUListElement>(null);
@@ -65,20 +68,38 @@ export default function AskCard(p: {
         {done !== null ? (
           <span className="ask-stamp">{done ? "Approved" : "Rejected"}</span>
         ) : (
-          <button type="button" className="edit" onClick={() => setOpen(!open)}>{open ? "less" : "details"}</button>
+          <button type="button" className="edit" onClick={() => setOpen(!open)}>
+            {open ? "less" : "details"}
+          </button>
         )}
       </GateHead>
-      {open && (edit === null ? (
-        <pre className="ask-text">{p.text}</pre>
-      ) : (
-        <textarea className={`ask-edit${parsed === null ? " bad" : ""}`} value={edit} onChange={(e) => setEdit(e.target.value)} aria-label="Edited JSON" />
-      ))}
-      {parsed === null && <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>}
-      {refused && <div className="ask-err" role="alert">{refused}</div>}
+      {open &&
+        (edit === null ? (
+          <pre className="ask-text">{p.text}</pre>
+        ) : (
+          <textarea
+            className={`ask-edit${parsed === null ? " bad" : ""}`}
+            value={edit}
+            onChange={(e) => setEdit(e.target.value)}
+            aria-label="Edited JSON"
+          />
+        ))}
+      {parsed === null && (
+        <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>
+      )}
+      {refused && (
+        <div className="ask-err" role="alert">
+          {refused}
+        </div>
+      )}
       {open && seen && <GateShots seen={seen} />}
       {open && done === null && p.data && editable && (
         <div className="ask-row">
-          <button type="button" className="edit" onClick={() => setEdit(edit === null ? JSON.stringify(p.data, null, 2) : null)}>
+          <button
+            type="button"
+            className="edit"
+            onClick={() => setEdit(edit === null ? JSON.stringify(p.data, null, 2) : null)}
+          >
             {edit === null ? "Edit" : "Discard edits"}
           </button>
         </div>
@@ -91,10 +112,17 @@ export default function AskCard(p: {
               <span>{q.question}</span>
               <span className="ask-opts" role="radiogroup" aria-label={q.question}>
                 {q.options.map((o, j) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: options are plain strings that can repeat, and `picked` holds their place
                   // biome-ignore lint/a11y/useSemanticElements: a styled toggle button; a native radio input would need its own look
-                  <button type="button" key={j} role="radio" aria-checked={picked[i] === j} className={j === q.recommended ? "rec" : ""}
-                    title={j === q.recommended ? "Recommended" : undefined} onClick={() => setPicked(picked.map((x, k) => (k === i ? j : x)))}>
+                  <button
+                    type="button"
+                    // biome-ignore lint/suspicious/noArrayIndexKey: options are plain strings that can repeat, and `picked` holds their place
+                    key={j}
+                    role="radio"
+                    aria-checked={picked[i] === j}
+                    className={j === q.recommended ? "rec" : ""}
+                    title={j === q.recommended ? "Recommended" : undefined}
+                    onClick={() => setPicked(picked.map((x, k) => (k === i ? j : x)))}
+                  >
                     {o}
                   </button>
                 ))}
@@ -103,44 +131,65 @@ export default function AskCard(p: {
           ))}
         </ol>
       )}
-      {done === null && (rejecting ? (
-        <input
-          // biome-ignore lint/a11y/noAutofocus: the box opens on the human's Reject and its one field takes focus
-          autoFocus
-          className="ask-reject"
-          placeholder="What should change? (Enter sends, Esc back)"
-          aria-label="What should change"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && reason.trim()) go(false);
-            if (e.key === "Escape") { e.preventDefault(); setRejecting(false); setTimeout(() => picks.current?.focus()); }
-          }}
-        />
-      ) : (
-        <ul
-          className="picks"
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
-          role="listbox"
-          tabIndex={0}
-          ref={picks}
-          aria-label="Decision"
-          aria-activedescendant={`${id}-${cur}`}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setCur(1 - cur); }
-            if (e.key === "Enter") { e.preventDefault(); choose(cur); }
-          }}
-        >
-          {options.map((o, i) => (
-            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
-            // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
-            <li key={o} id={`${id}-${i}`} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
-              onMouseEnter={() => setCur(i)} onMouseDown={(e) => { e.preventDefault(); choose(i); }}>
-              <b>{o}</b>
-            </li>
-          ))}
-        </ul>
-      ))}
+      {done === null &&
+        (rejecting ? (
+          <input
+            // biome-ignore lint/a11y/noAutofocus: the box opens on the human's Reject and its one field takes focus
+            autoFocus
+            className="ask-reject"
+            placeholder="What should change? (Enter sends, Esc back)"
+            aria-label="What should change"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && reason.trim()) go(false);
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setRejecting(false);
+                setTimeout(() => picks.current?.focus());
+              }
+            }}
+          />
+        ) : (
+          <ul
+            className="picks"
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
+            role="listbox"
+            tabIndex={0}
+            ref={picks}
+            aria-label="Decision"
+            aria-activedescendant={`${id}-${cur}`}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setCur(1 - cur);
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                choose(cur);
+              }
+            }}
+          >
+            {options.map((o, i) => (
+              // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
+              <li
+                key={o}
+                id={`${id}-${i}`}
+                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+                role="option"
+                aria-selected={i === cur}
+                className={i === cur ? "cur" : ""}
+                onMouseEnter={() => setCur(i)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(i);
+                }}
+              >
+                <b>{o}</b>
+              </li>
+            ))}
+          </ul>
+        ))}
     </div>
   );
 }

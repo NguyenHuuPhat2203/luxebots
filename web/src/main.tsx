@@ -16,7 +16,10 @@ function Root() {
   useEffect(() => {
     fetch("/api/status")
       .then(
-        async (r) => (r.status === 401 ? { signedIn: false, status: null } : { signedIn: true, status: r.ok ? await r.json().catch(() => null) : null }),
+        async (r) =>
+          r.status === 401
+            ? { signedIn: false, status: null }
+            : { signedIn: true, status: r.ok ? await r.json().catch(() => null) : null },
         () => ({ signedIn: true, status: null }),
       )
       .then(setStart);

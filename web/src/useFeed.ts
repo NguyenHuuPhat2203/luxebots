@@ -15,7 +15,9 @@ export function useFeed(status: StatusBody | null) {
   const [features, setFeatures] = useState<FeatureSummary[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [rate, setRate] = useState<RateLimit | null>(status?.rate_limit ?? null);
-  const [me] = useState<Me | null>(status && { repo: status.repo, repos: status.repos, user: status.user });
+  const [me] = useState<Me | null>(
+    status && { repo: status.repo, repos: status.repos, user: status.user },
+  );
   const [chats, setChats] = useState<Chat[]>([]);
   // The chat apps (personal install only: `null` when the server has none, which hides the button).
   const [conns, setConns] = useState<Connections | null>(null);

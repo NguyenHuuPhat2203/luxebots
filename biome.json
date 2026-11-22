@@ -10,7 +10,7 @@
     ]
   },
   "formatter": {
-    "includes": ["**", "!web/src/**"],
+    "includes": ["**"],
     "indentStyle": "space",
     "indentWidth": 2,
     "lineWidth": 100

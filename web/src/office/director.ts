@@ -27,19 +27,57 @@ export const IDLE_MS = 20_000;
 /** A path becomes its basename; anything else its first line, trimmed. */
 const short = (s: string) => {
   s = s.trim().split("\n")[0];
-  if (/^[^\s]*[\\/][^\s]*$/.test(s)) s = s.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || s;
+  if (/^[^\s]*[\\/][^\s]*$/.test(s))
+    s =
+      s
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop() || s;
   return s.length > 24 ? `${s.slice(0, 23)}…` : s;
 };
 
 const FETCH: Record<string, true> = Object.fromEntries(
-  ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "read_file", "file_search", "grep_search", "semantic_search", "list_dir",
-    "search_workspace_symbols", "view_image", "get_errors", "get_changed_files", "fetch_webpage"].map((k) => [k, true as const]),
+  [
+    "Read",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "read_file",
+    "file_search",
+    "grep_search",
+    "semantic_search",
+    "list_dir",
+    "search_workspace_symbols",
+    "view_image",
+    "get_errors",
+    "get_changed_files",
+    "fetch_webpage",
+  ].map((k) => [k, true as const]),
 );
 const WRITE: Record<string, true> = Object.fromEntries(
-  ["Edit", "Write", "NotebookEdit", "replace_string_in_file", "multi_replace_string_in_file", "insert_edit_into_file", "apply_patch",
-    "create_file", "create_directory", "edit_notebook_file", "vscode_edit", "vscode_write"].map((k) => [k, true as const]),
+  [
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "replace_string_in_file",
+    "multi_replace_string_in_file",
+    "insert_edit_into_file",
+    "apply_patch",
+    "create_file",
+    "create_directory",
+    "edit_notebook_file",
+    "vscode_edit",
+    "vscode_write",
+  ].map((k) => [k, true as const]),
 );
-const GATE_ROLE: Record<string, string> = { spec: "business-analyst", plan: "tech-lead", change: "software-engineer", bugs: "quality-assurance", done: "devops-engineer" };
+const GATE_ROLE: Record<string, string> = {
+  spec: "business-analyst",
+  plan: "tech-lead",
+  change: "software-engineer",
+  bugs: "quality-assurance",
+  done: "devops-engineer",
+};
 const FAILED: Record<string, true> = { failed: true, killed: true };
 /** A gate waiting for the human; `task` tells the per-task change gates of one feature apart. */
 type Open = { fid: string; gate: string; task: string | null; role: string };
@@ -74,11 +112,14 @@ export class Director {
       else if (m.type === "ask") {
         const role = GATE_ROLE[m.gate] ?? "business-analyst";
         // one figure holds one paper: a second gate for the same role waits behind it
-        if (!this.open.some((g) => g.role === role)) out.push({ fig: role, role, sub: false, action: { kind: "gate" } });
+        if (!this.open.some((g) => g.role === role))
+          out.push({ fig: role, role, sub: false, action: { kind: "gate" } });
         this.open.push({ fid: m.feature_id, gate: m.gate, task: m.task_id, role });
         this.settle(role, now, out);
       } else if (m.type === "decision") {
-        const g = this.open.find((o) => o.fid === m.feature_id && o.gate === m.gate && o.task === m.task_id);
+        const g = this.open.find(
+          (o) => o.fid === m.feature_id && o.gate === m.gate && o.task === m.task_id,
+        );
         if (g) this.close(g, m.approved, out, now);
       } else if (m.type === "state") {
         if (m.state === "halted") this.closeAll(m.feature_id, out, now); // nobody can decide its gates now
@@ -91,7 +132,15 @@ export class Director {
   tick(now = Date.now()): Cue[] {
     const out: Cue[] = [];
     for (const [id, f] of this.figs) {
-      if (f.sub || f.idle || !f.last || now - f.last < IDLE_MS || f.inflight.size || this.open.some((o) => o.role === f.role)) continue;
+      if (
+        f.sub ||
+        f.idle ||
+        !f.last ||
+        now - f.last < IDLE_MS ||
+        f.inflight.size ||
+        this.open.some((o) => o.role === f.role)
+      )
+        continue;
       f.idle = true;
       f.thinking = false; // no delta for that long: stalled, not thinking
       out.push({ fig: id, role: f.role, sub: false, action: { kind: "idle", on: true } });
@@ -109,7 +158,8 @@ export class Director {
   /** Gate decided: its figure walks back to the desk unless another gate still waits on it. */
   private close(g: Open, approved: boolean, out: Cue[], now: number) {
     this.open.splice(this.open.indexOf(g), 1);
-    if (!this.open.some((o) => o.role === g.role)) out.push({ fig: g.role, role: g.role, sub: false, action: { kind: "release", approved } });
+    if (!this.open.some((o) => o.role === g.role))
+      out.push({ fig: g.role, role: g.role, sub: false, action: { kind: "release", approved } });
     this.settle(g.role, now, out);
   }
 
@@ -128,7 +178,20 @@ export class Director {
   private fig(id: string, role: string, sub: boolean): Fig {
     let f = this.figs.get(id);
     if (!f) {
-      f = { role, sub, inflight: new Map(), thinking: false, err: null, done: false, summary: null, progress: null, last: 0, idle: false, icon: null, labelKey: "null" };
+      f = {
+        role,
+        sub,
+        inflight: new Map(),
+        thinking: false,
+        err: null,
+        done: false,
+        summary: null,
+        progress: null,
+        last: 0,
+        idle: false,
+        icon: null,
+        labelKey: "null",
+      };
       this.figs.set(id, f);
     }
     return f;
@@ -136,7 +199,16 @@ export class Director {
 
   /** Emit the marker and the label if they changed. Priority: waiting > error > thinking > done. */
   private sync(id: string, f: Fig, out: Cue[]) {
-    const icon: Icon | null = !f.sub && this.open.some((o) => o.role === f.role) ? "wait" : f.err ? "error" : f.thinking && !f.inflight.size ? "think" : f.done ? "done" : null;
+    const icon: Icon | null =
+      !f.sub && this.open.some((o) => o.role === f.role)
+        ? "wait"
+        : f.err
+          ? "error"
+          : f.thinking && !f.inflight.size
+            ? "think"
+            : f.done
+              ? "done"
+              : null;
     if (icon !== f.icon) {
       f.icon = icon;
       out.push({ fig: id, role: f.role, sub: f.sub, action: { kind: "status", icon } });
@@ -155,8 +227,9 @@ export class Director {
 
   /** The subagent run ends: it walks out (showing an error mark first if it failed). */
   private leave(call: string, failed: boolean, out: Cue[]) {
-    // biome-ignore lint/style/noNonNullAssertion: a subagent ends after its Agent call, which recorded its name
-    const id = `sub:${call}`, role = this.calls.get(call)!;
+    const id = `sub:${call}`,
+      // biome-ignore lint/style/noNonNullAssertion: a subagent ends after its Agent call, which recorded its name
+      role = this.calls.get(call)!;
     const f = this.fig(id, role, true);
     if (failed) {
       const ownerId = this.owners.get(call) ?? "";
@@ -176,12 +249,18 @@ export class Director {
     if (m.kind === "rate_limit") return;
     if (m.kind === "task") {
       if (!m.call || !this.calls.has(m.call)) return;
-      if (subagentDone(m)) this.leave(m.call, Object.hasOwn(FAILED, taskInput(m).status ?? ""), out);
+      if (subagentDone(m))
+        this.leave(m.call, Object.hasOwn(FAILED, taskInput(m).status ?? ""), out);
       else if (m.text) {
         // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
         const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
         f.progress = m.text;
-        out.push({ fig: `sub:${m.call}`, role: f.role, sub: true, action: { kind: "say", text: m.text } });
+        out.push({
+          fig: `sub:${m.call}`,
+          role: f.role,
+          sub: true,
+          action: { kind: "say", text: m.text },
+        });
         this.sync(`sub:${m.call}`, f, out);
       }
       return;
@@ -244,7 +323,8 @@ export class Director {
         const res = resultInput(m);
         if (m.call) f.inflight.delete(m.call);
         if (res.is_error) f.err = "tool";
-        if (!m.parent && m.call && this.calls.has(m.call) && subagentDone(undefined, m)) this.leave(m.call, false, out);
+        if (!m.parent && m.call && this.calls.has(m.call) && subagentDone(undefined, m))
+          this.leave(m.call, false, out);
         break;
       }
       case "result": {

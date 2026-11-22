@@ -5,7 +5,11 @@ import type { Action, Cue, Label } from "./director";
 import { fmtSecs } from "../feed";
 import { AISLE, BACK, buildWorld, colorFor, type P, type Spot, type World } from "./world";
 
-type Step = { walk: P[]; to: Spot } | { pose: Pose; dur: number; laptop?: boolean; book?: boolean } | { remove: true } | { face: number };
+type Step =
+  | { walk: P[]; to: Spot }
+  | { pose: Pose; dur: number; laptop?: boolean; book?: boolean }
+  | { remove: true }
+  | { face: number };
 
 type Fig = {
   chibi: Chibi;
@@ -25,7 +29,8 @@ type Fig = {
 /** Walk along a free lane (the front aisle or the back wall, whichever is shorter) so nobody cuts
  *  through a desk; desks have a side exit. */
 function route(from: Spot, to: Spot): P[] {
-  const a = from.exit ?? from, b = to.exit ?? to;
+  const a = from.exit ?? from,
+    b = to.exit ?? to;
   const path: P[] = from.exit ? [from.exit] : [];
   if (Math.abs(a.x - b.x) >= 0.3) {
     const cost = (lane: number) => Math.abs(a.z - lane) + Math.abs(b.z - lane);
@@ -39,11 +44,16 @@ function route(from: Spot, to: Spot): P[] {
 
 /** Subagents of one role stand in a row in front of its desk, facing the room, the middle places
  *  first; more than these become a "+N" badge. */
-const SUB_DX = [-0.36, 0.36, -1.08, 1.08], SUB_DZ = 1;
+const SUB_DX = [-0.36, 0.36, -1.08, 1.08],
+  SUB_DZ = 1;
 const BUBBLES = 3; // speech bubbles visible at once
 /** The opening view: from the front, looking down at the middle of the room, low enough to see faces.
  *  `W`×`H` world units around `AT` always fit the canvas, whatever its shape. */
-const AT = new THREE.Vector3(0.4, 0.4, 0), FROM = new THREE.Vector3(0, 0.58, 0.82), FOV = 30, W = 25, H = 15;
+const AT = new THREE.Vector3(0.4, 0.4, 0),
+  FROM = new THREE.Vector3(0, 0.58, 0.82),
+  FOV = 30,
+  W = 25,
+  H = 15;
 
 /** The office in WebGL with a 2D canvas over it for the labels (crisp text, and a label that would
  *  cover another moves up). Cues queue per figure; one loop advances the queues and draws both. */
@@ -61,7 +71,10 @@ export class Stage {
   private speakers: Chibi[] = []; // visible bubbles, oldest first
   private extra = new Map<string, string>(); // subagents beyond the row: fig id → role (ponytail: not promoted when a slot frees)
 
-  constructor(private readonly el: HTMLElement, private readonly still: boolean) {
+  constructor(
+    private readonly el: HTMLElement,
+    private readonly still: boolean,
+  ) {
     this.renderer.shadowMap.enabled = true;
     el.append(this.renderer.domElement, this.labels);
     this.camera.position.copy(AT).add(FROM);
@@ -86,14 +99,17 @@ export class Stage {
 
   /** Fit both canvases to the container, and step the camera back until the room fits (its angle stays). */
   resize() {
-    const w = this.el.clientWidth || 800, h = this.el.clientHeight || 500, dpr = Math.min(devicePixelRatio, 2);
+    const w = this.el.clientWidth || 800,
+      h = this.el.clientHeight || 500,
+      dpr = Math.min(devicePixelRatio, 2);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.labels.width = w * dpr;
     this.labels.height = h * dpr;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const far = Math.max(W / this.camera.aspect, H) / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)));
+    const far =
+      Math.max(W / this.camera.aspect, H) / (2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2)));
     this.camera.position.sub(this.controls.target).setLength(far).add(this.controls.target);
   }
 
@@ -138,12 +154,24 @@ export class Stage {
         const holding = this.world.meeting.includes(f.at);
         f.queue = holding ? [] : f.queue.filter((q) => q.kind !== "gate"); // a gate decided before the walk began never needs one
         if (!holding) continue;
-        f.steps = [{ pose: a.approved ? "nod" : "shrug", dur: 1.2 }, { walk: route(f.at, f.home), to: f.home }, { face: f.home.yaw }, { pose: f.sub ? "idle" : "sit", dur: 0 }];
+        f.steps = [
+          { pose: a.approved ? "nod" : "shrug", dur: 1.2 },
+          { walk: route(f.at, f.home), to: f.home },
+          { face: f.home.yaw },
+          { pose: f.sub ? "idle" : "sit", dur: 0 },
+        ];
         f.started = false;
         continue;
       }
       const last = f.queue[f.queue.length - 1];
-      if (last && last.kind === a.kind && a.kind !== "enter" && a.kind !== "leave" && a.kind !== "idle") continue;
+      if (
+        last &&
+        last.kind === a.kind &&
+        a.kind !== "enter" &&
+        a.kind !== "leave" &&
+        a.kind !== "idle"
+      )
+        continue;
       if (f.queue.length > 6) f.queue.splice(1, f.queue.length - 6);
       f.queue.push(a);
     }
@@ -151,13 +179,20 @@ export class Stage {
 
   /** Ticking activity line: `Edit app.py · 12s`. */
   private tickLabel(f: Fig) {
-    if (f.label && !f.label.fade) f.chibi.setLabel(f.label.since === undefined ? f.label.text : `${f.label.text} · ${fmtSecs(Date.now() - f.label.since)}`);
+    if (f.label && !f.label.fade)
+      f.chibi.setLabel(
+        f.label.since === undefined
+          ? f.label.text
+          : `${f.label.text} · ${fmtSecs(Date.now() - f.label.since)}`,
+      );
     else if (!f.label) f.chibi.setLabel(null);
   }
 
   /** A subagent arrives: the first free place in its role's row, or (row full) only a count in the "+N" badge. */
   private enter(id: string, role: string): Fig | undefined {
-    const used = new Set([...this.figures.values()].filter((o) => o.sub && o.role === role).map((o) => o.slot));
+    const used = new Set(
+      [...this.figures.values()].filter((o) => o.sub && o.role === role).map((o) => o.slot),
+    );
     let slot = 0;
     while (used.has(slot)) slot++;
     if (slot < SUB_DX.length) return this.figure(id, role, true, slot);
@@ -168,20 +203,36 @@ export class Stage {
     const desk = this.world.deskFor(role);
     // a subagent comes and goes by the free column right of its role's desk
     const z = desk.at.z + SUB_DZ;
-    const home: Spot = sub ? { x: desk.at.x + SUB_DX[slot], z, yaw: 0, exit: { x: desk.at.x + 1.5, z } } : desk;
+    const home: Spot = sub
+      ? { x: desk.at.x + SUB_DX[slot], z, yaw: 0, exit: { x: desk.at.x + 1.5, z } }
+      : desk;
     const stand: Spot = { x: desk.x - 1.4, z: desk.z + 0.15, yaw: 0.35 };
     const chibi = new Chibi(this.world.kit, role, colorFor(role), sub ? 0.8 : 1, this.still, !sub);
     const start = sub ? this.world.door : home;
     chibi.teleport(start, start.yaw);
     chibi.pose = sub ? "idle" : "sit";
     this.world.scene.add(chibi.group);
-    const f: Fig = { chibi, role, sub, home, stand, slot, label: null, at: start, queue: [], steps: [], wait: 0, started: false };
+    const f: Fig = {
+      chibi,
+      role,
+      sub,
+      home,
+      stand,
+      slot,
+      label: null,
+      at: start,
+      queue: [],
+      steps: [],
+      wait: 0,
+      started: false,
+    };
     this.figures.set(id, f);
     return f;
   }
 
   private expand(f: Fig, a: Action): Step[] {
-    const w = this.world, rest: Pose = f.sub ? "idle" : "sit";
+    const w = this.world,
+      rest: Pose = f.sub ? "idle" : "sit";
     let at = f.at; // where this action's walks start: the end of the previous one
     const go = (to: Spot): Step[] => {
       const path = route(at, to);
@@ -194,29 +245,54 @@ export class Stage {
       case "leave":
         return [...go(w.door), { remove: true }];
       case "fetch":
-        return [...go(w.shelf), { pose: "pick", dur: 0.9 }, ...go(f.home), { pose: "read", dur: 2.6, book: true }, { pose: rest, dur: 0 }];
+        return [
+          ...go(w.shelf),
+          { pose: "pick", dur: 0.9 },
+          ...go(f.home),
+          { pose: "read", dur: 2.6, book: true },
+          { pose: rest, dur: 0 },
+        ];
       case "read":
-        return [{ pose: "read", dur: 2.4, book: true }, { pose: rest, dur: 0 }];
+        return [
+          { pose: "read", dur: 2.4, book: true },
+          { pose: rest, dur: 0 },
+        ];
       case "write":
-        return [{ pose: "write", dur: 2.6, book: true }, { pose: rest, dur: 0 }];
+        return [
+          { pose: "write", dur: 2.6, book: true },
+          { pose: rest, dur: 0 },
+        ];
       case "type":
-        return [{ pose: "type", dur: 2.4, laptop: true }, { pose: rest, dur: 0 }];
+        return [
+          { pose: "type", dur: 2.4, laptop: true },
+          { pose: rest, dur: 0 },
+        ];
       case "gate": {
         // a free place at the table (holders never stack); if nobody decides within the hold, go back to the desk
-        const place = w.meeting.find((m) => ![...this.figures.values()].some((o) => o !== f && o.at === m)) ?? w.meeting[0];
+        const place =
+          w.meeting.find((m) => ![...this.figures.values()].some((o) => o !== f && o.at === m)) ??
+          w.meeting[0];
         return [...go(place), { pose: "hold", dur: 600 }, ...go(f.home), { pose: rest, dur: 0 }];
       }
       case "idle":
         // stand beside the desk (a direct step: the lanes of `route` are for crossing the room) / sit back down
-        if (a.on) return [{ walk: [f.stand], to: f.stand }, { face: f.stand.yaw }, { pose: "idle", dur: 0 }];
-        return f.at === f.home ? [] : [{ walk: [f.home], to: f.home }, { face: f.home.yaw }, { pose: "sit", dur: 0 }];
+        if (a.on)
+          return [
+            { walk: [f.stand], to: f.stand },
+            { face: f.stand.yaw },
+            { pose: "idle", dur: 0 },
+          ];
+        return f.at === f.home
+          ? []
+          : [{ walk: [f.home], to: f.home }, { face: f.home.yaw }, { pose: "sit", dur: 0 }];
       default:
         return [];
     }
   }
 
   private tick = (now: number) => {
-    const dt = Math.min((now - this.last) / 1000, 0.05), door = this.world.door;
+    const dt = Math.min((now - this.last) / 1000, 0.05),
+      door = this.world.door;
     this.t += dt;
     const t = this.t;
     this.last = now;
@@ -268,8 +344,11 @@ export class Stage {
 
   private drawLabels() {
     // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
-    const c = this.labels.getContext("2d")!, dpr = this.renderer.getPixelRatio();
-    const w = this.labels.width / dpr, h = this.labels.height / dpr, v = new THREE.Vector3();
+    const c = this.labels.getContext("2d")!,
+      dpr = this.renderer.getPixelRatio();
+    const w = this.labels.width / dpr,
+      h = this.labels.height / dpr,
+      v = new THREE.Vector3();
     /** World point → CSS pixels, or null when it is behind the camera. */
     const see = (x: number, y: number, z: number): [number, number] | null => {
       v.set(x, y, z).project(this.camera);
@@ -293,14 +372,17 @@ export class Stage {
     const named = new Set<string>(); // subagents of one role: the first one carries the name for the row
     for (const f of this.figures.values()) {
       // desk roles come first in the map: their labels stay put
-      const p = f.chibi.group.position, top = see(p.x, f.chibi.top, p.z), below = see(p.x, f.chibi.top - 1, p.z);
+      const p = f.chibi.group.position,
+        top = see(p.x, f.chibi.top, p.z),
+        below = see(p.x, f.chibi.top - 1, p.z);
       f.chibi.tagged = !f.sub || !named.has(f.role);
       if (f.sub) named.add(f.role);
       if (top && below) f.chibi.overlay(c, top[0], top[1], below[1] - top[1], free);
     }
     for (const role of new Set(this.extra.values())) {
       // "+N" after the last place of a role's row
-      const d = this.world.deskFor(role).at, at = see(d.x + 1.65, 0.9, d.z + SUB_DZ);
+      const d = this.world.deskFor(role).at,
+        at = see(d.x + 1.65, 0.9, d.z + SUB_DZ);
       if (!at) continue;
       const text = `+${[...this.extra.values()].filter((r) => r === role).length}`;
       c.font = '500 12px "Azeret Mono", ui-monospace, monospace';

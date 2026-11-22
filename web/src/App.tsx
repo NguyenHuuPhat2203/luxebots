@@ -22,12 +22,15 @@ const Office = lazy(() => import("./office/Office")); // three.js loads as its o
  *  App holds the navigation (the open chat, the gate in front, the Settings sheet), the actions (send, decide) and the layout;
  *  what the open chat shows is `chatView`, how it scrolls is `Log`. */
 export default function App(p: { status: StatusBody | null }) {
-  const { features, msgs, notes, rate, me, chats, conns, subscribe, load, notify, loadConns } = useFeed(p.status);
+  const { features, msgs, notes, rate, me, chats, conns, subscribe, load, notify, loadConns } =
+    useFeed(p.status);
   // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads.
   const [selected, setSelected] = useState(() => localStorage.getItem("chat") ?? "");
   useEffect(() => localStorage.setItem("chat", selected), [selected]);
   const newChat = () =>
-    setSelected(`web:${Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("")}`);
+    setSelected(
+      `web:${Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("")}`,
+    );
   // The gate picked in the bell: its slip comes to the front, in the chat that owns it.
   const [front, setFront] = useState("");
   const openGate = useCallback((f: FeatureSummary) => {
@@ -52,9 +55,14 @@ export default function App(p: { status: StatusBody | null }) {
   // Tabs the server does not offer: the admin's (`admin` of the one /api/status), Routines (404 on a company server, asked once); Connections is `conns` null.
   const [noRoutines, setNoRoutines] = useState(false);
   useEffect(() => {
-    fetch(ROUTINES_PROBE).then((r) => (r.status === 403 || r.status === 404) && setNoRoutines(true)).catch(() => {});
+    fetch(ROUTINES_PROBE)
+      .then((r) => (r.status === 403 || r.status === 404) && setNoRoutines(true))
+      .catch(() => {});
   }, []);
-  const gone = useMemo(() => hiddenTabs(p.status?.admin ?? true, noRoutines), [p.status, noRoutines]);
+  const gone = useMemo(
+    () => hiddenTabs(p.status?.admin ?? true, noRoutines),
+    [p.status, noRoutines],
+  );
   // A bare command opens its UI; where the UI is not on offer the bare line is sent, as before.
   const open = (ui: Opens, text: string) => {
     if (ui === "search" || ui === "memory") setPing({ to: ui });
@@ -76,16 +84,25 @@ export default function App(p: { status: StatusBody | null }) {
   const fids = useMemo(() => ownedFeatures(features, selected), [features, selected]);
   useEffect(() => fids.forEach(load), [fids, load]);
 
-  const { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } = useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
+  const { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
+    useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
   const gate = asks.find((g) => g.f.id === front) ?? asks[0];
 
   /** Null when the server took the decision, else its reason: the slip shows it, and so does a line in the open chat. */
-  const decide = (fid: string, m: Extract<Msg, { type: "ask" }>) => async (approved: boolean, reason: string, output?: object) => {
-    const r = await post(`/api/features/${fid}/decide`, { gate: m.gate, task_id: m.task_id, approved, reason: reason || undefined, output });
-    if (r.ok) return null;
-    local(r.error);
-    return r.error;
-  };
+  const decide =
+    (fid: string, m: Extract<Msg, { type: "ask" }>) =>
+    async (approved: boolean, reason: string, output?: object) => {
+      const r = await post(`/api/features/${fid}/decide`, {
+        gate: m.gate,
+        task_id: m.task_id,
+        approved,
+        reason: reason || undefined,
+        output,
+      });
+      if (r.ok) return null;
+      local(r.error);
+      return r.error;
+    };
 
   // Local-only feedback (never persisted): e.g. a 409 from the server.
   const local = (text: string) => notify(selected, text);
@@ -101,11 +118,23 @@ export default function App(p: { status: StatusBody | null }) {
   return (
     <div className="app">
       <section className="stage">
-        <Suspense fallback={null}><Office subscribe={subscribe} rate={rate} /></Suspense>
+        <Suspense fallback={null}>
+          <Office subscribe={subscribe} rate={rate} />
+        </Suspense>
         <div className="hud">
           <TeamStrip activity={activity} leadBusy={leadBusy} />
-          {turnCalls.length > 0 && <LeadDag calls={turnCalls} tasks={tasks} results={results} turn={turnResult} busy={leadBusy} />}
-          {rate?.status === "rejected" && <span className="chip failed">Quota hit, waiting for the reset</span>}
+          {turnCalls.length > 0 && (
+            <LeadDag
+              calls={turnCalls}
+              tasks={tasks}
+              results={results}
+              turn={turnResult}
+              busy={leadBusy}
+            />
+          )}
+          {rate?.status === "rejected" && (
+            <span className="chip failed">Quota hit, waiting for the reset</span>
+          )}
         </div>
         {sheet && (
           <Settings
@@ -125,11 +154,17 @@ export default function App(p: { status: StatusBody | null }) {
       </section>
       <aside className="panel">
         <Sidebar rate={rate} me={me}>
-          <Search chats={chats} features={features} open={openHit} ping={ping?.to === "search" ? ping : null} />
+          <Search
+            chats={chats}
+            features={features}
+            open={openHit}
+            ping={ping?.to === "search" ? ping : null}
+          />
           <Memory ping={ping?.to === "memory" ? ping : null} />
           {conns && (
             <div className="pop">
-              <button type="button"
+              <button
+                type="button"
                 title="Connect the chat apps and the Outlook inbox"
                 aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
                 aria-expanded={sheet === "connections"}
@@ -141,21 +176,67 @@ export default function App(p: { status: StatusBody | null }) {
             </div>
           )}
           <div className="pop">
-            <button type="button" ref={gear} title="Settings" aria-label="Settings" aria-expanded={sheet !== null} onClick={() => setSheet(sheet ? null : "account")}>
+            <button
+              type="button"
+              ref={gear}
+              title="Settings"
+              aria-label="Settings"
+              aria-expanded={sheet !== null}
+              onClick={() => setSheet(sheet ? null : "account")}
+            >
               <Icon name="settings" />
             </button>
           </div>
-          <Bell notes={notes} features={features} selected={selected} onChat={setSelected} onGate={openGate} conns={conns} setSheet={setSheet} />
+          <Bell
+            notes={notes}
+            features={features}
+            selected={selected}
+            onChat={setSelected}
+            onGate={openGate}
+            conns={conns}
+            setSheet={setSheet}
+          />
         </Sidebar>
-        <ChatList chats={chats} selected={selected} onSelect={setSelected} onNew={newChat} onSend={(t) => send(t, stored())} />
+        <ChatList
+          chats={chats}
+          selected={selected}
+          onSelect={setSelected}
+          onNew={newChat}
+          onSend={(t) => send(t, stored())}
+        />
         {gate && (
           <div className="gate-dock">
-            <AskCard key={gate.ask.id} fid={gate.f.id} gate={gate.ask.gate} text={gate.ask.text} data={gate.ask.data} onDecide={decide(gate.f.id, gate.ask)} />
+            <AskCard
+              key={gate.ask.id}
+              fid={gate.f.id}
+              gate={gate.ask.gate}
+              text={gate.ask.text}
+              data={gate.ask.data}
+              onDecide={decide(gate.f.id, gate.ask)}
+            />
           </div>
         )}
-        <p className="sr-only" role="status">{gate ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you` : ""}</p>
-        <Log key={selected} chat={selected} subscribe={subscribe} items={items} steps={steps} tasks={tasks} results={results} slips={slips} jump={jump} onJumped={clearJump} />
-        <Composer features={features.map((f) => f.id)} waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))} onSend={send} onOpen={open} />
+        <p className="sr-only" role="status">
+          {gate ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you` : ""}
+        </p>
+        <Log
+          key={selected}
+          chat={selected}
+          subscribe={subscribe}
+          items={items}
+          steps={steps}
+          tasks={tasks}
+          results={results}
+          slips={slips}
+          jump={jump}
+          onJumped={clearJump}
+        />
+        <Composer
+          features={features.map((f) => f.id)}
+          waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
+          onSend={send}
+          onOpen={open}
+        />
       </aside>
     </div>
   );

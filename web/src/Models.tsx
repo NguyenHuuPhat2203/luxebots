@@ -5,7 +5,8 @@ import type { RoleSetting, SettingsStatus } from "../../src/wire.ts";
 const CACHES = ["default", "5m", "1h"];
 const pick = (v: string | null | undefined) => v || "default";
 /** The stored value is always a choice, even one the list no longer offers. */
-const withCurrent = (list: string[], cur: string) => (list.includes(cur) || cur === "default" ? list : [...list, cur]);
+const withCurrent = (list: string[], cur: string) =>
+  list.includes(cur) || cur === "default" ? list : [...list, cur];
 
 /** Per-role model and effort, and the prompt cache's lifetime: each change sends the `/settings` line the chat takes. */
 export default function Models() {
@@ -14,21 +15,46 @@ export default function Models() {
   const row = (r: RoleSetting, d: SettingsStatus) => {
     const model = pick(r.model);
     const effort = pick(r.effort);
-    const models = withCurrent(d.models.filter((m) => r.codex || m !== "codex"), model);
+    const models = withCurrent(
+      d.models.filter((m) => r.codex || m !== "codex"),
+      model,
+    );
     if (r.codex && !models.includes("codex")) models.push("codex");
     return (
       <tr key={r.name}>
-        <td>{r.name}{r.subagent && <small> subagent</small>}</td>
         <td>
-          <select aria-label={`${r.name} model`} value={model} disabled={!!busy} onChange={(e) => run(settingsLine(r.name, e.target.value, effort), r.name)}>
+          {r.name}
+          {r.subagent && <small> subagent</small>}
+        </td>
+        <td>
+          <select
+            aria-label={`${r.name} model`}
+            value={model}
+            disabled={!!busy}
+            onChange={(e) => run(settingsLine(r.name, e.target.value, effort), r.name)}
+          >
             <option value="default">default</option>
-            {models.map((m) => <option key={m} value={m}>{m}</option>)}
+            {models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
           </select>
         </td>
         <td>
-          <select aria-label={`${r.name} effort`} value={effort} disabled={!!busy || model === "default"} title={model === "default" ? "Pick a model first" : ""} onChange={(e) => run(settingsLine(r.name, model, e.target.value), r.name)}>
+          <select
+            aria-label={`${r.name} effort`}
+            value={effort}
+            disabled={!!busy || model === "default"}
+            title={model === "default" ? "Pick a model first" : ""}
+            onChange={(e) => run(settingsLine(r.name, model, e.target.value), r.name)}
+          >
             <option value="default">default</option>
-            {withCurrent(d.efforts, effort).map((x) => <option key={x} value={x}>{x}</option>)}
+            {withCurrent(d.efforts, effort).map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
           </select>
         </td>
       </tr>
@@ -38,15 +64,33 @@ export default function Models() {
     <div className="tab">
       {data && (
         <>
-          <p className="note">Default means the model chosen in the composer. Codex only reads, so only roles that only read can use it.</p>
+          <p className="note">
+            Default means the model chosen in the composer. Codex only reads, so only roles that
+            only read can use it.
+          </p>
           <table className="grid">
-            <thead><tr><th>Role</th><th>Model</th><th>Effort</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Role</th>
+                <th>Model</th>
+                <th>Effort</th>
+              </tr>
+            </thead>
             <tbody>{data.roles.map((r) => row(r, data))}</tbody>
           </table>
           <label className="inline">
             Cache
-            <select aria-label="Prompt cache lifetime" value={pick(data.cache)} disabled={!!busy} onChange={(e) => run(`/settings cache ${e.target.value}`, "cache")}>
-              {withCurrent(CACHES, pick(data.cache)).map((c) => <option key={c} value={c}>{c}</option>)}
+            <select
+              aria-label="Prompt cache lifetime"
+              value={pick(data.cache)}
+              disabled={!!busy}
+              onChange={(e) => run(`/settings cache ${e.target.value}`, "cache")}
+            >
+              {withCurrent(CACHES, pick(data.cache)).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
             </select>
             <small>how long conversations stay cached</small>
           </label>

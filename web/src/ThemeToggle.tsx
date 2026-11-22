@@ -14,7 +14,11 @@ export default function ThemeToggle() {
     setTheme(next);
   };
   return (
-    <button type="button" title={theme === "dark" ? "Switch to light" : "Switch to dark"} onClick={flip}>
+    <button
+      type="button"
+      title={theme === "dark" ? "Switch to light" : "Switch to dark"}
+      onClick={flip}
+    >
       <Icon name={theme === "dark" ? "sun" : "moon"} />
     </button>
   );

@@ -16,17 +16,20 @@ const svg = (file: string) => {
   }
   return p;
 };
-const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const css = (name: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /** Paint `icon` onto a square canvas: round plate in the surface colour, ring and glyph in the status colour.
  *  Colours are read now, so a theme switch shows from the next change on. */
 export async function drawIcon(c: HTMLCanvasElement, icon: Icon) {
-  const { file, css: v } = ICON[icon], col = css(v) || "#c9a45a";
+  const { file, css: v } = ICON[icon],
+    col = css(v) || "#c9a45a";
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent((await svg(file)).replace(/currentColor/g, col))}`;
   await img.decode();
-  // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
-  const n = c.width, ctx = c.getContext("2d")!;
+  const n = c.width,
+    // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
+    ctx = c.getContext("2d")!;
   ctx.clearRect(0, 0, n, n);
   ctx.fillStyle = css("--surface") || "#14151a";
   ctx.strokeStyle = col;

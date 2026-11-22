@@ -12,7 +12,8 @@ const TITLE: Record<string, string> = {
 };
 
 /** The screenshots a gate's `data` carries (only a done or bugs gate has any). */
-export const shotsOf = (gate: string, data?: object | null) => (gate === "done" || gate === "bugs" ? (data as Shots | null | undefined) : null);
+export const shotsOf = (gate: string, data?: object | null) =>
+  gate === "done" || gate === "bugs" ? (data as Shots | null | undefined) : null;
 
 /** The top of a slip: the gate (with the feature when the slip is docked for one other than the open one) and what it asks;
  *  `children` is the right-hand side (the stamp, the details button). */
@@ -20,7 +21,10 @@ export function GateHead(p: { gate: string; fid?: string; children?: ReactNode }
   return (
     <div className="ask-title">
       <span>
-        <span className="ask-gate">{p.fid ? `${p.fid} · ` : ""}{p.gate}</span>
+        <span className="ask-gate">
+          {p.fid ? `${p.fid} · ` : ""}
+          {p.gate}
+        </span>
         {TITLE[p.gate] ?? "Your decision is needed"}
       </span>
       {p.children}

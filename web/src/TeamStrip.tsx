@@ -11,7 +11,11 @@ function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
       <span className={`avatar r-${name}`}>{name.slice(0, 2)}</span>
       {name}
       {state === "running" && <span className="dot" />}
-      {state === "done" && <span className="tick"><Icon name="check" /></span>}
+      {state === "done" && (
+        <span className="tick">
+          <Icon name="check" />
+        </span>
+      )}
     </span>
   );
   const others = [...CREW, ...Object.keys(p.activity).filter((n) => !CREW.includes(n))];
