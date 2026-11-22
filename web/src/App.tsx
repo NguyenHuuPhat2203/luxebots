@@ -9,7 +9,7 @@ import Sidebar, { type Me } from "./Sidebar";
 import Transcript from "./Transcript";
 import TeamStrip, { type Activity } from "./TeamStrip";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
-import { FEEDS, type Chat, type Feature, type Msg, type RateLimit, type Trace } from "./types";
+import { FEEDS, type Chat, type Connections, type Feature, type Msg, type RateLimit, type Trace } from "./types";
 
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -91,6 +91,14 @@ export default function App() {
     setSelected(chat);
     setJump({ id });
   }, []);
+  // The chat apps (personal install only: `null` when the server has none, which hides the button).
+  const [conns, setConns] = useState<Connections | null>(null);
+  const [connOpen, setConnOpen] = useState(false);
+  const loadConns = useCallback(async () => {
+    const r = await fetch("/api/connections");
+    if (r.ok) setConns(await r.json());
+    else if (r.status === 404) setConns(null);
+  }, []);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -117,6 +125,7 @@ export default function App() {
   useEffect(() => {
     refresh();
     refreshChats();
+    loadConns();
     let chatTimer = 0;
     const es = new EventSource("/api/stream"); // auto-reconnects natively
     // Deltas arrive many times per second: coalesce into one state update per frame.
@@ -138,7 +147,10 @@ export default function App() {
       if (batch.some((m) => m.type !== "trace" || m.kind === "result")) refresh();
     };
     es.onmessage = (e) => {
-      const m: Msg = JSON.parse(e.data);
+      const raw = JSON.parse(e.data);
+      // `connections`: a request or a user changed; it is no line of any transcript
+      if (raw.type === "connections") return void loadConns();
+      const m: Msg = raw;
       for (const fn of listeners.current) fn(m);
       const mail = m.type === "notify" && FEEDS.includes(m.feature_id);
       if (mail || m.type === "human" || (m.type === "trace" && m.kind === "result")) {
@@ -153,7 +165,7 @@ export default function App() {
       cancelAnimationFrame(raf);
       clearTimeout(chatTimer);
     };
-  }, [refresh, refreshChats]);
+  }, [refresh, refreshChats, loadConns]);
 
   // History: fetched once per channel from the server log, deduped by row id against live SSE.
   const load = useCallback((key: string) => {
@@ -266,7 +278,7 @@ export default function App() {
         </div>
       </section>
       <aside className="panel">
-        <Sidebar rate={rate} me={me} subscribe={subscribe} features={features} selected={selected} onChat={setSelected} onGate={openGate} chats={chats} onHit={openHit} />
+        <Sidebar rate={rate} me={me} subscribe={subscribe} features={features} selected={selected} onChat={setSelected} onGate={openGate} chats={chats} onHit={openHit} conns={conns} connOpen={connOpen} setConnOpen={setConnOpen} reload={loadConns} />
         <ChatList chats={chats} selected={selected} onSelect={setSelected} onNew={newChat} />
         {gate && (
           <div className="gate-dock">

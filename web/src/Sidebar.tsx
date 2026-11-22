@@ -1,9 +1,10 @@
 import { memo, useEffect, useState } from "react";
 import Bell from "./Bell";
+import Connections from "./Connections";
 import Icon from "./Icon";
 import Memory from "./Memory";
 import Search from "./Search";
-import type { Chat, Feature, Msg, RateLimit } from "./types";
+import type { Chat, Connections as Conns, Feature, Msg, RateLimit } from "./types";
 
 type Theme = "dark" | "light";
 /** Bright unless the human picked dark with the toggle (the older "theme" key was written on every
@@ -14,11 +15,12 @@ export const initialTheme = (): Theme => (localStorage.getItem("theme-pick") as 
  *  can switch to, and (company server) who they are; `user: ""` is a personal install. */
 export type Me = { repo: string; repos: string[]; user: string };
 
-/** Head of the chat panel: the wordmark, search, the agents' memory, the bell, who is signed
+/** Head of the chat panel: the wordmark, search, the agents' memory, the chat-app connections, the bell, who is signed
  *  in, the repo picker, the quota. For the bell: `subscribe` = the raw event feed (it listens
  *  for notes), `features` and `selected` (the chat on screen) = what it sorts into its tabs,
  *  `onChat` opens a chat, `onGate` brings a waiting gate to the front. Search: `chats` name
- *  the hits' places, `onHit` opens one. */
+ *  the hits' places, `onHit` opens one. Connections: `conns` = GET /api/connections (`null`
+ *  hides the button), `connOpen` / `setConnOpen` the panel, `reload` asks again. */
 function Sidebar(p: {
   rate: RateLimit | null;
   me: Me | null;
@@ -29,6 +31,10 @@ function Sidebar(p: {
   onGate: (f: Feature) => void;
   chats: Chat[];
   onHit: (chat: string, id: number) => void;
+  conns: Conns | null;
+  connOpen: boolean;
+  setConnOpen: (open: boolean) => void;
+  reload: () => void;
 }) {
   const switchRepo = (repo: string) =>
     fetch("/api/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo }) });
@@ -46,7 +52,8 @@ function Sidebar(p: {
         <h1>luxebots</h1>
         <Search chats={p.chats} features={p.features} open={p.onHit} />
         <Memory />
-        <Bell subscribe={p.subscribe} features={p.features} selected={p.selected} onChat={p.onChat} onGate={p.onGate} />
+        {p.conns && <Connections conns={p.conns} open={p.connOpen} setOpen={p.setConnOpen} reload={p.reload} />}
+        <Bell subscribe={p.subscribe} features={p.features} selected={p.selected} onChat={p.onChat} onGate={p.onGate} conns={p.conns} onRequest={() => p.setConnOpen(true)} />
         <button title={theme === "dark" ? "Switch to light" : "Switch to dark"} onClick={flip}>
           <Icon name={theme === "dark" ? "sun" : "moon"} />
         </button>

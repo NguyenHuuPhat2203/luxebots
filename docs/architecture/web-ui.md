@@ -20,7 +20,7 @@ Quay lại [core.md](core.md).
 
 (2026-11-06, bo khối 2026-11-16):
 
-- Hai khối bo tròn trên nền, cách nhau 12px: văn phòng 3D là sân khấu chính (3/4, `.stage`, xem [office.md](office.md)), chat là panel phải (`minmax(380px, 25vw)`): đầu panel = wordmark + tìm + bộ nhớ + chuông + picker repo + quota; giữa = transcript + gate slip; cuối = composer.
+- Hai khối bo tròn trên nền, cách nhau 12px: văn phòng 3D là sân khấu chính (3/4, `.stage`, xem [office.md](office.md)), chat là panel phải (`minmax(380px, 25vw)`): đầu panel = wordmark + tìm + bộ nhớ + kết nối + chuông + picker repo + quota; giữa = transcript + gate slip; cuối = composer.
 - DAG/team strip nhỏ (node 150×34, 11px) nổi như HUD mờ ở góc trên-trái sân khấu.
 - Không còn `#office` riêng.
 
@@ -40,7 +40,12 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 **Bộ nhớ** (2026-11-17, `Memory.tsx`): nút sách mở popover có hai phần. Phần **Facts** (chỉ hiện khi có fact, 2026-11-20) liệt kê fact sống của đồ thị bộ nhớ, mới trước: id, câu, `about`, ai ghi, nguồn; huy hiệu chữ `changed since` (file nguồn đã đổi) hoặc `waiting` (chờ cổng); hai nút chữ `Forget` (đóng fact, giữ làm lịch sử) và `Delete` (xoá hẳn, có hỏi `confirm`), gọi `POST /api/memory/facts/{id}/forget` và `DELETE /api/memory/facts/{id}`. Phần dưới là danh sách file auto memory, sửa hoặc xoá từng file; xem "Bộ nhớ của agent" trong [agents.md](agents.md).
 
-Ba popover (tìm, bộ nhớ, chuông) đóng cùng một cách: bấm ra ngoài hoặc Esc (`useDismiss` trong `Bell.tsx`).
+**Kết nối** (`Connections.tsx`): nút phích cắm cạnh nút bộ nhớ, mở popover có hai thẻ Telegram và Discord, cùng chạy lệnh `/telegram` và `/discord` qua `POST /api/connections/<app>` `{command}` → `{reply, status}`. App giữ `GET /api/connections` (`{telegram: Status, discord: Status}`, id là chuỗi, không có token), tải lại khi mở trang, mỗi 2 giây khi popover mở, và khi stream đẩy `{type: "connections"}`; tin này App bắt ngay ở `onmessage`, không vào `msgs`, transcript hay office. 404 (company server) thì ẩn nút.
+- Thẻ chưa nối: các bước cài kèm link (@BotFather; Developer Portal), ô token `type=password` `autocomplete=off`, nút Connect. Token chỉ nằm trong state của ô, xoá ngay khi gửi, không vào `localStorage`; câu trả lời (vd. token bị từ chối) hiện dưới ô.
+- Thẻ đã nối: `@name` và on/off hoặc lỗi cuối; "How to reach" (link `t.me`, hoặc link mời Discord kèm cách nhắn bot); hộp Bot và Reports (`on|off`, `reports on|off`); "Waiting for you" với Ignore và Allow (`ignore|allow <id>`); "Can talk" với Remove (`deny <id>`); Disconnect có `confirm`.
+- Số trên nút = số yêu cầu đang chờ. Palette lệnh vẫn có `/telegram` và `/discord`, gợi ý thêm "or Connections in the header".
+
+Bốn popover (tìm, bộ nhớ, kết nối, chuông) đóng cùng một cách: bấm ra ngoài hoặc Esc (`useDismiss` trong `Bell.tsx`).
 
 ## Icon = asset
 
@@ -100,6 +105,7 @@ Một chỗ cho mọi thứ đang muốn con người, dù đang mở chat nào.
 - **For your info**: ghi chú có `at` của các chat trong `FEEDS` (`web:inbox`, `web:routines`).
   Chưa đọc cho tới khi tab này đã được nhìn rồi đóng danh sách, hoặc chat đó đang ở trên màn hình.
 - **Done**: ghi chú đã đọc, feature dừng đã mở, và feature đã `deployed`.
+- Mỗi yêu cầu của người lạ (từ `Connections`) là một dòng trong Needs you: "<name> wants to chat on <App>" kèm câu đầu; bấm thì mở bảng Connections. Hết khi yêu cầu được Allow hoặc Ignore.
 - Số trên chuông = Needs you + For your info. Số trên tiêu đề tab trình duyệt vẫn là số cổng đang chờ.
 - Bấm một cổng: `App.openGate` đặt `front` = feature đó (phiếu ở `gate-dock` ưu tiên `front`) và mở chat sở hữu nó.
   Bấm ghi chú hoặc feature: mở chat của nó.

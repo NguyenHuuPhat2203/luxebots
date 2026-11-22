@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { ago } from "./ChatList";
 import Icon from "./Icon";
-import { FEEDS, type Feature, type Msg } from "./types";
+import { FEEDS, type Connections, type Feature, type Msg } from "./types";
 
 /** A popover's dismissal: while `open`, a click outside `box` or Escape calls `close` (the
  *  latest one, so it may read fresh state). */
@@ -34,8 +34,9 @@ type Tab = (typeof TABS)[number][0];
 type Row = { key: string; head: string; sub: string; when: string; fresh: boolean; open: () => void };
 
 /** The bell: one place for what wants the human, whichever chat is open.
- *  - Needs you: gates waiting for an answer (until answered) and features that stopped on
- *    their own (until opened once).
+ *  - Needs you: gates waiting for an answer (until answered), features that stopped on
+ *    their own (until opened once) and strangers waiting for Allow on a chat app (`conns`;
+ *    a click opens the Connections panel through `onRequest`).
  *  - For your info: what the inbox and the routines posted, unread until this tab has been
  *    looked at or their chat is the one on screen.
  *  - Done: the same things afterwards, and the features that were deployed.
@@ -46,6 +47,8 @@ function Bell(p: {
   selected: string;
   onChat: (chat: string) => void;
   onGate: (f: Feature) => void;
+  conns: Connections | null;
+  onRequest: () => void;
 }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
@@ -105,9 +108,19 @@ function Bell(p: {
     const [head, sub = ""] = n.text.split("\n");
     return { key: "n" + n.id, head, sub: sub.replace(/^[•\s]+/, ""), when: ago(n.at), fresh, open: () => p.onChat(n.feature_id) };
   };
+  const requests = Object.values(p.conns ?? {}).flatMap((s) =>
+    s.requests.map((r): Row => ({
+      key: `r:${s.app}:${r.id}`,
+      head: `${r.name} wants to chat on ${s.app === "telegram" ? "Telegram" : "Discord"}`,
+      sub: r.text,
+      when: ago(r.at),
+      fresh: true,
+      open: p.onRequest,
+    })),
+  );
   const halted = p.features.filter((f) => f.state === "halted");
   const rows: Record<Tab, Row[]> = {
-    need: [...p.features.filter((f) => f.waiting).map(gate), ...halted.filter((f) => !acked.includes(f.id)).map((f) => stopped(f, true))],
+    need: [...p.features.filter((f) => f.waiting).map(gate), ...requests, ...halted.filter((f) => !acked.includes(f.id)).map((f) => stopped(f, true))],
     info: notes.filter((n) => n.at > seen).reverse().map((n) => note(n, true)),
     done: [
       ...notes.filter((n) => n.at <= seen).slice(-SHOWN).reverse().map((n) => note(n, false)),

@@ -65,3 +65,16 @@ export const ROUTINES = "web:routines";
 export const FEEDS: readonly string[] = [INBOX, ROUTINES];
 /** Subagents the lobby's developer may spawn (= agents.CREW). */
 export const CREW: readonly string[] = ["review", "test"];
+/** One bot connection, as GET /api/connections says it. Never holds the token. Ids are strings. */
+export type Status = {
+  app: "telegram" | "discord";
+  connected: boolean;
+  name: string;
+  link: string;
+  on: boolean;
+  reports: boolean;
+  error: string;
+  allow: { id: string; name: string }[];
+  requests: { id: string; name: string; text: string; at: number }[]; // `at`: unix s
+};
+export type Connections = Record<Status["app"], Status>;
