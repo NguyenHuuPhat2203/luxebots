@@ -35,6 +35,7 @@ Quay lại [core.md](core.md).
 - `/logout` đăng xuất cách đang dùng.
 - Mỗi lệnh `claude` một lần (`auth status`, `auth logout`) chạy qua `proc.exec`: hết 30 giây thì dừng cả cây tiến trình và báo `TimeoutError`; kết quả có cả mã thoát lẫn output. `auth logout` thoát khác 0 thì `setApiKey` ném lỗi (`claude auth logout exited with code N: …`) và không ghi key, để không có hai credential cùng lúc.
 - `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây (mỗi tin chat đều hỏi, mỗi lần hỏi chạy một process `claude`). `setApiKey`, `dropApiKey`, `submitCode` và `logout` xoá phần nhớ và tăng một bộ đếm thế hệ: một lần hỏi bắt đầu trước khi credential đổi vẫn trả câu trả lời của nó nhưng không lưu, nên câu trả lời cũ không sống thêm 30 giây; `status()` luôn hỏi lại.
+- `ClaudeAuth(configDir, {cliTimeoutMs?, bin?})`: `bin` là hàm tìm file chạy `claude` (mặc định bản đi kèm SDK; là hàm để thiếu gói chỉ lỗi khi dùng), `run` và `startLogin` đều gọi `this.bin()`. Test đưa một `claude` giả qua đây, không còn đụng thành viên private.
 - Lệnh `/` không vào log, không echo key.
 - `/v1/chat/completions` từ chối tin bắt đầu bằng `/login`, `/code` hoặc chứa `sk-ant-` (400), và cho biết Copilot có thể đã gửi tin đầu lên GitHub để đặt tiêu đề (xem [vscode.md](vscode.md)); Agent mode bọc tin trong `<userRequest>`, server chỉ lấy phần đó.
 

@@ -13,10 +13,10 @@
  */
 import { randomInt } from "node:crypto";
 import { abortable, isAbort, sleep } from "../aio.ts";
-import { errorText, isOSError, type Json, pieces } from "../compat.ts";
+import { errorText, isOSError, type Json } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
-import { ChatBridge, DIGITS, type Hub, type Out } from "./chat_bridge.ts";
+import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
 
 export const PREFIX = "telegram:";
 const UPDATES = ["message", "callback_query", "stopped_message_generation"];
@@ -88,9 +88,9 @@ export class TelegramChat extends ChatBridge<number> {
   constructor(root: string, hub: Hub, bot: (token: string) => BotApi = (t) => new Bot(t)) {
     super(root, hub, "telegram");
     this.make = bot;
-    this.bot = this.config.token ? bot(this.config.token) : null;
-    if (!this.config.link && this.config.name) {
-      this.config.link = `https://t.me/${this.config.name}`;
+    this.bot = this.file.token ? bot(this.file.token) : null;
+    if (!this.file.link && this.file.name) {
+      this.file.relink(`https://t.me/${this.file.name}`);
     }
   }
 
@@ -111,7 +111,7 @@ export class TelegramChat extends ChatBridge<number> {
 
   protected async serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
-      if (!(this.bot && this.config.on)) {
+      if (!(this.bot && this.file.on)) {
         await sleep(2000, signal);
         continue;
       }
@@ -125,11 +125,11 @@ export class TelegramChat extends ChatBridge<number> {
           }),
           signal,
         );
-        if (this.error.startsWith("poll")) this.error = "";
+        this.clear("poll");
       } catch (e) {
         if (isAbort(e)) throw e;
         // offline, a bad answer: poll again later
-        this.error = `poll: ${errorText(e)}`;
+        this.fail("poll", errorText(e));
         await sleep(5000, signal);
         continue;
       }
@@ -152,21 +152,18 @@ export class TelegramChat extends ChatBridge<number> {
         const s = u.stopped_message_generation;
         let chat = PREFIX + String(s.chat.id);
         if (s.message_thread_id) chat += `-${s.message_thread_id}`;
-        if (this.config.allow.includes(s.chat.id)) this.stop(chat);
+        if (this.allowed(s.chat.id)) this.stop(chat);
       }
     } catch (e) {
       // one bad update must not stop the bot
-      this.error = `event: ${errorText(e)}`;
-      try {
-        if (u.message) {
+      const m = u.message;
+      await this.failed(e, async () => {
+        if (m)
           await this.call("sendMessage", 30, {
-            chat_id: u.message.chat.id,
+            chat_id: m.chat.id,
             text: `failed: ${errorText(e)}`,
           });
-        }
-      } catch {
-        // the chat cannot be told either
-      }
+      });
     }
   }
 
@@ -194,7 +191,7 @@ export class TelegramChat extends ChatBridge<number> {
     const data = cb.data || "";
     const msg: Partial<TMessage> = cb.message || {};
     await this.call("answerCallbackQuery", 30, { callback_query_id: cb.id });
-    if (!this.config.allow.includes(cb.from.id)) return;
+    if (!this.allowed(cb.from.id)) return;
     const slip = this.takeSlip(data.slice(1));
     if (msg.chat) {
       // the buttons go: one answer per slip
@@ -237,11 +234,14 @@ export class TelegramChat extends ChatBridge<number> {
 
   // -- out ------------------------------------------------------------------------------
 
-  protected split(text: string): string[] {
-    return pieces(text, LIMIT);
-  }
+  protected readonly limit = LIMIT;
 
-  protected async writing(chat: string, out: Out, tail: string, running: boolean): Promise<void> {
+  protected async writing(
+    chat: string,
+    slipNext: boolean,
+    tail: string,
+    running: boolean,
+  ): Promise<void> {
     let draft = this.drafts.get(chat);
     if (draft === undefined) {
       draft = { id: 0, text: null, at: 0 };
@@ -249,7 +249,7 @@ export class TelegramChat extends ChatBridge<number> {
     }
     if (running && !draft.id) draft.id = randomInt(1, 2 ** 31);
     else if (!running) draft.id = 0;
-    if (running && out.slips.length === 0) {
+    if (running && !slipNext) {
       const now = performance.now() / 1000;
       if (tail !== draft.text || now - draft.at > DRAFT_EVERY) {
         const [cid, topic] = where(chat);

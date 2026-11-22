@@ -17,9 +17,9 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 `/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi, xử lý một update (`event: …`) hay gửi, và `waiting:` khi có yêu cầu), `deny <id>`, `ignore <id>`, `disconnect`, `on`/`off`, `reports on|off`.
 
 **Nhận** (`TelegramChat.run`, chạy trong `lifespan` cạnh đồng hồ inbox/routine):
-- Long polling `getUpdates` (`timeout` 10 s): không cần URL công khai, không thư viện mới (`fetch` của Node, như `slack.ts`; mỗi lời gọi nhận `AbortSignal` hết hạn sau thời gian chờ). `Bot.call` nhận thời gian chờ HTTP là `wait`, để `timeout` là tham số của Telegram (bản đầu trùng tên, vòng poll chết ngay lần gọi đầu mà không báo; test `test_the_bot_polls_and_answers_while_the_server_runs` chạy chính vòng này).
+- Long polling `getUpdates` (`timeout` 10 s): không cần URL công khai, không thư viện mới (`fetch` của Node, như `slack.ts`; `Bot` nhận `fetchFn` như `Rest` của Discord, và mỗi lời gọi nhận `AbortSignal` hết hạn sau thời gian chờ). `Bot.call` trả `unknown` và nhận thời gian chờ HTTP là `wait`, để `timeout` là tham số của Telegram (bản đầu trùng tên, vòng poll chết ngay lần gọi đầu mà không báo; test `test_the_bot_polls_and_answers_while_the_server_runs` chạy chính vòng này; token không bao giờ có trong lỗi, test `test_bot_calls_return_result_and_errors_name_telegrams_words_without_the_token`).
 - Không lỗi nào dừng được bot: poll lỗi (mất mạng, token sai) thì thử lại sau 5 s; một update, một message hay một lần gửi lỗi thì bỏ qua cái đó và ghi vào lỗi gần nhất. Gọi thật Bot API với token giả: `poll: Telegram answered 401 Unauthorized`, vòng vẫn chạy.
-- Chỉ chat riêng của user được phép. Người lạ thành yêu cầu chờ chủ bấm Allow hay Ignore (xem "Người lạ thành yêu cầu" ở phần Discord, chung cho cả hai); tên là `first_name last_name`, hay `@username`, hay id. `link` là `https://t.me/<name>` (config cũ có `name` mà chưa có `link` được điền lúc khởi tạo).
+- Chỉ chat riêng của user được phép. Người lạ thành yêu cầu chờ chủ bấm Allow hay Ignore (xem "Người lạ thành yêu cầu" ở phần Discord, chung cho cả hai); tên là `first_name last_name`, hay `@username`, hay id. `link` là `https://t.me/<name>` (config cũ có `name` mà chưa có `link` được điền và ghi vào file lúc khởi tạo).
 - Chat `telegram:<chat_id>`; topic trong chat riêng (chế độ topic của bot) là `telegram:<chat_id>-<topic_id>`. `chatSource(channel, apps)` trả `"telegram"` (tên app trong map `apps`), web UI liệt kê như chat thường.
 - Chữ: giống `POST /api/lobby` (dòng `human` vào log, `Lobby.tell` khi developer đang làm, không thì `Lobby.say`). Ảnh: ảnh lớn nhất qua `getFile`, caption là chữ.
 - Project = project đang active của web UI; `/repo` liệt kê repo đã mở, `/repo <n>` đổi (web UI đổi theo).
@@ -53,7 +53,9 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 - `ignore <id>`: yêu cầu mất, không nhắn gì; người đó im tới hết lần chạy server này, kể cả khi yêu cầu có từ trước khi khởi động lại. `deny <id>`: bỏ khỏi `allow` và `names`.
 - `disconnect`: quên token, tên, link và client (`drop`), xoá các yêu cầu đang chờ (thẻ chưa nối không hiện được, bot mới không nhắn chào được), tắt bot; `allow` và `names` ở lại cho token sau.
 - Người được phép mà chưa có tên trong `names` thì tên được ghi lại. `/<app>` không đối số thêm `; waiting: <name> (<id>), …`.
-- `status()` (`Status`, id luôn là chuỗi) là thứ bảng Connections hiển thị: không bao giờ có token và không có `chat` của yêu cầu. `Hub.changed()` được gọi sau mỗi lần `save` (yêu cầu, `allow`, `names` hay một lệnh đổi config) để server báo web UI. Hook của app: `who`, `connect` trả `{name, link}`, `drop`.
+- `status()` (`Status`, id luôn là chuỗi) là thứ bảng Connections hiển thị: không bao giờ có token và không có `chat` của yêu cầu. `Hub.changed()` được gọi sau mỗi lần ghi file (yêu cầu, `allow`, `names` hay một lệnh đổi config) để server báo web UI. Hook của app: `who`, `connect` trả `{name, link}`, `drop`.
+- File config và danh sách user nằm trong `BotFile<Id>` (cùng `chat_bridge.ts`): token, tên, link, `on`, `reports`, `allow`, `names`, yêu cầu, và `strangers` trong bộ nhớ. `knock` cho biết một tin là của người được phép (`in`), của người lạ lần đầu (`asked`) hay lặp lại (`quiet`); `answer(allow|deny|ignore, id)`, `connected`, `disconnected`, `set` đổi và ghi file. `ChatBridge` chỉ đọc câu lệnh `/<app>`, gửi lời chào và định tuyến; test danh sách user chỉ cần `new BotFile(file, () => {})`.
+- Lỗi gần nhất là một chỗ duy nhất (`kind` là `poll`, `gateway`, `event`, `send` hay `follow`, cộng chữ), `error` đọc ra `<kind>: <chữ>`. `clear(kind)` chỉ xoá lỗi đúng loại đó; vòng theo dõi Gateway của Discord không ghi đè một lỗi `send:` hay `event:` đang hiện.
 
 **Cài:**
 1. Tạo ứng dụng và bot trong Discord developer portal. Không cần intent đặc quyền nào và không cần Interactions Endpoint URL (nút và modal đến qua Gateway).
@@ -88,7 +90,7 @@ Server không biết tên app nào: nó giữ `Chats.apps: ReadonlyMap<string, C
 | web | `Connections`, `Bell`, `Sidebar` lặp qua `GET /api/connections` và dùng `Status.label` |
 
 Để thêm app thứ ba:
-1. Viết một lớp con của `ChatBridge<Id>` (các móc `serve`, `sendText`, `split`, `writing`, `sendSlip`, `reportChat`, `parseUser`, `connect`, `drop`, `noBot`, `hello`; tên truyền cho `super`). File config là `<home>/<tên>.json`.
+1. Viết một lớp con của `ChatBridge<Id>` (các móc `serve`, `sendText`, `limit` (số ký tự một tin; `split` ở lớp cha dùng nó), `writing(chat, slipNext, tail, running)`, `sendSlip`, `reportChat`, `parseUser`, `connect`, `drop`, `noBot`, `hello`; tên truyền cho `super`). File config là `<home>/<tên>.json`. Lớp con ghi lỗi bằng `fail(kind, text)` và xoá bằng `clear(kind)`, báo lỗi một sự kiện bằng `failed(e, tell)`, hỏi quyền bằng `allowed(id)`.
 2. Thêm bridge vào danh sách trong `cli.ts` (`makeChats`): `[new TelegramChat(root, hub), new DiscordChat(root, hub), new MyChat(root, hub)]`; khoá của map là `bridge.name`.
 3. Tuỳ chọn: một hàng trong `COMMANDS` nếu muốn câu mô tả riêng (không có thì palette hiện "chat from <nhãn>"); các bước lấy token và lời nhắc cách tới bot ở `APPS` của `web/src/Connections.tsx` (không có thì thẻ hiện các bước chung); `OPENS` trong `web/src/types.ts` nếu muốn `/<tên>` trơn mở tab Connections.
 

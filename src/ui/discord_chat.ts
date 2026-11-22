@@ -13,10 +13,10 @@
  * the VS Code path.
  */
 import { sleep } from "../aio.ts";
-import { errorText, isOSError, type Json, pieces } from "../compat.ts";
+import { errorText, isOSError, type Json } from "../compat.ts";
 import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import type { Image } from "../domain.ts";
-import { ChatBridge, DIGITS, type Hub, type Out } from "./chat_bridge.ts";
+import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
 
 export const PREFIX = "discord:";
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
@@ -25,7 +25,12 @@ const RESTART =
 
 /** What the bridge needs of the REST client (tests pass a fake). */
 export interface RestApi {
-  call(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Json>;
+  call(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<Json | undefined>;
   download(url: string, signal?: AbortSignal): Promise<Uint8Array>;
 }
 
@@ -94,7 +99,7 @@ export class DiscordChat extends ChatBridge<string> {
 
   /** The invite link (when known) and the steps: a new token's reply and the status carry them. */
   protected override get reach(): string {
-    const link = this.config.link;
+    const link = this.file.link;
     return `${link ? `Invite link: ${link}\nOpen it and add` : "Add"}${REACH}`;
   }
 
@@ -110,7 +115,7 @@ export class DiscordChat extends ChatBridge<string> {
     this.makeRest = parts.rest ?? ((t) => new Rest(t));
     this.makeGateway = parts.gateway ?? ((t, on) => new Gateway(t, DIRECT_MESSAGES, on));
     this.clock = parts.clock ?? (() => performance.now());
-    this.token = this.config.token;
+    this.token = this.file.token;
     this.rest = this.token ? this.makeRest(this.token) : null;
   }
 
@@ -129,32 +134,32 @@ export class DiscordChat extends ChatBridge<string> {
   protected async serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       const rest = this.rest;
-      if (!(rest && this.config.on)) {
+      if (!(rest && this.file.on)) {
         await sleep(2000, signal);
         continue;
       }
-      if (this.error.startsWith("gateway")) this.error = "";
+      this.clear("gateway");
       const end = new AbortController();
       const abort = () => end.abort();
       signal.addEventListener("abort", abort);
       const gateway = this.makeGateway(this.token, (type, data) => this.event(type, data));
       const watch = setInterval(() => {
-        if (this.rest !== rest || !this.config.on) end.abort();
-        // a drop it is retrying shows in /discord while it lasts
-        const live = gateway.error ? `gateway: ${gateway.error}` : "";
-        if (live || this.error.startsWith("gateway")) this.error = live;
+        if (this.rest !== rest || !this.file.on) end.abort();
+        // a drop it is retrying shows in /discord while it lasts, unless a send failed meanwhile
+        if (gateway.error) this.fail("gateway", gateway.error, false);
+        else this.clear("gateway");
       }, 500);
       try {
         await gateway.run(end.signal);
       } finally {
         clearInterval(watch);
         signal.removeEventListener("abort", abort);
-        if (this.error.startsWith("gateway")) this.error = "";
+        this.clear("gateway");
       }
       if (signal.aborted) return;
       // the run ends for good only on abort or a fatal close: a wrong token, retrying cannot help
       if (gateway.error && !end.signal.aborted) {
-        this.error = `gateway: ${gateway.error}`;
+        this.fail("gateway", gateway.error);
         while (this.rest === rest) await sleep(2000, signal);
       }
     }
@@ -175,14 +180,9 @@ export class DiscordChat extends ChatBridge<string> {
     try {
       await this.message(d);
     } catch (e) {
-      this.error = `event: ${errorText(e)}`;
-      if (d.channel_id) {
-        try {
-          await this.post(String(d.channel_id), `failed: ${errorText(e)}`);
-        } catch {
-          // the chat cannot be told either
-        }
-      }
+      await this.failed(e, async () => {
+        if (d.channel_id) await this.post(String(d.channel_id), `failed: ${errorText(e)}`);
+      });
     }
   }
 
@@ -191,7 +191,7 @@ export class DiscordChat extends ChatBridge<string> {
     try {
       await this.interaction(d as Interaction);
     } catch (e) {
-      this.error = `event: ${errorText(e)}`;
+      this.fail("event", errorText(e));
     }
   }
 
@@ -222,7 +222,7 @@ export class DiscordChat extends ChatBridge<string> {
   }
 
   /** The one answer an interaction takes (type: 6 defer, 7 update, 9 modal, 4 message). */
-  private answer(d: Interaction, type: number, data?: Json): Promise<Json> {
+  private answer(d: Interaction, type: number, data?: Json): Promise<Json | undefined> {
     return this.api().call("POST", `/interactions/${d.id}/${d.token}/callback`, { type, data });
   }
 
@@ -254,7 +254,7 @@ export class DiscordChat extends ChatBridge<string> {
       return;
     }
     const user = String(d.user?.id ?? d.member?.user?.id ?? "");
-    if (!this.config.allow.includes(user)) {
+    if (!this.allowed(user)) {
       await this.answer(d, 4, { content: "not allowed", flags: 64 });
       return;
     }
@@ -321,9 +321,7 @@ export class DiscordChat extends ChatBridge<string> {
 
   // -- out ------------------------------------------------------------------------------
 
-  protected split(text: string): string[] {
-    return pieces(text, LIMIT);
-  }
+  protected readonly limit = LIMIT;
 
   private async post(
     channel: string,
@@ -337,7 +335,12 @@ export class DiscordChat extends ChatBridge<string> {
     })) as { id: string };
   }
 
-  private edit(channel: string, id: string, content: string, components: Json[]): Promise<Json> {
+  private edit(
+    channel: string,
+    id: string,
+    content: string,
+    components: Json[],
+  ): Promise<Json | undefined> {
     return this.api().call("PATCH", `/channels/${channel}/messages/${id}`, {
       content,
       allowed_mentions: NO_MENTION,
@@ -365,7 +368,12 @@ export class DiscordChat extends ChatBridge<string> {
     await this.post(this.channel(chat), text);
   }
 
-  protected async writing(chat: string, _out: Out, tail: string, running: boolean): Promise<void> {
+  protected async writing(
+    chat: string,
+    _slipNext: boolean,
+    tail: string,
+    running: boolean,
+  ): Promise<void> {
     const live = this.lives.get(chat);
     const now = this.clock();
     try {
@@ -386,7 +394,7 @@ export class DiscordChat extends ChatBridge<string> {
     } catch (e) {
       // a preview: the messages themselves come later
       if (!isOSError(e)) throw e;
-      this.error = `send: ${errorText(e)}`;
+      this.fail("send", errorText(e));
     }
   }
 

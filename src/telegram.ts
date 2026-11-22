@@ -10,9 +10,11 @@ export const LIMIT = 3500; // characters per message; Telegram takes 4096 after 
 
 export class Bot {
   private token: string;
+  private fetchFn: typeof fetch;
 
-  constructor(token: string) {
+  constructor(token: string, fetchFn: typeof fetch = fetch) {
     this.token = token;
+    this.fetchFn = fetchFn;
   }
 
   /**
@@ -20,11 +22,10 @@ export class Bot {
    * `timeout`); `wait` = seconds before giving up. OSError says why it failed, in
    * Telegram's words when it answered (`Unauthorized`, `chat not found`).
    */
-  // biome-ignore lint/suspicious/noExplicitAny: Telegram's `result` is whatever the method returns
-  async call(method: string, wait = 30, params: Record<string, unknown> = {}): Promise<any> {
+  async call(method: string, wait = 30, params: Record<string, unknown> = {}): Promise<unknown> {
     let res: Response;
     try {
-      res = await fetch(`${API}/bot${this.token}/${method}`, {
+      res = await this.fetchFn(`${API}/bot${this.token}/${method}`, {
         method: "POST",
         body: JSON.stringify(params),
         headers: { "Content-Type": "application/json" },
@@ -46,9 +47,9 @@ export class Bot {
   }
 
   async download(fileId: string): Promise<Uint8Array> {
-    const file = await this.call("getFile", 30, { file_id: fileId });
+    const file = (await this.call("getFile", 30, { file_id: fileId })) as { file_path: string };
     try {
-      const res = await fetch(`${API}/file/bot${this.token}/${file.file_path}`, {
+      const res = await this.fetchFn(`${API}/file/bot${this.token}/${file.file_path}`, {
         signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok) throw new Error(res.statusText);

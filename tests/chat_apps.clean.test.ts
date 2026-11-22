@@ -25,9 +25,7 @@ class Matrix extends ChatBridge<string> {
   }
   protected async serve(): Promise<void> {}
   protected async sendText(): Promise<void> {}
-  protected split(text: string): string[] {
-    return [text];
-  }
+  protected readonly limit = 4000;
   protected async writing(): Promise<void> {}
   protected async sendSlip(): Promise<void> {}
   protected reportChat(user: string): string {

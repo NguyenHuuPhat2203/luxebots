@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Handle, isAbort, sleep } from "../aio.ts";
-import { errorText, isOSError, resolveReal } from "../compat.ts";
+import { errorText, isOSError, pieces, resolveReal } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/index.ts";
@@ -90,33 +90,22 @@ export type Ask = {
   text: string;
 };
 
-export abstract class ChatBridge<Id extends string | number> {
-  readonly config: Config<Id>;
-  error = ""; // the last thing that failed: a poll (cleared by the next), a send
-  readonly outs = new Map<string, Out>();
-
-  protected readonly hub: Hub;
-  readonly name: string; // "telegram": the file, the command and the chats' prefix
-  readonly label: string; // "Telegram": what a user reads
-  protected readonly prefix: string; // "telegram:"
-
+/**
+ * One bot's file, `<root>/<name>.json`: its token and name, on/off, the users allowed, the
+ * strangers waiting and what each is called. Every change is written and reported to `changed`.
+ */
+export class BotFile<Id extends string | number> {
   private readonly file: string;
-  private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
-  // ponytail: in memory, a slip from before a restart answers "use /approve"
-  private readonly slips = new Map<string, [Project, string, Ask]>();
-  private readonly rejecting = new Map<string, [Project, Ask]>(); // chat -> slip
-  private readonly strangers = new Set<Id>();
+  private readonly changed: () => void;
+  private readonly config: Config<Id>;
+  private readonly strangers = new Set<Id>(); // asked this run: silent after the first message
 
-  /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
-  protected constructor(root: string, hub: Hub, name: string) {
-    this.hub = hub;
-    this.name = name;
-    this.label = name[0].toUpperCase() + name.slice(1);
-    this.prefix = `${name}:`;
-    this.file = path.join(root, `${name}.json`);
-    const saved = (
-      existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf-8")) : {}
-    ) as Partial<Config<Id>>;
+  constructor(file: string, changed: () => void) {
+    this.file = file;
+    this.changed = changed;
+    const saved = (existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : {}) as Partial<
+      Config<Id>
+    >;
     this.config = {
       token: saved.token ?? "",
       name: saved.name ?? "",
@@ -127,6 +116,183 @@ export abstract class ChatBridge<Id extends string | number> {
       names: saved.names ?? {},
       requests: saved.requests ?? [],
     };
+  }
+
+  get token(): string {
+    return this.config.token;
+  }
+  get name(): string {
+    return this.config.name;
+  }
+  get link(): string {
+    return this.config.link;
+  }
+  get on(): boolean {
+    return this.config.on;
+  }
+  get reports(): boolean {
+    return this.config.reports;
+  }
+  get allow(): readonly Id[] {
+    return this.config.allow;
+  }
+  get requests(): readonly Request[] {
+    return this.config.requests;
+  }
+
+  /**
+   * A message of `user`: "in" for an allowed one (a name is kept), "asked" for a stranger's
+   * first, now kept as a request, "quiet" for any later one.
+   */
+  knock(user: Id, who: string, text: string, chat: string): "in" | "asked" | "quiet" {
+    const c = this.config;
+    if (!c.allow.includes(user)) {
+      if (this.strangers.has(user)) return "quiet";
+      this.strangers.add(user);
+      if (c.requests.some((r) => r.id === String(user))) return "quiet"; // still waiting, from before a restart
+      c.requests.push({
+        id: String(user),
+        name: who,
+        text: text.trim().slice(0, 200) || "(a photo)",
+        at: Math.trunc(Date.now() / 1000),
+        chat,
+      });
+      if (c.requests.length > MAX_REQUESTS) c.requests.splice(0, c.requests.length - MAX_REQUESTS);
+      this.save();
+      return "asked";
+    }
+    if (!c.names[String(user)] && who) {
+      c.names[String(user)] = who;
+      this.save();
+    }
+    return "in";
+  }
+
+  /** `allow`, `deny` or `ignore` for `id`: its request, if it had one, which is now gone. */
+  answer(verb: "allow" | "deny" | "ignore", id: Id): Request | undefined {
+    const c = this.config;
+    const key = String(id);
+    const request = c.requests.find((r) => r.id === key);
+    c.requests = c.requests.filter((r) => r.id !== key);
+    if (verb === "ignore") {
+      this.strangers.add(id); // a request from before a restart: silent for the rest of this run too
+      this.save();
+      return request;
+    }
+    if (verb === "allow") this.strangers.delete(id); // removed later, they ask again
+    if (verb === "allow" && !c.allow.includes(id)) c.allow.push(id);
+    else if (verb === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
+    if (verb === "deny") delete c.names[key];
+    else if (request) c.names[key] = request.name;
+    this.save();
+    return request;
+  }
+
+  /** A token the app accepted: the bot is on. */
+  connected(token: string, name: string, link: string): void {
+    const c = this.config;
+    c.token = token;
+    c.name = name;
+    c.link = link;
+    c.on = true;
+    this.save();
+  }
+
+  /** No bot any more; its users stay for the next token. */
+  disconnected(): void {
+    const c = this.config;
+    c.token = "";
+    c.name = "";
+    c.link = "";
+    c.requests = []; // a card with no bot cannot show them, a new bot cannot greet them
+    this.strangers.clear();
+    c.on = false;
+    this.save();
+  }
+
+  /** The link to a bot saved from before links were kept. */
+  relink(link: string): void {
+    this.config.link = link;
+    this.save();
+  }
+
+  set(field: "on" | "reports", v: boolean): void {
+    this.config[field] = v;
+    this.save();
+  }
+
+  /** The users and the waiting requests, as the web UI shows them. */
+  rows(): Pick<BotStatus, "allow" | "requests"> {
+    const c = this.config;
+    return {
+      allow: c.allow.map((id) => ({ id: String(id), name: c.names[String(id)] ?? "" })),
+      requests: c.requests.map(({ id, name, text, at }) => ({ id, name, text, at })),
+    };
+  }
+
+  private save(): void {
+    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
+    this.changed();
+  }
+}
+
+type Failure = { kind: "poll" | "gateway" | "event" | "send" | "follow"; text: string };
+
+export abstract class ChatBridge<Id extends string | number> {
+  readonly outs = new Map<string, Out>();
+
+  protected readonly hub: Hub;
+  protected readonly file: BotFile<Id>;
+  readonly name: string; // "telegram": the file, the command and the chats' prefix
+  readonly label: string; // "Telegram": what a user reads
+  protected readonly prefix: string; // "telegram:"
+
+  /** The last thing that failed: a poll (cleared by the next), a send, an event; one at a time. */
+  private failure: Failure | null = null;
+  private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
+  // ponytail: in memory, a slip from before a restart answers "use /approve"
+  private readonly slips = new Map<string, [Project, string, Ask]>();
+  private readonly rejecting = new Map<string, [Project, Ask]>(); // chat -> slip
+
+  /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
+  protected constructor(root: string, hub: Hub, name: string) {
+    this.hub = hub;
+    this.name = name;
+    this.label = name[0].toUpperCase() + name.slice(1);
+    this.prefix = `${name}:`;
+    this.file = new BotFile(path.join(root, `${name}.json`), () => hub.changed());
+  }
+
+  /** What failed last, as `<kind>: <text>`; "" when nothing did. */
+  get error(): string {
+    return this.failure ? `${this.failure.kind}: ${this.failure.text}` : "";
+  }
+
+  /** Record a failure; with `overwrite` false, one of another kind that shows stays. */
+  protected fail(kind: Failure["kind"], text: string, overwrite = true): void {
+    if (overwrite || this.failure === null || this.failure.kind === kind) {
+      this.failure = { kind, text };
+    }
+  }
+
+  /** Forget the failure when it is of this kind. */
+  protected clear(kind: Failure["kind"]): void {
+    if (this.failure?.kind === kind) this.failure = null;
+  }
+
+  /** A failure of one event, told to its chat by `tell`; never stops the bot. */
+  protected async failed(e: unknown, tell: () => Promise<void>): Promise<void> {
+    this.fail("event", errorText(e));
+    try {
+      await tell();
+    } catch {
+      // the chat cannot be told either
+    }
+  }
+
+  /** True for an allowed user. */
+  protected allowed(id: Id): boolean {
+    return this.file.allow.includes(id);
   }
 
   // -- hooks: what a transport brings ---------------------------------------------------
@@ -145,17 +311,26 @@ export abstract class ChatBridge<Id extends string | number> {
    * forgets it, so a finished part or the final reply never shows twice.
    */
   protected abstract sendText(chat: string, text: string): Promise<void>;
-  /** `text` cut into messages the app takes. */
-  protected abstract split(text: string): string[];
+  /** `text` cut into messages the app takes: at most `limit` characters each. */
+  protected split(text: string): string[] {
+    return pieces(text, this.limit);
+  }
+  /** Characters per message the app takes. */
+  protected abstract readonly limit: number;
   /**
    * What a turn that runs shows while it is written: `tail` is its last, unfinished piece;
    * `running` false = it ended. Called on every flush, after the whole messages went (so a
-   * `sendText` may have just taken over the live message); `out.slips` not empty = a slip goes
-   * next, show nothing. A transport with a live message opens a new one here for the new tail
-   * when it needs one, and on a turn's end with nothing left to send closes the live message
-   * itself (final content, buttons gone).
+   * `sendText` may have just taken over the live message); `slipNext` = a slip goes next, show
+   * nothing. A transport with a live message opens a new one here for the new tail when it
+   * needs one, and on a turn's end with nothing left to send closes the live message itself
+   * (final content, buttons gone).
    */
-  protected abstract writing(chat: string, out: Out, tail: string, running: boolean): Promise<void>;
+  protected abstract writing(
+    chat: string,
+    slipNext: boolean,
+    tail: string,
+    running: boolean,
+  ): Promise<void>;
   /** A slip out (`parts` is never empty) with Approve / Reject buttons answered by `key`. */
   protected abstract sendSlip(chat: string, parts: string[], key: string): Promise<void>;
   /** The chat that takes `user`'s digests and reports (a DM may need to be opened first). */
@@ -249,33 +424,15 @@ export abstract class ChatBridge<Id extends string | number> {
     return why && `luxebots: ${why}, not ${this.label}: it would keep it on its servers.`;
   }
 
-  /** True for an allowed user. A stranger is kept as a request (once) and told so; a name is kept. */
+  /** True for an allowed user; a stranger is kept as a request (once) and told so. */
   private async admit(m: Incoming<Id>): Promise<boolean> {
-    const user = m.user;
-    const c = this.config;
-    if (!c.allow.includes(user)) {
-      if (this.strangers.has(user)) return false;
-      this.strangers.add(user);
-      if (c.requests.some((r) => r.id === String(user))) return false; // still waiting, from before a restart
-      c.requests.push({
-        id: String(user),
-        name: m.who,
-        text: m.text.trim().slice(0, 200) || "(a photo)",
-        at: Math.trunc(Date.now() / 1000),
-        chat: m.chat,
-      });
-      if (c.requests.length > MAX_REQUESTS) c.requests.splice(0, c.requests.length - MAX_REQUESTS);
-      this.save();
+    const seen = this.file.knock(m.user, m.who, m.text, m.chat);
+    if (seen === "asked") {
       await m.reply(
         "luxebots: I asked the owner of this bot to let you in. You will get a message here when they do.",
       );
-      return false;
     }
-    if (!c.names[String(user)] && m.who) {
-      c.names[String(user)] = m.who;
-      this.save();
-    }
-    return true;
+    return seen === "in";
   }
 
   /** A `/` command typed in a chat: a pending Reject reason is dropped, then the command runs. */
@@ -382,7 +539,7 @@ export abstract class ChatBridge<Id extends string | number> {
         const c = new AbortController();
         this.pumps.set(p, c);
         this.pump(p, c.signal).catch((e) => {
-          this.error = `follow: ${errorText(e)}`;
+          this.fail("follow", errorText(e));
         });
       }
     }
@@ -397,7 +554,7 @@ export abstract class ChatBridge<Id extends string | number> {
           await this.take(p, msg);
         } catch (e) {
           // one odd message must not stop the rest
-          this.error = `follow: ${errorText(e)}`;
+          this.fail("follow", errorText(e));
         }
       }
     } catch (e) {
@@ -411,7 +568,7 @@ export abstract class ChatBridge<Id extends string | number> {
   private take(p: Project, msg: Msg): Promise<void> | void {
     const fid = msg.feature_id ?? "";
     if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
-      if (msg.type === "notify" && this.config.reports && this.connected) {
+      if (msg.type === "notify" && this.file.reports && this.connected) {
         return this.report(`\n${msg.text}\n`);
       }
       return;
@@ -436,7 +593,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   private async report(text: string): Promise<void> {
-    for (const user of this.config.allow) this.out(await this.reportChat(user)).text += text;
+    for (const user of this.file.allow) this.out(await this.reportChat(user)).text += text;
   }
 
   private async flushing(signal: AbortSignal): Promise<void> {
@@ -444,14 +601,14 @@ export abstract class ChatBridge<Id extends string | number> {
       while (true) {
         this.follow(); // every project built since the last tick, connected or not
         await sleep(1000, signal);
-        if (!(this.connected && this.config.on)) continue;
+        if (!(this.connected && this.file.on)) continue;
         for (const [chat, out] of [...this.outs]) {
           if (signal.aborted) return;
           try {
             await this.flush(chat, out);
           } catch (e) {
             // ponytail: dropped, not retried
-            this.error = `send: ${errorText(e)}`;
+            this.fail("send", errorText(e));
             out.text = "";
             out.slips = [];
           }
@@ -475,7 +632,7 @@ export abstract class ChatBridge<Id extends string | number> {
       running && parts.length > 0 && out.slips.length === 0 ? (parts.pop() as string) : "";
     for (const part of parts) await this.sendText(chat, part);
     out.text = tail;
-    await this.writing(chat, out, tail, running);
+    await this.writing(chat, out.slips.length > 0, tail, running);
     for (let s = out.slips.shift(); s !== undefined; s = out.slips.shift()) {
       const [p, ask] = s;
       const key = randomBytes(4).toString("hex");
@@ -491,16 +648,16 @@ export abstract class ChatBridge<Id extends string | number> {
 
   /** `/<name>`, typed in the web UI (the VS Code path refuses `token`). Never echoes the token. */
   async command(arg: string): Promise<string> {
-    const c = this.config;
+    const f = this.file;
     const w = arg.split(/\s+/).filter(Boolean);
     if (w.length === 0) {
       if (!this.connected) return this.noBot;
-      const who = c.allow.join(", ") || `nobody yet (/${this.name} allow <user id>)`;
+      const who = f.allow.join(", ") || `nobody yet (/${this.name} allow <user id>)`;
       const error = this.error ? `; last error: ${this.error}` : "";
-      const rows = c.requests.map((r) => `${r.name} (${r.id})`).join(", ");
+      const rows = f.requests.map((r) => `${r.name} (${r.id})`).join(", ");
       const waiting = rows ? `; waiting: ${rows}: /${this.name} allow <id> or ignore <id>` : "";
-      const line = `${this.label} @${c.name}: ${c.on ? "on" : "off"}, for ${who}; reports ${c.reports ? "on" : "off"}${waiting}${error}`;
-      return c.allow.length === 0 && this.reach ? `${line}. To reach it: ${this.reach}` : line;
+      const line = `${this.label} @${f.name}: ${f.on ? "on" : "off"}, for ${who}; reports ${f.reports ? "on" : "off"}${waiting}${error}`;
+      return f.allow.length === 0 && this.reach ? `${line}. To reach it: ${this.reach}` : line;
     }
     if (w[0] === "token" && w.length === 2) {
       let bot: { name: string; link: string };
@@ -510,26 +667,16 @@ export abstract class ChatBridge<Id extends string | number> {
         if (!isOSError(e)) throw e;
         return `token refused: ${errorText(e)}`;
       }
-      c.token = w[1];
-      c.name = bot.name;
-      c.link = bot.link;
-      c.on = true;
-      this.error = "";
-      this.save();
+      this.failure = null;
+      f.connected(w[1], bot.name, bot.link);
       return this.reach
-        ? `connected as @${c.name}. ${this.reach}`
-        : `connected as @${c.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it (or /${this.name} allow <id>)`;
+        ? `connected as @${f.name}. ${this.reach}`
+        : `connected as @${f.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it (or /${this.name} allow <id>)`;
     }
     if (w[0] === "disconnect" && w.length === 1) {
       this.drop();
-      c.token = "";
-      c.name = "";
-      c.link = "";
-      c.requests = []; // a card with no bot cannot show them, a new bot cannot greet them
-      this.strangers.clear();
-      c.on = false;
-      this.error = "";
-      this.save();
+      this.failure = null;
+      f.disconnected();
       return `${this.label} disconnected; its users stay for the next token`;
     }
     if ((w[0] === "allow" || w[0] === "deny" || w[0] === "ignore") && w.length === 2) {
@@ -537,35 +684,22 @@ export abstract class ChatBridge<Id extends string | number> {
       if (id !== null) return this.person(w[0], id);
     }
     if ((w[0] === "on" || w[0] === "off") && w.length === 1) {
-      c.on = w[0] === "on";
-      this.save();
+      f.set("on", w[0] === "on");
       return `${this.label} ${w[0]}`;
     }
     if (w[0] === "reports" && (w[1] === "on" || w[1] === "off") && w.length === 2) {
-      c.reports = w[1] === "on";
-      this.save();
+      f.set("reports", w[1] === "on");
       return `inbox digest and routine reports in ${this.label}: ${w[1]}`;
     }
     return `usage: /${this.name} ${APP_ARGS}`;
   }
 
-  /** `allow`, `deny` or `ignore` for one user id. */
-  private async person(verb: string, id: Id): Promise<string> {
-    const c = this.config;
-    const key = String(id);
-    const request = c.requests.find((r) => r.id === key);
-    c.requests = c.requests.filter((r) => r.id !== key);
+  /** `allow`, `deny` or `ignore` for one user id; an allowed stranger is told so. */
+  private async person(verb: "allow" | "deny" | "ignore", id: Id): Promise<string> {
+    const request = this.file.answer(verb, id);
     if (verb === "ignore") {
-      this.strangers.add(id); // a request from before a restart: silent for the rest of this run too
-      this.save();
-      return request ? `ignored ${request.name} (${key})` : `no request from ${key}`;
+      return request ? `ignored ${request.name} (${id})` : `no request from ${id}`;
     }
-    if (verb === "allow") this.strangers.delete(id); // removed later, they ask again
-    if (verb === "allow" && !c.allow.includes(id)) c.allow.push(id);
-    else if (verb === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
-    if (verb === "deny") delete c.names[key];
-    else if (request) c.names[key] = request.name;
-    this.save();
     if (verb === "allow" && request) {
       try {
         await this.sendText(
@@ -573,32 +707,25 @@ export abstract class ChatBridge<Id extends string | number> {
           "luxebots: you're in. Write what you need; a feature's gates come here with Approve / Reject.",
         );
       } catch (e) {
-        this.error = `send: ${errorText(e)}`;
+        this.fail("send", errorText(e));
       }
     }
-    return `${this.label} is for ${c.allow.join(", ") || "nobody"}`;
-  }
-
-  /** Written to `<home>/<name>.json`; whoever watches the lists is told. */
-  private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
-    this.hub.changed();
+    return `${this.label} is for ${this.file.allow.join(", ") || "nobody"}`;
   }
 
   /** What the web UI shows of the bot: never the token. */
   status(): BotStatus {
-    const c = this.config;
+    const f = this.file;
     return {
       app: this.name,
       label: this.label,
       connected: this.connected,
-      name: c.name,
-      link: c.link,
-      on: c.on,
-      reports: c.reports,
+      name: f.name,
+      link: f.link,
+      on: f.on,
+      reports: f.reports,
       error: this.error,
-      allow: c.allow.map((id) => ({ id: String(id), name: c.names[String(id)] ?? "" })),
-      requests: c.requests.map(({ id, name, text, at }) => ({ id, name, text, at })),
+      ...f.rows(),
     };
   }
 }

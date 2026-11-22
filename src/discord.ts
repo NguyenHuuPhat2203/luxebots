@@ -3,7 +3,8 @@
  * resume) over the platform WebSocket, and the cut of a reply into 2000-character
  * messages. The token is the secret (whoever holds it is the bot): it stays out of every error.
  */
-import { OSError, reason } from "./compat.ts";
+import { sleep } from "./aio.ts";
+import { type Json, OSError, reason } from "./compat.ts";
 
 export const API = "https://discord.com/api/v10";
 const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
@@ -14,18 +15,8 @@ const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]); // the token or the
 const NOT_RESUMABLE = new Set([4007, 4009]);
 
 /** Waits `ms`; returns early when `signal` aborts. */
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener("abort", done);
-  });
-}
+const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
+  sleep(ms, signal).catch(() => {});
 
 export class Rest {
   private token: string;
@@ -40,8 +31,12 @@ export class Rest {
    * The JSON `path` answers (`undefined` for an empty reply). A 429 waits `retry_after`
    * and tries once more. OSError says why it failed, in Discord's words when it answered.
    */
-  // biome-ignore lint/suspicious/noExplicitAny: the reply is whatever the endpoint returns
-  async call(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<any> {
+  async call(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<Json | undefined> {
     for (let attempt = 0; ; attempt++) {
       let res: Response;
       try {
@@ -95,20 +90,27 @@ export interface WebSocketLike {
   addEventListener(type: "error", fn: (e: unknown) => void): void;
 }
 
+/** Timing knobs: Discord's own by default; tests make them short. */
+export interface GatewayTiming {
+  /** Heartbeat period in ms in place of Discord's. */
+  interval?: number;
+  /** First wait in ms before a reconnect (doubles up to 30 s). */
+  backoff?: number;
+  /** Base ms of the 1-5x wait before identifying again after an invalid session. */
+  invalidMs?: number;
+}
+
 export class Gateway {
   /** Why the Gateway is not connected: a wrong token (it stopped for good) or a drop it retries; "" while it runs. */
   error = "";
-  /** Heartbeat period in ms in place of Discord's; for tests. */
-  interval?: number;
-  /** First wait in ms before a reconnect (doubles up to 30 s); for tests. */
-  backoff = 1000;
-  /** Base ms of the 1-5x wait before identifying again after an invalid session; for tests. */
-  invalidMs = 1000;
-  private token: string;
-  private intents: number;
-  // biome-ignore lint/suspicious/noExplicitAny: an event's data is whatever its type carries
-  private onEvent: (type: string, data: any) => void | Promise<void>;
-  private socket: (url: string) => WebSocketLike;
+  private readonly token: string;
+  private readonly intents: number;
+  private readonly onEvent: (type: string, data: Json) => void | Promise<void>;
+  private readonly socket: (url: string) => WebSocketLike;
+  private readonly interval?: number;
+  private readonly backoff: number;
+  private readonly invalidMs: number;
+  private period = 41_250;
   private sessionId = "";
   private resumeUrl = "";
   private seq: number | null = null;
@@ -119,14 +121,17 @@ export class Gateway {
   constructor(
     token: string,
     intents: number,
-    // biome-ignore lint/suspicious/noExplicitAny: an event's data is whatever its type carries
-    onEvent: (type: string, data: any) => void | Promise<void>,
+    onEvent: (type: string, data: Json) => void | Promise<void>,
     socket: (url: string) => WebSocketLike = (url) => new WebSocket(url) as WebSocketLike,
+    timing: GatewayTiming = {},
   ) {
     this.token = token;
     this.intents = intents;
     this.onEvent = onEvent;
     this.socket = socket;
+    this.interval = timing.interval;
+    this.backoff = timing.backoff ?? 1000;
+    this.invalidMs = timing.invalidMs ?? 1000;
   }
 
   /** Connects and stays connected until `signal` aborts or Discord refuses the token. */
@@ -146,9 +151,9 @@ export class Gateway {
       if (NOT_RESUMABLE.has(code)) this.forget();
       if (this.invalid) {
         this.invalid = false; // Discord asks for 1-5 s before identifying again
-        await sleep(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
+        await pause(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
       }
-      await sleep(Math.min(this.backoff * 2 ** this.failures, 30_000), signal);
+      await pause(Math.min(this.backoff * 2 ** this.failures, 30_000), signal);
       this.failures++;
     }
   }
@@ -188,13 +193,7 @@ export class Gateway {
       ws.addEventListener("close", (e) => end(e.code));
       ws.addEventListener("error", () => {});
       ws.addEventListener("message", (e) => {
-        let p: {
-          op: number;
-          t?: string;
-          s?: number | null;
-          // biome-ignore lint/suspicious/noExplicitAny: payload shape depends on the opcode
-          d: any;
-        };
+        let p: { op: number; t?: string; s?: number | null; d: Json };
         try {
           p = JSON.parse(String(e.data));
         } catch {
@@ -203,20 +202,11 @@ export class Gateway {
         }
         if (typeof p.s === "number") this.seq = p.s;
         switch (p.op) {
-          case 10: {
-            this.period = p.d.heartbeat_interval;
+          case 10:
+            this.period = p.d.heartbeat_interval as number;
             beat = setTimeout(heartbeat, (this.interval ?? this.period) * Math.random());
-            if (this.sessionId) {
-              send(6, { token: this.token, session_id: this.sessionId, seq: this.seq });
-            } else {
-              send(2, {
-                token: this.token,
-                intents: this.intents,
-                properties: { os: process.platform, browser: "luxebots", device: "luxebots" },
-              });
-            }
+            this.hello(send);
             break;
-          }
           case 11:
             acked = true;
             break;
@@ -236,20 +226,36 @@ export class Gateway {
             end(4000);
             break;
           case 0:
-            if (p.t === "READY") {
-              this.sessionId = p.d.session_id;
-              this.resumeUrl = p.d.resume_gateway_url;
-            }
-            if (p.t === "READY" || p.t === "RESUMED") {
-              this.failures = 0;
-              this.error = ""; // connected again
-            }
-            this.queue = this.queue.then(() => this.onEvent(p.t as string, p.d)).catch(() => {}); // a handler's failure must not drop the connection
+            this.dispatch(p.t as string, p.d);
             break;
         }
       });
     });
   }
 
-  private period = 41_250;
+  /** Discord said hello: resume the session when there is one, else identify. */
+  private hello(send: (op: number, d: unknown) => void): void {
+    if (this.sessionId) {
+      send(6, { token: this.token, session_id: this.sessionId, seq: this.seq });
+    } else {
+      send(2, {
+        token: this.token,
+        intents: this.intents,
+        properties: { os: process.platform, browser: "luxebots", device: "luxebots" },
+      });
+    }
+  }
+
+  /** An event: READY and RESUMED mean connected; every event reaches `onEvent`. */
+  private dispatch(t: string, d: Json): void {
+    if (t === "READY") {
+      this.sessionId = d.session_id as string;
+      this.resumeUrl = d.resume_gateway_url as string;
+    }
+    if (t === "READY" || t === "RESUMED") {
+      this.failures = 0;
+      this.error = ""; // connected again
+    }
+    this.queue = this.queue.then(() => this.onEvent(t, d)).catch(() => {}); // a handler's failure must not drop the connection
+  }
 }

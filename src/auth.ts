@@ -79,12 +79,18 @@ export class ClaudeAuth {
   readonly env: Record<string, string>;
   private login: ChildProcess | null = null;
   private readonly cliTimeoutMs: number;
+  private readonly bin: () => string;
   private seen: { loggedIn: boolean; at: number } | null = null;
   private generation = 0; // bumped by every credential change
 
-  constructor(configDir: string, cliTimeoutMs = CLI_TIMEOUT_MS) {
+  /**
+   * `bin` finds the CLI to run (a function, so a missing package throws only when it is used);
+   * `cliTimeoutMs` stops one that hangs. Tests pass both.
+   */
+  constructor(configDir: string, opts: { cliTimeoutMs?: number; bin?: () => string } = {}) {
     this.configDir = configDir;
-    this.cliTimeoutMs = cliTimeoutMs;
+    this.cliTimeoutMs = opts.cliTimeoutMs ?? CLI_TIMEOUT_MS;
+    this.bin = opts.bin ?? ClaudeAuth.bin;
     this.keyFile = path.join(path.dirname(configDir), "anthropic_api_key");
     this.env = { CLAUDE_CONFIG_DIR: configDir };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
@@ -159,7 +165,7 @@ export class ClaudeAuth {
   async startLogin(): Promise<string> {
     await this.cancelLogin();
     mkdirSync(this.configDir, { recursive: true });
-    const child = spawn(ClaudeAuth.bin(), ["auth", "login", "--claudeai"], {
+    const child = spawn(this.bin(), ["auth", "login", "--claudeai"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...this.env },
       windowsHide: true,
@@ -211,7 +217,7 @@ export class ClaudeAuth {
 
   /** `claude <args>` to its end: its exit code and its output. Stopped after `cliTimeoutMs`. */
   private run(...args: string[]): Promise<{ code: number | null; output: string }> {
-    return exec(ClaudeAuth.bin(), args, {
+    return exec(this.bin(), args, {
       env: { ...process.env, ...this.env },
       ms: this.cliTimeoutMs,
     });

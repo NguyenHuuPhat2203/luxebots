@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { syncBuiltinESMExports } from "node:module";
 import { mock, test } from "node:test";
 import { OSError, pieces } from "../src/compat.ts";
-import { Gateway, LIMIT, Rest, type WebSocketLike } from "../src/discord.ts";
+import { Gateway, type GatewayTiming, LIMIT, Rest, type WebSocketLike } from "../src/discord.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 
@@ -50,16 +51,23 @@ const flush = () => new Promise((r) => setImmediate(r));
 
 const beats = (s: FakeSocket) => s.sent.filter((m) => m.op === 1);
 
-function rig(onEvent: (t: string, d: unknown) => void = () => {}, ack = true) {
+function rig(
+  onEvent: (t: string, d: unknown) => void = () => {},
+  ack = true,
+  timing: GatewayTiming = { backoff: 1, invalidMs: 1, interval: 10 },
+) {
   const sockets: FakeSocket[] = [];
-  const gw = new Gateway(TOKEN, 4096, onEvent, (url) => {
-    const s = new FakeSocket(url, ack);
-    sockets.push(s);
-    return s;
-  });
-  gw.backoff = 1;
-  gw.invalidMs = 1;
-  gw.interval = 10;
+  const gw = new Gateway(
+    TOKEN,
+    4096,
+    onEvent,
+    (url) => {
+      const s = new FakeSocket(url, ack);
+      sockets.push(s);
+      return s;
+    },
+    timing,
+  );
   const ac = new AbortController();
   const done = gw.run(ac.signal);
   return { gw, sockets, ac, done };
@@ -189,11 +197,13 @@ test("test_gateway_events_run_in_order_one_at_a_time", async () => {
 
 test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async () => {
   mock.timers.enable({ apis: ["setTimeout"] }); // the clock is the test's: no wall time
+  syncBuiltinESMExports(); // `aio.sleep` imports `timers/promises`' setTimeout by name
   try {
-    const { gw, sockets, ac, done } = rig();
-    gw.backoff = 15;
-    gw.invalidMs = 2;
-    gw.interval = 10_000; // no heartbeat within this test's time
+    const { sockets, ac, done } = rig(undefined, true, {
+      backoff: 15,
+      invalidMs: 2,
+      interval: 10_000, // no heartbeat within this test's time
+    });
     const advance = async (ms: number) => {
       mock.timers.tick(ms);
       await flush();
@@ -228,6 +238,7 @@ test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async (
     await done;
   } finally {
     mock.timers.reset();
+    syncBuiltinESMExports();
   }
 });
 

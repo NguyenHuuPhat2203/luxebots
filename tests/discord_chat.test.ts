@@ -41,6 +41,7 @@ class FakeRest implements RestApi {
   token = "";
   n = 0;
   noApp = false; // `GET /applications/@me` fails
+  failPosts = false; // every message call fails
 
   /** A client for `token`: a new object over the same record, as `new Rest(token)` is. */
   make = (token: string): FakeRest => {
@@ -49,6 +50,9 @@ class FakeRest implements RestApi {
   };
 
   async call(method: string, path: string, body: Json = {}): Promise<Json> {
+    if (this.failPosts && path.includes("/messages")) {
+      throw new OSError("Discord answered 500 down");
+    }
     if (path === "/users/@me" && this.token === "bad") {
       throw new OSError("Discord answered 401 401: Unauthorized");
     }
@@ -681,6 +685,31 @@ test("test_a_gateway_drop_shows_in_the_command_and_a_token_change_still_opens_a_
   for (let i = 0; i < 40 && gateway.made < 2; i++) await sleep(50);
   assert.equal(gateway.made, 2);
   assert.ok(!dc.error.startsWith("gateway: unreachable"));
+  stop.abort();
+  await server;
+});
+
+test("test_a_send_error_during_a_gateway_reconnect_still_shows", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest, gateway] = bridge(dir, p, [ME]);
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(20);
+  await dc.event("MESSAGE_CREATE", {
+    channel_id: "777",
+    author: { id: "999", username: "stranger" },
+    content: "let me in",
+  });
+  rest.failPosts = true;
+  await dc.command("allow 999"); // the "you're in" message cannot be sent
+  assert.ok(dc.error.startsWith("send: "), dc.error);
+  (gateway.last as GatewayApi).error = "closed 1006, reconnecting";
+  await sleep(650); // the watch looks at the Gateway
+  assert.ok(dc.error.startsWith("send: "), dc.error);
+  (gateway.last as GatewayApi).error = ""; // connected again: the send error is not the Gateway's to clear
+  await sleep(650);
+  assert.ok(dc.error.startsWith("send: "), dc.error);
   stop.abort();
   await server;
 });
