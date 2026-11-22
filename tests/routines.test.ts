@@ -7,13 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import * as checks from "../src/checks.ts";
 import { OSError, ValueError, which } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-  State,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator, State } from "../src/orchestrator/index.ts";
 import { due, nextRun, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
@@ -40,7 +34,6 @@ function orchOf(brain: FakeBrain): Orchestrator {
     brain,
     new InMemorySessionStore(),
     new FakeHumanChannel(),
-    new FakeInfra(),
     {},
   );
 }

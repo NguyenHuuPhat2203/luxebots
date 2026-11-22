@@ -146,10 +146,62 @@ export interface AgentOptions {
   prompt?: string;
   maxTurns?: number;
   maxBudgetUsd?: number;
+  /** consultants it may spawn */
+  subagents?: readonly Subagent[];
+  /** its own tools beyond the built-ins (memory, browser, skills) */
+  functions?: readonly Fn[];
+  /**
+   * The editor's tools for this agent: each file built-in is swapped for the editor's
+   * stand-ins (same read/write scope), the rest kept; so are the subagents'. Lent tools are
+   * served over MCP, so they come before `functions`.
+   */
+  kit?: Toolkit | null;
+  /** how long its conversation stays cached (`BrainRequest`) */
+  cacheTtl?: string | null;
+  /** what the human types meanwhile */
+  followUps?: BrainRequest["follow_ups"];
+  /** see `BrainRequest.before_write` */
+  beforeWrite?: BrainRequest["before_write"];
+  /** see `BrainRequest.before_stop` */
+  beforeStop?: BrainRequest["before_stop"];
+  /** seconds of no sign of work before a run is stopped (see `idleS`) */
+  idleS?: number;
+  /** seconds a run may take in all */
+  runS?: number;
+}
+
+/** What a kind decides for itself, which its callers do not: built-in tools, and the crew due after an edit. */
+interface Kind {
+  tools?: readonly string[];
+  afterEdits?: readonly string[];
+}
+
+/** `tools`, `functions` and `subagents` as the agent runs with them, and the kit's note. */
+function equipped(
+  tools: readonly string[],
+  functions: readonly Fn[],
+  subagents: readonly Subagent[],
+  kit: Toolkit | null,
+): {
+  tools: readonly string[];
+  functions: readonly Fn[];
+  subagents: readonly Subagent[];
+  note: string;
+} {
+  if (kit === null) return { tools, functions, subagents, note: "" };
+  const stand = new Map(kit.functions.map((f) => [f.name, f]));
+  const lent = kit.lend(tools);
+  return {
+    tools: lent.filter((t) => !stand.has(t)),
+    functions: [...lent.flatMap((t) => stand.get(t) ?? []), ...functions],
+    subagents: subagents.map((s) => ({ ...s, tools: kit.lend(s.tools) })),
+    note: kit.note,
+  };
 }
 
 export abstract class Agent<T> {
-  tools: readonly string[] = READ_TOOLS;
+  /** built-in tools, the editor's stand-ins swapped in when it lent a kit */
+  readonly tools: readonly string[];
   /** appended to the role's persona prompt */
   rules = "";
   outputSchema: Record<string, unknown> | null = null;
@@ -159,29 +211,25 @@ export abstract class Agent<T> {
   stateless = false;
   /** false: our prompt alone, no repo settings (router) */
   claudeCode = true;
-  subagents: readonly Subagent[] = [];
+  readonly subagents: readonly Subagent[];
   /** subagents due once it changed a file */
-  afterEdits: readonly string[] = [];
-  functions: readonly Fn[] = [];
+  readonly afterEdits: readonly string[];
+  readonly functions: readonly Fn[];
   /** `Toolkit.note` of the kit it was lent */
-  note = "";
-  /** how long its conversation stays cached (`BrainRequest`) */
-  cacheTtl: string | null = null;
+  readonly note: string;
+  readonly cacheTtl: string | null;
   /** of its last run (`BrainResult.usage`) */
   usage: Partial<Usage> = {};
-  /** what the human types meanwhile */
-  followUps: BrainRequest["follow_ups"] = null;
-  /** see `BrainRequest.before_write` */
-  beforeWrite: BrainRequest["before_write"] = null;
-  /** see `BrainRequest.before_stop` */
-  beforeStop: BrainRequest["before_stop"] = null;
+  readonly followUps: BrainRequest["follow_ups"];
+  readonly beforeWrite: BrainRequest["before_write"];
+  readonly beforeStop: BrainRequest["before_stop"];
   /**
    * A run with no sign of work this long (no text, no tool call, no result), or running
    * this long in all, is stopped: a stuck tool or a dropped connection would otherwise
    * hold its feature, or its chat, for good. Seconds.
    */
-  idleS = 20 * 60;
-  runS = 3 * 60 * 60;
+  readonly idleS: number;
+  readonly runS: number;
 
   readonly role: Role;
   /** custom persona folder name, else the role */
@@ -193,7 +241,7 @@ export abstract class Agent<T> {
   private readonly maxTurns: number;
   private readonly maxBudgetUsd: number;
 
-  constructor(brain: Brain, sessions: SessionStore, role: Role, opts: AgentOptions = {}) {
+  constructor(brain: Brain, sessions: SessionStore, role: Role, opts: AgentOptions & Kind = {}) {
     this.brain = brain;
     this.sessions = sessions;
     this.role = role;
@@ -201,6 +249,23 @@ export abstract class Agent<T> {
     this.prompt = opts.prompt || promptFor(role);
     this.maxTurns = opts.maxTurns ?? 30;
     this.maxBudgetUsd = opts.maxBudgetUsd ?? 5.0;
+    const gear = equipped(
+      opts.tools ?? READ_TOOLS,
+      opts.functions ?? [],
+      opts.subagents ?? [],
+      opts.kit ?? null,
+    );
+    this.tools = gear.tools;
+    this.functions = gear.functions;
+    this.subagents = gear.subagents;
+    this.note = gear.note;
+    this.afterEdits = opts.afterEdits ?? [];
+    this.cacheTtl = opts.cacheTtl ?? null;
+    this.followUps = opts.followUps ?? null;
+    this.beforeWrite = opts.beforeWrite ?? null;
+    this.beforeStop = opts.beforeStop ?? null;
+    this.idleS = opts.idleS ?? 20 * 60;
+    this.runS = opts.runS ?? 3 * 60 * 60;
   }
 
   /**
@@ -211,26 +276,6 @@ export abstract class Agent<T> {
   async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<[T, number]> {
     const result = await this.turn(task, trace, this.outputSchema, this.rules, signal);
     return [this.parse(result), result.cost_usd];
-  }
-
-  /**
-   * Work with the tools of the editor the request came from: each file built-in is
-   * swapped for the editor's stand-ins (same read/write scope), the rest kept; so are
-   * the subagents'. Lent tools are served over MCP, so they move to `functions`.
-   */
-  lend(kit: Toolkit): void {
-    const fns = new Map(kit.functions.map((f) => [f.name, f]));
-    const lent = kit.lend(this.tools);
-    this.tools = lent.filter((t) => !fns.has(t));
-    this.functions = [
-      ...this.functions,
-      ...lent.flatMap((t) => {
-        const f = fns.get(t);
-        return f === undefined ? [] : [f];
-      }),
-    ];
-    this.subagents = this.subagents.map((s) => ({ ...s, tools: kit.lend(s.tools) }));
-    this.note = kit.note;
   }
 
   protected async turn(
@@ -471,7 +516,10 @@ const CODER_TOOLS = WRITE_TOOLS;
 
 /** AI / SE / UI differ only in prompt and repo; all return a Changeset. */
 export class CoderAgent extends Agent<Changeset> {
-  override tools = CODER_TOOLS;
+  constructor(brain: Brain, sessions: SessionStore, role: Role, opts: AgentOptions = {}) {
+    super(brain, sessions, role, { ...opts, tools: CODER_TOOLS });
+  }
+
   // A fact the coder cannot know: it once stopped "at a gate" the planner had invented.
   override rules =
     " The spec and this plan were already approved by a human at their gates. Do the" +
@@ -526,11 +574,10 @@ export class CoderAgent extends Agent<Changeset> {
 
 /**
  * QA and security review share one output: findings with priority and confidence,
- * plus what reading cannot settle. Which findings block is the harness's call.
+ * plus what reading cannot settle. Which findings block is the harness's call. Reads only
+ * (`READ_TOOLS`): Bash is off for now (re-enable: READ_TOOLS + ("Bash",)).
  */
 export class ReviewAgent extends Agent<Report> {
-  // Bash off for now (re-enable: READ_TOOLS + ("Bash",)).
-  override tools = READ_TOOLS;
   override rules =
     " You have no shell. Unless this run's instruction lends you a browser on the" +
     " running app, you cannot run it either: what only a run or a person can settle" +
@@ -580,28 +627,21 @@ export class ReviewAgent extends Agent<Report> {
   }
 }
 
-type AgentCtor = new (
-  brain: Brain,
-  sessions: SessionStore,
-  role: Role,
-  opts?: AgentOptions,
-) => Agent<unknown>;
-
-/** Role → behaviour kind. The tech-lead is the feature's planner. */
-const KIND: Partial<Record<Role, AgentCtor>> = {
-  [Role.BUSINESS_ANALYST]: BusinessAnalystAgent,
-  [Role.AI_ENGINEER]: CoderAgent,
-  [Role.SOFTWARE_ENGINEER]: CoderAgent,
-  [Role.UI_ENGINEER]: CoderAgent,
-  [Role.QUALITY_ASSURANCE]: ReviewAgent,
-  [Role.DEVOPS_ENGINEER]: ReviewAgent,
-};
-
 /**
- * Every flow role doubles as a read-only consultant the tech-lead may spawn. Non-coding
- * departments (analyst, writer, support) go in this list too: data, not classes.
+ * The flow roles that double as read-only consultants the tech-lead may spawn (the tech-lead
+ * itself is not one). Non-coding departments (analyst, writer, support) go in this list
+ * too: data, not classes.
  */
-export const TEAM: readonly Subagent[] = (Object.keys(KIND) as Role[]).map((r) =>
+const CONSULTANTS: readonly Role[] = [
+  Role.BUSINESS_ANALYST,
+  Role.AI_ENGINEER,
+  Role.SOFTWARE_ENGINEER,
+  Role.UI_ENGINEER,
+  Role.QUALITY_ASSURANCE,
+  Role.DEVOPS_ENGINEER,
+];
+
+export const TEAM: readonly Subagent[] = CONSULTANTS.map((r) =>
   newSubagent({
     name: r,
     description:
@@ -611,35 +651,17 @@ export const TEAM: readonly Subagent[] = (Object.keys(KIND) as Role[]).map((r) =
   }),
 );
 
-/**
- * Python's `repr` of a list of roles, enum members and all: `[<Role.AI_ENGINEER: 'ai-engineer'>, ...]`.
- * That is the text the planner's prompt carries in hrstcrew, so it stays.
- */
-function roleList(roles: readonly Role[]): string {
-  const names = new Map(Object.entries(Role).map(([k, v]) => [v, k]));
-  return `[${roles.map((r) => `<Role.${names.get(r)}: '${r}'>`).join(", ")}]`;
-}
-
 const SORTED_CODERS = [...CODER_ROLES].sort();
-
-/** The tech-lead's options beyond `AgentOptions` (it takes no turn or budget limit). */
-export interface TechLeadOptions {
-  name?: string;
-  prompt?: string;
-  functions?: readonly Fn[];
-  subagents?: readonly Subagent[];
-}
 
 /**
  * Two modes. `run` inside a feature: turns the approved spec into a validated task DAG,
  * consulting the team (Agent tool). `chat`: free text, used by custom departments with
- * their own persona and session.
+ * their own persona and session. It takes no turn or budget limit of its own.
  */
 export class TechLeadAgent extends Agent<Plan> {
-  override tools = [...READ_TOOLS, "Agent"];
   // facts the planner needs, not behaviour (that is personas/tech-lead/BEHAVIOR.md)
   override rules =
-    ` Coder roles: ${roleList(SORTED_CODERS)}. Tools per role: ` +
+    ` Coder roles: ${SORTED_CODERS.join(", ")}. Tools per role: ` +
     SORTED_CODERS.map((r) => `${r}=${CODER_TOOLS.join(",")}`).join("; ") +
     ". Tasks run at the same time only when their roles differ and their files lists" +
     " do not overlap; a task with no files listed runs alone." +
@@ -661,16 +683,15 @@ export class TechLeadAgent extends Agent<Plan> {
     brain: Brain,
     sessions: SessionStore,
     role: Role = Role.TECH_LEAD,
-    opts: TechLeadOptions = {},
+    opts: AgentOptions = {},
   ) {
     super(brain, sessions, role, {
-      name: opts.name,
-      prompt: opts.prompt,
+      ...opts,
+      tools: [...READ_TOOLS, "Agent"],
       maxTurns: 40,
       maxBudgetUsd: 2.0,
+      subagents: opts.subagents ?? TEAM,
     });
-    this.functions = opts.functions ?? [];
-    this.subagents = opts.subagents ?? TEAM;
   }
 
   /** Free-text reply, same tools, no structured output. Returns [reply, cost]. */
@@ -689,7 +710,23 @@ export class TechLeadAgent extends Agent<Plan> {
   }
 }
 
-KIND[Role.TECH_LEAD] = TechLeadAgent;
+type AgentCtor = new (
+  brain: Brain,
+  sessions: SessionStore,
+  role: Role,
+  opts?: AgentOptions,
+) => Agent<unknown>;
+
+/** Role → behaviour kind. The tech-lead is the feature's planner. */
+const KIND: Partial<Record<Role, AgentCtor>> = {
+  [Role.BUSINESS_ANALYST]: BusinessAnalystAgent,
+  [Role.AI_ENGINEER]: CoderAgent,
+  [Role.SOFTWARE_ENGINEER]: CoderAgent,
+  [Role.UI_ENGINEER]: CoderAgent,
+  [Role.QUALITY_ASSURANCE]: ReviewAgent,
+  [Role.DEVOPS_ENGINEER]: ReviewAgent,
+  [Role.TECH_LEAD]: TechLeadAgent,
+};
 
 /**
  * The developer's crew: they contribute judgment, the developer alone writes source (Devin's
@@ -765,35 +802,33 @@ export function skillWriter(
   });
 }
 
+/** The developer's options beyond `AgentOptions`. */
+export interface DeveloperOptions extends AgentOptions {
+  /** the repo it may save skills to (`skillWriter`) */
+  skillsIn?: string | null;
+  /** told after each skill is saved */
+  saved?: ((name: string, about: string) => void) | null;
+}
+
 /**
  * The one writer behind the lobby (Cursor / Claude Code / Devin shape): answers or edits
  * the repo itself, review and test as its subagents. Free text out, no feature.
  */
 export class DeveloperAgent extends Agent<string> {
-  // the flow's coders still have no shell
-  override tools = [...WRITE_TOOLS, "Bash", "Agent"];
-  override subagents = CREW;
-  // both, once it changed a file (Stop hook)
-  override afterEdits = CREW.map((s) => s.name);
-
-  /**
-   * `kit`: the editor's tools for this turn (VS Code) in place of the built-ins;
-   * `skillsIn`: the repo it may save skills to (`skillWriter`), `saved` hears each.
-   */
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    kit?: Toolkit | null,
-    skillsIn?: string | null,
-    saved?: ((name: string, about: string) => void) | null,
-  ) {
+  constructor(brain: Brain, sessions: SessionStore, opts: DeveloperOptions = {}) {
+    const { skillsIn, saved, ...wiring } = opts;
     super(brain, sessions, Role.SOFTWARE_ENGINEER, {
+      ...wiring,
       name: "developer",
       prompt: loadPersona(path.join(PERSONAS, "developer")),
       maxTurns: 60,
+      // the flow's coders still have no shell
+      tools: [...WRITE_TOOLS, "Bash", "Agent"],
+      subagents: opts.subagents ?? CREW,
+      // both, once it changed a file (Stop hook)
+      afterEdits: CREW.map((s) => s.name),
+      functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
     });
-    if (kit) this.lend(kit);
-    if (skillsIn) this.functions = [...this.functions, skillWriter(skillsIn, saved)];
   }
 
   parse(result: BrainResult): string {
@@ -807,21 +842,19 @@ export class DeveloperAgent extends Agent<string> {
  * mail, text from outside the team.
  */
 export class DeskAgent extends Agent<string> {
-  override tools = [];
   override claudeCode = false;
 
   constructor(
     brain: Brain,
     sessions: SessionStore,
-    opts: { name: string; prompt: string; functions?: readonly Fn[] },
+    opts: AgentOptions & { name: string; prompt: string },
   ) {
     super(brain, sessions, Role.TECH_LEAD, {
-      name: opts.name,
-      prompt: opts.prompt,
+      ...opts,
       maxTurns: 20,
       maxBudgetUsd: 1.0,
+      tools: [],
     });
-    this.functions = opts.functions ?? [];
   }
 
   parse(result: BrainResult): string {
@@ -856,7 +889,6 @@ export function newRoute(
  * feature or an answer to a gate. Says nothing itself.
  */
 export class RouterAgent extends Agent<Route> {
-  override tools = [];
   // a classifier: no Claude Code prompt, no repo settings
   override claudeCode = false;
   override stateless = true;
@@ -886,7 +918,7 @@ export class RouterAgent extends Agent<Route> {
       open?: ReadonlyMap<string, string>;
     },
   ) {
-    super(brain, sessions, Role.ROUTER, { maxTurns: 1, maxBudgetUsd: 0.1 });
+    super(brain, sessions, Role.ROUTER, { maxTurns: 1, maxBudgetUsd: 0.1, tools: [] });
     this.departments = opts.departments;
     this.waiting = opts.waiting ?? new Map();
     const list = (m: ReadonlyMap<string, string>) =>
@@ -929,11 +961,9 @@ export function agent(
   role: Role,
   brain: Brain,
   sessions: SessionStore,
-  opts: { name?: string; prompt?: string; subagents?: readonly Subagent[] } = {},
+  opts: AgentOptions = {},
 ): Agent<unknown> {
   const kind = KIND[role];
   if (kind === undefined) throw new KeyError(`'${role}'`);
-  const a = new kind(brain, sessions, role, { name: opts.name, prompt: opts.prompt });
-  if (opts.subagents !== undefined && role === Role.TECH_LEAD) a.subagents = opts.subagents;
-  return a;
+  return new kind(brain, sessions, role, opts);
 }

@@ -21,7 +21,7 @@ Bản cá nhân `luxebots` không đổi hành vi.
 3. **Không tool nào chạm đĩa server**:
    - `new ClaudeBrain({ disk: false })` đưa Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash vào `disallowedTools` cho mọi lượt (chặn cuối, đã đo: main agent, subagent tự định nghĩa và `general-purpose` đều "No such tool available");
    - phía trên, server luôn dùng mode `mcp`, và khi editor không cho mượn gì (Ask mode, web, request không stream, chat chưa thấy sau restart) agent nhận `NO_TOOLS` (bỏ hết built-in file/shell, `readonly` nên không mở feature hay trả lời cổng bằng lệnh).
-4. **Ghi chú workspace** (`Toolkit.note`, `remoteNote`, `Agent.lend`): nối vào system prompt của mọi agent và subagent:
+4. **Ghi chú workspace** (`Toolkit.note`, `remoteNote`, `AgentOptions.kit`): nối vào system prompt của mọi agent và subagent:
    - gốc workspace,
    - khối `<environment_info>` của Copilot (OS, shell; thiếu thì đoán theo dạng đường dẫn),
    - "thư mục của process là thư mục trống trên server",
@@ -45,7 +45,7 @@ Chưa làm (bước 2-5 của spec): hạn mức chi phí, trần số lượt, 
 2. **Project đang xem theo người** (`current(user)`):
    - lần đầu sau restart là workspace có `events.db` sửa gần nhất của người đó;
    - request editor không nêu workspace cũng dùng project này (bản cá nhân: project mặc định `workspaces/` như cũ).
-3. **`Orchestrator.pinned`** (bật cho mọi project của server, thay cách vá riêng ở nút web của bước 1):
+3. **`Orchestrator.pinned`** (option của constructor, `buildProject` bật cho mọi project có `state`, thay cách vá riêng ở nút web của bước 1):
    - `decide` không đổi `Links`, nên feature giữ chat VS Code đã mở nó dù cổng được trả lời ở phiếu web, `/approve`/`/reject` hay câu chữ gõ trong web;
    - `Lobby` và `Commands.gate` vì vậy chỉ còn chặn `readonly` khi mở feature mới (hoặc khi không `pinned`).
 4. `/status` vào `commands.ADMIN` (in thư mục server và tài khoản của key).

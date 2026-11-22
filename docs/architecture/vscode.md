@@ -95,10 +95,10 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 ## Tool theo nơi gửi request
 
-(2026-11-11, `Toolkit`, `Agent.lend`, `Links`, `Orchestrator.editorKit`, `Lobby`):
+(2026-11-11, `Toolkit`, `AgentOptions.kit`, `Links`, `Orchestrator.useEditor`, `Lobby`):
 
 - Request từ VS Code → mọi agent nó kích hoạt dùng tool VS Code: developer, và BA/tech-lead/coder/QA của feature mà tin đó mở hoặc trả lời cổng; request từ web (chat web, nút Approve) → built-in của Claude Code.
-- `Agent.lend(kit)` đổi từng built-in file tool sang tool VS Code tương ứng (`Toolkit.swap`, giữ phạm vi đọc/ghi: QA chỉ nhận tool đọc) và chuyển chúng sang MCP; tool khác (Agent) giữ nguyên, subagent cũng được đổi.
+- `AgentOptions.kit` (áp trong constructor của `Agent`, trước `functions`) đổi từng built-in file tool sang tool VS Code tương ứng (`Toolkit.swap`, giữ phạm vi đọc/ghi: QA chỉ nhận tool đọc) và chuyển chúng sang MCP; tool khác (Agent) giữ nguyên, subagent cũng được đổi.
 - **`Links`** (`projects/<slug>/links.json`, sống qua restart): feature → chat sở hữu (chat mở hoặc duyệt nó gần nhất) + cờ editor; một chỗ thay cho `Lobby.mine` và `Orchestrator.editor` cũ.
 - Mỗi chat VS Code có một `EditorChat` trong RAM (`Bridge` sống qua mọi request + tool request Agent mode gần nhất mời):
   - lời gọi tool của agent nền đi ra trong bất kỳ response nào đang mở của chat đó có mời tool (lượt mới của chat theo luôn các feature đang chạy của nó);

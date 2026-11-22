@@ -7,12 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { Graph, Who } from "../src/memory.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
@@ -63,7 +58,6 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
     new FakeBrain(),
     new InMemorySessionStore(),
     new FakeHumanChannel(),
-    new FakeInfra(),
     {},
     { memory: g },
   );
@@ -98,7 +92,6 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
     brain,
     new InMemorySessionStore(),
     new FakeHumanChannel(),
-    new FakeInfra(),
     {},
     { memory: g },
   );

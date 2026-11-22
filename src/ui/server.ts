@@ -26,9 +26,10 @@ import { planFromDict, Role, type Toolkit } from "../domain.ts";
 import { memoryFile, memoryFiles, projectDir, slug } from "../home.ts";
 import { INBOX_CHAT, type Inbox } from "../inbox.ts";
 import type { Outcome } from "../memory.ts";
-import { chatSource, Gate, type Orchestrator, waitingGate } from "../orchestrator/index.ts";
+import { Gate, type Orchestrator, waitingGate } from "../orchestrator/index.ts";
 import { asGate } from "../orchestrator/state.ts";
 import { card } from "../stats.ts";
+import { chatSource } from "../uilog.ts";
 import { LOCAL, type Users } from "../users.ts";
 import type { Hub } from "./chat_bridge.ts";
 import { Commands, settingsStatus } from "./commands.ts";
@@ -117,7 +118,7 @@ export function createApp(
   if (defaultProject) {
     projects.set(key("", defaultProject.repo), defaultProject);
     projects.set(key("", ""), defaultProject);
-    defaultProject.orch.editorKit = (chat) => editor.kit(chat);
+    defaultProject.orch.useEditor((chat) => editor.kit(chat));
   }
 
   function projectFor(user: string, ws: string | null): Project {
@@ -128,11 +129,10 @@ export function createApp(
         const state = path.join(root, "users", user, "projects", slug(ws ?? "") || "web");
         mkdirSync(path.join(state, "cwd"), { recursive: true });
         p = buildProject(path.join(state, "cwd"), brain, root, state, user, ws ?? "");
-        p.orch.pinned = true;
       } else {
         p = buildProject(ws ?? "", brain, root);
       }
-      p.orch.editorKit = (chat) => editor.kit(chat);
+      p.orch.useEditor((chat) => editor.kit(chat));
       p.lobby.inbox = inbox;
       projects.set(k, p);
     }
@@ -246,7 +246,7 @@ export function createApp(
     }));
     const sessions: Record<string, string> = {};
     for (const r of Object.values(Role)) {
-      const s = orch.sessions.get(fid, r);
+      const s = orch.session(fid, r);
       if (s) sessions[String(r)] = s;
     }
     return {
@@ -411,7 +411,7 @@ export function createApp(
     const orch = cur(req).orch;
     sendJson(
       res,
-      orch.store.featureIds().map((i) => summary(orch, i)),
+      orch.featureIds().map((i) => summary(orch, i)),
     );
   }
 
@@ -528,7 +528,7 @@ export function createApp(
         logged_in,
         method: auth.usingApiKey() ? "api key" : logged_in ? "subscription" : "none",
         email: logged_in && typeof s.email === "string" ? s.email : "",
-        rate_limit: p.orch.rateLimit,
+        rate_limit: p.orch.rateLimit(),
       };
     },
   });
@@ -558,7 +558,7 @@ export function createApp(
     const p = cur(req);
     sendJson(res, {
       logged_in: await auth.loggedIn(),
-      rate_limit: p.orch.rateLimit,
+      rate_limit: p.orch.rateLimit(),
       repo: label(p),
       repos: known(p.user),
       user: req.user.name, // "" = a personal install: nobody to sign out

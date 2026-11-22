@@ -12,6 +12,7 @@
  * the bot). Its cost is not accounted to any feature.
  */
 import {
+  CREW,
   DeskAgent,
   DeveloperAgent,
   newRoute,
@@ -28,6 +29,7 @@ import {
   ASK_ONLY,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
+  type Function as Fn,
   type Image,
   newTask,
   Role,
@@ -264,14 +266,9 @@ export class Lobby {
     const trace = on
       ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
       : undefined;
-    // Its own tools only: an editor's file tools write `.claude/` themselves (and show
-    // the human the diff); a chat that lends none cannot write at all.
     const chat = task.feature_id;
     const g = this.orch.memory;
-    const saved = g ? (name: string, about: string) => g.skillSaved(name, about, chat) : null;
-    const dev = new DeveloperAgent(this.brain, this.sessions, kit, kit ? null : this.cwd, saved);
-    dev.subagents = dev.subagents.map((s) => this.ownModel(s));
-    dev.cacheTtl = this.orch.settings.cacheTtl();
+    let remembering: readonly Fn[] = [];
     if (g) {
       const said = this.said;
       const words = task.instruction;
@@ -280,7 +277,7 @@ export class Lobby {
         heard: () => (said ? said(chat) : words),
         told: (line) => this.human.notify(chat, line),
       });
-      dev.functions = [...dev.functions, ...memoryTools(g, who, !(kit?.readonly ?? false))];
+      remembering = memoryTools(g, who, !(kit?.readonly ?? false));
       const block = g.brief(who, [], task.instruction);
       if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
     }
@@ -288,16 +285,28 @@ export class Lobby {
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = new Queue<string>();
     this.listening.set(chat, heard);
-    dev.followUps = (s) => heard.get(s);
+    let beforeStop: ((edited: boolean) => Promise<string | null>) | null = null;
     try {
       // a broken file: no checks to keep it to
       if (checks.load(task.cwd).commands.size > 0) {
         const start = await fingerprint(task.cwd);
-        dev.beforeStop = this.checker(task.cwd, chat, start, signal);
+        beforeStop = this.checker(task.cwd, chat, start, signal);
       }
     } catch (e) {
       if (!(e instanceof ValueError)) throw e;
     }
+    // Its own tools only: an editor's file tools write `.claude/` themselves (and show
+    // the human the diff); a chat that lends none cannot write at all.
+    const dev = new DeveloperAgent(this.brain, this.sessions, {
+      kit,
+      skillsIn: kit ? null : this.cwd,
+      saved: g ? (name, about) => g.skillSaved(name, about, chat) : null,
+      subagents: CREW.map((s) => this.ownModel(s)),
+      cacheTtl: this.orch.settings.cacheTtl(),
+      functions: remembering,
+      followUps: (s) => heard.get(s),
+      beforeStop,
+    });
     try {
       await dev.run(task, trace, signal);
     } catch (e) {

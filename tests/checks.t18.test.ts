@@ -7,13 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import * as checks from "../src/checks.ts";
 import type { Context } from "../src/context.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Gate,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Gate, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
@@ -44,14 +38,7 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   );
   const human = new FakeHumanChannel();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    human,
-    new FakeInfra(),
-    repos,
-  );
+  const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, repos);
   const out: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
     out.push(text);

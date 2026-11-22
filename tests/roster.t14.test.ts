@@ -4,12 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
@@ -53,7 +48,6 @@ test("test_custom_persona_and_consultant_from_files", async () => {
     brain,
     sessions,
     new FakeHumanChannel(),
-    new FakeInfra(),
     {},
     { roster },
   );
@@ -62,6 +56,6 @@ test("test_custom_persona_and_consultant_from_files", async () => {
   await orch.waitIdle();
   assert.equal(brain.requests.length, 1);
   const ba = brain.requests[0];
-  const [fid] = (orch as unknown as { store: EventStore }).store.featureIds();
+  const [fid] = orch.featureIds();
   assert.ok(ba.system_prompt.startsWith(prompt) && sessions.get(fid, Role.BUSINESS_ANALYST));
 });

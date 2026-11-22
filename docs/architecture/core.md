@@ -51,16 +51,19 @@ classDiagram
   - Phụ thuộc: memory, domain.
 - `src/agents.ts`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent`, `DeveloperAgent`, `RouterAgent`.
   - `agent(role, …)` factory.
-  - `TEAM` (consultant của tech-lead), `CREW` (review/test của developer).
+  - `TEAM` (consultant của tech-lead: sáu role flow, ghi tường minh trong `CONSULTANTS`), `CREW` (review/test của developer).
+  - Cấu hình nối dây của agent (`subagents`, `functions`, `kit` editor cho mượn, `cacheTtl`, `followUps`, `beforeWrite`, `beforeStop`, `idleS`, `runS`) đi qua `AgentOptions` lúc dựng; trường của `Agent` là `readonly`. Tool editor cho mượn được áp ngay trong constructor, trước `functions`, nên không còn `lend()` ghi đè lên bộ công cụ.
   - Phụ thuộc: brain, sessions, domain.
 - `src/roster.ts`: Agent custom từ file.
-  - `.luxebots/agents/<name>/*.md` (sắp bằng `comparePaths`, nối lại = system prompt, không cắt gọt) + `agent.json` (`{"role": "software-engineer"}` → thay persona role built-in; không `role` → consultant cho tech-lead, `description`/`tools` tuỳ chọn).
+  - `.luxebots/agents/<name>/*.md` (sắp bằng `comparePaths`, nối lại = system prompt, không cắt gọt) + `agent.json` (`{"role": "software-engineer"}` → thay persona role built-in; không `role` → consultant cho tech-lead, `description`/`tools` tuỳ chọn). Một `agent.json` hỏng (JSON sai, role lạ, sai kiểu) chỉ làm bỏ thư mục đó; lý do hiện trong `/agents` (`Roster.describe`), không ném lỗi.
   - `Agent.name` = tên folder hoặc role.
   - `/agents` liệt kê.
   - Phụ thuộc: agents.
 - `src/background.ts`: `Background.spawn/waitIdle` — task nền dùng chung.
   - Phụ thuộc: không.
-- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `UiLog` (log UI), ports, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`.
+- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `HumanChannel`, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`pinned`, `onState`) qua options, cái đổi lúc chạy qua method có tên (`useEditor`, `rateLimit()`).
+- `src/uilog.ts`: `UiLog` (log của những gì con người đã thấy theo kênh: chat, tìm kiếm), `chatSource`, `SEARCH`. Không thuộc flow nên nằm ngoài `orchestrator/`.
+  - Phụ thuộc: compat.
   - Phụ thuộc: agents.
 - `src/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
   - Mỗi tin qua router (im lặng) → phòng ban: IT → `DeveloperAgent` (writer duy nhất, crew `review`/`test` là subagent), phòng ban custom → session riêng.
@@ -123,7 +126,7 @@ OOP: đóng gói (`Agent` giấu brain/session/budget sau `_`), trừu tượng 
 ```bash
 npm run check   # tsc --noEmit
 npm run lint    # Biome
-npm test        # node --test; FakeBrain + FakeHumanChannel + FakeInfra, không mạng
+npm test        # node --test; FakeBrain + FakeHumanChannel, không mạng
 ```
 
 Smoke thật (tốn quota subscription, ~$0.01; đã chạy với bản Python): `new ClaudeBrain().run(newBrainRequest({ ..., output_schema }))` trả ``structured = { passed: true, bugs: [] }`` — đã chạy 2026-11-05 với Claude Code 2.1.318.
@@ -147,7 +150,7 @@ UI chat (`src/ui/`): React + TS (Vite) trong `web/`, build ra `web/dist`, `node:
 ## Chưa làm
 
 - Adapter Slack (`SlackChannel`) và endpoint nhận interaction — hợp đồng trong `orchestrator.md` (chỉ có `slack.ts`, gửi một chiều).
-- Adapter Infra: staging compose, deploy script, `ReleaseSet`.
+- Staging bằng compose, deploy script, `ReleaseSet` (xem "Staging và deploy" trong `orchestrator.md`).
 - Git hosting: clone repo nhóm vào `repos[role]`, mở PR từ `Changeset`.
 - MCP tools ngoài: chưa cần; `BrainRequest.functions` (in-process) có sẵn khi cần.
 - `CopilotBrain`.

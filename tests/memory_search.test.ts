@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { UiLog } from "../src/orchestrator/store.ts";
+import { UiLog } from "../src/uilog.ts";
 
 test("test_search_ignores_case_and_script_newest_first", () => {
   const log = new UiLog();

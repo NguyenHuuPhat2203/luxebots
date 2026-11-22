@@ -3,13 +3,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { Context } from "../src/context.ts";
 import { newBrainResult, planFromDict, Role } from "../src/domain.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-  UiLog,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import {
   type By,
   type Decision,
@@ -22,6 +16,7 @@ import {
 } from "../src/orchestrator/state.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { scorecard } from "../src/stats.ts";
+import { UiLog } from "../src/uilog.ts";
 import { tmpDir } from "./helpers.ts";
 
 const SPEC = {
@@ -55,7 +50,7 @@ test("test_context_and_delete", async () => {
   const store = new EventStore(`${tmp}/e.db`);
   const sessions = new InMemorySessionStore();
   const log = new UiLog();
-  const orch = new Orchestrator(store, brain, sessions, human, new FakeInfra(), {});
+  const orch = new Orchestrator(store, brain, sessions, human, {});
   const ctx = new Context(sessions, log, brain, human, orch.background);
 
   await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r" }));

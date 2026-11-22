@@ -3,15 +3,9 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import type { BrainResult } from "../src/domain.ts";
-import { newBrainResult, Role } from "../src/domain.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-  RunAgent,
-} from "../src/orchestrator/index.ts";
+import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
+import { newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
+import { EventStore, FakeHumanChannel, Orchestrator, RunAgent } from "../src/orchestrator/index.ts";
 import {
   EventKind,
   Feature,
@@ -65,10 +59,29 @@ function approved(fid: string, gate: Gate, task_id: string | null = null) {
   return newEvent(fid, EventKind.APPROVED, { gate, task_id });
 }
 
+/** Reports a quota hit on its first run, as the Claude brain does when the SDK says so. */
+class QuotaHit extends FakeBrain {
+  private hit = false;
+
+  override async run(
+    request: BrainRequest,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    if (!this.hit) {
+      this.hit = true;
+      const resets_at = Date.now() / 1000 + 0.2;
+      const input = { status: "rejected", type: "five_hour", resets_at };
+      trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
+    }
+    return super.run(request, trace, signal);
+  }
+}
+
 test("test_service_runs_agents_and_replays_from_store", async () => {
   // Bypass mode: BA → plan → one SE task; humans only approve the change.
   const tmp = tmpDir();
-  const brain = new FakeBrain(
+  const brain = new QuotaHit(
     result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
     result({ tasks: [PLAN.tasks[0]] }, { session_id: "s-plan", cost_usd: 0.1 }),
     result(CHANGE, { session_id: "s-se", cost_usd: 0.1 }),
@@ -76,27 +89,26 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     result(PASS, { session_id: "s-sec", cost_usd: 0.1 }),
   );
   const human = new FakeHumanChannel();
-  const infra = new FakeInfra();
-  const orch = new Orchestrator(
-    new EventStore(path.join(tmp, "events.db")),
-    brain,
-    new InMemorySessionStore(),
-    human,
-    infra,
-    { [Role.SOFTWARE_ENGINEER]: tmp },
-  );
+  const store = new EventStore(path.join(tmp, "events.db"));
+  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, {
+    [Role.SOFTWARE_ENGINEER]: tmp,
+  });
 
-  // Quota hit: dispatch waits for the reset instead of burning a retry.
-  orch.rateLimit = { status: "rejected", type: "five_hour", resets_at: Date.now() / 1000 + 0.2 };
+  // Quota hit (the BA's run reports it): the plan waits for the reset instead of burning a retry.
   const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" };
   await orch.handle(newEvent("F5", EventKind.REQUESTED, req));
   await orch.waitIdle();
   assert.ok(human.notices[0][1].startsWith("rate limit hit"));
+  assert.equal(orch.rateLimit()?.status, "rejected");
   assert.deepEqual(human.asked, [["F5", Gate.CHANGE, "api"]]);
   await orch.handle(approved("F5", Gate.CHANGE, "api"));
   await orch.waitIdle();
 
-  assert.deepEqual(infra.calls, ["staging:F5"]);
+  // staging comes up once the change is approved, and the reviews follow it
+  const kinds = store.load("F5").map((e) => e.kind);
+  assert.equal(kinds.filter((k) => k === EventKind.STAGING_READY).length, 1);
+  assert.ok(kinds.indexOf(EventKind.STAGING_READY) > kinds.indexOf(EventKind.APPROVED));
+  assert.equal(kinds.at(-1), EventKind.AGENT_FINISHED);
   assert.deepEqual(human.asked.at(-1), ["F5", Gate.DONE, null]);
   const replayed = orch.feature("F5");
   assert.ok(replayed.state === State.DONE_REVIEW && Math.abs(replayed.cost_usd - 0.5) < 1e-9);
@@ -117,7 +129,6 @@ test("test_provider_error_is_retried_then_halts", async () => {
     brain,
     new InMemorySessionStore(),
     human,
-    new FakeInfra(),
     {},
     { limits: newLimits({ retry_backoff_s: [0.0] }) },
   );
@@ -167,14 +178,7 @@ test("test_work_cut_off_by_a_restart_is_started_again", async () => {
   const brain = new FakeBrain(result(CHANGE, { session_id: "s-ai", cost_usd: 0.1 }));
   const human = new FakeHumanChannel();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
-  const orch = new Orchestrator(
-    store,
-    brain,
-    new InMemorySessionStore(),
-    human,
-    new FakeInfra(),
-    repos,
-  );
+  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repos);
 
   assert.equal(await orch.resume(), 1);
   assert.equal(await orch.resume(), 0); // it is running again: not started twice
@@ -217,7 +221,6 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
     brain,
     new InMemorySessionStore(),
     human,
-    new FakeInfra(),
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
     { settings },
   );
@@ -274,14 +277,7 @@ test("a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_starts
   }
   const brain = new Hanging(result(SPEC, { session_id: "s-ba" }));
   const human = new FakeHumanChannel();
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    human,
-    new FakeInfra(),
-    {},
-  );
+  const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, {});
 
   const fid = await orch.startFeature("r");
   await brain.began.promise;

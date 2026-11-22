@@ -7,10 +7,11 @@ import { Context } from "../src/context.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { Graph, Who } from "../src/memory.ts";
-import { EventStore, FakeInfra, Orchestrator, UiLog } from "../src/orchestrator/index.ts";
+import { EventStore, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { newProject, WebHumanChannel } from "../src/ui/project.ts";
 import { createApp } from "../src/ui/server.ts";
+import { UiLog } from "../src/uilog.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
@@ -51,7 +52,6 @@ async function memoryClient() {
     brain,
     sessions,
     channel,
-    new FakeInfra(),
     { [Role.SOFTWARE_ENGINEER]: repo },
     { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), memory: seeded(tmp) },
   );

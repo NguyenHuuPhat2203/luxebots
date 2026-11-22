@@ -15,12 +15,13 @@ import {
   type Trace,
 } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { EventStore, FakeInfra, Orchestrator, State, UiLog } from "../src/orchestrator/index.ts";
+import { EventStore, Orchestrator, State } from "../src/orchestrator/index.ts";
 import type { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { ASK_TOOL } from "../src/ui/editor_chat.ts";
 import { buildProject, newProject, type Project, WebHumanChannel } from "../src/ui/project.ts";
 import { createApp } from "../src/ui/server.ts";
+import { UiLog } from "../src/uilog.ts";
 import { Users } from "../src/users.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
@@ -51,7 +52,6 @@ function build(dir: string, brain: Brain, repos: Partial<Record<Role, string>> =
     brain,
     sessions,
     channel,
-    new FakeInfra(),
     repos,
     { onTrace: (fid, role, ev) => channel.trace(fid, role, ev) },
   );
@@ -141,7 +141,7 @@ test("test_ui_flow", async () => {
 
     // Slash commands never reach an agent: /clear wipes the lobby's log and session.
     await post(server.url, "/api/lobby", { text: "/clear" });
-    assert.equal(orch.sessions.get("", Role.SOFTWARE_ENGINEER), null);
+    assert.equal(orch.session("", Role.SOFTWARE_ENGINEER), null);
     assert.deepEqual(
       ((await (await get("/api/log")).json()) as Json[]).map((m) => m.type),
       ["notify"],
@@ -466,7 +466,7 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
 
     const feature = (fid: string) => p.orch.feature(fid);
     let [call, q, text] = await picker(ask);
-    const [fid, ...rest] = p.orch.store.featureIds();
+    const [fid, ...rest] = p.orch.featureIds();
     assert.equal(rest.length, 0);
     assert.ok(text.includes(`Gate \`spec\` · ${fid}`) && !text.includes("/approve"));
     assert.equal(q[0].question, "Auth?");

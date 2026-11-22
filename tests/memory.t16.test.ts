@@ -5,12 +5,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { Graph, Who } from "../src/memory.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -32,15 +27,7 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
   const g = new Graph(path.join(tmpDir(), "memory.db"), null);
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    sessions,
-    human,
-    new FakeInfra(),
-    {},
-    { memory: g },
-  );
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { memory: g });
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
   g.remember(
     new Who("developer", { chat: "web:0" }),

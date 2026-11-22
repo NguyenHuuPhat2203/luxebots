@@ -10,7 +10,6 @@ import {
   EventKind,
   EventStore,
   FakeHumanChannel,
-  FakeInfra,
   Gate,
   newEvent,
   Orchestrator,
@@ -58,7 +57,6 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
     brain,
     new InMemorySessionStore(),
     new FakeHumanChannel(),
-    new FakeInfra(),
     repos,
     { memory: new Graph(path.join(tmp, file), tmp) },
   );

@@ -24,6 +24,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
 - `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
+- `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the sidebar's chats), `chatSource`, `SEARCH`.
 - `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
@@ -39,7 +40,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `steer.ts`: what keeps going wrong across features, with a rule or a check proposed for each.
 - `stats.ts`: the scorecard: how a project's features went, in numbers from its event log.
 - `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
-- `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `store.ts` event log + UI log, `ports.ts` ports and fakes, `record.ts` the record a deployed feature leaves in its repo.
+- `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `store.ts` event log and which chat a feature answers to, `ports.ts` the human channel and its fake, `record.ts` the record a deployed feature leaves in its repo.
 - `ui/`: `server.ts` node:http app (project registry, auth, routes, lifespan), `http.ts` request/reply/SSE plumbing, `project.ts` `Project`, `buildProject` and the SSE hub channel, `lines.ts` `Lines` (a chat window's text), `editor_chat.ts` the VS Code endpoint, `commands.ts` slash commands, `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram and `discord_chat.ts` Discord (DMs) on it; `cli.ts` builds the inbox and the bots and hands them to `createApp`; `cli.ts` and `index.ts` are the entry points.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
@@ -50,7 +51,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib → repo/undo/slack/telegram/discord/toml → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
+`aio/compat/difflib → repo/undo/slack/telegram/discord/toml → domain/home/settings/users/background/checks/auth/uilog → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks

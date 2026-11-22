@@ -33,6 +33,8 @@ interface Meta {
   department?: string;
 }
 
+const TEXT_FIELDS = ["role", "description", "department"] as const;
+
 export interface CustomAgent {
   readonly name: string;
   readonly prompt: string;
@@ -56,6 +58,48 @@ function sub(a: CustomAgent): Subagent {
   });
 }
 
+/**
+ * One folder as an agent: null when it holds no persona (nothing to run); a string is why
+ * its `agent.json` cannot be used.
+ */
+function readAgent(dir: string, name: string): CustomAgent | string | null {
+  const prompt = loadPersona(dir);
+  if (!prompt) return null;
+  const cfg = path.join(dir, "agent.json");
+  let meta: Meta = {};
+  let role: Role | null = null;
+  if (existsSync(cfg)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(cfg, "utf-8"));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return "agent.json is not an object";
+      }
+      meta = parsed as Meta;
+      const field = TEXT_FIELDS.find((k) => meta[k] !== undefined && typeof meta[k] !== "string");
+      if (field) return `agent.json: ${field} is not text`;
+      const tools: unknown = meta.tools;
+      if (
+        tools !== undefined &&
+        !(Array.isArray(tools) && tools.every((t) => typeof t === "string"))
+      ) {
+        return "agent.json: tools is not a list of names";
+      }
+      role = meta.role ? asRole(meta.role) : null;
+    } catch (e) {
+      if (!(e instanceof SyntaxError || e instanceof ValueError)) throw e;
+      return `agent.json: ${e.message}`;
+    }
+  }
+  return {
+    name,
+    prompt,
+    role,
+    description: meta.description || `${name}: consult for questions in its area`,
+    tools: meta.tools?.length ? [...meta.tools] : READ_TOOLS,
+    department: meta.department ?? null,
+  };
+}
+
 export class Roster {
   private readonly path: string;
 
@@ -63,29 +107,29 @@ export class Roster {
     this.path = dir || path.join(home(), "agents");
   }
 
+  /** The agents of the folders that load. */
   load(): CustomAgent[] {
-    const out: CustomAgent[] = [];
+    return this.scan()[0];
+  }
+
+  /**
+   * Every folder of the roster: the agents that load, and `[folder, why]` for each whose
+   * `agent.json` is broken. One bad file costs its own folder, not every turn of the team.
+   */
+  private scan(): [CustomAgent[], [string, string][]] {
+    const agents: CustomAgent[] = [];
+    const skipped: [string, string][] = [];
     const dirs = existsSync(this.path)
       ? readdirSync(this.path)
           .filter((n) => statSync(path.join(this.path, n)).isDirectory())
           .sort(comparePaths)
       : [];
     for (const name of dirs) {
-      const d = path.join(this.path, name);
-      const cfg = path.join(d, "agent.json");
-      const meta: Meta = existsSync(cfg) ? JSON.parse(readFileSync(cfg, "utf-8")) : {};
-      const prompt = loadPersona(d);
-      if (!prompt) continue;
-      out.push({
-        name,
-        prompt,
-        role: meta.role ? asRole(meta.role) : null,
-        description: meta.description || `${name}: consult for questions in its area`,
-        tools: meta.tools?.length ? [...meta.tools] : READ_TOOLS,
-        department: meta.department ?? null,
-      });
+      const found = readAgent(path.join(this.path, name), name);
+      if (typeof found === "string") skipped.push([name, found]);
+      else if (found !== null) agents.push(found);
     }
-    return out;
+    return [agents, skipped];
   }
 
   /** `[name, system prompt]` for a flow role: the custom override if one exists. */
@@ -133,18 +177,21 @@ export class Roster {
   }
 
   describe(): string {
-    const custom = this.load();
+    const [custom, skipped] = this.scan();
     const here = this.path.replaceAll("\\", "/");
     const head = `templates: /agents copy <${ROLES.join("|")}> → ${here}/<role>/`;
-    if (custom.length === 0) {
+    const lines = [
+      ...custom.map(
+        (a) =>
+          `${a.name}: ` +
+          (a.role ? `persona for ${a.role}` : a.department ? "department" : "consultant") +
+          `, ${[...a.prompt].length}ch`,
+      ),
+      ...skipped.map(([name, why]) => `${name}: skipped, ${why}`),
+    ];
+    if (lines.length === 0) {
       return `${head}\nno custom agents yet; or add ${here}/<name>/SOUL.md (+ agent.json)`;
     }
-    const lines = custom.map(
-      (a) =>
-        `${a.name}: ` +
-        (a.role ? `persona for ${a.role}` : a.department ? "department" : "consultant") +
-        `, ${[...a.prompt].length}ch`,
-    );
     return `${head}\n${lines.join("\n")}`;
   }
 }

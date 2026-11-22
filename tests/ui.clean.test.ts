@@ -8,12 +8,13 @@ import { Context } from "../src/context.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { Inbox } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
-import { EventStore, FakeInfra, Orchestrator, UiLog } from "../src/orchestrator/index.ts";
+import { EventStore, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { DiscordChat } from "../src/ui/discord_chat.ts";
 import { buildProject, newProject, WebHumanChannel } from "../src/ui/project.ts";
 import { createApp, type MakeChats } from "../src/ui/server.ts";
 import type { TelegramChat } from "../src/ui/telegram_chat.ts";
+import { UiLog } from "../src/uilog.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
@@ -29,14 +30,9 @@ async function developerEffort(effort: unknown): Promise<string> {
   const sessions = new InMemorySessionStore();
   const log = new UiLog(path.join(dir, "e.db"));
   const channel = new WebHumanChannel(log);
-  const orch = new Orchestrator(
-    new EventStore(path.join(dir, "e.db")),
-    brain,
-    sessions,
-    channel,
-    new FakeInfra(),
-    { [Role.SOFTWARE_ENGINEER]: dir },
-  );
+  const orch = new Orchestrator(new EventStore(path.join(dir, "e.db")), brain, sessions, channel, {
+    [Role.SOFTWARE_ENGINEER]: dir,
+  });
   const lobby = new Lobby(orch, brain, sessions, channel, orch.background, null);
   const context = new Context(sessions, log, brain, channel, orch.background);
   const project = newProject({ repo: dir, orch, lobby, context, log, channel });

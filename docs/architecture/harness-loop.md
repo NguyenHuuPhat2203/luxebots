@@ -310,8 +310,8 @@ timeout = 60                     # giây chờ url trả lời (mặc định)
 env = { APP_USER = "test" }
 ```
 
-- **App sống đúng bằng một lượt QA**: `Orchestrator.run` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
-  (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`staging` lock). `Infra.bringUpStaging` vẫn là `FakeInfra`: đó là cổng cho môi trường staging thật sau này.
+- **App sống đúng bằng một lượt QA**: `Orchestrator.inApp` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
+  (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`staging` lock). Staging của flow không còn cổng `Infra`: `execute` tự phát `STAGING_READY` (xem `orchestrator.md`).
 - **Stop lúc app đang khởi động**: `checks.serve(repo, staging, body, signal)` kiểm signal ở mỗi vòng chờ `url` (mỗi lần hỏi `url` và mỗi quãng nghỉ 300 ms đều nghe signal), nên Stop huỷ ngay (dưới 1 giây), không chờ hết `timeout`, và dừng cả cây tiến trình của app; `Orchestrator` truyền signal của lượt QA vào.
 - **Không bật được thì nói ra và QA chỉ đọc như cũ**: lệnh không có, app thoát sớm, hết giờ, trình duyệt không chạy, hoặc đã có thứ khác trả lời ở `url` (tránh thử nhầm app).
 - **Trình duyệt** (`Browser`): Playwright lái trình duyệt đã cài (`LUXEBOTS_BROWSER`, mặc định `msedge`), chạy ẩn, context mới mỗi lượt (không cookie, không đăng nhập của người dùng).

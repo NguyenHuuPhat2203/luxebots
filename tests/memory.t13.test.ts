@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { UiLog } from "../src/orchestrator/store.ts";
+import { UiLog } from "../src/uilog.ts";
 
 test("test_ui_log_said_returns_the_humans_words_only", () => {
   const log = new UiLog(":memory:");

@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { importHome } from "../src/importer.ts";
 import { Graph } from "../src/memory.ts";
 import { Feature, State } from "../src/orchestrator/state.ts";
-import { EventStore, Links, UiLog } from "../src/orchestrator/store.ts";
+import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { UiLog } from "../src/uilog.ts";
 import { tmpDir } from "./helpers.ts";
 
 const SOURCE = path.join(import.meta.dirname, "fixtures", "hrstcrew-home");

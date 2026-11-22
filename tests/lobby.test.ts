@@ -4,12 +4,7 @@ import { Event } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 
 const ROUTE = {
@@ -55,7 +50,7 @@ test("a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs
   const brain = new Hanging();
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, new FakeInfra(), {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
 
   const first = lobby.say("hang", { chat: "web:1" });

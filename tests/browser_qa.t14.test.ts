@@ -8,7 +8,6 @@ import { newBrainResult, Role } from "../src/domain.ts";
 import {
   EventStore,
   FakeHumanChannel,
-  FakeInfra,
   type Feature,
   Orchestrator,
   State,
@@ -52,7 +51,6 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
       brain,
       new InMemorySessionStore(),
       human,
-      new FakeInfra(),
       Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
       { shots: path.join(repo, "shots") },
     );
@@ -62,7 +60,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
     await orch.decide(fid, true);
     await orch.waitIdle();
 
-    const [only] = (orch as unknown as { store: EventStore }).store.featureIds();
+    const [only] = orch.featureIds();
     assert.equal(only, fid);
     return [orch.feature(fid), brain, human];
   }

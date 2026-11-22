@@ -5,12 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
@@ -43,15 +38,7 @@ test("test_router_picks_department_and_model_silently", async () => {
   );
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    sessions,
-    human,
-    new FakeInfra(),
-    {},
-    { roster },
-  );
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster });
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
 
   for (const [text, model] of [

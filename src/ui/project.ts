@@ -14,19 +14,18 @@ import {
   type Event,
   EventKind,
   EventStore,
-  FakeInfra,
   type Feature,
   type Gate,
   HumanChannel,
   Links,
   Orchestrator,
-  UiLog,
 } from "../orchestrator/index.ts";
 import { Roster } from "../roster.ts";
 import { ROUTINES_CHAT, Routines } from "../routines.ts";
 import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
+import { UiLog } from "../uilog.ts";
 import { LIVE, type Msg } from "./lines.ts";
 
 export class WebHumanChannel extends HumanChannel {
@@ -138,30 +137,11 @@ export function buildProject(
   const background = new Background();
   const links = new Links(path.join(project, "links.json"));
   const memory = new Graph(path.join(project, "memory.db"), state ? null : repo, memoryDir(repo));
-  const orch = new Orchestrator(
-    new EventStore(path.join(project, "events.db")),
-    brain,
-    sessions,
-    channel,
-    new FakeInfra(),
-    Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
-    {
-      shots: state ? null : path.join(project, "shots"),
-      onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
-      settings: new Settings(path.join(root, "settings.json")),
-      roster: new Roster(path.join(root, "agents")),
-      background,
-      links,
-      memory,
-    },
-  );
-  if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
-
   /**
    * What a UI needs to know happened, as fields: the feature's state and the chat it
    * answers to; a human's answer to a gate.
    */
-  orch.onState = (f: Feature, e: Event) => {
+  const onState = (f: Feature, e: Event): void => {
     channel.push({
       type: "state",
       feature_id: f.id,
@@ -179,6 +159,25 @@ export function buildProject(
       });
     }
   };
+  const orch = new Orchestrator(
+    new EventStore(path.join(project, "events.db")),
+    brain,
+    sessions,
+    channel,
+    Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
+    {
+      shots: state ? null : path.join(project, "shots"),
+      onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
+      onState,
+      pinned: Boolean(state), // a company server's project
+      settings: new Settings(path.join(root, "settings.json")),
+      roster: new Roster(path.join(root, "agents")),
+      background,
+      links,
+      memory,
+    },
+  );
+  if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
   const lobby = new Lobby(orch, brain, sessions, channel, background, repo, (fid, role, ev) =>
     channel.trace(fid, role as Role, ev),
   );

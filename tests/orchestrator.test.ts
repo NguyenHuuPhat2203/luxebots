@@ -37,9 +37,11 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
   }
 
   async function run(brain: FakeBrain, idle: number, total: number): Promise<string> {
-    const dev = new DeveloperAgent(brain, new InMemorySessionStore(), null, tmp);
-    dev.idleS = idle;
-    dev.runS = total;
+    const dev = new DeveloperAgent(brain, new InMemorySessionStore(), {
+      skillsIn: tmp,
+      idleS: idle,
+      runS: total,
+    });
     return (await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp })))[0];
   }
 

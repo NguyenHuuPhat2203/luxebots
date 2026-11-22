@@ -38,7 +38,7 @@ Plan prompt liệt kê tool từng role để không giao việc role không là
 
 ## Retry và giới hạn thời gian
 
-(`Limits.retry_backoff_s`, `Orchestrator.runAgent`, `Agent.watched`, giới hạn thời gian từ 2026-11-18)
+(`Limits.retry_backoff_s`, `Orchestrator.runAgent` (vòng thử lại; `brief` dựng những gì agent được nghe, `finished` biến đầu ra thành event), `Agent.watched`, giới hạn thời gian từ 2026-11-18)
 
 - Lỗi tạm thời của một agent trong feature (`AgentError`/`BrainError`: provider lỗi, CLI chết, lượt bị dừng vì giới hạn thời gian) được thử lại sau 5, 20 rồi 60 giây, mỗi lần một ghi chú `retry n/3`; hết lượt thì `AGENT_FAILED` → `HALTED` kèm lý do.
 - Coder được thử lại thì đề bài có thêm một câu: lần trước dừng giữa chừng, thứ đã ghi vẫn trên đĩa, đọc lại trước khi làm.
@@ -158,7 +158,8 @@ input đi vào router trước, router không phải thành viên đội và kh�
 
 (`src/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 role kể cả router, cộng `developer/`, `review/`, `test/`):
 rules của kind nằm trong BEHAVIOR.md, code chỉ append fact (tool per role, danh sách phòng ban) + `NARRATE`.
-`/agents copy <role>` chép 1:1 sang `.luxebots/agents/<role>/` (+ `agent.json {"role"}`) → override sống ngay; không copy thì default y nguyên.
+`/agents copy <role>` chép 1:1 sang `.luxebots/agents/<role>/` (+ `agent.json {"role"}`) → override sống ngay; không copy thì default y nguyên. `agent.json` hỏng (JSON sai, role lạ, `tools` không phải danh sách tên) thì bỏ thư mục đó, các thư mục khác vẫn nạp, và `/agents` ghi `<tên>: skipped, <lý do>`: một dấu phẩy sai không còn làm dừng mọi lượt agent hay việc định tuyến của lobby.
+Prompt lập plan của tech-lead liệt kê role coder bằng tên thường (`Coder roles: ai-engineer, software-engineer, ui-engineer.`), không còn dạng repr enum của Python.
 
 ## GĐ1 nâng chất lượng
 

@@ -10,7 +10,6 @@ import {
   EventKind,
   EventStore,
   FakeHumanChannel,
-  FakeInfra,
   Gate,
   newEvent,
   Orchestrator,
@@ -92,7 +91,6 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     brain,
     new InMemorySessionStore(),
     human,
-    new FakeInfra(),
     everyRole(tmp),
   );
 
@@ -143,7 +141,6 @@ test("test_a_change_to_a_held_path_waits_for_a_human_though_its_checks_pass", as
     brain,
     new InMemorySessionStore(),
     human,
-    new FakeInfra(),
     everyRole(tmp),
   );
 

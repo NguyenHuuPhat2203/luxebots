@@ -4,12 +4,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { type Config, Inbox, type Mail, MailSource } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -85,7 +80,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   );
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, new FakeInfra(), {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
   lobby.inbox = inbox;
 
@@ -120,5 +115,5 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   assert.ok(brain.requests.at(-2)?.system_prompt.includes("inbox: the human's own e-mail"));
   assert.ok(brain.requests.at(-1)?.system_prompt.startsWith("You are the inbox desk"));
   assert.equal(sessions.get("department:inbox:vscode:1", Role.TECH_LEAD), "s-desk2");
-  assert.deepEqual((orch as unknown as { store: EventStore }).store.featureIds(), []);
+  assert.deepEqual(orch.featureIds(), []);
 });

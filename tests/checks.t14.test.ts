@@ -9,7 +9,6 @@ import {
   EventKind,
   EventStore,
   FakeHumanChannel,
-  FakeInfra,
   Gate,
   newEvent,
   Orchestrator,
@@ -65,7 +64,6 @@ test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", a
     brain,
     new InMemorySessionStore(),
     human,
-    new FakeInfra(),
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
   );
 

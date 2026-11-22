@@ -39,15 +39,15 @@ Sơ đồ trên là flow có sẵn. Repo có thể bỏ bước (spec, qa, secur
 | --- | --- | --- |
 | `orchestrator/state.ts` | State (bảng `(State, EventKind) → handler`), Command (`Action`) | `step(feature, event) -> [Action]` thuần. `Feature.replay(events)` dựng lại state. `Feature` mang kiểu của domain (`Spec`, `Change`, `Review`, `Finding`, `Decision`, `Run`); `Event.payload` là `Json` duy nhất, mỗi handler đọc nó thành đúng dạng của loại event một lần. `Action` là union có trường `kind` (`run_agent`, `ask_human`, `staging`, `deploy`, `notify`): service rẽ nhánh bằng `switch (a.kind)`. `isOpen(f)` = chưa deploy, chưa halt; `planOf(f)` và `taskOf(f, id)` ném lỗi có tên feature và task khi thiếu. |
 | `orchestrator/slips.ts` | — | Chữ thuần dựng từ state: phiếu cổng spec, change, bugs, done (`specText`, `changeText`, `findingsText`, `doneText`, `leftOpen`), prompt của review (`reviewText`), `seenRunning`, `criterionLine`. Không đổi gì trong feature. |
-| `orchestrator/store.ts` | Event sourcing | `EventStore` SQLite append-only; state = fold(events). |
-| `orchestrator/ports.ts` | Port/Adapter | `HumanChannel` (Slack), `Infra` (staging, deploy) + fakes. |
+| `orchestrator/store.ts` | Event sourcing | `EventStore` SQLite append-only; state = fold(events); `Links` (feature → chat). Log UI (`UiLog`) không ở đây: xem `src/uilog.ts`. |
+| `orchestrator/ports.ts` | Port/Adapter | `HumanChannel` (Slack) + fake. Không có cổng cho staging hay deploy: xem "Staging và deploy". |
 | `orchestrator/service.ts` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; agent chạy nền, kết quả quay lại thành event. |
 
 Luồng một event:
 
 ```mermaid
 sequenceDiagram
-    participant X as Slack / agent / infra
+    participant X as Slack / agent
     participant O as Orchestrator.handle
     participant S as EventStore
     participant M as step()
@@ -58,7 +58,7 @@ sequenceDiagram
     M-->>O: [RunAgent | AskHuman | BringUpStaging | Deploy | Notify]
     O->>X: RunAgent → agent chạy nền → AGENT_FINISHED/FAILED
     O->>X: AskHuman → Slack message → APPROVED/REJECTED
-    O->>X: BringUpStaging/Deploy → Infra → STAGING_READY/DEPLOYED
+    O->>O: BringUpStaging/Deploy → job nền → STAGING_READY/DEPLOYED
 ```
 
 ## Plan và DAG
@@ -108,10 +108,11 @@ Idempotency: Slack retry cùng `trigger_id` → bỏ qua nếu `(feature, gate, 
 
 `SlackChannel(HumanChannel)` dùng `fetch` của Node, không thêm SDK. Endpoint nhận interaction: `node:http`, quyết khi code.
 
-## Infra (chưa code)
+## Staging và deploy
 
-- `bringUpStaging`: `docker compose up` từ bản mới nhất mỗi repo, chờ health check, ghi lại `ReleaseSet` (commit mỗi repo) vào payload `STAGING_READY`.
-- `deploy`: deploy đúng `ReleaseSet` đã pass; rollback = deploy `ReleaseSet` trước.
+- Không còn `Infra`/`FakeInfra` (cổng chỉ có một adapter, lại là fake). `execute` tự phát `STAGING_READY` / `DEPLOYED` trong một job nền của feature (feature vẫn tính là đang bận tới lúc event được xử lý), đúng thứ tự như trước: staging ngay sau cổng change, deploy ngay sau cổng done.
+- App thật của repo (staging cho QA) do `Orchestrator.inApp` bật bằng `checks.serve`; deploy thật là việc của người.
+- Chưa làm: bật staging bằng `docker compose` và ghi `ReleaseSet` vào payload `STAGING_READY`, deploy đúng `ReleaseSet` đã pass. Khi cần thì thêm lúc đó, đúng chỗ `execute`, không thêm cổng trước.
 
 ## Giới hạn hiện tại
 

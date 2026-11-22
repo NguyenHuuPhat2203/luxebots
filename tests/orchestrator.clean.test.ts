@@ -5,12 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role, type Spec } from "../src/domain.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/index.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { criterionLine, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
@@ -223,18 +218,17 @@ test("test_picking_up_after_a_restart_names_staging_in_words", async () => {
     store.append(e);
   }
   const human = new FakeHumanChannel();
-  const infra = new FakeInfra();
   const orch = new Orchestrator(
     store,
     new FakeBrain(result(PASS), result(PASS)),
     new InMemorySessionStore(),
     human,
-    infra,
     {},
   );
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
-  assert.deepEqual(infra.calls, ["staging:F"]);
+  const kinds = store.load("F").map((e) => e.kind);
+  assert.equal(kinds[5], EventKind.STAGING_READY); // right after the approval that cut it off
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: staging"));
 });
 
@@ -254,18 +248,11 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
     store.append(e);
   }
   const human = new FakeHumanChannel();
-  const infra = new FakeInfra();
-  const orch = new Orchestrator(
-    store,
-    new FakeBrain(),
-    new InMemorySessionStore(),
-    human,
-    infra,
-    {},
-  );
+  const orch = new Orchestrator(store, new FakeBrain(), new InMemorySessionStore(), human, {});
   assert.equal(orch.feature("F").state, State.DEPLOYING);
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
-  assert.deepEqual(infra.calls, ["deploy:F"]);
+  assert.equal(store.load("F").at(-1)?.kind, EventKind.DEPLOYED);
+  assert.equal(orch.feature("F").state, State.DEPLOYED);
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 });

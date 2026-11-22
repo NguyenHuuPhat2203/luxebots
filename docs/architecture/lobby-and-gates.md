@@ -54,7 +54,7 @@ Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của ag
 (2026-11-11):
 không lớp nào suy trạng thái từ câu chữ.
 
-- `Orchestrator.onState` (sau mỗi event) đẩy `{type:"state", state, cost_usd, chat}` và, khi người trả lời cổng, `{type:"decision", gate, task_id, approved}` (không lưu log).
+- `OrchestratorOptions.onState` (`buildProject` truyền lúc dựng; gọi sau mỗi event) đẩy `{type:"state", state, cost_usd, chat}` và, khi người trả lời cổng, `{type:"decision", gate, task_id, approved}` (không lưu log).
 - `GET /api/features` có `waiting {gate, task_id}` và `chat`.
 - Chat VS Code theo feature qua `state.chat` (thay regex `feature <fid>` trên note), lượt kết thúc khi không còn agent nào của feature đang chạy (`Orchestrator.running`, đếm job) thay vì đoán "HALTED"/"deployed" trong text.
 - Từ CLI:

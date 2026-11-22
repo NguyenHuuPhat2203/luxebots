@@ -8,8 +8,8 @@ import type { Brain } from "./brain.ts";
 import { pyRound } from "./compat.ts";
 import { newBrainRequest, type Role } from "./domain.ts";
 import type { HumanChannel } from "./orchestrator/ports.ts";
-import type { UiLog } from "./orchestrator/store.ts";
 import type { SessionStore } from "./sessions.ts";
+import type { UiLog } from "./uilog.ts";
 
 export class Context {
   private readonly sessions: SessionStore;

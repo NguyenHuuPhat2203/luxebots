@@ -7,13 +7,21 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type Agent, AgentError, agent } from "../agents.ts";
+import { type Agent, AgentError, type AgentOptions, agent } from "../agents.ts";
 import { isAbort, Lock, sleep } from "../aio.ts";
 import { Background } from "../background.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
-import { isOSError, type Json, pyRepr, pyRound, splitLines, ValueError } from "../compat.ts";
+import {
+  errorText,
+  isOSError,
+  type Json,
+  pyRepr,
+  pyRound,
+  splitLines,
+  ValueError,
+} from "../compat.ts";
 import {
   CODER_ROLES,
   newTask,
@@ -33,7 +41,7 @@ import { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { signals, Undo } from "../undo.ts";
-import type { HumanChannel, Infra } from "./ports.ts";
+import type { HumanChannel } from "./ports.ts";
 import { PATH, record } from "./record.ts";
 import { criterionLine } from "./slips.ts";
 import {
@@ -90,6 +98,32 @@ function marks(repo: string, files: string[], kept: Undo | null): Pick<Change, "
   return out;
 }
 
+/** What `brief` prepares for an agent job: the task as told, what the harness keeps, whether it resumes. */
+interface Brief {
+  task: Task;
+  /** a coder's files as they were before the task (null: no undo for this run) */
+  kept: Undo | null;
+  /** the agent has a session to resume */
+  resumed: boolean;
+}
+
+/** One agent run: its output, cost, the screenshots it took (null: no browser was lent), the agent, when it began (epoch seconds). */
+interface Ran {
+  output: unknown;
+  cost: number;
+  shots: string[] | null;
+  agent: Agent<unknown>;
+  start: number;
+}
+
+/** A review's output with only what has its screenshot counted as seen in the app. */
+function onlySeen(report: Review, seen: readonly string[]): object {
+  const verified = (report.verified as { criterion: number; shot: string }[])
+    .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
+    .filter((v) => seen.includes(v.shot));
+  return { ...report, shots: seen, verified };
+}
+
 /**
  * Python's `copy.deepcopy` for a feature: Maps, Sets, arrays and plain objects copied, class
  * instances (a `Plan` has methods) keep their prototype. `structuredClone` would drop it.
@@ -107,6 +141,11 @@ function deepcopy<T>(x: T): T {
 export interface OrchestratorOptions {
   limits?: Limits;
   onTrace?: ((feature_id: string, role: Role, ev: TraceEvent) => void) | null;
+  /**
+   * Called after every event with the feature in its new state, before the actions
+   * the event sets off (so a UI sees the state, then what follows from it).
+   */
+  onState?: ((feature: Feature, event: Event) => void) | null;
   settings?: Settings;
   background?: Background;
   roster?: Roster;
@@ -114,6 +153,8 @@ export interface OrchestratorOptions {
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots?: string | null;
   memory?: Graph | null;
+  /** Company server (see `Orchestrator.pinned`). */
+  pinned?: boolean;
 }
 
 export interface StartOptions {
@@ -136,40 +177,36 @@ export interface DecideOptions {
 export class Orchestrator {
   readonly memory: Graph | null;
   readonly background: Background;
-  /** last RateLimitEvent seen, any agent */
-  rateLimit: Json | null = null;
   readonly settings: Settings;
   readonly roster: Roster;
   /**
    * Request origin rules the tools: a feature last started/decided from an editor chat
    * runs its agents with that editor's tools (`links.editor`: feature -> chat;
-   * `editorKit`: chat -> its Toolkit, set by the server). Else: built-ins.
+   * `useEditor`: chat -> its Toolkit, set by the server). Else: built-ins.
    */
   readonly links: Links;
-  editorKit: ((chat: string) => Toolkit | null) | null = null;
   /**
    * Company server: a feature keeps the editor chat that started it, wherever its
    * gates are answered (there are no built-ins to move to).
    */
-  pinned = false;
-  /**
-   * Called after every event with the feature in its new state, before the actions
-   * the event sets off (so a UI sees the state, then what follows from it).
-   */
-  onState: ((feature: Feature, event: Event) => void) | null = null;
+  readonly pinned: boolean;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   readonly shots: string | null;
 
-  readonly store: EventStore;
+  private readonly store: EventStore;
   private readonly brain: Brain;
-  readonly sessions: SessionStore;
+  private readonly sessions: SessionStore;
   private readonly human: HumanChannel;
-  private readonly infra: Infra;
   private readonly repos: Partial<Record<Role, string>>;
   private readonly limits: Limits;
   private readonly onTrace: OrchestratorOptions["onTrace"];
+  private readonly onState: OrchestratorOptions["onState"];
+  /** chat -> the tools its editor lends; set once the server has its editor endpoint */
+  private editorKit: ((chat: string) => Toolkit | null) | null = null;
+  /** last RateLimitEvent seen, any agent */
+  private limit: Json | null = null;
   private readonly locks = new Map<string, Lock>();
-  /** feature -> agents/infra jobs in flight */
+  /** feature -> agent and event jobs in flight */
   private readonly _running = new Map<string, number>();
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
@@ -188,7 +225,6 @@ export class Orchestrator {
     brain: Brain,
     sessions: SessionStore,
     human: HumanChannel,
-    infra: Infra,
     repos: Partial<Record<Role, string>>,
     opts: OrchestratorOptions = {},
   ) {
@@ -197,15 +233,36 @@ export class Orchestrator {
     this.brain = brain;
     this.sessions = sessions;
     this.human = human;
-    this.infra = infra;
     this.repos = repos;
     this.limits = opts.limits ?? DEFAULT_LIMITS;
     this.onTrace = opts.onTrace ?? null;
+    this.onState = opts.onState ?? null;
+    this.pinned = opts.pinned ?? false;
     this.background = opts.background ?? new Background();
     this.settings = opts.settings ?? new Settings(path.join(home(), "settings.json"));
     this.roster = opts.roster ?? new Roster();
     this.links = opts.links ?? new Links();
     this.shots = opts.shots ?? null;
+  }
+
+  /** From now on a feature started from an editor chat runs its agents with `kit(chat)`'s tools. */
+  useEditor(kit: (chat: string) => Toolkit | null): void {
+    this.editorKit = kit;
+  }
+
+  /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
+  rateLimit(): Json | null {
+    return this.limit;
+  }
+
+  /** The id of every feature of this project, oldest first. */
+  featureIds(): string[] {
+    return this.store.featureIds();
+  }
+
+  /** The provider session the feature's agent of `role` resumes, or null. */
+  session(feature_id: string, role: Role): string | null {
+    return this.sessions.get(feature_id, role);
   }
 
   /**
@@ -422,7 +479,7 @@ export class Orchestrator {
   }
 
   /**
-   * An agent or infra job of this feature is in flight in this process (after a
+   * An agent, staging or deploy job of this feature is in flight in this process (after a
    * restart: once `resume` has started its cut-off work again).
    */
   running(feature_id: string): boolean {
@@ -588,11 +645,14 @@ export class Orchestrator {
         await this.human.ask(fid, action.gate, text, action.task_id, action.data);
         break;
       }
+      // Nothing outside to wait for: QA starts the repo's own app for its run (`inApp`), and
+      // a deploy is a human's act. Both are done as soon as their job runs; the job keeps
+      // the feature counted as busy until the event is handled.
       case "staging":
-        this.spawn(fid, () => this.infraThen(fid, "staging", EventKind.STAGING_READY));
+        this.spawn(fid, () => this.handle(newEvent(fid, EventKind.STAGING_READY)));
         break;
       case "deploy":
-        this.spawn(fid, () => this.infraThen(fid, "deploy", EventKind.DEPLOYED));
+        this.spawn(fid, () => this.handle(newEvent(fid, EventKind.DEPLOYED)));
         break;
       case "notify":
         await this.human.notify(fid, action.text);
@@ -606,7 +666,7 @@ export class Orchestrator {
 
   /** Subscription quota hit: sleep until the window resets instead of burning retries. */
   private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<void> {
-    const rl = this.rateLimit as { status?: string; type?: string; resets_at?: number } | null;
+    const rl = this.limit as { status?: string; type?: string; resets_at?: number } | null;
     if (rl?.status === "rejected" && rl.resets_at) {
       const wait = rl.resets_at - Date.now() / 1000;
       if (wait > 0) {
@@ -619,24 +679,32 @@ export class Orchestrator {
     }
   }
 
-  private agent(role: Role, feature_id = "", task_id: string | null = null): Agent<unknown> {
+  /** `extra`: what only this run has (a browser's tools, the undo's `beforeWrite`). */
+  private agent(
+    role: Role,
+    feature_id = "",
+    task_id: string | null = null,
+    extra: Pick<AgentOptions, "functions" | "beforeWrite"> = {},
+  ): Agent<unknown> {
     const [name, prompt] = this.roster.persona(role);
-    const team = role === Role.TECH_LEAD ? this.roster.team() : undefined;
-    const a = agent(role, this.brain, this.sessions, { name, prompt, subagents: team });
-    a.cacheTtl = this.settings.cacheTtl();
     const chat = this.links.editor(feature_id);
     const kit = chat && this.editorKit ? this.editorKit(chat) : null;
-    if (kit) a.lend(kit);
-    if (this.memory) {
-      const who = new Who(role, {
-        feature: feature_id,
-        task: task_id,
-        pending: true,
-        heard: () => this.heard(feature_id),
-      });
-      a.functions = [...a.functions, ...memoryTools(this.memory, who, !kit?.readonly)];
-    }
-    return a;
+    const who = new Who(role, {
+      feature: feature_id,
+      task: task_id,
+      pending: true,
+      heard: () => this.heard(feature_id),
+    });
+    const remembering = this.memory ? memoryTools(this.memory, who, !kit?.readonly) : [];
+    return agent(role, this.brain, this.sessions, {
+      name,
+      prompt,
+      kit,
+      subagents: role === Role.TECH_LEAD ? this.roster.team() : undefined,
+      cacheTtl: this.settings.cacheTtl(),
+      functions: [...remembering, ...(extra.functions ?? [])],
+      beforeWrite: extra.beforeWrite,
+    });
   }
 
   /**
@@ -654,9 +722,8 @@ export class Orchestrator {
   }
 
   /**
-   * One agent run -> (output, cost, the screenshots it took (null: no browser was
-   * lent), the agent). QA gets the repo's app, running for as long as its run, and a
-   * browser on it; an app or a browser that does not start is said and QA reads only.
+   * One agent run. QA gets the repo's app, running for as long as its run, and a browser on
+   * it (`inApp`); an app or a browser that does not start is said and QA reads only.
    */
   private async run(
     feature_id: string,
@@ -666,51 +733,62 @@ export class Orchestrator {
     keep: ((file: string) => void) | null,
     task_id: string | null,
     signal: AbortSignal,
-  ): Promise<[unknown, number, string[] | null, Agent<unknown>]> {
+  ): Promise<Ran> {
+    const start = Date.now() / 1000;
     const stage = this.stage(role, task.cwd);
     if (stage !== null && this.shots !== null) {
-      const shots = this.shots;
-      const criteria = this.feature(feature_id).spec?.acceptance_criteria ?? [];
-      const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
-      const note = `${NOTE}Acceptance criteria by number:\n${numbered}`;
-      const ran = await this.staging.run(async () => {
-        try {
-          return await checks.serve(
-            task.cwd,
-            stage,
-            async () => {
-              const browser = new Browser(stage.url, path.join(shots, feature_id));
-              await browser.start();
-              try {
-                const a = this.agent(role, feature_id, task_id);
-                a.functions = [...a.functions, ...browser.tools()];
-                const asked = { ...task, instruction: task.instruction + note };
-                const [output, cost] = await a.run(asked, trace, signal);
-                return [output, cost, browser.shots, a] as [
-                  unknown,
-                  number,
-                  string[],
-                  Agent<unknown>,
-                ];
-              } finally {
-                await browser.stop();
-              }
-            },
-            signal,
-          );
-        } catch (e) {
-          if (!(e instanceof checks.StagingError || e instanceof BrowserError)) throw e;
-          const said = `QA reads only, the app was not started: ${e.message}`;
-          await this.human.notify(feature_id, said);
-          return null;
-        }
-      });
-      if (ran !== null) return ran;
+      const app = { feature_id, role, task_id, stage, shots: this.shots };
+      const ran = await this.inApp(app, task, trace, signal);
+      if (ran !== null) return { ...ran, start };
     }
-    const a = this.agent(role, feature_id, task_id);
-    a.beforeWrite = keep;
+    const a = this.agent(role, feature_id, task_id, { beforeWrite: keep });
     const [output, cost] = await a.run(task, trace, signal);
-    return [output, cost, null, a];
+    return { output, cost, shots: null, agent: a, start };
+  }
+
+  /**
+   * QA's run in the repo's app, kept up for as long as the run, with a browser on it ->
+   * null when the app or the browser does not start (said). `shots`: where its screenshots go.
+   */
+  private async inApp(
+    app: {
+      feature_id: string;
+      role: Role;
+      task_id: string | null;
+      stage: checks.Staging;
+      shots: string;
+    },
+    task: Task,
+    trace: (ev: TraceEvent) => void,
+    signal: AbortSignal,
+  ): Promise<Omit<Ran, "start"> | null> {
+    const { feature_id, role, task_id, stage } = app;
+    const criteria = this.feature(feature_id).spec?.acceptance_criteria ?? [];
+    const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
+    const asked = {
+      ...task,
+      instruction: `${task.instruction}${NOTE}Acceptance criteria by number:\n${numbered}`,
+    };
+    const browsing = async (): Promise<Omit<Ran, "start">> => {
+      const browser = new Browser(stage.url, path.join(app.shots, feature_id));
+      await browser.start();
+      try {
+        const a = this.agent(role, feature_id, task_id, { functions: browser.tools() });
+        const [output, cost] = await a.run(asked, trace, signal);
+        return { output, cost, shots: browser.shots, agent: a };
+      } finally {
+        await browser.stop();
+      }
+    };
+    return this.staging.run(async () => {
+      try {
+        return await checks.serve(task.cwd, stage, browsing, signal);
+      } catch (e) {
+        if (!(e instanceof checks.StagingError || e instanceof BrowserError)) throw e;
+        await this.human.notify(feature_id, `QA reads only, the app was not started: ${e.message}`);
+        return null;
+      }
+    });
   }
 
   /**
@@ -735,6 +813,10 @@ export class Orchestrator {
     return `\n\n(${told} Read what is there now before you start.)`;
   }
 
+  /**
+   * One agent job: what the agent is told (`brief`), the run, tried again when the provider
+   * fails; `finished` turns what a run returns into an event.
+   */
   private async runAgent(
     feature_id: string,
     role: Role,
@@ -744,13 +826,59 @@ export class Orchestrator {
     signal: AbortSignal,
   ): Promise<void> {
     const trace = (ev: TraceEvent): void => {
-      if (ev.kind === "rate_limit") this.rateLimit = ev.input;
+      if (ev.kind === "rate_limit") this.limit = ev.input;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
+    const told = await this.brief(feature_id, role, instruction, task_id, undo);
+    const { kept } = told;
+    let task = told.task;
+    const backoff = this.limits.retry_backoff_s;
+    const meta = { role, task_id };
+    for (const [attempt, delay] of [...backoff, null].entries()) {
+      let ran: Ran;
+      try {
+        await this.waitRateLimit(feature_id, signal);
+        const keep = kept ? (file: string) => kept.keep(file) : null;
+        ran = await this.run(feature_id, role, task, trace, keep, task_id, signal);
+      } catch (e) {
+        if (isAbort(e)) throw e;
+        const reason = errorText(e);
+        // Provider-side failures (rate limit, auth flag, crash) are usually transient,
+        // and so is a run stopped for showing no sign of work (`Agent.idleS`). Bad
+        // output or a parse error is not retried: halt.
+        if (!(e instanceof AgentError || e instanceof BrainError) || delay === null) {
+          await this.handle(newEvent(feature_id, EventKind.AGENT_FAILED, { ...meta, reason }));
+          return;
+        }
+        // `:g` of a number of seconds: six significant digits, no trailing zeros
+        const wait = String(Number(delay.toPrecision(6)));
+        const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${wait}s`;
+        await this.human.notify(feature_id, note);
+        await sleep(delay * 1000, signal);
+        if (CODER_ROLES.has(role) && !task.instruction.includes(RETRY)) {
+          task = { ...task, instruction: task.instruction + RETRY };
+        }
+        continue;
+      }
+      await this.finished(feature_id, role, task_id, task, told, ran);
+      return;
+    }
+  }
 
+  /**
+   * What the agent is told beyond its instruction (a rejected change's undo, the repo's
+   * files on a first turn, what the memory holds) and what the harness keeps for the run:
+   * a coder's task keeps each file it writes as it was before, until the change is decided
+   * (a Reject puts them back before the rework starts). `resumed`: it has a session.
+   */
+  private async brief(
+    feature_id: string,
+    role: Role,
+    instruction: string,
+    task_id: string | null,
+    undo: boolean,
+  ): Promise<Brief> {
     let task = this.task(feature_id, instruction, role);
-    // A coder's task keeps each file it writes as it was before, until the change is
-    // decided: a Reject puts them back before the rework starts.
     let kept: Undo | null = null;
     if (CODER_ROLES.has(role) && task_id && !this.pinned) {
       kept = new Undo(path.join(projectDir(task.cwd), "undo", feature_id, task_id), task.cwd);
@@ -766,92 +894,65 @@ export class Orchestrator {
       const files = await mapOf(task.cwd);
       task = { ...task, instruction: task.instruction + MAP.replace("{files}", () => files) };
     }
-    if (this.memory) {
-      const f = this.feature(feature_id);
-      const who = new Who(role, { feature: feature_id, task: task_id });
-      let block = "";
-      if (CODER_ROLES.has(role) && task_id && !f.touched.has(task_id) && !undo) {
-        const planned = f.plan ? f.plan.tasks : [];
-        const files = planned.find((t) => t.id === task_id)?.files ?? [];
-        block = this.memory.brief(who, files);
-      } else if (!CODER_ROLES.has(role) && !resumed) {
-        block = this.memory.brief(who, [], `${f.spec?.title ?? ""}\n${f.request}`);
-      }
-      if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
+    const block = this.recalled(feature_id, role, task_id, undo, resumed);
+    if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
+    return { task, kept, resumed };
+  }
+
+  /** What the memory tells a run before it starts (`Graph.brief`); "" when nothing. */
+  private recalled(
+    feature_id: string,
+    role: Role,
+    task_id: string | null,
+    undo: boolean,
+    resumed: boolean,
+  ): string {
+    if (!this.memory) return "";
+    const f = this.feature(feature_id);
+    const who = new Who(role, { feature: feature_id, task: task_id });
+    if (CODER_ROLES.has(role)) {
+      if (!task_id || f.touched.has(task_id) || undo) return "";
+      const planned = f.plan ? f.plan.tasks : [];
+      return this.memory.brief(who, planned.find((t) => t.id === task_id)?.files ?? []);
     }
-    const backoff = this.limits.retry_backoff_s;
-    const meta = { role, task_id };
-    for (const [attempt, delay] of [...backoff, null].entries()) {
-      let start: number;
-      let ran: [unknown, number, string[] | null, Agent<unknown>];
-      try {
-        await this.waitRateLimit(feature_id, signal);
-        start = Date.now() / 1000;
-        ran = await this.run(
-          feature_id,
-          role,
-          task,
-          trace,
-          kept ? (file) => (kept as Undo).keep(file) : null,
-          task_id,
-          signal,
-        );
-      } catch (e) {
-        if (isAbort(e)) throw e;
-        const reason = e instanceof Error ? e.message : String(e);
-        if (e instanceof AgentError || e instanceof BrainError) {
-          // Provider-side failures (rate limit, auth flag, crash) are usually transient,
-          // and so is a run stopped for showing no sign of work (`Agent.idleS`).
-          if (delay === null) {
-            await this.handle(newEvent(feature_id, EventKind.AGENT_FAILED, { ...meta, reason }));
-            return;
-          }
-          // `:g` of a number of seconds: six significant digits, no trailing zeros
-          const wait = String(Number(delay.toPrecision(6)));
-          const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${wait}s`;
-          await this.human.notify(feature_id, note);
-          await sleep(delay * 1000, signal);
-          if (CODER_ROLES.has(role) && !task.instruction.includes(RETRY)) {
-            task = { ...task, instruction: task.instruction + RETRY };
-          }
-          continue;
-        }
-        // bad output/parse: not retryable, halt
-        await this.handle(newEvent(feature_id, EventKind.AGENT_FAILED, { ...meta, reason }));
-        return;
-      }
-      const [output, cost, shots, a] = ran;
-      const run = await this.runRecord(feature_id, a, task, resumed, start);
-      // `asdict(output)`: the plan is a class, the other outputs are plain objects
-      const body = output instanceof Plan ? planToDict(output) : { ...(output as object) };
-      let out: object = body;
-      const extra: { run: RunRecord; auto?: boolean } = { run };
-      if (Object.hasOwn(body, "verified")) {
-        // only what has its screenshot counts as seen in the app
-        const report = body as Review;
-        const seen = shots ?? [];
-        const verified = (report.verified as { criterion: number; shot: string }[])
-          .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
-          .filter((v) => seen.includes(v.shot));
-        out = { ...report, shots: seen, verified };
-      }
-      if (CODER_ROLES.has(role) && (body as Change).status === "changed") {
-        const change = body as Change;
-        const [results, auto] = await this.checks(feature_id, task.cwd, change.files);
-        const before = this.feature(feature_id).touched.get(task_id ?? "") ?? [];
-        const files = [...new Set([...before, ...change.files])];
-        out = {
-          ...change,
-          ...(results.length > 0 && { checks: results }),
-          ...marks(task.cwd, files, kept),
-        };
-        if (results.length > 0) extra.auto = auto;
-      }
-      if (kept) kept.seal();
-      const payload = { ...meta, output: out, cost_usd: cost, ...extra };
-      await this.handle(newEvent(feature_id, EventKind.AGENT_FINISHED, payload));
-      return;
+    return resumed ? "" : this.memory.brief(who, [], `${f.spec?.title ?? ""}\n${f.request}`);
+  }
+
+  /**
+   * A run that ended well becomes the event the flow goes on from: the output as a plain
+   * object, a review's `verified` cut to what has its screenshot, a coder's change with the
+   * repo's checks run on it and what keeps it at its gate.
+   */
+  private async finished(
+    feature_id: string,
+    role: Role,
+    task_id: string | null,
+    task: Task,
+    brief: Brief,
+    ran: Ran,
+  ): Promise<void> {
+    const { output, cost, shots, agent: a, start } = ran;
+    const run = await this.runRecord(feature_id, a, task, brief.resumed, start);
+    // `asdict(output)`: the plan is a class, the other outputs are plain objects
+    const body = output instanceof Plan ? planToDict(output) : { ...(output as object) };
+    let out: object = body;
+    const extra: { run: RunRecord; auto?: boolean } = { run };
+    if (Object.hasOwn(body, "verified")) out = onlySeen(body as Review, shots ?? []);
+    if (CODER_ROLES.has(role) && (body as Change).status === "changed") {
+      const change = body as Change;
+      const [results, auto] = await this.checks(feature_id, task.cwd, change.files);
+      const before = this.feature(feature_id).touched.get(task_id ?? "") ?? [];
+      const files = [...new Set([...before, ...change.files])];
+      out = {
+        ...change,
+        ...(results.length > 0 && { checks: results }),
+        ...marks(task.cwd, files, brief.kept),
+      };
+      if (results.length > 0) extra.auto = auto;
     }
+    brief.kept?.seal();
+    const payload = { role, task_id, output: out, cost_usd: cost, ...extra };
+    await this.handle(newEvent(feature_id, EventKind.AGENT_FINISHED, payload));
   }
 
   /**
@@ -893,18 +994,5 @@ export class Orchestrator {
       tools,
       changed,
     };
-  }
-
-  private async infraThen(feature_id: string, what: string, done: EventKind): Promise<void> {
-    try {
-      if (what === "staging") await this.infra.bringUpStaging(feature_id);
-      else await this.infra.deploy(feature_id);
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      const reason = e instanceof Error ? e.message : String(e);
-      await this.handle(newEvent(feature_id, EventKind.AGENT_FAILED, { role: what, reason }));
-      return;
-    }
-    await this.handle(newEvent(feature_id, done));
   }
 }

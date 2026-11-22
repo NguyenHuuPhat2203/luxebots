@@ -1,4 +1,4 @@
-export { FakeHumanChannel, FakeInfra, HumanChannel, Infra } from "./ports.ts";
+export { FakeHumanChannel, HumanChannel } from "./ports.ts";
 export { Orchestrator } from "./service.ts";
 export type { Action, Event, Limits } from "./state.ts";
 export {
@@ -17,4 +17,4 @@ export {
   waitingGate,
   waitingGates,
 } from "./state.ts";
-export { chatSource, EventStore, Links, UiLog } from "./store.ts";
+export { EventStore, Links } from "./store.ts";

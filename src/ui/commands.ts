@@ -19,12 +19,12 @@ import { Flow } from "../flow.ts";
 import { memoryFile, memoryFiles, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { exportVault } from "../memory_export.ts";
-import { type Orchestrator, type UiLog, waitingGate } from "../orchestrator/index.ts";
-import { SEARCH } from "../orchestrator/store.ts";
+import { type Orchestrator, waitingGate } from "../orchestrator/index.ts";
 import type { Routines } from "../routines.ts";
 import { ALIASES, EFFORTS, type Settings, TTLS } from "../settings.ts";
 import * as stats from "../stats.ts";
 import { USAGE as STEER_USAGE, type Steer } from "../steer.ts";
+import { SEARCH, type UiLog } from "../uilog.ts";
 
 export const HELP =
   "commands: /login subscription | /login api <key> (only one at a time), /code <code>, " +

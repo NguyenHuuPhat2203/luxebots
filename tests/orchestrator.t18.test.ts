@@ -6,13 +6,7 @@ import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
 import { type BrainResult, newBrainResult, newFunction, Toolkit } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import {
-  EventStore,
-  FakeHumanChannel,
-  FakeInfra,
-  Orchestrator,
-  State,
-} from "../src/orchestrator/index.ts";
+import { EventStore, FakeHumanChannel, Orchestrator, State } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
@@ -50,9 +44,6 @@ const push = (brain: FakeBrain, ...rs: BrainResult[]): void => {
   (brain as unknown as { results: BrainResult[] }).results.push(...rs);
 };
 
-const featureIds = (orch: Orchestrator): string[] =>
-  (orch as unknown as { store: EventStore }).store.featureIds();
-
 test("test_a_gate_is_never_decided_on_a_guess", async () => {
   // Two gates wait in one chat: an "ok" that names neither asks which instead of
   // approving one (even when the router picks an id); naming the feature, or the
@@ -67,7 +58,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, new FakeInfra(), {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
   const said: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
@@ -130,14 +121,13 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, new FakeInfra(), {});
-  orch.pinned = true;
-  orch.editorKit = (chat) => (chat === "vscode:1" ? kit : NO_TOOLS);
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { pinned: true });
+  orch.useEditor((chat) => (chat === "vscode:1" ? kit : NO_TOOLS));
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
 
   await lobby.say("build a login API", { chat: "vscode:1", kit }).promise;
   await orch.waitIdle();
-  const [fid] = featureIds(orch);
+  const [fid] = orch.featureIds();
   assert.equal(await orch.decide(fid, true), "spec approved"); // on the web card
   await orch.waitIdle();
   push(
@@ -161,7 +151,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
     ["read_file"],
   );
   assert.equal(brain.requests.length, 6);
-  assert.equal(featureIds(orch).length, 1);
+  assert.equal(orch.featureIds().length, 1);
   assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
 });
 
@@ -169,15 +159,15 @@ test("test_ask_mode_answers_but_never_starts_a_feature", async () => {
   const brain = new FakeBrain(result({ ...ROUTE, flow: "start" }, { session_id: "s-r" }));
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, new FakeInfra(), {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
 
   await lobby.say("build a login API", { chat: "vscode:2", kit: ASK }).promise;
   await orch.waitIdle();
 
-  assert.deepEqual(featureIds(orch), []);
+  assert.deepEqual(orch.featureIds(), []);
   assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
-  const dev = new DeveloperAgent(brain, sessions, ASK);
+  const dev = new DeveloperAgent(brain, sessions, { kit: ASK });
   assert.deepEqual(dev.tools, ["Read", "Glob", "Grep", "Agent"]); // no edits, no shell
   assert.ok(dev.subagents.every((s) => s.tools.join() === "Read,Glob,Grep")); // nor for the crew
 });
