@@ -181,14 +181,14 @@ export interface Scorecard {
   cost_per_change: number | null;
   changes_approved: number; // approved / sent back change gates, behind cost_per_change
   changes_sent_back: number;
-  deployed_means: { cost_usd: number; fix_rounds: number; median_hours: number | null } | null;
+  deployed_means: { cost_usd: number; fix_rounds: number; median_hours: number } | null;
   failed_checks: { name: string; count: number }[];
   weeks: {
     week: string;
     started: number;
     deployed: number;
     signed_first_pct: number | null;
-    avg_cost_usd: number | null;
+    avg_cost_usd: number;
   }[];
   /** Empty without usage. Keys: runs, input, cache_read, cache_write, cache_write_1h, resumed, expired, rewritten, changed, hour_net (only when an hour cache is judged; negative = it would cost). */
   cache: Record<string, number>;
@@ -316,7 +316,7 @@ export function render(c: Scorecard | null): string {
     out.push(
       `A deployed feature: $${fixed(d.cost_usd, 2)},` +
         ` ${fixed(d.fix_rounds, 1)} fix rounds,` +
-        ` ${took((d.median_hours as number) * 3600)} from request to deploy (median)`,
+        ` ${took(Math.round(d.median_hours * 7200) / 2)} from request to deploy (median)`,
     );
   }
   if (c.failed_checks.length > 0) {
@@ -330,7 +330,7 @@ export function render(c: Scorecard | null): string {
         w.signed_first_pct !== null ? `${fixed(w.signed_first_pct, 0)}% signed first time` : "-";
       out.push(
         `- ${w.week}: ${w.started} started, ${w.deployed} deployed,` +
-          ` ${first}, $${fixed(w.avg_cost_usd as number, 2)} each`,
+          ` ${first}, $${fixed(w.avg_cost_usd, 2)} each`,
       );
     }
   }

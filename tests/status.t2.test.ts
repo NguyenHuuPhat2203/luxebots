@@ -99,3 +99,16 @@ test("test_using_api_key_follows_set_and_drop", async () => {
   a.dropApiKey();
   assert.equal(a.usingApiKey(), false);
 });
+
+test("test_stats_median_minutes_survive_the_hours_round_trip", () => {
+  for (const [secs, text] of [
+    [990, "16 min"],
+    [3690, "62 min"],
+    [3750, "62 min"],
+    [3930, "66 min"],
+  ] as [number, string][]) {
+    const f = new Feature("a", { state: State.DEPLOYED });
+    const out = scorecard([f], new Map([["a", [0, secs]]]));
+    assert.ok(out.includes(` ${text} from request to deploy`), `${secs}: ${out}`);
+  }
+});
