@@ -118,8 +118,12 @@ export function refusal(said: string): string | null {
   if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
     return "/login, /code and keys go in the web UI";
   }
-  if (word?.startsWith("/") && sub === "token") {
-    return "bot tokens go in the web UI (Connections)"; // any app's `/<name> token`
+  // `/<app> token <t>`: any word but a command of `COMMANDS` that is not a chat app's (`/search
+  // token` is a search). Unknown words count as apps, so one added later is covered without
+  // the map, which the editor and the bridges do not hold.
+  const row = COMMANDS.find(([name]) => name === word);
+  if (word?.startsWith("/") && sub === "token" && (row === undefined || row[1] === APP_ARGS)) {
+    return "bot tokens go in the web UI (Connections)";
   }
   if (said.includes("hooks.slack.com/")) {
     return "Slack webhook URLs go in the web UI (Settings)";
