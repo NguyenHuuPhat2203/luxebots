@@ -1,19 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { call } from "./api";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
 import type { CommandRow } from "../../src/wire.ts";
-import { EFFORTS, MODELS, OPENS, type Opens } from "./types";
-
-export type Pick = { model: string; effort: string };
-export const stored = (): Pick => ({
-  model: localStorage.getItem("model") ?? "auto",
-  effort: localStorage.getItem("effort") ?? "auto",
-});
+import { EFFORTS, MODELS, type ModelPick, OPENS, type Opens } from "./types";
 
 /** The table, or nothing when the server does not answer (the next `/` asks again). */
-const loadCommands = (set: (rows: CommandRow[]) => void) =>
-  fetch("/api/commands")
-    .then((r) => (r.ok ? r.json() : []))
-    .then(set, () => {});
+const loadCommands = async (set: (rows: CommandRow[]) => void) => {
+  const r = await call<CommandRow[]>("/api/commands");
+  if (r.ok) set(r.body);
+};
 
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
  *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
@@ -21,21 +16,21 @@ const loadCommands = (set: (rows: CommandRow[]) => void) =>
 export default function Composer(p: {
   features: string[];
   waiting: Waiting[];
-  onSend: (text: string, pick: Pick) => void;
+  pick: ModelPick;
+  onPick: (pick: ModelPick) => void;
+  onSend: (text: string) => void;
   onOpen: (ui: Opens, text: string) => void;
+  onBusy: (busy: boolean) => void; // whether there is text in the input (a gate that opens then leaves the focus alone)
 }) {
   const [text, setText] = useState("");
-  const [pick, setPick] = useState<Pick>(stored);
   const [cur, setCur] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const palette = useId();
   const [commands, setCommands] = useState<CommandRow[]>([]);
   useEffect(() => void loadCommands(setCommands), []);
-  useEffect(() => {
-    localStorage.setItem("model", pick.model);
-    localStorage.setItem("effort", pick.effort);
-  }, [pick]);
+  const { onBusy } = p;
+  useEffect(() => onBusy(text !== ""), [text, onBusy]);
   // Palette: open while the text is a lone `/word` (no space yet); filtered by prefix.
   const word = text.startsWith("/") && !text.includes(" ") ? text : null;
   const hits = word === null ? [] : commands.filter(([c]) => c.startsWith(word));
@@ -54,7 +49,7 @@ export default function Composer(p: {
     const t = text.trim();
     if (!t) return;
     if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
-    p.onSend(t, pick);
+    p.onSend(t);
     setText("");
   };
   return (
@@ -65,7 +60,7 @@ export default function Composer(p: {
           box={box}
           features={p.features}
           waiting={p.waiting}
-          run={(t) => p.onSend(t, pick)}
+          run={p.onSend}
           close={() => {
             setBox(null);
             input.current?.focus();
@@ -98,8 +93,8 @@ export default function Composer(p: {
       <select
         className="role-pick"
         aria-label="Model"
-        value={pick.model}
-        onChange={(e) => setPick({ ...pick, model: e.target.value })}
+        value={p.pick.model}
+        onChange={(e) => p.onPick({ ...p.pick, model: e.target.value })}
       >
         <option value="auto">auto</option>
         {MODELS.map((m) => (
@@ -111,8 +106,8 @@ export default function Composer(p: {
       <select
         className="role-pick"
         aria-label="Effort"
-        value={pick.effort}
-        onChange={(e) => setPick({ ...pick, effort: e.target.value })}
+        value={p.pick.effort}
+        onChange={(e) => p.onPick({ ...p.pick, effort: e.target.value })}
       >
         {EFFORTS.map((e) => (
           <option key={e} value={e}>

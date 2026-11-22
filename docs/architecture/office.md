@@ -9,6 +9,7 @@ Quay lại [core.md](core.md).
 
 Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D dựng thủ tục (2026-11-17). Bản này không có file asset nào: mọi thứ ghép từ hình khối bo tròn trong code.
 
+- `colors.ts`: ai mặc màu nào, thuần (không three, nên node kiểm được): `ROLE_COLOR`, `colorFor` (agent custom), `hash` (cũng cho gương mặt trong `chibi.ts`).
 - `world.ts`: sơ đồ sàn (dữ liệu) + dựng cảnh.
   - `Kit`: bộ hình khối dùng chung (hộp bo cạnh `RoundedBoxGeometry`, cầu, chỏm cầu, trụ, viên nang, vòng), màu phẳng `MeshLambertMaterial`; geometry và material cache theo khoá, giải phóng một lần. Hình nhỏ dùng ít mặt hơn.
   - Ngoài nhà (không còn nền đen): vòm trời gradient, bãi cỏ, sương mù hoà vào chân trời, cây (có cây hoa hồng), bụi, hoa, đồi xa, mây trôi, lối đi lát đá từ cửa ra vườn.
@@ -60,7 +61,7 @@ Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `dire
 - `seat()` tính mọi role có bàn từ lúc mở trang nên văn phòng yên thì cả đội đứng (ngồi luôn nghĩa là bận hoặc chờ).
 - Delta không phát cue (chỉ khi đổi trạng thái).
 
-**Subagent** cùng role xếp hàng ngang trước bàn role đó, quay mặt ra phòng (4 chỗ, quá thì huy hiệu `+N`; chỗ trống không dồn lên, ponytail); cả hàng chung một thẻ tên; tối đa 3 bong bóng thoại, bóng mới đẩy bóng cũ nhất. Subagent lớn dần lên ở đầu lối vườn khi tới và nhỏ dần khi đi.
+**Subagent** cùng role xếp hàng ngang trước bàn role đó, quay mặt ra phòng (4 chỗ, quá thì huy hiệu `+N`; chỗ trống không dồn lên, ponytail); cả hàng chung một thẻ tên; tối đa 3 bong bóng thoại, bóng mới đẩy bóng cũ nhất. Subagent lớn dần lên ở đầu lối vườn khi tới và nhỏ dần khi đi. Subagent rời đi với dấu lỗi (và người gọi nó cũng có dấu lỗi) khi `subagentState` của nó là `failed`: dòng `task` kết thúc bằng `failed`, `killed` hay `stopped`, cùng một cách đọc với card và DAG ở web (`feed.ts`).
 
 **Reduced motion**: vẫn một vòng render, cờ `still` ở `Stage`/`Chibi`:
 
@@ -73,7 +74,7 @@ Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `dire
 
 ## Khách và cổng
 
-Agent custom nhận bàn khách (`GUEST_AT`, 4 chỗ, cấp theo thứ tự xuất hiện), màu hash từ tên (`colorFor`, bỏ dải tím).
+Agent custom nhận bàn khách (`GUEST_AT`, 4 chỗ, cấp theo thứ tự xuất hiện), màu hash từ tên (`colorFor` trong `colors.ts`, bỏ dải vàng, hue 35 đến 55, là màu phía con người, và dải tím). Màu role (`ROLE_COLOR`, cùng hue với các `.r-*` của `app.css`): ai-engineer là xanh chanh `#84cc16`, không phải vàng; tech-lead còn vàng, chờ chủ repo quyết.
 Router không có figure.
 
 Tool của VS Code cũng có cue (2026-11-11, `director.ts`):

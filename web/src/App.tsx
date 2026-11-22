@@ -1,20 +1,25 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Account from "./Account";
 import AskCard from "./AskCard";
 import Bell from "./Bell";
 import ChatList from "./ChatList";
-import Composer, { type Pick, stored } from "./Composer";
+import Composer from "./Composer";
+import Connections from "./Connections";
 import { LeadDag } from "./Dag";
 import { chatView, ownedFeatures } from "./feed";
 import Icon from "./Icon";
 import Log from "./Log";
 import Memory from "./Memory";
+import Models from "./Models";
+import Routines from "./Routines";
+import Scorecard from "./Scorecard";
 import Search from "./Search";
 import Settings from "./Settings";
-import { post } from "./shared";
+import { post } from "./api";
 import Sidebar from "./Sidebar";
 import TeamStrip from "./TeamStrip";
-import type { ChannelMsg, FeatureSummary, StatusBody } from "../../src/wire.ts";
-import { hiddenTabs, INBOX, type Opens, type Tab } from "./types";
+import type { AskMsg, FeatureSummary, StatusBody } from "../../src/wire.ts";
+import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
 
@@ -57,10 +62,20 @@ export default function App(p: { status: StatusBody | null }) {
     () => hiddenTabs(p.status?.admin ?? true, p.status?.routines ?? true),
     [p.status],
   );
+  // The model and effort of the composer's two selects: kept here, because every line App sends carries them.
+  const [pick, setPick] = useState<ModelPick>(() => ({
+    model: localStorage.getItem("model") ?? "auto",
+    effort: localStorage.getItem("effort") ?? "auto",
+  }));
+  useEffect(() => {
+    localStorage.setItem("model", pick.model);
+    localStorage.setItem("effort", pick.effort);
+  }, [pick]);
+  const [composerBusy, setComposerBusy] = useState(false); // there is text in the composer: a gate that opens leaves the focus there
   // A bare command opens its UI; where the UI is not on offer the bare line is sent, as before.
   const open = (ui: Opens, text: string) => {
     if (ui === "search" || ui === "memory") setPing({ to: ui });
-    else if (gone.includes(ui) || (ui === "connections" && !conns)) send(text, stored());
+    else if (gone.includes(ui) || (ui === "connections" && !conns)) send(text);
     else setSheet(ui);
   };
 
@@ -84,8 +99,7 @@ export default function App(p: { status: StatusBody | null }) {
 
   /** Null when the server took the decision, else its reason: the slip shows it, and so does a line in the open chat. */
   const decide =
-    (fid: string, m: Extract<ChannelMsg, { type: "ask" }>) =>
-    async (approved: boolean, reason: string, output?: object) => {
+    (fid: string, m: AskMsg) => async (approved: boolean, reason: string, output?: object) => {
       const r = await post(`/api/features/${fid}/decide`, {
         gate: m.gate,
         task_id: m.task_id,
@@ -102,9 +116,36 @@ export default function App(p: { status: StatusBody | null }) {
   const local = (text: string) => notify(selected, text);
 
   // The one door: everything typed goes to the lobby (or, with "/", to the harness).
-  const send = async (text: string, pick: Pick, chat = selected) => {
+  const send = async (text: string, chat = selected) => {
     const r = await post("/api/lobby", { text, chat, ...pick });
     if (!r.ok) local(r.error);
+  };
+
+  /** The open tab of the Settings sheet, with what only App can give it. */
+  const panel = (tab: Tab) => {
+    switch (tab) {
+      case "account":
+        return <Account />;
+      case "models":
+        return <Models />;
+      case "connections":
+        return (
+          conns && (
+            <Connections
+              conns={conns}
+              reload={loadConns}
+              fetchInbox={() => {
+                send("/inbox", INBOX); // as if typed in the Inbox chat
+                setSelected(INBOX);
+              }}
+            />
+          )
+        );
+      case "routines":
+        return <Routines />;
+      case "scorecard":
+        return <Scorecard apply={(n) => send(`/steer apply ${n}`)} />; // the open chat's developer does it
+    }
   };
 
   const connsWaiting = Object.values(conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
@@ -131,19 +172,9 @@ export default function App(p: { status: StatusBody | null }) {
           )}
         </div>
         {sheet && (
-          <Settings
-            tab={sheet}
-            setTab={setSheet}
-            close={closeSheet}
-            conns={conns}
-            gone={gone}
-            reloadConns={loadConns}
-            fetchInbox={() => {
-              send("/inbox", stored(), INBOX); // as if typed in the Inbox chat
-              setSelected(INBOX);
-            }}
-            apply={(n) => send(`/steer apply ${n}`, stored())} // the open chat's developer does it
-          />
+          <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
+            {panel}
+          </Settings>
         )}
       </section>
       <aside className="panel">
@@ -196,7 +227,7 @@ export default function App(p: { status: StatusBody | null }) {
           selected={selected}
           onSelect={setSelected}
           onNew={newChat}
-          onSend={(t) => send(t, stored())}
+          onSend={send}
         />
         {gate && (
           <div className="gate-dock">
@@ -206,6 +237,7 @@ export default function App(p: { status: StatusBody | null }) {
               gate={gate.ask.gate}
               text={gate.ask.text}
               data={gate.ask.data}
+              composerBusy={composerBusy}
               onDecide={decide(gate.f.id, gate.ask)}
             />
           </div>
@@ -228,8 +260,11 @@ export default function App(p: { status: StatusBody | null }) {
         <Composer
           features={features.map((f) => f.id)}
           waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
+          pick={pick}
+          onPick={setPick}
           onSend={send}
           onOpen={open}
+          onBusy={setComposerBusy}
         />
       </aside>
     </div>

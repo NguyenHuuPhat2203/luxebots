@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
-import { post, quotaText, call } from "./shared";
+import { call, post } from "./api";
+import { quotaText } from "./shared";
 import ThemeToggle from "./ThemeToggle";
 import type { RateLimit } from "../../src/wire.ts";
 import type { Me } from "./types";

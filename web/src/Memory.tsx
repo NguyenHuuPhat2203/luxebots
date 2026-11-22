@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FactRow, MemoryBody } from "../../src/wire.ts";
 import Icon from "./Icon";
-import { ago, type Called, call, jsonInit, post, useDismiss } from "./shared";
+import { type Called, call, jsonInit, post } from "./api";
+import { ago, useDismiss } from "./shared";
 
 type File = MemoryBody["files"][number];
 /** What a memory file is about: its frontmatter's `description`, else its first line of text. */

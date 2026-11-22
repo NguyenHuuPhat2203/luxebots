@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect } from "react";
+import FieldForm from "./FieldForm";
 import { ago, TabStatus, useLock, useResource, useRun } from "./shared";
 import type { BotStatus, Connections as Conns, InboxStatus } from "../../src/wire.ts";
 
@@ -73,15 +74,7 @@ export default function Connections(p: {
  *  and the server's answer or its reason for refusing shows under the card. */
 function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
   const a = APPS[s.app] ?? GENERIC;
-  const { busy, reply, run } = useRun(`/api/connections/${s.app}`, reload);
-  const [token, setToken] = useState("");
-  const connect = () => {
-    const t = token.trim();
-    if (!t) return;
-    setToken("");
-    run(`token ${t}`, "token");
-  };
-  const note = reply && <p className="note">{reply}</p>;
+  const { busy, reply, run, label } = useRun(`/api/connections/${s.app}`, reload);
   if (!s.connected)
     return (
       <section className="card">
@@ -92,25 +85,14 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
             <li key={i}>{step}</li>
           ))}
         </ol>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            connect();
-          }}
-        >
-          <input
-            type="password"
-            autoComplete="off"
-            placeholder="Bot token"
-            aria-label={`${s.label} bot token`}
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-          />
-          <button className="primary" type="submit" disabled={!!busy}>
-            Connect
-          </button>
-        </form>
-        {note}
+        <FieldForm
+          fields={[{ label: `${s.label} bot token`, placeholder: "Bot token", type: "password" }]}
+          submit={label("token", "Connect")}
+          primary
+          busy={!!busy}
+          send={([token]) => run(`token ${token}`, "token")}
+        />
+        <TabStatus error="" loading={false} reply={reply} />
       </section>
     );
   return (
@@ -187,7 +169,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
           </li>
         ))}
       </ul>
-      {note}
+      <TabStatus error="" loading={false} reply={reply} />
       <button
         type="button"
         disabled={!!busy}
@@ -205,10 +187,6 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
 function InboxCard(p: { fetchInbox: () => void }) {
   const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
-  const [ids, setIds] = useState({ client: "", tenant: "" });
-  const [skip, setSkip] = useState("");
-  const [keep, setKeep] = useState("");
-  const [url, setUrl] = useState("");
   const [locked, lock] = useLock();
   const source = !data
     ? ""
@@ -217,31 +195,6 @@ function InboxCard(p: { fetchInbox: () => void }) {
       : data.source === "mock"
         ? "mock"
         : "not set up";
-  const setup = () => {
-    const client = ids.client.trim();
-    const tenant = ids.tenant.trim();
-    if (!client || !tenant) return;
-    setIds({ client: "", tenant: "" });
-    run(`/inbox setup ${client} ${tenant}`, "setup");
-  };
-  const addSkip = () => {
-    const x = skip.trim();
-    if (!x) return;
-    setSkip("");
-    run(`/inbox skip ${x}`, "skip");
-  };
-  const setKeepDays = () => {
-    const n = keep.trim();
-    if (!n) return;
-    setKeep("");
-    run(`/inbox keep ${n}`, "keep");
-  };
-  const slack = () => {
-    const u = url.trim();
-    if (!u) return;
-    setUrl("");
-    run(`/inbox slack ${u}`, "slack");
-  };
   return (
     <section className="card">
       <h3>
@@ -304,30 +257,15 @@ function InboxCard(p: { fetchInbox: () => void }) {
               Fetch now
             </button>
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setup();
-            }}
-          >
-            <input
-              autoComplete="off"
-              placeholder="Client id"
-              aria-label="Microsoft client id"
-              value={ids.client}
-              onChange={(e) => setIds({ ...ids, client: e.target.value })}
-            />
-            <input
-              autoComplete="off"
-              placeholder="Tenant id"
-              aria-label="Microsoft tenant id"
-              value={ids.tenant}
-              onChange={(e) => setIds({ ...ids, tenant: e.target.value })}
-            />
-            <button type="submit" disabled={!!busy}>
-              {label("setup", "Setup")}
-            </button>
-          </form>
+          <FieldForm
+            fields={[
+              { label: "Microsoft client id", placeholder: "Client id" },
+              { label: "Microsoft tenant id", placeholder: "Tenant id" },
+            ]}
+            submit={label("setup", "Setup")}
+            busy={!!busy}
+            send={([client, tenant]) => run(`/inbox setup ${client} ${tenant}`, "setup")}
+          />
           <h4>Skipped senders</h4>
           <ul className="card-list">
             {data.skip.length === 0 && <li className="none">None.</li>}
@@ -346,58 +284,28 @@ function InboxCard(p: { fetchInbox: () => void }) {
               </li>
             ))}
           </ul>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              addSkip();
-            }}
+          <FieldForm
+            fields={[{ label: "Sender to skip", placeholder: "Sender to skip" }]}
+            submit={label("skip", "Skip")}
+            busy={!!busy}
+            send={([x]) => run(`/inbox skip ${x}`, "skip")}
+          />
+          <FieldForm
+            fields={[
+              { label: "Days to keep mail", placeholder: "Days to keep mail", type: "number" },
+            ]}
+            submit={label("keep", "Keep")}
+            busy={!!busy}
+            send={([n]) => run(`/inbox keep ${n}`, "keep")}
+          />
+          <FieldForm
+            fields={[
+              { label: "Inbox Slack webhook", placeholder: "Slack webhook URL", type: "password" },
+            ]}
+            submit={label("slack", "Set Slack")}
+            busy={!!busy}
+            send={([u]) => run(`/inbox slack ${u}`, "slack")}
           >
-            <input
-              autoComplete="off"
-              placeholder="Sender to skip"
-              aria-label="Sender to skip"
-              value={skip}
-              onChange={(e) => setSkip(e.target.value)}
-            />
-            <button type="submit" disabled={!!busy}>
-              {label("skip", "Skip")}
-            </button>
-          </form>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setKeepDays();
-            }}
-          >
-            <input
-              type="number"
-              min={1}
-              placeholder="Days to keep mail"
-              aria-label="Days to keep mail"
-              value={keep}
-              onChange={(e) => setKeep(e.target.value)}
-            />
-            <button type="submit" disabled={!!busy}>
-              {label("keep", "Keep")}
-            </button>
-          </form>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              slack();
-            }}
-          >
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="Slack webhook URL"
-              aria-label="Inbox Slack webhook"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-            <button type="submit" disabled={!!busy}>
-              {label("slack", "Set Slack")}
-            </button>
             {data.slack && (
               <button
                 type="button"
@@ -407,7 +315,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
                 Off
               </button>
             )}
-          </form>
+          </FieldForm>
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply} />

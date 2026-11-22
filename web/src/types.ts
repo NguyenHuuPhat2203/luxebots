@@ -25,7 +25,12 @@ export const MODELS = [
   { id: "claude-opus-5-5", alias: "opus", label: "opus 5.5" },
   { id: "claude-haiku-5-5", alias: "haiku", label: "haiku 5.5" },
 ];
+/** `auto` (the router chooses), then the efforts of EFFORTS in src/domain.ts. */
 export const EFFORTS = ["auto", "low", "medium", "high"];
+/** The prompt cache lifetimes: `default`, then TTLS of src/settings.ts. */
+export const CACHES = ["default", "5m", "1h"];
+/** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
+export type ModelPick = { model: string; effort: string };
 /** A trace line of the channel. */
 export type Trace = Extract<ChannelMsg, { type: "trace" }>;
 /** What the `input` of a `tool_use` of the `Agent` tool carries. */

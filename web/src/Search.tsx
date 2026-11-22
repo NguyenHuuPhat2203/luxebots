@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
-import { ago, call, useDismiss } from "./shared";
+import { call } from "./api";
+import { ago, useDismiss } from "./shared";
 import type { Chat, FeatureSummary, Hit } from "../../src/wire.ts";
 
 /** The snippet with each match in <mark> (case-insensitive, any script). */

@@ -1,4 +1,4 @@
-import { agentName, fmtSecs, resultInput, subagentDone, taskInput } from "../feed.ts";
+import { agentName, fmtSecs, resultInput, subagentState } from "../feed.ts";
 import type { ChannelMsg } from "../../../src/wire.ts";
 import type { Trace } from "../types.ts";
 
@@ -24,7 +24,7 @@ export type Action =
 export type Cue = { fig: string; role: string; sub: boolean; action: Action };
 
 /** A role with no trace for this long (nothing in flight, no gate) stands up. */
-export const IDLE_MS = 20_000;
+const IDLE_MS = 20_000;
 /** A path becomes its basename; anything else its first line, trimmed. */
 const short = (s: string) => {
   s = s.trim().split("\n")[0];
@@ -72,14 +72,14 @@ const WRITE: Record<string, true> = Object.fromEntries(
     "vscode_write",
   ].map((k) => [k, true as const]),
 );
-const GATE_ROLE: Record<string, string> = {
+/** Which role a gate's slip walks to (`GATES` of src/orchestrator/state.ts are its keys; a test compares them). */
+export const GATE_ROLE: Record<string, string> = {
   spec: "business-analyst",
   plan: "tech-lead",
   change: "software-engineer",
   bugs: "quality-assurance",
   done: "devops-engineer",
 };
-const FAILED: Record<string, true> = { failed: true, killed: true };
 /** A gate waiting for the human; `task` tells the per-task change gates of one feature apart. */
 type Open = { fid: string; gate: string; task: string | null; role: string };
 /** What the director knows about one figure (role, or `sub:<call>`). */
@@ -250,8 +250,8 @@ export class Director {
     if (m.kind === "rate_limit") return;
     if (m.kind === "task") {
       if (!m.call || !this.calls.has(m.call)) return;
-      if (subagentDone(m))
-        this.leave(m.call, Object.hasOwn(FAILED, taskInput(m).status ?? ""), out);
+      const state = subagentState(m);
+      if (state !== "running") this.leave(m.call, state === "failed", out);
       else if (m.text) {
         // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
         const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
@@ -324,7 +324,12 @@ export class Director {
         const res = resultInput(m);
         if (m.call) f.inflight.delete(m.call);
         if (res.is_error) f.err = "tool";
-        if (!m.parent && m.call && this.calls.has(m.call) && subagentDone(undefined, m))
+        if (
+          !m.parent &&
+          m.call &&
+          this.calls.has(m.call) &&
+          subagentState(undefined, m) !== "running"
+        )
           this.leave(m.call, false, out);
         break;
       }

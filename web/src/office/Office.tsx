@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { RateLimit } from "../../../src/wire.ts";
 import type { Subscribe } from "../shared";
+import { ROLE_COLOR } from "./colors";
 import { Director } from "./director";
-import { ROLE_COLOR } from "./world";
 import { Stage } from "./stage";
 
 /** The 3D office, filling its container. Raw SSE messages (not the merged transcript: `tool_use`

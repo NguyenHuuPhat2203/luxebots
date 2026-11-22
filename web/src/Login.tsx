@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { jsonInit } from "./shared";
+import { post } from "./api";
 
 /** Company server only: sign in with the personal key the admin issued (`luxebots user add`).
  *  The server keeps it in an HttpOnly cookie; this page never stores it. */
@@ -10,12 +10,10 @@ export default function Login() {
     e.preventDefault();
     setBusy(true);
     const key = new FormData(e.currentTarget).get("key");
-    const r = await fetch("/api/session", jsonInit("POST", { key })).catch(() => null);
-    if (r?.ok) return location.reload();
+    const r = await post("/api/session", { key });
+    if (r.ok) return location.reload();
     setBusy(false);
-    setError(
-      r?.status === 401 ? "This server does not know that key." : "Could not reach the server.",
-    );
+    setError(r.status === 401 ? "This server does not know that key." : r.error);
   };
   return (
     <main className="login">

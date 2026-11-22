@@ -301,6 +301,22 @@ export type ChannelMsg =
 /** A gate slip as the channel carries it. */
 export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;
 
+/**
+ * The `data` of a spec gate slip: the spec itself (`Spec` of domain.ts), whose open `questions` the human answers
+ * at the gate. A spec an older log or a person made may have none.
+ */
+export interface SpecData {
+  questions?: {
+    question: string;
+    options: string[];
+    /** the option the spec assumes: an index into `options` */
+    recommended: number;
+    /** the option the human picked, when it is not the recommended one */
+    answer?: string;
+  }[];
+  [other: string]: unknown;
+}
+
 /** A fact as the web UI lists it: one row of `facts` in GET /api/memory. */
 export interface FactRow {
   id: number;

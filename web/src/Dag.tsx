@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { agentInput, agentName, resultInput, subagentDone, taskInput } from "./feed";
+import { agentInput, agentName, resultInput, subagentState, taskInput } from "./feed";
 import type { TaskSummary } from "../../src/wire.ts";
 import type { Trace } from "./types";
 
@@ -41,7 +41,7 @@ function layout(nodes: Node[]) {
 }
 
 /** Any small DAG: nodes in dependency columns, parallel nodes stacked in one column. */
-export function DagView({ nodes }: { nodes: Node[] }) {
+function DagView({ nodes }: { nodes: Node[] }) {
   const { pos, cols, rows } = layout(nodes);
   const width = PAD * 2 + cols * W + (cols - 1) * GX;
   const height = PAD * 2 + rows * H + (rows - 1) * GY;
@@ -134,8 +134,7 @@ export const LeadDag = memo(function LeadDag(p: {
     const name = agentName(c);
     const task = p.tasks.get(c.call);
     const u = taskInput(task);
-    const done = subagentDone(task, p.results.get(c.call));
-    const failed = done && !!u.status && u.status !== "completed";
+    const state = subagentState(task, p.results.get(c.call));
     const parts: string[] = [];
     if (u.total_tokens) parts.push(`${k(u.total_tokens)} tok`);
     if (u.duration_ms) parts.push(`${Math.round(u.duration_ms / 1000)}s`);
@@ -146,8 +145,8 @@ export const LeadDag = memo(function LeadDag(p: {
       role: name,
       label: agentInput(c).description ?? name,
       depends_on: ["developer"],
-      status: failed ? "failed" : done ? "done" : "running",
-      meta: parts.join("  ") || (done ? "done" : "running"),
+      status: state,
+      meta: parts.join("  ") || (state === "running" ? "running" : "done"),
     });
   }
   return <DagView nodes={nodes} />;

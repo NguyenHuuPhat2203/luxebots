@@ -3,7 +3,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Chibi, plate, type Pose } from "./chibi";
 import type { Action, Cue, Label } from "./director";
 import { fmtSecs } from "../feed";
-import { AISLE, BACK, buildWorld, colorFor, type P, type Spot, type World } from "./world";
+import { colorFor } from "./colors";
+import { AISLE, BACK, buildWorld, type P, type Spot, type World } from "./world";
 
 type Step =
   | { walk: P[]; to: Spot }

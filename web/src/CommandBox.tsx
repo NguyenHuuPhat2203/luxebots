@@ -13,7 +13,7 @@ type Opt = { label: string; hint?: string; run?: string; next?: Step };
 type Step = {
   title: string;
   options?: Opt[];
-  input?: { placeholder: string; secret?: boolean; run: (v: string) => string };
+  input?: { placeholder: string; run: (v: string) => string };
 };
 
 /** A feature waiting at a gate, as listed by GET /api/features. */
@@ -137,7 +137,7 @@ export default function CommandBox(p: {
         <input
           // biome-ignore lint/a11y/noAutofocus: the box opens on the human's choice and its one field takes focus
           autoFocus
-          type={step.input.secret ? "password" : "text"}
+          type="text"
           autoComplete="off"
           placeholder={step.input.placeholder}
           value={value}

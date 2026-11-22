@@ -1,4 +1,5 @@
 import { useState } from "react";
+import FieldForm from "./FieldForm";
 import { DAYS, KINDS, type Kind, routineLine, type When } from "./lines";
 import { TabStatus, useResource, useRun } from "./shared";
 import type { RoutineStatus } from "../../src/wire.ts";
@@ -23,18 +24,11 @@ const next = (r: RoutineStatus) =>
 export default function Routines() {
   const { data, error, loading, load } = useResource<RoutineStatus[]>("/api/routines");
   const { busy, reply, run, label } = useRun("/api/routines", load);
-  const [urls, setUrls] = useState<Record<string, string>>({});
   const [kind, setKind] = useState<Kind>("custom");
   const [when, setWhen] = useState<When>(NEW);
   const [model, setModel] = useState("default");
   const [what, setWhat] = useState("");
   const ready = (kind !== "custom" && kind !== "news") || what.trim() !== "";
-  const toSlack = (id: string) => {
-    const url = (urls[id] ?? "").trim();
-    if (!url) return;
-    setUrls((u) => ({ ...u, [id]: "" }));
-    run(`/routine slack ${id} ${url}`, `slack ${id}`);
-  };
   const add = async () => {
     if (ready && (await run(routineLine(kind, when, model, what), "add"))) setWhat("");
   };
@@ -90,23 +84,18 @@ export default function Routines() {
               {label(`rm ${r.id}`, "Delete")}
             </button>
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              toSlack(r.id);
-            }}
+          <FieldForm
+            fields={[
+              {
+                label: `Slack webhook for ${r.id}`,
+                placeholder: "Slack webhook URL",
+                type: "password",
+              },
+            ]}
+            submit={label(`slack ${r.id}`, "Set Slack")}
+            busy={!!busy}
+            send={([url]) => run(`/routine slack ${r.id} ${url}`, `slack ${r.id}`)}
           >
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="Slack webhook URL"
-              aria-label={`Slack webhook for ${r.id}`}
-              value={urls[r.id] ?? ""}
-              onChange={(e) => setUrls({ ...urls, [r.id]: e.target.value })}
-            />
-            <button type="submit" disabled={!!busy}>
-              {label(`slack ${r.id}`, "Set Slack")}
-            </button>
             {r.slack && (
               <button
                 type="button"
@@ -116,7 +105,7 @@ export default function Routines() {
                 Off
               </button>
             )}
-          </form>
+          </FieldForm>
         </section>
       ))}
       {data && (

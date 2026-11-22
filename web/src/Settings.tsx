@@ -1,26 +1,19 @@
-import { useEffect, useRef } from "react";
-import Account from "./Account";
-import Connections from "./Connections";
-import Models from "./Models";
-import Routines from "./Routines";
-import Scorecard from "./Scorecard";
+import { type ReactNode, useEffect } from "react";
+import { useTablist } from "./shared";
 import type { Connections as Conns } from "../../src/wire.ts";
 import { TABS, TAB_NAMES, type Tab } from "./types";
 
-/** The sheet over the stage (the chat on the right stays usable): Account, Models, Connections, Routines, Scorecard.
- *  Closes with its button or Escape. `conns` null (company server) hides Connections. A tab loads when opened. */
+/** The sheet over the stage (the chat on the right stays usable): its tabs and a Close button.
+ *  Closes with its button or Escape. `conns` null (company server) hides Connections. `children` draws the open tab
+ *  (the one this sheet shows, which is not always `tab`: a tab the server does not offer falls to the first). A tab loads when opened. */
 export default function Settings(p: {
   tab: Tab;
   setTab: (t: Tab) => void;
   close: () => void;
   conns: Conns | null;
   gone: readonly Tab[];
-  reloadConns: () => void;
-  fetchInbox: () => void;
-  apply: (n: number) => void;
+  children: (tab: Tab) => ReactNode;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => list.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus(), []); // on open: into the sheet
   const { close } = p;
   useEffect(() => {
     // Escape closes the innermost thing first: a popover (`useDismiss`), the chat's input and a command box handle it
@@ -33,27 +26,21 @@ export default function Settings(p: {
   }, [close]);
   const shown = TABS.filter((t) => !p.gone.includes(t) && (t !== "connections" || p.conns));
   const tab = shown.includes(p.tab) ? p.tab : shown[0];
+  const tabId = (t: Tab) => `tab-${t}`;
+  const tabs = useTablist(shown, tab, p.setTab, tabId);
+  // on open: into the sheet
+  const { ref } = tabs;
+  useEffect(() => ref.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus(), [ref]);
   return (
     <section className="settings" role="dialog" aria-label="Settings">
       <header>
         <h2>Settings</h2>
-        <div
-          role="tablist"
-          ref={list}
-          onKeyDown={(e) => {
-            const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-            if (!step) return;
-            e.preventDefault();
-            const next = shown[(shown.indexOf(tab) + step + shown.length) % shown.length];
-            p.setTab(next);
-            list.current?.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
-          }}
-        >
+        <div role="tablist" {...tabs}>
           {shown.map((t) => (
             <button
               type="button"
               key={t}
-              id={`tab-${t}`}
+              id={tabId(t)}
               role="tab"
               aria-selected={t === tab}
               aria-controls="settings-panel"
@@ -72,15 +59,9 @@ export default function Settings(p: {
         className="settings-body"
         id="settings-panel"
         role="tabpanel"
-        aria-labelledby={`tab-${tab}`}
+        aria-labelledby={tabId(tab)}
       >
-        {tab === "account" && <Account />}
-        {tab === "models" && <Models />}
-        {tab === "connections" && p.conns && (
-          <Connections conns={p.conns} reload={p.reloadConns} fetchInbox={p.fetchInbox} />
-        )}
-        {tab === "routines" && <Routines />}
-        {tab === "scorecard" && <Scorecard apply={p.apply} />}
+        {p.children(tab)}
       </div>
     </section>
   );

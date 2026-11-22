@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
-import { call } from "./shared";
+import { call } from "./api";
 import type {
   ChannelMsg,
   Chat,
@@ -40,11 +40,9 @@ export function useFeed(status: StatusBody | null) {
     if (r.ok) setChats(r.body);
   }, []);
   const loadConns = useCallback(async () => {
-    try {
-      const r = await fetch("/api/connections");
-      if (r.ok) setConns(await r.json());
-      else if (r.status === 404) setConns(null);
-    } catch {} // server down: keep what we have; the next poll or stream message asks again
+    const r = await call<Connections>("/api/connections");
+    if (r.ok) setConns(r.body);
+    else if (r.status === 404) setConns(null); // any other failure (the server down): keep what we have; the next poll or stream message asks again
   }, []);
   const subscribe = useCallback((fn: (m: ChannelMsg) => void) => {
     listeners.current.add(fn);
@@ -90,10 +88,9 @@ export function useFeed(status: StatusBody | null) {
       if (batch.some((m) => m.type !== "trace" || m.kind === "result")) refresh();
     };
     es.onmessage = (e) => {
-      const raw = JSON.parse(e.data);
+      const m = JSON.parse(e.data) as ChannelMsg; // the stream sends nothing else
       // `connections`: a request or a user changed; it is no line of any transcript
-      if (raw.type === "connections") return void loadConns();
-      const m: ChannelMsg = raw;
+      if (m.type === "connections") return void loadConns();
       for (const fn of listeners.current) fn(m);
       const mail = m.type === "notify" && FEEDS.includes(m.feature_id);
       if (mail || m.type === "human" || (m.type === "trace" && m.kind === "result")) {

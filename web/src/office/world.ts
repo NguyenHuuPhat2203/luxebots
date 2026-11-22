@@ -1,30 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-
-/** Stable hash of a name (custom agents pick colours / looks from it). */
-export function hash(name: string): number {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return h;
-}
-
-/** Role → shirt, chair, book cover, desk stripe, name-tag dot (the hues of the r-* colours in app.css). */
-export const ROLE_COLOR: Record<string, string> = {
-  "tech-lead": "#f5b301",
-  "business-analyst": "#3b82f6",
-  "ai-engineer": "#e6c700",
-  "software-engineer": "#22b55f",
-  "ui-engineer": "#f0569b",
-  "quality-assurance": "#14b8c8",
-  "devops-engineer": "#f97f2e",
-};
-
-/** Custom agents (roster) have no fixed colour: hash the name to a hue (the violet band is skipped). */
-export function colorFor(name: string): string {
-  if (ROLE_COLOR[name]) return ROLE_COLOR[name];
-  const h = hash(name) % 300;
-  return `hsl(${h < 250 ? h : h + 60}, 70%, 56%)`;
-}
+import { colorFor, ROLE_COLOR } from "./colors";
 
 export type P = { x: number; z: number };
 /** A place to stand, facing `yaw` (0 = toward the viewer). `exit`: step aside there before walking off. */

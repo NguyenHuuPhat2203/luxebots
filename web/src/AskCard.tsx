@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { SpecData } from "../../src/wire.ts";
 import { GateHead, GateShots, shotsOf } from "./GateRecord";
 
 /** Gate slip: where the human signs off. It is one line (what + Approve/Reject); "details"
@@ -9,19 +10,17 @@ import { GateHead, GateShots, shotsOf } from "./GateRecord";
  *  Esc goes back). The slip is stamped only once the server took the decision: when it refuses
  *  (`onDecide` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and send again.
  *  In the transcript the gate is a GateRecord. */
-type Question = { question: string; options: string[]; recommended: number; answer?: string };
-
 export default function AskCard(p: {
   gate: string;
   fid?: string; // shown when the slip is docked for a feature other than the open one
   text: string;
   data?: object | null;
+  composerBusy: boolean; // the human has text in the composer
   /** Resolves null when the server took the decision, else the reason it refused. */
   onDecide: (approved: boolean, reason: string, output?: object) => Promise<string | null>;
 }) {
   const [reason, setReason] = useState("");
-  const qs: Question[] =
-    p.gate === "spec" ? ((p.data as { questions?: Question[] } | null)?.questions ?? []) : [];
+  const qs = p.gate === "spec" ? ((p.data as SpecData | null)?.questions ?? []) : [];
   const seen = shotsOf(p.gate, p.data);
   const editable = p.gate === "spec" || p.gate === "plan";
   const [picked, setPicked] = useState(() =>
@@ -31,9 +30,10 @@ export default function AskCard(p: {
   const [rejecting, setRejecting] = useState(false);
   const picks = useRef<HTMLUListElement>(null);
   const id = useId();
-  // a new gate takes focus unless the human is mid-sentence in the composer
+  // a new gate takes focus unless the human is mid-sentence in the composer (read once, as the slip opens)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on purpose: a slip that is open never steals the focus later
   useEffect(() => {
-    if (!document.querySelector<HTMLInputElement>("input.req")?.value) picks.current?.focus();
+    if (!p.composerBusy) picks.current?.focus();
   }, []);
   const [done, setDone] = useState<null | boolean>(null);
   const [sending, setSending] = useState(false); // the decision is on its way: a second click waits

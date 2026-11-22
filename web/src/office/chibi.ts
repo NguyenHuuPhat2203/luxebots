@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { drawIcon } from "./badge";
 import type { Icon } from "./director";
-import { hash, type Kit, type P } from "./world";
+import { hash } from "./colors";
+import type { Kit, P } from "./world";
 
 export type Pose =
   | "idle"
@@ -60,7 +61,7 @@ export function plate(c: C, x: number, y: number, w: number, h: number, r: numbe
 }
 
 /** Where a label of that size may go: its bottom edge, moved up past the labels already placed this frame. */
-export type Free = (left: number, bottom: number, w: number, h: number) => number;
+type Free = (left: number, bottom: number, w: number, h: number) => number;
 
 /** Rounded label centred on `x` with its bottom at `y` or above (CSS pixels); returns the y above it. */
 function pill(

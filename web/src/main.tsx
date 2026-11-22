@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { StatusBody } from "../../src/wire.ts";
 import App from "./App";
+import { call } from "./api";
 import Login from "./Login";
 import { initialTheme } from "./shared";
 import "./app.css";
@@ -14,15 +15,9 @@ document.documentElement.dataset.theme = initialTheme(); // before the sign-in s
 function Root() {
   const [start, setStart] = useState<{ signedIn: boolean; status: StatusBody | null } | null>(null);
   useEffect(() => {
-    fetch("/api/status")
-      .then(
-        async (r) =>
-          r.status === 401
-            ? { signedIn: false, status: null }
-            : { signedIn: true, status: r.ok ? await r.json().catch(() => null) : null },
-        () => ({ signedIn: true, status: null }),
-      )
-      .then(setStart);
+    call<StatusBody>("/api/status").then((r) =>
+      setStart({ signedIn: r.ok || r.status !== 401, status: r.ok ? r.body : null }),
+    );
   }, []);
   return start === null ? null : start.signedIn ? <App status={start.status} /> : <Login />;
 }

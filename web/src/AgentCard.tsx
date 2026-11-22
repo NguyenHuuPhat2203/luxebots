@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { agentInput, agentName, subagentDone, taskInput } from "./feed";
+import { agentInput, agentName, subagentState, taskInput } from "./feed";
 import Icon from "./Icon";
 import Transcript from "./Transcript";
 import type { Trace } from "./types";
@@ -12,18 +12,16 @@ function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trac
   const input = agentInput(p.call);
   const name = agentName(p.call);
   const status = taskInput(p.task);
-  const done = subagentDone(p.task, p.result);
-  const failed = done && status.status !== undefined && status.status !== "completed";
+  const state = subagentState(p.task, p.result);
+  const done = state !== "running";
+  const failed = state === "failed";
   const summary = done
     ? ((status.status === "completed" ? p.task?.text : p.result?.text) ?? "")
     : "";
   const steps = p.steps.map((s) => ({ ...s, role: name }));
   const visible = open ? steps : steps.slice(-2);
   return (
-    <div
-      className={`agent ${done ? (failed ? "failed" : "done") : "running"}`}
-      data-row={p.call.id}
-    >
+    <div className={`agent ${state}`} data-row={p.call.id}>
       <button
         type="button"
         className="agent-head"

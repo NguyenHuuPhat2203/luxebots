@@ -1,5 +1,13 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ChannelMsg, RateLimit } from "../../src/wire.ts";
+import { call, post } from "./api.ts";
 
 /** The raw event feed of the stream: every message as it came; returns the stop. */
 export type Subscribe = (fn: (m: ChannelMsg) => void) => () => void;
@@ -17,39 +25,6 @@ export function linkify(text: string) {
     ),
   );
 }
-
-/** A request init that sends `body` as JSON with `method`. */
-export const jsonInit = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body),
-});
-
-/** What a request came to: its JSON body, or the reason it has none (the server's `error`, else `error <status>`, else
- *  that the server did not answer). */
-export type Called<T> = { ok: true; body: T } | { ok: false; error: string };
-
-/** The one way the page talks to the server: it never throws, and a refusal, a plain-text 500 and a dead server all
- *  come back as `{ ok: false, error }` for the caller to show or act on. `T` is the body the route promises. */
-export async function call<T = Record<string, unknown>>(
-  url: string,
-  init?: RequestInit,
-): Promise<Called<T>> {
-  try {
-    const r = await fetch(url, init);
-    const body = await r.json().catch(() => undefined);
-    if (r.ok && body !== undefined) return { ok: true, body: body as T };
-    return {
-      ok: false,
-      error: String((body as { error?: unknown } | undefined)?.error ?? `error ${r.status}`),
-    };
-  } catch {
-    return { ok: false, error: "The server did not answer." };
-  }
-}
-
-/** POST `body` as JSON. */
-export const post = (url: string, body: unknown) => call(url, jsonInit("POST", body));
 
 /** The quota's share: `42%`, else its status when the server gave no number. */
 export const quotaText = (rl: RateLimit) =>
@@ -104,20 +79,12 @@ export function useResource<T>(url: string, every = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
-    try {
-      const r = await fetch(url);
-      if (r.ok) {
-        setData(await r.json());
-        setError("");
-      } else
-        setError(
-          r.status === 403 || r.status === 404
-            ? "This server does not offer this."
-            : `error ${r.status}`,
-        );
-    } catch {
-      setError("The server did not answer.");
-    }
+    const r = await call<T>(url);
+    if (r.ok) {
+      setData(r.body);
+      setError("");
+    } else
+      setError(r.status === 403 || r.status === 404 ? "This server does not offer this." : r.error);
   }, [url]);
   useEffect(() => {
     load();
@@ -183,4 +150,35 @@ export function useRun(url: string, reload: () => void) {
   /** Button text: `working…` while this key runs. */
   const label = (key: string, text: string) => (busy === key ? "working…" : text);
   return { busy, reply, run, label };
+}
+
+/** The tablist keyboard pattern, shared by the Bell and the Settings sheet: ArrowLeft and ArrowRight, Home and End move
+ *  to another tab, wrapping round; the tab chosen is selected and takes focus. Spread the result on the `role="tablist"`
+ *  element; `domId(id)` is the DOM id of each tab button. */
+export function useTablist<T extends string>(
+  ids: readonly T[],
+  current: T,
+  select: (id: T) => void,
+  domId: (id: T) => string,
+) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const at = ids.indexOf(current);
+    const to =
+      e.key === "ArrowRight"
+        ? at + 1
+        : e.key === "ArrowLeft"
+          ? at - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? ids.length - 1
+              : null;
+    if (to === null) return;
+    e.preventDefault();
+    const next = ids[(to + ids.length) % ids.length];
+    select(next);
+    ref.current?.querySelector<HTMLElement>(`[id="${domId(next)}"]`)?.focus();
+  };
+  return { ref, onKeyDown };
 }

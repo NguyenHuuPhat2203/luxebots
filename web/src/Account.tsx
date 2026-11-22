@@ -1,27 +1,14 @@
 import { useState } from "react";
+import FieldForm from "./FieldForm";
 import { quotaText, TabStatus, useResource, useRun } from "./shared";
 import type { AccountStatus } from "../../src/wire.ts";
 
 /** Who is signed in and how, the quota, and the same `/login`, `/code`, `/logout` lines the chat takes.
- *  The API key lives only in the field's state and is cleared before it is sent. */
+ *  The API key lives only in the field's state, and the field clears once the server took it. */
 export default function Account() {
   const { data, error, loading, load } = useResource<AccountStatus>("/api/account");
   const { busy, reply, run, label } = useRun("/api/account", load);
-  const [key, setKey] = useState("");
-  const [code, setCode] = useState("");
   const [asked, setAsked] = useState(false); // "Use subscription" was pressed: ask for the code until signed in
-  const signInWithKey = () => {
-    const k = key.trim();
-    if (!k) return;
-    setKey("");
-    run(`/login api ${k}`, "api");
-  };
-  const sendCode = () => {
-    const c = code.trim();
-    if (!c) return;
-    setCode("");
-    run(`/code ${c}`, "code");
-  };
   const rl = data?.rate_limit;
   return (
     <div className="tab">
@@ -69,23 +56,12 @@ export default function Account() {
               {label("sub", "Use subscription")}
             </button>
             {asked && !data.logged_in && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendCode();
-                }}
-              >
-                <input
-                  autoComplete="off"
-                  placeholder="Code from the sign-in link"
-                  aria-label="Sign-in code"
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-                <button type="submit" disabled={!!busy}>
-                  {label("code", "Send code")}
-                </button>
-              </form>
+              <FieldForm
+                fields={[{ label: "Sign-in code", placeholder: "Code from the sign-in link" }]}
+                submit={label("code", "Send code")}
+                busy={!!busy}
+                send={([code]) => run(`/code ${code}`, "code")}
+              />
             )}
           </section>
           <section className="card">
@@ -94,24 +70,13 @@ export default function Account() {
               Billed per token. It signs the subscription out. The key is checked, never shown or
               logged.
             </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                signInWithKey();
-              }}
-            >
-              <input
-                type="password"
-                autoComplete="off"
-                placeholder="sk-ant-…"
-                aria-label="Anthropic API key"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-              />
-              <button className="primary" type="submit" disabled={!!busy}>
-                {label("api", "Use API key")}
-              </button>
-            </form>
+            <FieldForm
+              fields={[{ label: "Anthropic API key", placeholder: "sk-ant-…", type: "password" }]}
+              submit={label("api", "Use API key")}
+              primary
+              busy={!!busy}
+              send={([key]) => run(`/login api ${key}`, "api")}
+            />
           </section>
           {data.logged_in && (
             <section className="card">

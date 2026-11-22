@@ -1,8 +1,8 @@
 import { settingsLine } from "./lines";
 import { TabStatus, useResource, useRun } from "./shared";
 import type { RoleSetting, SettingsStatus } from "../../src/wire.ts";
+import { CACHES } from "./types";
 
-const CACHES = ["default", "5m", "1h"];
 const pick = (v: string | null | undefined) => v || "default";
 /** The stored value is always a choice, even one the list no longer offers. */
 const withCurrent = (list: string[], cur: string) =>
