@@ -17,7 +17,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadPersona, PERSONAS, promptFor, READ_TOOLS, TEAM } from "./agents.ts";
-import { comparePaths, ValueError } from "./compat.ts";
+import { comparePaths, isDir, ValueError } from "./compat.ts";
 import { asRole, newSubagent, Role, type Subagent } from "./domain.ts";
 import { home } from "./home.ts";
 
@@ -165,7 +165,7 @@ export class Roster {
   copyTemplate(role: string): string {
     const src = path.join(PERSONAS, role);
     const dst = path.join(this.path, role);
-    if (!existsSync(src) || !statSync(src).isDirectory()) {
+    if (!isDir(src)) {
       throw new ValueError(`no template ${role}; templates: ${ROLES.join(", ")}`);
     }
     if (existsSync(dst)) {

@@ -15,7 +15,7 @@ import {
   isFile,
   isOSError,
   isoDate,
-  pyRepr as reprOfString,
+  pyReprJson,
   resolveReal,
   splitLines,
   ValueError,
@@ -320,23 +320,9 @@ function now(): number {
   return Date.now() / 1000;
 }
 
-/** Python's `repr` of what JSON can hold. */
-function pyRepr(v: unknown): string {
-  if (v === null || v === undefined) return "None";
-  if (typeof v === "boolean") return v ? "True" : "False";
-  if (typeof v === "string") return reprOfString(v);
-  if (Array.isArray(v)) return `[${v.map(pyRepr).join(", ")}]`;
-  if (typeof v === "object") {
-    return `{${Object.entries(v)
-      .map(([k, x]) => `${pyRepr(k)}: ${pyRepr(x)}`)
-      .join(", ")}}`;
-  }
-  return String(v);
-}
-
 /** Python's `str(v)` of what JSON can hold. */
 export function pyStr(v: unknown): string {
-  return typeof v === "string" ? v : pyRepr(v);
+  return typeof v === "string" ? v : pyReprJson(v);
 }
 
 /** Python's `str(v or "")`. */

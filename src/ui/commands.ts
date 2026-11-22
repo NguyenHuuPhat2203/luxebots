@@ -13,7 +13,7 @@ import { isAbort } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import * as checks from "../checks.ts";
 import { isCodex } from "../codex.ts";
-import { errorText, isFile, pyRepr } from "../compat.ts";
+import { errorText, isFile, pyRepr, pyReprJson } from "../compat.ts";
 import type { Context } from "../context.ts";
 import { ASK_ONLY, CODER_ROLES, describe, Role, type Toolkit } from "../domain.ts";
 import { Flow } from "../flow.ts";
@@ -366,7 +366,7 @@ export class Commands {
       case "/code": {
         const s = await this.auth.submitCode(arg);
         const who = s.email || s.authMethod;
-        return say(s.loggedIn ? `logged in as ${who}` : `login failed: ${pyValue(s)}`);
+        return say(s.loggedIn ? `logged in as ${who}` : `login failed: ${pyReprJson(s)}`);
       }
       case "/status":
         return say(describe(await this.auth.status()));
@@ -593,21 +593,6 @@ export function settingsStatus(s: Settings): SettingsStatus {
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),
   };
-}
-
-/** Python's `str` of the dict `/code` reports on a failed login (JSON values only). */
-function pyValue(x: unknown): string {
-  if (x === null || x === undefined) return "None";
-  if (x === true) return "True";
-  if (x === false) return "False";
-  if (typeof x === "string") return pyRepr(x);
-  if (Array.isArray(x)) return `[${x.map(pyValue).join(", ")}]`;
-  if (typeof x === "object") {
-    return `{${Object.entries(x)
-      .map(([k, v]) => `${pyRepr(k)}: ${pyValue(v)}`)
-      .join(", ")}}`;
-  }
-  return String(x);
 }
 
 /** `Path.resolve().as_uri()`. */

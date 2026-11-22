@@ -70,6 +70,20 @@ export function pyRepr(s: string): string {
   return quote + (quote === "'" ? body.replaceAll("'", "\\'") : body) + quote;
 }
 
+/** Python's `repr` of what JSON can hold: None, True/False, str, list, dict. */
+export function pyReprJson(v: unknown): string {
+  if (v === null || v === undefined) return "None";
+  if (typeof v === "boolean") return v ? "True" : "False";
+  if (typeof v === "string") return pyRepr(v);
+  if (Array.isArray(v)) return `[${v.map(pyReprJson).join(", ")}]`;
+  if (typeof v === "object") {
+    return `{${Object.entries(v)
+      .map(([k, x]) => `${pyRepr(k)}: ${pyReprJson(x)}`)
+      .join(", ")}}`;
+  }
+  return String(v);
+}
+
 /** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
 export function resolveReal(p: string): string {
   const full = path.resolve(p);
