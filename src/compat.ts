@@ -1,6 +1,6 @@
 /** Python's small standard-library pieces that Node lacks: errors, isoformat, round, shutil.which. */
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 export class ValueError extends Error {
@@ -16,9 +16,75 @@ export class OSError extends Error {
   override name = "OSError";
 }
 
-/** True for `OSError` and for Node system errors (ENOENT, EACCES, ECONNREFUSED, ETIMEDOUT...). */
+/** True for `OSError` and for Node system errors (ENOENT, EACCES, ECONNREFUSED...): those carry a numeric `errno`. Not `ABORT_ERR` or other `ERR_*`. */
 export function isOSError(e: unknown): boolean {
-  return e instanceof OSError || (e instanceof Error && "code" in e && typeof e.code === "string");
+  return (
+    e instanceof OSError || (e instanceof Error && "errno" in e && typeof e.errno === "number")
+  );
+}
+
+/** A JSON object whose fields are read after a check. */
+export type Json = Record<string, unknown>;
+
+/** The message of an error, or the text of whatever else was thrown. */
+export function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+const two = (n: number): string => String(n).padStart(2, "0");
+
+/** `%Y-%m-%d` of a date, in the machine's zone. */
+export function isoDate(d: Date): string {
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** `%H:%M` of a date, in the machine's zone. */
+export function hourMinute(d: Date): string {
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** `%d/%m %H:%M` of a date, in the machine's zone. */
+export function dayMonthTime(d: Date): string {
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${hourMinute(d)}`;
+}
+
+// splitlines() breaks on these control characters too
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters are the point
+const LINE_END = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
+
+/** Python's `str.splitlines()`. */
+export function splitLines(text: string): string[] {
+  const lines = text.split(LINE_END);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/** Python's `repr` of a str. */
+export function pyRepr(s: string): string {
+  const quote = s.includes("'") && !s.includes('"') ? '"' : "'";
+  const body = s
+    .replaceAll("\\", "\\\\")
+    .replaceAll("\n", "\\n")
+    .replaceAll("\r", "\\r")
+    .replaceAll("\t", "\\t");
+  return quote + (quote === "'" ? body.replaceAll("'", "\\'") : body) + quote;
+}
+
+/** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
+export function resolveReal(p: string): string {
+  const full = path.resolve(p);
+  const rest: string[] = [];
+  let dir = full;
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(dir), ...rest);
+    } catch {
+      const parent = path.dirname(dir);
+      if (parent === dir) return full;
+      rest.unshift(path.basename(dir));
+      dir = parent;
+    }
+  }
 }
 
 /** `datetime.now().isoformat(timespec="seconds")`: local time, `YYYY-MM-DDTHH:MM:SS`, no zone. */
@@ -34,9 +100,17 @@ export function sha256Hex(data: string | Uint8Array): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
-function isFile(p: string): boolean {
+export function isFile(p: string): boolean {
   try {
     return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function isDir(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
   } catch {
     return false;
   }
