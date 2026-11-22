@@ -3,12 +3,12 @@
  * decides the change, so a Reject puts them back (after a restart too). Only writes made with
  * Claude Code's own file tools are seen (the brain's PreToolUse hook): an editor's tools have
  * their own undo, and a file a shell command changes is not seen at all, as with Claude
- * Code's checkpoints. From the same copies: what the change shows a reviewer (`signals`).
+ * Code's checkpoints. What the change shows a reviewer is read from `diffs()` (`flow.signals`).
  */
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isFile, relativeTo, resolveReal, sha256Hex, splitLines } from "./compat.ts";
-import { SequenceMatcher } from "./difflib.ts";
+import { isFile, readJson, relativeTo, resolveReal, sha256Hex, splitLines } from "./compat.ts";
+import { type FileDiff, SequenceMatcher } from "./difflib.ts";
 
 type Manifest = Record<string, { before: string | null; after: string | null }>;
 
@@ -18,8 +18,8 @@ type Manifest = Record<string, { before: string | null; after: string | null }>;
  * not exist) and after the task's last run; the old contents sit in `blobs/`.
  */
 export class Undo {
-  readonly folder: string;
-  readonly cwd: string;
+  private readonly folder: string;
+  private readonly cwd: string;
   private manifest: string;
 
   constructor(folder: string, cwd: string) {
@@ -29,8 +29,7 @@ export class Undo {
   }
 
   private load(): Manifest {
-    if (!isFile(this.manifest)) return {};
-    return JSON.parse(readFileSync(this.manifest, "utf-8"));
+    return readJson<Manifest>(this.manifest, {});
   }
 
   private save(files: Manifest): void {
@@ -78,10 +77,10 @@ export class Undo {
   }
 
   /**
-   * Every kept file back as it was before the task -> (put back, left as they are
-   * because they changed after the task's last run). The kept copies are dropped.
+   * Every kept file back as it was before the task -> `put`: put back; `left`: left as they
+   * are because they changed after the task's last run. The kept copies are dropped.
    */
-  restore(): [string[], string[]] {
+  restore(): { put: string[]; left: string[] } {
     const put: string[] = [];
     const left: string[] = [];
     for (const [rel, f] of Object.entries(this.load())) {
@@ -97,7 +96,7 @@ export class Undo {
       put.push(rel);
     }
     this.drop();
-    return [put, left];
+    return { put, left };
   }
 
   drop(): void {
@@ -105,11 +104,11 @@ export class Undo {
   }
 
   /**
-   * Each kept file -> (its path, the lines the task removed, the lines it added),
-   * from before the task to now. A file that is not text is left out.
+   * Each kept file's lines removed and added, from before the task to now. A file that is
+   * not text is left out.
    */
-  diffs(): [string, string[], string[]][] {
-    const out: [string, string[], string[]][] = [];
+  diffs(): FileDiff[] {
+    const out: FileDiff[] = [];
     for (const [rel, f] of Object.entries(this.load())) {
       const old = f.before
         ? readFileSync(path.join(this.folder, "blobs", f.before))
@@ -127,60 +126,8 @@ export class Undo {
           added.push(...b.slice(j1, j2));
         }
       }
-      out.push([rel, removed, added]);
+      out.push({ file: rel, removed, added });
     }
     return out;
   }
-}
-
-// A test file, or one in a tests folder
-const TESTS =
-  /(^|\/)(tests?|__tests__|spec)\/|(^|\/)(test_[^/]+|conftest\.py)$|_test\.[\p{L}\p{N}_]+$|\.(test|spec)\.[\p{L}\p{N}_]+$/u;
-// A line that switches a check off for some code: the exceptions an agent adds are where
-// a review starts (Böckeler, "Maintainability sensors for coding agents", 2026-05-27).
-const SILENCED =
-  /noqa|type:\s*ignore|pyright:\s*ignore|pylint:\s*disable|eslint-disable|@ts-(ignore|expect-error|nocheck)|nolint|#\[allow\(|@SuppressWarnings|pragma: no cover|(?<![\p{L}\p{N}_])(it|test|describe)\.skip(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])x(it|describe)\(|pytest\.mark\.(skip|xfail)|unittest\.skip|@(Disabled|Ignore)(?![\p{L}\p{N}_])/u;
-// Where checks are tuned: thresholds, rules, what a test run covers.
-const CONFIG = [
-  "pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini", "mypy.ini", ".coveragerc", ".flake8",
-  ".pylintrc", "ruff.toml", ".ruff.toml", ".eslintrc*", "eslint.config.*", ".prettierrc*",
-  "jest.config.*", "vitest.config.*", "tsconfig*.json", "biome.json*", ".golangci.y*ml",
-  "phpunit.xml*",
-]; // biome-ignore format: patterns packed as in Python
-const SHOWN = 5; // silenced lines listed on a slip, at most
-
-/** `fnmatch` for the `*` patterns above (case-sensitive: `fnmatch`'s case rule on POSIX, not Windows). */
-function globName(name: string, pattern: string): boolean {
-  const re = pattern.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", ".*");
-  return new RegExp(`^${re}$`, "s").test(name);
-}
-
-/**
- * What a human should look at in a change, read from its diff alone -> (what keeps it
- * at its gate for a human: an existing test changed, a check silenced, a check's config
- * edited; what is only worth knowing: tests added).
- */
-export function signals(diffs: [string, string[], string[]][]): [string[], string[]] {
-  const held: string[] = [];
-  const hints: string[] = [];
-  const silenced: string[] = [];
-  for (const [file, removed, added] of diffs) {
-    const size = `(-${removed.length} +${added.length})`;
-    if (TESTS.test(file)) {
-      if (removed.length > 0) held.push(`edits tests: ${file} ${size}`);
-      else if (added.length > 0) hints.push(`adds tests: ${file} (+${added.length})`);
-    }
-    const base = file.slice(file.lastIndexOf("/") + 1);
-    if (CONFIG.some((c) => globName(base, c)) && (removed.length > 0 || added.length > 0)) {
-      held.push(`edits check config: ${file} ${size}`);
-    }
-    for (const ln of added) {
-      if (SILENCED.test(ln)) silenced.push(`silences a check: ${file}: ${ln.trim().slice(0, 120)}`);
-    }
-  }
-  const more = silenced.length - SHOWN;
-  return [
-    [...held, ...silenced.slice(0, SHOWN), ...(more > 0 ? [`...and ${more} more silenced`] : [])],
-    hints,
-  ];
 }

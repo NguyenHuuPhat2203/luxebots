@@ -17,7 +17,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadPersona, PERSONAS, promptFor, READ_TOOLS, TEAM } from "./agents.ts";
-import { comparePaths, ValueError } from "./compat.ts";
+import { byCodePoint, comparePaths, ValueError } from "./compat.ts";
 import { asRole, newSubagent, Role, type Subagent } from "./domain.ts";
 import { home } from "./home.ts";
 
@@ -46,7 +46,6 @@ interface CustomAgent {
   readonly department: string | null;
 }
 
-const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const ROLES = Object.values(Role).sort(byCodePoint);
 
 function sub(a: CustomAgent): Subagent {

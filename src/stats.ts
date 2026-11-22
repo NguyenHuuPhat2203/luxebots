@@ -6,7 +6,7 @@
  * conversations kept their prompt cache.
  */
 
-import { fixed, isoDate } from "./compat.ts";
+import { byCodePoint, fixed, isoDate } from "./compat.ts";
 import type { Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
@@ -228,11 +228,12 @@ export function compute(features: Feature[], spans: Spans): Scorecard | null {
     }
   }
   const gateIndex = (gate: string) => (GATES as readonly string[]).indexOf(gate);
-  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const first_answers = [...answered]
     .sort(
       ([, a], [, b]) =>
-        gateIndex(a.gate) - gateIndex(b.gate) || order(a.gate, b.gate) || order(a.who, b.who),
+        gateIndex(a.gate) - gateIndex(b.gate) ||
+        byCodePoint(a.gate, b.gate) ||
+        byCodePoint(a.who, b.who),
     )
     .map(([key, a]) => ({
       who: a.who,

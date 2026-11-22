@@ -1,8 +1,9 @@
 /**
  * Small helpers the other modules share, in four groups: Python-shaped errors and formats
- * (`ValueError`, `OSError`, `pyRepr`, `pyG`, `fixed`, `pyDumps`, `splitLines`), dates (`isoDate`,
- * `isoSeconds`...), files and PATH lookups (`isFile`, `which`, `resolveReal`, `relativeTo`,
- * `readJson`, `sha256Hex`), and chat text (`pieces`, `reason`). Nothing here does I/O at import time.
+ * (`ValueError`, `OSError`, `pyRepr`, `pyInt`, `pyG`, `fixed`, `pyDumps`, `splitLines`,
+ * `byCodePoint`), dates (`isoDate`, `isoSeconds`...), files and PATH lookups (`isFile`, `which`,
+ * `resolveReal`, `relativeTo`, `readJson`, `readText`, `sha256Hex`, `comparePaths`), and chat
+ * text (`pieces`, `reason`). Nothing here does I/O at import time.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -34,23 +35,6 @@ export type Json = Record<string, unknown>;
 /** The message of an error, or the text of whatever else was thrown. */
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-const two = (n: number): string => String(n).padStart(2, "0");
-
-/** `%Y-%m-%d` of a date, in the machine's zone. */
-export function isoDate(d: Date): string {
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-}
-
-/** `%H:%M` of a date, in the machine's zone. */
-export function hourMinute(d: Date): string {
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-}
-
-/** `%d/%m %H:%M` of a date, in the machine's zone. */
-export function dayMonthTime(d: Date): string {
-  return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${hourMinute(d)}`;
 }
 
 // splitlines() breaks on these control characters too
@@ -94,34 +78,132 @@ export function pyStr(v: unknown): string {
   return typeof v === "string" ? v : pyReprJson(v);
 }
 
-/** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
-export function resolveReal(p: string): string {
-  const full = path.resolve(p);
-  const rest: string[] = [];
-  let dir = full;
-  for (;;) {
-    try {
-      return path.join(realpathSync.native(dir), ...rest);
-    } catch {
-      const parent = path.dirname(dir);
-      if (parent === dir) return full;
-      rest.unshift(path.basename(dir));
-      dir = parent;
-    }
+/** Python's `type(v).__name__` of what JSON can hold. */
+export function pyType(v: unknown): string {
+  if (v === null || v === undefined) return "NoneType";
+  if (Array.isArray(v)) return "list";
+  if (typeof v === "object") return "dict";
+  if (typeof v === "boolean") return "bool";
+  if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
+  return "str";
+}
+
+/** Python's `int(v)`: ValueError for a bad string, TypeError for what has no integer meaning. */
+export function pyInt(v: unknown): number {
+  if (typeof v === "boolean") return v ? 1 : 0;
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) throw new ValueError(`cannot convert float ${v} to integer`);
+    return Math.trunc(v);
   }
+  if (typeof v === "string") {
+    if (!/^\s*[+-]?\d+\s*$/.test(v)) {
+      throw new ValueError(`invalid literal for int() with base 10: ${pyRepr(v)}`);
+    }
+    return Number(v);
+  }
+  throw new TypeError(
+    `int() argument must be a string, a real number, or a bytes-like object, not '${pyType(v)}'`,
+  );
+}
+
+function roundHalfEven(x: number): number {
+  const floor = Math.floor(x);
+  const diff = x - floor;
+  const r = diff < 0.5 ? floor : diff > 0.5 ? floor + 1 : floor % 2 === 0 ? floor : floor + 1;
+  return r === 0 && (x < 0 || Object.is(x, -0)) ? -0 : r;
+}
+
+/** Python `round(x, ndigits)`: half to even, on the exact binary value of `x`. */
+function pyRound(x: number, ndigits = 0): number {
+  if (!Number.isFinite(x)) return x;
+  if (ndigits <= 0) {
+    const m = 10 ** -ndigits;
+    return roundHalfEven(x / m) * m;
+  }
+  if (ndigits > 22 || Math.abs(x) >= 2 ** 52) return x;
+  // toFixed rounds an exact tie up; Python rounds it to the even digit.
+  const exact = Math.abs(x).toFixed(ndigits + 25);
+  const frac = exact.split(".")[1];
+  if (frac.slice(ndigits) === `5${"0".repeat(24)}` && Number(frac[ndigits - 1]) % 2 === 0) {
+    return Math.sign(x) * Number(exact.slice(0, exact.length - 25));
+  }
+  return Number(x.toFixed(ndigits));
+}
+
+/**
+ * `f"{x:.{n}f}"`: `x` with `n` decimals, an exact binary tie going to the even digit, and the
+ * sign kept when a negative `x` rounds to zero (`-0.00`). |x| >= 1e21 prints in exponent form
+ * (JS), unlike Python.
+ */
+export function fixed(x: number, n: number): string {
+  const s = pyRound(x, n).toFixed(n);
+  return (x < 0 || Object.is(x, -0)) && !s.startsWith("-") ? `-${s}` : s;
+}
+
+/**
+ * Python's `f"{x:g}"`: six significant digits, no trailing zeros, exponent past 1e-4 / 1e6.
+ * An exact binary tie goes to the even digit in plain notation (as in Python); in exponent
+ * form it rounds up.
+ */
+export function pyG(x: number): string {
+  const [mantissa, exp] = x.toExponential(5).split("e");
+  const e = Number(exp);
+  if (e < -4 || e >= 6) {
+    const m = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
+    return `${m}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`;
+  }
+  return String(pyRound(x, 5 - e));
+}
+
+/**
+ * `json.dumps(obj, ensure_ascii=False, indent=indent)`: Python's separators, Maps as
+ * objects in insertion order (a plain object would put numeric-looking keys first).
+ * No `indent`: one line, `", "` and `": "` as Python writes it.
+ */
+export function pyDumps(obj: unknown, indent?: number): string {
+  const nl = (depth: number) => (indent === undefined ? "" : `\n${" ".repeat(indent * depth)}`);
+  const itemSep = indent === undefined ? ", " : ",";
+  const walk = (x: unknown, depth: number): string => {
+    if (x === null || typeof x !== "object") return JSON.stringify(x) ?? "null";
+    if (Array.isArray(x)) {
+      if (x.length === 0) return "[]";
+      const items = x.map((v) => `${nl(depth + 1)}${walk(v, depth + 1)}`);
+      return `[${items.join(itemSep)}${nl(depth)}]`;
+    }
+    const entries = x instanceof Map ? [...x] : Object.entries(x);
+    const items = entries
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${nl(depth + 1)}${JSON.stringify(String(k))}: ${walk(v, depth + 1)}`);
+    return items.length === 0 ? "{}" : `{${items.join(itemSep)}${nl(depth)}}`;
+  };
+  return walk(obj, 0);
+}
+
+/** Python's order of `sorted(strs)`: by code point, not by UTF-16 unit or locale. */
+export function byCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+const two = (n: number): string => String(n).padStart(2, "0");
+
+/** `%Y-%m-%d` of a date, in the machine's zone. */
+export function isoDate(d: Date): string {
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** `%H:%M` of a date, in the machine's zone. */
+export function hourMinute(d: Date): string {
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** `%d/%m %H:%M` of a date, in the machine's zone. */
+export function dayMonthTime(d: Date): string {
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${hourMinute(d)}`;
 }
 
 /** `datetime.now().isoformat(timespec="seconds")`: local time, `YYYY-MM-DDTHH:MM:SS`, no zone. */
 export function isoSeconds(d: Date = new Date()): string {
-  const p = (n: number, width = 2) => String(n).padStart(width, "0");
-  return (
-    `${p(d.getFullYear(), 4)}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
-    `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-  );
-}
-
-export function sha256Hex(data: string | Uint8Array): string {
-  return createHash("sha256").update(data).digest("hex");
+  return `${isoDate(d)}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
 export function isFile(p: string): boolean {
@@ -162,14 +244,21 @@ export function which(cmd: string): string | null {
   return null;
 }
 
-/**
- * `f"{x:.{n}f}"`: `x` with `n` decimals, an exact binary tie going to the even digit, and the
- * sign kept when a negative `x` rounds to zero (`-0.00`). |x| >= 1e21 prints in exponent form
- * (JS), unlike Python.
- */
-export function fixed(x: number, n: number): string {
-  const s = pyRound(x, n).toFixed(n);
-  return (x < 0 || Object.is(x, -0)) && !s.startsWith("-") ? `-${s}` : s;
+/** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
+export function resolveReal(p: string): string {
+  const full = path.resolve(p);
+  const rest: string[] = [];
+  let dir = full;
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(dir), ...rest);
+    } catch {
+      const parent = path.dirname(dir);
+      if (parent === dir) return full;
+      rest.unshift(path.basename(dir));
+      dir = parent;
+    }
+  }
 }
 
 /** `child.relative_to(root)` as a posix string, or null when it is not inside `root`. */
@@ -195,67 +284,13 @@ export function readJson<T>(file: string, fallback: T): T {
   }
 }
 
-/**
- * Python's `f"{x:g}"`: six significant digits, no trailing zeros, exponent past 1e-4 / 1e6.
- * An exact binary tie goes to the even digit in plain notation (as in Python); in exponent
- * form it rounds up.
- */
-export function pyG(x: number): string {
-  const [mantissa, exp] = x.toExponential(5).split("e");
-  const e = Number(exp);
-  if (e < -4 || e >= 6) {
-    const m = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
-    return `${m}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`;
-  }
-  return String(pyRound(x, 5 - e));
+/** `Path.read_text`: universal newlines, so a CRLF file (Windows checkout) reads as LF. */
+export function readText(file: string): string {
+  return readFileSync(file, "utf-8").replace(/\r\n?/g, "\n");
 }
 
-/** Python `round(x, ndigits)`: half to even, on the exact binary value of `x`. */
-function pyRound(x: number, ndigits = 0): number {
-  if (!Number.isFinite(x)) return x;
-  if (ndigits <= 0) {
-    const m = 10 ** -ndigits;
-    return roundHalfEven(x / m) * m;
-  }
-  if (ndigits > 22 || Math.abs(x) >= 2 ** 52) return x;
-  // toFixed rounds an exact tie up; Python rounds it to the even digit.
-  const exact = Math.abs(x).toFixed(ndigits + 25);
-  const frac = exact.split(".")[1];
-  if (frac.slice(ndigits) === `5${"0".repeat(24)}` && Number(frac[ndigits - 1]) % 2 === 0) {
-    return Math.sign(x) * Number(exact.slice(0, exact.length - 25));
-  }
-  return Number(x.toFixed(ndigits));
-}
-
-/**
- * `json.dumps(obj, ensure_ascii=False, indent=indent)`: Python's separators, Maps as
- * objects in insertion order (a plain object would put numeric-looking keys first).
- * No `indent`: one line, `", "` and `": "` as Python writes it.
- */
-export function pyDumps(obj: unknown, indent?: number): string {
-  const nl = (depth: number) => (indent === undefined ? "" : `\n${" ".repeat(indent * depth)}`);
-  const itemSep = indent === undefined ? ", " : ",";
-  const walk = (x: unknown, depth: number): string => {
-    if (x === null || typeof x !== "object") return JSON.stringify(x) ?? "null";
-    if (Array.isArray(x)) {
-      if (x.length === 0) return "[]";
-      const items = x.map((v) => `${nl(depth + 1)}${walk(v, depth + 1)}`);
-      return `[${items.join(itemSep)}${nl(depth)}]`;
-    }
-    const entries = x instanceof Map ? [...x] : Object.entries(x);
-    const items = entries
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${nl(depth + 1)}${JSON.stringify(String(k))}: ${walk(v, depth + 1)}`);
-    return items.length === 0 ? "{}" : `{${items.join(itemSep)}${nl(depth)}}`;
-  };
-  return walk(obj, 0);
-}
-
-function roundHalfEven(x: number): number {
-  const floor = Math.floor(x);
-  const diff = x - floor;
-  const r = diff < 0.5 ? floor : diff > 0.5 ? floor + 1 : floor % 2 === 0 ? floor : floor + 1;
-  return r === 0 && (x < 0 || Object.is(x, -0)) ? -0 : r;
+export function sha256Hex(data: string | Uint8Array): string {
+  return createHash("sha256").update(data).digest("hex");
 }
 
 /**
@@ -265,7 +300,7 @@ function roundHalfEven(x: number): number {
  */
 export function comparePaths(a: string, b: string): number {
   const [x, y] = process.platform === "win32" ? [a.toLowerCase(), b.toLowerCase()] : [a, b];
-  return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0;
+  return x < y ? -1 : x > y ? 1 : byCodePoint(a, b);
 }
 
 /** Why a network call failed, without the URL (it can hold the token). */

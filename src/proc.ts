@@ -66,22 +66,37 @@ export function exited(proc: ChildProcess): Promise<void> {
   return promise;
 }
 
-/** The whole process tree: the server is usually a child of the command (npm -> node). */
-export async function stop(proc: ChildProcess): Promise<void> {
+/** How long a process tree gets to end after SIGTERM before `stop` sends SIGKILL (POSIX). */
+export const STOP_GRACE_MS = 5000;
+
+/**
+ * The whole process tree: the server is usually a child of the command (npm -> node).
+ * Windows: `taskkill /F`. POSIX: SIGTERM to the process group, then SIGKILL to it once
+ * `graceMs` has passed, so a child that ignores SIGTERM cannot hold `stop` forever.
+ * ponytail: the group gets the SIGKILL even when the leader ended in time, which also ends
+ * a straggler that was still shutting down gracefully.
+ */
+export async function stop(proc: ChildProcess, graceMs = STOP_GRACE_MS): Promise<void> {
   const ended = exited(proc);
   if (proc.exitCode === null && proc.signalCode === null) {
     if (process.platform === "win32") {
       await promisify(execFile)("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
         windowsHide: true,
       }).catch(() => undefined);
+      proc.kill();
     } else {
-      try {
-        process.kill(-(proc.pid as number), "SIGTERM");
-      } catch {
-        // the group is gone already
-      }
+      const group = -(proc.pid as number);
+      const signalGroup = (sig: NodeJS.Signals) => {
+        try {
+          process.kill(group, sig);
+        } catch {
+          // the group is gone already
+        }
+      };
+      signalGroup("SIGTERM");
+      await timeout(ended, graceMs).catch(() => undefined);
+      signalGroup("SIGKILL");
     }
-    proc.kill();
   }
   await ended;
 }

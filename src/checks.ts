@@ -34,8 +34,17 @@ import type { ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isAbort, sleep } from "./aio.ts";
-import { isFile, type Json, pyRepr, ValueError, which } from "./compat.ts";
-import { ChangeGate, type CheckResult, FILE, Flow, GATES, OLD_FILE, STEPS } from "./flow.ts";
+import { errorText, isFile, type Json, pyRepr, ValueError, which } from "./compat.ts";
+import {
+  ChangeGate,
+  type CheckResult,
+  FILE,
+  Flow,
+  fnmatch,
+  GATES,
+  OLD_FILE,
+  STEPS,
+} from "./flow.ts";
 import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
@@ -180,6 +189,13 @@ function changeGate(d: Json): ChangeGate {
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string" && p !== "")) {
     throw new ValueError("change_gate.paths: a list of path patterns");
   }
+  for (const p of paths) {
+    try {
+      fnmatch("", p, false); // a pattern that cannot match would throw at every change
+    } catch (e) {
+      throw new ValueError(`change_gate.paths: bad pattern ${pyRepr(p)}: ${errorText(e)}`);
+    }
+  }
   if (most !== null && !(typeof most === "number" && Number.isInteger(most) && most >= 1)) {
     throw new ValueError("change_gate.max_files: a whole number of files, 1 or more");
   }
@@ -284,7 +300,7 @@ export async function run(
     } catch (e) {
       if (isAbort(e)) throw e;
       if ((e as Error).name !== "TimeoutError") {
-        out.push({ name, ok: null, output: `could not run: ${(e as Error).message}` });
+        out.push({ name, ok: null, output: `could not run: ${errorText(e)}` });
         continue;
       }
       ok = false;
@@ -340,7 +356,7 @@ export async function serve<T>(
         stdio: ["ignore", said.fd, said.fd],
       });
     } catch (e) {
-      throw new StagingError(`could not run: ${(e as Error).message}`);
+      throw new StagingError(`could not run: ${errorText(e)}`);
     }
     try {
       const deadline = performance.now() / 1000 + s.timeout;

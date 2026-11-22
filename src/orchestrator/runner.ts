@@ -21,7 +21,7 @@ import {
   type Toolkit,
   type TraceEvent,
 } from "../domain.ts";
-import { type CheckResult, FILE, OLD_FILE } from "../flow.ts";
+import { type CheckResult, FILE, OLD_FILE, signals } from "../flow.ts";
 import { projectDir } from "../home.ts";
 import { type Graph, Who } from "../memory.ts";
 import { memoryTools } from "../memory_tools.ts";
@@ -29,7 +29,7 @@ import { mapOf } from "../repo.ts";
 import type { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
 import type { Settings } from "../settings.ts";
-import { signals, Undo } from "../undo.ts";
+import { Undo } from "../undo.ts";
 import type { RateLimit } from "../wire.ts";
 import { criterionLine } from "./slips.ts";
 import {
@@ -73,7 +73,7 @@ export function cutOff(a: RunAgent): RunAgent {
  * only worth knowing. A change made with an editor's tools has no kept copies: no diff.
  */
 function marks(repo: string, files: string[], kept: Undo | null): Pick<Change, "held" | "hints"> {
-  let [held, hints] = kept ? signals(kept.diffs()) : [[], []];
+  let { held, hints } = kept ? signals(kept.diffs()) : { held: [], hints: [] };
   try {
     held = [...checks.load(repo).change_gate.held(files), ...held]; // a broken file is on the slip already, as checks
   } catch (e) {
@@ -395,7 +395,7 @@ export class AgentRunner {
    * which files were put back.
    */
   private async putBack(feature_id: string, task_id: string, kept: Undo): Promise<string> {
-    const [put, left] = kept.restore();
+    const { put, left } = kept.restore();
     if (put.length === 0 && left.length === 0) {
       // nothing kept: an editor's tools made it, or nothing changed
       return "\n\n(Your rejected change is still in the files: change what it asks for.)";
@@ -482,7 +482,7 @@ export class AgentRunner {
   ): Promise<Event> {
     const { output, cost, shots } = ran;
     const run = await this.runRecord(feature_id, ran, task, brief.resumed);
-    // `asdict(output)`: the plan is a class, the other outputs are plain objects
+    // the plan is a class, the other outputs are plain objects
     const body = output instanceof Plan ? planToDict(output) : { ...(output as object) };
     let out: object = body;
     const extra: { run: RunRecord; auto?: boolean } = { run };

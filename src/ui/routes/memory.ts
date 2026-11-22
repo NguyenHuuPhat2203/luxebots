@@ -1,7 +1,8 @@
 /** What the agents remember about the project on screen: the graph's facts and the auto memory's files. */
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
+import { readText } from "../../compat.ts";
 import { memoryFile, memoryFiles, removeMemoryFile } from "../../home.ts";
 import type { Outcome } from "../../memory.ts";
 import type { MemoryBody } from "../../wire.ts";
@@ -33,7 +34,7 @@ export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
       facts: p.memory ? p.memory.human.facts() : [],
       files: memoryFiles(p.repo).map((f) => ({
         name: path.basename(f),
-        text: readFileSync(f, "utf-8").replace(/\r\n?/g, "\n"),
+        text: readText(f),
         updated: statSync(f).mtimeMs / 1000,
       })),
     };

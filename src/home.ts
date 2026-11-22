@@ -15,7 +15,7 @@
  */
 import { readdirSync, realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { isFile } from "./compat.ts";
+import { byCodePoint, isFile } from "./compat.ts";
 
 export function home(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", ".luxebots");
@@ -62,9 +62,7 @@ export function memoryFiles(repo: string): string[] {
   } catch {
     return [];
   }
-  names.sort(
-    (a, b) => Number(a !== "MEMORY.md") - Number(b !== "MEMORY.md") || (a < b ? -1 : a > b ? 1 : 0),
-  );
+  names.sort((a, b) => Number(a !== "MEMORY.md") - Number(b !== "MEMORY.md") || byCodePoint(a, b));
   return names.map((n) => path.join(dir, n));
 }
 

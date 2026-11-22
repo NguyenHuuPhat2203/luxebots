@@ -12,6 +12,9 @@ type Opcode = [
 ];
 type Block = [i: number, j: number, size: number];
 
+/** A kept file's path, the lines a task removed from it and the lines it added. */
+export type FileDiff = { file: string; removed: string[]; added: string[] };
+
 export class SequenceMatcher {
   private a: string[];
   private b: string[];
@@ -35,7 +38,7 @@ export class SequenceMatcher {
     }
   }
 
-  findLongestMatch(alo: number, ahi: number, blo: number, bhi: number): Block {
+  private findLongestMatch(alo: number, ahi: number, blo: number, bhi: number): Block {
     const { a, b } = this;
     let [besti, bestj, bestsize] = [alo, blo, 0];
     let j2len = new Map<number, number>();
@@ -66,7 +69,7 @@ export class SequenceMatcher {
     return [besti, bestj, bestsize];
   }
 
-  getMatchingBlocks(): Block[] {
+  private getMatchingBlocks(): Block[] {
     if (this.blocks) return this.blocks;
     const queue: [number, number, number, number][] = [[0, this.a.length, 0, this.b.length]];
     const matching: Block[] = [];

@@ -93,3 +93,14 @@ test("test_load_names_what_is_missing_and_a_number_that_is_not_one", () => {
     );
   }
 });
+
+test("test_load_refuses_a_change_gate_pattern_that_cannot_match", () => {
+  const dir = tmpDir();
+  mkdirSync(path.join(dir, ".luxebots"));
+  writeFileSync(path.join(dir, FILE), '[change_gate]\npaths = ["[z-a].py"]\n', "utf-8");
+  assert.throws(
+    () => checks.load(dir),
+    (e) =>
+      e instanceof ValueError && e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
+  );
+});

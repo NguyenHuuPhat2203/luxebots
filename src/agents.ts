@@ -8,17 +8,26 @@
  * Developer (the lobby's one writer), Department (a custom persona in a chat), Router (front
  * desk: picks the department), Desk (only the tools it is handed: the inbox's agent).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { abortable, sleep } from "./aio.ts";
 import type { Brain } from "./brain.ts";
-import { KeyError, pyG, relativeTo, resolveReal, ValueError } from "./compat.ts";
+import {
+  byCodePoint,
+  KeyError,
+  pyG,
+  pyInt,
+  pyStr,
+  readText,
+  relativeTo,
+  resolveReal,
+  ValueError,
+} from "./compat.ts";
 import type {
   BrainRequest,
   BrainResult,
   Changeset,
   HarnessTool,
-  Image,
   Plan,
   Report,
   SandboxPolicy,
@@ -59,11 +68,6 @@ const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
 /** Built-in templates: <role>/SOUL.md, BEHAVIOR.md. */
 export const PERSONAS = path.join(import.meta.dirname, "personas");
 
-/** `Path.read_text`: universal newlines, so a CRLF file (Windows checkout) reads as LF. */
-function readText(file: string): string {
-  return readFileSync(file, "utf-8").replace(/\r\n?/g, "\n");
-}
-
 /**
  * Rules every role follows, custom departments included (language, grounding, AI disclosure,
  * no decisions about individuals): appended after the persona so a copied one cannot drop it.
@@ -79,7 +83,7 @@ export function loadPersona(folder: string): string {
       const ka = a !== "SOUL.md";
       const kb = b !== "SOUL.md";
       if (ka !== kb) return ka ? 1 : -1;
-      return a < b ? -1 : a > b ? 1 : 0;
+      return byCodePoint(a, b);
     });
   return names.map((n) => readText(path.join(folder, n)).trim()).join("\n\n");
 }
@@ -109,15 +113,6 @@ const NARRATE =
 function span(seconds: number): string {
   if (seconds >= 3600) return `${pyG(seconds / 3600)} h`;
   return seconds >= 60 ? `${pyG(seconds / 60)} min` : `${pyG(seconds)} s`;
-}
-
-/** Python `int(x)` of what a model's JSON holds. */
-function pyInt(x: unknown): number {
-  const n = typeof x === "string" ? Number(x.trim()) : Number(x);
-  if (!Number.isFinite(n)) {
-    throw new ValueError(`invalid literal for int() with base 10: ${JSON.stringify(x)}`);
-  }
-  return Math.trunc(n);
 }
 
 /** A model's structured output, read by key; its schema vouches for the shape. */
@@ -292,7 +287,7 @@ export abstract class Agent<T> {
       functions: this.functions,
       model: task.model,
       effort: task.effort,
-      images: task.images as readonly Image[],
+      images: task.images,
       claude_code: this.claudeCode,
       cache_ttl: this.cacheTtl,
       follow_ups: this.followUps,
@@ -477,7 +472,7 @@ function written(tool: string, args: Record<string, unknown>): string[] {
   return paths.filter((p): p is string => typeof p === "string" && p !== "");
 }
 
-/** What the coder may use: Bash off for now (re-enable: WRITE_TOOLS + ("Bash",)). */
+/** What the coder may use: Bash off for now (re-enable: add "Bash" to `WRITE_TOOLS`). */
 const CODER_TOOLS = WRITE_TOOLS;
 
 /** AI / SE / UI differ only in prompt and repo; all return a Changeset. */
@@ -542,7 +537,7 @@ export class CoderAgent extends Agent<Changeset> {
 /**
  * QA and security review share one output: findings with priority and confidence,
  * plus what reading cannot settle. Which findings block is the harness's call. Reads only
- * (`READ_TOOLS`): Bash is off for now (re-enable: READ_TOOLS + ("Bash",)).
+ * (`READ_TOOLS`): Bash is off for now (re-enable: add "Bash" to the tools).
  */
 export class ReviewAgent extends Agent<Report> {
   override readonly rules =
@@ -707,15 +702,9 @@ export const CREW: readonly Subagent[] = [
 
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** Python `str(args.get(key, ""))` for the scalars a model sends. */
-function argStr(args: Record<string, unknown>, key: string): string {
-  const v = args[key];
-  if (v === undefined) return "";
-  if (v === null) return "None";
-  if (v === true) return "True";
-  if (v === false) return "False";
-  return String(v);
-}
+/** `str(args.get(key, ""))` for what a model sends. */
+const argStr = (args: Record<string, unknown>, key: string): string =>
+  args[key] === undefined ? "" : pyStr(args[key]);
 
 /**
  * `save_skill`: writes `<repo>/.claude/skills/<name>/SKILL.md`. Claude Code asks before

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { signals, Undo } from "../src/undo.ts";
+import { signals } from "../src/flow.ts";
+import { Undo } from "../src/undo.ts";
 import { tmpDir } from "./helpers.ts";
 
 const write = (p: string, text: string) => writeFileSync(p, text, "utf-8");
@@ -23,14 +24,14 @@ test("test_undo_puts_back_what_the_task_wrote_and_leaves_what_changed_after_it",
   kept.seal();
   write(path.join(repo, "b.py"), "human b\n"); // someone edits it after the run
 
-  const [put, left] = kept.restore();
+  const { put, left } = kept.restore();
   assert.deepEqual([...put].sort(), ["a.py", "new.py"]);
   assert.deepEqual(left, ["b.py"]);
   assert.equal(read(path.join(repo, "a.py")), "old a\n");
   assert.ok(!existsSync(path.join(repo, "new.py"))); // the task created it
   assert.equal(read(path.join(repo, "b.py")), "human b\n");
   assert.ok(!existsSync(path.join(tmp, "undo")));
-  assert.deepEqual(kept.restore(), [[], []]);
+  assert.deepEqual(kept.restore(), { put: [], left: [] });
 });
 
 test("test_signals_point_at_an_edited_test_a_silenced_check_and_check_config", () => {
@@ -57,7 +58,7 @@ test("test_signals_point_at_an_edited_test_a_silenced_check_and_check_config", (
     write(path.join(repo, name), text);
   }
 
-  const [held, hints] = signals(kept.diffs());
+  const { held, hints } = signals(kept.diffs());
   assert.deepEqual(held, [
     "edits tests: tests/test_api.py (-1 +1)", // an existing test changed
     "edits check config: pyproject.toml (-1 +1)",
@@ -79,7 +80,7 @@ test("test_keep_follows_a_link_to_the_workspace_and_keeps_dot_dot_names", () => 
   write(path.join(repo, "new.py"), "x\n");
   write(path.join(repo, "..env.bak"), "new\n");
   assert.deepEqual(
-    kept.diffs().map(([p]) => p),
+    kept.diffs().map((d) => d.file),
     ["new.py", "..env.bak"],
   );
 });

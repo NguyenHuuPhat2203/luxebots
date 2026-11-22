@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  byCodePoint,
   dayMonthTime,
   errorText,
   hourMinute,
@@ -13,9 +14,12 @@ import {
   isOSError,
   isoDate,
   OSError,
+  pyInt,
   pyRepr,
+  readText,
   resolveReal,
   splitLines,
+  ValueError,
 } from "../src/compat.ts";
 
 function thrown(fn: () => unknown): unknown {
@@ -113,4 +117,28 @@ test("test_date_helpers_format_a_fixed_moment", () => {
   assert.equal(isoDate(d), "2026-01-05");
   assert.equal(hourMinute(d), "07:03");
   assert.equal(dayMonthTime(d), "05/01 07:03");
+});
+
+test("test_py_int_reads_integers_as_python_does_and_refuses_the_rest", () => {
+  assert.equal(pyInt(" 12 "), 12);
+  assert.equal(pyInt(3.9), 3);
+  assert.equal(pyInt(true), 1);
+  assert.ok(thrown(() => pyInt("1.5")) instanceof ValueError);
+  assert.ok(thrown(() => pyInt("")) instanceof ValueError);
+  assert.ok(thrown(() => pyInt(null)) instanceof TypeError);
+});
+
+test("test_by_code_point_orders_by_code_point_not_locale", () => {
+  assert.deepEqual(["b", "B", "a"].sort(byCodePoint), ["B", "a", "b"]);
+});
+
+test("test_read_text_turns_crlf_and_lone_cr_into_lf", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "luxebots-"));
+  try {
+    const file = path.join(dir, "a.md");
+    writeFileSync(file, "a\r\nb\rc\n");
+    assert.equal(readText(file), "a\nb\nc\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

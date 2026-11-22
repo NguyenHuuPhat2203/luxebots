@@ -1,9 +1,11 @@
 /**
  * What a repo's `checks.toml` says about the gated flow, as plain values: the steps and gates,
  * a `Flow` (which steps a feature runs, where a human signs), the `ChangeGate` that keeps a
- * change for a human, and the result of a check with its text. Pure: no files, no processes.
+ * change for a human (`signals` reads a change's diff for what to keep), and the result of a
+ * check with its text. Pure: no files, no processes.
  */
 import { splitLines } from "./compat.ts";
+import type { FileDiff } from "./difflib.ts";
 
 export const FILE = ".luxebots/checks.toml";
 /** The file hrstcrew's repos have: read when there is no `FILE`. */
@@ -30,8 +32,11 @@ export class Flow {
   }
 }
 
-/** Python's `fnmatch.fnmatch`: `*` crosses folders; Windows ignores case, as `normcase` does. */
-function fnmatch(name: string, pattern: string): boolean {
+/**
+ * Python's `fnmatch.fnmatch`: `*` crosses folders; `ignoreCase` is what `normcase` does on
+ * Windows. Throws a `SyntaxError` for a set that cannot match, such as `[z-a]`.
+ */
+export function fnmatch(name: string, pattern: string, ignoreCase: boolean): boolean {
   let re = "";
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i];
@@ -57,7 +62,7 @@ function fnmatch(name: string, pattern: string): boolean {
       re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
     }
   }
-  return new RegExp(`^${re}$`, process.platform === "win32" ? "is" : "s").test(name);
+  return new RegExp(`^${re}$`, ignoreCase ? "is" : "s").test(name);
 }
 
 /**
@@ -67,9 +72,13 @@ function fnmatch(name: string, pattern: string): boolean {
  */
 function matches(file: string, pattern: string): boolean {
   const norm = file.replaceAll("\\", "/");
-  if (!pattern.includes("/")) return fnmatch(norm.slice(norm.lastIndexOf("/") + 1), pattern);
+  const ignoreCase = process.platform === "win32";
+  if (!pattern.includes("/")) {
+    return fnmatch(norm.slice(norm.lastIndexOf("/") + 1), pattern, ignoreCase);
+  }
   const p = pattern.endsWith("/") ? `${pattern}**` : pattern;
-  return fnmatch(norm, p) || (p.startsWith("**/") && fnmatch(norm, p.slice(3)));
+  const all = (q: string) => fnmatch(norm, q, ignoreCase);
+  return all(p) || (p.startsWith("**/") && all(p.slice(3)));
 }
 
 /**
@@ -117,4 +126,55 @@ export function text(results: CheckResult[]): string {
     }
   }
   return lines.join("\n");
+}
+
+// A test file, or one in a tests folder
+const TESTS =
+  /(^|\/)(tests?|__tests__|spec)\/|(^|\/)(test_[^/]+|conftest\.py)$|_test\.[\p{L}\p{N}_]+$|\.(test|spec)\.[\p{L}\p{N}_]+$/u;
+// A line that switches a check off for some code: the exceptions an agent adds are where
+// a review starts (Böckeler, "Maintainability sensors for coding agents", 2026-05-27).
+const SILENCED =
+  /noqa|type:\s*ignore|pyright:\s*ignore|pylint:\s*disable|eslint-disable|@ts-(ignore|expect-error|nocheck)|nolint|#\[allow\(|@SuppressWarnings|pragma: no cover|(?<![\p{L}\p{N}_])(it|test|describe)\.skip(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])x(it|describe)\(|pytest\.mark\.(skip|xfail)|unittest\.skip|@(Disabled|Ignore)(?![\p{L}\p{N}_])/u;
+// Where checks are tuned: thresholds, rules, what a test run covers.
+const CONFIG = [
+  "pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini", "mypy.ini", ".coveragerc", ".flake8",
+  ".pylintrc", "ruff.toml", ".ruff.toml", ".eslintrc*", "eslint.config.*", ".prettierrc*",
+  "jest.config.*", "vitest.config.*", "tsconfig*.json", "biome.json*", ".golangci.y*ml",
+  "phpunit.xml*",
+]; // biome-ignore format: patterns packed as in Python
+const SHOWN = 5; // silenced lines listed on a slip, at most
+
+/**
+ * What a human should look at in a change, read from its diff alone -> `held`: what keeps it
+ * at its gate for a human (an existing test changed, a check silenced, a check's config
+ * edited); `hints`: what is only worth knowing (tests added).
+ */
+export function signals(diffs: FileDiff[]): { held: string[]; hints: string[] } {
+  const held: string[] = [];
+  const hints: string[] = [];
+  const silenced: string[] = [];
+  for (const { file, removed, added } of diffs) {
+    const size = `(-${removed.length} +${added.length})`;
+    if (TESTS.test(file)) {
+      if (removed.length > 0) held.push(`edits tests: ${file} ${size}`);
+      else if (added.length > 0) hints.push(`adds tests: ${file} (+${added.length})`);
+    }
+    const base = file.slice(file.lastIndexOf("/") + 1);
+    // case-sensitive on every platform
+    if (CONFIG.some((c) => fnmatch(base, c, false)) && (removed.length > 0 || added.length > 0)) {
+      held.push(`edits check config: ${file} ${size}`);
+    }
+    for (const ln of added) {
+      if (SILENCED.test(ln)) silenced.push(`silences a check: ${file}: ${ln.trim().slice(0, 120)}`);
+    }
+  }
+  const more = silenced.length - SHOWN;
+  return {
+    held: [
+      ...held,
+      ...silenced.slice(0, SHOWN),
+      ...(more > 0 ? [`...and ${more} more silenced`] : []),
+    ],
+    hints,
+  };
 }

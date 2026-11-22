@@ -3,36 +3,9 @@
  * it may write. The model's arguments are read as Python read them, so a wrong one comes back
  * as the same `error: ...` the model was always told.
  */
-import { type Json, pyRepr, pyStr, ValueError } from "./compat.ts";
+import { type Json, pyInt, pyStr, pyType, ValueError } from "./compat.ts";
 import { type HarnessTool, newHarnessTool } from "./domain.ts";
 import { type AgentMemory, KINDS, MAX_ABOUT, type Outcome, SOURCES, type Who } from "./memory.ts";
-
-function pyType(v: unknown): string {
-  if (v === null || v === undefined) return "NoneType";
-  if (Array.isArray(v)) return "list";
-  if (typeof v === "object") return "dict";
-  if (typeof v === "boolean") return "bool";
-  if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
-  return "str";
-}
-
-/** Python's `int(v)`: ValueError for a bad string, TypeError for what has no integer meaning. */
-function pyInt(v: unknown): number {
-  if (typeof v === "boolean") return v ? 1 : 0;
-  if (typeof v === "number") {
-    if (!Number.isFinite(v)) throw new ValueError(`cannot convert float ${v} to integer`);
-    return Math.trunc(v);
-  }
-  if (typeof v === "string") {
-    if (!/^\s*[+-]?\d+\s*$/.test(v)) {
-      throw new ValueError(`invalid literal for int() with base 10: ${pyRepr(v)}`);
-    }
-    return Number(v);
-  }
-  throw new TypeError(
-    `int() argument must be a string, a real number, or a bytes-like object, not '${pyType(v)}'`,
-  );
-}
 
 /** What `for x in v` walks over, or a TypeError like Python's. */
 function items(v: unknown): unknown[] {
