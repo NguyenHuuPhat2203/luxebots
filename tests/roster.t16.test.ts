@@ -12,7 +12,15 @@ import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { lobbyDeps, tmpDir } from "./helpers.ts";
 
-const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
 
 const routed = (structured: unknown): BrainResult =>
   newBrainResult({ session_id: "s-r", text: "", structured });

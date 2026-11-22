@@ -30,8 +30,16 @@ const SPEC = {
 };
 const TASK = { id: "api", role: "software-engineer", instruction: "i", depends_on: [] };
 const CHANGE = { status: "changed", summary: "done", branch: "feat" };
-const PASS = { findings: [], unverified: [], summary: "correct" };
-const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
+const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
 
 const result = (session_id: string, text: string, structured?: Json, cost_usd = 0) =>
   newBrainResult({ session_id, text, structured: structured ?? null, cost_usd });

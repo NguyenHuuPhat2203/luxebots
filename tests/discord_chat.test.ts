@@ -20,7 +20,15 @@ type Json = Record<string, any>;
 const ME = "1234567890123456789"; // a snowflake: beyond a JS safe integer
 const CHANNEL = "555";
 const CHAT = `discord:${CHANNEL}`;
-const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
 const SPEC = {
   title: "T",
   user_stories: ["s"],

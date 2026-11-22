@@ -42,7 +42,7 @@ const PLAN = {
   ],
 };
 const CHANGE = { status: "changed", summary: "done", branch: "feat" };
-const PASS = { findings: [], unverified: [], summary: "correct" };
+const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 
 function result(structured: unknown, init: Partial<BrainResult> = {}): BrainResult {
   return newBrainResult({ session_id: "s", text: "", structured, ...init });

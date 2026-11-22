@@ -557,7 +557,7 @@ interface ReportOut {
   }[];
   unverified: string[];
   summary: string;
-  verified?: { criterion: number; shot: string }[];
+  verified: { criterion: number; shot: string }[];
 }
 
 /**
@@ -607,7 +607,7 @@ export class ReviewAgent extends Agent<Report> {
       kind: asBugKind(x.kind),
       owner: asRole(x.owner),
     }));
-    const seen = (d.verified ?? []).map((v) => ({
+    const seen = d.verified.map((v) => ({
       criterion: pyInt(v.criterion),
       shot: String(v.shot),
     }));
@@ -879,10 +879,10 @@ interface RouteOut {
   department: string;
   model: string;
   effort: string;
-  flow?: string;
-  feature_id?: string;
-  approved?: boolean;
-  reason?: string;
+  flow: string;
+  feature_id: string;
+  approved: boolean;
+  reason: string;
 }
 
 /**
@@ -950,8 +950,8 @@ export class RouterAgent extends Agent<Route> {
       if (first.done) throw new Error("no departments");
       department = first.value;
     }
-    let flow: string = d.flow ?? "none";
-    const fid: string = d.feature_id ?? "";
+    let flow = d.flow;
+    const fid = d.feature_id;
     if (flow === "decide" && this.waiting.size === 0) flow = "none"; // nothing waits: an ordinary message
     const model = modelOf(d.model);
     if (model === undefined) throw new KeyError(`'${d.model}'`);
@@ -962,8 +962,8 @@ export class RouterAgent extends Agent<Route> {
       effort: asEffort(d.effort) ?? DEFAULT_EFFORT,
       flow,
       feature_id: flow === "decide" && this.waiting.has(fid) ? fid : "",
-      approved: Boolean(d.approved),
-      reason: d.reason ?? "",
+      approved: d.approved,
+      reason: d.reason,
     });
   }
 }

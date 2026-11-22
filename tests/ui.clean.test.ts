@@ -12,7 +12,15 @@ import { images } from "../src/ui/editor_messages.ts";
 import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
 import { personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
 
-const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
 
 /** The effort the lobby's developer runs with when the web request names `effort`. */
 async function developerEffort(effort: unknown): Promise<string> {

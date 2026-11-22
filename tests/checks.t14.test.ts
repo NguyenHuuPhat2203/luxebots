@@ -28,7 +28,7 @@ const TASK = {
   files: ["api.py"],
 };
 const CHANGE = { status: "changed", summary: "done", branch: "feat" };
-const PASS = { findings: [], unverified: [], summary: "correct" };
+const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 
 function toml(repo: string, code: string, auto = false): void {
   mkdirSync(path.join(repo, ".luxebots"));

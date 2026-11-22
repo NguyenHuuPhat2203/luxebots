@@ -19,7 +19,15 @@ type Json = Record<string, any>;
 
 const ME = 42;
 const CHAT = "telegram:42";
-const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
 const SPEC = {
   title: "T",
   user_stories: ["s"],

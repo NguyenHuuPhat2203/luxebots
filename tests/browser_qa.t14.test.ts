@@ -22,7 +22,7 @@ const SPEC = {
   ],
   questions: [],
 };
-const PASS = { findings: [], unverified: [], summary: "ok" };
+const PASS = { findings: [], unverified: [], summary: "ok", verified: [] };
 
 test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async () => {
   /**

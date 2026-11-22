@@ -22,6 +22,7 @@ const QA_OUTPUT = {
   ],
   unverified: [],
   summary: "broken contract",
+  verified: [],
 };
 
 test("test_qa_agent_parses_and_resumes_its_own_session", async () => {
