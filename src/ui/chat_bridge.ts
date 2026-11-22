@@ -210,10 +210,10 @@ export class BotFile<Id extends string | number> {
     this.save();
   }
 
-  /** The link to a bot saved from before links were kept. */
+  /** The link to a bot saved from before links were kept; its owner is not told (it is built). */
   relink(link: string): void {
     this.config.link = link;
-    this.save();
+    this.write();
   }
 
   set(field: "on" | "reports", v: boolean): void {
@@ -231,15 +231,19 @@ export class BotFile<Id extends string | number> {
   }
 
   private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
+    this.write();
     this.changed();
+  }
+
+  private write(): void {
+    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
   }
 }
 
 type Failure = { kind: "poll" | "gateway" | "event" | "send" | "follow"; text: string };
 
 export abstract class ChatBridge<Id extends string | number> {
-  readonly outs = new Map<string, Out>();
+  private readonly outs = new Map<string, Out>();
 
   protected readonly hub: Hub;
   protected readonly file: BotFile<Id>;
@@ -268,11 +272,14 @@ export abstract class ChatBridge<Id extends string | number> {
     return this.failure ? `${this.failure.kind}: ${this.failure.text}` : "";
   }
 
-  /** Record a failure; with `overwrite` false, one of another kind that shows stays. */
-  protected fail(kind: Failure["kind"], text: string, overwrite = true): void {
-    if (overwrite || this.failure === null || this.failure.kind === kind) {
-      this.failure = { kind, text };
-    }
+  /** Record a failure. */
+  protected fail(kind: Failure["kind"], text: string): void {
+    this.failure = { kind, text };
+  }
+
+  /** Record a failure only when no failure of another kind shows (a drop that is retried). */
+  protected note(kind: Failure["kind"], text: string): void {
+    if (this.failure === null || this.failure.kind === kind) this.fail(kind, text);
   }
 
   /** Forget the failure when it is of this kind. */
@@ -517,7 +524,18 @@ export abstract class ChatBridge<Id extends string | number> {
 
   // -- out ------------------------------------------------------------------------------
 
-  protected out(chat: string): Out {
+  /** The chat's outbox, or undefined when nothing was ever said to it. */
+  peek(chat: string): Out | undefined {
+    return this.outs.get(chat);
+  }
+
+  /** Send what every chat has waiting (the flusher does this once a second). */
+  async flushAll(): Promise<void> {
+    for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
+  }
+
+  /** The chat's outbox, made when it has none. */
+  out(chat: string): Out {
     let out = this.outs.get(chat);
     if (out === undefined) {
       out = {

@@ -146,7 +146,7 @@ export class DiscordChat extends ChatBridge<string> {
       const watch = setInterval(() => {
         if (this.rest !== rest || !this.file.on) end.abort();
         // a drop it is retrying shows in /discord while it lasts, unless a send failed meanwhile
-        if (gateway.error) this.fail("gateway", gateway.error, false);
+        if (gateway.error) this.note("gateway", gateway.error);
         else this.clear("gateway");
       }, 500);
       try {

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { ClaudeAuth, KEY_ENV } from "../src/auth.ts";
+import { KEY_ENV } from "../src/auth.ts";
 import { fakeCli } from "./fake_cli.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -38,7 +38,7 @@ async function until(ready: () => boolean, what: string, ms = 10_000): Promise<v
 
 test("test_set_api_key_throws_when_the_subscription_logout_fails_and_writes_no_key", async () => {
   const cli = fakeCli({ out: "boom\n", exit: 1 });
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   await withFetch(200, async () => {
     await assert.rejects(a.setApiKey("sk-ant-good"), /logout exited with code 1: boom/);
   });
@@ -48,7 +48,7 @@ test("test_set_api_key_throws_when_the_subscription_logout_fails_and_writes_no_k
 
 test("test_the_cli_exit_code_and_output_reach_the_error_of_a_failed_logout", async () => {
   const cli = fakeCli({ js: "console.log('nope'); console.error('sorry'); process.exit(3)" });
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   await withFetch(200, async () => {
     await assert.rejects(a.setApiKey("sk-ant-good"), /exited with code 3: nope/);
   });
@@ -59,17 +59,19 @@ test("test_run_stops_a_cli_that_outlives_its_time_limit", async () => {
   const pidFile = path.join(tmpDir(), "pid");
   const js = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
   const cli = fakeCli({ js });
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin, cliTimeoutMs: 1500 });
+  const a = cli.auth(path.join(tmpDir(), "claude"), 1500);
   await assert.rejects(a.status(), (e) => (e as Error).name === "TimeoutError");
-  // the cli may still be starting when the time limit hits (slow machine, coverage): wait for its pid
-  await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf-8") !== "", "the cli's pid");
-  const pid = Number(readFileSync(pidFile, "utf-8"));
-  await until(() => !alive(pid), "the cli's stop");
+  // `exec` stops the cli tree and waits for its exit before it rejects, so it is gone now. It
+  // may have been stopped before it wrote its pid (slow start, coverage): then there is none.
+  if (existsSync(pidFile)) {
+    const pid = Number(readFileSync(pidFile, "utf-8"));
+    if (pid > 0) assert.ok(!alive(pid), "the cli is still running");
+  }
 });
 
 test("test_logged_in_runs_the_cli_once_for_calls_close_together", async () => {
   const cli = fakeCli();
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   assert.equal(await a.loggedIn(), true);
   assert.equal(await a.loggedIn(), true);
   assert.equal(cli.calls().length, 1);
@@ -77,7 +79,7 @@ test("test_logged_in_runs_the_cli_once_for_calls_close_together", async () => {
 
 test("test_every_credential_change_makes_logged_in_ask_again", async () => {
   const cli = fakeCli();
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   let asked = 0;
   const askedAgain = async (what: string) => {
     const before = cli.calls().length;
@@ -102,7 +104,7 @@ test("test_every_credential_change_makes_logged_in_ask_again", async () => {
 
 test("test_start_login_gives_the_url_and_submit_code_sends_the_code_to_the_cli", async () => {
   const cli = fakeCli();
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   assert.equal(await a.startLogin(), "https://claude.ai/oauth/authorize?x=1");
   assert.deepEqual(cli.calls()[0], ["auth", "login", "--claudeai"]);
   const status = await a.submitCode("  abc-123 \n");
@@ -115,7 +117,7 @@ test("test_start_login_stops_the_login_still_waiting_and_cancel_login_ends_it", 
   const pidFile = path.join(tmpDir(), "pid");
   const js = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log('https://claude.ai/x'); setInterval(() => {}, 1000)`;
   const cli = fakeCli({ js });
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   assert.equal(await a.startLogin(), "https://claude.ai/x");
   const first = Number(readFileSync(pidFile, "utf-8"));
   writeFileSync(pidFile, "");
@@ -128,7 +130,7 @@ test("test_start_login_stops_the_login_still_waiting_and_cancel_login_ends_it", 
 
 test("test_start_login_names_what_the_cli_said_when_it_exits_without_a_url", async () => {
   const cli = fakeCli({ js: "console.log('no luck'); process.exit(1)" });
-  const a = new ClaudeAuth(path.join(tmpDir(), "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmpDir(), "claude"));
   await assert.rejects(a.startLogin(), /claude auth login exited: no luck/);
 });
 
@@ -151,7 +153,7 @@ else {
     }
   }, 20);
 }`;
-  const a = new ClaudeAuth(path.join(dir, "claude"), { bin: fakeCli({ js }).bin });
+  const a = fakeCli({ js }).auth(path.join(dir, "claude"));
   const stale = a.loggedIn();
   await until(() => existsSync(started), "the first ask's start"); // still running when the key is dropped
   a.dropApiKey();

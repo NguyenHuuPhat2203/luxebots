@@ -78,7 +78,7 @@ test("test_a_key_or_slack_url_typed_in_a_chat_app_is_refused_and_never_kept", as
   assert.deepEqual(ran, []); // no command ran
   assert.equal(brain.requests.length, 0); // no agent read it
   await sleep(50);
-  for (const [chat, out] of [...tg.outs]) await tg.flush(chat, out);
+  await tg.flushAll();
   // the three refusals may share one message; each is there
   assert.equal(bot.sent().join("\n").split("go in the web UI").length - 1, typed.length);
   const kept = JSON.stringify(p.log.load(`telegram:${ME}`));

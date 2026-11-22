@@ -1,10 +1,12 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { ClaudeAuth } from "../src/auth.ts";
 import { tmpDir } from "./helpers.ts";
 
-/** A stand-in for the `claude` binary, run by node; `bin` is what `ClaudeAuth` takes. */
+/** A stand-in for the `claude` binary, run by node. */
 export interface FakeCli {
-  bin: () => string;
+  /** A `ClaudeAuth` that runs this fake instead of the real binary. */
+  auth: (configDir: string, cliTimeoutMs?: number) => ClaudeAuth;
   /** The args of every run so far, oldest first. */
   calls: () => string[][];
   /** What `claude auth login` was sent on stdin ("" before). */
@@ -15,10 +17,10 @@ export interface FakeCli {
  * A fake `claude`. It logs its args; `auth login` prints a URL and waits for one line of stdin;
  * anything else prints `out` and exits with `exit`. `js` replaces all of that when given.
  *
- * `bin` is node itself (a .cmd cannot be spawned directly on Windows): `NODE_OPTIONS` makes it
- * `--require` the script, and the script stops node from loading the first arg (`auth`) as a
- * program, so `process.argv` is [node, the path of "auth", ...the rest].
- * The last fake made is the one in force for the whole test file; its tests run one at a time.
+ * The binary is node itself (a .cmd cannot be spawned directly on Windows). Its `NODE_OPTIONS`
+ * make it `--require` the script, which stops node from loading the first arg (`auth`) as a
+ * program, so `process.argv` is [node, the path of "auth", ...the rest]. The option goes in
+ * the `env` of the one `ClaudeAuth` made by `auth()`, never in this process's own.
  */
 export function fakeCli(opts: { out?: string; exit?: number; js?: string } = {}): FakeCli {
   const dir = tmpDir();
@@ -42,10 +44,14 @@ M._load = function (request, parent, isMain) { return isMain ? undefined : load.
 ${body}`;
   const script = path.join(dir, "fake.js");
   writeFileSync(script, js);
-  process.env.NODE_OPTIONS = `--require "${script.replaceAll("\\", "/")}"`;
+  const nodeOptions = `--require "${script.replaceAll("\\", "/")}"`;
   appendFileSync(log, "");
   return {
-    bin: () => process.execPath,
+    auth: (configDir, cliTimeoutMs) => {
+      const a = new ClaudeAuth(configDir, { bin: () => process.execPath, cliTimeoutMs });
+      a.env.NODE_OPTIONS = nodeOptions;
+      return a;
+    },
     calls: () =>
       readFileSync(log, "utf-8")
         .split("\n")

@@ -10,7 +10,6 @@ import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/index.ts";
 import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
-import { Lines } from "../src/ui/lines.ts";
 import { buildProject, type Project } from "../src/ui/project.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -156,7 +155,7 @@ const dm = (user: string, content: string, extra: Json = {}): Json => ({
 /** Let the followers take what was pushed, then send it. */
 async function settle(dc: DiscordChat): Promise<void> {
   await sleep(50);
-  for (const [chat, out] of [...dc.outs]) await dc.flush(chat, out);
+  await dc.flushAll();
 }
 
 function repoProject(dir: string, brain: FakeBrain): Project {
@@ -179,12 +178,12 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
   // a bot's message and a server message are not for us
   await dc.event("MESSAGE_CREATE", dm(ME, "hi", { author: { id: ME, bot: true } }));
   await dc.event("MESSAGE_CREATE", dm(ME, "hi", { guild_id: "1" }));
-  assert.equal(dc.outs.size, 0);
+  assert.equal(dc.peek(CHAT), undefined);
 
   await dc.event("MESSAGE_CREATE", dm(ME, "/login api sk-ant-secret"));
   await dc.event("MESSAGE_CREATE", dm(ME, "/discord token abc"));
   await dc.event("MESSAGE_CREATE", dm(ME, "xin chào"));
-  const out = dc.outs.get(CHAT);
+  const out = dc.peek(CHAT);
   assert.ok(out?.turn);
   await dc.flush(CHAT, out); // the turn has only just started: a live message with a Stop button
   const live = rest.posts().at(-1) as Json;
@@ -223,14 +222,7 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   const p = repoProject(dir, new FakeBrain());
   let now = 0;
   const [dc, rest] = bridge(dir, p, [ME], () => now);
-  const out = {
-    lines: new Lines(new Set(), CHAT, true),
-    text: "a",
-    turn: null,
-    live: true,
-    slips: [],
-  };
-  dc.outs.set(CHAT, out);
+  const out = Object.assign(dc.out(CHAT), { text: "a", live: true });
   const edits = () => rest.to("PATCH", "/channels");
 
   await dc.flush(CHAT, out); // opens it
@@ -406,13 +398,7 @@ test("test_the_stop_button_cancels_the_running_turn", async () => {
   let aborted = 0;
   // a turn handle with only what `stop` touches
   const turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
-  dc.outs.set(CHAT, {
-    lines: new Lines(new Set(), CHAT, true),
-    text: "",
-    turn,
-    live: false,
-    slips: [],
-  });
+  dc.out(CHAT).turn = turn;
   const stop = {
     id: "i2",
     token: "tok",
@@ -545,14 +531,7 @@ test("test_a_failed_preview_edit_is_tried_again", async () => {
   const p = repoProject(dir, new FakeBrain());
   let now = 0;
   const [dc, rest] = bridge(dir, p, [ME], () => now);
-  const out = {
-    lines: new Lines(new Set(), CHAT, true),
-    text: "a",
-    turn: null,
-    live: true,
-    slips: [],
-  };
-  dc.outs.set(CHAT, out);
+  const out = Object.assign(dc.out(CHAT), { text: "a", live: true });
   await dc.flush(CHAT, out); // opens it
   const call = rest.call.bind(rest);
   let failing = true;
@@ -604,14 +583,7 @@ test("test_a_failed_answer_leaves_the_slip_and_a_second_click_decides_once", asy
   }) as typeof p.orch.decide;
   const [dc, rest] = bridge(dir, p, [ME]);
   const ask = { feature_id: "f1", gate: "spec", text: "t" };
-  const out = {
-    lines: new Lines(new Set(), CHAT, true),
-    text: "",
-    turn: null,
-    live: false,
-    slips: [[p, ask]] as Out["slips"],
-  };
-  dc.outs.set(CHAT, out);
+  const out = Object.assign(dc.out(CHAT), { slips: [[p, ask]] as Out["slips"] });
   await dc.flush(CHAT, out);
   const approve = (rest.posts().at(-1) as Json).components[0].components[0].custom_id;
   const click = { id: "i5", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };

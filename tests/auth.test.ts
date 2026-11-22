@@ -9,7 +9,7 @@ import { tmpDir } from "./helpers.ts";
 test("test_api_key_replaces_the_subscription_and_masks_host_credentials", async () => {
   const tmp = tmpDir();
   const cli = fakeCli();
-  const a = new ClaudeAuth(path.join(tmp, "claude"), { bin: cli.bin });
+  const a = cli.auth(path.join(tmp, "claude"));
   const shared = a.env; // what ClaudeBrain holds
   assert.ok(shared[KEY_ENV] === "" && shared.CLAUDE_CODE_OAUTH_TOKEN === ""); // host's blanked
 

@@ -91,7 +91,7 @@ function msg(user: number, text: string): Json {
 /** Let the followers take what was pushed, then send it. */
 async function settle(tg: TelegramChat): Promise<void> {
   await sleep(50);
-  for (const [chat, out] of [...tg.outs]) await tg.flush(chat, out);
+  await tg.flushAll();
 }
 
 function repoProject(dir: string, brain: FakeBrain): Project {
@@ -113,7 +113,7 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
 
   await tg.handle(msg(ME, "/login api sk-ant-secret"));
   await tg.handle(msg(ME, "xin chào"));
-  const out = tg.outs.get(CHAT);
+  const out = tg.peek(CHAT);
   assert.ok(out?.turn);
   await tg.flush(CHAT, out); // the turn has only just started: a "Thinking" draft
   // Python's draft is empty here (its follower has not run yet); in Node it already shows the refusal
@@ -257,7 +257,7 @@ test("test_stopping_the_bot_does_not_wait_for_a_send_that_never_answers", async 
   await p.channel.notify(CHAT, "one");
   await p.channel.notify("telegram:43", "two");
   await sleep(1300); // the flusher is now stuck in its first send
-  assert.equal(tg.outs.size, 2);
+  assert.ok(tg.peek(CHAT) && tg.peek("telegram:43"));
   const t = Date.now();
   stop.abort();
   await server;

@@ -53,6 +53,9 @@ class Steps extends ChatBridge<string> {
   clearing(kind: "poll" | "gateway" | "event" | "send" | "follow"): void {
     this.clear(kind);
   }
+  noting(kind: "poll" | "gateway" | "event" | "send" | "follow", text: string): void {
+    this.note(kind, text);
+  }
 }
 
 test("test_a_transports_reach_steps_follow_the_base_class_sentences", async () => {
@@ -75,6 +78,17 @@ test("test_a_failure_is_cleared_only_by_its_own_kind_and_reads_as_kind_colon_tex
   assert.equal(bridge.status().error, "poll: offline");
   bridge.clearing("poll");
   assert.equal(bridge.error, "");
+});
+
+test("test_note_keeps_a_failure_of_another_kind_and_replaces_its_own", () => {
+  const bridge = new Steps(tmpDir());
+  bridge.noting("gateway", "closed 1006"); // nothing shows: it is recorded
+  assert.equal(bridge.error, "gateway: closed 1006");
+  bridge.noting("gateway", "closed 1001");
+  assert.equal(bridge.error, "gateway: closed 1001");
+  bridge.failing("send", "down");
+  bridge.noting("gateway", "closed 1006"); // a send failure shows: it stays
+  assert.equal(bridge.error, "send: down");
 });
 
 test("test_a_failed_telegram_update_is_kept_in_error", async () => {
@@ -103,10 +117,11 @@ test("test_a_failed_telegram_update_is_kept_in_error", async () => {
   assert.deepEqual(sent, ["sendMessage"]);
 });
 
-test("test_a_telegram_whose_name_has_no_link_saves_the_link_it_shows", () => {
+test("test_a_telegram_whose_name_has_no_link_saves_the_link_it_shows_without_telling_the_hub", () => {
   const dir = tmpDir();
   writeFileSync(path.join(dir, "telegram.json"), JSON.stringify({ token: "t", name: "crewbot" }));
-  const tg = new TelegramChat(dir, hub(), () => ({
+  let told = 0;
+  const tg = new TelegramChat(dir, { ...hub(), changed: () => told++ }, () => ({
     call: async () => ({}),
     download: async () => new Uint8Array(),
   }));
@@ -115,6 +130,7 @@ test("test_a_telegram_whose_name_has_no_link_saves_the_link_it_shows", () => {
     JSON.parse(readFileSync(path.join(dir, "telegram.json"), "utf-8")).link,
     "https://t.me/crewbot",
   );
+  assert.equal(told, 0);
 });
 
 /** A bot file in a fresh folder; `changed` counts what its owner is told. */
