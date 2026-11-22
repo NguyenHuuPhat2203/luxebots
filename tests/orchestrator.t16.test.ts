@@ -66,7 +66,7 @@ test("test_lobby_it_work_goes_to_the_developer_and_its_crew", async () => {
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   lobby.say("fix the bug", { chat: "web:1", model: "claude-opus-5-5", effort: "low" });
@@ -114,7 +114,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_other_chats_run_alongside", asy
   const brain = new Slow(...turn, ...turn, ...turn);
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   lobby.say("a1", { chat: "web:1" });
@@ -157,7 +157,7 @@ test("test_a_chats_developer_hears_what_the_human_types_while_it_works", async (
   const brain = new Listening(...turn, ...turn, ...turn, ...turn);
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   const told: boolean[] = [];
 
@@ -227,7 +227,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     );
     const human = new FakeHumanChannel();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
     const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
       ...lobbyDeps(),
       cwd: repo,
@@ -283,7 +283,7 @@ test("a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async
   const brain = new Checking(result(ROUTE, { session_id: "s-r" }));
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
     ...lobbyDeps(),
     cwd: repo,
@@ -313,7 +313,7 @@ test("test_router_starts_the_gated_flow_and_answers_its_gate_in_words", async ()
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   await lobby.say("build a login screen with an API", { chat: "vscode:1" }).promise;
@@ -361,7 +361,7 @@ test("test_settings_override_role_model_for_the_dev_and_the_flow", async () => {
     sessions,
     human,
     {},
-    { settings },
+    { ...lobbyDeps(), settings },
   );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
     ...lobbyDeps(),
@@ -415,6 +415,7 @@ test("test_agents_use_the_tools_of_where_their_request_came_from", async () => {
     human,
     {},
     {
+      ...lobbyDeps(),
       editorKit: (chat) => (chat === "vscode:1" ? kit : null),
     },
   );

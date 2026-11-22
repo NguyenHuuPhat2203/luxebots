@@ -47,7 +47,7 @@ Plan prompt liệt kê tool từng role để không giao việc role không là
 - Mỗi lượt agent (của feature, developer ở lobby, routine, router) có hai giới hạn thời gian:
   - `idleS` = 20 phút không có dấu hiệu làm việc (không chữ, không tool call, không kết quả);
   - `runS` = 3 giờ cho cả lượt.
-- Quá một trong hai thì lượt bị huỷ và thành `AgentError` (`no sign of work for 20 min: stopped`, `still running after 3 h: stopped`):
+- Quá một trong hai thì lượt bị huỷ và thành `AgentError` (`no sign of work for 20 min: stopped`, `still running after 3 h: stopped`); lỗi mang nhãn bằng tên của agent (`Agent.name`: role, hoặc tên persona/phòng ban/`developer`/`inbox`), không phải role nó chạy dưới:
   - trong feature: được thử lại như trên;
   - ở lobby: thành ghi chú `developer could not finish`;
   - routine: thành ghi chú lỗi.
@@ -147,7 +147,7 @@ Gồm 2 dòng chính sách Anthropic AUP:
 (2026-11-10, `agents.RouterAgent`, `lobby.route`; thay conversationalist):
 input đi vào router trước, router không phải thành viên đội và không nói gì.
 
-- 1 call haiku 5.5 low, không tool, **stateless** (`Agent.stateless`: không resume, không lưu session), persona `personas/router/` → JSON `{department, model, effort, flow, feature_id, approved, reason}`.
+- 1 call haiku 5.5 low, không tool, **stateless** (`Agent.stateless`: không resume, không lưu session), persona `personas/router/` hoặc bản copy trong roster (`Roster.persona(Role.ROUTER)`, lobby truyền vào `RouterAgent` qua `name`/`prompt`; luật định tuyến và schema do harness nối sau persona, bản copy không đổi được) → JSON `{department, model, effort, flow, feature_id, approved, reason}`.
 - Tên phòng ban lạ → IT.
 - Router lỗi → vẫn chuyển đi, IT + `DEFAULT_MODEL`/`DEFAULT_EFFORT`.
 - Router chạy với mọi tin (2026-11-11: bỏ đường tắt "không có gì để quyết", vì router còn quyết flow).

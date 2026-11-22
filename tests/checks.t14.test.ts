@@ -10,7 +10,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
@@ -60,6 +60,7 @@ test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", a
     new InMemorySessionStore(),
     human,
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
+    lobbyDeps(),
   );
 
   await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "export", bypass: true }));

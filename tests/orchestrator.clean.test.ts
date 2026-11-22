@@ -4,20 +4,31 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import { type BrainResult, newBrainResult, Role, type Spec } from "../src/domain.ts";
+import {
+  type BrainResult,
+  BugKind,
+  type Finding,
+  newBrainResult,
+  Role,
+  type Spec,
+} from "../src/domain.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
-import { criterionLine, leftOpen, specText } from "../src/orchestrator/slips.ts";
+import { criterionLine, doneText, dump, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
+  BringUpStaging,
+  By,
   DEFAULT_LIMITS,
   EventKind,
   Feature,
+  Gate,
   isOpen,
   newEvent,
   newLimits,
   payloadOf,
   planOf,
+  RunAgent,
   State,
   step,
   taskOf,
@@ -26,7 +37,7 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { scorecard } from "../src/stats.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -106,7 +117,7 @@ test("test_criterion_lines_are_bulleted_or_numbered_the_same_way_everywhere", ()
 test("test_a_string_criterion_from_an_older_log_is_not_listed_as_undefined", () => {
   const legacy = { ...SPEC, acceptance_criteria: ["it works", { text: "ac2", verify: "run" }] };
   const f = new Feature("F", { state: State.DONE_REVIEW, spec: legacy as unknown as Spec });
-  const left = leftOpen(f, DEFAULT_LIMITS).join("\n");
+  const left = leftOpen(f, DEFAULT_LIMITS).parts.join("\n");
   assert.ok(left.includes("- ac2") && !left.includes("undefined"), left);
   const open = record(f).split("## Left open")[1]; // the spec section itself prints what it has
   assert.ok(open?.includes("- ac2") && !open.includes("undefined"), open);
@@ -228,6 +239,7 @@ test("test_picking_up_after_a_restart_names_staging_in_words", async () => {
     new InMemorySessionStore(),
     human,
     {},
+    lobbyDeps(),
   );
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
@@ -252,7 +264,14 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
     store.append(e);
   }
   const human = new FakeHumanChannel();
-  const orch = new Orchestrator(store, new FakeBrain(), new InMemorySessionStore(), human, {});
+  const orch = new Orchestrator(
+    store,
+    new FakeBrain(),
+    new InMemorySessionStore(),
+    human,
+    {},
+    lobbyDeps(),
+  );
   assert.equal(orch.feature("F").state, State.DEPLOYING);
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
@@ -342,4 +361,88 @@ test("test_reading_an_event_as_another_kind_throws_instead_of_returning_a_mistyp
     () => payloadOf(e, EventKind.APPROVED),
     /feature F: agent_finished event read as approved/,
   );
+});
+
+const BUG: Finding = {
+  title: "500",
+  body: "x",
+  priority: 1,
+  confidence: 0.9,
+  location: "api.py:3",
+  kind: BugKind.SERVICE,
+  owner: Role.SOFTWARE_ENGINEER,
+};
+
+test("test_rejecting_the_bugs_gate_sends_the_findings_back_to_the_reviewer_that_filed_them", () => {
+  for (const [reviewer, state] of [
+    [Role.QUALITY_ASSURANCE, State.QA],
+    [Role.DEVOPS_ENGINEER, State.SECURITY],
+  ] as const) {
+    const f = new Feature("F", {
+      state: State.BUG_REVIEW,
+      findings: [BUG],
+      findings_by: reviewer,
+    });
+    const reject = newEvent("F", EventKind.REJECTED, {
+      gate: Gate.BUGS,
+      task_id: null,
+      reason: "works for me",
+    });
+    assert.deepEqual(step(f, reject), [
+      new RunAgent(
+        reviewer,
+        `Review again. The human disagrees with these findings: works for me\n${dump([BUG])}`,
+      ),
+    ]);
+    assert.equal(f.state, state);
+    assert.deepEqual(f.decisions, [
+      { gate: Gate.BUGS, task_id: null, approved: false, reason: "works for me", by: By.HUMAN },
+    ]);
+  }
+});
+
+test("test_qa_looks_again_after_a_security_fix_round_and_security_then_checks_its_findings", () => {
+  const f = new Feature("F", { state: State.STAGING, spec: SPEC });
+  const [qa] = step(f, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
+  assert.equal(qa.role, Role.QUALITY_ASSURANCE);
+  step(f, finished(Role.QUALITY_ASSURANCE, PASS));
+  assert.equal(f.state, State.SECURITY);
+  step(f, finished(Role.DEVOPS_ENGINEER, { ...PASS, findings: [BUG], summary: "leaks" }));
+  assert.equal(f.state, State.BUG_REVIEW);
+  step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.BUGS, task_id: null }));
+  const fix = "fix1-software-engineer";
+  step(f, finished(Role.SOFTWARE_ENGINEER, CHANGE, fix));
+  const [staging] = step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, task_id: fix }));
+  assert.ok(staging instanceof BringUpStaging);
+
+  // the fix answers a security finding, so QA only checks that it breaks no criterion
+  const [again] = step(f, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
+  assert.equal(again.role, Role.QUALITY_ASSURANCE);
+  assert.equal(
+    again.instruction,
+    "This fix answers security findings. Check it breaks none of the acceptance criteria:\n" +
+      `${dump(SPEC.acceptance_criteria)}\nThe fix:\n${dump(f.changes)}`,
+  );
+  const [sec] = step(f, finished(Role.QUALITY_ASSURANCE, PASS)) as RunAgent[];
+  assert.equal(sec.role, Role.DEVOPS_ENGINEER);
+  assert.ok(sec.instruction.startsWith("Re-review after fix round 1."), sec.instruction);
+});
+
+test("test_left_open_gives_the_findings_still_open_and_the_done_slip_leads_with_them", () => {
+  const report = { findings: [BUG], unverified: [], summary: "broken", verified: [] };
+  const f = new Feature("F", {
+    state: State.DONE_REVIEW,
+    spec: SPEC,
+    reports: [[Role.QUALITY_ASSURANCE, report]],
+  });
+  const { parts, open } = leftOpen(f, DEFAULT_LIMITS);
+  assert.deepEqual(open, [BUG]);
+  assert.ok(parts[0].startsWith("Not fixed:\n- [P1 · 90%] 500"), parts[0]);
+  assert.ok(
+    doneText(f, DEFAULT_LIMITS).startsWith("Findings below were not fixed. Deploy anyway?"),
+  );
+
+  const clean = new Feature("F", { state: State.DONE_REVIEW, spec: SPEC });
+  assert.deepEqual(leftOpen(clean, DEFAULT_LIMITS).open, []);
+  assert.ok(doneText(clean, DEFAULT_LIMITS).startsWith("QA and security passed. Deploy to prod?"));
 });

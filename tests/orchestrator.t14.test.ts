@@ -20,7 +20,7 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -93,9 +93,16 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   );
   const human = new FakeHumanChannel();
   const store = new EventStore(path.join(tmp, "events.db"));
-  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, {
-    [Role.SOFTWARE_ENGINEER]: tmp,
-  });
+  const orch = new Orchestrator(
+    store,
+    brain,
+    new InMemorySessionStore(),
+    human,
+    {
+      [Role.SOFTWARE_ENGINEER]: tmp,
+    },
+    lobbyDeps(),
+  );
 
   // Quota hit (the BA's run reports it): the plan waits for the reset instead of burning a retry.
   const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" as const };
@@ -133,7 +140,7 @@ test("test_provider_error_is_retried_then_halts", async () => {
     new InMemorySessionStore(),
     human,
     {},
-    { limits: newLimits({ retry_backoff_s: [0.0] }) },
+    { ...lobbyDeps(), limits: newLimits({ retry_backoff_s: [0.0] }) },
   );
 
   await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r" }));
@@ -181,7 +188,14 @@ test("test_work_cut_off_by_a_restart_is_started_again", async () => {
   const brain = new FakeBrain(result(CHANGE, { session_id: "s-ai", cost_usd: 0.1 }));
   const human = new FakeHumanChannel();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
-  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repos);
+  const orch = new Orchestrator(
+    store,
+    brain,
+    new InMemorySessionStore(),
+    human,
+    repos,
+    lobbyDeps(),
+  );
 
   assert.equal(await orch.resume(), 1);
   assert.equal(await orch.resume(), 0); // it is running again: not started twice
@@ -225,7 +239,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
     new InMemorySessionStore(),
     human,
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
-    { settings },
+    { ...lobbyDeps(), settings },
   );
 
   await orch.handle(newEvent("F30", EventKind.REQUESTED, { request: "r" }));
@@ -282,7 +296,14 @@ test("a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_starts
   }
   const brain = new Hanging(result(SPEC, { session_id: "s-ba" }));
   const human = new FakeHumanChannel();
-  const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, {});
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    new InMemorySessionStore(),
+    human,
+    {},
+    lobbyDeps(),
+  );
 
   const fid = await orch.startFeature("r");
   await brain.began.promise;

@@ -10,7 +10,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { kindOf, Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", async () => {
   const tmp = tmpDir();
@@ -36,6 +36,7 @@ test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", asy
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
+    lobbyDeps(),
   );
   const notes: string[] = [];
   const routines = new Routines(file, tmp, brain, orch, null, new Links(), (t) => notes.push(t));
@@ -63,6 +64,7 @@ test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
+    lobbyDeps(),
   );
   const links = new Links();
   const routines = new Routines(
@@ -104,6 +106,7 @@ test("test_the_routine_list_and_the_cost_line_print_an_exact_tie_the_same_way", 
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
+    lobbyDeps(),
   );
   const routines = new Routines(file, tmp, brain, orch, null, new Links(), () => undefined);
   const cost = (await routines.command("")).match(/\$\d+\.\d+/)?.[0];

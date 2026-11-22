@@ -53,7 +53,7 @@ test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", asy
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const broken = {
     name: "legal",
     get prompt(): string {

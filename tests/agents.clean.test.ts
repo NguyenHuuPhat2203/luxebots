@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DepartmentAgent, DeveloperAgent, TechLeadAgent } from "../src/agents.ts";
+import { agent, DepartmentAgent, DeskAgent, DeveloperAgent, TechLeadAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { newBrainResult, newHarnessTool, newTask, Toolkit } from "../src/domain.ts";
+import { newBrainResult, newHarnessTool, newTask, Role, Toolkit } from "../src/domain.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 
 const nop = async (): Promise<string> => "";
@@ -73,4 +73,27 @@ test("test_a_run_returns_its_usage_instead_of_keeping_it_on_the_agent", async ()
   const done = await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: "." }));
   assert.deepEqual(done.usage, usage);
   assert.ok(!("usage" in dev));
+});
+
+test("test_an_agents_error_is_labelled_with_its_own_name_not_the_role_it_runs_under", async () => {
+  const failing = () =>
+    new FakeBrain(newBrainResult({ session_id: "s", text: "", is_error: true, error: "boom" }));
+  const sessions = new InMemorySessionStore();
+  const agents = [
+    new DepartmentAgent(failing(), sessions, { name: "legal", prompt: "You are legal." }),
+    new DeskAgent(failing(), sessions, { name: "inbox", prompt: "You read mail." }),
+    new DeveloperAgent(failing(), sessions, { subagents: [] }),
+    agent(Role.QUALITY_ASSURANCE, failing(), sessions),
+  ];
+  const said: string[] = [];
+  for (const a of agents) {
+    const task = newTask({ feature_id: "x", instruction: "go", cwd: "." });
+    await a.run(task).catch((e: Error) => said.push(e.message));
+  }
+  assert.deepEqual(said, [
+    "legal: boom",
+    "inbox: boom",
+    "developer: boom",
+    "quality-assurance: boom",
+  ]);
 });

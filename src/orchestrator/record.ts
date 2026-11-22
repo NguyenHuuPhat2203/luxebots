@@ -69,7 +69,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
     const lines = [...seen].map(([text, shot]) => `- ${text} (screenshot \`${shot}\`)`);
     out.push(`## Seen holding in the running app\n${lines.join("\n")}`);
   }
-  const parts = leftOpen(f, limits);
+  const { parts } = leftOpen(f, limits);
   if (parts.length > 0) out.push(`## Left open\n${parts.join("\n\n")}`);
   return `${out.join("\n\n")}\n`;
 }

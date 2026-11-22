@@ -62,7 +62,14 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
   const links = new Links();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { links });
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    {},
+    { ...lobbyDeps(), links },
+  );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   const said: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
@@ -125,7 +132,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
     sessions,
     human,
     {},
-    { pinned: true, editorKit: (chat) => (chat === "vscode:1" ? kit : NO_TOOLS) },
+    { ...lobbyDeps(), pinned: true, editorKit: (chat) => (chat === "vscode:1" ? kit : NO_TOOLS) },
   );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
@@ -162,7 +169,7 @@ test("test_ask_mode_answers_but_never_starts_a_feature", async () => {
   const brain = new FakeBrain(result({ ...ROUTE, flow: "start" }, { session_id: "s-r" }));
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   await lobby.say("build a login API", { chat: "vscode:2", kit: ASK }).promise;

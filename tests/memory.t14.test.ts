@@ -11,7 +11,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { noWait, tmpDir } from "./helpers.ts";
+import { lobbyDeps, noWait, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -59,7 +59,7 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
     new InMemorySessionStore(),
     human,
     repos,
-    { memory, sleep: noWait },
+    { ...lobbyDeps(), memory, sleep: noWait },
   );
   return { orch, memory, human };
 }

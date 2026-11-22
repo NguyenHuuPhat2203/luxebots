@@ -10,7 +10,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { type Feature, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "Bell",
@@ -49,7 +49,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
       new InMemorySessionStore(),
       human,
       Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
-      { shots: path.join(repo, "shots") },
+      { ...lobbyDeps(), shots: path.join(repo, "shots") },
     );
 
     const fid = await orch.startFeature("bell", { bypass: true });

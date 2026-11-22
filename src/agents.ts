@@ -14,6 +14,7 @@ import { abortable, sleep } from "./aio.ts";
 import type { Brain } from "./brain.ts";
 import {
   byCodePoint,
+  type Json,
   KeyError,
   pyG,
   pyInt,
@@ -30,7 +31,6 @@ import type {
   HarnessTool,
   Plan,
   Report,
-  SandboxPolicy,
   Spec,
   Subagent,
   Task,
@@ -96,11 +96,10 @@ export function promptFor(role: Role): string {
 
 export class AgentError extends Error {
   override name = "AgentError";
-  readonly role: Role;
 
-  constructor(role: Role, message: string) {
-    super(`${role}: ${message}`);
-    this.role = role;
+  /** `who`: the agent's name, how its errors are labelled. */
+  constructor(who: string, message: string) {
+    super(`${who}: ${message}`);
   }
 }
 
@@ -116,10 +115,6 @@ function span(seconds: number): string {
   if (seconds >= 3600) return `${pyG(seconds / 3600)} h`;
   return seconds >= 60 ? `${pyG(seconds / 60)} min` : `${pyG(seconds)} s`;
 }
-
-/** A model's structured output, read by key; its schema vouches for the shape. */
-// biome-ignore lint/suspicious/noExplicitAny: JSON from the brain, at the boundary
-type Out = any;
 
 /** What every agent kind takes beyond brain, sessions and role. */
 export interface AgentOptions {
@@ -193,14 +188,13 @@ export abstract class Agent<T> {
   /** built-in tools, the editor's stand-ins swapped in when it lent a kit */
   readonly tools: readonly string[];
   /** appended to the role's persona prompt */
-  readonly rules: string = "";
-  readonly outputSchema: Record<string, unknown> | null = null;
-  /** read-only roles: no network at all */
-  readonly sandbox: SandboxPolicy = newSandboxPolicy();
+  protected readonly rules: string = "";
+  protected readonly outputSchema: Record<string, unknown> | null = null;
   /** true: every call is fresh, no session kept */
-  readonly stateless: boolean = false;
+  protected readonly stateless: boolean = false;
   /** false: our prompt alone, no repo settings (router) */
-  readonly claudeCode: boolean = true;
+  protected readonly claudeCode: boolean = true;
+  /** its own tools beyond the built-ins, the editor's stand-ins first */
   readonly functions: readonly HarnessTool[];
   private readonly subagents: readonly Subagent[];
   /** subagents due once it changed a file */
@@ -220,10 +214,10 @@ export abstract class Agent<T> {
   private readonly runS: number;
 
   readonly role: Role;
-  /** custom persona folder name, else the role */
-  readonly name: string;
+  /** custom persona folder name, else the role: what its errors are labelled with */
+  private readonly name: string;
   /** persona; `rules` (facts per kind) appended */
-  readonly prompt: string;
+  private readonly prompt: string;
   private readonly brain: Brain;
   private readonly sessions: SessionStore;
   private readonly maxTurns: number;
@@ -262,28 +256,22 @@ export abstract class Agent<T> {
    * this rejects with an abort error).
    */
   async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
-    const result = await this.turn(task, trace, this.outputSchema, this.rules, signal);
+    const result = await this.turn(task, trace, signal);
     return { output: this.parse(result), cost: result.cost_usd, usage: result.usage };
   }
 
-  protected async turn(
-    task: Task,
-    trace: Trace | undefined,
-    outputSchema: Record<string, unknown> | null,
-    rules: string,
-    signal?: AbortSignal,
-  ): Promise<BrainResult> {
+  protected async turn(task: Task, trace?: Trace, signal?: AbortSignal): Promise<BrainResult> {
     const note = this.note ? `\n\n${this.note}` : "";
     const request = newBrainRequest({
-      system_prompt: `${this.prompt}\n\n${COMMON}${rules}${NARRATE}${note}`,
+      system_prompt: `${this.prompt}\n\n${COMMON}${this.rules}${NARRATE}${note}`,
       instruction: task.instruction,
       cwd: task.cwd,
       session_id: this.stateless ? null : this.sessions.get(task.feature_id, this.role),
       tools: this.tools,
-      output_schema: outputSchema,
+      output_schema: this.outputSchema,
       max_turns: this.maxTurns,
       max_budget_usd: this.maxBudgetUsd,
-      sandbox: this.sandbox,
+      sandbox: newSandboxPolicy(),
       subagents: this.subagents.map((s) => ({ ...s, prompt: `${s.prompt}\n\n${COMMON}${note}` })),
       after_edits: this.afterEdits,
       functions: this.functions,
@@ -298,7 +286,7 @@ export abstract class Agent<T> {
     });
     const result = await this.watched(request, trace, signal);
     if (!this.stateless) this.sessions.set(task.feature_id, this.role, result.session_id);
-    if (result.is_error) throw new AgentError(this.role, result.error || result.text);
+    if (result.is_error) throw this.failure(result.error || result.text);
     return result;
   }
 
@@ -367,7 +355,7 @@ export abstract class Agent<T> {
         if (t - start > this.runS) why = `still running after ${span(this.runS)}`;
         else if (!busy && t - last > this.idleS) why = `no sign of work for ${span(this.idleS)}`;
         else continue;
-        throw new AgentError(this.role, `${why}: stopped`);
+        throw this.failure(`${why}: stopped`);
       }
       return await run;
     } finally {
@@ -376,6 +364,11 @@ export abstract class Agent<T> {
         await settled;
       }
     }
+  }
+
+  /** An error labelled with this agent's name. */
+  protected failure(message: string): AgentError {
+    return new AgentError(this.name, message);
   }
 
   /** Map the brain's structured output to this role's domain object. */
@@ -400,9 +393,17 @@ const RECORDS =
   " exists, read the records that touch the same area first, and do not propose again" +
   " what a human rejected there.";
 
+/** What the spec schema below makes the model send. */
+interface SpecOut {
+  title: string;
+  user_stories: string[];
+  acceptance_criteria: { text: string; verify: string }[];
+  questions: { question: string; options: string[]; recommended: number }[];
+}
+
 class BusinessAnalystAgent extends Agent<Spec> {
   // Facts the BA cannot know (behaviour is personas/business-analyst/BEHAVIOR.md).
-  override readonly rules =
+  protected override readonly rules =
     " Who can check what in this team: reviewers read the code and the tests; nobody" +
     " can run a command of their own, but the harness runs the checks the repo declares" +
     " (its tests, its linter) on every change and shows reviewers the results." +
@@ -410,7 +411,7 @@ class BusinessAnalystAgent extends Agent<Spec> {
     " criterion, run when only running the app does, human when a person must" +
     " look (staging, UX). Run and human criteria go to the human at the done gate." +
     RECORDS;
-  override readonly outputSchema = schema({
+  protected override readonly outputSchema = schema({
     title: { type: "string" },
     user_stories: STRINGS,
     acceptance_criteria: {
@@ -432,15 +433,15 @@ class BusinessAnalystAgent extends Agent<Spec> {
   });
 
   parse(result: BrainResult): Spec {
-    const d: Out = result.structured;
+    const d = result.structured as SpecOut;
     return {
       title: d.title,
       user_stories: [...d.user_stories],
-      acceptance_criteria: d.acceptance_criteria.map((c: Out) => ({
+      acceptance_criteria: d.acceptance_criteria.map((c) => ({
         text: c.text,
         verify: asVerify(c.verify),
       })),
-      questions: d.questions.map((q: Out) => ({
+      questions: d.questions.map((q) => ({
         question: q.question,
         options: [...q.options],
         recommended: Math.min(Math.max(pyInt(q.recommended), 0), q.options.length - 1),
@@ -477,6 +478,13 @@ function written(tool: string, args: Record<string, unknown>): string[] {
 /** What the coder may use: Bash off for now (re-enable: add "Bash" to `WRITE_TOOLS`). */
 const CODER_TOOLS = WRITE_TOOLS;
 
+/** What the coder's schema below makes the model send. */
+interface ChangeOut {
+  status: Changeset["status"];
+  summary: string;
+  branch: string;
+}
+
 /** AI / SE / UI differ only in prompt and repo; all return a Changeset. */
 export class CoderAgent extends Agent<Changeset> {
   constructor(brain: Brain, sessions: SessionStore, role: Role, opts: AgentOptions = {}) {
@@ -484,7 +492,7 @@ export class CoderAgent extends Agent<Changeset> {
   }
 
   // A fact the coder cannot know: it once stopped "at a gate" the planner had invented.
-  override readonly rules =
+  protected override readonly rules =
     " The spec and this plan were already approved by a human at their gates. Do the" +
     " task now: no other approval or confirmation is coming. An open question in the" +
     " spec is yours to settle with the simplest reasonable choice; say which in summary." +
@@ -495,7 +503,7 @@ export class CoderAgent extends Agent<Changeset> {
     " declares checks (its tests, its linter), the harness runs them on your change" +
     " as soon as you finish and sends it back to you if one fails, so do not report" +
     " them as not run.";
-  override readonly outputSchema = schema({
+  protected override readonly outputSchema = schema({
     status: { type: "string", enum: ["changed", "no_change"] },
     summary: { type: "string" },
     branch: { type: "string" },
@@ -518,7 +526,7 @@ export class CoderAgent extends Agent<Changeset> {
       if (trace) trace(ev);
     };
 
-    const result = await this.turn(task, tap, this.outputSchema, this.rules, signal);
+    const result = await this.turn(task, tap, signal);
     const files = [...writes]
       .filter(([c]) => !failed.has(c))
       .flatMap(([, ps]) =>
@@ -531,9 +539,25 @@ export class CoderAgent extends Agent<Changeset> {
   }
 
   parse(result: BrainResult): Changeset {
-    const d: Out = result.structured;
+    const d = result.structured as ChangeOut;
     return newChangeset({ status: d.status, summary: d.summary, branch: d.branch });
   }
+}
+
+/** What the review schema below makes the model send. */
+interface ReportOut {
+  findings: {
+    title: string;
+    body: string;
+    priority: number;
+    confidence: number;
+    location: string;
+    kind: string;
+    owner: string;
+  }[];
+  unverified: string[];
+  summary: string;
+  verified?: { criterion: number; shot: string }[];
 }
 
 /**
@@ -542,13 +566,13 @@ export class CoderAgent extends Agent<Changeset> {
  * (`READ_TOOLS`): Bash is off for now (re-enable: add "Bash" to the tools).
  */
 export class ReviewAgent extends Agent<Report> {
-  override readonly rules =
+  protected override readonly rules =
     " You have no shell. Unless this run's instruction lends you a browser on the" +
     " running app, you cannot run it either: what only a run or a person can settle" +
     " goes in unverified, never in findings, and verified stays empty. The harness ran" +
     " the checks the repo declares on each change: a change's `checks` lists the" +
     " results, and a passed check settles what it covers: do not list that in unverified.";
-  override readonly outputSchema = schema({
+  protected override readonly outputSchema = schema({
     findings: {
       type: "array",
       items: schema({
@@ -573,8 +597,8 @@ export class ReviewAgent extends Agent<Report> {
   });
 
   parse(result: BrainResult): Report {
-    const d: Out = result.structured;
-    const findings = d.findings.map((x: Out) => ({
+    const d = result.structured as ReportOut;
+    const findings = d.findings.map((x) => ({
       title: x.title,
       body: x.body,
       priority: pyInt(x.priority),
@@ -583,7 +607,7 @@ export class ReviewAgent extends Agent<Report> {
       kind: asBugKind(x.kind),
       owner: asRole(x.owner),
     }));
-    const seen = (d.verified ?? []).map((v: Out) => ({
+    const seen = (d.verified ?? []).map((v) => ({
       criterion: pyInt(v.criterion),
       shot: String(v.shot),
     }));
@@ -623,13 +647,13 @@ const SORTED_CODERS = [...CODER_ROLES].sort();
  */
 export class TechLeadAgent extends Agent<Plan> {
   // facts the planner needs, not behaviour (that is personas/tech-lead/BEHAVIOR.md)
-  override readonly rules =
+  protected override readonly rules =
     ` Coder roles: ${SORTED_CODERS.join(", ")}. Tools per role: ` +
     SORTED_CODERS.map((r) => `${r}=${CODER_TOOLS.join(",")}`).join("; ") +
     ". Tasks run at the same time only when their roles differ and their files lists" +
     " do not overlap; a task with no files listed runs alone." +
     RECORDS;
-  override readonly outputSchema = schema({
+  protected override readonly outputSchema = schema({
     tasks: {
       type: "array",
       items: schema({
@@ -654,20 +678,23 @@ export class TechLeadAgent extends Agent<Plan> {
 
   parse(result: BrainResult): Plan {
     try {
-      return planFromDict(result.structured as Record<string, unknown>);
+      return planFromDict(result.structured as Json);
     } catch (e) {
-      if (e instanceof ValueError) throw new AgentError(this.role, `invalid plan: ${e.message}`);
+      if (e instanceof ValueError) throw this.failure(`invalid plan: ${e.message}`);
       throw e;
     }
   }
 }
+
+/** What the agent of a flow role returns: a spec, a change, a review, or a plan. */
+export type FlowOutput = Spec | Changeset | Report | Plan;
 
 type AgentCtor = new (
   brain: Brain,
   sessions: SessionStore,
   role: Role,
   opts?: AgentOptions,
-) => Agent<unknown>;
+) => Agent<FlowOutput>;
 
 /** Role → behaviour kind (the tech-lead, the feature's planner, is built apart: it takes no role). */
 const KIND: Partial<Record<Role, AgentCtor>> = {
@@ -747,6 +774,13 @@ export function skillWriter(
   });
 }
 
+/** An agent whose answer is its text: the developer, a department, the inbox's desk. */
+abstract class TextAgent extends Agent<string> {
+  parse(result: BrainResult): string {
+    return result.text;
+  }
+}
+
 /** The developer's options beyond `AgentOptions`. */
 interface DeveloperOptions extends AgentOptions {
   /** the repo it may save skills to (`skillWriter`) */
@@ -759,7 +793,7 @@ interface DeveloperOptions extends AgentOptions {
  * The one writer behind the lobby (Cursor / Claude Code / Devin shape): answers or edits
  * the repo itself, review and test as its subagents. Free text out, no feature.
  */
-export class DeveloperAgent extends Agent<string> {
+export class DeveloperAgent extends TextAgent {
   constructor(brain: Brain, sessions: SessionStore, opts: DeveloperOptions = {}) {
     const { skillsIn, saved, ...wiring } = opts;
     super(brain, sessions, Role.SOFTWARE_ENGINEER, {
@@ -775,10 +809,6 @@ export class DeveloperAgent extends Agent<string> {
       functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
     });
   }
-
-  parse(result: BrainResult): string {
-    return result.text;
-  }
 }
 
 /**
@@ -786,8 +816,8 @@ export class DeveloperAgent extends Agent<string> {
  * settings, so what it reads can do no harm through it. The inbox's agent: its reading is
  * mail, text from outside the team.
  */
-export class DeskAgent extends Agent<string> {
-  override readonly claudeCode = false;
+export class DeskAgent extends TextAgent {
+  protected override readonly claudeCode = false;
 
   constructor(
     brain: Brain,
@@ -801,17 +831,13 @@ export class DeskAgent extends Agent<string> {
       tools: [],
     });
   }
-
-  parse(result: BrainResult): string {
-    return result.text;
-  }
 }
 
 /**
  * A custom department (a roster folder: persona and nothing else): free text out, the read
  * tools and the Agent tool, in its own session per chat. It has no team of its own.
  */
-export class DepartmentAgent extends Agent<string> {
+export class DepartmentAgent extends TextAgent {
   constructor(
     brain: Brain,
     sessions: SessionStore,
@@ -824,10 +850,6 @@ export class DepartmentAgent extends Agent<string> {
       maxBudgetUsd: 2.0,
       subagents: [],
     });
-  }
-
-  parse(result: BrainResult): string {
-    return result.text;
   }
 }
 
@@ -852,6 +874,17 @@ export function newRoute(
   return { flow: "none", feature_id: "", approved: false, reason: "", ...init };
 }
 
+/** What the router's schema below makes the model send. */
+interface RouteOut {
+  department: string;
+  model: string;
+  effort: string;
+  flow?: string;
+  feature_id?: string;
+  approved?: boolean;
+  reason?: string;
+}
+
 /**
  * Input router, not a team member: a cheap stateless classification call that picks
  * the department and how much model/effort the message deserves, and spots a big
@@ -859,10 +892,10 @@ export function newRoute(
  */
 export class RouterAgent extends Agent<Route> {
   // a classifier: no Claude Code prompt, no repo settings
-  override readonly rules: string; // set from the live lists in the constructor
-  override readonly claudeCode = false;
-  override readonly stateless = true;
-  override readonly outputSchema = schema({
+  protected override readonly rules: string; // set from the live lists in the constructor
+  protected override readonly claudeCode = false;
+  protected override readonly stateless = true;
+  protected override readonly outputSchema = schema({
     department: { type: "string" },
     model: { type: "string", enum: Object.keys(ALIASES).sort() },
     effort: { type: "string", enum: [...EFFORTS] },
@@ -871,24 +904,32 @@ export class RouterAgent extends Agent<Route> {
     approved: { type: "boolean" },
     reason: { type: "string" },
   });
-  readonly departments: ReadonlyMap<string, string>;
-  readonly waiting: ReadonlyMap<string, string>;
+  private readonly departments: ReadonlyMap<string, string>;
+  private readonly waiting: ReadonlyMap<string, string>;
 
   /**
    * `waiting` = this chat's features waiting on a human, latest gate first:
    * id -> 'gate <g>: <request>'; `open` = its unfinished ones: id -> '<state>: ...'.
    * Maps, not objects: a feature id can be all digits, and an object would reorder it.
+   * `name` and `prompt`: its persona in the roster (a copied `router`), else the built-in one.
    */
   constructor(
     brain: Brain,
     sessions: SessionStore,
-    opts: {
+    opts: Pick<AgentOptions, "name" | "prompt"> & {
       departments: ReadonlyMap<string, string>;
       waiting?: ReadonlyMap<string, string>;
       open?: ReadonlyMap<string, string>;
     },
   ) {
-    super(brain, sessions, Role.ROUTER, { maxTurns: 1, maxBudgetUsd: 0.1, tools: [] });
+    const { name, prompt } = opts;
+    super(brain, sessions, Role.ROUTER, {
+      name,
+      prompt,
+      maxTurns: 1,
+      maxBudgetUsd: 0.1,
+      tools: [],
+    });
     this.departments = opts.departments;
     this.waiting = opts.waiting ?? new Map();
     const list = (m: ReadonlyMap<string, string>) =>
@@ -901,7 +942,7 @@ export class RouterAgent extends Agent<Route> {
   }
 
   parse(result: BrainResult): Route {
-    const d: Out = result.structured;
+    const d = result.structured as RouteOut;
     let department: string = d.department;
     if (!this.departments.has(department)) {
       // unknown name: the first (IT)
@@ -933,7 +974,7 @@ export function agent(
   brain: Brain,
   sessions: SessionStore,
   opts: AgentOptions = {},
-): Agent<unknown> {
+): Agent<FlowOutput> {
   if (role === Role.TECH_LEAD) return new TechLeadAgent(brain, sessions, opts);
   const kind = KIND[role];
   if (kind === undefined) throw new KeyError(`'${role}'`);

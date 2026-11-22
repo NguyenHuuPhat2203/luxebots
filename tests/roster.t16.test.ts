@@ -40,7 +40,14 @@ test("test_router_picks_department_and_model_silently", async () => {
   );
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster });
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    {},
+    { ...lobbyDeps(), roster },
+  );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
     ...lobbyDeps(),
     roster,

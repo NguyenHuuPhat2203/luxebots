@@ -11,7 +11,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "Export",
@@ -88,6 +88,7 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     new InMemorySessionStore(),
     human,
     everyRole(tmp),
+    lobbyDeps(),
   );
 
   await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
@@ -138,6 +139,7 @@ test("test_a_change_to_a_held_path_waits_for_a_human_though_its_checks_pass", as
     new InMemorySessionStore(),
     human,
     everyRole(tmp),
+    lobbyDeps(),
   );
 
   await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));

@@ -5,7 +5,14 @@
  * it never appends an event: `run` returns the one the orchestrator handles.
  */
 import path from "node:path";
-import { type Agent, AgentError, type AgentOptions, agent, type Done } from "../agents.ts";
+import {
+  type Agent,
+  AgentError,
+  type AgentOptions,
+  agent,
+  type Done,
+  type FlowOutput,
+} from "../agents.ts";
 import { isAbort, Lock, sleep as realSleep } from "../aio.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
@@ -16,6 +23,7 @@ import {
   newTask,
   Plan,
   planToDict,
+  type Report,
   Role,
   type Task,
   type Toolkit,
@@ -40,9 +48,9 @@ import {
   type Feature,
   type Limits,
   newEvent,
-  type Review,
   RunAgent,
   type RunRecord,
+  taskFiles,
 } from "./state.ts";
 import type { Links } from "./store.ts";
 
@@ -67,18 +75,29 @@ export function cutOff(a: RunAgent): RunAgent {
   return new RunAgent(a.role, a.instruction + CUT_OFF, a.task_id, false);
 }
 
+/** The repo's declared checks, or why its file cannot be read (said on the slip, not thrown). */
+function declaredIn(repo: string): checks.Checks | ValueError {
+  try {
+    return checks.load(repo);
+  } catch (e) {
+    if (!(e instanceof ValueError)) throw e;
+    return e;
+  }
+}
+
 /**
  * What keeps a change at its gate for a human even when it could pass on its own (the
  * repo's `[change_gate]` on every file the task wrote, what its diff shows), and what is
  * only worth knowing. A change made with an editor's tools has no kept copies: no diff.
  */
-function marks(repo: string, files: string[], kept: Undo | null): Pick<Change, "held" | "hints"> {
+function marks(
+  declared: checks.Checks | ValueError,
+  files: string[],
+  kept: Undo | null,
+): Pick<Change, "held" | "hints"> {
   let { held, hints } = kept ? signals(kept.diffs()) : { held: [], hints: [] };
-  try {
-    held = [...checks.load(repo).change_gate.held(files), ...held]; // a broken file is on the slip already, as checks
-  } catch (e) {
-    if (!(e instanceof ValueError)) throw e;
-  }
+  // a broken file is on the slip already, as checks
+  if (!(declared instanceof ValueError)) held = [...declared.change_gate.held(files), ...held];
   const out: Pick<Change, "held" | "hints"> = {};
   if (held.length > 0) out.held = held;
   if (hints.length > 0) out.hints = hints;
@@ -87,22 +106,22 @@ function marks(repo: string, files: string[], kept: Undo | null): Pick<Change, "
 
 /** What `brief` prepares for an agent job: the task as told, what the harness keeps, whether it resumes. */
 interface Brief {
-  task: Task;
+  readonly task: Task;
   /** a coder's files as they were before the task (null: no undo for this run) */
-  kept: Undo | null;
+  readonly kept: Undo | null;
   /** the agent has a session to resume */
-  resumed: boolean;
+  readonly resumed: boolean;
 }
 
 /** One agent run: what it returned, the screenshots it took (null: no browser was lent), the agent, when it began (epoch seconds). */
-interface Ran extends Done<unknown> {
+interface Ran extends Done<FlowOutput> {
   shots: string[] | null;
-  agent: Agent<unknown>;
+  agent: Agent<FlowOutput>;
   start: number;
 }
 
 /** A review's output with only what has its screenshot counted as seen in the app. */
-function onlySeen(report: Review, seen: readonly string[]): object {
+function onlySeen(report: Report, seen: readonly string[]): object {
   const verified = report.verified
     .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
     .filter((v) => seen.includes(v.shot));
@@ -203,22 +222,19 @@ export class AgentRunner {
    * returns into it) or AGENT_FAILED. A Stop rejects with an abort error.
    */
   async run(feature_id: string, action: RunAgent, signal: AbortSignal): Promise<Event> {
-    const { role, instruction, task_id, undo } = action;
+    const { role, task_id } = action;
     const trace = (ev: TraceEvent): void => {
       if (ev.kind === "rate_limit") this.limit = ev.input as RateLimit | null;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
-    const told = await this.brief(feature_id, role, instruction, task_id, undo);
-    const { kept } = told;
-    let task = told.task;
+    let brief = await this.brief(feature_id, action);
     const backoff = this.limits.retry_backoff_s;
     for (let attempt = 0; ; attempt++) {
       const delay: number | undefined = backoff[attempt];
       let ran: Ran;
       try {
         await this.waitRateLimit(feature_id, signal);
-        const keep = kept ? (file: string) => kept.keep(file) : null;
-        ran = await this.once(feature_id, role, task, trace, keep, task_id, signal);
+        ran = await this.once(feature_id, action, brief, trace, signal);
       } catch (e) {
         if (isAbort(e)) throw e;
         const reason = errorText(e);
@@ -231,12 +247,13 @@ export class AgentRunner {
         const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${pyG(delay)}s`;
         await this.notify(feature_id, note);
         await this.sleep(delay * 1000, signal);
+        const { task } = brief;
         if (CODER_ROLES.has(role) && !task.instruction.includes(RETRY)) {
-          task = { ...task, instruction: task.instruction + RETRY };
+          brief = { ...brief, task: { ...task, instruction: task.instruction + RETRY } };
         }
         continue;
       }
-      return this.finished(feature_id, role, task_id, task, told, ran);
+      return this.finished(feature_id, action, brief, ran);
     }
   }
 
@@ -285,7 +302,7 @@ export class AgentRunner {
     feature_id: string,
     task_id: string | null,
     extra: Pick<AgentOptions, "functions" | "beforeWrite"> = {},
-  ): Agent<unknown> {
+  ): Agent<FlowOutput> {
     const [name, prompt] = this.roster.persona(role);
     const chat = this.links.editor(feature_id);
     const kit = chat ? this.editorKit(chat) : null;
@@ -315,12 +332,8 @@ export class AgentRunner {
    */
   private stage(role: Role, repo: string): checks.Staging | null {
     if (role !== Role.QUALITY_ASSURANCE || this.pinned || this.shots === null) return null;
-    try {
-      return checks.load(repo).staging;
-    } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
-      return null;
-    }
+    const declared = declaredIn(repo);
+    return declared instanceof ValueError ? null : declared.staging;
   }
 
   /**
@@ -329,13 +342,13 @@ export class AgentRunner {
    */
   private async once(
     feature_id: string,
-    role: Role,
-    task: Task,
+    action: RunAgent,
+    brief: Brief,
     trace: (ev: TraceEvent) => void,
-    keep: ((file: string) => void) | null,
-    task_id: string | null,
     signal: AbortSignal,
   ): Promise<Ran> {
+    const { role, task_id } = action;
+    const { task, kept } = brief;
     const start = Date.now() / 1000;
     const stage = this.stage(role, task.cwd);
     if (stage !== null && this.shots !== null) {
@@ -343,6 +356,7 @@ export class AgentRunner {
       const ran = await this.inApp(app, task, trace, signal);
       if (ran !== null) return { ...ran, start };
     }
+    const keep = kept ? (file: string) => kept.keep(file) : null;
     const a = this.build(role, feature_id, task_id, { beforeWrite: keep });
     return { ...(await a.run(task, trace, signal)), shots: null, agent: a, start };
   }
@@ -418,13 +432,8 @@ export class AgentRunner {
    * a coder's task keeps each file it writes as it was before, until the change is decided
    * (a Reject puts them back before the rework starts). `resumed`: it has a session.
    */
-  private async brief(
-    feature_id: string,
-    role: Role,
-    instruction: string,
-    task_id: string | null,
-    undo: boolean,
-  ): Promise<Brief> {
+  private async brief(feature_id: string, action: RunAgent): Promise<Brief> {
+    const { role, instruction, task_id, undo } = action;
     let task = this.task(feature_id, instruction, role);
     let kept: Undo | null = null;
     if (CODER_ROLES.has(role) && task_id && !this.pinned) {
@@ -441,20 +450,15 @@ export class AgentRunner {
       const files = await mapOf(task.cwd);
       task = { ...task, instruction: task.instruction + MAP.replace("{files}", () => files) };
     }
-    const block = this.recalled(feature_id, role, task_id, undo, resumed);
+    const block = this.recalled(feature_id, action, resumed);
     if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
     return { task, kept, resumed };
   }
 
   /** What the memory tells a run before it starts (`AgentMemory.briefFiles` and `briefRequest`); "" when nothing. */
-  private recalled(
-    feature_id: string,
-    role: Role,
-    task_id: string | null,
-    undo: boolean,
-    resumed: boolean,
-  ): string {
+  private recalled(feature_id: string, action: RunAgent, resumed: boolean): string {
     if (!this.memory) return "";
+    const { role, task_id, undo } = action;
     const f = this.feature(feature_id);
     const who = new Who(role, { feature: feature_id, task: task_id });
     if (CODER_ROLES.has(role)) {
@@ -474,32 +478,34 @@ export class AgentRunner {
    */
   private async finished(
     feature_id: string,
-    role: Role,
-    task_id: string | null,
-    task: Task,
+    action: RunAgent,
     brief: Brief,
     ran: Ran,
   ): Promise<Event> {
+    const { role, task_id } = action;
+    const { task, kept } = brief;
     const { output, cost, shots } = ran;
     const run = await this.runRecord(feature_id, ran, task, brief.resumed);
-    // the plan is a class, the other outputs are plain objects
-    const body = output instanceof Plan ? planToDict(output) : { ...(output as object) };
-    let out: object = body;
     const extra: { run: RunRecord; auto?: boolean } = { run };
-    if (Object.hasOwn(body, "verified")) out = onlySeen(body as Review, shots ?? []);
-    if (CODER_ROLES.has(role) && (body as Change).status === "changed") {
-      const change = body as Change;
-      const [results, auto] = await this.gateChecks(feature_id, task.cwd, change.files);
-      const before = this.feature(feature_id).touched.get(task_id ?? "") ?? [];
-      const files = [...new Set([...before, ...change.files])];
+    let out: object;
+    if (output instanceof Plan) {
+      out = planToDict(output); // the plan is a class, the other outputs are plain objects
+    } else if ("verified" in output) {
+      out = onlySeen(output, shots ?? []);
+    } else if (CODER_ROLES.has(role) && "status" in output && output.status === "changed") {
+      const declared = declaredIn(task.cwd);
+      const [results, auto] = await this.gateChecks(feature_id, declared, task.cwd, output.files);
+      const files = taskFiles(this.feature(feature_id), task_id, output.files);
       out = {
-        ...change,
+        ...output,
         ...(results.length > 0 && { checks: results }),
-        ...marks(task.cwd, files, brief.kept),
+        ...marks(declared, files, kept),
       };
       if (results.length > 0) extra.auto = auto;
+    } else {
+      out = { ...output };
     }
-    brief.kept?.seal();
+    kept?.seal();
     return newEvent(feature_id, EventKind.AGENT_FINISHED, {
       role,
       task_id,
@@ -517,15 +523,12 @@ export class AgentRunner {
    */
   private async gateChecks(
     feature_id: string,
+    declared: checks.Checks | ValueError,
     repo: string,
     files: readonly string[],
   ): Promise<[CheckResult[], boolean]> {
-    let declared: checks.Checks;
-    try {
-      declared = checks.load(repo);
-    } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
-      return [[{ name: "checks", ok: null, output: e.message }], false];
+    if (declared instanceof ValueError) {
+      return [[{ name: "checks", ok: null, output: declared.message }], false];
     }
     const edited = files.map((f) => f.replaceAll("\\", "/").toLowerCase());
     if (edited.some((f) => f === FILE || f === OLD_FILE)) {

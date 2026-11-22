@@ -498,7 +498,14 @@ export class Lobby {
     });
     const departments = this.roster.departments();
     if (mail) departments.set(DESK, DESK_FOR);
-    const router = new RouterAgent(this.brain, this.sessions, { departments, waiting, open });
+    const [name, prompt] = this.roster.persona(Role.ROUTER);
+    const router = new RouterAgent(this.brain, this.sessions, {
+      departments,
+      waiting,
+      open,
+      name,
+      prompt,
+    });
 
     const trace = (ev: TraceEvent): void => {
       if (this.onTrace && ev.kind === "rate_limit") this.onTrace(chat, Role.ROUTER, ev);

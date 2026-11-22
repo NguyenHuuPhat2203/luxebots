@@ -57,7 +57,7 @@ test("test_steer_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
     store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
     store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
   }
-  const orch = new Orchestrator(store, brain, sessions, human, {}, { settings });
+  const orch = new Orchestrator(store, brain, sessions, human, {}, { ...lobbyDeps(), settings });
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
     ...lobbyDeps(),
     settings,
@@ -131,7 +131,14 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
     newBrainResult({ session_id: "s", text: "ok" }),
     newBrainResult({ session_id: "s", text: "ok" }),
   );
-  const orch = new Orchestrator(new EventStore(), asked, sessions, new FakeHumanChannel(), {});
+  const orch = new Orchestrator(
+    new EventStore(),
+    asked,
+    sessions,
+    new FakeHumanChannel(),
+    {},
+    lobbyDeps(),
+  );
   const lobby = new Lobby(orch, asked, sessions, new FakeHumanChannel(), orch.background, {
     ...lobbyDeps(),
     cwd: tmp,

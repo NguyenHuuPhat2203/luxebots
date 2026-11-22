@@ -9,7 +9,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -51,7 +51,7 @@ test("test_custom_persona_and_consultant_from_files", async () => {
     sessions,
     new FakeHumanChannel(),
     {},
-    { roster },
+    { ...lobbyDeps(), roster },
   );
 
   await orch.startFeature("r");

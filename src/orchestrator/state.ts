@@ -8,7 +8,6 @@
 import { fixed, type Json } from "../compat.ts";
 import {
   asEffort,
-  asRole,
   BugKind,
   type Changeset,
   DEFAULT_EFFORT,
@@ -281,9 +280,9 @@ interface FeatureInit {
   dispatched?: Set<string>;
   changes?: Map<string, Change>;
   shipped?: Map<string, Change>;
-  reports?: [string, Review][];
+  reports?: [Role, Review][];
   findings?: Finding[];
-  findings_by?: string;
+  findings_by?: Role | null;
   fix_round?: number;
   cost_usd?: number;
   halted?: string;
@@ -314,11 +313,11 @@ export class Feature {
   /** every approved change */
   shipped: Map<string, Change>;
   /** (reviewer, report) */
-  reports: [string, Review][];
+  reports: [Role, Review][];
   /** the blocking ones a fix round works on */
   findings: Finding[];
-  /** the reviewer that filed them */
-  findings_by: string;
+  /** the reviewer that filed them (null: none yet) */
+  findings_by: Role | null;
   fix_round: number;
   cost_usd: number;
   /** why it stopped, when it did */
@@ -357,7 +356,7 @@ export class Feature {
     this.shipped = init.shipped ?? new Map();
     this.reports = init.reports ?? [];
     this.findings = init.findings ?? [];
-    this.findings_by = init.findings_by ?? "";
+    this.findings_by = init.findings_by ?? null;
     this.fix_round = init.fix_round ?? 0;
     this.cost_usd = init.cost_usd ?? 0.0;
     this.halted = init.halted ?? "";
@@ -394,6 +393,23 @@ export function taskOf(f: Feature, id: string): PlanTask {
   const task = planOf(f).tasks.find((t) => t.id === id);
   if (task === undefined) throw new Error(`feature ${f.id}: its plan has no task ${id}`);
   return task;
+}
+
+/**
+ * The files of a task over all its runs: what it wrote before, and what `files` adds. Every
+ * run of the task counts: a rework's own writes are not the whole change.
+ */
+export function taskFiles(f: Feature, id: string | null, files: readonly string[]): string[] {
+  const before = id === null ? [] : (f.touched.get(id) ?? []);
+  return [...new Set([...before, ...files])];
+}
+
+/**
+ * What a finished agent's event carries as its output, read as the shape the handler of its
+ * state expects (the log holds plain JSON, which the runner wrote for that state).
+ */
+function outputOf<T>(e: Event): T {
+  return payloadOf(e, EventKind.AGENT_FINISHED).output as T;
 }
 
 /** The task a task event names (a gate answer and a change always do). */
@@ -590,7 +606,7 @@ function onRequested(f: Feature, e: Event): Action[] {
 }
 
 function onSpecDone(f: Feature, e: Event): Action[] {
-  const spec = payloadOf(e, EventKind.AGENT_FINISHED).output as Spec;
+  const spec = outputOf<Spec>(e);
   f.spec = spec;
   if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
   f.state = State.SPEC_REVIEW;
@@ -619,7 +635,7 @@ function startPlanning(f: Feature, instruction: string): Action[] {
 }
 
 function onPlanDone(f: Feature, e: Event): Action[] {
-  const out = payloadOf(e, EventKind.AGENT_FINISHED).output as Json;
+  const out = outputOf<Json>(e);
   f.plan = planFromDict(out);
   if (!asks(f, Gate.PLAN)) return startExecuting(f);
   f.state = State.PLAN_REVIEW;
@@ -677,12 +693,11 @@ function dispatchReady(f: Feature): Action[] {
  * a test edited, a check silenced). Otherwise the human decides, with all that on the slip.
  */
 function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
-  planOf(f);
   const p = payloadOf(e, EventKind.AGENT_FINISHED);
   const task_id = taskIdOf(f, p);
-  const reported = p.output as Change;
-  // Every run of the task counts: a rework's own writes are not the whole change.
-  const files = [...new Set([...(f.touched.get(task_id) ?? []), ...(reported.files ?? [])])];
+  const task = taskOf(f, task_id);
+  const reported = outputOf<Change>(e);
+  const files = taskFiles(f, task_id, reported.files ?? []);
   f.touched.set(task_id, files);
   const change: Change = { ...reported, files };
   const results = change.checks ?? [];
@@ -692,7 +707,7 @@ function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
     f.check_rounds.set(task_id, (f.check_rounds.get(task_id) ?? 0) + 1);
     return [
       new RunAgent(
-        taskOf(f, task_id).role,
+        task.role,
         "The repo's checks failed on your change. Fix the code so they pass; do not" +
           ` weaken, skip or delete a check.\n${checksText(failed)}`,
         task_id,
@@ -770,9 +785,9 @@ function review(f: Feature, role: Role): Action[] {
  */
 function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
   const p = payloadOf(e, EventKind.AGENT_FINISHED);
-  const role = asRole(p.role);
-  const report = p.output as Review;
-  f.reports.push([String(role), report]);
+  const role = p.role;
+  const report = outputOf<Review>(e);
+  f.reports.push([role, report]);
   const blocking = report.findings.filter((x) => blocks(x, limits));
   let note = "";
   if (blocking.length > 0 && f.fix_round && f.findings_by === role && same(blocking, f.findings)) {
@@ -781,7 +796,7 @@ function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
     note = `${role}: all ${limits.max_fix_rounds} fix rounds used`;
   } else if (blocking.length > 0) {
     f.findings = blocking;
-    f.findings_by = String(role);
+    f.findings_by = role;
     if (!f.gates.has(Gate.BUGS)) {
       const why = `the ${f.flow} flow keeps no bugs gate`;
       own(f, Gate.BUGS, null, why, By.FLOW);
@@ -808,7 +823,7 @@ function onBugsConfirmed(f: Feature): Action[] {
       `Plan a joint fix for these integration findings:\n${dump(f.findings)}`,
     );
   }
-  const byOwner = new Map<string, Finding[]>();
+  const byOwner = new Map<Role, Finding[]>();
   for (const x of f.findings) {
     const xs = byOwner.get(x.owner) ?? [];
     xs.push(x);
@@ -818,7 +833,7 @@ function onBugsConfirmed(f: Feature): Action[] {
     [...byOwner].map(([owner, xs]) =>
       newPlanTask({
         id: `fix${f.fix_round}-${owner}`,
-        role: asRole(owner),
+        role: owner,
         instruction: `Fix these review findings:\n${dump(xs)}`,
       }),
     ),
@@ -828,7 +843,8 @@ function onBugsConfirmed(f: Feature): Action[] {
 
 /** The human disagrees: the reviewer that filed the findings looks again with why. */
 function onBugsRejected(f: Feature, e: Event): Action[] {
-  const role = asRole(f.findings_by);
+  const role = f.findings_by;
+  if (role === null) throw new Error(`feature ${f.id}: no reviewer filed the findings`);
   f.state = reviewState(role);
   return [
     new RunAgent(

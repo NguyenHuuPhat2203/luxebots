@@ -53,7 +53,7 @@ test("a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs
   const brain = new Hanging();
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   const first = lobby.say("hang", { chat: "web:1" });

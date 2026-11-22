@@ -19,7 +19,7 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { scorecard } from "../src/stats.ts";
 import { UiLog } from "../src/uilog.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -52,7 +52,7 @@ test("test_context_and_delete", async () => {
   const store = new EventStore(`${tmp}/e.db`);
   const sessions = new InMemorySessionStore();
   const log = new UiLog();
-  const orch = new Orchestrator(store, brain, sessions, human, {});
+  const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDeps());
   const ctx = new Context(sessions, log, brain, human, orch.background);
 
   await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r" }));

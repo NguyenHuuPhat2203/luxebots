@@ -17,11 +17,17 @@ export function criterionLine(c: Criterion, bullet = "-"): string {
   return `${bullet} [${c.verify}] ${c.text}`;
 }
 
-/** A spec's criteria as lines; an older log's plain-string criterion has no verifier and is skipped. */
+/**
+ * A spec's criteria that name a verifier. An older log's plain-string criterion has none and
+ * the type does not know it: this is where it is skipped.
+ */
+function verifiable(spec: Spec | null): Criterion[] {
+  return (spec?.acceptance_criteria ?? []).filter((c) => typeof c === "object" && c !== null);
+}
+
+/** A spec's criteria as lines. */
 export function criterionLines(spec: Spec): string[] {
-  return spec.acceptance_criteria
-    .filter((c) => typeof c === "object" && c !== null)
-    .map((c) => criterionLine(c));
+  return verifiable(spec).map((c) => criterionLine(c));
 }
 
 /**
@@ -99,29 +105,29 @@ export function shotsOf(f: Feature): Shots | null {
 }
 
 /**
- * What the reviews left, a paragraph each: findings still open (no progress, or rounds
- * used up), notes below the blocking bar, and what only a run or a person can check
- * (less what QA saw hold in the running app).
+ * What the reviews left, a paragraph each (`parts`): findings still open (no progress, or
+ * rounds used up: `open`), notes below the blocking bar, and what only a run or a person can
+ * check (less what QA saw hold in the running app).
  */
-export function leftOpen(f: Feature, limits: Limits): string[] {
+export function leftOpen(
+  f: Feature,
+  limits: Limits,
+): { parts: string[]; open: readonly Finding[] } {
   const latest = new Map(f.reports); // reviewer -> its last report
-  const still = [...latest.values()].flatMap((r) => r.findings.filter((x) => blocks(x, limits)));
+  const open = [...latest.values()].flatMap((r) => r.findings.filter((x) => blocks(x, limits)));
   const notes = new Map<string, Finding>();
   for (const [, r] of f.reports) {
     for (const x of r.findings) if (!blocks(x, limits)) notes.set(x.title, x);
   }
   const seen = seenRunning(f);
   const check = new Set<string>([
-    // an older log's criteria may be plain strings: nobody can verify those, so none is listed
-    ...(f.spec?.acceptance_criteria ?? [])
-      .filter(
-        (c) => typeof c === "object" && c !== null && c.verify !== "read" && !seen.has(c.text),
-      )
+    ...verifiable(f.spec)
+      .filter((c) => c.verify !== "read" && !seen.has(c.text))
       .map((c) => c.text),
     ...f.reports.flatMap(([, r]) => r.unverified),
   ]);
   const parts: string[] = [];
-  if (still.length > 0) parts.push(`Not fixed:\n${findingsText(still)}`);
+  if (open.length > 0) parts.push(`Not fixed:\n${findingsText(open)}`);
   if (notes.size > 0) {
     parts.push(`Notes (below the bar, they do not block):\n${findingsText([...notes.values()])}`);
   }
@@ -130,13 +136,12 @@ export function leftOpen(f: Feature, limits: Limits): string[] {
       `Check these yourself, reading cannot settle them:\n${[...check].map((c) => `- ${c}`).join("\n")}`,
     );
   }
-  return parts;
+  return { parts, open };
 }
 
 /** Deploy? plus what QA saw in the running app and what the reviews left. */
 export function doneText(f: Feature, limits: Limits): string {
-  const parts = leftOpen(f, limits);
-  const notFixed = parts.length > 0 && parts[0].startsWith("Not fixed:");
+  const { parts, open } = leftOpen(f, limits);
   const ran = (
     [
       ["qa", "QA"],
@@ -145,11 +150,12 @@ export function doneText(f: Feature, limits: Limits): string {
   )
     .filter(([s]) => f.steps.has(s))
     .map(([, name]) => name);
-  const head = notFixed
-    ? "Findings below were not fixed. Deploy anyway?"
-    : ran.length > 0
-      ? `${ran.join(" and ")} passed. Deploy to prod?`
-      : `The ${f.flow} flow has no review. Deploy to prod?`;
+  const head =
+    open.length > 0
+      ? "Findings below were not fixed. Deploy anyway?"
+      : ran.length > 0
+        ? `${ran.join(" and ")} passed. Deploy to prod?`
+        : `The ${f.flow} flow has no review. Deploy to prod?`;
   const seen = seenRunning(f);
   if (seen.size > 0) {
     const lines = [...seen].map(([text, shot]) => `- ${text} (${shot})`).join("\n");

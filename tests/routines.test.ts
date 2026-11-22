@@ -14,7 +14,7 @@ import { State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { due, nextRun, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -41,7 +41,7 @@ function wiring(brain: FakeBrain): [Orchestrator, Graph | null, Links] {
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
-    { links },
+    { ...lobbyDeps(), links },
   );
   return [orch, null, links];
 }

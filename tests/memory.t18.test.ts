@@ -17,7 +17,7 @@ import { Commands } from "../src/ui/commands/index.ts";
 import { memoryCommands } from "../src/ui/commands/memory.ts";
 import { steerCommands } from "../src/ui/commands/steer.ts";
 import { UiLog } from "../src/uilog.ts";
-import { tmpDir, WEB } from "./helpers.ts";
+import { lobbyDeps, tmpDir, WEB } from "./helpers.ts";
 
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
@@ -86,7 +86,7 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
-    { memory: g },
+    { ...lobbyDeps(), memory: g },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
   const steer = new Steer(
@@ -116,7 +116,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
-    { memory: g },
+    { ...lobbyDeps(), memory: g },
   );
   const notes: string[] = [];
   const rs = new Routines(

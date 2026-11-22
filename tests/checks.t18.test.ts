@@ -14,7 +14,7 @@ import { Steer } from "../src/steer.ts";
 import { featureCommands } from "../src/ui/commands/features.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { steerCommands } from "../src/ui/commands/steer.ts";
-import { contextFor, tmpDir, WEB } from "./helpers.ts";
+import { contextFor, lobbyDeps, tmpDir, WEB } from "./helpers.ts";
 
 const TASK = {
   id: "api",
@@ -43,6 +43,7 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
   const links = new Links();
   const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, repos, {
+    ...lobbyDeps(),
     links,
   });
   const out: string[] = [];

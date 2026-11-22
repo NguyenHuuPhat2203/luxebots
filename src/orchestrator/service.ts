@@ -12,14 +12,14 @@ import { Lock } from "../aio.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
 import * as checks from "../checks.ts";
-import { isOSError, type Json, pyRepr, ValueError } from "../compat.ts";
+import { errorText, isOSError, type Json, pyRepr, ValueError } from "../compat.ts";
 import { type Effort, Role, type Toolkit, type TraceEvent } from "../domain.ts";
 import type { CheckResult, Flow } from "../flow.ts";
-import { home, projectDir } from "../home.ts";
+import { projectDir } from "../home.ts";
 import type { Graph, HarnessMemory } from "../memory.ts";
-import { Roster } from "../roster.ts";
+import type { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
-import { Settings } from "../settings.ts";
+import type { Settings } from "../settings.ts";
 import type { RateLimit } from "../wire.ts";
 import type { HumanChannel } from "./ports.ts";
 import { PATH, record } from "./record.ts";
@@ -65,9 +65,9 @@ interface OrchestratorOptions {
    * the event sets off (so a UI sees the state, then what follows from it).
    */
   onState?: ((feature: Feature, event: Event) => void) | null;
-  settings?: Settings;
+  settings: Settings;
   background?: Background;
-  roster?: Roster;
+  roster: Roster;
   links?: Links;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots?: string | null;
@@ -118,8 +118,6 @@ export class Orchestrator {
   private readonly _pinned: boolean;
   private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
-  /** feature -> agent and event jobs in flight */
-  private readonly _running = new Map<string, number>();
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
   /**
@@ -134,7 +132,7 @@ export class Orchestrator {
     sessions: SessionStore,
     human: HumanChannel,
     repos: Partial<Record<Role, string>>,
-    opts: OrchestratorOptions = {},
+    opts: OrchestratorOptions,
   ) {
     this.store = store;
     this.memory = opts.memory ?? null;
@@ -150,8 +148,8 @@ export class Orchestrator {
     this.runner = new AgentRunner({
       brain,
       sessions,
-      roster: opts.roster ?? new Roster(),
-      settings: opts.settings ?? new Settings(path.join(home(), "settings.json")),
+      roster: opts.roster,
+      settings: opts.settings,
       memory: this.memory,
       links: this.links,
       repos,
@@ -272,7 +270,7 @@ export class Orchestrator {
     for (const action of actions) await this.execute(feature, action);
     if (event.kind === EventKind.DEPLOYED && feature.state === State.DEPLOYED) {
       this.dropUndo(feature.id);
-      await this.record(feature);
+      await this.writeRecord(feature);
     }
   }
 
@@ -344,7 +342,7 @@ export class Orchestrator {
    * A deployed feature leaves its record in the repo (see `record`). Not on a company
    * server: the repo is not on this disk.
    */
-  private async record(f: Readonly<Feature>): Promise<void> {
+  private async writeRecord(f: Readonly<Feature>): Promise<void> {
     const repo = this.repos[Role.TECH_LEAD];
     if (repo === undefined || this._pinned) return;
     const rel = PATH.replace("{id}", f.id);
@@ -353,7 +351,7 @@ export class Orchestrator {
       writeFileSync(path.join(repo, rel), record(f, this.limits), "utf-8");
     } catch (e) {
       if (!isOSError(e)) throw e;
-      await this.human.notify(f.id, `record not written: ${(e as Error).message}`);
+      await this.human.notify(f.id, `record not written: ${errorText(e)}`);
       return;
     }
     await this.human.notify(f.id, `record written: ${rel}`);
@@ -364,7 +362,7 @@ export class Orchestrator {
    * restart: once `resume` has started its cut-off work again).
    */
   running(feature_id: string): boolean {
-    return (this._running.get(feature_id) ?? 0) > 0;
+    return (this.jobs.get(feature_id)?.size ?? 0) > 0;
   }
 
   /** The chat's features, latest touched first; a chat with none: every feature, newest first. */
@@ -479,12 +477,10 @@ export class Orchestrator {
   }
 
   private spawn(feature_id: string, job: (signal: AbortSignal) => Promise<void>): void {
-    this._running.set(feature_id, (this._running.get(feature_id) ?? 0) + 1);
     const handle = this.background.spawn(async (signal) => {
       try {
         await job(signal);
       } finally {
-        this._running.set(feature_id, (this._running.get(feature_id) ?? 1) - 1);
         this.jobs.get(feature_id)?.delete(handle);
       }
     });

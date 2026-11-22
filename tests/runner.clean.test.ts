@@ -12,8 +12,9 @@ import {
   type Trace,
 } from "../src/domain.ts";
 import { FILE, OLD_FILE } from "../src/flow.ts";
+import { Graph } from "../src/memory.ts";
 import { AgentRunner, type RunnerDeps } from "../src/orchestrator/runner.ts";
-import { EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
+import { By, EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
 import { Links } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -195,4 +196,27 @@ test("test_a_change_that_edits_the_checks_file_gets_none_run_and_keeps_its_gate"
     );
     assert.equal(event.payload.auto, false, file);
   }
+});
+
+test("test_a_said_fact_may_quote_the_request_and_the_reasons_a_human_gave_and_nothing_else", async () => {
+  const feature = new Feature("F", {
+    request: "Please add Dark  Mode",
+    decisions: [
+      { gate: "spec", task_id: null, approved: false, reason: "Use Postgres", by: By.HUMAN },
+      { gate: "change", task_id: "a", approved: true, reason: "checks passed", by: By.CHECKS },
+      { gate: "plan", task_id: null, approved: true, reason: "", by: By.HUMAN },
+    ],
+  });
+  const brain = new FakeBrain(result(SPEC));
+  const memory = new Graph(path.join(tmpDir(), "memory.db"), null);
+  const { runner, signal } = runnerOn(brain, feature, { memory });
+  await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+  const remember = brain.requests[0].functions.find((f) => f.name === "remember");
+  assert.ok(remember);
+  const said = (quote: string) =>
+    remember.handler({ text: "t", kind: "decision", about: ["notes.md"], source: "said", quote });
+  assert.match(await said("add dark mode"), /^remembered #/); // the request, case and spacing aside
+  assert.match(await said("use  POSTGRES"), /^remembered #/); // a human's reason at a gate
+  // what a gate that passed on its own said is not the human's
+  assert.match(await said("checks passed"), /not in what the human wrote here/);
 });
