@@ -228,10 +228,11 @@ export function compute(features: Feature[], spans: Spans): Scorecard | null {
     }
   }
   const gateIndex = (gate: string) => (GATES as readonly string[]).indexOf(gate);
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const first_answers = [...answered]
     .sort(
       ([, a], [, b]) =>
-        gateIndex(a.gate) - gateIndex(b.gate) || (a.who < b.who ? -1 : a.who > b.who ? 1 : 0),
+        gateIndex(a.gate) - gateIndex(b.gate) || order(a.gate, b.gate) || order(a.who, b.who),
     )
     .map(([key, a]) => ({
       who: a.who,

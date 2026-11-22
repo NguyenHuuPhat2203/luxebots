@@ -100,25 +100,25 @@ interface Turn {
   images: readonly Image[];
 }
 
-/** Where a message goes. */
-type Destination = "ask_only" | "decide" | "desk" | "department" | "start" | "developer";
+/** Where a message goes; the desk carries the inbox that answers it. */
+type Destination = "ask_only" | "decide" | { desk: Inbox } | "department" | "start" | "developer";
 
 /**
- * Where the router's `route` sends a message. Pure: `mail` = the inbox is ready, `readonly` =
+ * Where the router's `route` sends a message. Pure: `inbox` = the one that is ready (or null), `readonly` =
  * ask mode, `pinned` = a company server. Ask mode (or a company server's web chat) lends
  * nothing to work with: no new feature, and no answer that would move a feature onto this
  * chat's tools.
  */
 export function classify(
   route: Route,
-  mail: boolean,
+  inbox: Inbox | null,
   readonly: boolean,
   pinned: boolean,
 ): Destination {
   const flow = route.department === IT || route.flow === "decide" ? route.flow : "none";
   if (flow !== "none" && readonly && (flow === "start" || !pinned)) return "ask_only";
   if (flow === "decide") return "decide";
-  if (route.department === DESK && mail) return "desk";
+  if (route.department === DESK && inbox !== null) return { desk: inbox };
   if (route.department !== IT) return "department";
   return flow === "start" ? "start" : "developer";
 }
@@ -280,16 +280,17 @@ export class Lobby {
       effort: o.effort || effort || route.effort,
       images: t.images,
     });
-    const dest = classify(route, inbox !== null, kit?.readonly ?? false, this.orch.pinned);
+    const dest = classify(route, inbox, kit?.readonly ?? false, this.orch.pinned);
+    if (typeof dest === "object") {
+      await this.mail(dest.desk, desk({ model: route.model, effort: route.effort }), signal);
+      return;
+    }
     switch (dest) {
       case "ask_only":
         await this.human.notify(chat, ASK_ONLY);
         break;
       case "decide":
         await this.decide(chat, text, route, waiting, kit);
-        break;
-      case "desk":
-        await this.mail(inbox as Inbox, desk({ model: route.model, effort: route.effort }), signal);
         break;
       case "department":
         await this.department(route.department, task, signal);

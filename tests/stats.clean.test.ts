@@ -32,3 +32,13 @@ test("test_the_coder_of_a_change_comes_from_its_decision_never_from_the_task_id"
   const named = new Feature("a", { decisions: [human("t-7", Role.UI_ENGINEER)] });
   assert.ok(scorecard([named], spans).includes("\n- change · ui-engineer: 1/1 (100%)"));
 });
+
+test("test_first_answers_of_gates_the_flow_does_not_list_keep_a_total_order", () => {
+  const decision = (gate: string): Decision => ({ ...human("t"), gate: gate as Decision["gate"] });
+  const spans = new Map<string, [number, number]>([["a", [0, 60]]]);
+  const f = new Feature("a", { decisions: [decision("zeta"), decision("alpha")] });
+  assert.deepEqual(
+    compute([f], spans)?.first_answers.map((a) => a.gate),
+    ["alpha", "zeta"],
+  );
+});
