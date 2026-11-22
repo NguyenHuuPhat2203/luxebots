@@ -118,7 +118,8 @@ export class WebHumanChannel extends HumanChannel {
   }
 
   push(msg: Json): void {
-    const live = ["state", "decision", "reset"].includes(msg.type) || msg.kind === "delta";
+    const live =
+      ["state", "decision", "reset", "connections"].includes(msg.type) || msg.kind === "delta";
     if (this.log && !live) msg.id = this.log.append(msg.feature_id, msg);
     for (const q of this.subs) q.put(msg);
   }
@@ -303,7 +304,7 @@ export class Lines {
     }
     if (
       !(own || this.fids.has(fid)) ||
-      ["human", "state", "decision", "reset"].includes(msg.type)
+      ["human", "state", "decision", "reset", "connections"].includes(msg.type)
     ) {
       return null;
     }
@@ -1051,6 +1052,7 @@ export function createApp(
     switch: (ws) => use(projectFor("", ws)),
     loggedIn: () => auth.loggedIn(),
     lines: (chat) => new Lines(new Set(), chat, true),
+    changed: () => current("").channel.push({ type: "connections", feature_id: "" }),
   };
   const tg = remote ? null : new TelegramChat(root, chatHub);
   const dc = remote ? null : new DiscordChat(root, chatHub);
@@ -1205,6 +1207,27 @@ export function createApp(
       return sendJson(res, { error: "no such screenshot" }, 404);
     }
     sendFile(res, path.join(shots, fid, name));
+  }
+
+  /** The chat apps (personal install only), by the name `/api/connections/<app>` uses. */
+  const apps = () => (tg && dc ? { telegram: tg, discord: dc } : null);
+
+  async function connections(_req: Req, res: ServerResponse): Promise<void> {
+    const a = apps();
+    if (a === null) return sendJson(res, { error: "no connections here" }, 404);
+    sendJson(res, [a.telegram.status(), a.discord.status()]);
+  }
+
+  async function connect(req: Req, res: ServerResponse): Promise<void> {
+    const a = apps();
+    const app = req.params.app as "telegram" | "discord";
+    if (a === null || !Object.hasOwn(a, app)) return sendJson(res, { error: "no such app" }, 404);
+    const body = await req.json();
+    if (typeof body?.command !== "string") {
+      return sendJson(res, { error: "command must be a string" }, 400);
+    }
+    const reply = await a[app].command(body.command);
+    sendJson(res, { reply, status: a[app].status() });
   }
 
   async function status(req: Req, res: ServerResponse): Promise<void> {
@@ -1538,6 +1561,14 @@ export function createApp(
         400,
       );
     }
+    const [word, sub] = said.split(/\s+/).filter(Boolean);
+    if (["/telegram", "/discord"].includes(word) && sub === "token") {
+      return sendJson(
+        res,
+        { error: "luxebots: bot tokens go in the web UI (Connections), not the editor" },
+        400,
+      );
+    }
     if (!(await auth.loggedIn())) {
       return sendJson(res, { error: "luxebots: not logged in" }, 409);
     }
@@ -1699,6 +1730,8 @@ export function createApp(
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, authed(shot)],
     [["GET"], /^\/api\/log$/, authed(channelLog)],
     [["GET"], /^\/api\/status$/, authed(status)],
+    [["GET"], /^\/api\/connections$/, authed(connections)],
+    [["POST"], /^\/api\/connections\/(?<app>[^/]+)$/, authed(connect)],
     [["POST"], /^\/api\/project$/, authed(switchProject)],
     [["POST"], /^\/api\/lobby$/, authed(say)],
     [["GET"], /^\/api\/chats$/, authed(chats)],

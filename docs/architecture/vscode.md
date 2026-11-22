@@ -86,6 +86,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 - Tin bắt đầu bằng `/` chạy `Commands.run(text, chat)` của project đó trong chat VS Code; câu trả lời (note) stream về Copilot và nằm trong log chat nên web UI cũng thấy; lệnh không ghi thành dòng `human` (như web).
 - Vẫn từ chối (400) `/login`, `/code` và mọi tin chứa `sk-ant-`: Copilot gửi tin lên model của GitHub để đặt tiêu đề/đoán ý định, key sẽ rời máy.
+- Cũng từ chối (400) `/telegram token …` và `/discord token …` với câu "luxebots: bot tokens go in the web UI (Connections), not the editor", trước mọi việc khác: token bot rời máy theo cùng đường. Các lệnh con khác (`allow`, `deny`, `ignore`, `on`, `off`, `disconnect`) vẫn chạy từ editor.
 - `/clear`, `/new`, `/help` có thể bị chính VS Code giữ lại; chat Copilot mới đã là session mới.
 - Thay cho ô tìm và nút sách của web UI (2026-11-17):
   - `/search <text>`: dòng khớp của mọi chat và feature (`UiLog.search`), mỗi dòng kèm tên chat; câu trả lời bắt đầu bằng `/search ` và search bỏ qua note đó, nếu không lần tìm sau sẽ thấy chính câu trả lời trước.

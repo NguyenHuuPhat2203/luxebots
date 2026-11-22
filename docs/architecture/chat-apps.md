@@ -75,3 +75,11 @@ User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ
 - User không được phép bấm: type 4 ephemeral "not allowed", không gì chạy. Phiếu từ trước khi khởi động lại (khoá nằm trong bộ nhớ): type 4 ephemeral "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>." và bỏ nút của tin đó.
 
 **Chưa làm:** chạy thật với bot thật (cần token của người dùng).
+
+## API cho panel Connections
+
+- `GET /api/connections` -> `[Status(telegram), Status(discord)]` (`ChatBridge.status()`, không có token).
+- `POST /api/connections/<app> {command}` -> `{reply, status}`: `command` là phần sau `/<app>` (`allow 7`, `token <t>`, `disconnect`...), cùng `ChatBridge.command` với lệnh `/telegram`, `/discord`. App lạ: 404; `command` không phải chuỗi: 400.
+- Server công ty: cả hai route trả 404 (không có bot). Cả hai dùng `authed` như các route khác.
+- Mỗi lần `Hub.changed` (request, allow, tên, lệnh đổi config) đẩy `{type: "connections", feature_id: ""}` lên kênh SSE của project hiện tại; tin này là live (không vào `UiLog`) và `Lines` không in nó, nên panel chỉ việc `GET` lại.
+- Token chỉ nhận qua web UI: VS Code từ chối `/telegram token` và `/discord token` (xem [vscode.md](vscode.md)).
