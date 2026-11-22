@@ -130,6 +130,13 @@ function onlySeen(report: Report, seen: readonly string[]): Review {
   return { ...report, shots: [...seen], verified };
 }
 
+/** What QA is told when it has the app: the task, then the spec's criteria by number (what `verified` points at). */
+export function inAppInstruction(instruction: string, f: Feature): string {
+  const criteria = f.spec?.acceptance_criteria ?? [];
+  const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
+  return `${instruction}${NOTE}Acceptance criteria by number:\n${numbered}`;
+}
+
 /** `sleep` of the retry back-off and the quota wait; a test passes one that does not wait. */
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
@@ -380,11 +387,9 @@ export class AgentRunner {
     signal: AbortSignal,
   ): Promise<Omit<Ran, "start"> | null> {
     const { feature_id, role, task_id, stage } = app;
-    const criteria = this.feature(feature_id).spec?.acceptance_criteria ?? [];
-    const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
     const asked = {
       ...task,
-      instruction: `${task.instruction}${NOTE}Acceptance criteria by number:\n${numbered}`,
+      instruction: inAppInstruction(task.instruction, this.feature(feature_id)),
     };
     const browsing = async (): Promise<Omit<Ran, "start">> => {
       const browser = await Browser.open(stage.url, path.join(app.shots, feature_id));

@@ -14,10 +14,10 @@ import {
 } from "../src/domain.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
+import { inAppInstruction } from "../src/orchestrator/runner.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { criterionLine, doneText, dump, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
-  AskHuman,
   BringUpStaging,
   By,
   DEFAULT_LIMITS,
@@ -117,18 +117,19 @@ test("test_criterion_lines_are_bulleted_or_numbered_the_same_way_everywhere", ()
 
 const RUN = { text: "ac2", verify: "run" };
 
-test("test_a_spec_of_an_older_log_enters_the_feature_clean_and_replays_into_qas_prompt", () => {
+test("test_a_spec_of_an_older_log_replays_clean_into_the_slips_and_qas_prompt", () => {
   // plain-string criteria and no `questions`: what an older log holds
   const legacy = { title: "T", user_stories: ["s"], acceptance_criteria: ["it works", RUN] };
-  const f = new Feature("F", { state: State.SPEC_DRAFTING });
-  const [ask] = step(f, finished(Role.BUSINESS_ANALYST, legacy));
+  const f = Feature.replay("F", [
+    newEvent("F", EventKind.REQUESTED, { request: "r" }),
+    finished(Role.BUSINESS_ANALYST, legacy),
+  ]);
   const spec = f.spec as Spec;
   assert.deepEqual(spec.acceptance_criteria, [RUN]);
   assert.deepEqual(spec.questions, []);
-  assert.ok(ask instanceof AskHuman && !specText(spec).includes("undefined"));
-  // QA's numbered criteria, as the runner writes them
-  const numbered = spec.acceptance_criteria.map((c, i) => criterionLine(c, `${i + 1}.`));
-  assert.deepEqual(numbered, ["1. [run] ac2"]);
+  assert.ok(!specText(spec).includes("undefined"));
+  // the prompt the runner builds for QA in the app
+  assert.ok(inAppInstruction("go", f).endsWith("Acceptance criteria by number:\n1. [run] ac2"));
   const left = leftOpen(f, DEFAULT_LIMITS).parts.join("\n");
   assert.ok(left.includes("- ac2") && !left.includes("undefined"), left);
   assert.ok(!record(f).includes("undefined"));
@@ -289,6 +290,21 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
   assert.equal(store.load("F").at(-1)?.kind, EventKind.DEPLOYED);
   assert.equal(orch.feature("F").state, State.DEPLOYED);
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
+});
+
+test("test_a_spec_edited_at_the_gate_with_no_criteria_or_questions_replays_and_reads_as_empty", () => {
+  // the web route does not check a spec edit: `{"title": "x"}` reaches the log as it is
+  const log = [
+    newEvent("F", EventKind.REQUESTED, { request: "r" }),
+    finished(Role.BUSINESS_ANALYST, SPEC),
+    newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: { title: "x" } }),
+  ];
+  const f = Feature.replay("F", log);
+  assert.equal(f.spec?.title, "x");
+  assert.deepEqual([f.spec?.acceptance_criteria, f.spec?.questions], [[], []]);
+  assert.ok(!specText(f.spec as Spec).includes("undefined"));
+  assert.ok(inAppInstruction("go", f).endsWith("Acceptance criteria by number:\n"));
+  assert.ok(!record(f).includes("undefined"));
 });
 
 test("test_a_spec_edited_at_the_gate_is_cleaned_the_same_way_as_a_drafted_one", () => {

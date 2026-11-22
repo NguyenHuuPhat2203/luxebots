@@ -607,12 +607,14 @@ function onRequested(f: Feature, e: Event): Action[] {
 
 /**
  * A spec as the type says it is. A log from older code holds plain-string criteria (they name
- * no verifier, so they are dropped) and no `questions`; this is the one place it is read.
+ * no verifier, so they are dropped) and no `questions`; a spec a human edited at the gate may
+ * lack any field. This is the one place it is read.
  */
-function modern(spec: Spec): Spec {
+function modern(spec: Partial<Spec>): Spec {
   return {
-    ...spec,
-    acceptance_criteria: spec.acceptance_criteria.filter(
+    title: spec.title ?? "",
+    user_stories: spec.user_stories ?? [],
+    acceptance_criteria: (spec.acceptance_criteria ?? []).filter(
       (c) => typeof c === "object" && c !== null,
     ),
     questions: spec.questions ?? [],
