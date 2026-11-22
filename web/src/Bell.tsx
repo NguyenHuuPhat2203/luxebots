@@ -1,26 +1,7 @@
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
-import { ago } from "./ChatList";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
-import { FEEDS, type Connections, type Feature, type Msg } from "./types";
-
-/** A popover's dismissal: while `open`, a click outside `box` or Escape calls `close` (the
- *  latest one, so it may read fresh state). */
-export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, close: () => void) {
-  const latest = useRef(close);
-  latest.current = close;
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) latest.current();
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", away);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", away);
-    };
-  }, [open, box]);
-}
+import { ago, useDismiss } from "./shared";
+import { type Connections, FEEDS, type Feature, type Msg, type Tab as SheetTab } from "./types";
 
 type Note = { id: number; feature_id: string; text: string; at: number };
 const isNote = (m: Msg): m is Msg & Note => m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
@@ -36,7 +17,7 @@ type Row = { key: string; head: string; sub: string; when: string; fresh: boolea
 /** The bell: one place for what wants the human, whichever chat is open.
  *  - Needs you: gates waiting for an answer (until answered), features that stopped on
  *    their own (until opened once) and strangers waiting for Allow on a chat app (`conns`;
- *    a click opens the Connections panel through `onRequest`).
+ *    a click opens the Connections tab of Settings through `setSheet`).
  *  - For your info: what the inbox and the routines posted, unread until this tab has been
  *    looked at or their chat is the one on screen.
  *  - Done: the same things afterwards, and the features that were deployed.
@@ -48,7 +29,7 @@ function Bell(p: {
   onChat: (chat: string) => void;
   onGate: (f: Feature) => void;
   conns: Connections | null;
-  onRequest: (open: boolean) => void; // the Connections panel's setter: stable, so memo holds
+  setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
 }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
@@ -71,16 +52,15 @@ function Bell(p: {
     });
   }, [p.subscribe]);
 
-  const read = () => {
+  const read = useCallback(() => {
     setSeen(last);
     localStorage.setItem("bell", String(last));
-  };
-  const reading = (open && tab === "info") || FEEDS.includes(p.selected);
+  }, [last]);
   const looked = useRef(false); // the info tab was on screen while the list was open
   useEffect(() => {
     if (open && tab === "info") looked.current = true;
     if (FEEDS.includes(p.selected) && last > seen) read();
-  }, [reading, last]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, tab, p.selected, last, seen, read]);
   const close = () => {
     setOpen(false);
     if (looked.current) read();
@@ -90,7 +70,7 @@ function Bell(p: {
 
   const name = (f: Feature) => [f.title, f.id, f.waiting?.task_id].filter(Boolean).join(" · ");
   const chat = (f: Feature) => () => f.chat !== null && p.onChat(f.chat);
-  const gate = (f: Feature): Row => ({ key: f.id, head: `Waiting for you: the ${f.waiting!.gate} gate`, sub: name(f), when: "gate", fresh: true, open: () => p.onGate(f) });
+  const gate = (f: Feature): Row => ({ key: f.id, head: `Waiting for you: the ${f.waiting?.gate} gate`, sub: name(f), when: "gate", fresh: true, open: () => p.onGate(f) });
   const stopped = (f: Feature, fresh: boolean): Row => ({
     key: f.id,
     head: `Stopped: ${f.halted}`,
@@ -106,7 +86,7 @@ function Bell(p: {
   });
   const note = (n: Note, fresh: boolean): Row => {
     const [head, sub = ""] = n.text.split("\n");
-    return { key: "n" + n.id, head, sub: sub.replace(/^[•\s]+/, ""), when: ago(n.at), fresh, open: () => p.onChat(n.feature_id) };
+    return { key: `n${n.id}`, head, sub: sub.replace(/^[•\s]+/, ""), when: ago(n.at), fresh, open: () => p.onChat(n.feature_id) };
   };
   const requests = Object.values(p.conns ?? {}).flatMap((s) =>
     s.requests.map((r): Row => ({
@@ -115,7 +95,7 @@ function Bell(p: {
       sub: r.text,
       when: ago(r.at),
       fresh: true,
-      open: () => p.onRequest(true),
+      open: () => p.setSheet("connections"),
     })),
   );
   const halted = p.features.filter((f) => f.state === "halted");
@@ -134,7 +114,7 @@ function Bell(p: {
 
   return (
     <div className="bell" ref={box}>
-      <button
+      <button type="button"
         title="Notifications"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
         aria-expanded={open}
@@ -151,7 +131,7 @@ function Bell(p: {
         <div className="bell-pop">
           <div className="bell-tabs" role="tablist">
             {TABS.map(([id, label]) => (
-              <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+              <button type="button" key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
                 {label}
                 {id !== "done" && rows[id].length > 0 && <b>{rows[id].length}</b>}
               </button>
@@ -161,7 +141,7 @@ function Bell(p: {
             {rows[tab].length === 0 && <li className="none">{empty[tab]}</li>}
             {rows[tab].map((r) => (
               <li key={r.key} className={r.fresh ? "new" : undefined}>
-                <button
+                <button type="button"
                   onClick={() => {
                     close();
                     r.open();

@@ -10,7 +10,7 @@ export default function Account() {
   const [key, setKey] = useState("");
   const [code, setCode] = useState("");
   const [asked, setAsked] = useState(false); // "Use subscription" was pressed: ask for the code until signed in
-  const useKey = () => {
+  const signInWithKey = () => {
     const k = key.trim();
     if (!k) return;
     setKey("");
@@ -40,7 +40,7 @@ export default function Account() {
           <section className="conn">
             <h3>Use subscription</h3>
             <p className="conn-reach">Your Claude plan. It signs the API key out.</p>
-            <button disabled={!!busy} onClick={() => { setAsked(true); run("/login subscription", "sub"); }}>{label("sub", "Use subscription")}</button>
+            <button type="button" disabled={!!busy} onClick={() => { setAsked(true); run("/login subscription", "sub"); }}>{label("sub", "Use subscription")}</button>
             {asked && !data.logged_in && (
               <form onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
                 <input autoComplete="off" placeholder="Code from the sign-in link" aria-label="Sign-in code" value={code} onChange={(e) => setCode(e.target.value)} />
@@ -51,14 +51,14 @@ export default function Account() {
           <section className="conn">
             <h3>Use API key</h3>
             <p className="conn-reach">Billed per token. It signs the subscription out. The key is checked, never shown or logged.</p>
-            <form onSubmit={(e) => { e.preventDefault(); useKey(); }}>
+            <form onSubmit={(e) => { e.preventDefault(); signInWithKey(); }}>
               <input type="password" autoComplete="off" placeholder="sk-ant-…" aria-label="Anthropic API key" value={key} onChange={(e) => setKey(e.target.value)} />
               <button className="primary" type="submit" disabled={!!busy}>{label("api", "Use API key")}</button>
             </form>
           </section>
           {data.logged_in && (
             <section className="conn">
-              <button disabled={!!busy} onClick={() => confirm("Sign out of whichever is in use?") && run("/logout", "out")}>{label("out", "Sign out")}</button>
+              <button type="button" disabled={!!busy} onClick={() => confirm("Sign out of whichever is in use?") && run("/logout", "out")}>{label("out", "Sign out")}</button>
             </section>
           )}
         </>

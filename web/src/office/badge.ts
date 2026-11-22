@@ -10,7 +10,10 @@ const ICON: Record<Icon, { file: string; css: string }> = {
 const svgs = new Map<string, Promise<string>>();
 const svg = (file: string) => {
   let p = svgs.get(file);
-  if (!p) svgs.set(file, (p = fetch(`/assets/icons/${file}.svg`).then((r) => r.text())));
+  if (!p) {
+    p = fetch(`/assets/icons/${file}.svg`).then((r) => r.text());
+    svgs.set(file, p);
+  }
   return p;
 };
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -20,8 +23,9 @@ const css = (name: string) => getComputedStyle(document.documentElement).getProp
 export async function drawIcon(c: HTMLCanvasElement, icon: Icon) {
   const { file, css: v } = ICON[icon], col = css(v) || "#c9a45a";
   const img = new Image();
-  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent((await svg(file)).replace(/currentColor/g, col));
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent((await svg(file)).replace(/currentColor/g, col))}`;
   await img.decode();
+  // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
   const n = c.width, ctx = c.getContext("2d")!;
   ctx.clearRect(0, 0, n, n);
   ctx.fillStyle = css("--surface") || "#14151a";

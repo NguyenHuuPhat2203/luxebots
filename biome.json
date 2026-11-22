@@ -1,6 +1,20 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "files": { "includes": ["src/**/*.ts", "tests/**/*.ts", "!tests/fixtures"] },
-  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "files": {
+    "includes": [
+      "src/**/*.ts",
+      "tests/**/*.ts",
+      "!tests/fixtures",
+      "web/src/**/*.ts",
+      "web/src/**/*.tsx"
+    ]
+  },
+  "formatter": {
+    "includes": ["**", "!web/src/**"],
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "assist": { "includes": ["**", "!web/src/**"] },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } }
 }

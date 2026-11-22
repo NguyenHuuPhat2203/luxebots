@@ -96,11 +96,11 @@ export default function Scorecard(p: { apply: (n: number) => void }) {
                 <span>{x.n}. {x.kind}: {x.problem}</span>
                 <small>seen {x.seen} {x.seen === 1 ? "time" : "times"}</small>
                 <small>{x.proposal}</small>
-                <div><button disabled={locked} onClick={() => { lock(); p.apply(x.n); }}>Apply {x.n}</button></div>
+                <div><button type="button" disabled={locked} onClick={() => { lock(); p.apply(x.n); }}>Apply {x.n}</button></div>
               </li>
             ))}
           </ul>
-          <button disabled={!!busy} onClick={() => run("/steer", "steer")}>{label("steer", "Refresh")}</button>
+          <button type="button" disabled={!!busy} onClick={() => run("/steer", "steer")}>{label("steer", "Refresh")}</button>
         </section>
       )}
       {reply && <p className="tab-reply">{reply}</p>}

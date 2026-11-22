@@ -11,10 +11,10 @@ const withCurrent = (list: string[], cur: string) => (list.includes(cur) || cur 
 export default function Models() {
   const { data, error, load } = useResource<Settings>("/api/settings");
   const { busy, reply, run } = useRun("/api/settings", load);
-  const row = (r: RoleSetting) => {
+  const row = (r: RoleSetting, d: Settings) => {
     const model = pick(r.model);
     const effort = pick(r.effort);
-    const models = withCurrent(data!.models.filter((m) => r.codex || m !== "codex"), model);
+    const models = withCurrent(d.models.filter((m) => r.codex || m !== "codex"), model);
     if (r.codex && !models.includes("codex")) models.push("codex");
     return (
       <tr key={r.name}>
@@ -28,7 +28,7 @@ export default function Models() {
         <td>
           <select aria-label={`${r.name} effort`} value={effort} disabled={!!busy || model === "default"} title={model === "default" ? "Pick a model first" : ""} onChange={(e) => run(settingsLine(r.name, model, e.target.value), r.name)}>
             <option value="default">default</option>
-            {withCurrent(data!.efforts, effort).map((x) => <option key={x} value={x}>{x}</option>)}
+            {withCurrent(d.efforts, effort).map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         </td>
       </tr>
@@ -42,7 +42,7 @@ export default function Models() {
           <p className="conn-reach">Default means the model chosen in the composer. Codex only reads, so only roles that only read can use it.</p>
           <table className="grid">
             <thead><tr><th>Role</th><th>Model</th><th>Effort</th></tr></thead>
-            <tbody>{data.roles.map(row)}</tbody>
+            <tbody>{data.roles.map((r) => row(r, data))}</tbody>
           </table>
           <label className="inline">
             Cache

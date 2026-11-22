@@ -196,6 +196,8 @@ button:disabled { cursor: default; opacity: .45; }
 .tool { color: var(--muted); cursor: pointer; margin-top: var(--s-2); transition: color var(--m-out) var(--m-ease); }
 @media (hover: hover) { .tool:hover { color: var(--fg); transition-duration: var(--m-in); } }
 .tool b { color: var(--fg); font-weight: 500; }
+/* a line that opens on click is a button that looks like its line */
+.line-toggle, .line-toggle:hover:not(:disabled), .line-toggle:active:not(:disabled) { display: inline; max-width: 100%; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: inherit; text-align: left; white-space: inherit; cursor: pointer; }
 .tool pre { margin: var(--s-2) 0 var(--s-2) 20px; padding: var(--s-2) var(--s-3); background: var(--surface-2); border-radius: var(--r-sm); color: var(--muted); overflow-x: auto; font: 12px/1.5 var(--mono); }
 .role { font-weight: 500; font-family: var(--mono); font-size: 12px; }
 .r-business-analyst { color: var(--blue); } .r-ai-engineer { color: var(--yellow); }
@@ -323,7 +325,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 .agent.running { border-left-color: var(--accent); }
 .agent.done { border-left-color: var(--success); }
 .agent.failed { border-left-color: var(--danger); }
-.agent-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); cursor: pointer; }
+.agent-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); cursor: pointer; width: 100%; height: auto; border: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; }
 .agent-head b { font-weight: 500; }
 .agent-desc { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-status { color: var(--dim); font: 12px var(--mono); white-space: nowrap; display: inline-flex; align-items: center; }

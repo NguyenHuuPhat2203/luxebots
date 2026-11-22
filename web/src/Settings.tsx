@@ -20,14 +20,16 @@ export default function Settings(p: {
 }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => list.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus(), []); // on open: into the sheet
+  const { close } = p;
   useEffect(() => {
+    // Escape closes the innermost thing first: a popover (`useDismiss`), the chat's input and a command box handle it
+    // and mark it (`preventDefault`) before it bubbles here; the sheet closes only on a key nobody took.
     const away = (e: KeyboardEvent) => {
-      // Escape belongs to the chat's input (it closes the palette) and to an open popover (focus may sit on its trigger)
-      if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.(".composer, .bell-pop") && !document.querySelector(".bell-pop")) p.close();
+      if (e.key === "Escape" && !e.defaultPrevented) close();
     };
-    document.addEventListener("keydown", away, true); // capture: before a popover closes itself
-    return () => document.removeEventListener("keydown", away, true);
-  }, [p.close]); // eslint-disable-line react-hooks/exhaustive-deps
+    window.addEventListener("keydown", away);
+    return () => window.removeEventListener("keydown", away);
+  }, [close]);
   const shown = TABS.filter((t) => !p.gone.includes(t) && (t !== "connections" || p.conns));
   const tab = shown.includes(p.tab) ? p.tab : shown[0];
   return (
@@ -47,10 +49,10 @@ export default function Settings(p: {
           }}
         >
           {shown.map((t) => (
-            <button key={t} id={`tab-${t}`} role="tab" aria-selected={t === tab} aria-controls="settings-panel" tabIndex={t === tab ? 0 : -1} onClick={() => p.setTab(t)}>{TAB_NAMES[t]}</button>
+            <button type="button" key={t} id={`tab-${t}`} role="tab" aria-selected={t === tab} aria-controls="settings-panel" tabIndex={t === tab ? 0 : -1} onClick={() => p.setTab(t)}>{TAB_NAMES[t]}</button>
           ))}
         </div>
-        <button onClick={p.close}>Close</button>
+        <button type="button" onClick={p.close}>Close</button>
       </header>
       <div className="settings-body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === "account" && <Account />}

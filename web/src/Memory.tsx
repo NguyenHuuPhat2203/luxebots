@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { useDismiss } from "./Bell";
-import { ago } from "./ChatList";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
+import { ago, post, useDismiss } from "./shared";
 
 type File = { name: string; text: string; updated: number };
 type Fact = { id: number; text: string; about: string[]; by: string; source: string; stale: string[]; waiting: boolean };
@@ -20,15 +19,15 @@ export default function Memory(p: { ping: object | null }) {
   const [edit, setEdit] = useState<{ name: string; text: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const r = await fetch("/api/memory");
     if (!r.ok) return;
     const body = await r.json();
     setFiles(body.files);
     setFacts(body.facts ?? []);
-  };
+  }, []);
   const forget = async (id: number) => {
-    await fetch(`/api/memory/facts/${id}/forget`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    await post(`/api/memory/facts/${id}/forget`, {});
     load();
   };
   const drop = async (id: number) => {
@@ -45,7 +44,7 @@ export default function Memory(p: { ping: object | null }) {
     if (!p.ping) return;
     load(); // a bare /memory
     setOpen(true);
-  }, [p.ping]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.ping, load]);
 
   const save = async () => {
     if (!edit) return;
@@ -62,7 +61,7 @@ export default function Memory(p: { ping: object | null }) {
 
   return (
     <div className="bell" ref={box}>
-      <button
+      <button type="button"
         title="What the agents remember"
         aria-label="Agent memory"
         aria-expanded={open}
@@ -82,9 +81,9 @@ export default function Memory(p: { ping: object | null }) {
               <strong>{edit.name}</strong>
               <textarea value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} rows={12} spellCheck={false} />
               <div>
-                <button onClick={() => setEdit(null)}>Back</button>
-                <button onClick={remove}>Delete</button>
-                <button className="primary" onClick={save}>Save</button>
+                <button type="button" onClick={() => setEdit(null)}>Back</button>
+                <button type="button" onClick={remove}>Delete</button>
+                <button type="button" className="primary" onClick={save}>Save</button>
               </div>
             </div>
           ) : (
@@ -97,8 +96,8 @@ export default function Memory(p: { ping: object | null }) {
                   {f.stale.length > 0 && <small className="chip" title={f.stale.join("\n")}>changed since</small>}
                   {f.waiting && <small className="chip">waiting</small>}
                   <div>
-                    <button onClick={() => forget(f.id)}>Forget</button>
-                    <button onClick={() => drop(f.id)}>Delete</button>
+                    <button type="button" onClick={() => forget(f.id)}>Forget</button>
+                    <button type="button" onClick={() => drop(f.id)}>Delete</button>
                   </div>
                 </li>
               ))}
@@ -106,7 +105,7 @@ export default function Memory(p: { ping: object | null }) {
               {files.length === 0 && <li className="none">Nothing yet. Agents note here what they learn about the project and about you; you can correct or delete anything.</li>}
               {files.map((f) => (
                 <li key={f.name}>
-                  <button onClick={() => setEdit({ name: f.name, text: f.text })}>
+                  <button type="button" onClick={() => setEdit({ name: f.name, text: f.text })}>
                     <span>{f.name}</span>
                     <small>{about(f.text)}</small>
                     <time>{ago(f.updated)}</time>

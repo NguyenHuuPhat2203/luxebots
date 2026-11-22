@@ -4,7 +4,7 @@ import { EFFORTS, MODELS, OPENS, type Opens } from "./types";
 
 export type Pick = { model: string; effort: string };
 export const stored = (): Pick => ({
-  model: localStorage.getItem("model") ?? MODELS[0].id,
+  model: localStorage.getItem("model") ?? "auto",
   effort: localStorage.getItem("effort") ?? "auto",
 });
 
@@ -71,18 +71,22 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
     <div className="composer">
       {box && <CommandBox key={box} box={box} features={p.features} waiting={p.waiting} run={(t) => p.onSend(t, pick)} close={() => { setBox(null); input.current?.focus(); }} />}
       {hits.length > 0 && (
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the input's onKeyDown moves the choice
         <ul className="palette" role="listbox">
           {hits.map(([c, help], i) => (
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+            // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the input's keys choose
             <li key={c} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""} onMouseDown={(e) => { e.preventDefault(); choose(c); }}>
               <b>{c}</b><span>{help}</span>
             </li>
           ))}
         </ul>
       )}
-      <select className="role-pick" value={pick.model} onChange={(e) => setPick({ ...pick, model: e.target.value })}>
+      <select className="role-pick" aria-label="Model" value={pick.model} onChange={(e) => setPick({ ...pick, model: e.target.value })}>
+        <option value="auto">auto</option>
         {MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
-      <select className="role-pick" value={pick.effort} onChange={(e) => setPick({ ...pick, effort: e.target.value })}>
+      <select className="role-pick" aria-label="Effort" value={pick.effort} onChange={(e) => setPick({ ...pick, effort: e.target.value })}>
         {EFFORTS.map((e) => <option key={e} value={e}>{e}</option>)}
       </select>
       <input
@@ -92,17 +96,22 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
         placeholder="Ask the team, or type / for commands"
         onChange={(e) => { setText(e.target.value); setCur(0); }}
         onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            // The input owns its Escape: it closes the palette and never the Settings sheet, which leaves a handled key alone.
+            e.preventDefault();
+            if (hits.length > 0) setText("");
+            return;
+          }
           if (hits.length > 0) {
             if (e.key === "ArrowDown") { e.preventDefault(); setCur((cur + 1) % hits.length); return; }
             if (e.key === "ArrowUp") { e.preventDefault(); setCur((cur + hits.length - 1) % hits.length); return; }
-            if (e.key === "Tab" && Object.hasOwn(OPENS, hits[cur][0])) { e.preventDefault(); setText(hits[cur][0] + " "); return; } // Tab: type arguments; Enter opens the UI
+            if (e.key === "Tab" && Object.hasOwn(OPENS, hits[cur][0])) { e.preventDefault(); setText(`${hits[cur][0]} `); return; } // Tab: type arguments; Enter opens the UI
             if (e.key === "Tab" || (e.key === "Enter" && hits[cur][0] !== text)) { e.preventDefault(); choose(hits[cur][0]); return; }
-            if (e.key === "Escape") { setText(""); return; }
           }
           if (e.key === "Enter") send();
         }}
       />
-      <button onClick={send}>Send</button>
+      <button type="button" onClick={send}>Send</button>
     </div>
   );
 }

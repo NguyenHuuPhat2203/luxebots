@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { subagentDone } from "./feed";
 import type { PlanTask, Trace } from "./types";
 
 const W = 190, H = 34, GX = 22, GY = 10, PAD = 8;
@@ -9,9 +10,10 @@ export type Node = { id: string; role: string; label?: string; meta?: string; de
 function layout(nodes: Node[]) {
   const col = new Map<string, number>();
   const depth = (id: string): number => {
-    if (col.has(id)) return col.get(id)!;
+    const known = col.get(id);
+    if (known !== undefined) return known;
     const t = nodes.find((x) => x.id === id);
-    const d = t && t.depends_on.length ? 1 + Math.max(...t.depends_on.map(depth)) : 0;
+    const d = t?.depends_on.length ? 1 + Math.max(...t.depends_on.map(depth)) : 0;
     col.set(id, d);
     return d;
   };
@@ -33,6 +35,7 @@ export function DagView({ nodes }: { nodes: Node[] }) {
   const height = PAD * 2 + rows * H + (rows - 1) * GY;
   return (
     <svg className="dag" viewBox={`0 0 ${width} ${height}`} style={{ width: "100%", maxWidth: width, height: "auto", display: "block" }}>
+      <title>Task graph</title>
       <defs>
         <marker id="arr" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M0 0L10 5L0 10z" fill="var(--muted)" />
@@ -44,19 +47,20 @@ export function DagView({ nodes }: { nodes: Node[] }) {
           if (!a || !b) return null;
           const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
           const mx = (x1 + x2) / 2;
-          return <path key={d + ">" + t.id} className="edge" d={`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`} markerEnd="url(#arr)" />;
+          return <path key={`${d}>${t.id}`} className="edge" d={`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`} markerEnd="url(#arr)" />;
         }),
       )}
       {nodes.map((t) => {
-        const p = pos.get(t.id)!;
+        const p = pos.get(t.id);
+        if (!p) return null;
         const label = t.label ?? t.id;
         return (
-          <svg key={t.id} className={"node " + t.status} x={p.x} y={p.y} width={W} height={H}>
-            <title>{`${label} · ${t.role} · ${t.status}${t.meta ? " · " + t.meta : ""}`}</title>
+          <svg key={t.id} className={`node ${t.status}`} x={p.x} y={p.y} width={W} height={H}>
+            <title>{`${label} · ${t.role} · ${t.status}${t.meta ? ` · ${t.meta}` : ""}`}</title>
             <rect x="1" y="1" width={W - 2} height={H - 2} rx="10" />
-            <text x="8" y="14" className="nid">{label.length > 18 ? label.slice(0, 17) + "…" : label}</text>
+            <text x="8" y="14" className="nid">{label.length > 18 ? `${label.slice(0, 17)}…` : label}</text>
             <text x="8" y="27" className="nmeta">
-              <tspan className={"r-" + t.role}>{t.role}</tspan>  {t.meta ?? t.status}
+              <tspan className={`r-${t.role}`}>{t.role}</tspan>  {t.meta ?? t.status}
             </text>
           </svg>
         );
@@ -65,7 +69,6 @@ export function DagView({ nodes }: { nodes: Node[] }) {
   );
 }
 
-const TERMINAL: Record<string, true> = { completed: true, failed: true, killed: true, stopped: true };
 type Usage = { status?: string; total_tokens?: number; duration_ms?: number; tool_uses?: number };
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
@@ -77,17 +80,18 @@ export const LeadDag = memo(function LeadDag(p: { calls: Trace[]; tasks: Map<str
   const turnCost = (p.turn?.input as { cost_usd?: number; tokens?: number } | undefined) ?? {};
   const nodes: Node[] = [{ id: "developer", role: "software-engineer", depends_on: [], status: p.busy ? "running" : "done", meta: p.turn ? p.turn.text : "thinking…" }];
   for (const c of p.calls) {
+    if (!c.call) continue; // every Agent call has an id; the type does not know
     const name = (c.input as { subagent_type?: string } | undefined)?.subagent_type ?? "agent";
-    const u = (p.tasks.get(c.call!)?.input as Usage | undefined) ?? {};
-    const r = p.results.get(c.call!);
-    const done = !!TERMINAL[u.status ?? ""] || (!!r && (r.input as { async?: boolean } | null)?.async !== true);
+    const task = p.tasks.get(c.call);
+    const u = (task?.input as Usage | undefined) ?? {};
+    const done = subagentDone(task, p.results.get(c.call));
     const failed = done && !!u.status && u.status !== "completed";
     const parts: string[] = [];
     if (u.total_tokens) parts.push(`${k(u.total_tokens)} tok`);
     if (u.duration_ms) parts.push(`${Math.round(u.duration_ms / 1000)}s`);
     if (u.total_tokens && turnCost.cost_usd && turnCost.tokens) parts.push(`≈$${((turnCost.cost_usd * u.total_tokens) / turnCost.tokens).toFixed(3)}`);
     nodes.push({
-      id: c.call!,
+      id: c.call,
       role: name,
       label: (c.input as { description?: string } | undefined)?.description ?? name,
       depends_on: ["developer"],

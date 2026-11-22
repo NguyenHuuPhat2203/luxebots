@@ -35,9 +35,10 @@ export default function AskCard(p: {
   const [rejecting, setRejecting] = useState(false);
   const picks = useRef<HTMLUListElement>(null);
   // a new gate takes focus unless the human is mid-sentence in the composer
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on mount only; a gate that turns live later does not take focus
   useEffect(() => {
     if (p.live && !document.querySelector<HTMLInputElement>("input.req")?.value) picks.current?.focus();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
   const [done, setDone] = useState<null | boolean>(null);
   const [open, setOpen] = useState(!p.live);
   const [edit, setEdit] = useState<string | null>(null); // null = not editing
@@ -60,22 +61,22 @@ export default function AskCard(p: {
   const choose = (i: number) => (i === 0 ? parsed !== null && go(true) : setRejecting(true));
   const options = [edit !== null ? "Approve edited" : "Approve", "Reject"];
   return (
-    <div className={"ask" + (off ? " off" : "")}>
+    <div className={`ask${off ? " off" : ""}`}>
       <div className="ask-title">
         <span>
-          <span className="ask-gate">{p.fid ? p.fid + " · " : ""}{p.gate}</span>
+          <span className="ask-gate">{p.fid ? `${p.fid} · ` : ""}{p.gate}</span>
           {TITLE[p.gate] ?? "Your decision is needed"}
         </span>
         {done !== null ? (
           <span className="ask-stamp">{done ? "Approved" : "Rejected"}</span>
         ) : (
-          !off && <button className="edit" onClick={() => setOpen(!open)}>{open ? "less" : "details"}</button>
+          !off && <button type="button" className="edit" onClick={() => setOpen(!open)}>{open ? "less" : "details"}</button>
         )}
       </div>
       {open && (edit === null ? (
         <pre className="ask-text">{p.text}</pre>
       ) : (
-        <textarea className={"ask-edit" + (parsed === null ? " bad" : "")} value={edit} onChange={(e) => setEdit(e.target.value)} />
+        <textarea className={`ask-edit${parsed === null ? " bad" : ""}`} value={edit} onChange={(e) => setEdit(e.target.value)} />
       ))}
       {parsed === null && <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>}
       {open && seen && (
@@ -93,7 +94,7 @@ export default function AskCard(p: {
       )}
       {open && !off && p.data && editable && (
         <div className="ask-row">
-          <button className="edit" onClick={() => setEdit(edit === null ? JSON.stringify(p.data, null, 2) : null)}>
+          <button type="button" className="edit" onClick={() => setEdit(edit === null ? JSON.stringify(p.data, null, 2) : null)}>
             {edit === null ? "Edit" : "Discard edits"}
           </button>
         </div>
@@ -101,11 +102,14 @@ export default function AskCard(p: {
       {!off && qs.length > 0 && (
         <ol className="ask-qs">
           {qs.map((q, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: questions have no id, and `picked` is kept by their place
             <li key={i}>
               <span>{q.question}</span>
               <span className="ask-opts" role="radiogroup" aria-label={q.question}>
                 {q.options.map((o, j) => (
-                  <button key={j} role="radio" aria-checked={picked[i] === j} className={j === q.recommended ? "rec" : ""}
+                  // biome-ignore lint/suspicious/noArrayIndexKey: options are plain strings that can repeat, and `picked` holds their place
+                  // biome-ignore lint/a11y/useSemanticElements: a styled toggle button; a native radio input would need its own look
+                  <button type="button" key={j} role="radio" aria-checked={picked[i] === j} className={j === q.recommended ? "rec" : ""}
                     title={j === q.recommended ? "Recommended" : undefined} onClick={() => setPicked(picked.map((x, k) => (k === i ? j : x)))}>
                     {o}
                   </button>
@@ -117,6 +121,7 @@ export default function AskCard(p: {
       )}
       {!off && (rejecting ? (
         <input
+          // biome-ignore lint/a11y/noAutofocus: the box opens on the human's Reject and its one field takes focus
           autoFocus
           className="ask-reject"
           placeholder="What should change? (Enter sends, Esc back)"
@@ -124,12 +129,13 @@ export default function AskCard(p: {
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && reason.trim()) go(false);
-            if (e.key === "Escape") { setRejecting(false); setTimeout(() => picks.current?.focus()); }
+            if (e.key === "Escape") { e.preventDefault(); setRejecting(false); setTimeout(() => picks.current?.focus()); }
           }}
         />
       ) : (
         <ul
           className="picks"
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
           role="listbox"
           tabIndex={0}
           ref={picks}
@@ -140,6 +146,8 @@ export default function AskCard(p: {
           }}
         >
           {options.map((o, i) => (
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+            // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
             <li key={o} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
               onMouseEnter={() => setCur(i)} onMouseDown={(e) => { e.preventDefault(); choose(i); }}>
               <b>{o}</b>

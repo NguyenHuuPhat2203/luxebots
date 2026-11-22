@@ -13,7 +13,8 @@ export default function Office(p: { subscribe: Subscribe; rate: RateLimit | null
   const stage = useRef<Stage | null>(null);
 
   useEffect(() => {
-    const el = mount.current!;
+    const el = mount.current;
+    if (!el) return;
     const s = new Stage(el, matchMedia("(prefers-reduced-motion: reduce)").matches);
     stage.current = s;
     const director = new Director();

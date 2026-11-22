@@ -40,7 +40,7 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 **Bộ nhớ** (2026-11-17, `Memory.tsx`): nút sách mở popover có hai phần. Phần **Facts** (chỉ hiện khi có fact, 2026-11-20) liệt kê fact sống của đồ thị bộ nhớ, mới trước: id, câu, `about`, ai ghi, nguồn; huy hiệu chữ `changed since` (file nguồn đã đổi) hoặc `waiting` (chờ cổng); hai nút chữ `Forget` (đóng fact, giữ làm lịch sử) và `Delete` (xoá hẳn, có hỏi `confirm`), gọi `POST /api/memory/facts/{id}/forget` và `DELETE /api/memory/facts/{id}`. Phần dưới là danh sách file auto memory, sửa hoặc xoá từng file; xem "Bộ nhớ của agent" trong [agents.md](agents.md).
 
-**Settings** (2026-11-22, `Settings.tsx`, `App.tsx`): nút bánh răng (và nút phích cắm, mở thẳng tab Connections) mở một tấm che lên sân khấu (`.settings`, `inset` 12px, trên office và HUD); khung chat bên phải vẫn dùng được. Đóng bằng nút Close hoặc Escape (không đóng khi Escape gõ trong ô composer, nơi nó đóng palette, khi Escape đến từ trong một popover, hay khi còn popover nào đang mở: Escape đó đóng popover). Năm tab, mỗi tab tải khi được mở và sau mỗi thao tác:
+**Settings** (2026-11-22, `Settings.tsx`, `App.tsx`): nút bánh răng (và nút phích cắm, mở thẳng tab Connections) mở một tấm che lên sân khấu (`.settings`, `inset` 12px, trên office và HUD); khung chat bên phải vẫn dùng được. Đóng bằng nút Close hoặc Escape; Escape đóng thứ ở trong cùng trước: popover (`useDismiss` nghe ở `document`, pha capture, và gọi `preventDefault()` khi đóng), ô composer và hộp lệnh (cũng `preventDefault()`: Escape gõ trong composer chỉ đóng palette, không bao giờ đóng Settings), rồi mới tới Settings, nghe ở `window`, pha bubble, và bỏ qua phím đã `defaultPrevented`. Không dựa vào tên class CSS. Năm tab, mỗi tab tải khi được mở và sau mỗi thao tác:
 
 | Tab | GET | Gửi (`POST {command}` → `{reply, status}`) |
 |---|---|---|
@@ -52,7 +52,7 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 - Tab ẩn nếu server không cho: App hỏi một lần khi tải trang `/api/account`, `/api/settings`, `/api/routines`, 403 (không phải admin của company server) hoặc 404 (company server) thì bỏ tab; Connections ẩn khi `GET /api/connections` là 404. Lệnh trơn mà tab của nó bị ẩn thì không mở gì mà gửi dòng trơn qua chat như trước (vd. `/status` của người không phải admin).
 - Tab chỉ gửi đúng dòng lệnh người ta gõ tay, không ghi vào chat, không ghi log. Dòng ghép từ form nằm ở `lines.ts` (`settingsLine`, `routineLine`; test `tests/web_lines.test.ts`).
-- Ô bí mật (API key, URL Slack): `type=password`, `autocomplete=off`, xoá trước khi gửi, không vào `localStorage`. Lỗi mạng thành dòng trả lời của tab (`shared.tsx` `useRun`), không ném lên console. Nút đang chạy bị khoá và hiện `working…` tới khi có trả lời.
+- Ô bí mật (API key, URL Slack): `type=password`, `autocomplete=off`, xoá trước khi gửi, không vào `localStorage`. Lỗi mạng thành dòng trả lời của tab (`shared.tsx` `useRun`), không ném lên console. Mỗi thẻ Telegram/Discord cũng chạy qua `useRun`: nút khoá tới khi có câu trả lời, lỗi của server (`error`) hiện dưới thẻ. Nút đang chạy bị khoá và hiện `working…` tới khi có trả lời.
 - Account: đang đăng nhập hay không, bằng gì, email, quota. Chưa đăng nhập thì sau Use subscription hiện link đăng nhập (từ câu trả lời) và ô code. Không bao giờ hiện key.
 - Models: bảng mọi vai trò và subagent, ô model (mặc định, các model server cho, `codex` chỉ cho vai trò server báo `codex: true` = vai trò này được dùng Codex; model đang lưu mà không có trong danh sách vẫn hiện), ô effort (khoá khi model là mặc định, vì lệnh cần model), ô cache.
 - Connections: thẻ Telegram, Discord (như dưới đây) và thẻ **Outlook inbox**: nguồn (Microsoft, mock, chưa cài), hộp thư, giờ digest, số ngày giữ, Slack có hay không (không bao giờ URL), chi phí; nút Setup (client id, tenant id), Use mock, Sign in (mở trình duyệt trên máy chạy server), Turn on/off, Skip và Remove người gửi, Keep n ngày, Slack (password) và Off, **Fetch now** gửi `/inbox` vào chat `web:inbox` như gõ ở đó rồi chuyển sang chat đó (nút khoá vài giây sau mỗi lần bấm, tránh gửi đôi).
@@ -66,7 +66,7 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 **Menu ⋯ của chat** (`ChatList.tsx`): cạnh nút New chat, một popover cho chat đang mở; mỗi mục gửi qua chat như gõ ở đó: New session (`/new`), Compact (`/compact`), Clear history (`/clear`, hỏi `confirm`), Save as skill (`/learn`).
 
-Các popover (tìm, bộ nhớ, ⋯, chuông) đóng cùng một cách: bấm ra ngoài hoặc Esc (`useDismiss` trong `Bell.tsx`).
+Các popover (tìm, bộ nhớ, ⋯, chuông) đóng cùng một cách: bấm ra ngoài hoặc Esc (`useDismiss` trong `shared.tsx`, cùng chỗ với `ago`, `initialTheme` và `post`, đoạn POST JSON dùng chung).
 
 ## Icon = asset
 
@@ -105,6 +105,7 @@ Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặ
   - `AgentCard` (avatar, mô tả, dot nhấp nháy + bước đang làm, 2 bước gần nhất, kết quả),
   - `TeamStrip` ở lobby (lead + team, sáng khi đang chạy, ✓ khi xong),
   - dòng mới trượt vào (`rise`), card đang chạy "thở" (`breathe`); tắt khi `prefers-reduced-motion`.
+  - dòng bấm được để mở (đầu card `AgentCard` và `FeatureRun`, dòng `tool_use` và `tool_result` dài của `Transcript`) là `<button>` có `aria-expanded`, dùng được bằng bàn phím; hai ô chọn model và effort của composer có `aria-label`.
 
 ## Delta song song
 
@@ -113,7 +114,7 @@ UI gộp delta theo (feature, role), tìm ngược dòng live gần nhất.
 ## Lịch sử
 
 Mọi message UI (trừ `delta`, `state`, `decision`) ghi bảng `log` trong `events.db` kèm `id`; `GET /api/log?channel=<chat hoặc fid>`.
-UI nạp một lần/kênh, dedupe theo `id` với SSE.
+UI nạp một lần/kênh, dedupe theo `id` với SSE; lịch sử đứng trước tin live. Nạp lỗi (server khởi động lại, không phải 200, thân không phải JSON) thì gỡ dấu "đã nạp" của kênh, lần chọn kế tiếp hỏi lại. SSE, lịch sử và `refresh` nằm trong hook `useFeed()` (`useFeed.ts`); phần thuần (`merge`, `withHistory`, `loadHistory`, `subagents`, `subagentDone`, quy tắc "subagent đã xong" dùng chung cho `App`, `AgentCard`, `Dag`) nằm ở `feed.ts`, không React, kiểm bằng node (`tests/web_feed.test.ts`).
 Restart server không mất transcript.
 
 ## Chuông: hộp "cần anh"

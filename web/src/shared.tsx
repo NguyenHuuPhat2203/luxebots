@@ -1,10 +1,55 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
 /** Plain text with http(s) URLs turned into links (login URL, PR links). */
 export function linkify(text: string) {
   return text.split(/(https?:\/\/\S+)/).map((part, i) =>
-    /^https?:\/\//.test(part) ? <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a> : part,
+    /^https?:\/\//.test(part) ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string have no id but their place
+      <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a>
+    ) : (
+      part
+    ),
   );
+}
+
+/** POST `body` as JSON. */
+export const post = (url: string, body: unknown) =>
+  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+/** How long ago a unix-seconds time was: `now`, `5m`, `3h`, `2d`. */
+export const ago = (t: number) => {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
+};
+
+export type Theme = "dark" | "light";
+/** Bright unless the human picked dark with the toggle (the older "theme" key was written on every
+ *  load, so it never recorded a choice). */
+export const initialTheme = (): Theme => (localStorage.getItem("theme-pick") as Theme | null) ?? "light";
+
+/** A popover's dismissal: while `open`, a click outside `box` or Escape calls `close` (the latest one, so it may
+ *  read fresh state). Escape is the innermost layer's: the listener runs first (capture) and marks the key handled
+ *  (`preventDefault`), which the Settings sheet and the chat's input read as "not mine". */
+export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, close: () => void) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) latest.current();
+    };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      latest.current();
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", onEscape, true);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", onEscape, true);
+    };
+  }, [open, box]);
 }
 
 /** What a tab's GET said: its body, or why it has none (`gone`: 403 or 404, the server does not offer this tab). */
@@ -54,7 +99,7 @@ export function useRun(url: string, reload: () => void) {
     if (busy) return;
     setBusy(key);
     try {
-      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }) });
+      const r = await post(url, { command });
       const body = await r.json().catch(() => ({}));
       setReply(String(r.ok ? (body.reply ?? "") : (body.error ?? `error ${r.status}`)));
     } catch {

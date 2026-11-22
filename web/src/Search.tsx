@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useDismiss } from "./Bell";
-import { ago } from "./ChatList";
 import Icon from "./Icon";
+import { ago, useDismiss } from "./shared";
 import type { Chat, Feature } from "./types";
 
 type Hit = { channel: string; id: number; role: string | null; text: string; at: number | null };
@@ -55,17 +54,18 @@ export default function Search(p: { chats: Chat[]; features: Feature[]; open: (c
 
   return (
     <div className="bell" ref={box}>
-      <button title="Search chats" aria-label="Search chats" aria-expanded={shown} onClick={() => (shown ? close() : setShown(true))}>
+      <button type="button" title="Search chats" aria-label="Search chats" aria-expanded={shown} onClick={() => (shown ? close() : setShown(true))}>
         <Icon name="search" />
       </button>
       {shown && (
         <div className="bell-pop search">
+          {/* biome-ignore lint/a11y/noAutofocus: the popover opens on the human's click and its one field takes focus */}
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every chat and feature" aria-label="Search" />
           <ul className="bell-list">
             {q.trim().length >= 2 && hits.length === 0 && <li className="none">No match.</li>}
             {hits.map((h) => (
               <li key={h.id}>
-                <button
+                <button type="button"
                   onClick={() => {
                     close();
                     p.open(owner(h), h.id);

@@ -32,7 +32,7 @@ export const fmtSecs = (ms: number) => {
 const short = (s: string) => {
   s = s.trim().split("\n")[0];
   if (/^[^\s]*[\\/][^\s]*$/.test(s)) s = s.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || s;
-  return s.length > 24 ? s.slice(0, 23) + "…" : s;
+  return s.length > 24 ? `${s.slice(0, 23)}…` : s;
 };
 
 const FETCH: Record<string, true> = Object.fromEntries(
@@ -132,7 +132,10 @@ export class Director {
 
   private fig(id: string, role: string, sub: boolean): Fig {
     let f = this.figs.get(id);
-    if (!f) this.figs.set(id, (f = { role, sub, inflight: new Map(), thinking: false, err: null, done: false, summary: null, progress: null, last: 0, idle: false, icon: null, labelKey: "null" }));
+    if (!f) {
+      f = { role, sub, inflight: new Map(), thinking: false, err: null, done: false, summary: null, progress: null, last: 0, idle: false, icon: null, labelKey: "null" };
+      this.figs.set(id, f);
+    }
     return f;
   }
 
@@ -144,11 +147,10 @@ export class Director {
       out.push({ fig: id, role: f.role, sub: f.sub, action: { kind: "status", icon } });
     }
     let label: Label | null = null;
+    const c = f.sub ? undefined : [...f.inflight.values()].at(-1);
     if (f.sub) label = f.progress ? { text: f.progress } : null;
-    else if (f.inflight.size) {
-      const c = [...f.inflight.values()].at(-1)!;
-      label = { text: `${c.tool} ${c.text}`.trim(), since: c.at };
-    } else if (f.summary) label = { text: f.summary, fade: true };
+    else if (c) label = { text: `${c.tool} ${c.text}`.trim(), since: c.at };
+    else if (f.summary) label = { text: f.summary, fade: true };
     const key = JSON.stringify(label);
     if (key !== f.labelKey) {
       f.labelKey = key;
@@ -158,13 +160,15 @@ export class Director {
 
   /** The subagent run ends: it walks out (showing an error mark first if it failed). */
   private leave(call: string, failed: boolean, out: Cue[]) {
-    const id = "sub:" + call, role = this.calls.get(call)!;
+    // biome-ignore lint/style/noNonNullAssertion: a subagent ends after its Agent call, which recorded its name
+    const id = `sub:${call}`, role = this.calls.get(call)!;
     const f = this.fig(id, role, true);
     if (failed) {
-      const owner = this.figs.get(this.owners.get(call) ?? "");
+      const ownerId = this.owners.get(call) ?? "";
+      const owner = this.figs.get(ownerId);
       if (owner) {
         owner.err = "tool";
-        this.sync(this.owners.get(call)!, owner, out);
+        this.sync(ownerId, owner, out);
       }
       f.err = "tool";
     }
@@ -181,15 +185,16 @@ export class Director {
       const st = input?.status ?? "";
       if (TERMINAL[st]) this.leave(m.call, !!FAILED[st], out);
       else if (m.text) {
-        const f = this.fig("sub:" + m.call, this.calls.get(m.call)!, true);
+        // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
+        const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
         f.progress = m.text;
-        out.push({ fig: "sub:" + m.call, role: f.role, sub: true, action: { kind: "say", text: m.text } });
-        this.sync("sub:" + m.call, f, out);
+        out.push({ fig: `sub:${m.call}`, role: f.role, sub: true, action: { kind: "say", text: m.text } });
+        this.sync(`sub:${m.call}`, f, out);
       }
       return;
     }
     const subRole = m.parent ? this.calls.get(m.parent) : undefined;
-    const fig = m.parent ? "sub:" + m.parent : m.role;
+    const fig = m.parent ? `sub:${m.parent}` : m.role;
     const role = subRole ?? m.role;
     const sub = !!m.parent;
     if (m.parent && !subRole) return; // step of an unknown subagent
@@ -227,7 +232,7 @@ export class Director {
           this.calls.set(m.call, name);
           this.owners.set(m.call, fig);
           cue({ kind: "type" });
-          out.push({ fig: "sub:" + m.call, role: name, sub: true, action: { kind: "enter" } });
+          out.push({ fig: `sub:${m.call}`, role: name, sub: true, action: { kind: "enter" } });
         } else if (FETCH[tool]) cue({ kind: "fetch" });
         else if (WRITE[tool]) cue({ kind: "write" });
         else cue({ kind: "type" });

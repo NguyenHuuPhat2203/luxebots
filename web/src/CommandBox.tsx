@@ -7,8 +7,8 @@ import { ROLES } from "./types";
 export const BOXES = ["/agents", "/delete", "/approve", "/reject"] as const;
 export type Box = (typeof BOXES)[number];
 
-/** `run` is sent when picked; `then` opens the next step (both: send, then ask more). */
-type Opt = { label: string; hint?: string; run?: string; then?: Step };
+/** `run` is sent when picked; `next` opens the next step (both: send, then ask more). */
+type Opt = { label: string; hint?: string; run?: string; next?: Step };
 type Step = { title: string; options?: Opt[]; input?: { placeholder: string; secret?: boolean; run: (v: string) => string } };
 
 /** A feature waiting at a gate, as listed by GET /api/features. */
@@ -20,7 +20,7 @@ function first(box: Box, features: string[], waiting: Waiting[]): Step {
     case "/agents":
       return { title: "agents", options: [
         { label: "list", hint: "custom personas in .luxebots/agents/", run: "/agents" },
-        { label: "copy a template", hint: "duplicate a built-in persona to edit", then: { title: "role",
+        { label: "copy a template", hint: "duplicate a built-in persona to edit", next: { title: "role",
           options: ROLES.map((r) => ({ label: r, run: `/agents copy ${r}` })) } },
       ] };
     case "/approve":
@@ -28,7 +28,7 @@ function first(box: Box, features: string[], waiting: Waiting[]): Step {
         options: waiting.map((w) => ({ label: slip(w), run: `/approve ${w.id}` })) };
     case "/reject":
       return { title: waiting.length ? "feature to send back" : "no feature is waiting for a decision",
-        options: waiting.map((w) => ({ label: slip(w), then: { title: "what to change", input: { placeholder: "what to change", run: (v) => `/reject ${w.id} ${v}` } } })) };
+        options: waiting.map((w) => ({ label: slip(w), next: { title: "what to change", input: { placeholder: "what to change", run: (v) => `/reject ${w.id} ${v}` } } })) };
     case "/delete":
       return { title: "feature to wipe and restart", options: features.map((f) => ({ label: f, run: `/delete ${f}` })) };
   }
@@ -51,8 +51,8 @@ export default function CommandBox(p: { box: Box; features: string[]; waiting: W
   };
   const choose = (o: Opt) => {
     if (o.run) p.run(o.run);
-    if (!o.then) return p.close();
-    setStack([...stack, { label: o.label, step: o.then }]);
+    if (!o.next) return p.close();
+    setStack([...stack, { label: o.label, step: o.next }]);
     setCur(0);
   };
   const submit = () => {
@@ -83,6 +83,7 @@ export default function CommandBox(p: { box: Box; features: string[]; waiting: W
       </div>
       {step.input ? (
         <input
+          // biome-ignore lint/a11y/noAutofocus: the box opens on the human's choice and its one field takes focus
           autoFocus
           type={step.input.secret ? "password" : "text"}
           autoComplete="off"
@@ -93,13 +94,16 @@ export default function CommandBox(p: { box: Box; features: string[]; waiting: W
           aria-label={step.title}
         />
       ) : opts.length ? (
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the box's own onKeyDown moves the choice
         <ul className="picks" role="listbox">
           {opts.map((o, i) => (
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+            // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the box's keys choose
             <li key={o.label} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
               onMouseEnter={() => setCur(i)} onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
               <b>{o.label}</b>
               {o.hint && <span>{o.hint}</span>}
-              {o.then && <i className="more"><Icon name="chevron-right" /></i>}
+              {o.next && <i className="more"><Icon name="chevron-right" /></i>}
             </li>
           ))}
         </ul>

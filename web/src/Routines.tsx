@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { DAYS, KINDS, routineLine, type Kind, type When } from "./lines";
+import { DAYS, KINDS, type Kind, routineLine, type When } from "./lines";
 import { useResource, useRun } from "./shared";
-import type { Routine } from "./types";
+import { MODELS, type Routine } from "./types";
 
-const MODELS = ["default", "sonnet", "opus", "haiku"];
+const ROUTINE_MODELS = ["default", ...MODELS.map((m) => m.alias)];
 const WHAT: Record<Kind, string> = { custom: "What to look at", cleanup: "", report: "How to write it (optional)", news: "Topic", memory: "" };
 const NEW: When = { every: "daily", day: "mon", time: "09:00", n: "30", unit: "m" };
 const stamp = (iso: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "never");
@@ -50,9 +50,9 @@ export default function Routines() {
             <dt>Cost</dt><dd>${r.cost_usd.toFixed(3)}</dd>
           </dl>
           <div className="row">
-            <button disabled={!!busy} onClick={() => run(`/routine run ${r.id}`, `run ${r.id}`)}>{label(`run ${r.id}`, "Run now")}</button>
-            <button disabled={!!busy} onClick={() => run(`/routine ${r.paused ? "resume" : "pause"} ${r.id}`, `pause ${r.id}`)}>{label(`pause ${r.id}`, r.paused ? "Resume" : "Pause")}</button>
-            <button disabled={!!busy} onClick={() => confirm(`Delete routine ${r.id}?`) && run(`/routine rm ${r.id}`, `rm ${r.id}`)}>{label(`rm ${r.id}`, "Delete")}</button>
+            <button type="button" disabled={!!busy} onClick={() => run(`/routine run ${r.id}`, `run ${r.id}`)}>{label(`run ${r.id}`, "Run now")}</button>
+            <button type="button" disabled={!!busy} onClick={() => run(`/routine ${r.paused ? "resume" : "pause"} ${r.id}`, `pause ${r.id}`)}>{label(`pause ${r.id}`, r.paused ? "Resume" : "Pause")}</button>
+            <button type="button" disabled={!!busy} onClick={() => confirm(`Delete routine ${r.id}?`) && run(`/routine rm ${r.id}`, `rm ${r.id}`)}>{label(`rm ${r.id}`, "Delete")}</button>
           </div>
           <form onSubmit={(e) => { e.preventDefault(); toSlack(r.id); }}>
             <input type="password" autoComplete="off" placeholder="Slack webhook URL" aria-label={`Slack webhook for ${r.id}`} value={urls[r.id] ?? ""} onChange={(e) => setUrls({ ...urls, [r.id]: e.target.value })} />
@@ -89,7 +89,7 @@ export default function Routines() {
             <input type="time" aria-label="Time" value={when.time} onChange={(e) => set({ time: e.target.value })} />
           )}
           <select aria-label="Model" value={model} onChange={(e) => setModel(e.target.value)}>
-            {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+            {ROUTINE_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
           {WHAT[kind] && <input aria-label={WHAT[kind]} placeholder={WHAT[kind]} value={what} onChange={(e) => setWhat(e.target.value)} />}
           <button className="primary" type="submit" disabled={!!busy || !ready}>{label("add", "Add")}</button>

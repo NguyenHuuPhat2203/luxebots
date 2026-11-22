@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { ago } from "./ChatList";
-import { useLock, useResource, useRun } from "./shared";
+import { ago, useLock, useResource, useRun } from "./shared";
 import type { Connections as Conns, Inbox, Status } from "./types";
 
 const APPS = {
@@ -20,101 +19,94 @@ const APPS = {
   },
 } as const;
 
-/** The Connections tab: each chat app card connects a bot (the token goes only to POST /api/connections/<app> and
- *  is cleared at once), shows how to reach it, and lists who waits for the owner's Allow and who can talk; then the
- *  Outlook inbox card. `conns` is App's copy of GET /api/connections; while the tab is open it asks `reload` every
- *  2 s. Every button runs the same `/<app> <command>` the chat command does. `fetchInbox` sends `/inbox` into the
- *  Inbox chat and opens it. */
+/** The Connections tab: each chat app card connects a bot, shows how to reach it, and lists who waits for the owner's
+ *  Allow and who can talk; then the Outlook inbox card. `conns` is App's copy of GET /api/connections; while the tab
+ *  is open it asks `reload` every 2 s. `fetchInbox` sends `/inbox` into the Inbox chat and opens it. */
 export default function Connections(p: { conns: Conns; reload: () => void; fetchInbox: () => void }) {
-  const [tokens, setTokens] = useState<Record<string, string>>({});
-  const [replies, setReplies] = useState<Record<string, string>>({});
   useEffect(() => {
     const t = setInterval(p.reload, 2000);
     return () => clearInterval(t);
   }, [p.reload]);
-
-  const run = async (app: string, command: string) => {
-    let reply: string;
-    try {
-      const r = await fetch(`/api/connections/${app}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }) });
-      reply = r.ok ? (await r.json()).reply : `error ${r.status}`;
-    } catch {
-      reply = "The server did not answer.";
-    }
-    setReplies((prev) => ({ ...prev, [app]: reply }));
-    p.reload();
-  };
-  const connect = (app: string) => {
-    const token = (tokens[app] ?? "").trim();
-    if (!token) return;
-    setTokens((prev) => ({ ...prev, [app]: "" }));
-    run(app, `token ${token}`);
-  };
-
-  const card = (s: Status) => {
-    const a = APPS[s.app];
-    const reply = replies[s.app] && <p className="conn-reply">{replies[s.app]}</p>;
-    if (!s.connected)
-      return (
-        <section key={s.app} className="conn">
-          <h3>{a.title}</h3>
-          <ol>{a.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
-          <form onSubmit={(e) => { e.preventDefault(); connect(s.app); }}>
-            <input type="password" autoComplete="off" placeholder="Bot token" aria-label={`${a.title} bot token`} value={tokens[s.app] ?? ""} onChange={(e) => setTokens({ ...tokens, [s.app]: e.target.value })} />
-            <button className="primary" type="submit">Connect</button>
-          </form>
-          {reply}
-        </section>
-      );
-    return (
-      <section key={s.app} className="conn">
-        <h3>{a.title} {s.name && <small>@{s.name}</small>}<small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
-        <p className="conn-reach">
-          How to reach:{" "}
-          {s.link ? <a href={s.link} target="_blank" rel="noreferrer">{s.link}</a> : "not known yet"}
-          {s.app === "discord" && " Invite the bot to a server you are in, open its profile there, and message it."}
-        </p>
-        <label><input type="checkbox" checked={s.on} onChange={(e) => run(s.app, e.target.checked ? "on" : "off")} /> Bot</label>
-        <label><input type="checkbox" checked={s.reports} onChange={(e) => run(s.app, `reports ${e.target.checked ? "on" : "off"}`)} /> Reports</label>
-        <h4>Waiting for you</h4>
-        <ul className="conn-list">
-          {s.requests.length === 0 && <li className="none">Nobody is waiting.</li>}
-          {s.requests.map((r) => (
-            <li key={r.id}>
-              <span>{r.name}</span>
-              <small>{r.text}</small>
-              <time>{ago(r.at)}</time>
-              <div>
-                <button onClick={() => run(s.app, `ignore ${r.id}`)}>Ignore</button>
-                <button className="primary" onClick={() => run(s.app, `allow ${r.id}`)}>Allow</button>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <h4>Can talk</h4>
-        <ul className="conn-list">
-          {s.allow.length === 0 && <li className="none">Nobody yet.</li>}
-          {s.allow.map((u) => (
-            <li key={u.id}>
-              <span>{u.name || u.id}</span>
-              <small>{u.id}</small>
-              <div><button onClick={() => run(s.app, `deny ${u.id}`)}>Remove</button></div>
-            </li>
-          ))}
-        </ul>
-        {reply}
-        <button onClick={() => confirm(`Disconnect ${a.title}? Its users stay for the next token.`) && run(s.app, "disconnect")}>Disconnect</button>
-      </section>
-    );
-  };
-
   return (
     <div className="tab">
       <p className="conn-reach">Chat with the team from Telegram or Discord DMs. Strangers who write to the bot wait here until you allow them.</p>
-      {card(p.conns.telegram)}
-      {card(p.conns.discord)}
+      <AppCard s={p.conns.telegram} reload={p.reload} />
+      <AppCard s={p.conns.discord} reload={p.reload} />
       <InboxCard fetchInbox={p.fetchInbox} />
     </div>
+  );
+}
+
+/** One chat app: connects a bot (the token goes only to POST /api/connections/<app> and is cleared at once). Every
+ *  button runs the same `/<app> <command>` the chat command does, one at a time (`busy` locks them until the answer),
+ *  and the server's answer or its reason for refusing shows under the card. */
+function AppCard({ s, reload }: { s: Status; reload: () => void }) {
+  const a = APPS[s.app];
+  const { busy, reply, run } = useRun(`/api/connections/${s.app}`, reload);
+  const [token, setToken] = useState("");
+  const connect = () => {
+    const t = token.trim();
+    if (!t) return;
+    setToken("");
+    run(`token ${t}`, "token");
+  };
+  const note = reply && <p className="conn-reply">{reply}</p>;
+  if (!s.connected)
+    return (
+      <section className="conn">
+        <h3>{a.title}</h3>
+        <ol>
+          {a.steps.map((step, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of steps, never reordered
+            <li key={i}>{step}</li>
+          ))}
+        </ol>
+        <form onSubmit={(e) => { e.preventDefault(); connect(); }}>
+          <input type="password" autoComplete="off" placeholder="Bot token" aria-label={`${a.title} bot token`} value={token} onChange={(e) => setToken(e.target.value)} />
+          <button className="primary" type="submit" disabled={!!busy}>Connect</button>
+        </form>
+        {note}
+      </section>
+    );
+  return (
+    <section className="conn">
+      <h3>{a.title} {s.name && <small>@{s.name}</small>}<small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
+      <p className="conn-reach">
+        How to reach:{" "}
+        {s.link ? <a href={s.link} target="_blank" rel="noreferrer">{s.link}</a> : "not known yet"}
+        {s.app === "discord" && " Invite the bot to a server you are in, open its profile there, and message it."}
+      </p>
+      <label><input type="checkbox" checked={s.on} disabled={!!busy} onChange={(e) => run(e.target.checked ? "on" : "off")} /> Bot</label>
+      <label><input type="checkbox" checked={s.reports} disabled={!!busy} onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)} /> Reports</label>
+      <h4>Waiting for you</h4>
+      <ul className="conn-list">
+        {s.requests.length === 0 && <li className="none">Nobody is waiting.</li>}
+        {s.requests.map((r) => (
+          <li key={r.id}>
+            <span>{r.name}</span>
+            <small>{r.text}</small>
+            <time>{ago(r.at)}</time>
+            <div>
+              <button type="button" disabled={!!busy} onClick={() => run(`ignore ${r.id}`)}>Ignore</button>
+              <button type="button" className="primary" disabled={!!busy} onClick={() => run(`allow ${r.id}`)}>Allow</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <h4>Can talk</h4>
+      <ul className="conn-list">
+        {s.allow.length === 0 && <li className="none">Nobody yet.</li>}
+        {s.allow.map((u) => (
+          <li key={u.id}>
+            <span>{u.name || u.id}</span>
+            <small>{u.id}</small>
+            <div><button type="button" disabled={!!busy} onClick={() => run(`deny ${u.id}`)}>Remove</button></div>
+          </li>
+        ))}
+      </ul>
+      {note}
+      <button type="button" disabled={!!busy} onClick={() => confirm(`Disconnect ${a.title}? Its users stay for the next token.`) && run("disconnect")}>Disconnect</button>
+    </section>
   );
 }
 
@@ -167,10 +159,10 @@ function InboxCard(p: { fetchInbox: () => void }) {
             <dt>Cost</dt><dd>${data.cost_usd.toFixed(3)}</dd>
           </dl>
           <div className="row">
-            <button disabled={!!busy} onClick={() => run("/inbox mock", "mock")}>{label("mock", "Use mock")}</button>
-            <button disabled={!!busy} onClick={() => run("/inbox login", "login")} title="Opens the browser on the machine that runs the server">{label("login", "Sign in")}</button>
-            <button disabled={!!busy} onClick={() => run(data.on ? "/inbox off" : "/inbox on", "on")}>{label("on", data.on ? "Turn off" : "Turn on")}</button>
-            <button className="primary" disabled={locked} onClick={() => { lock(); p.fetchInbox(); }}>Fetch now</button>
+            <button type="button" disabled={!!busy} onClick={() => run("/inbox mock", "mock")}>{label("mock", "Use mock")}</button>
+            <button type="button" disabled={!!busy} onClick={() => run("/inbox login", "login")} title="Opens the browser on the machine that runs the server">{label("login", "Sign in")}</button>
+            <button type="button" disabled={!!busy} onClick={() => run(data.on ? "/inbox off" : "/inbox on", "on")}>{label("on", data.on ? "Turn off" : "Turn on")}</button>
+            <button type="button" className="primary" disabled={locked} onClick={() => { lock(); p.fetchInbox(); }}>Fetch now</button>
           </div>
           <form onSubmit={(e) => { e.preventDefault(); setup(); }}>
             <input autoComplete="off" placeholder="Client id" aria-label="Microsoft client id" value={ids.client} onChange={(e) => setIds({ ...ids, client: e.target.value })} />
@@ -183,7 +175,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
             {data.skip.map((x) => (
               <li key={x}>
                 <span>{x}</span>
-                <div><button disabled={!!busy} onClick={() => run(`/inbox unskip ${x}`, `unskip ${x}`)}>{label(`unskip ${x}`, "Remove")}</button></div>
+                <div><button type="button" disabled={!!busy} onClick={() => run(`/inbox unskip ${x}`, `unskip ${x}`)}>{label(`unskip ${x}`, "Remove")}</button></div>
               </li>
             ))}
           </ul>

@@ -37,27 +37,36 @@ export class Kit {
 
   mat(color: string): THREE.Material {
     let m = this.mats.get(color);
-    if (!m) this.mats.set(color, (m = new THREE.MeshLambertMaterial({ color })));
+    if (!m) {
+      m = new THREE.MeshLambertMaterial({ color });
+      this.mats.set(color, m);
+    }
     return m;
   }
 
   /** A colour that light and shadow leave alone: glass, a lamp, a robot's eyes. */
   lit(color: string): THREE.Material {
-    let m = this.mats.get("lit" + color);
-    if (!m) this.mats.set("lit" + color, (m = new THREE.MeshBasicMaterial({ color })));
+    let m = this.mats.get(`lit${color}`);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ color });
+      this.mats.set(`lit${color}`, m);
+    }
     return m;
   }
 
   /** A material only the caller uses (it will change its glow). */
   own(color: string) {
     const m = new THREE.MeshLambertMaterial({ color });
-    this.mats.set("own" + this.mats.size, m);
+    this.mats.set(`own${this.mats.size}`, m);
     return m;
   }
 
   private mesh(to: THREE.Object3D, key: string, make: () => THREE.BufferGeometry, at: V3, color: string | THREE.Material) {
     let g = this.geos.get(key);
-    if (!g) this.geos.set(key, (g = make()));
+    if (!g) {
+      g = make();
+      this.geos.set(key, g);
+    }
     const m = new THREE.Mesh(g, typeof color === "string" ? this.mat(color) : color);
     m.position.set(...at);
     m.castShadow = m.receiveShadow = true;
@@ -73,14 +82,14 @@ export class Kit {
   /** Ball of radius `r`, stretched by `s` (a small one needs fewer facets). */
   ball(to: THREE.Object3D, r: number, at: V3, color: string | THREE.Material, s: V3 = [1, 1, 1]) {
     const n = r < 0.15 ? 10 : 24;
-    const m = this.mesh(to, "s" + n, () => new THREE.SphereGeometry(1, n, n * 0.7), at, color);
+    const m = this.mesh(to, `s${n}`, () => new THREE.SphereGeometry(1, n, n * 0.7), at, color);
     m.scale.set(r * s[0], r * s[1], r * s[2]);
     return m;
   }
 
   /** The top of a ball, down to `angle` from its pole: hair, a helmet. */
   cap(to: THREE.Object3D, r: number, angle: number, at: V3, color: string | THREE.Material) {
-    const m = this.mesh(to, "h" + angle, () => new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, angle), at, color);
+    const m = this.mesh(to, `h${angle}`, () => new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, angle), at, color);
     m.scale.setScalar(r);
     return m;
   }
@@ -187,12 +196,14 @@ export function buildWorld(): World {
   scene.add(hemi, sun, glow, lamp);
   owned.push(skyMap, { dispose: () => sun.shadow.map?.dispose() });
   const dusk = (on: boolean) => {
+    // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
     const p = on ? DUSK : DAY, g = skyCanvas.getContext("2d")!, fade = g.createLinearGradient(0, 0, 0, 256);
     fade.addColorStop(0, p.top);
     fade.addColorStop(0.5, p.low); // the dome's equator is the horizon
     g.fillStyle = fade;
     g.fillRect(0, 0, 4, 256);
     skyMap.needsUpdate = true;
+    // biome-ignore lint/style/noNonNullAssertion: the scene's fog is set above
     scene.fog!.color.set(p.low);
     hemi.color.set(p.sky);
     hemi.groundColor.set(p.ground);
@@ -245,6 +256,7 @@ export function buildWorld(): World {
   kit.box(scene, [19.2, 0.4, 14.4], [0, -0.2, -0.4], "#dcc294", 0.16);
   const planks = document.createElement("canvas");
   planks.width = planks.height = 256;
+  // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
   const pg = planks.getContext("2d")!;
   pg.fillStyle = "#f8e7c4";
   pg.fillRect(0, 0, 256, 256);
@@ -409,10 +421,16 @@ export function buildWorld(): World {
     deskFor,
     lamp,
     dusk,
-    drift: (t) => clouds.forEach((g, i) => (g.position.x = cloudX[i] + ((t * (0.5 + i * 0.1)) % 60))),
+    drift: (t) =>
+      clouds.forEach((g, i) => {
+        g.position.x = cloudX[i] + ((t * (0.5 + i * 0.1)) % 60);
+      }),
     shelf: { x: SHELF_X, z: BACK, yaw: Math.PI },
     door: { x: 14, z: DOOR_Z, yaw: -Math.PI / 2, exit: { x: LANE_X, z: DOOR_Z } },
     meeting: [0, 1, -1, 2, -2].map((dx) => ({ x: mx + dx, z: mz - 1.4, yaw: 0, exit: { x: LANE_X, z: mz - 1.4 } })), // far side: faces the room; the exit lane is right of every place
-    dispose: () => owned.forEach((o) => o.dispose()),
+    dispose: () =>
+      owned.forEach((o) => {
+        o.dispose();
+      }),
   };
 }

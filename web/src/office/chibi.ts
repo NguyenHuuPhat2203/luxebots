@@ -28,7 +28,7 @@ const INK = "#27323f", PANTS = "#3f4d62", FONT = '"Instrument Sans", system-ui, 
 const SIT = 0.2; // a seated figure's hips rest this much higher than a standing one's
 const TALL = 1.95; // where the labels start, above the feet
 const NECK = 0.95, FACE = 0.36; // the head turns at the neck; its centre is `FACE` above
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export function plate(c: C, x: number, y: number, w: number, h: number, r: number, fill: string) {
   c.fillStyle = fill;
@@ -297,7 +297,8 @@ export class Chibi {
       }
     }
     const k = this.still ? 1 : Math.min(1, dt * 12), c = this.cur;
-    this.aim().forEach((v, i) => (c[i] += (v - c[i]) * k));
+    const aim = this.aim();
+    for (let i = 0; i < aim.length; i++) c[i] += (aim[i] - c[i]) * k;
     this.arms[0].rotation.set(c[0], 0, c[1]);
     this.arms[1].rotation.set(c[2], 0, c[3]);
     this.legs[0].rotation.x = c[4];

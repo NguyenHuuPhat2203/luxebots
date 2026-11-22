@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import Login from "./Login";
-import { initialTheme } from "./Sidebar";
+import { initialTheme } from "./shared";
 import "./app.css";
 
 document.documentElement.dataset.theme = initialTheme(); // before the sign-in screen too
@@ -15,4 +15,5 @@ function Root() {
   return signedIn === null ? null : signedIn ? <App /> : <Login />;
 }
 
+// biome-ignore lint/style/noNonNullAssertion: index.html always has #root
 createRoot(document.getElementById("root")!).render(<Root />);

@@ -10,7 +10,7 @@ function diffClass(l: string) {
   return "ctx";
 }
 
-const Role = ({ r }: { r: string }) => <span className={"role r-" + r}>[{r}]</span>;
+const Role = ({ r }: { r: string }) => <span className={`role r-${r}`}>[{r}]</span>;
 
 function Transcript({ m }: { m: Trace }) {
   const [open, setOpen] = useState(false);
@@ -31,16 +31,24 @@ function Transcript({ m }: { m: Trace }) {
       return null;
     case "tool_use":
       return (
-        <div className="line tool" data-row={m.id} onClick={() => setOpen(!open)}>
-          <Icon name="wrench" /> <b>{m.tool}</b> {m.text}
+        <div className="line tool" data-row={m.id}>
+          <button type="button" className="line-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Icon name="wrench" /> <b>{m.tool}</b> {m.text}
+          </button>
           {open && <pre>{Object.entries(m.input ?? {}).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n")}</pre>}
         </div>
       );
     case "tool_result": {
       const long = m.text.length > 200;
+      const text = open || !long ? m.text : `${m.text.slice(0, 200)}…`;
       return (
-        <div className="line dim" data-row={m.id} onClick={() => long && setOpen(!open)} style={long ? { cursor: "pointer" } : undefined}>
-          <Icon name="corner-down-right" /> {open || !long ? m.text : m.text.slice(0, 200) + "…"}
+        <div className="line dim" data-row={m.id}>
+          <Icon name="corner-down-right" />{" "}
+          {long ? (
+            <button type="button" className="line-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{text}</button>
+          ) : (
+            text
+          )}
         </div>
       );
     }
@@ -48,6 +56,7 @@ function Transcript({ m }: { m: Trace }) {
       return (
         <div className="diff" data-row={m.id}>
           {m.text.split("\n").map((l, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines of a diff repeat; their place is their identity
             <div key={i} className={diffClass(l)}>{l || " "}</div>
           ))}
         </div>

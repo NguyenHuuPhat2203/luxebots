@@ -116,7 +116,7 @@ export class Stage {
         f.chibi.say(a.text);
         this.speakers = this.speakers.filter((s) => s !== f.chibi && s.saying);
         this.speakers.push(f.chibi);
-        while (this.speakers.length > BUBBLES) this.speakers.shift()!.hush(); // a new bubble evicts the oldest
+        while (this.speakers.length > BUBBLES) this.speakers.shift()?.hush(); // a new bubble evicts the oldest
         continue;
       }
       if (a.kind === "status") {
@@ -213,14 +213,17 @@ export class Stage {
   }
 
   private tick = (now: number) => {
-    const dt = Math.min((now - this.last) / 1000, 0.05), t = (this.t += dt), door = this.world.door;
+    const dt = Math.min((now - this.last) / 1000, 0.05), door = this.world.door;
+    this.t += dt;
+    const t = this.t;
     this.last = now;
     for (const [id, f] of this.figures) {
       this.tickLabel(f);
       f.chibi.grow = Math.max(0, Math.min(1, (door.x - f.chibi.group.position.x) / 2)); // a visitor comes into being on the garden path
       if (f.chibi.update(dt)) continue; // still walking: nothing else advances
-      if (f.steps.length === 0 && f.queue.length) {
-        f.steps = this.expand(f, f.queue.shift()!);
+      const queued = f.steps.length === 0 ? f.queue.shift() : undefined;
+      if (queued) {
+        f.steps = this.expand(f, queued);
         f.started = false;
       }
       const s = f.steps[0];
@@ -256,7 +259,10 @@ export class Stage {
       }
     }
     const dusk = document.documentElement.dataset.theme === "dark"; // the dark theme sees the same office in the evening
-    if (dusk !== this.dusk) this.world.dusk((this.dusk = dusk));
+    if (dusk !== this.dusk) {
+      this.dusk = dusk;
+      this.world.dusk(dusk);
+    }
     if (!this.still) this.world.drift(t);
     // quota hit: the room pulses red (reduced motion: steady)
     this.world.lamp.intensity = this.quotaHit ? (this.still ? 70 : (Math.sin(t * 6) + 1) * 70) : 0;
@@ -267,6 +273,7 @@ export class Stage {
   };
 
   private drawLabels() {
+    // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
     const c = this.labels.getContext("2d")!, dpr = this.renderer.getPixelRatio();
     const w = this.labels.width / dpr, h = this.labels.height / dpr, v = new THREE.Vector3();
     /** World point → CSS pixels, or null when it is behind the camera. */

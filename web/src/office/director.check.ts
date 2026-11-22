@@ -106,7 +106,7 @@ const marks = (cs: Cue[]) =>
   assert.deepEqual(marks(prog), [["sub:c1", "label", { text: "reading files" }]]);
   const failed = at(2, tr("task", { call: "c1", input: { status: "failed" } }));
   assert.deepEqual(marks(failed), [[SE, "icon", "error"], ["sub:c1", "icon", "error"]]);
-  assert.equal(failed.at(-1)!.action.kind, "leave");
+  assert.equal(failed.at(-1)?.action.kind, "leave");
   at(3, tr("tool_use", { tool: "Agent", call: "c2", input: { subagent_type: "review" } }));
   assert.deepEqual(marks(at(4, tr("task", { call: "c2", input: { status: "completed" } }))), []);
 }

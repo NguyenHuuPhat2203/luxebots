@@ -1,14 +1,9 @@
 import { useRef, useState } from "react";
-import { useDismiss } from "./Bell";
 import Icon from "./Icon";
-import { INBOX, ROUTINES, type Chat } from "./types";
+import { ago, useDismiss } from "./shared";
+import { type Chat, INBOX, ROUTINES } from "./types";
 
 const NAMES: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines" };
-
-export const ago = (t: number) => {
-  const s = Math.max(0, Date.now() / 1000 - t);
-  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
-};
 
 /** What the ⋯ menu sends into the open chat, as if typed there (`sure`: asks first). */
 const MENU = [
@@ -35,17 +30,18 @@ export default function ChatList(p: { chats: Chat[]; selected: string; onSelect:
           </option>
         ))}
       </select>
-      <button onClick={p.onNew}>+ New chat</button>
+      <button type="button" onClick={p.onNew}>+ New chat</button>
       <div className="bell" ref={box}>
-        <button title="This chat" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+        <button type="button" title="This chat" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Icon name="ellipsis" />
         </button>
         {menu && (
           <div className="bell-pop menu">
+            {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the menu pattern on a list; each item is a real button */}
             <ul className="bell-list" role="menu">
               {MENU.map((m) => (
                 <li key={m.text} role="none">
-                  <button
+                  <button type="button"
                     role="menuitem"
                     onClick={() => {
                       setMenu(false);

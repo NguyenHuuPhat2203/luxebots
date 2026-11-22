@@ -23,11 +23,11 @@ export const ROLES: Role[] = [
   "router", "tech-lead", "business-analyst", "ai-engineer", "software-engineer",
   "ui-engineer", "quality-assurance", "devops-engineer",
 ];
+/** The models a person picks from (= src/settings.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
 export const MODELS = [
-  { id: "auto", label: "auto" },
-  { id: "claude-sonnet-5-5", label: "sonnet 5.5" },
-  { id: "claude-opus-5-5", label: "opus 5.5" },
-  { id: "claude-haiku-5-5", label: "haiku 5.5" },
+  { id: "claude-sonnet-5-5", alias: "sonnet", label: "sonnet 5.5" },
+  { id: "claude-opus-5-5", alias: "opus", label: "opus 5.5" },
+  { id: "claude-haiku-5-5", alias: "haiku", label: "haiku 5.5" },
 ];
 export const EFFORTS = ["auto", "low", "medium", "high"];
 /** Last RateLimitEvent from the Claude CLI (subscription quota), any agent. */

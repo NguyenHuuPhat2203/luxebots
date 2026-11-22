@@ -1,15 +1,14 @@
 import { memo } from "react";
+import type { Activity } from "./feed";
 import Icon from "./Icon";
 import { CREW } from "./types";
-
-export type Activity = Record<string, "idle" | "running" | "done">;
 
 /** Lobby header: the developer, its crew, and any custom agent seen this session;
  *  lit while a subagent run is in flight. */
 function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
   const chip = (name: string, state: "idle" | "running" | "done") => (
-    <span key={name} className={"chip " + state}>
-      <span className={"avatar r-" + name}>{name.slice(0, 2)}</span>
+    <span key={name} className={`chip ${state}`}>
+      <span className={`avatar r-${name}`}>{name.slice(0, 2)}</span>
       {name}
       {state === "running" && <span className="dot" />}
       {state === "done" && <span className="tick"><Icon name="check" /></span>}
