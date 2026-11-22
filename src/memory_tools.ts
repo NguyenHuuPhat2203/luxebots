@@ -3,9 +3,9 @@
  * it may write. The model's arguments are read as Python read them, so a wrong one comes back
  * as the same `error: ...` the model was always told.
  */
-import { type Json, pyRepr, ValueError } from "./compat.ts";
+import { type Json, pyRepr, pyStr, ValueError } from "./compat.ts";
 import { newFunction, type Function as Tool } from "./domain.ts";
-import { type Graph, KINDS, MAX_ABOUT, type Outcome, pyStr, SOURCES, type Who } from "./memory.ts";
+import { type Graph, KINDS, MAX_ABOUT, type Outcome, SOURCES, type Who } from "./memory.ts";
 
 function pyType(v: unknown): string {
   if (v === null || v === undefined) return "NoneType";

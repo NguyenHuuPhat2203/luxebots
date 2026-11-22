@@ -25,8 +25,8 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
 import { Event, isAbort } from "./aio.ts";
-import { Brain, BrainError, effortOf, jsonStr, resultEvent, SNIPPET } from "./brain.ts";
-import { errorText, type Json, splitLines } from "./compat.ts";
+import { Brain, BrainError, effortOf, resultEvent, SNIPPET } from "./brain.ts";
+import { errorText, type Json, pyStr, splitLines } from "./compat.ts";
 import type { BrainRequest, BrainResult, Function as Fn, RunCost, Trace, Usage } from "./domain.ts";
 import { describe, FILE_WRITERS, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
@@ -452,7 +452,7 @@ export class Crew {
       if (FILE_WRITERS.has(name) && !file.split(/[\\/]/).includes(".venv")) {
         this.changed = true;
       } else if ((name === "Agent" || name === "Task") && this.changed) {
-        this.spawned.add(jsonStr(args.subagent_type)); // str(None) is "None", as in Python
+        this.spawned.add(pyStr(args.subagent_type)); // str(None) is "None", as in Python
       }
     }
     return {};
@@ -727,7 +727,7 @@ function traceUser(
         typeof c === "string"
           ? c
           : (Array.isArray(c) ? c : [])
-              .map((p: Json) => jsonStr(truthy(p) && "text" in p ? p.text : p))
+              .map((p: Json) => pyStr(truthy(p) && "text" in p ? p.text : p))
               .join("\n");
       const failed = block.is_error ? { is_error: true } : {};
       const input = { ...launched, ...failed };
@@ -803,7 +803,7 @@ function traceRateLimit(message: Of<"rate_limit_event">, trace: Trace): void {
  */
 function summarize(toolInput: Json): string {
   if ("subagent_type" in toolInput) {
-    return `${jsonStr(toolInput.subagent_type)}: ${"description" in toolInput ? jsonStr(toolInput.description) : ""}`;
+    return `${pyStr(toolInput.subagent_type)}: ${"description" in toolInput ? pyStr(toolInput.description) : ""}`;
   }
   for (const key of [
     "file_path",
@@ -814,9 +814,9 @@ function summarize(toolInput: Json): string {
     "command",
     "notebook_path",
   ]) {
-    if (key in toolInput) return jsonStr(toolInput[key]);
+    if (key in toolInput) return pyStr(toolInput[key]);
   }
-  return jsonStr(toolInput).slice(0, SNIPPET);
+  return pyStr(toolInput).slice(0, SNIPPET);
 }
 
 interface Hunk {
@@ -833,7 +833,7 @@ interface Hunk {
  */
 function diff(result: Json): string | null {
   if (!("structuredPatch" in result)) return null;
-  const file = "filePath" in result ? jsonStr(result.filePath) : "?";
+  const file = "filePath" in result ? pyStr(result.filePath) : "?";
   let hunks = (result.structuredPatch ?? []) as Hunk[];
   if (hunks.length === 0 && (result.originalFile ?? null) === null && "content" in result) {
     const body = splitLines(String(result.content));

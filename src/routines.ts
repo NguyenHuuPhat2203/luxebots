@@ -36,7 +36,7 @@ import { newBrainRequest } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { type Feature, isOpen, State, waitingGate } from "./orchestrator/state.ts";
-import { git } from "./repo.ts";
+import { gitRun } from "./repo.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
 import type { RoutineKind, RoutineStatus } from "./wire.ts";
@@ -627,8 +627,8 @@ export class Routines {
 
 /** A read-only git command's output in `repo`, or why there is none. */
 async function show(repo: string, args: string[]): Promise<string> {
-  const out = await git(args, repo);
-  return out === null ? "(git did not run here)" : out.toString("utf-8").trim();
+  const r = await gitRun(args, repo);
+  return "out" in r ? r.out.toString("utf-8").trim() : r.why;
 }
 
 /** One feature in a report routine's facts: id · title · where it is · cost so far. */

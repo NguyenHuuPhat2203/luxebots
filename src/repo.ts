@@ -24,10 +24,13 @@ const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its m
 
 let gitExe: string | null | undefined; // `which("git")`, looked up once; a missing git stays null for the process on purpose (installing one means a restart)
 
-/** A git command's output, null when git is missing, fails, or `cwd` is no repository. */
-export async function git(args: string[], cwd: string): Promise<Buffer | null> {
+/** What a git command gave: its output, or the reason it gave none (as a note a person can read). */
+export type GitResult = { out: Buffer } | { why: string };
+
+/** Run git in `cwd`; the one runner, which `git` and the routines' reports share. */
+export async function gitRun(args: string[], cwd: string): Promise<GitResult> {
   gitExe ??= which("git");
-  if (gitExe === null) return null;
+  if (gitExe === null) return { why: "(git is not installed)" };
   try {
     const { stdout } = await execFileAsync(gitExe, ["-C", cwd, ...args], {
       encoding: "buffer",
@@ -35,10 +38,29 @@ export async function git(args: string[], cwd: string): Promise<Buffer | null> {
       windowsHide: true,
       maxBuffer: 1 << 30,
     });
-    return stdout;
-  } catch {
-    return null;
+    return { out: stdout };
+  } catch (e) {
+    const err = e as {
+      code?: unknown;
+      killed?: boolean;
+      stderr?: Buffer | string;
+      message: string;
+    };
+    if (typeof err.code === "number" && !err.killed) {
+      return {
+        why: `(git: ${String(err.stderr ?? "")
+          .trim()
+          .slice(0, 200)})`,
+      };
+    }
+    return { why: `(git did not run: ${err.message})` };
   }
+}
+
+/** A git command's output, null when git is missing, fails, or `cwd` is no repository. */
+export async function git(args: string[], cwd: string): Promise<Buffer | null> {
+  const r = await gitRun(args, cwd);
+  return "out" in r ? r.out : null;
 }
 
 function nulList(out: Buffer): string[] {

@@ -84,6 +84,11 @@ export function pyReprJson(v: unknown): string {
   return String(v);
 }
 
+/** Python's `str(v)` of what JSON can hold: a string as it is, anything else as its repr. */
+export function pyStr(v: unknown): string {
+  return typeof v === "string" ? v : pyReprJson(v);
+}
+
 /** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
 export function resolveReal(p: string): string {
   const full = path.resolve(p);

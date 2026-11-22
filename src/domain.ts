@@ -568,7 +568,7 @@ export function planToDict(plan: Plan): { tasks: PlanTask[] } {
 }
 
 /** Python `str(x)` for the scalars an agent output holds. */
-function pyStr(x: unknown): string {
+function scalarStr(x: unknown): string {
   if (x === true) return "True";
   if (x === false) return "False";
   return String(x);
@@ -603,5 +603,5 @@ export function describe(obj: unknown, indent = 0): string {
       })
       .join("\n");
   }
-  return obj === null || obj === undefined ? "" : pyStr(obj);
+  return obj === null || obj === undefined ? "" : scalarStr(obj);
 }

@@ -15,7 +15,7 @@ import {
   isFile,
   isOSError,
   isoDate,
-  pyReprJson,
+  pyStr,
   resolveReal,
   splitLines,
   ValueError,
@@ -318,11 +318,6 @@ export function day(t: number): string {
 
 function now(): number {
   return Date.now() / 1000;
-}
-
-/** Python's `str(v)` of what JSON can hold. */
-export function pyStr(v: unknown): string {
-  return typeof v === "string" ? v : pyReprJson(v);
 }
 
 /** Python's `str(v or "")`. */

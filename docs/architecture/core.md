@@ -42,7 +42,7 @@ classDiagram
 - `src/claude.ts`: `ClaudeBrain` (adapter `@anthropic-ai/claude-agent-sdk`), `Ledger` (chi phí từng session), các hook (`Budget`, `Crew`, `keep`, `stop`), MCP server trong process (`sdkServer`) và `traceMessage` (mỗi loại tin của SDK một hàm). Lỗi của SDK (Claude Code thoát giữa chừng) được bọc thành `BrainError` để `runAgent` thử lại như với Codex.
   - Phụ thuộc: brain, domain, home, SDK.
 - `src/codex.ts`: `CodexBrain` (CLI `codex exec --json`, chỉ role đọc) + `WithCodex` (gửi mỗi lượt sang hãng mà model của nó chỉ), xem "Codex" trong [agents.md](agents.md).
-  - Phụ thuộc: brain, checks, domain.
+  - Phụ thuộc: brain, proc, domain.
 - `src/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, role)`, channel = feature id hoặc `""` (lobby).
   - Phụ thuộc: domain.
 - `src/memory.ts`: `Graph` = bộ nhớ của project dưới dạng đồ thị có kiểu trong SQLite (`<project>/memory.db`): fact về feature, file và chủ đề; orchestrator và lobby nối vào, xem "Bộ nhớ của agent" trong [agents.md](agents.md).
@@ -174,8 +174,8 @@ luxebots là bản TypeScript của hrstcrew (Python, đã đóng băng, chỉ s
 Module mới so với hrstcrew:
 
 - `src/aio.ts` (tầng 0): phần asyncio mà Promise không có: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (trả `Handle` có `signal`), `isAbort`. Huỷ = một `AbortSignal` đi xuống mọi chỗ chờ; `isAbort` phân biệt nó với lỗi thật.
-- `src/compat.ts` (tầng 0): nhà duy nhất của các hàm nhỏ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, ngày giờ (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr`, `pyDumps`, `pyRound` (làm tròn chẵn; giữ vì dòng chi phí và `/stats` pin cách làm tròn hoà của Python), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cắt tin dài, không cắt giữa cặp surrogate), `reason`. Không file nào giữ bản chép riêng.
-- `src/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk) và `unifiedDiff`, đúng phần `difflib` mà `undo.ts` và `browser.ts` dùng.
+- `src/compat.ts` (tầng 0): nhà duy nhất của các hàm nhỏ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, ngày giờ (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr` (repr của một chuỗi), `pyReprJson` (repr của giá trị JSON: `None`, `True`, list, dict), `pyStr` (str của giá trị JSON: chuỗi giữ nguyên, còn lại là repr), `pyDumps`, `pyRound` (làm tròn chẵn; giữ vì dòng chi phí và `/stats` pin cách làm tròn hoà của Python), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cắt tin dài, không cắt giữa cặp surrogate), `reason`. Không file nào giữ bản chép riêng; `domain.ts` chỉ còn một hàm riêng `scalarStr` cho số vô hướng của `describe`.
+- `src/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk), đúng phần `difflib` mà `undo.ts` và `browser.ts` dùng.
 - `src/wire.ts` (tầng 0): chỉ kiểu, không import gì: dạng JSON mà server trả cho web UI (`StatusBody`, `FeatureSummary`, `Chat`, `BotStatus`, `AccountStatus`, `SettingsStatus`, `InboxStatus`, `RoutineStatus`, `Scorecard`, `ProposalRow`, `RateLimit`, `CommandRow`). Handler và `status()` của server trả đúng các kiểu này; `web/src` `import type` từ đây, không giữ bản chép tay. Chỉ kiểu, nên body không đổi một byte.
 - `src/toml.ts` (tầng 1): bộ đọc TOML nhỏ (`parseToml`) cho `checks.toml`: bảng, mảng bảng, khoá chấm, chuỗi, số, bool, mảng, bảng inline; không đọc ngày giờ.
 - `src/proc.ts` (tầng 1): tiến trình con: `launch` (cả `.cmd` trên Windows), `exec` chờ có hạn giờ và gom output, `stop` dừng cả cây con. Không biết gì về checks.
@@ -199,7 +199,7 @@ Module mới so với hrstcrew:
 - `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
 - Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
 - Mọi chỗ Python `sorted(Path…)` dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch so với hrstcrew.
-- Từ chối bí mật ở mọi đường vào: một hàm `refusal()` trong `ui/commands.ts` dùng cho web, VS Code, Telegram và Discord (hrstcrew mỗi đường một danh sách). Chặn `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<app> token`; lệnh có thật không phải app chat (`/search token`, `/learn token`) vẫn chạy, `/<từ lạ> token` vẫn bị chặn. Xem [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
+- Từ chối bí mật: một hàm `refusal()` trong `ui/commands.ts` dùng cho VS Code, Telegram và Discord (hrstcrew mỗi đường một danh sách). Web UI không qua nó: bí mật vào harness bằng web là chủ ý (nơi gõ `/login api`, token bot, URL Slack). Chặn `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<app> token`; lệnh có thật không phải app chat (`/search token`, `/learn token`) vẫn chạy, `/<từ lạ> token` vẫn bị chặn. `/logout` và `/<app>` chỉ bị từ chối khi gõ trong chat của Telegram hay Discord, không phải khi gõ ở web hay VS Code. Xem [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
 - Câu trả lời dài của Telegram cắt qua `pieces` chung với Discord: không bao giờ cắt giữa một cặp surrogate (emoji), lỗi của `telegram.py`.
 - Diff trang của QA trong browser giữ các dòng nội dung bắt đầu bằng `--` hay `++` (bản đầu lọc mất chúng; luxebots dựng dòng từ `getOpcodes`).
 - `checks.toml` thiếu trường thì báo bằng lời, nêu tên trường và file, thay vì `'run'` của KeyError.
@@ -212,6 +212,14 @@ Module mới so với hrstcrew:
 - `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây, và một lần hỏi bắt đầu trước khi đổi credential không được lưu câu trả lời cũ (bộ đếm thế hệ).
 - Tiêu chí dạng chuỗi trong log cũ bị bỏ qua ở phiếu spec và hồ sơ feature (hrstcrew in `[undefined] undefined`).
 - `tools` của request editor không phải mảng thì coi như không có tool, không ném lỗi.
+- `/help` và bảng lệnh của web (`GET /api/commands`) cùng dựng từ một bảng `COMMANDS` trong `ui/commands.ts`: mỗi dòng `/lệnh <đối số> (mô tả)`, một app chat mới tự có một dòng `chat from <nhãn>`. Chữ và thứ tự khác `HELP` viết tay của bản đầu.
+- Lệnh không có trên server công ty trả một câu chung `<lệnh> is not available on a company server yet` (bản đầu: "the inbox is…", "routines are…", "Telegram is…").
+- Câu "Fetch now" sau `/inbox mock` và `/inbox login` phụ thuộc nơi gõ: web có nút nên chỉ "Fetch now in Settings › Connections.", VS Code và các app chat chỉ có lệnh nên "Fetch now with /inbox.".
+- Codex: tham số mà engine không có (tool, subagent, `after_edits`, `max_turns`, ngân sách, sandbox, `cache_ttl`, `follow_ups`, hook) được nêu cuối prompt bằng "(Unavailable on this engine: …)" (bản đầu chỉ nêu tool); effort không hợp lệ thì bỏ cờ `model_reasoning_effort` (bản đầu luôn truyền cờ đó).
+- Ghi chú chạy tiếp sau restart (`picking up after a restart: …`) gọi việc là `staging` hoặc `deploy` thay vì tên class.
+- Body request của web không phải JSON hợp lệ hoặc không phải object thì trả 400 kèm lý do ("the body is not valid JSON", "the body must be a JSON object"); `/api/lobby` không có `text` kiểu chuỗi cũng 400.
+- Update Telegram hỏng đặt `event: <lý do>` vào `error` trong trạng thái của bot (bản đầu không ghi lại) và bot vẫn chạy tiếp.
+- Routine báo cáo giữ lý do khi git không cho kết quả: `(git is not installed)`, `(git: fatal: not a git repository…)`, `(git did not run: …)`; một bộ chạy git duy nhất (`repo.gitRun`), `repo.git` chỉ trả `Buffer | null`.
 
 Đã để lại có chủ ý (audit `docs/research/2026-11-22-audit-clean-code-solid.md`): `pyRound` giữ, `Msg` (union của sự kiện SSE) còn là kiểu của web vì server không có một nơi sinh có kiểu, mục 7 của audit giữ nguyên.
 

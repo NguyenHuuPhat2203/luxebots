@@ -9,8 +9,8 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 
 `src/` (one line per module, from its JSDoc; `src/x.ts` ports `hrstcrew/x.py`):
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
-- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates, `splitLines`, `pyRepr`, `pyRound` (half-to-even), `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
-- `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher` and `unifiedDiff`.
+- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates, `splitLines`, `pyRepr`/`pyReprJson`/`pyStr`, `pyRound` (half-to-even), `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
+- `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`.
 - `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered, stop it with everything it started.

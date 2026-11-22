@@ -5,7 +5,7 @@
  * the scripted `FakeBrain` here. Agents depend only on `Brain`, so a provider's SDK is
  * loaded by the module that needs it, never by the tests that only script a brain.
  */
-import { pyRepr, pyRound } from "./compat.ts";
+import { pyRound, pyStr } from "./compat.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -19,26 +19,6 @@ import { EFFORTS } from "./settings.ts";
 /** Provider failed to produce any result (crash, auth, no CLI). */
 export class BrainError extends Error {
   override name = "BrainError";
-}
-
-/** Python `repr(x)` of what JSON holds. */
-function jsonRepr(x: unknown): string {
-  if (x === null || x === undefined) return "None";
-  if (x === true) return "True";
-  if (x === false) return "False";
-  if (typeof x === "number" || typeof x === "bigint") return String(x);
-  if (typeof x === "string") return pyRepr(x);
-  if (Array.isArray(x)) return `[${x.map(jsonRepr).join(", ")}]`;
-  if (typeof x === "object") {
-    const items = Object.entries(x).map(([k, v]) => `${pyRepr(k)}: ${jsonRepr(v)}`);
-    return `{${items.join(", ")}}`;
-  }
-  return String(x);
-}
-
-/** Python `str(x)`, for the values a trace line shows (dicts, lists, scalars from JSON). */
-export function jsonStr(x: unknown): string {
-  return typeof x === "string" ? x : jsonRepr(x);
 }
 
 /** The reasoning effort a request names, if it is one both providers take; else none. */
@@ -81,7 +61,7 @@ export class FakeBrain extends Brain {
       trace(
         newTraceEvent({
           kind: "result",
-          text: result.text || jsonStr(result.structured),
+          text: result.text || pyStr(result.structured),
         }),
       );
     }
