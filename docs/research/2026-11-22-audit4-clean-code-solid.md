@@ -54,5 +54,21 @@ Mỗi phần còn vài L: bản chép nhỏ, kiểu còn rộng, hàm dài vì l
 
 ## Trạng thái
 
-- Vòng sửa thứ 4 (Task 11 và 12 trong plan lần 3) sửa hai phát hiện trên.
-- Kết quả đo lại hai phần được ghi ngay dưới đây khi xong.
+- Vòng sửa thứ 4 (Task 11 và 12 trong plan lần 3) đã sửa hai phát hiện trên, commit `29e535c` đến `103d71e`:
+  - Lobby: `use()` gọi `GraphAuth.retire()` dưới khoá; `retire()` xoá `inbox.token`, chặn mọi lần ghi muộn, và `token()` của auth đã nghỉ không trả token nữa. `/inbox login` chỉ lưu khi hộp thư chưa đổi. `checks.loadOrNone` dùng chung cho lobby và routines.
+  - Orchestrator: test idle có biên an toàn 25 lần.
+  - Orchestrator, phát hiện thêm khi review:
+    - `handle` chạy `step` trên bản sao trước khi ghi event, nên log chỉ giữ event mà máy trạng thái nhận;
+    - spec sửa tay được kiểm chặt ở route (400 `invalid spec: …`), còn khi `step` đọc thì đọc dễ dãi (`cleanSpec`, không bao giờ ném);
+    - một log không còn replay được chỉ làm dừng (`HALTED`) feature của nó, không kéo cả project;
+    - test hạn mức (`orchestrator.t14`) không còn phụ thuộc thời gian.
+- Đo lại hai phần với reviewer mới:
+
+  | Phần | Commit | CC | CA | OOP | SOLID |
+  |---|---|---|---|---|---|
+  | Lobby, inbox, routines | `73e0697` | 5 | 5 | 5 | 5 |
+  | Agents, orchestrator | `538e2e5` | 5 | 5 | 5 | 5 |
+
+  - Lần đo đầu ở `73e0697` cho orchestrator CC 4,5: spec đọc chặt cả khi replay, nên một log cũ có spec sửa hỏng làm hỏng cả project. Lỗi này đã sửa ở `db90783` và `538e2e5`, rồi đo lại.
+  - Bản đầy đủ: `audit5-lobby.md`, `audit5-orchestrator.md`, `audit6-orchestrator.md`.
+- **Kết quả cuối:** cả 8 phần đều 5 ở cả bốn tiêu chí. Mỗi phần chỉ còn L, liệt kê trong các file audit.
