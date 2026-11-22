@@ -1,6 +1,6 @@
 # Discord làm ô chat
 
-Ngày: 2026-11-22. Trạng thái: **spec đã duyệt, đang code.** Người dùng bỏ điều kiện "chờ Telegram xong".
+Ngày: 2026-11-22. Trạng thái: **đã code xong, chưa chạy với bot thật.** Người dùng bỏ điều kiện "chờ Telegram xong". Thêm so với spec, sau review cuối: `/discord token` trả link mời bot vào server (DM chỉ mở được khi hai bên chung một server); click nút được trả lời ngay, không chờ sau tin đang xử lý. Mô tả đúng với code nằm ở `docs/architecture/chat-apps.md`.
 
 ## Mục tiêu
 
