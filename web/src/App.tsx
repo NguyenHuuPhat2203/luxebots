@@ -95,9 +95,11 @@ export default function App() {
   const [conns, setConns] = useState<Connections | null>(null);
   const [connOpen, setConnOpen] = useState(false);
   const loadConns = useCallback(async () => {
-    const r = await fetch("/api/connections");
-    if (r.ok) setConns(await r.json());
-    else if (r.status === 404) setConns(null);
+    try {
+      const r = await fetch("/api/connections");
+      if (r.ok) setConns(await r.json());
+      else if (r.status === 404) setConns(null);
+    } catch {} // server down: keep what we have; the next poll or stream message asks again
   }, []);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);

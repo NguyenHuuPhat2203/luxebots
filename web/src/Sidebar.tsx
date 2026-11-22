@@ -53,7 +53,7 @@ function Sidebar(p: {
         <Search chats={p.chats} features={p.features} open={p.onHit} />
         <Memory />
         {p.conns && <Connections conns={p.conns} open={p.connOpen} setOpen={p.setConnOpen} reload={p.reload} />}
-        <Bell subscribe={p.subscribe} features={p.features} selected={p.selected} onChat={p.onChat} onGate={p.onGate} conns={p.conns} onRequest={() => p.setConnOpen(true)} />
+        <Bell subscribe={p.subscribe} features={p.features} selected={p.selected} onChat={p.onChat} onGate={p.onGate} conns={p.conns} onRequest={p.setConnOpen} />
         <button title={theme === "dark" ? "Switch to light" : "Switch to dark"} onClick={flip}>
           <Icon name={theme === "dark" ? "sun" : "moon"} />
         </button>

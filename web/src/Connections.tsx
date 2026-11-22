@@ -38,9 +38,14 @@ export default function Connections(p: { conns: Conns; open: boolean; setOpen: (
   }, [p.open, p.reload]);
 
   const run = async (app: string, command: string) => {
-    const r = await fetch(`/api/connections/${app}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }) });
-    const body = r.ok ? await r.json() : { reply: `error ${r.status}` };
-    setReplies((prev) => ({ ...prev, [app]: body.reply }));
+    let reply: string;
+    try {
+      const r = await fetch(`/api/connections/${app}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }) });
+      reply = r.ok ? (await r.json()).reply : `error ${r.status}`;
+    } catch {
+      reply = "The server did not answer.";
+    }
+    setReplies((prev) => ({ ...prev, [app]: reply }));
     p.reload();
   };
   const connect = (app: string) => {
@@ -67,7 +72,7 @@ export default function Connections(p: { conns: Conns; open: boolean; setOpen: (
       );
     return (
       <section key={s.app} className="conn">
-        <h3>{a.title} <small>{s.name && `@${s.name} · `}{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
+        <h3>{a.title} {s.name && <small>@{s.name}</small>}<small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
         <p className="conn-reach">
           How to reach:{" "}
           {s.link ? <a href={s.link} target="_blank" rel="noreferrer">{s.link}</a> : "not known yet"}
@@ -81,7 +86,8 @@ export default function Connections(p: { conns: Conns; open: boolean; setOpen: (
           {s.requests.map((r) => (
             <li key={r.id}>
               <span>{r.name}</span>
-              <small>{r.text} · {ago(r.at)}</small>
+              <small>{r.text}</small>
+              <time>{ago(r.at)}</time>
               <div>
                 <button onClick={() => run(s.app, `ignore ${r.id}`)}>Ignore</button>
                 <button className="primary" onClick={() => run(s.app, `allow ${r.id}`)}>Allow</button>

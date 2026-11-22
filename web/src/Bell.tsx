@@ -48,7 +48,7 @@ function Bell(p: {
   onChat: (chat: string) => void;
   onGate: (f: Feature) => void;
   conns: Connections | null;
-  onRequest: () => void;
+  onRequest: (open: boolean) => void; // the Connections panel's setter: stable, so memo holds
 }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
@@ -115,7 +115,7 @@ function Bell(p: {
       sub: r.text,
       when: ago(r.at),
       fresh: true,
-      open: p.onRequest,
+      open: () => p.onRequest(true),
     })),
   );
   const halted = p.features.filter((f) => f.state === "halted");
