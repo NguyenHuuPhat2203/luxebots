@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { OSError } from "../src/compat.ts";
 import { Gateway, pieces, Rest, type WebSocketLike } from "../src/discord.ts";
 
@@ -8,13 +8,17 @@ const TOKEN = "SECRET-TOKEN-123";
 class FakeSocket implements WebSocketLike {
   sent: { op: number; d: unknown }[] = [];
   closed = false;
+  ack: boolean;
   private fns: Record<string, ((e: never) => void)[]> = {};
   url: string;
-  constructor(url: string) {
+  constructor(url: string, ack: boolean) {
     this.url = url;
+    this.ack = ack;
   }
   send(data: string): void {
-    this.sent.push(JSON.parse(data));
+    const m = JSON.parse(data);
+    this.sent.push(m);
+    if (m.op === 1 && this.ack) this.recv({ op: 11 }); // Discord answers every heartbeat
   }
   close(): void {
     this.closed = true;
@@ -32,12 +36,24 @@ class FakeSocket implements WebSocketLike {
 
 Math.random = () => 0.5; // heartbeat jitter and the invalid-session wait become fixed
 
-const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+/** Waits for `cond` itself (a poll with a generous deadline), never for a guessed duration. */
+async function until(cond: () => boolean, what: string): Promise<void> {
+  const end = Date.now() + 5000;
+  while (!cond()) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 1));
+  }
+}
 
-function rig(onEvent: (t: string, d: unknown) => void = () => {}) {
+/** Lets every pending promise reaction run (macrotask turn; mocked timers do not touch it). */
+const flush = () => new Promise((r) => setImmediate(r));
+
+const beats = (s: FakeSocket) => s.sent.filter((m) => m.op === 1);
+
+function rig(onEvent: (t: string, d: unknown) => void = () => {}, ack = true) {
   const sockets: FakeSocket[] = [];
   const gw = new Gateway(TOKEN, 4096, onEvent, (url) => {
-    const s = new FakeSocket(url);
+    const s = new FakeSocket(url, ack);
     sockets.push(s);
     return s;
   });
@@ -55,7 +71,6 @@ test("test_gateway_identifies_heartbeats_resumes_and_stops", async () => {
     seen.push(t);
     throw new Error("handler failed"); // must not drop the connection
   });
-  await tick(1);
   const a = sockets[0];
   a.recv({ op: 10, d: { heartbeat_interval: 10 } });
   assert.deepEqual(a.sent[0].d, {
@@ -66,23 +81,21 @@ test("test_gateway_identifies_heartbeats_resumes_and_stops", async () => {
   assert.equal(a.sent[0].op, 2);
   a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
   a.recv({ op: 0, s: 2, t: "MESSAGE_CREATE", d: {} });
-  await tick(8); // first beat at 5 ms
-  assert.equal(a.sent.filter((m) => m.op === 1).length, 1);
-  assert.deepEqual(a.sent.at(-1), { op: 1, d: 2 });
-  a.recv({ op: 11 });
-  await tick(12); // second beat at 15 ms
-  assert.ok(a.sent.filter((m) => m.op === 1).length >= 2);
+  await until(() => beats(a).length >= 3, "three heartbeats"); // each one is acknowledged
+  assert.ok(beats(a).every((m) => m.d === 2)); // carrying the last sequence number
+  await until(() => seen.length === 2, "both events");
   assert.deepEqual(seen, ["READY", "MESSAGE_CREATE"]);
+  assert.ok(!a.closed);
 
   a.emit("close", { code: 1006 }); // dropped: resume
-  await tick(10);
+  await until(() => sockets.length >= 2, "a second socket");
   const b = sockets[1];
   assert.equal(b.url, "wss://r/?v=10&encoding=json");
   b.recv({ op: 10, d: { heartbeat_interval: 10 } });
   assert.deepEqual(b.sent[0], { op: 6, d: { token: TOKEN, session_id: "S", seq: 2 } });
 
   b.recv({ op: 9, d: false }); // cannot resume: identify again
-  await tick(20);
+  await until(() => sockets.length >= 3, "a third socket");
   const c = sockets[2];
   c.recv({ op: 10, d: { heartbeat_interval: 10 } });
   assert.equal(c.sent[0].op, 2);
@@ -96,11 +109,11 @@ test("test_gateway_identifies_heartbeats_resumes_and_stops", async () => {
 });
 
 test("test_gateway_reconnects_without_ack_and_abort_closes", async () => {
-  const { sockets, ac, done } = rig();
-  await tick(1);
+  const { sockets, ac, done } = rig(undefined, false);
   sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-  await tick(60); // two beats and no ACK
-  assert.ok(sockets[0].closed && sockets.length > 1);
+  await until(() => sockets.length > 1, "a reconnect after two beats without ACK");
+  assert.ok(sockets[0].closed);
+  assert.equal(beats(sockets[0]).length, 1); // the second beat found no ACK and closed
   ac.abort();
   await done;
   assert.ok(sockets.at(-1)?.closed);
@@ -159,54 +172,70 @@ test("test_gateway_events_run_in_order_one_at_a_time", async () => {
     if (t === "A") await new Promise<void>((r) => (release = r));
     log.push(`end ${t}`);
   });
-  await tick(1);
   sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
   sockets[0].recv({ op: 0, s: 1, t: "A", d: {} });
   sockets[0].recv({ op: 0, s: 2, t: "B", d: {} });
-  await tick(15);
-  assert.deepEqual(log, ["start A"]);
-  assert.ok(sockets[0].sent.some((m) => m.op === 1)); // heartbeats go on meanwhile
+  await until(() => log.length > 0, "the first handler");
+  await until(() => beats(sockets[0]).length >= 2, "heartbeats while it is busy");
+  await flush();
+  assert.deepEqual(log, ["start A"]); // B waits: A's deferred is ours to resolve
+  assert.ok(!sockets[0].closed);
   release();
-  await tick(5);
+  await until(() => log.length === 4, "both handlers");
   assert.deepEqual(log, ["start A", "end A", "start B", "end B"]);
   ac.abort();
   await done;
 });
 
 test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async () => {
-  const { gw, sockets, ac, done } = rig();
-  gw.backoff = 15;
-  gw.invalidMs = 1;
-  gw.interval = 10_000; // no heartbeats here
-  await tick(1);
-  sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-  sockets[0].recv({
-    op: 0,
-    s: 1,
-    t: "READY",
-    d: { session_id: "S", resume_gateway_url: "wss://r" },
-  });
-  for (let i = 0; i < 4; i++) {
-    sockets[i].emit("close", { code: 1006 });
-    await tick(25); // base backoff 15 ms; a doubled wait (30, 60, ...) would not be in time
-    assert.equal(sockets.length, i + 2);
-    sockets[i + 1].recv({ op: 10, d: { heartbeat_interval: 10 } });
-    sockets[i + 1].recv({ op: 0, s: i + 2, t: "RESUMED", d: {} });
+  mock.timers.enable({ apis: ["setTimeout"] }); // the clock is the test's: no wall time
+  try {
+    const { gw, sockets, ac, done } = rig();
+    gw.backoff = 15;
+    gw.invalidMs = 2;
+    gw.interval = 10_000; // no heartbeat within this test's time
+    const advance = async (ms: number) => {
+      mock.timers.tick(ms);
+      await flush();
+    };
+    sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
+    sockets[0].recv({
+      op: 0,
+      s: 1,
+      t: "READY",
+      d: { session_id: "S", resume_gateway_url: "wss://r" },
+    });
+    for (let i = 0; i < 4; i++) {
+      sockets[i].emit("close", { code: 1006 });
+      await flush();
+      await advance(14); // one ms short of the base backoff
+      assert.equal(sockets.length, i + 1);
+      await advance(1); // a doubled wait (30, 60, ...) would not be over
+      assert.equal(sockets.length, i + 2);
+      sockets[i + 1].recv({ op: 10, d: { heartbeat_interval: 10 } });
+      sockets[i + 1].recv({ op: 0, s: i + 2, t: "RESUMED", d: {} });
+    }
+    sockets[4].recv({ op: 9, d: false });
+    await flush();
+    await advance(5); // the 2 + 0.5 * 8 = 6 ms wait Discord asks for is not over
+    assert.equal(sockets.length, 5);
+    await advance(1);
+    await advance(14); // the invalid-session wait is over, the backoff is not
+    assert.equal(sockets.length, 5);
+    await advance(1);
+    assert.equal(sockets.length, 6);
+    ac.abort();
+    await done;
+  } finally {
+    mock.timers.reset();
   }
-  sockets[4].recv({ op: 9, d: false });
-  await tick(60);
-  assert.equal(sockets.length, 6);
-  ac.abort();
-  await done;
 });
 
 test("test_gateway_garbage_frame_closes_for_resume", async () => {
   const { sockets, ac, done } = rig();
-  await tick(1);
   sockets[0].emit("message", { data: "not json{" });
   assert.ok(sockets[0].closed);
-  await tick(10);
-  assert.equal(sockets.length, 2);
+  await until(() => sockets.length === 2, "a reconnect");
   ac.abort();
   await done;
 });
