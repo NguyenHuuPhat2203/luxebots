@@ -181,6 +181,11 @@ function auto(pick: unknown): string | null {
     : (pick as string);
 }
 
+/** Composer effort -> explicit pick; null (the router decides) for auto and for anything that is no effort. */
+function effortPick(pick: unknown): string | null {
+  return EFFORTS.find((e) => e === pick) ?? null;
+}
+
 // Copilot wraps the user's words in housekeeping for its own model: the words sit in
 // <userRequest> (Agent mode) or <prompt> (Ask mode) among <context>, <editorContext>,
 // <attachments>, <reminderInstructions>, timestamps and "rename the chat" reminders. Only
@@ -1380,7 +1385,7 @@ export function createApp(
       p.lobby.say(text, {
         chat,
         model: auto(body.model),
-        effort: auto(body.effort),
+        effort: effortPick(body.effort),
         kit: nothing,
       });
     }
@@ -1732,7 +1737,7 @@ export function createApp(
       jobs.push(
         p.lobby.say(said, {
           chat,
-          effort: EFFORTS.includes(effort) ? effort : null,
+          effort: effortPick(effort),
           kit,
           context: ctx,
           images: imgs,
