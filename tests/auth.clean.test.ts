@@ -7,17 +7,6 @@ import { KEY_ENV } from "../src/auth.ts";
 import { fakeCli } from "./fake_cli.ts";
 import { tmpDir } from "./helpers.ts";
 
-/** `fn` with `fetch` answering HTTP `status`, then the real one back. */
-async function withFetch(status: number, fn: () => Promise<void>): Promise<void> {
-  const real = globalThis.fetch;
-  globalThis.fetch = (async () => new Response("{}", { status })) as typeof fetch;
-  try {
-    await fn();
-  } finally {
-    globalThis.fetch = real;
-  }
-}
-
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -39,9 +28,7 @@ async function until(ready: () => boolean, what: string, ms = 10_000): Promise<v
 test("test_set_api_key_throws_when_the_subscription_logout_fails_and_writes_no_key", async () => {
   const cli = fakeCli({ out: "boom\n", exit: 1 });
   const a = cli.auth(path.join(tmpDir(), "claude"));
-  await withFetch(200, async () => {
-    await assert.rejects(a.setApiKey("sk-ant-good"), /logout exited with code 1: boom/);
-  });
+  await assert.rejects(a.setApiKey("sk-ant-good"), /logout exited with code 1: boom/);
   assert.ok(!existsSync(a.keyFile));
   assert.equal(a.env[KEY_ENV], "");
 });
@@ -49,9 +36,7 @@ test("test_set_api_key_throws_when_the_subscription_logout_fails_and_writes_no_k
 test("test_the_cli_exit_code_and_output_reach_the_error_of_a_failed_logout", async () => {
   const cli = fakeCli({ js: "console.log('nope'); console.error('sorry'); process.exit(3)" });
   const a = cli.auth(path.join(tmpDir(), "claude"));
-  await withFetch(200, async () => {
-    await assert.rejects(a.setApiKey("sk-ant-good"), /exited with code 3: nope/);
-  });
+  await assert.rejects(a.setApiKey("sk-ant-good"), /exited with code 3: nope/);
   assert.ok(!existsSync(a.keyFile));
 });
 
@@ -59,7 +44,7 @@ test("test_run_stops_a_cli_that_outlives_its_time_limit", async () => {
   const pidFile = path.join(tmpDir(), "pid");
   const js = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
   const cli = fakeCli({ js });
-  const a = cli.auth(path.join(tmpDir(), "claude"), 1500);
+  const a = cli.auth(path.join(tmpDir(), "claude"), { cliTimeoutMs: 1500 });
   await assert.rejects(a.status(), (e) => (e as Error).name === "TimeoutError");
   // `exec` stops the cli tree and waits for its exit before it rejects, so it is gone now. It
   // may have been stopped before it wrote its pid (slow start, coverage): then there is none.
@@ -94,7 +79,7 @@ test("test_every_credential_change_makes_logged_in_ask_again", async () => {
   await askedAgain("logout");
   a.dropApiKey();
   await askedAgain("dropApiKey");
-  await withFetch(200, () => a.setApiKey("sk-ant-good"));
+  await a.setApiKey("sk-ant-good");
   await askedAgain("setApiKey");
   await a.startLogin();
   await a.submitCode("123");

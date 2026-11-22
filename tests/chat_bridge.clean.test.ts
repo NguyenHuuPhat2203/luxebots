@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { BotFile, ChatBridge, type Hub } from "../src/ui/chat_bridge.ts";
+import { BotFile, type Hub } from "../src/ui/chat_bridge.ts";
 import { TelegramChat } from "../src/ui/telegram_chat.ts";
-import { tmpDir } from "./helpers.ts";
+import { NullBridge, tmpDir } from "./helpers.ts";
 
 const hub = (command: Hub["command"] = async () => {}): Hub => ({
   current: () => {
@@ -18,48 +18,8 @@ const hub = (command: Hub["command"] = async () => {}): Hub => ({
   changed: () => {},
 });
 
-/** A transport that does nothing but bring its own steps to reach the bot. */
-class Steps extends ChatBridge<string> {
-  protected readonly noBot = "no bot";
-  protected readonly hello = null;
-  protected readonly limit = 4000;
-  constructor(root: string) {
-    super(root, hub(), "fake");
-  }
-  protected override get reach(): string {
-    return "STEPS: join a server";
-  }
-  protected get connected(): boolean {
-    return true;
-  }
-  protected async serve(): Promise<void> {}
-  protected async sendText(): Promise<void> {}
-  protected async writing(): Promise<void> {}
-  protected async sendSlip(): Promise<void> {}
-  protected reportChat(user: string): string {
-    return `fake:${user}`;
-  }
-  protected parseUser(text: string): string | null {
-    return text || null;
-  }
-  protected async connect(): Promise<{ name: string; link: string }> {
-    return { name: "bot", link: "" };
-  }
-  protected drop(): void {}
-  /** What a transport does when something fails. */
-  failing(kind: "poll" | "gateway" | "event" | "send" | "follow", text: string): void {
-    this.fail(kind, text);
-  }
-  clearing(kind: "poll" | "gateway" | "event" | "send" | "follow"): void {
-    this.clear(kind);
-  }
-  noting(kind: "poll" | "gateway" | "event" | "send" | "follow", text: string): void {
-    this.note(kind, text);
-  }
-}
-
 test("test_a_transports_reach_steps_follow_the_base_class_sentences", async () => {
-  const bridge = new Steps(tmpDir());
+  const bridge = new NullBridge(tmpDir(), hub(), "fake", "STEPS: join a server");
   const said = await bridge.command("token abc");
   assert.equal(said, "connected as @bot. STEPS: join a server");
   assert.ok((await bridge.command("")).endsWith(". To reach it: STEPS: join a server"));
@@ -68,7 +28,7 @@ test("test_a_transports_reach_steps_follow_the_base_class_sentences", async () =
 });
 
 test("test_a_failure_is_cleared_only_by_its_own_kind_and_reads_as_kind_colon_text", () => {
-  const bridge = new Steps(tmpDir());
+  const bridge = new NullBridge(tmpDir(), hub());
   assert.equal(bridge.error, "");
   bridge.failing("send", "down");
   assert.equal(bridge.error, "send: down");
@@ -81,7 +41,7 @@ test("test_a_failure_is_cleared_only_by_its_own_kind_and_reads_as_kind_colon_tex
 });
 
 test("test_note_keeps_a_failure_of_another_kind_and_replaces_its_own", () => {
-  const bridge = new Steps(tmpDir());
+  const bridge = new NullBridge(tmpDir(), hub());
   bridge.noting("gateway", "closed 1006"); // nothing shows: it is recorded
   assert.equal(bridge.error, "gateway: closed 1006");
   bridge.noting("gateway", "closed 1001");

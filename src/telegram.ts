@@ -9,8 +9,8 @@ const API = "https://api.telegram.org";
 export const LIMIT = 3500; // characters per message; Telegram takes 4096 after its own parsing
 
 export class Bot {
-  private token: string;
-  private fetchFn: typeof fetch;
+  private readonly token: string;
+  private readonly fetchFn: typeof fetch;
 
   constructor(token: string, fetchFn: typeof fetch = fetch) {
     this.token = token;

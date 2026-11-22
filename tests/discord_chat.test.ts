@@ -40,6 +40,7 @@ class FakeRest implements RestApi {
   downloads: string[] = [];
   token = "";
   n = 0;
+  dmId = "dm9"; // the channel `POST /users/@me/channels` opens
   noApp = false; // `GET /applications/@me` fails
   failPosts = false; // every message call fails
 
@@ -58,7 +59,7 @@ class FakeRest implements RestApi {
     }
     this.calls.push([method, path, body]);
     if (path === "/users/@me") return { username: "crewbot" };
-    if (path === "/users/@me/channels") return { id: "dm9" };
+    if (path === "/users/@me/channels") return { id: this.dmId };
     if (path === "/applications/@me") {
       if (this.noApp) throw new OSError("Discord answered 403 Forbidden");
       return { id: "4242" };
@@ -88,18 +89,23 @@ class FakeRest implements RestApi {
   }
 }
 
+/** A Gateway session as the fake drives it: its `error` can be set, as the real one sets its own. */
+interface Session extends GatewayApi {
+  error: string;
+}
+
 /** A Gateway that opens nothing: `feed` plays events as Discord would, `run` ends on abort. */
 class FakeGateway {
   made = 0;
   closed = 0;
   feed: ((type: string, data: Json) => Promise<void>) | null = null;
-  last: GatewayApi | null = null; // the session made last
+  last: Session | null = null; // the session made last
   failWith = "";
 
-  make = (_token: string, onEvent: (type: string, data: Json) => Promise<void>): GatewayApi => {
+  make = (_token: string, onEvent: (type: string, data: Json) => Promise<void>): Session => {
     this.made++;
     this.feed = onEvent;
-    const g: GatewayApi = {
+    const g: Session = {
       error: "",
       run: async (signal) => {
         if (this.failWith) {
@@ -427,6 +433,30 @@ test("test_a_report_goes_to_the_dm_of_an_allowed_user", async () => {
   assert.equal(rest.to("POST", "/users/@me/channels").length, 1); // the DM is remembered
 });
 
+test("test_a_token_change_makes_the_next_report_open_a_dm_of_the_new_bot", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  await p.channel.notify(INBOX_CHAT, "first");
+  await settle(dc);
+  assert.equal(rest.to("POST", "/users/@me/channels").length, 1);
+
+  rest.dmId = "dm10"; // the new bot's DM is another channel
+  await dc.command("token 123.good");
+  await p.channel.notify(INBOX_CHAT, "second");
+  await settle(dc);
+  assert.equal(rest.to("POST", "/users/@me/channels").length, 2);
+  assert.ok(rest.calls.some(([, path]) => path === "/channels/dm10/messages"));
+
+  rest.dmId = "dm11"; // a disconnect and a connect again: another bot's DM again
+  await dc.command("disconnect");
+  await dc.command("token 456.good");
+  await p.channel.notify(INBOX_CHAT, "third");
+  await settle(dc);
+  assert.ok(rest.calls.some(([, path]) => path === "/channels/dm11/messages"));
+});
+
 test("test_the_discord_command_checks_the_token_and_never_echoes_it", async () => {
   const dir = tmpDir();
   const hub: Hub = {
@@ -644,15 +674,15 @@ test("test_a_gateway_drop_shows_in_the_command_and_a_token_change_still_opens_a_
   const stop = new AbortController();
   const server = dc.run(stop.signal);
   await sleep(20);
-  (gateway.last as GatewayApi).error = "closed 1006, reconnecting";
+  (gateway.last as Session).error = "closed 1006, reconnecting";
   await sleep(650);
   assert.ok((await dc.command("")).includes("gateway: closed 1006, reconnecting"));
-  (gateway.last as GatewayApi).error = ""; // connected again
+  (gateway.last as Session).error = ""; // connected again
   await sleep(650);
   assert.ok(!(await dc.command("")).includes("gateway"));
 
   // a token change while a drop is being retried: the new session opens (not a fatal stop)
-  (gateway.last as GatewayApi).error = "unreachable, reconnecting";
+  (gateway.last as Session).error = "unreachable, reconnecting";
   await dc.command("token 123.good");
   for (let i = 0; i < 40 && gateway.made < 2; i++) await sleep(50);
   assert.equal(gateway.made, 2);
@@ -676,10 +706,10 @@ test("test_a_send_error_during_a_gateway_reconnect_still_shows", async () => {
   rest.failPosts = true;
   await dc.command("allow 999"); // the "you're in" message cannot be sent
   assert.ok(dc.error.startsWith("send: "), dc.error);
-  (gateway.last as GatewayApi).error = "closed 1006, reconnecting";
+  (gateway.last as Session).error = "closed 1006, reconnecting";
   await sleep(650); // the watch looks at the Gateway
   assert.ok(dc.error.startsWith("send: "), dc.error);
-  (gateway.last as GatewayApi).error = ""; // connected again: the send error is not the Gateway's to clear
+  (gateway.last as Session).error = ""; // connected again: the send error is not the Gateway's to clear
   await sleep(650);
   assert.ok(dc.error.startsWith("send: "), dc.error);
   stop.abort();

@@ -20,7 +20,7 @@ export const LOCAL: User = { name: "", admin: true }; // the one person at a per
 type Data = Record<string, { hash: string; admin: boolean }>;
 
 export class Users {
-  private path: string;
+  private readonly path: string;
 
   constructor(file: string) {
     this.path = file;

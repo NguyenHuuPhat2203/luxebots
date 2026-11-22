@@ -16,9 +16,8 @@ import { abortable, isAbort, sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
-import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
+import { ChatBridge, DIGITS, type Hub, RESTART } from "./chat_bridge.ts";
 
-const PREFIX = "telegram:";
 const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
 
@@ -53,14 +52,6 @@ interface Draft {
   id: number; // 0 while no turn runs
   text: string | null;
   at: number;
-}
-
-/** `telegram:<chat>[-<topic>]` -> (chat id, topic id). */
-function where(chat: string): [number, number | null] {
-  const rest = chat.slice(PREFIX.length);
-  const i = rest.indexOf("-");
-  const [cid, topic] = i < 0 ? [rest, ""] : [rest.slice(0, i), rest.slice(i + 1)];
-  return [Number(cid), topic ? Number(topic) : null];
 }
 
 /** The name Telegram shows for a user: `first last`, else `@username`, else the id. */
@@ -150,8 +141,7 @@ export class TelegramChat extends ChatBridge<number> {
         await this.callback(u.callback_query);
       } else if (u.stopped_message_generation) {
         const s = u.stopped_message_generation;
-        let chat = PREFIX + String(s.chat.id);
-        if (s.message_thread_id) chat += `-${s.message_thread_id}`;
+        const chat = this.chatOf(s.chat.id, s.message_thread_id);
         if (this.allowed(s.chat.id)) this.stop(chat);
       }
     } catch (e) {
@@ -169,8 +159,7 @@ export class TelegramChat extends ChatBridge<number> {
 
   private async message(m: TMessage): Promise<void> {
     if (m.chat.type !== "private" || m.from === undefined) return; // a private chat always has a sender
-    let chat = PREFIX + String(m.chat.id);
-    if (m.is_topic_message && m.message_thread_id) chat += `-${m.message_thread_id}`;
+    const chat = this.chatOf(m.chat.id, m.is_topic_message ? m.message_thread_id : undefined);
     await this.receive({
       user: m.from.id,
       who: person(m.from),
@@ -209,9 +198,7 @@ export class TelegramChat extends ChatBridge<number> {
       if (msg.chat) {
         await this.call("sendMessage", 30, {
           chat_id: msg.chat.id,
-          text:
-            "This slip is from before a restart: /approve <feature> or" +
-            " /reject <feature> <what to change>.",
+          text: RESTART,
         });
       }
       return;
@@ -222,7 +209,7 @@ export class TelegramChat extends ChatBridge<number> {
       return;
     }
     this.expectReason(chat, p, ask);
-    const [cid, topic] = where(chat);
+    const [cid, topic] = this.where(chat);
     const what = `What should change in the ${ask.gate} of feature ${ask.feature_id}?`;
     await this.call("sendMessage", 30, {
       chat_id: cid,
@@ -252,7 +239,7 @@ export class TelegramChat extends ChatBridge<number> {
     if (running && !slipNext) {
       const now = performance.now() / 1000;
       if (tail !== draft.text || now - draft.at > DRAFT_EVERY) {
-        const [cid, topic] = where(chat);
+        const [cid, topic] = this.where(chat);
         try {
           // a preview: the message itself comes later
           await this.call("sendMessageDraft", 30, {
@@ -291,7 +278,7 @@ export class TelegramChat extends ChatBridge<number> {
   }
 
   private async send(chat: string, text: string, markup?: Json): Promise<void> {
-    const [cid, topic] = where(chat);
+    const [cid, topic] = this.where(chat);
     const params: Json = { chat_id: cid, link_preview_options: { is_disabled: true } };
     if (topic) params.message_thread_id = topic;
     if (markup) params.reply_markup = markup;
@@ -303,9 +290,22 @@ export class TelegramChat extends ChatBridge<number> {
     }
   }
 
+  /** `telegram:<chat>[-<topic>]`. */
+  private chatOf(id: number, topic?: number | null): string {
+    return topic ? `${this.prefix}${id}-${topic}` : `${this.prefix}${id}`;
+  }
+
+  /** `telegram:<chat>[-<topic>]` -> (chat id, topic id). */
+  private where(chat: string): [number, number | null] {
+    const rest = chat.slice(this.prefix.length);
+    const i = rest.indexOf("-");
+    const [cid, topic] = i < 0 ? [rest, ""] : [rest.slice(0, i), rest.slice(i + 1)];
+    return [Number(cid), topic ? Number(topic) : null];
+  }
+
   /** A user's private chat has the user's id. */
   protected reportChat(user: number): string {
-    return `${PREFIX}${user}`;
+    return this.chatOf(user);
   }
 
   // -- /telegram ------------------------------------------------------------------------

@@ -3,10 +3,15 @@ import path from "node:path";
 import { ClaudeAuth } from "../src/auth.ts";
 import { tmpDir } from "./helpers.ts";
 
+/** A `fetch` that answers HTTP `status` to the key check, whatever it is asked. */
+export function keyAnswering(status: number): typeof fetch {
+  return (async () => new Response("{}", { status })) as typeof fetch;
+}
+
 /** A stand-in for the `claude` binary, run by node. */
 export interface FakeCli {
   /** A `ClaudeAuth` that runs this fake instead of the real binary. */
-  auth: (configDir: string, cliTimeoutMs?: number) => ClaudeAuth;
+  auth: (configDir: string, opts?: { cliTimeoutMs?: number; fetchFn?: typeof fetch }) => ClaudeAuth;
   /** The args of every run so far, oldest first. */
   calls: () => string[][];
   /** What `claude auth login` was sent on stdin ("" before). */
@@ -47,8 +52,12 @@ ${body}`;
   const nodeOptions = `--require "${script.replaceAll("\\", "/")}"`;
   appendFileSync(log, "");
   return {
-    auth: (configDir, cliTimeoutMs) => {
-      const a = new ClaudeAuth(configDir, { bin: () => process.execPath, cliTimeoutMs });
+    auth: (configDir, opts = {}) => {
+      const a = new ClaudeAuth(configDir, {
+        bin: () => process.execPath,
+        cliTimeoutMs: opts.cliTimeoutMs,
+        fetchFn: opts.fetchFn ?? keyAnswering(200),
+      });
       a.env.NODE_OPTIONS = nodeOptions;
       return a;
     },

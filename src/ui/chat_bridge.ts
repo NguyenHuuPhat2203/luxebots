@@ -19,7 +19,7 @@ import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
-import type { BotStatus, ChannelMsg } from "../wire.ts";
+import type { AskMsg, BotStatus, ChannelMsg } from "../wire.ts";
 import { APP_ARGS, refusal } from "./commands/table.ts";
 import { Lines } from "./lines.ts";
 import type { Project } from "./project.ts";
@@ -69,7 +69,7 @@ export interface Out {
   text: string;
   turn: Handle<void> | null; // its lobby turn, while one runs
   live: boolean; // its developer is writing (a turn a command started too)
-  slips: [Project, Ask][];
+  slips: [Project, AskMsg][];
 }
 
 /** What a transport hands `receive` for one message of a user. */
@@ -82,13 +82,9 @@ interface Incoming<Id extends string | number> {
   reply: (text: string) => Promise<void>; // plain text back to where it came from
 }
 
-/** A gate slip, as `Lines` collects it from the channel's `ask` messages. */
-export type Ask = {
-  feature_id: string;
-  gate: Gate;
-  task_id?: string;
-  text: string;
-};
+/** What a chat is told when it presses a slip that a restart made it forget. */
+export const RESTART =
+  "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>.";
 
 /**
  * One bot's file, `<root>/<name>.json`: its token and name, on/off, the users allowed, the
@@ -256,8 +252,8 @@ export abstract class ChatBridge<Id extends string | number> {
   private failure: Failure | null = null;
   private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
   // ponytail: in memory, a slip from before a restart answers "use /approve"
-  private readonly slips = new Map<string, [Project, string, Ask]>();
-  private readonly rejecting = new Map<string, [Project, Ask]>(); // chat -> slip
+  private readonly slips = new Map<string, [Project, string, AskMsg]>();
+  private readonly rejecting = new Map<string, [Project, AskMsg]>(); // chat -> slip
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
   protected constructor(root: string, hub: Hub, name: string) {
@@ -490,19 +486,19 @@ export abstract class ChatBridge<Id extends string | number> {
    * The slip a button belongs to, left in place: Discord's Reject reads it to open its modal,
    * and only the modal's submit `takeSlip`s it, so a closed modal leaves the buttons working.
    */
-  protected slip(key: string): [Project, string, Ask] | undefined {
+  protected slip(key: string): [Project, string, AskMsg] | undefined {
     return this.slips.get(key);
   }
 
   /** The slip a button answers (once: it is forgotten), or undefined after a restart. */
-  protected takeSlip(key: string): [Project, string, Ask] | undefined {
+  protected takeSlip(key: string): [Project, string, AskMsg] | undefined {
     const slip = this.slips.get(key);
     this.slips.delete(key);
     return slip;
   }
 
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
-  protected expectReason(chat: string, p: Project, ask: Ask): void {
+  protected expectReason(chat: string, p: Project, ask: AskMsg): void {
     this.rejecting.set(chat, [p, ask]);
   }
 
@@ -510,14 +506,14 @@ export abstract class ChatBridge<Id extends string | number> {
   protected async decide(
     p: Project,
     chat: string,
-    ask: Ask,
+    ask: AskMsg,
     approved: boolean,
     reason: string,
   ): Promise<void> {
     const fid: string = ask.feature_id;
     const note = await p.orch.decide(fid, approved, {
       reason,
-      at: [ask.gate, ask.task_id ?? null],
+      at: [ask.gate as Gate, ask.task_id], // the wire carries the gate as text; `orch` names it
       chat,
     });
     await p.channel.notify(chat, `feature ${fid} ${note || "is not waiting at that gate"}`);
@@ -542,7 +538,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** A follower for every project built since the last look. */
-  follow(): void {
+  protected follow(): void {
     for (const p of this.hub.projects()) {
       if (!this.pumps.has(p)) {
         const c = new AbortController();
@@ -596,7 +592,7 @@ export abstract class ChatBridge<Id extends string | number> {
     const asks = out.lines.asks.length;
     const line = out.lines.call(msg);
     if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
-    for (const ask of out.lines.takeAsks()) out.slips.push([p, ask as Ask]);
+    for (const ask of out.lines.takeAsks()) out.slips.push([p, ask]);
   }
 
   private async report(text: string): Promise<void> {
@@ -627,7 +623,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** Whole messages out; a running turn's last piece shown by `writing`; then gate slips. */
-  async flush(chat: string, out: Out): Promise<void> {
+  protected async flush(chat: string, out: Out): Promise<void> {
     if (out.turn?.done) {
       // every line of it is out: none to come
       out.turn = null;

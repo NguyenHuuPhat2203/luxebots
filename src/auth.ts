@@ -38,8 +38,8 @@ const CLI_TIMEOUT_MS = 30_000;
 const LOGGED_IN_TTL_MS = 30_000;
 
 /** One cheap authenticated call; never echoes the key. */
-async function checkKey(key: string): Promise<void> {
-  const res = await fetch("https://api.anthropic.com/v1/models?limit=1", {
+async function checkKey(key: string, fetchFn: typeof fetch): Promise<void> {
+  const res = await fetchFn("https://api.anthropic.com/v1/models?limit=1", {
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
     signal: AbortSignal.timeout(15_000),
   });
@@ -80,17 +80,23 @@ export class ClaudeAuth {
   private login: ChildProcess | null = null;
   private readonly cliTimeoutMs: number;
   private readonly bin: () => string;
+  private readonly fetchFn: typeof fetch;
   private seen: { loggedIn: boolean; at: number } | null = null;
   private generation = 0; // bumped by every credential change
 
   /**
    * `bin` finds the CLI to run (a function, so a missing package throws only when it is used);
-   * `cliTimeoutMs` stops one that hangs. Tests pass both.
+   * `cliTimeoutMs` stops one that hangs; `fetchFn` makes the one HTTP call (the key check).
+   * Tests pass all three.
    */
-  constructor(configDir: string, opts: { cliTimeoutMs?: number; bin?: () => string } = {}) {
+  constructor(
+    configDir: string,
+    opts: { cliTimeoutMs?: number; bin?: () => string; fetchFn?: typeof fetch } = {},
+  ) {
     this.configDir = configDir;
     this.cliTimeoutMs = opts.cliTimeoutMs ?? CLI_TIMEOUT_MS;
     this.bin = opts.bin ?? ClaudeAuth.bin;
+    this.fetchFn = opts.fetchFn ?? fetch;
     this.keyFile = path.join(path.dirname(configDir), "anthropic_api_key");
     this.env = { CLAUDE_CONFIG_DIR: configDir };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
@@ -105,7 +111,7 @@ export class ClaudeAuth {
     if (!key.startsWith("sk-ant-")) {
       throw new ValueError("not an Anthropic API key (expected sk-ant-…)");
     }
-    await checkKey(key);
+    await checkKey(key, this.fetchFn);
     const out = await this.run("auth", "logout"); // the isolated dir only, never the host's
     if (out.code !== 0) {
       // the subscription is still there: do not keep both credentials

@@ -16,12 +16,9 @@ import { sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import { asImageType, type Image } from "../domain.ts";
-import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
+import { ChatBridge, DIGITS, type Hub, RESTART } from "./chat_bridge.ts";
 
-const PREFIX = "discord:";
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
-const RESTART =
-  "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>.";
 
 /** What the bridge needs of the REST client (tests pass a fake). */
 export interface RestApi {
@@ -36,7 +33,7 @@ export interface RestApi {
 
 /** What the bridge needs of the Gateway (tests pass a fake that feeds events). */
 export interface GatewayApi {
-  error: string;
+  readonly error: string;
   run(signal: AbortSignal): Promise<void>;
 }
 
@@ -201,7 +198,7 @@ export class DiscordChat extends ChatBridge<string> {
     await this.receive({
       user: String(author.id),
       who: String(author.global_name || author.username || author.id),
-      chat: PREFIX + String(m.channel_id),
+      chat: this.prefix + String(m.channel_id),
       text: m.content ?? "",
       images: async (): Promise<Image[]> => {
         const out: Image[] = [];
@@ -267,7 +264,7 @@ export class DiscordChat extends ChatBridge<string> {
     const key = id.slice(1);
     if (id === "stop") {
       await this.answer(d, 6);
-      this.stop(PREFIX + String(d.channel_id));
+      this.stop(this.prefix + String(d.channel_id));
     } else if (id[0] === "a") {
       if (await this.stale(d, key, 7)) return;
       await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
@@ -347,7 +344,7 @@ export class DiscordChat extends ChatBridge<string> {
   }
 
   private channel(chat: string): string {
-    return chat.slice(PREFIX.length);
+    return chat.slice(this.prefix.length);
   }
 
   /** The text edits the live message into it (no button) and the live message is forgotten. */
@@ -418,7 +415,7 @@ export class DiscordChat extends ChatBridge<string> {
       const dm = (await this.api().call("POST", "/users/@me/channels", {
         recipient_id: user,
       })) as { id: string };
-      chat = PREFIX + String(dm.id);
+      chat = this.prefix + String(dm.id);
       this.dms.set(user, chat);
     }
     return chat;
@@ -434,6 +431,8 @@ export class DiscordChat extends ChatBridge<string> {
     const rest = this.makeRest(token);
     const me = (await rest.call("GET", "/users/@me")) as { username: string };
     this.rest = rest;
+    this.dms.clear(); // a DM channel belongs to one bot: the new token opens its own
+    this.lives.clear();
     this.token = token;
     let link = ""; // the token is good: the steps come without the link when this fails
     try {
@@ -447,6 +446,8 @@ export class DiscordChat extends ChatBridge<string> {
 
   protected drop(): void {
     this.rest = null;
+    this.dms.clear();
+    this.lives.clear();
     this.token = "";
   }
 }

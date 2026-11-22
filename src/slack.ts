@@ -23,13 +23,17 @@ export function check(url: string): string {
  * `text` as one message. OSError says why it did not arrive, in Slack's words when Slack
  * answered (`no_service`, `channel_not_found`).
  */
-export async function post(url: string, text: string): Promise<void> {
+export async function post(
+  url: string,
+  text: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
   // & < > are Slack's control characters: escaped, a mail cannot mention the whole channel
   // (<!channel>) nor show a link as another.
   const body = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   let res: Response;
   try {
-    res = await fetch(check(url), {
+    res = await fetchFn(check(url), {
       method: "POST",
       body: JSON.stringify({ text: body }),
       headers: { "Content-Type": "application/json" },

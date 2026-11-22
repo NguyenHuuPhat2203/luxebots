@@ -1,29 +1,33 @@
-import type { Out } from "../src/ui/chat_bridge.ts";
+import type { ChatBridge, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
 import { TelegramChat } from "../src/ui/telegram_chat.ts";
 
+// biome-ignore lint/suspicious/noExplicitAny: a TypeScript mixin's constructor takes any[]
+type Bridge = abstract new (...args: any[]) => ChatBridge<string | number>;
+
 /** Reaches the outbox the subclasses see, which a test needs to drive a flush by hand. */
-export class TelegramProbe extends TelegramChat {
-  peek(chat: string): Out | undefined {
-    return this.outs.get(chat);
+function probing<B extends Bridge>(Base: B) {
+  abstract class Probe extends Base {
+    peek(chat: string): Out | undefined {
+      return this.outs.get(chat);
+    }
+    /** The chat's outbox, made when it has none. */
+    box(chat: string): Out {
+      return this.out(chat);
+    }
+    async flushAll(): Promise<void> {
+      for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
+    }
+    /** `follow` and `flush` are the bridge's own: a test reaches them here. */
+    override follow(): void {
+      super.follow();
+    }
+    override async flush(chat: string, out: Out): Promise<void> {
+      await super.flush(chat, out);
+    }
   }
-  /** The chat's outbox, made when it has none. */
-  box(chat: string): Out {
-    return this.out(chat);
-  }
-  async flushAll(): Promise<void> {
-    for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
-  }
+  return Probe;
 }
 
-export class DiscordProbe extends DiscordChat {
-  peek(chat: string): Out | undefined {
-    return this.outs.get(chat);
-  }
-  box(chat: string): Out {
-    return this.out(chat);
-  }
-  async flushAll(): Promise<void> {
-    for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
-  }
-}
+export class TelegramProbe extends probing(TelegramChat) {}
+export class DiscordProbe extends probing(DiscordChat) {}

@@ -4,51 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { home } from "../src/home.ts";
-import { ChatBridge, type Hub } from "../src/ui/chat_bridge.ts";
+import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
 import { refusal } from "../src/ui/commands/table.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
-import { chatsOf, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
+import { chatsOf, FakeAuth, NullBridge, personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
-
-/** A third chat app: the transport does nothing, the base class does all the rest. */
-class Matrix extends ChatBridge<string> {
-  protected readonly noBot = "no bot";
-  constructor(root: string, hub: Hub) {
-    super(root, hub, "matrix");
-  }
-  protected readonly hello = null;
-  protected get connected(): boolean {
-    return true;
-  }
-  protected async serve(): Promise<void> {}
-  protected async sendText(): Promise<void> {}
-  protected readonly limit = 4000;
-  protected async writing(): Promise<void> {}
-  protected async sendSlip(): Promise<void> {}
-  protected reportChat(user: string): string {
-    return `matrix:${user}`;
-  }
-  protected parseUser(text: string): string | null {
-    return text || null;
-  }
-  protected async connect(): Promise<{ name: string; link: string }> {
-    return { name: "bot", link: "" };
-  }
-  protected drop(): void {}
-  /** One message of the owner, as a transport would hand it to `receive`. */
-  async hear(text: string): Promise<void> {
-    await this.receive({
-      user: "7",
-      who: "Owner",
-      chat: "matrix:9",
-      text,
-      images: async () => [],
-      reply: async () => {},
-    });
-  }
-}
 
 /** The answer of `/logout` here: the real one would run `claude`. */
 const LOGOUT = "logged out (fake)";
@@ -69,7 +31,7 @@ async function withThree() {
   const two = chatsOf(brain);
   let apps: ReadonlyMap<string, ChatBridge<string | number>> = new Map();
   const bots = (hub: Hub) => {
-    const made = [...two.bots(hub), new Matrix(home(), hub)];
+    const made = [...two.bots(hub), new NullBridge(home(), hub, "matrix")];
     apps = new Map(made.map((b) => [b.name, b]));
     return made;
   };
@@ -148,7 +110,7 @@ test("test_a_chat_app_bridge_refuses_logout_and_any_apps_command_typed_in_its_ch
   const { server, apps, said } = await withThree();
   try {
     const telegram = apps.get("telegram") as TelegramChat;
-    const matrix = apps.get("matrix") as Matrix;
+    const matrix = apps.get("matrix") as NullBridge;
     const typed = (text: string) =>
       telegram.handle({ message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text } });
     const refused = (cmd: string, label: string) => [

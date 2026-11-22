@@ -19,8 +19,8 @@ const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
   sleep(ms, signal).catch(() => {});
 
 export class Rest {
-  private token: string;
-  private fetchFn: typeof fetch;
+  private readonly token: string;
+  private readonly fetchFn: typeof fetch;
 
   constructor(token: string, fetchFn: typeof fetch = fetch) {
     this.token = token;
@@ -100,9 +100,16 @@ export interface GatewayTiming {
   invalidMs?: number;
 }
 
+/** A frame from Discord: `op` says what it is. */
+interface Frame {
+  op: number;
+  t?: string;
+  s?: number | null;
+  d: Json;
+}
+
 export class Gateway {
-  /** Why the Gateway is not connected: a wrong token (it stopped for good) or a drop it retries; "" while it runs. */
-  error = "";
+  private failure = "";
   private readonly token: string;
   private readonly intents: number;
   private readonly onEvent: (type: string, data: Json) => void | Promise<void>;
@@ -134,20 +141,25 @@ export class Gateway {
     this.invalidMs = timing.invalidMs ?? 1000;
   }
 
+  /** Why the Gateway is not connected: a wrong token (it stopped for good) or a drop it retries; "" while it runs. */
+  get error(): string {
+    return this.failure;
+  }
+
   /** Connects and stays connected until `signal` aborts or Discord refuses the token. */
   async run(signal: AbortSignal): Promise<void> {
-    this.error = "";
+    this.failure = "";
     while (!signal.aborted) {
       const url =
         this.sessionId && this.resumeUrl ? `${this.resumeUrl}/?v=10&encoding=json` : GATEWAY;
       const code = await this.session(url, signal);
       if (signal.aborted) return;
       if (FATAL.has(code)) {
-        this.error = `Discord closed the connection with ${code}`;
+        this.failure = `Discord closed the connection with ${code}`;
         return;
       }
       // run only returns for good on abort or a fatal code, so a text here means "trying again"
-      this.error = `closed ${code}, reconnecting`; // 1006 when Discord could not be reached
+      this.failure = `closed ${code}, reconnecting`; // 1006 when Discord could not be reached
       if (NOT_RESUMABLE.has(code)) this.forget();
       if (this.invalid) {
         this.invalid = false; // Discord asks for 1-5 s before identifying again
@@ -193,44 +205,62 @@ export class Gateway {
       ws.addEventListener("close", (e) => end(e.code));
       ws.addEventListener("error", () => {});
       ws.addEventListener("message", (e) => {
-        let p: { op: number; t?: string; s?: number | null; d: Json };
+        let p: Frame;
         try {
           p = JSON.parse(String(e.data));
         } catch {
           ws.close(4000); // a frame we cannot read: reconnect (and resume)
           return end(4000);
         }
-        if (typeof p.s === "number") this.seq = p.s;
-        switch (p.op) {
-          case 10:
-            this.period = p.d.heartbeat_interval as number;
+        this.frame(p, ws, end, send, {
+          hello: () => {
             beat = setTimeout(heartbeat, (this.interval ?? this.period) * Math.random());
-            this.hello(send);
-            break;
-          case 11:
+          },
+          ack: () => {
             acked = true;
-            break;
-          case 1:
-            send(1, this.seq);
-            break;
-          case 7:
-            ws.close(4000);
-            end(4000);
-            break;
-          case 9:
-            if (!p.d) {
-              this.forget();
-              this.invalid = true;
-            }
-            ws.close(4000);
-            end(4000);
-            break;
-          case 0:
-            this.dispatch(p.t as string, p.d);
-            break;
-        }
+          },
+        });
       });
     });
+  }
+
+  /** One frame from Discord; `on` is what the connection does for hello and for a heartbeat ACK. */
+  private frame(
+    p: Frame,
+    ws: WebSocketLike,
+    end: (code: number) => void,
+    send: (op: number, d: unknown) => void,
+    on: { hello: () => void; ack: () => void },
+  ): void {
+    if (typeof p.s === "number") this.seq = p.s;
+    switch (p.op) {
+      case 10:
+        this.period = p.d.heartbeat_interval as number;
+        on.hello();
+        this.hello(send);
+        break;
+      case 11:
+        on.ack();
+        break;
+      case 1:
+        send(1, this.seq);
+        break;
+      case 7:
+        ws.close(4000);
+        end(4000);
+        break;
+      case 9:
+        if (!p.d) {
+          this.forget();
+          this.invalid = true;
+        }
+        ws.close(4000);
+        end(4000);
+        break;
+      case 0:
+        this.dispatch(p.t as string, p.d);
+        break;
+    }
   }
 
   /** Discord said hello: resume the session when there is one, else identify. */
@@ -254,7 +284,7 @@ export class Gateway {
     }
     if (t === "READY" || t === "RESUMED") {
       this.failures = 0;
-      this.error = ""; // connected again
+      this.failure = ""; // connected again
     }
     this.queue = this.queue.then(() => this.onEvent(t, d)).catch(() => {}); // a handler's failure must not drop the connection
   }

@@ -17,7 +17,7 @@ import { Links } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
-import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
+import { ChatBridge, type Hub } from "../src/ui/chat_bridge.ts";
 import type { Call } from "../src/ui/commands/part.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
 import type { Project } from "../src/ui/project.ts";
@@ -225,5 +225,64 @@ export class Box extends MailSource {
 
   async thread(thread: string): Promise<Mail[]> {
     return this.history[thread] ?? [];
+  }
+}
+
+type FailKind = "poll" | "gateway" | "event" | "send" | "follow";
+
+/**
+ * A chat app whose transport does nothing: the base class does all the rest. `reachText` is the
+ * steps to reach the bot, when a test needs some.
+ */
+export class NullBridge extends ChatBridge<string> {
+  protected readonly noBot = "no bot";
+  protected readonly hello = null;
+  protected readonly limit = 4000;
+  private readonly reachText: string;
+
+  constructor(root: string, hub: Hub, name = "fake", reachText = "") {
+    super(root, hub, name);
+    this.reachText = reachText;
+  }
+  protected override get reach(): string {
+    return this.reachText;
+  }
+  protected get connected(): boolean {
+    return true;
+  }
+  protected async serve(): Promise<void> {}
+  protected async sendText(): Promise<void> {}
+  protected async writing(): Promise<void> {}
+  protected async sendSlip(): Promise<void> {}
+  protected reportChat(user: string): string {
+    return `${this.name}:${user}`;
+  }
+  protected parseUser(text: string): string | null {
+    return text || null;
+  }
+  protected async connect(): Promise<{ name: string; link: string }> {
+    return { name: "bot", link: "" };
+  }
+  protected drop(): void {}
+  /** What a transport does when something fails. */
+  failing(kind: FailKind, text: string): void {
+    this.fail(kind, text);
+  }
+  clearing(kind: FailKind): void {
+    this.clear(kind);
+  }
+  noting(kind: FailKind, text: string): void {
+    this.note(kind, text);
+  }
+  /** One message of the owner (user 7), as a transport would hand it to `receive`. */
+  async hear(text: string): Promise<void> {
+    await this.receive({
+      user: "7",
+      who: "Owner",
+      chat: `${this.name}:9`,
+      text,
+      images: async () => [],
+      reply: async () => {},
+    });
   }
 }
