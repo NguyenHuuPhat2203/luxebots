@@ -11,7 +11,8 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Locator, type Page, type Browser as PwBrowser } from "playwright-core";
-import { unifiedDiff } from "./difflib.ts";
+import { splitLines } from "./compat.ts";
+import { SequenceMatcher } from "./difflib.ts";
 import { type Function as DomainFunction, fenced, newFunction } from "./domain.ts";
 
 // The installed browser Playwright drives (its "channel"): Edge ships with Windows. Elsewhere
@@ -65,17 +66,6 @@ function firstLine(e: unknown): string {
   return String(e instanceof Error ? e.message : e).split(/\r?\n/)[0];
 }
 
-// splitlines() breaks on these control characters too
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters are the point
-const LINE_END = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
-
-/** Python's `str.splitlines()`. */
-function splitLines(text: string): string[] {
-  const lines = text.split(LINE_END);
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
-}
-
 /**
  * `const b = new Browser(url, shots); await b.start();` then `b.tools()`, and `await b.stop()`
  * (Python's `async with`). `shots` = the folder its screenshots go to; `b.shots` = the file
@@ -100,25 +90,28 @@ export class Browser {
   }
 
   async start(): Promise<this> {
+    let launched: PwBrowser | undefined;
     try {
-      this.browser = await chromium.launch({ channel: CHANNEL, headless: true });
+      launched = await chromium.launch({ channel: CHANNEL, headless: true });
+      const context = await launched.newContext({ viewport: { width: 1280, height: 800 } });
+      context.setDefaultTimeout(10_000);
+      await context.route("**/*", async (route) => {
+        if (origin(route.request().url()) === this.origin) await route.continue();
+        else await route.abort("blockedbyclient");
+      });
+      await context.routeWebSocket("**/*", async (ws) => {
+        if (new URL(ws.url()).host === new URL(this.origin).host) {
+          ws.connectToServer(); // the app's own socket (a dev server's reload): passes
+        } else {
+          await ws.close();
+        }
+      });
+      this.page = await context.newPage();
+      this.browser = launched;
     } catch (e) {
+      await launched?.close().catch(() => {}); // no `stop()` will come: do not leave it running
       throw new BrowserError(`browser \`${CHANNEL}\` did not start: ${firstLine(e)}`, { cause: e });
     }
-    const context = await this.browser.newContext({ viewport: { width: 1280, height: 800 } });
-    context.setDefaultTimeout(10_000);
-    await context.route("**/*", async (route) => {
-      if (origin(route.request().url()) === this.origin) await route.continue();
-      else await route.abort("blockedbyclient");
-    });
-    await context.routeWebSocket("**/*", async (ws) => {
-      if (new URL(ws.url()).host === new URL(this.origin).host) {
-        ws.connectToServer(); // the app's own socket (a dev server's reload): passes
-      } else {
-        await ws.close();
-      }
-    });
-    this.page = await context.newPage();
     this.page.on("console", (message) => {
       // ERR_BLOCKED_BY_CLIENT is the gate at work (a font from a CDN), not the app's fault.
       if (message.type() === "error" && !message.text().includes("ERR_BLOCKED_BY_CLIENT")) {
@@ -189,11 +182,16 @@ export class Browser {
     if (errors.length > 0) {
       said.push(`console errors:\n${errors.map((e) => `- ${e.slice(0, 300)}`).join("\n")}`);
     }
-    const diff = unifiedDiff(splitLines(before), splitLines(after), "", "", 0)
-      .filter((ln) => ln.startsWith("+") || ln.startsWith("-"))
-      .filter((ln) => !["+++", "---"].includes(ln.slice(0, 3)));
+    const was = splitLines(before);
+    const now = splitLines(after);
+    const diff: string[] = [];
+    for (const [tag, i1, i2, j1, j2] of new SequenceMatcher(was, now).getOpcodes()) {
+      if (tag === "equal") continue;
+      for (const ln of was.slice(i1, i2)) diff.push(`-${ln}`);
+      for (const ln of now.slice(j1, j2)) diff.push(`+${ln}`);
+    }
     let page: string;
-    if (whole || this.page.url() !== url || diff.length > splitLines(after).length) {
+    if (whole || this.page.url() !== url || diff.length > now.length) {
       page = after;
     } else if (diff.length > 0) {
       page = `lines of the page tree removed (-) and added (+):\n${diff.join("\n")}`;

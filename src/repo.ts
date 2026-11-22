@@ -22,12 +22,14 @@ const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
 const MAP_LINES = 150;
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 
-/** A git command's output, null when git is missing, fails, or `repo` is no repository. */
-async function git(repo: string, ...args: string[]): Promise<Buffer | null> {
-  const exe = which("git");
-  if (exe === null) return null;
+let gitExe: string | null | undefined; // `which("git")`, looked up once
+
+/** A git command's output, null when git is missing, fails, or `cwd` is no repository. */
+export async function git(args: string[], cwd: string): Promise<Buffer | null> {
+  gitExe ??= which("git");
+  if (gitExe === null) return null;
   try {
-    const { stdout } = await execFileAsync(exe, ["-C", repo, ...args], {
+    const { stdout } = await execFileAsync(gitExe, ["-C", cwd, ...args], {
       encoding: "buffer",
       timeout: 30_000,
       windowsHide: true,
@@ -58,18 +60,18 @@ function byCodePoint(a: string, b: string): number {
  * null when `repo` is not in a git repository.
  */
 export async function fingerprint(repo: string): Promise<string | null> {
-  const head = await git(repo, "rev-parse", "--verify", "-q", "HEAD");
-  const parts: Buffer[] = [head !== null && head.length > 0 ? head : Buffer.from("no commit")];
-  for (const args of [
-    ["ls-files", "-s", "-z"],
-    ["diff", "--binary", "--no-color", "--no-ext-diff"],
-  ]) {
-    const out = await git(repo, ...args);
-    if (out === null) return null;
-    parts.push(out);
-  }
-  const others = await git(repo, "ls-files", "-z", "--others", "--exclude-standard");
-  if (others === null) return null;
+  const [head, index, changes, others] = await Promise.all([
+    git(["rev-parse", "--verify", "-q", "HEAD"], repo),
+    git(["ls-files", "-s", "-z"], repo),
+    git(["diff", "--binary", "--no-color", "--no-ext-diff"], repo),
+    git(["ls-files", "-z", "--others", "--exclude-standard"], repo),
+  ]);
+  if (index === null || changes === null || others === null) return null;
+  const parts = [
+    head !== null && head.length > 0 ? head : Buffer.from("no commit"),
+    index,
+    changes,
+  ];
   const h = createHash("sha256");
   for (const p of parts) h.update(Buffer.concat([p, Buffer.from("\0")]));
   for (const name of nulList(others).sort(byCodePoint)) {
@@ -92,7 +94,7 @@ export async function fingerprint(repo: string): Promise<string | null> {
  * walk that skips `SKIP` and stops at `WALK_LIMIT` files.
  */
 async function files(repo: string): Promise<string[]> {
-  const tracked = await git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+  const tracked = await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo);
   if (tracked !== null) return nulList(tracked).sort(byCodePoint);
   const found: string[] = [];
   const walk = async (dir: string, rel: string): Promise<boolean> => {

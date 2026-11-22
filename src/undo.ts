@@ -5,57 +5,12 @@
  * their own undo, and a file a shell command changes is not seen at all, as with Claude
  * Code's checkpoints. From the same copies: what the change shows a reviewer (`signals`).
  */
-import {
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { sha256Hex } from "./compat.ts";
+import { isFile, resolveReal, sha256Hex, splitLines } from "./compat.ts";
 import { SequenceMatcher } from "./difflib.ts";
 
-/** `Path.resolve()`: symlinks and junctions followed; a part that does not exist yet is kept as written. */
-function resolveReal(p: string): string {
-  const full = path.resolve(p);
-  const rest: string[] = [];
-  let dir = full;
-  for (;;) {
-    try {
-      return path.join(realpathSync.native(dir), ...rest);
-    } catch {
-      const parent = path.dirname(dir);
-      if (parent === dir) return full;
-      rest.unshift(path.basename(dir));
-      dir = parent;
-    }
-  }
-}
-
 type Manifest = Record<string, { before: string | null; after: string | null }>;
-
-function isFile(p: string): boolean {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
-// splitlines() breaks on these control characters too
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters are the point
-const LINE_END = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
-
-/** Python's `bytes.decode("utf-8", "replace").splitlines()`. */
-function splitLines(buf: Buffer): string[] {
-  const text = buf.toString("utf-8");
-  const lines = text.split(LINE_END);
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
-}
 
 /**
  * One task's kept files in `folder`: `manifest.json` maps each file the task wrote
@@ -63,8 +18,8 @@ function splitLines(buf: Buffer): string[] {
  * not exist) and after the task's last run; the old contents sit in `blobs/`.
  */
 export class Undo {
-  folder: string;
-  cwd: string;
+  readonly folder: string;
+  readonly cwd: string;
   private manifest: string;
 
   constructor(folder: string, cwd: string) {
@@ -166,8 +121,8 @@ export class Undo {
       const p = path.join(this.cwd, rel);
       const now = isFile(p) ? readFileSync(p) : Buffer.alloc(0);
       if (old.includes(0) || now.includes(0)) continue;
-      const a = splitLines(old);
-      const b = splitLines(now);
+      const a = splitLines(old.toString("utf-8"));
+      const b = splitLines(now.toString("utf-8"));
       const removed: string[] = [];
       const added: string[] = [];
       for (const [tag, i1, i2, j1, j2] of new SequenceMatcher(a, b, false).getOpcodes()) {
@@ -199,7 +154,7 @@ const CONFIG = [
 const SHOWN = 5; // silenced lines listed on a slip, at most
 
 /** `fnmatch` for the `*` patterns above (case-sensitive: `fnmatch`'s case rule on POSIX, not Windows). */
-function fnmatch(name: string, pattern: string): boolean {
+function globName(name: string, pattern: string): boolean {
   const re = pattern.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replaceAll("*", ".*");
   return new RegExp(`^${re}$`, "s").test(name);
 }
@@ -220,7 +175,7 @@ export function signals(diffs: [string, string[], string[]][]): [string[], strin
       else if (added.length > 0) hints.push(`adds tests: ${file} (+${added.length})`);
     }
     const base = file.slice(file.lastIndexOf("/") + 1);
-    if (CONFIG.some((c) => fnmatch(base, c)) && (removed.length > 0 || added.length > 0)) {
+    if (CONFIG.some((c) => globName(base, c)) && (removed.length > 0 || added.length > 0)) {
       held.push(`edits check config: ${file} ${size}`);
     }
     for (const ln of added) {
