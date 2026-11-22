@@ -8,6 +8,7 @@
 import { fixed, type Json, ValueError } from "../compat.ts";
 import {
   asEffort,
+  asVerify,
   BugKind,
   type Changeset,
   type Criterion,
@@ -27,6 +28,7 @@ import {
   Role,
   type Spec,
   type Usage,
+  Verify,
 } from "../domain.ts";
 import { type CheckResult, text as checksText, GATES, STEPS } from "../flow.ts";
 import {
@@ -625,26 +627,46 @@ export function specFromDict(d: Record<string, unknown>): Spec {
   if (!questions.every(isQuestion)) {
     throw new ValueError("invalid spec: each question needs a question, options and recommended");
   }
+  const stories = list("user_stories");
+  if (!stories.every((s) => typeof s === "string")) {
+    throw new ValueError("invalid spec: user_stories must be strings");
+  }
   return {
     title,
-    user_stories: list("user_stories").map(String),
-    acceptance_criteria: list("acceptance_criteria").filter(isCriterion),
+    user_stories: stories,
+    acceptance_criteria: criteria(list("acceptance_criteria")),
     questions,
   };
 }
 
-function isCriterion(c: unknown): c is Criterion {
-  return typeof c === "object" && c !== null;
+function isObject(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+/** A criterion that names its verifier; a plain string (an older log) is dropped, anything else is refused. */
+function criteria(items: unknown[]): Criterion[] {
+  const out: Criterion[] = [];
+  for (const c of items) {
+    if (typeof c === "string") continue;
+    if (
+      !isObject(c) ||
+      typeof c.text !== "string" ||
+      !Object.values(Verify).some((v) => v === c.verify)
+    ) {
+      throw new ValueError(
+        "invalid spec: each criterion needs a text and a verify of read, run or human",
+      );
+    }
+    out.push({ text: c.text, verify: asVerify(c.verify) });
+  }
+  return out;
 }
 
 function isQuestion(q: unknown): q is Question {
   return (
-    isCriterion(q) &&
-    "question" in q &&
+    isObject(q) &&
     typeof q.question === "string" &&
-    "options" in q &&
     Array.isArray(q.options) &&
-    "recommended" in q &&
     typeof q.recommended === "number"
   );
 }

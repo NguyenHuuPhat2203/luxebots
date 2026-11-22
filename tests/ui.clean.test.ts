@@ -381,7 +381,13 @@ test("test_a_hand_edited_plan_whose_tasks_is_null_is_a_400_not_a_crash", async (
 test("test_a_hand_edited_spec_of_the_wrong_type_is_a_400_not_a_poisoned_log", async () => {
   const { server } = await personalServer();
   try {
-    for (const output of [{ acceptance_criteria: "abc" }, { user_stories: 3 }, { questions: {} }]) {
+    for (const output of [
+      { acceptance_criteria: "abc" },
+      { acceptance_criteria: [{}] },
+      { user_stories: 3 },
+      { user_stories: [{}] },
+      { questions: {} },
+    ]) {
       const r = await fetch(`${server.url}/api/features/abc/decide`, {
         method: "POST",
         headers: { "content-type": "application/json" },

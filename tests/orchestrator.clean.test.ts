@@ -306,7 +306,14 @@ test("test_a_spec_edit_of_the_wrong_type_is_refused_and_never_written_to_the_log
     lobbyDeps(),
   );
   assert.equal(orch.feature("F").state, State.SPEC_REVIEW);
-  for (const output of [{ acceptance_criteria: "abc" }, { user_stories: 3 }, { title: 3 }]) {
+  for (const output of [
+    { acceptance_criteria: "abc" },
+    { acceptance_criteria: [{}] },
+    { acceptance_criteria: [{ text: "t", verify: "maybe" }] },
+    { user_stories: 3 },
+    { user_stories: [{}] },
+    { title: 3 },
+  ]) {
     await assert.rejects(
       orch.decide("F", true, { output }),
       (e) => e instanceof ValueError && e.message.startsWith("invalid spec: "),
