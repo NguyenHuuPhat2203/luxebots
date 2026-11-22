@@ -331,3 +331,23 @@ test("test_a_greeting_that_cannot_be_sent_is_recorded_not_thrown", async () => {
   assert.deepEqual(tg.status().allow, [{ id: "9", name: "Ann" }]);
   assert.ok(tg.status().error.startsWith("send: "));
 });
+
+for (const [name, make] of APPS) {
+  test(`test_${name}_a_request_ignored_after_a_restart_is_not_made_again`, async () => {
+    const dir = tmpDir();
+    const one = make(dir);
+    await one.say("999", "Ann Lee", "hi");
+    const two = make(dir, JSON.parse(readFileSync(one.file, "utf-8")));
+    await two.bridge.command("ignore 999");
+    await two.say("999", "Ann Lee", "hello?");
+    assert.deepEqual(two.bridge.status().requests, []);
+    assert.equal(two.said().length, 0);
+  });
+
+  test(`test_${name}_the_token_reply_says_what_happens_now`, async () => {
+    const app = make(tmpDir());
+    const said = await app.bridge.command("token 1:new");
+    assert.ok(said.includes("Allow in Connections") && said.includes(`/${name} allow <id>`));
+    assert.ok(!said.includes("answers with your id"));
+  });
+}

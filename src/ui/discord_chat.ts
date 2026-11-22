@@ -52,7 +52,7 @@ const NO_MENTION = { parse: [] };
 // A bot shares no server with its owner, so it cannot be messaged until it joins one.
 const REACH =
   " the bot to a server you are in (it needs no permissions), open its profile there and send it" +
-  " a message: it answers with your id, then /discord allow <id>.";
+  " a message: it asks you to let them in (Allow in Connections in the web UI, or /discord allow <id>).";
 
 export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   rest: RestApi | null;

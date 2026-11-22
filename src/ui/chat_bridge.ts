@@ -498,8 +498,8 @@ export abstract class ChatBridge<Id extends string | number> {
       this.error = "";
       this.save();
       return (
-        `connected as @${c.name}. Message it from ${this.label}: it answers with your id,` +
-        ` then /${this.name} allow <id>`
+        `connected as @${c.name}. Message it from ${this.label}: it asks you to let them in` +
+        ` (Allow in Connections in the web UI, or /${this.name} allow <id>)`
       );
     }
     if (w[0] === "disconnect" && w.length === 1) {
@@ -539,6 +539,7 @@ export abstract class ChatBridge<Id extends string | number> {
     const request = c.requests.find((r) => r.id === key);
     c.requests = c.requests.filter((r) => r.id !== key);
     if (verb === "ignore") {
+      this.strangers.add(id); // a request from before a restart: silent for the rest of this run too
       this.save();
       return request ? `ignored ${request.name} (${key})` : `no request from ${key}`;
     }
