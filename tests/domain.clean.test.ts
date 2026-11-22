@@ -43,6 +43,38 @@ test("test_a_plan_without_files_or_dependencies_reads_them_as_empty", () => {
   assert.deepEqual(plan.tasks[0]?.depends_on, []);
 });
 
+test("test_a_valid_plan_parses_to_the_same_tasks", () => {
+  const tasks = [
+    {
+      id: "a",
+      role: "software-engineer",
+      instruction: "build it",
+      depends_on: [],
+      files: ["src/a.ts", "src/b.ts"],
+    },
+    { id: "b", role: "ui-engineer", instruction: "show it", depends_on: ["a"], files: [] },
+  ];
+  const plan = planFromDict({
+    tasks: [
+      {
+        id: "a",
+        role: "software-engineer",
+        instruction: "build it",
+        files: ["src/a.ts", "src/b.ts"],
+      },
+      { id: "b", role: "ui-engineer", instruction: "show it", depends_on: ["a"] },
+    ],
+  });
+  assert.deepEqual(plan.tasks, tasks);
+  assert.deepEqual(Object.keys(plan.tasks[0] ?? {}), [
+    "id",
+    "role",
+    "instruction",
+    "depends_on",
+    "files",
+  ]);
+});
+
 test("test_an_alias_is_its_model_and_any_other_name_is_none", () => {
   assert.equal(modelOf("haiku"), "claude-haiku-5-5");
   assert.equal(modelOf("claude-haiku-5-5"), undefined);
