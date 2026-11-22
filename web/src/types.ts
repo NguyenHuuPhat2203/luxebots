@@ -78,3 +78,48 @@ export type Status = {
   requests: { id: string; name: string; text: string; at: number }[]; // `at`: unix s
 };
 export type Connections = Record<Status["app"], Status>;
+
+/** The Settings sheet's tabs, in order. */
+export const TABS = ["account", "models", "connections", "routines", "scorecard"] as const;
+export type Tab = (typeof TABS)[number];
+export const TAB_NAMES: Record<Tab, string> = { account: "Account", models: "Models", connections: "Connections", routines: "Routines", scorecard: "Scorecard" };
+/** A bare command that opens its UI instead of being sent (Enter and the palette both read this one table).
+ *  `/command arguments` is never in it: that is sent and run as before. */
+export type Opens = Tab | "search" | "memory";
+export const OPENS: Readonly<Record<string, Opens>> = {
+  "/status": "account",
+  "/login": "account",
+  "/settings": "models",
+  "/telegram": "connections",
+  "/discord": "connections",
+  "/inbox": "connections",
+  "/routine": "routines",
+  "/stats": "scorecard",
+  "/steer": "scorecard",
+  "/search": "search",
+  "/memory": "memory",
+};
+
+/** GET /api/account (admin only on a company server). Never holds a key. */
+export type Account = { logged_in: boolean; method: "subscription" | "api key" | "none"; email: string; rate_limit: RateLimit | null };
+/** GET /api/settings (admin only): one row per role and subagent, and the choices. */
+export type RoleSetting = { name: string; subagent: boolean; codex: boolean; model: string; effort: string };
+export type Settings = { roles: RoleSetting[]; models: string[]; efforts: string[]; cache: string };
+/** GET /api/inbox (personal install). `source`: "graph" (Microsoft), "mock" or "" (not set up). `slack`: whether a webhook is set, never its URL. */
+export type Inbox = { source: "graph" | "mock" | ""; owner: string; on: boolean; digest_at: string; interval_s: number; keep_days: number; skip: string[]; slack: boolean; cost_usd: number };
+/** One row of GET /api/routines (personal install). `last_run`, `next_run`: local "YYYY-MM-DDTHH:MM:SS"; `next_run` null while paused. */
+export type Routine = { id: string; kind: "custom" | "cleanup" | "report" | "news" | "memory"; when: string; model: string; prompt: string; slack: boolean; paused: boolean; last_run: string; next_run: string | null; cost_usd: number };
+/** The numbers behind /stats (= src/stats.ts Scorecard). */
+export type Stats = {
+  features: number; deployed: number; halted: number; open: number; cost_usd: number;
+  first_answers: { who: string; gate: string; signed: number; asked: number }[];
+  without_human: { by: string; count: number }[];
+  cost_per_change: number | null; changes_approved: number; changes_sent_back: number;
+  deployed_means: { cost_usd: number; fix_rounds: number; median_hours: number | null } | null;
+  failed_checks: { name: string; count: number }[];
+  weeks: { week: string; started: number; deployed: number; signed_first_pct: number | null; avg_cost_usd: number | null }[];
+  cache: Record<string, number>;
+};
+export type Proposal = { n: number; kind: "rule" | "check"; problem: string; seen: number; proposal: string };
+/** GET /api/scorecard. */
+export type ScorecardBody = { stats: Stats | null; steer: Proposal[] };

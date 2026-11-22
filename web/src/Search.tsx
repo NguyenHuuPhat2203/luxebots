@@ -20,8 +20,8 @@ function marked(text: string, q: string) {
 }
 
 /** Search over every chat and feature of the open project. `open(chat, id)` shows the chat
- *  that owns the hit and, if the line is on screen, jumps to it. */
-export default function Search(p: { chats: Chat[]; features: Feature[]; open: (chat: string, id: number) => void }) {
+ *  that owns the hit and, if the line is on screen, jumps to it. A new `ping` (a bare /search) opens the box. */
+export default function Search(p: { chats: Chat[]; features: Feature[]; open: (chat: string, id: number) => void; ping: object | null }) {
   const [shown, setShown] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
@@ -29,6 +29,7 @@ export default function Search(p: { chats: Chat[]; features: Feature[]; open: (c
   const close = () => setShown(false);
 
   useDismiss(shown, box, close);
+  useEffect(() => void (p.ping && setShown(true)), [p.ping]); // a bare /search
 
   useEffect(() => {
     const text = q.trim();

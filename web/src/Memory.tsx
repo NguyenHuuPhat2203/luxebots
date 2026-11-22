@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDismiss } from "./Bell";
 import { ago } from "./ChatList";
 import Icon from "./Icon";
@@ -12,8 +12,8 @@ const about = (text: string) =>
   "";
 
 /** What the agents remember about this project (Claude Code writes the files, every session
- *  starts by reading them): listed here so the human can read, correct and delete. */
-export default function Memory() {
+ *  starts by reading them): listed here so the human can read, correct and delete. A new `ping` (a bare /memory) opens it. */
+export default function Memory(p: { ping: object | null }) {
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [facts, setFacts] = useState<Fact[]>([]);
@@ -41,6 +41,11 @@ export default function Memory() {
     setEdit(null);
   };
   useDismiss(open, box, close);
+  useEffect(() => {
+    if (!p.ping) return;
+    load(); // a bare /memory
+    setOpen(true);
+  }, [p.ping]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     if (!edit) return;

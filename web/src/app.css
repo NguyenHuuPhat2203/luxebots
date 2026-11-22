@@ -98,8 +98,6 @@ button:disabled { cursor: default; opacity: .45; }
 .bell-pop.search > input { display: block; width: calc(100% - 2 * var(--s-2)); margin: var(--s-2); }
 .bell-list mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; border-radius: 2px; }
 .bell-list li:has(mark) span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.connections { max-height: 75vh; overflow-y: auto; }
-.connections a { color: var(--accent-ink); } /* not the browser's blue, nor its visited violet */
 .conn { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border-bottom: 1px solid var(--border); font: var(--t-label)/1.4 var(--sans); }
 .conn h3, .conn h4 { margin: 0; font: 500 var(--t-label) var(--sans); }
 .conn h4 { color: var(--muted); }
@@ -118,6 +116,39 @@ button:disabled { cursor: default; opacity: .45; }
 .conn-list .none { color: var(--muted); }
 .conn-list div { display: flex; gap: var(--s-2); }
 .conn > button { align-self: flex-start; }
+.settings a { color: var(--accent-ink); } /* not the browser's blue, nor its visited violet */
+.chats { position: relative; }
+.chats .bell-pop { left: auto; right: var(--s-4); width: 220px; }
+.chats .bell > button { width: var(--btn-h); height: var(--btn-h); font-size: 18px; border-color: var(--border2); }
+/* Settings: a sheet over the office; the chat on the right stays usable */
+.settings { position: absolute; inset: var(--s-3); z-index: 4; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--pop); animation: rise var(--m-out); }
+@media (prefers-reduced-motion: reduce) { .settings { animation: none; } }
+.settings > header { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-4) 0; border-bottom: 1px solid var(--border); }
+.settings h2 { margin: 0; font: 500 15px/1 var(--mono); letter-spacing: -.02em; }
+.settings [role=tablist] { flex: 1; display: flex; gap: 2px; overflow-x: auto; }
+.settings [role=tab] { height: 36px; padding: 0 var(--s-3); border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); }
+.settings [role=tab][aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
+.settings > header > button:last-child { margin-bottom: var(--s-2); height: 32px; }
+.settings-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-4); }
+.tab { max-width: 760px; display: flex; flex-direction: column; gap: var(--s-3); }
+.tab > .conn { border: 1px solid var(--border); border-radius: var(--r-md); }
+.tab-reply { margin: 0; color: var(--muted); font-size: var(--t-label); overflow-wrap: anywhere; white-space: pre-wrap; }
+.tab .conn-reach { color: var(--muted); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--s-4); margin: 0; font-size: var(--t-label); }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.grid { width: 100%; border-collapse: collapse; font-size: var(--t-label); }
+.grid th { text-align: left; font-weight: 400; color: var(--muted); }
+.grid th, .grid td { padding: var(--s-1) var(--s-3) var(--s-1) 0; border-bottom: 1px solid var(--border); }
+.grid td small { margin-left: var(--s-2); color: var(--muted); }
+.grid select { height: 32px; }
+.tab .row, .tab form.add { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+.tab .row button, .tab .conn form button { height: 32px; }
+.tab label.inline { display: flex; align-items: center; gap: var(--s-3); font-size: var(--t-label); }
+.tab label.inline small { color: var(--muted); }
+.conn form { flex-wrap: wrap; }
+.conn form select, .conn form input[type=time], .conn form input[type=number] { flex: 0 0 auto; width: auto; }
+.conn form input[type=number] { width: 7em; }
 .memory-edit { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-2); }
 .memory-edit strong { font: 500 var(--t-mono) var(--mono); }
 .memory-edit textarea { width: 100%; resize: vertical; font: var(--t-mono)/1.5 var(--mono); }

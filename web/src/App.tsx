@@ -3,23 +3,18 @@ import AgentCard from "./AgentCard";
 import FeatureRun, { featureRuns, type Run } from "./FeatureRun";
 import AskCard from "./AskCard";
 import ChatList from "./ChatList";
-import Composer, { type Pick } from "./Composer";
+import Composer, { stored, type Pick } from "./Composer";
 import { LeadDag } from "./Dag";
+import Settings from "./Settings";
+import { linkify } from "./shared";
 import Sidebar, { type Me } from "./Sidebar";
 import Transcript from "./Transcript";
 import TeamStrip, { type Activity } from "./TeamStrip";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
-import { FEEDS, type Chat, type Connections, type Feature, type Msg, type RateLimit, type Trace } from "./types";
+import { FEEDS, INBOX, type Chat, type Connections, type Feature, type Msg, type Opens, type RateLimit, type Tab, type Trace } from "./types";
 
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-
-/** Plain text with http(s) URLs turned into links (login URL, PR links). */
-function linkify(text: string) {
-  return text.split(/(https?:\/\/\S+)/).map((part, i) =>
-    /^https?:\/\//.test(part) ? <a key={i} href={part} target="_blank" rel="noreferrer">{part}</a> : part,
-  );
-}
 
 /** Subagent task statuses that end a run (TaskUpdated/TaskNotification). */
 const TERMINAL: Record<string, true> = { completed: true, failed: true, killed: true, stopped: true };
@@ -93,7 +88,11 @@ export default function App() {
   }, []);
   // The chat apps (personal install only: `null` when the server has none, which hides the button).
   const [conns, setConns] = useState<Connections | null>(null);
-  const [connOpen, setConnOpen] = useState(false);
+  // The Settings sheet over the stage: its tab, `null` = shut. A bare /search or /memory pings its popover.
+  const [sheet, setSheet] = useState<Tab | null>(null);
+  const openConns = useCallback((open: boolean) => open && setSheet("connections"), []);
+  const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
+  const open = (ui: Opens) => (ui === "search" || ui === "memory" ? setPing({ to: ui }) : setSheet(ui));
   const loadConns = useCallback(async () => {
     try {
       const r = await fetch("/api/connections");
@@ -263,9 +262,9 @@ export default function App() {
 
   // The one door: everything typed goes to the lobby (or, with "/", to the harness) and
   // the view jumps to the lobby so the reply is visible.
-  const send = async (text: string, pick: Pick) => {
+  const send = async (text: string, pick: Pick, chat = selected) => {
     stick.current = true;
-    const r = await post("/api/lobby", { text, chat: selected, ...pick });
+    const r = await post("/api/lobby", { text, chat, ...pick });
     if (!r.ok) local((await r.json()).error ?? `error ${r.status}`);
   };
 
@@ -278,10 +277,24 @@ export default function App() {
           {turnCalls.length > 0 && <LeadDag calls={turnCalls} tasks={tasks} results={results} turn={turnResult} busy={leadBusy} />}
           {rate?.status === "rejected" && <span className="chip failed">Quota hit, waiting for the reset</span>}
         </div>
+        {sheet && (
+          <Settings
+            tab={sheet}
+            setTab={setSheet}
+            close={() => setSheet(null)}
+            conns={conns}
+            reloadConns={loadConns}
+            fetchInbox={() => {
+              send("/inbox", stored(), INBOX); // as if typed in the Inbox chat
+              setSelected(INBOX);
+            }}
+            apply={(n) => send(`/steer apply ${n}`, stored())} // the open chat's developer does it
+          />
+        )}
       </section>
       <aside className="panel">
-        <Sidebar rate={rate} me={me} subscribe={subscribe} features={features} selected={selected} onChat={setSelected} onGate={openGate} chats={chats} onHit={openHit} conns={conns} connOpen={connOpen} setConnOpen={setConnOpen} reload={loadConns} />
-        <ChatList chats={chats} selected={selected} onSelect={setSelected} onNew={newChat} />
+        <Sidebar rate={rate} me={me} subscribe={subscribe} features={features} selected={selected} onChat={setSelected} onGate={openGate} chats={chats} onHit={openHit} conns={conns} sheet={sheet} setSheet={setSheet} onConns={openConns} ping={ping} />
+        <ChatList chats={chats} selected={selected} onSelect={setSelected} onNew={newChat} onSend={(t) => send(t, stored())} />
         {gate && (
           <div className="gate-dock">
             <AskCard key={gate.ask!.id} fid={gate.f.id} gate={gate.ask!.gate} text={gate.ask!.text} data={gate.ask!.data} live onDecide={decide(gate.f.id, gate.ask!)} />
@@ -311,7 +324,7 @@ export default function App() {
             ) : null,
           )}
         </div>
-        <Composer features={features.map((f) => f.id)} waiting={waiting.map((f) => ({ id: f.id, ...f.waiting! }))} onSend={send} />
+        <Composer features={features.map((f) => f.id)} waiting={waiting.map((f) => ({ id: f.id, ...f.waiting! }))} onSend={send} onOpen={open} />
       </aside>
     </div>
   );

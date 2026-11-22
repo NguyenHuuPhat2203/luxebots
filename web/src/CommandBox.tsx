@@ -2,18 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { ROLES } from "./types";
 
-/** Commands whose arguments are a choice: picking one in the palette opens this box, one
+/** Commands whose arguments are a choice (`/login` and `/settings` are tabs of Settings now): picking one in the palette opens this box, one
  *  list per step (↑↓, Enter, Esc back) like a CLI menu. Each path ends in one plain command. */
-export const BOXES = ["/login", "/settings", "/agents", "/delete", "/approve", "/reject"] as const;
+export const BOXES = ["/agents", "/delete", "/approve", "/reject"] as const;
 export type Box = (typeof BOXES)[number];
 
 /** `run` is sent when picked; `then` opens the next step (both: send, then ask more). */
 type Opt = { label: string; hint?: string; run?: string; then?: Step };
 type Step = { title: string; options?: Opt[]; input?: { placeholder: string; secret?: boolean; run: (v: string) => string } };
-
-const MODELS = ["sonnet", "opus", "haiku"];
-const WRITERS = ["ai-engineer", "software-engineer", "ui-engineer"]; // Codex only reads (= domain CODER_ROLES)
-const EFFORTS = ["low", "medium", "high"];
 
 /** A feature waiting at a gate, as listed by GET /api/features. */
 export type Waiting = { id: string; gate: string; task_id: string | null };
@@ -21,24 +17,6 @@ const slip = (w: Waiting) => [w.id, w.gate, w.task_id].filter(Boolean).join(" ·
 
 function first(box: Box, features: string[], waiting: Waiting[]): Step {
   switch (box) {
-    case "/login":
-      return { title: "sign in with (only one is active)", options: [
-        { label: "subscription", hint: "your Claude plan; signs the API key out", run: "/login subscription",
-          then: { title: "paste the code from the sign-in link (Esc if already signed in)", input: { placeholder: "code", run: (v) => `/code ${v}` } } },
-        { label: "Anthropic API key", hint: "billed per token; signs the subscription out",
-          then: { title: "key (checked, never logged)", input: { placeholder: "sk-ant-…", secret: true, run: (v) => `/login api ${v}` } } },
-      ] };
-    case "/settings":
-      return { title: "role", options: [
-        { label: "show all", hint: "current per-role picks", run: "/settings" },
-        ...ROLES.map((r) => ({ label: r, then: { title: "model", options: [
-          ...(WRITERS.includes(r) ? MODELS : [...MODELS, "codex"]).map((m) => ({ label: m, then: { title: "effort", options: [
-            { label: "any", hint: "not pinned", run: `/settings ${r} ${m}` },
-            ...EFFORTS.map((e) => ({ label: e, run: `/settings ${r} ${m} ${e}` })),
-          ] } })),
-          { label: "default", hint: "back to the composer's pick", run: `/settings ${r} default` },
-        ] } })),
-      ] };
     case "/agents":
       return { title: "agents", options: [
         { label: "list", hint: "custom personas in .luxebots/agents/", run: "/agents" },

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
-import { EFFORTS, MODELS } from "./types";
+import { EFFORTS, MODELS, OPENS, type Opens } from "./types";
 
 export type Pick = { model: string; effort: string };
-const stored = (): Pick => ({
+export const stored = (): Pick => ({
   model: localStorage.getItem("model") ?? MODELS[0].id,
   effort: localStorage.getItem("effort") ?? "auto",
 });
@@ -22,7 +22,7 @@ const COMMANDS: [string, string][] = [
   ["/approve", "approve a feature waiting at a gate"],
   ["/reject", "send a waiting feature back with what to change"],
   ["/inbox", "Outlook inbox: fetch and sum up, a digest at 09:00; skip <sender>, keep <days>, slack <webhook url>|off, mock, setup, login, on, off. Ask the rest in the Inbox chat"],
-  ["/routine", "scheduled read-only runs: add <when> <what>, cleanup <when>, report <when> [how], news <when> <topic>, memory <when>, slack <id> <webhook url>, run <id>, rm <id>"],
+  ["/routine", "scheduled read-only runs: add <when> <what>, cleanup <when>, report <when> [how], news <when> <topic>, memory <when>, slack <id> <webhook url>, pause <id>, resume <id>, run <id>, rm <id>"],
   ["/steer", "what keeps going wrong across features, with a rule or check for each; apply <n>"],
   ["/stats", "how the features went in numbers: gates signed first time, fix rounds, cost, by week"],
   ["/flow", "the repo's flows (steps and gates); <name> <request> starts a feature on one"],
@@ -34,8 +34,9 @@ const COMMANDS: [string, string][] = [
 ];
 
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
- *  arguments are a choice opens a CommandBox instead. */
-export default function Composer(p: { features: string[]; waiting: Waiting[]; onSend: (text: string, pick: Pick) => void }) {
+ *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
+ *  `onOpen`, from Enter and from the palette alike. */
+export default function Composer(p: { features: string[]; waiting: Waiting[]; onSend: (text: string, pick: Pick) => void; onOpen: (ui: Opens) => void }) {
   const [text, setText] = useState("");
   const [pick, setPick] = useState<Pick>(stored);
   const [cur, setCur] = useState(0);
@@ -51,7 +52,10 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
   const isBox = (c: string): c is Box => (BOXES as readonly string[]).includes(c);
   const choose = (c: string) => {
     setCur(0);
-    if (isBox(c)) {
+    if (Object.hasOwn(OPENS, c)) {
+      p.onOpen(OPENS[c]);
+      setText("");
+    } else if (isBox(c)) {
       setBox(c);
       setText("");
     } else setText(c);
@@ -59,7 +63,7 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
   const send = () => {
     const t = text.trim();
     if (!t) return;
-    if (isBox(t)) return choose(t);
+    if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
     p.onSend(t, pick);
     setText("");
   };

@@ -11,7 +11,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 
 **Cài:**
 1. Tạo bot với @BotFather, lấy token.
-2. Ở bảng Connections của web UI (hoặc gõ `/telegram token <token>` ở ô chat của web UI; VS Code từ chối) (kiểm bằng `getMe`, lưu `<home>/telegram.json`, không echo).
+2. Ở tab Connections của Settings trong web UI (nút phích cắm hoặc bánh răng; hoặc gõ `/telegram token <token>` ở ô chat của web UI; VS Code từ chối) (kiểm bằng `getMe`, lưu `<home>/telegram.json`, không echo).
 3. Nhắn bot từ Telegram: bot báo đã hỏi chủ bot; chủ bấm Allow (hay `/telegram allow <id>`) và bot nhắn lại.
 
 `/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi hay gửi, và `waiting:` khi có yêu cầu), `deny <id>`, `ignore <id>`, `disconnect`, `on`/`off`, `reports on|off`.
@@ -57,7 +57,7 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 
 **Cài:**
 1. Tạo ứng dụng và bot trong Discord developer portal. Không cần intent đặc quyền nào và không cần Interactions Endpoint URL (nút và modal đến qua Gateway).
-2. Ở bảng Connections của web UI (hoặc gõ `/discord token <token>` ở ô chat của web UI; VS Code từ chối): kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token. Rồi `GET /applications/@me` lấy id ứng dụng và trả link mời `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=0` (gọi lỗi thì vẫn lưu token, trả các bước không có link).
+2. Ở tab Connections của Settings trong web UI (hoặc gõ `/discord token <token>` ở ô chat của web UI; VS Code từ chối): kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token. Rồi `GET /applications/@me` lấy id ứng dụng và trả link mời `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=0` (gọi lỗi thì vẫn lưu token, trả các bước không có link).
 3. Bot mới chưa chung server nào với người dùng nên chưa nhắn riêng được (và report DM lỗi 50007): mở link, thêm bot vào một server bạn có mặt (không cần quyền gì), mở hồ sơ bot ở đó rồi nhắn cho nó; bot báo đã hỏi chủ bot, và chủ bấm Allow (hay `/discord allow <id>`). Các bước này cũng nằm trong câu trả lời khi chưa có bot và trong `/discord` khi chưa ai được phép.
 
 User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `ignore`, `disconnect`, `on`/`off`, `reports on|off`. Link mời lưu ở `link` của `discord.json` (`""` khi `GET /applications/@me` lỗi hay config cũ), `status()` đưa nó ra.
@@ -76,10 +76,10 @@ User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ
 
 **Chưa làm:** chạy thật với bot thật (cần token của người dùng).
 
-## API cho panel Connections
+## API cho tab Connections
 
 - `GET /api/connections` -> `{telegram: Status, discord: Status}` (`ChatBridge.status()`, không có token).
 - `POST /api/connections/<app> {command}` -> `{reply, status}`: `command` là phần sau `/<app>` (`allow 7`, `token <t>`, `disconnect`...), cùng `ChatBridge.command` với lệnh `/telegram`, `/discord`. App lạ: 404; `command` không phải chuỗi: 400.
 - Server công ty: cả hai route trả 404 (không có bot). Cả hai dùng `authed` như các route khác.
-- Mỗi lần `Hub.changed` (request, allow, tên, lệnh đổi config) đẩy `{type: "connections", feature_id: ""}` lên kênh SSE của project hiện tại; tin này là live (không vào `UiLog`) và `Lines` không in nó, nên panel chỉ việc `GET` lại.
+- Mỗi lần `Hub.changed` (request, allow, tên, lệnh đổi config) đẩy `{type: "connections", feature_id: ""}` lên kênh SSE của project hiện tại; tin này là live (không vào `UiLog`) và `Lines` không in nó, nên tab chỉ việc `GET` lại.
 - Token chỉ nhận qua web UI: VS Code từ chối `/telegram token` và `/discord token` (xem [vscode.md](vscode.md)).
