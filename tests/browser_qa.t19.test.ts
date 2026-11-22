@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { SameOrigin } from "../src/ui/server.ts";
+import { SameOrigin } from "../src/ui/http.ts";
 
 test("test_a_write_from_another_sites_page_is_refused", async () => {
   // Any tab of the user's browser can reach a server on this machine: a write must come

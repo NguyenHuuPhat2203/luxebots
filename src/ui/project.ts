@@ -1,0 +1,202 @@
+/** One repository the agents work in: its event log, sessions, lobby, and the channel its UI listens on. */
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { Queue } from "../aio.ts";
+import { Background } from "../background.ts";
+import type { Brain } from "../brain.ts";
+import { type Json, resolveReal } from "../compat.ts";
+import { Context } from "../context.ts";
+import { Role, type TraceEvent } from "../domain.ts";
+import { memoryDir, projectDir } from "../home.ts";
+import { Lobby } from "../lobby.ts";
+import { Graph } from "../memory.ts";
+import {
+  type Event,
+  EventKind,
+  EventStore,
+  FakeInfra,
+  type Feature,
+  type Gate,
+  HumanChannel,
+  Links,
+  Orchestrator,
+  UiLog,
+} from "../orchestrator/index.ts";
+import { Roster } from "../roster.ts";
+import { ROUTINES_CHAT, Routines } from "../routines.ts";
+import { JsonSessionStore } from "../sessions.ts";
+import { Settings } from "../settings.ts";
+import { Steer } from "../steer.ts";
+import { LIVE, type Msg } from "./lines.ts";
+
+export class WebHumanChannel extends HumanChannel {
+  private readonly log: UiLog | null;
+  private readonly subs = new Set<Queue<Msg>>();
+
+  /**
+   * Broadcast hub: every message goes to all SSE subscribers; everything but `delta`,
+   * `state` and `decision` is also persisted in the UI log (with its row id) so the UI can
+   * reload. No consumer reads a message's text for meaning: what happened is in fields.
+   */
+  constructor(log: UiLog | null = null) {
+    super();
+    this.log = log;
+  }
+
+  push(msg: Msg): void {
+    const live = LIVE.includes(msg.type) || msg.kind === "delta";
+    if (this.log && !live) msg.id = this.log.append(msg.feature_id, msg);
+    for (const q of this.subs) q.put(msg);
+  }
+
+  subscribe(): Queue<Msg> {
+    const q = new Queue<Msg>();
+    this.subs.add(q);
+    return q;
+  }
+
+  unsubscribe(q: Queue<Msg>): void {
+    this.subs.delete(q);
+  }
+
+  override async ask(
+    feature_id: string,
+    gate: Gate,
+    text: string,
+    task_id: string | null,
+    data: Json | null = null,
+  ): Promise<void> {
+    this.push({ type: "ask", feature_id, gate: String(gate), text, task_id, data });
+  }
+
+  override async notify(feature_id: string, text: string): Promise<void> {
+    this.push({ type: "notify", feature_id, text });
+  }
+
+  trace(feature_id: string, role: Role, event: TraceEvent): void {
+    this.push({
+      type: "trace",
+      feature_id,
+      role: String(role),
+      kind: event.kind,
+      text: event.text,
+      tool: event.tool,
+      input: event.input,
+      call: event.call,
+      parent: event.parent,
+    });
+  }
+}
+
+/**
+ * One repository the agents work in, with its own event log, sessions and lobby.
+ * The CLI builds the default one (`workspaces/`); the editor endpoint builds more on demand,
+ * keyed by the workspace the editor reports (VS Code's `Current working directory`). On a
+ * company server it is one user's (`user`) and the repository is not here: `workspace` =
+ * the folder as that user's editor names it, `repo` = an empty folder the agents start in.
+ * `routines` is null on a company server: the repo is not on its disk.
+ */
+export interface Project {
+  readonly repo: string;
+  readonly orch: Orchestrator;
+  readonly lobby: Lobby;
+  readonly context: Context;
+  readonly log: UiLog;
+  readonly channel: WebHumanChannel;
+  readonly user: string;
+  readonly workspace: string;
+  readonly steer: Steer | null;
+  readonly routines: Routines | null;
+}
+
+/** A `Project` with the dataclass's defaults. */
+export function newProject(
+  init: Pick<Project, "repo" | "orch" | "lobby" | "context" | "log" | "channel"> & Partial<Project>,
+): Project {
+  return { user: "", workspace: "", steer: null, routines: null, ...init };
+}
+
+/**
+ * `state` = where its log and sessions go (default: `projectDir(repo)`); with it,
+ * `user` and `workspace` describe a company server's project (see `Project`).
+ */
+export function buildProject(
+  repo: string,
+  brain: Brain,
+  root: string,
+  state: string | null = null,
+  user = "",
+  workspace = "",
+): Project {
+  const project = state ?? projectDir(repo);
+  mkdirSync(project, { recursive: true });
+  const marker = state ? workspace : resolveReal(repo);
+  writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
+  const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
+  const log = new UiLog(path.join(project, "events.db"));
+  const channel = new WebHumanChannel(log);
+  const background = new Background();
+  const links = new Links(path.join(project, "links.json"));
+  const memory = new Graph(path.join(project, "memory.db"), state ? null : repo, memoryDir(repo));
+  const orch = new Orchestrator(
+    new EventStore(path.join(project, "events.db")),
+    brain,
+    sessions,
+    channel,
+    new FakeInfra(),
+    Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
+    {
+      shots: state ? null : path.join(project, "shots"),
+      onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
+      settings: new Settings(path.join(root, "settings.json")),
+      roster: new Roster(path.join(root, "agents")),
+      background,
+      links,
+      memory,
+    },
+  );
+  if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
+
+  /**
+   * What a UI needs to know happened, as fields: the feature's state and the chat it
+   * answers to; a human's answer to a gate.
+   */
+  orch.onState = (f: Feature, e: Event) => {
+    channel.push({
+      type: "state",
+      feature_id: f.id,
+      state: String(f.state),
+      cost_usd: f.cost_usd,
+      chat: links.chat(f.id),
+    });
+    if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
+      channel.push({
+        type: "decision",
+        feature_id: f.id,
+        gate: String(e.payload.gate),
+        task_id: e.payload.task_id ?? null,
+        approved: e.kind === EventKind.APPROVED,
+      });
+    }
+  };
+  const lobby = new Lobby(orch, brain, sessions, channel, background, repo, (fid, role, ev) =>
+    channel.trace(fid, role as Role, ev),
+  );
+  lobby.said = (chat) => log.said(chat);
+  const context = new Context(sessions, log, brain, channel, background, repo);
+
+  const routineNote = (text: string): void => {
+    channel.push({
+      type: "notify",
+      feature_id: ROUTINES_CHAT,
+      text,
+      at: Math.trunc(Date.now() / 1000),
+    });
+  };
+
+  const routines = state
+    ? null
+    : new Routines(path.join(project, "routines.json"), repo, brain, orch, routineNote);
+  const steer = new Steer(orch, brain, repo);
+  return { repo, orch, lobby, context, log, channel, user, workspace, steer, routines };
+}

@@ -377,11 +377,11 @@ test("test_show_lists_facts_history_and_links", () => {
   assert.ok(out.startsWith("src/api.py (file)\n- #1 decision: ") && out.includes("#2 project: "));
   assert.ok(out.includes(`links: touches <- ${A}/api`));
   assert.ok(!out.includes("retired:"));
-  assert.equal(g.humanForget(1, ""), "forgot #1");
+  assert.equal(g.humanForget(1, "").text, "forgot #1");
   out = g.show("src/api.py");
   assert.ok(out.split("retired:\n- ")[1].startsWith("#1 decision: "));
   assert.ok(out.includes("retired ") && out.includes("forgotten by the human"));
-  assert.equal(g.humanForget(1, ""), "#1 is already retired");
+  assert.equal(g.humanForget(1, "").text, "#1 is already retired");
   assert.ok(g.show("#2").split("\n")[0].startsWith("#2 project: "));
   assert.ok(g.show("2").includes("- file src/api.py:1"));
   assert.equal(g.show("nope"), "nothing called nope in the memory");
@@ -393,7 +393,7 @@ test("test_a_human_forgetting_carries_out_a_waiting_retirement", () => {
   const pending = new Who("developer", { feature: A, pending: true });
   g.remember(pending, "LIMIT is now 20", "project", ["src/api.py"], "read", null, [2]);
   assert.ok(internals(g).line(2).includes("waiting to be retired"));
-  assert.equal(g.humanForget(2, ""), "forgot #2");
+  assert.equal(g.humanForget(2, "").text, "forgot #2");
   assert.ok(
     !internals(g).line(2).includes("waiting to be retired") &&
       internals(g).line(2).includes("replaced by #4"),
@@ -403,7 +403,7 @@ test("test_a_human_forgetting_carries_out_a_waiting_retirement", () => {
 
 test("test_rm_deletes_a_fact_for_good", () => {
   const g = seeded(tmpDir());
-  assert.ok(g.rm(1) === "deleted #1" && g.rm(1) === "no fact #1");
+  assert.ok(g.rm(1).text === "deleted #1" && g.rm(1).text === "no fact #1");
   assert.equal(g.recall(DEV, "rejected"), NOTHING);
 });
 
@@ -474,7 +474,7 @@ test("test_erasing_a_replacing_fact_clears_the_retirement_that_named_it", () => 
     null,
     [2],
   );
-  assert.equal(g.rm(4), "deleted #4");
+  assert.equal(g.rm(4).text, "deleted #4");
   assert.ok(!internals(g).line(2).includes("waiting to be retired"));
 });
 
@@ -534,7 +534,7 @@ test("test_a_gate_that_passes_on_its_own_keeps_facts_but_not_retirements", () =>
   );
   assert.deepEqual(g.waiting(), ['retire #1 "LIMIT is 10": gone (asked by software-engineer)']);
   assert.ok(g.overview().includes("waiting: retire #1"));
-  assert.equal(g.humanForget(1, "ok"), "forgot #1");
+  assert.equal(g.humanForget(1, "ok").text, "forgot #1");
   assert.deepEqual(g.waiting(), []);
 
   const g2 = graph(path.join(tmp, "two"));

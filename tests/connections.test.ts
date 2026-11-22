@@ -6,7 +6,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { OSError } from "../src/compat.ts";
 import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type RestApi } from "../src/ui/discord_chat.ts";
-import { buildProject, Lines } from "../src/ui/server.ts";
+import { buildProject } from "../src/ui/project.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -35,7 +35,6 @@ function hubOf(dir: string, count: { n: number }): Hub {
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,
-    lines: (c) => new Lines(new Set(), c, true),
     changed: () => {
       count.n++;
     },

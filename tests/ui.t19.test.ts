@@ -18,14 +18,9 @@ import { Lobby } from "../src/lobby.ts";
 import { EventStore, FakeInfra, Orchestrator, State, UiLog } from "../src/orchestrator/index.ts";
 import type { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import {
-  ASK_TOOL,
-  buildProject,
-  createApp,
-  newProject,
-  type Project,
-  WebHumanChannel,
-} from "../src/ui/server.ts";
+import { ASK_TOOL } from "../src/ui/editor_chat.ts";
+import { buildProject, newProject, type Project, WebHumanChannel } from "../src/ui/project.ts";
+import { createApp } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
@@ -639,7 +634,7 @@ test("test_a_job_of_the_clock_that_throws_does_not_stop_the_clock", async () => 
   } as unknown as Routines;
   const project = { ...build(dir, brain), routines };
   mkdirSync(path.join(dir, "home"), { recursive: true });
-  const app = createApp(project, new FakeAuth(), brain, path.join(dir, "home"), null, 0.02);
+  const app = createApp(project, new FakeAuth(), brain, path.join(dir, "home"), null, null, 0.02);
   await app.start();
   try {
     for (let i = 0; i < 100 && ticks < 3; i++) await sleep(20);

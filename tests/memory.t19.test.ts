@@ -9,7 +9,8 @@ import { Lobby } from "../src/lobby.ts";
 import { Graph, Who } from "../src/memory.ts";
 import { EventStore, FakeInfra, Orchestrator, UiLog } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { createApp, newProject, WebHumanChannel } from "../src/ui/server.ts";
+import { newProject, WebHumanChannel } from "../src/ui/project.ts";
+import { createApp } from "../src/ui/server.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
@@ -110,6 +111,10 @@ test("test_the_memory_api_lists_forgets_and_deletes_facts", async () => {
       left.map((f) => f.id),
       [3, 2],
     );
+    // a fact already retired is there: 200, not the 404 of a fact that never was
+    const again = await send("POST", "/api/memory/facts/1/forget");
+    assert.equal(again.status, 200);
+    assert.deepEqual(await again.json(), { ok: true, said: "#1 is already retired" });
     assert.equal((await send("DELETE", "/api/memory/facts/99")).status, 404);
     assert.equal((await send("POST", "/api/memory/facts/99/forget")).status, 404);
     assert.equal(

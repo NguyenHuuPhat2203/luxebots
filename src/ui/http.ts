@@ -1,0 +1,199 @@
+/** The HTTP plumbing the server and the editor endpoint share: the request, replies, files, SSE. */
+import { readFileSync } from "node:fs";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { isAbort } from "../aio.ts";
+import type { Json } from "../compat.ts";
+import { LOCAL, type User } from "../users.ts";
+
+export type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+
+/** The request's body is not what the route reads: the server answers 400 with the message. */
+export class BadRequest extends Error {}
+
+/** The host (and port) a URL names: `urlsplit(url).netloc`. */
+function netloc(url: string): string {
+  return /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?\/\/([^/?#]*)/.exec(url)?.[1] ?? "";
+}
+
+export function sendJson(
+  res: ServerResponse,
+  body: unknown,
+  status = 200,
+  headers: Json = {},
+): void {
+  const data = Buffer.from(JSON.stringify(body));
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": data.length,
+    ...headers,
+  });
+  res.end(data);
+}
+
+export function sendPlain(
+  res: ServerResponse,
+  status: number,
+  body: string,
+  headers: Json = {},
+): void {
+  res.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers });
+  res.end(body);
+}
+
+/**
+ * Refuses a write that a page of another site sends from the user's browser (the
+ * server listens on this machine, where any open tab can reach it): a browser names the
+ * sending page in `Origin`, and here that must be the host the request was sent to.
+ * Editors and scripts send no `Origin` and pass.
+ */
+export function SameOrigin(next: Handler): Handler {
+  return (req, res) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method ?? "GET")) {
+      const origin = req.headers.origin;
+      if (origin !== undefined && netloc(origin) !== req.headers.host) {
+        return sendJson(res, { error: "cross-origin request refused" }, 403);
+      }
+    }
+    return next(req, res);
+  };
+}
+
+/** A string field of a request body; "" when it is missing or anything else. */
+export function field(body: Json, name: string): string {
+  const v = body[name];
+  return typeof v === "string" ? v : "";
+}
+
+/** The request as a handler sees it. */
+export class Req {
+  readonly raw: IncomingMessage;
+  readonly method: string;
+  readonly path: string;
+  readonly query: URLSearchParams;
+  params: Record<string, string> = {};
+  user: User = LOCAL;
+
+  constructor(raw: IncomingMessage) {
+    this.raw = raw;
+    this.method = raw.method ?? "GET";
+    const url = raw.url ?? "/";
+    const q = url.indexOf("?");
+    const p = q < 0 ? url : url.slice(0, q);
+    this.query = new URLSearchParams(q < 0 ? "" : url.slice(q + 1));
+    try {
+      this.path = decodeURIComponent(p);
+    } catch {
+      this.path = p;
+    }
+  }
+
+  get headers(): IncomingHttpHeaders {
+    return this.raw.headers;
+  }
+
+  header(name: string): string {
+    const v = this.raw.headers[name];
+    return (Array.isArray(v) ? v[0] : v) ?? "";
+  }
+
+  cookie(name: string): string {
+    for (const part of this.header("cookie").split(";")) {
+      const i = part.indexOf("=");
+      if (i >= 0 && part.slice(0, i).trim() === name) {
+        const v = part.slice(i + 1).trim();
+        return v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v;
+      }
+    }
+    return "";
+  }
+
+  /** `http` or `https`; a proxy on this machine says which in `X-Forwarded-Proto`. */
+  get scheme(): string {
+    if ("encrypted" in this.raw.socket && this.raw.socket.encrypted) return "https";
+    const peer = this.raw.socket.remoteAddress ?? "";
+    const forwarded = this.header("x-forwarded-proto").split(",")[0].trim();
+    return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer) && forwarded
+      ? forwarded
+      : "http";
+  }
+
+  /** The body as a JSON object; anything else is a `BadRequest`. */
+  async json(): Promise<Json> {
+    const chunks: Buffer[] = [];
+    for await (const c of this.raw) chunks.push(c as Buffer);
+    let body: unknown;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+    } catch {
+      throw new BadRequest("the body is not valid JSON");
+    }
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw new BadRequest("the body must be a JSON object");
+    }
+    return body as Json;
+  }
+}
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".map": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+export function sendFile(res: ServerResponse, file: string): void {
+  const data = readFileSync(file);
+  res.writeHead(200, {
+    "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+    "content-length": data.length,
+  });
+  res.end(data);
+}
+
+/**
+ * A server-sent-events response. `gen(signal)` yields the `data:` payloads; `signal` aborts
+ * when the client goes away (Stop), so a generator waiting on something ends at once.
+ */
+export async function sse(
+  res: ServerResponse,
+  gen: (signal: AbortSignal) => AsyncGenerator<string, void, undefined>,
+  sep = "\r\n",
+): Promise<void> {
+  const gone = new AbortController();
+  res.on("close", () => gone.abort());
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-store",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  res.flushHeaders();
+  const ping = setInterval(() => res.write(`: ping${sep}${sep}`), 15000);
+  ping.unref();
+  try {
+    // ponytail: no backpressure on a slow reader; wait for `drain` if a client ever lags
+    for await (const data of gen(gone.signal)) {
+      if (gone.signal.aborted) break;
+      res.write(`data: ${data}${sep}${sep}`);
+    }
+  } catch (e) {
+    if (!isAbort(e)) throw e;
+  } finally {
+    clearInterval(ping);
+    res.end();
+  }
+}

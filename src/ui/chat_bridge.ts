@@ -19,7 +19,8 @@ import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/index.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
-import type { Lines, Project } from "./server.ts";
+import { Lines, type Msg } from "./lines.ts";
+import type { Project } from "./project.ts";
 
 // Typed in a chat these would put a key or a bot's token on the app's servers.
 export const REFUSED = ["/login", "/code", "/logout", "/telegram", "/discord"];
@@ -73,7 +74,6 @@ export interface Hub {
   known: () => string[]; // the repos /repo can switch to
   switch: (ws: string) => void;
   loggedIn: () => Promise<boolean>;
-  lines: (chat: string) => Lines; // a chat's `Lines`, gate slips kept apart (`box`)
   changed: () => void; // requests, allow or names changed, or a command changed the config
 }
 
@@ -102,15 +102,6 @@ export type Ask = {
   gate: Gate;
   task_id?: string;
   text: string;
-};
-
-/** The fields of a channel message the bridge reads. */
-type ChannelMsg = {
-  type?: string;
-  feature_id?: string;
-  kind?: string;
-  parent?: string | null;
-  text?: string;
 };
 
 export abstract class ChatBridge<Id extends string | number> {
@@ -377,7 +368,13 @@ export abstract class ChatBridge<Id extends string | number> {
   protected out(chat: string): Out {
     let out = this.outs.get(chat);
     if (out === undefined) {
-      out = { lines: this.hub.lines(chat), text: "", turn: null, live: false, slips: [] };
+      out = {
+        lines: new Lines(new Set(), chat, true),
+        text: "",
+        turn: null,
+        live: false,
+        slips: [],
+      };
       this.outs.set(chat, out);
     }
     return out;
@@ -414,7 +411,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** `msg` into the outbox of the chat it belongs to, if any. */
-  private take(p: Project, msg: ChannelMsg): Promise<void> | void {
+  private take(p: Project, msg: Msg): Promise<void> | void {
     const fid = msg.feature_id ?? "";
     if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
       if (msg.type === "notify" && this.config.reports && this.connected) {

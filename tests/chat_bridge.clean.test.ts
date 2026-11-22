@@ -15,9 +15,6 @@ const hub = (command: Hub["command"] = async () => {}): Hub => ({
   known: () => [],
   switch: () => {},
   loggedIn: async () => true,
-  lines: () => {
-    throw new Error("unused");
-  },
   changed: () => {},
 });
 

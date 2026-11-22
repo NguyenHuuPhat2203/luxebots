@@ -3,9 +3,11 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import { buildProject, createApp, Lines } from "../src/ui/server.ts";
+import { Lines } from "../src/ui/lines.ts";
+import { buildProject } from "../src/ui/project.ts";
+import { createApp } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
-import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -24,7 +26,9 @@ async function personal() {
   const home = path.join(dir, "home");
   const brain = new FakeBrain();
   const project = buildProject(repo, brain, home);
-  const server = await startServer(createApp(project, new FakeAuth(), brain, home));
+  const server = await startServer(
+    createApp(project, new FakeAuth(), brain, home, null, chatsFor(home, brain)),
+  );
   return { project, server };
 }
 
@@ -47,12 +51,6 @@ test("test_get_connections_lists_both_apps_without_a_token", async () => {
 test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_message", async () => {
   const { project, server } = await personal();
   const q = project.channel.subscribe();
-  const real = globalThis.fetch;
-  // the Telegram Bot API answers here; everything else (this server) goes through
-  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    String(input).includes("api.telegram.org")
-      ? Response.json({ ok: true, result: { username: "crewbot" } })
-      : real(input, init)) as typeof fetch;
   try {
     let r = await post(server.url, "/api/connections/telegram", { command: "allow 7" });
     assert.equal(r.status, 200);
@@ -81,7 +79,6 @@ test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_messag
       );
     }
   } finally {
-    globalThis.fetch = real;
     project.channel.unsubscribe(q);
     await server.close();
   }
@@ -125,13 +122,6 @@ test("test_a_company_server_has_no_connections", async () => {
 
 test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
   const { server } = await personal();
-  const real = globalThis.fetch;
-  let hit = false;
-  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    if (String(input).startsWith(server.url)) return real(input, init);
-    hit = true; // a regressed guard: answer here, never on the network
-    return Response.json({ ok: false, description: "stubbed" }, { status: 401 });
-  }) as typeof fetch;
   try {
     for (const said of ["/telegram token 123:abc", "/discord  token abc.def"]) {
       const r = await post(server.url, "/v1/chat/completions", {
@@ -145,7 +135,6 @@ test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
       );
       assert.ok(error.endsWith("to title the chat: replace it."));
     }
-    assert.equal(hit, false);
     const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
     assert.ok(Object.values<Json>(got).every((s) => !s.connected));
     // the other subcommands still run from the editor
@@ -155,7 +144,6 @@ test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
     });
     assert.equal(ok.status, 200);
   } finally {
-    globalThis.fetch = real;
     await server.close();
   }
 });

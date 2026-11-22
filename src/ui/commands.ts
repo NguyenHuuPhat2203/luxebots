@@ -408,11 +408,11 @@ export class Commands {
     }
     if (g === null && arg.trim()) return "memory is not available here";
     if (sub === "rm" && g) {
-      return fact ? g.rm(Number(fact[1])) : "usage: /memory rm <id|file.md>";
+      return fact ? g.rm(Number(fact[1])).text : "usage: /memory rm <id|file.md>";
     }
     if (sub === "forget" && g) {
       const m = /^#?([0-9]+)\s*(.*)$/s.exec(rest);
-      return m ? g.humanForget(Number(m[1]), m[2]) : "usage: /memory forget <id> [why]";
+      return m ? g.humanForget(Number(m[1]), m[2]).text : "usage: /memory forget <id> [why]";
     }
     if (sub === "keep" && g) {
       return fact ? g.keep(Number(fact[1])) : "usage: /memory keep <id>";

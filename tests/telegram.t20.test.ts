@@ -9,7 +9,7 @@ import { newBrainResult } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/index.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
-import { buildProject, Lines, type Project } from "../src/ui/server.ts";
+import { buildProject, type Project } from "../src/ui/project.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -78,7 +78,6 @@ function bridge(dir: string, p: Project, allow: number[]): [TelegramChat, FakeBo
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,
-    lines: (c) => new Lines(new Set(), c, true),
     changed: () => {},
   };
   const bot = new FakeBot();
@@ -229,7 +228,6 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
     known: () => [],
     switch: () => {},
     loggedIn: async () => true,
-    lines: () => new Lines(new Set()),
     changed: () => {},
   };
   const bot = new FakeBot();

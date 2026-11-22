@@ -7,7 +7,8 @@ import { newBrainResult, Role } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { EventStore, FakeInfra, Orchestrator, UiLog } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { createApp, newProject, type Project, WebHumanChannel } from "../src/ui/server.ts";
+import { newProject, type Project, WebHumanChannel } from "../src/ui/project.ts";
+import { createApp } from "../src/ui/server.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key

@@ -26,7 +26,11 @@ import { CodexBrain, WithCodex } from "./codex.ts";
 import { ValueError } from "./compat.ts";
 import { home } from "./home.ts";
 import { importHome } from "./importer.ts";
-import { buildProject, createApp } from "./ui/server.ts";
+import { Inbox } from "./inbox.ts";
+import { DiscordChat } from "./ui/discord_chat.ts";
+import { buildProject } from "./ui/project.ts";
+import { type App, createApp, type MakeChats } from "./ui/server.ts";
+import { TelegramChat } from "./ui/telegram_chat.ts";
 import { Users } from "./users.ts";
 
 const HRSTCREW_HOME = "D:/Work/hrst-ai-multi-agent-coding/.hrstcrew";
@@ -111,7 +115,7 @@ async function main(): Promise<void> {
 
   const auth = new ClaudeAuth(path.join(root, "claude"));
   const ledger = path.join(root, "session_costs.json");
-  let app: ReturnType<typeof createApp>;
+  let app: App;
   if (cmd === "serve") {
     if (users.all().length === 0) return fail("no users yet: luxebots user add <name> --admin");
     // No Codex: it would run on this machine's disk.
@@ -122,7 +126,13 @@ async function main(): Promise<void> {
     const repo = path.join(process.cwd(), "workspaces");
     mkdirSync(repo, { recursive: true });
     const brain = new WithCodex(new ClaudeBrain({ env: auth.env, ledger }), new CodexBrain());
-    app = createApp(buildProject(repo, brain, root), auth, brain, root);
+    // a personal install's mailbox and chat bots; a company server would need a set per user
+    const chats: MakeChats = (hub, note) => ({
+      inbox: new Inbox(root, brain, note),
+      telegram: new TelegramChat(root, hub),
+      discord: new DiscordChat(root, hub),
+    });
+    app = createApp(buildProject(repo, brain, root), auth, brain, root, null, chats);
     console.log(`repo ${repo}\nhome ${root}\nhttp://127.0.0.1:${port}`);
   }
   await app.start();

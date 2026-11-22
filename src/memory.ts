@@ -1163,8 +1163,8 @@ export class Graph {
   }
 
   /** Close a fact now, whatever its state: the human's word needs no gate. A feature's request to retire it is carried out, and the fact that replaces it is confirmed. */
-  humanForget(fact: number, why: string): string {
-    return this.tx(() => this._humanForget(fact, why)).text;
+  humanForget(fact: number, why: string): Outcome {
+    return this.tx(() => this._humanForget(fact, why));
   }
 
   /** `humanForget` inside the caller's transaction, which decides the commit. */
@@ -1174,7 +1174,7 @@ export class Graph {
       "SELECT state, retiring FROM fact WHERE id = ?",
       fact,
     );
-    if (row === undefined) return { id: fact, done: false, text: `no fact #${fact}` };
+    if (row === undefined) return { id: null, done: false, text: `no fact #${fact}` };
     if (row.state === "retired") {
       return { id: fact, done: false, text: `#${fact} is already retired` };
     }
@@ -1557,11 +1557,11 @@ export class Graph {
   }
 
   /** Delete a fact for good, with what it is about and its search entry. */
-  rm(fact: number): string {
+  rm(fact: number): Outcome {
     return this.tx(() => {
-      if (!this.hasFact(fact)) return `no fact #${fact}`;
+      if (!this.hasFact(fact)) return { id: null, done: false, text: `no fact #${fact}` };
       this.erase(fact);
-      return `deleted #${fact}`;
+      return { id: fact, done: true, text: `deleted #${fact}` };
     });
   }
 

@@ -10,7 +10,8 @@ import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/index.ts";
 import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
-import { buildProject, Lines, type Project } from "../src/ui/server.ts";
+import { Lines } from "../src/ui/lines.ts";
+import { buildProject, type Project } from "../src/ui/project.ts";
 import { tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Discord payloads are JSON, read by key
@@ -129,7 +130,6 @@ function bridge(
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,
-    lines: (c) => new Lines(new Set(), c, true),
     changed: () => {},
   };
   const rest = new FakeRest();
@@ -403,7 +403,6 @@ test("test_the_discord_command_checks_the_token_and_never_echoes_it", async () =
     known: () => [],
     switch: () => {},
     loggedIn: async () => true,
-    lines: () => new Lines(new Set()),
     changed: () => {},
   };
   const rest = new FakeRest();
@@ -594,7 +593,6 @@ test("test_a_new_token_answers_with_the_invite_link_and_the_steps", async () => 
     known: () => [],
     switch: () => {},
     loggedIn: async () => true,
-    lines: () => new Lines(new Set()),
     changed: () => {},
   };
   const rest = new FakeRest();

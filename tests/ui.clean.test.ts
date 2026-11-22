@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { Context } from "../src/context.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
+import { Inbox } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
 import { EventStore, FakeInfra, Orchestrator, UiLog } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { createApp, newProject, WebHumanChannel } from "../src/ui/server.ts";
+import type { DiscordChat } from "../src/ui/discord_chat.ts";
+import { buildProject, newProject, WebHumanChannel } from "../src/ui/project.ts";
+import { createApp, type MakeChats } from "../src/ui/server.ts";
+import type { TelegramChat } from "../src/ui/telegram_chat.ts";
 import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
@@ -54,4 +59,87 @@ test("test_a_web_request_naming_an_effort_that_does_not_exist_leaves_it_to_the_r
   assert.equal(await developerEffort("turbo"), "medium"); // the router's pick, not "turbo"
   assert.equal(await developerEffort("auto"), "medium");
   assert.equal(await developerEffort("high"), "high");
+});
+
+async function personalServer() {
+  const dir = realpathSync.native(tmpDir());
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const home = path.join(dir, "home");
+  const brain = new FakeBrain();
+  const project = buildProject(repo, brain, home);
+  const server = await startServer(createApp(project, new FakeAuth(), brain, home));
+  return { project, server };
+}
+
+test("test_a_body_that_is_not_a_json_object_is_a_400_and_runs_nothing", async () => {
+  const { project, server } = await personalServer();
+  try {
+    const routes: [string, string][] = [
+      ["POST", "/api/lobby"],
+      ["POST", "/api/project"],
+      ["POST", "/api/session"],
+      ["PUT", "/api/memory/notes.md"],
+      ["POST", "/api/features/abc/decide"],
+      ["POST", "/api/account"],
+    ];
+    for (const [method, route] of routes) {
+      for (const body of ["{broken", "", "[1]", "null", '"text"', "7"]) {
+        const r = await fetch(server.url + route, {
+          method,
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        assert.equal(r.status, 400, `${method} ${route} ${body}`);
+        const error = ((await r.json()) as { error: string }).error;
+        assert.ok(error.startsWith("the body "), error);
+      }
+    }
+    assert.deepEqual(project.log.load(""), []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_lobby_request_without_text_is_a_400_not_the_word_undefined", async () => {
+  const { project, server } = await personalServer();
+  try {
+    for (const body of [{}, { text: 7 }, { text: null }]) {
+      const r = await fetch(`${server.url}/api/lobby`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      assert.equal(r.status, 400);
+    }
+    assert.deepEqual(project.log.load(""), []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_bot_that_dies_leaves_its_error_in_the_log", async () => {
+  const dir = realpathSync.native(tmpDir());
+  const home = path.join(dir, "home");
+  const brain = new FakeBrain();
+  const project = buildProject(path.join(dir, "repo"), brain, home);
+  const boom = new Error("bot died");
+  // only `run` is read here: the other bot idles
+  const dies = { run: async () => Promise.reject(boom) } as unknown as TelegramChat;
+  const idles = { run: async () => {} } as unknown as DiscordChat;
+  const chats: MakeChats = (_hub, note) => ({
+    inbox: new Inbox(home, brain, note),
+    telegram: dies,
+    discord: idles,
+  });
+  const logged = mock.method(console, "error", () => {});
+  const app = createApp(project, new FakeAuth(), brain, home, null, chats);
+  try {
+    await app.start();
+    await sleep(20);
+    assert.ok(logged.mock.calls.some((c) => c.arguments[0] === boom));
+  } finally {
+    logged.mock.restore();
+    await app.stop();
+  }
 });

@@ -5,7 +5,7 @@ Quay lại [core.md](core.md).
 
 ## VS Code Copilot Chat làm ô chat
 
-(2026-11-06, `ui/server.ts` `POST /v1/chat/completions`):
+(2026-11-06, `ui/editor_chat.ts` `POST /v1/chat/completions`):
 luxebots xuất hiện trong model picker của Copilot Chat qua BYOK Custom Endpoint (`docs/vscode.chatLanguageModels.json`, dán vào `%APPDATA%/Code/User/chatLanguageModels.json`).
 
 Server nghe trên máy người dùng nên mọi tab trình duyệt đều với tới được nó. `SameOrigin` (2026-11-16, middleware của `createApp`)
@@ -45,7 +45,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 ## VS Code: chat, ngữ cảnh, ảnh, token, Stop
 
-(2026-11-11, `ui/server.ts`):
+(2026-11-11, `ui/editor_chat.ts`):
 
 - Mỗi cuộc hội thoại Copilot = một chat `vscode:<sha1(workspace + request đầu)[:8]>` (`chat_id`; Copilot không gửi id hội thoại; trùng câu mở đầu trong cùng workspace thì chung chat, Copilot tóm tắt history dài thì sang chat mới).
 - Developer nhận thêm `<editorContext>`, `<attachments>`, `<tagged_files>` của tin cuối (file đang mở, vùng chọn, `#file`/`#sym`) nối sau yêu cầu; router chỉ thấy yêu cầu.

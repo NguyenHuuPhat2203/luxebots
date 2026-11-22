@@ -196,7 +196,7 @@ test("test_a_decision_the_human_deleted_stays_gone_after_a_restart", async () =>
 
   const g = memoryOf(orch);
   const [fact] = q(g, "SELECT id FROM fact WHERE text LIKE '%wrong endpoint%'").map((r) => r[0]);
-  assert.equal(g.rm(fact as number), `deleted #${fact}`);
+  assert.equal(g.rm(fact as number).text, `deleted #${fact}`);
   const again = flow(tmp, new FakeBrain(), "memory.db", store);
   assert.ok(!memoryOf(again).fresh);
   again.rememberAll();

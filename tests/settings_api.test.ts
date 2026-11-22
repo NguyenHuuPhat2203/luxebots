@@ -4,9 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { KEY_ENV } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { buildProject, createApp } from "../src/ui/server.ts";
+import { buildProject } from "../src/ui/project.ts";
+import { createApp } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
-import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -30,7 +31,9 @@ async function personal() {
   const brain = new FakeBrain();
   const project = buildProject(repo, brain, home);
   const auth = new FakeAuth();
-  const server = await startServer(createApp(project, auth, brain, home));
+  const server = await startServer(
+    createApp(project, auth, brain, home, null, chatsFor(home, brain)),
+  );
   return { project, auth, server };
 }
 

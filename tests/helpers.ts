@@ -3,7 +3,13 @@ import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { sleep } from "../src/aio.ts";
 import { ClaudeAuth } from "../src/auth.ts";
+import type { Brain } from "../src/brain.ts";
+import { Inbox } from "../src/inbox.ts";
+import { DiscordChat } from "../src/ui/discord_chat.ts";
+import type { MakeChats } from "../src/ui/server.ts";
+import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
 
 const made: string[] = [];
 
@@ -79,4 +85,23 @@ export class FakeAuth extends ClaudeAuth {
   override async loggedIn(): Promise<boolean> {
     return this.ok;
   }
+}
+
+/** A bot of the Telegram Bot API that answers from memory: `getMe` names it "crewbot". */
+const FAKE_BOT: BotApi = {
+  call: async (method) => {
+    if (method === "getMe") return { username: "crewbot" };
+    await sleep(10); // a long poll that comes back empty
+    return [];
+  },
+  download: async () => new Uint8Array(),
+};
+
+/** A personal install's inbox and chat bots for `createApp`: they dial nothing out. */
+export function chatsFor(root: string, brain: Brain): MakeChats {
+  return (hub, note) => ({
+    inbox: new Inbox(root, brain, note),
+    telegram: new TelegramChat(root, hub, () => FAKE_BOT),
+    discord: new DiscordChat(root, hub),
+  });
 }

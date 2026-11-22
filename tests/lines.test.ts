@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { chatId, editorContext, editorCwd, images, Lines, lastUserText } from "../src/ui/server.ts";
+import { chatId, editorContext, editorCwd, images, lastUserText } from "../src/ui/editor_chat.ts";
+import { type Msg as Channel, Lines } from "../src/ui/lines.ts";
 import { tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: messages are JSON, as the editor sends them
 type Msg = Record<string, any>;
 
 /** What a `Lines` shows for a sequence of messages (the non-null results, joined). */
-function show(lines: Lines, seq: Msg[]): string {
+function show(lines: Lines, seq: Channel[]): string {
   return seq
     .map((m) => lines.call(m))
     .filter((s) => s !== null)
@@ -20,7 +21,7 @@ test("test_lines_hide_tool_json_and_repeated_text", () => {
   // Claude streams: text deltas, the tool call's JSON as deltas, then the whole text
   // block again plus a tool_use marker. The chat window must see the words once and the
   // tool as a marker, never the JSON.
-  const tr = (kind: string, k: Msg = {}, role = "software-engineer", fid = ""): Msg => ({
+  const tr = (kind: string, k: Msg = {}, role = "software-engineer", fid = ""): Channel => ({
     type: "trace",
     feature_id: fid,
     role,
@@ -53,7 +54,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
   // that repeats the gate slip is not printed twice.
   const lines = new Lines(new Set());
 
-  const t = (k: Msg): Msg => ({
+  const t = (k: Msg): Channel => ({
     type: "trace",
     feature_id: "e7b1dd97",
     role: "business-analyst",
@@ -102,7 +103,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
 
 test("test_rate_limit_trace_does_not_end_a_streamed_block", () => {
   const asLine = new Lines(new Set());
-  const tr = (k: Msg): Msg => ({
+  const tr = (k: Msg): Channel => ({
     type: "trace",
     feature_id: "",
     role: "conversationalist",
@@ -182,7 +183,7 @@ test("test_a_late_tool_use_does_not_leak_the_next_calls_json", () => {
   // Parallel calls: Read's tool_use lands while Grep's JSON is streaming; the rest of
   // Grep's JSON must stay hidden (it showed up as `", "path": "d:\\..."` in the chat).
   const lines = new Lines(new Set());
-  const tr = (k: Msg): Msg => ({
+  const tr = (k: Msg): Channel => ({
     type: "trace",
     feature_id: "",
     role: "software-engineer",
@@ -204,7 +205,7 @@ test("test_calls_the_editor_draws_itself_get_no_marker", () => {
   // Agent mode: VS Code shows each call of its own tools (`Read app.py`, `Edited
   // app.py`), so a marker showed them twice; Claude's own tools (Agent) it never sees.
   const lines = new Lines(new Set(), "", false, new Set(["read_file", "replace_string_in_file"]));
-  const tr = (k: Msg): Msg => ({
+  const tr = (k: Msg): Channel => ({
     type: "trace",
     feature_id: "",
     role: "software-engineer",

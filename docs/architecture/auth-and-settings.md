@@ -77,7 +77,7 @@ Chat và lobby dùng cùng lựa chọn.
 
 ## Project theo workspace
 
-(2026-11-06, `ui/server.ts` `Project`/`buildProject`):
+(2026-11-06, `ui/project.ts` `Project`/`buildProject`):
 
 - Mỗi repo = 1 `Project` (orchestrator, lobby, context, events.db, sessions.json riêng trong `~/.luxebots/projects/<slug>/`).
 - CLI build 1 cho project mặc định `workspaces/`; `/v1/chat/completions` đọc workspace VS Code gửi:
