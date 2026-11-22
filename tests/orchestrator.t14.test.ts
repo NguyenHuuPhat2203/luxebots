@@ -20,7 +20,7 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
-import { lobbyDeps, tmpDir } from "./helpers.ts";
+import { lobbyDeps, noWait, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -73,7 +73,7 @@ class QuotaHit extends FakeBrain {
   ): Promise<BrainResult> {
     if (!this.hit) {
       this.hit = true;
-      const resets_at = Date.now() / 1000 + 0.2;
+      const resets_at = Date.now() / 1000 + 3600; // far enough that no load can pass it
       const input = { status: "rejected" as const, type: "five_hour", resets_at };
       trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
     }
@@ -101,7 +101,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     {
       [Role.SOFTWARE_ENGINEER]: tmp,
     },
-    lobbyDeps(),
+    { ...lobbyDeps(), sleep: noWait }, // the reset is an hour away: the wait is skipped, not slept
   );
 
   // Quota hit (the BA's run reports it): the plan waits for the reset instead of burning a retry.
