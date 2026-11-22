@@ -268,9 +268,11 @@ export function buildProject(
   const context = new Context(sessions, log, brain, channel, background, repo);
   const routines = state
     ? null
-    : new Routines(path.join(project, "routines.json"), repo, brain, orch, memory, links, (text) =>
-        channel.note(ROUTINES_CHAT, text),
-      );
+    : new Routines(path.join(project, "routines.json"), repo, brain, orch, {
+        memory,
+        links,
+        notify: (text) => channel.note(ROUTINES_CHAT, text),
+      });
   const steer = new Steer(orch, brain, repo);
   const built = {
     repo,

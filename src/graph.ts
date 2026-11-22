@@ -5,7 +5,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { errorText, type Json, OSError } from "./compat.ts";
@@ -135,6 +135,7 @@ export class GraphAuth {
   private readonly waitMs: number;
   private cache: TokenCache | null = null;
   private loaded: Promise<void> | null = null;
+  private retired = false;
 
   /** `http` and `open` (the browser) are replaced in tests, and so is how long `login` waits. */
   constructor(
@@ -183,7 +184,10 @@ export class GraphAuth {
     }
   }
 
-  /** Remembers a token reply and writes the cache; the access token it carries. */
+  /**
+   * Remembers a token reply and writes the cache (unless retired); the access token it
+   * carries.
+   */
   private async keep(result: TokenReply, username = ""): Promise<string> {
     if (!result.access_token) signedOut(result.error_description);
     this.cache = {
@@ -192,9 +196,21 @@ export class GraphAuth {
       expires_at: Date.now() / 1000 + Number(result.expires_in ?? 3600),
       username: username || this.cache?.username || "",
     };
-    writeFileSync(this.file, await seal(Buffer.from(JSON.stringify(this.cache), "utf-8")));
-    chmodSync(this.file, 0o600);
+    const sealed = await seal(Buffer.from(JSON.stringify(this.cache), "utf-8"));
+    if (!this.retired) {
+      writeFileSync(this.file, sealed);
+      chmodSync(this.file, 0o600);
+    }
     return result.access_token;
+  }
+
+  /**
+   * Another mailbox takes the file over: removes what is cached in it, and writes nothing
+   * more (a sign-in or refresh still in flight ends without touching it).
+   */
+  retire(): void {
+    this.retired = true;
+    rmSync(this.file, { force: true });
   }
 
   /**
@@ -208,7 +224,7 @@ export class GraphAuth {
 
   /**
    * Opens the browser and waits for the owner (5 minutes; `signal` aborts). Returns who
-   * signed in.
+   * signed in ("" when the token did not say).
    */
   async login(signal?: AbortSignal): Promise<string> {
     await this.load();
@@ -260,7 +276,7 @@ export class GraphAuth {
       });
       const name = idClaims(result.id_token).preferred_username || "";
       await this.keep(result, name);
-      return name || "this account";
+      return name;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);

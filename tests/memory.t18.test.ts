@@ -119,15 +119,11 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
     { ...lobbyDeps(), memory: g },
   );
   const notes: string[] = [];
-  const rs = new Routines(
-    path.join(tmp, "routines.json"),
-    path.join(tmp, "repo"),
-    brain,
-    orch,
-    g,
-    new Links(),
-    (t) => notes.push(t),
-  );
+  const rs = new Routines(path.join(tmp, "routines.json"), path.join(tmp, "repo"), brain, orch, {
+    memory: g,
+    links: new Links(),
+    notify: (t) => notes.push(t),
+  });
   const said: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
     said.push(text);

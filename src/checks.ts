@@ -249,6 +249,16 @@ export function load(repo: string): Checks {
   };
 }
 
+/** What the repo declares, or null when its file is broken: for a caller that goes on without checks. */
+export function loadOrNone(repo: string): Checks | null {
+  try {
+    return load(repo);
+  } catch (e) {
+    if (e instanceof ValueError) return null;
+    throw e;
+  }
+}
+
 /**
  * `name` as something to execute: a file in the repo (Windows: also .exe/.cmd/.bat),
  * else a program on PATH. A child's cwd does not move where Windows looks for it.

@@ -24,7 +24,7 @@ import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
-import { errorText, ValueError } from "./compat.ts";
+import { errorText } from "./compat.ts";
 import {
   ALIASES,
   type BrainRequest,
@@ -333,14 +333,9 @@ export class Lobby {
 
   /** The checks the repo declares, as the developer's `before_stop`; none: nothing to keep it to. */
   private async gate(task: Task, chat: string, signal: AbortSignal): Promise<BeforeStop> {
-    try {
-      if (checks.load(task.cwd).commands.size === 0) return null;
-      return this.checker(task.cwd, chat, await fingerprint(task.cwd), signal);
-    } catch (e) {
-      // a broken file: no checks to keep it to
-      if (!(e instanceof ValueError)) throw e;
-      return null;
-    }
+    const declared = checks.loadOrNone(task.cwd); // a broken file: no checks to keep it to
+    if (declared === null || declared.commands.size === 0) return null;
+    return this.checker(task.cwd, chat, await fingerprint(task.cwd), signal);
   }
 
   private async developerTurn(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
@@ -414,13 +409,8 @@ export class Lobby {
     let passed = false;
 
     return async (edited) => {
-      let declared: checks.Checks;
-      try {
-        declared = checks.load(cwd);
-      } catch (e) {
-        if (e instanceof ValueError) return null; // a broken file is not this turn's to fix in passing
-        throw e;
-      }
+      const declared = checks.loadOrNone(cwd); // a broken file is not this turn's to fix in passing
+      if (declared === null) return null;
       const now = await fingerprint(cwd);
       const changed = now !== null ? now !== seen : edited && !passed;
       if (declared.commands.size === 0 || !changed) return null;

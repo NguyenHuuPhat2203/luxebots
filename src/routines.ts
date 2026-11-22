@@ -308,8 +308,13 @@ function flags(kind: RoutineKind): Pick<Routine, "cleanup" | "report" | "news" |
   };
 }
 
-/** What `Routines` takes besides what it works on: its clock and its Slack post (tests replace them). */
-interface RoutinesOptions {
+/** What `Routines` takes besides what it works on: its collaborators, its clock and its Slack post (tests replace the last two). */
+export interface RoutinesOptions {
+  /** the project's memory; none: a memory clean-up has nothing to read */
+  memory: Graph | null;
+  links: Links;
+  /** posts to the routines chat */
+  notify: (text: string) => void;
   /** local time */
   now?: () => Date;
   post?: slack.Post;
@@ -331,24 +336,14 @@ export class Routines {
   private readonly post: slack.Post;
   private readonly busy = new Lock(); // the clock and /routine run never overlap
 
-  /** `notify(text)` posts to the routines chat. */
-  constructor(
-    file: string,
-    repo: string,
-    brain: Brain,
-    orch: Orchestrator,
-    memory: Graph | null,
-    links: Links,
-    notify: (text: string) => void,
-    opts: RoutinesOptions = {},
-  ) {
+  constructor(file: string, repo: string, brain: Brain, orch: Orchestrator, opts: RoutinesOptions) {
     this.file = file;
     this.repo = repo;
     this.brain = brain;
     this.orch = orch;
-    this.memory = memory;
-    this.links = links;
-    this.notify = notify;
+    this.memory = opts.memory;
+    this.links = opts.links;
+    this.notify = opts.notify;
     this.now = opts.now ?? (() => new Date());
     this.post = opts.post ?? slack.post;
     this.items = readJson<Routine[]>(file, []).map((r) => newRoutine(r));
@@ -404,8 +399,8 @@ export class Routines {
       if ("answer" in brief) return brief.answer;
       const { parts, graph } = brief;
       if (k.runsChecks) {
-        const declared = checks.load(this.repo);
-        if (declared.commands.size > 0) {
+        const declared = checks.loadOrNone(this.repo); // a broken file: no checks, as for the lobby
+        if (declared !== null && declared.commands.size > 0) {
           const results = await checks.run(this.repo, declared);
           parts.push(
             `The repo's declared checks, run by the harness just now:\n${checksText(results)}`,

@@ -7,12 +7,18 @@ import { FakeBrain } from "../src/brain.ts";
 import { OSError, ValueError, which } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import type { Graph } from "../src/memory.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
-import { due, nextRun, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
+import {
+  due,
+  nextRun,
+  ROUTINES_CHAT,
+  Routines,
+  type RoutinesOptions,
+  splitWhen,
+} from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { lobbyDeps, tmpDir } from "./helpers.ts";
 
@@ -32,8 +38,12 @@ function said(isNew: boolean, report = "", ...requests: string[]): BrainResult {
   });
 }
 
-/** A project's orchestrator, with the memory (none) and the links `Routines` is given beside it. */
-function wiring(brain: FakeBrain): [Orchestrator, Graph | null, Links] {
+/** A project's orchestrator, and what `Routines` is given beside it (no memory; the links the orchestrator shares). */
+function wiring(
+  brain: FakeBrain,
+  notify: (text: string) => void = () => {},
+  extra: Partial<RoutinesOptions> = {},
+): [Orchestrator, RoutinesOptions] {
   const links = new Links();
   const orch = new Orchestrator(
     new EventStore(),
@@ -43,7 +53,7 @@ function wiring(brain: FakeBrain): [Orchestrator, Graph | null, Links] {
     {},
     { ...lobbyDeps(), links },
   );
-  return [orch, null, links];
+  return [orch, { memory: null, links, notify, ...extra }];
 }
 
 const declare = (repo: string) => {
@@ -83,9 +93,12 @@ test("test_a_routine_reports_only_what_is_new_and_is_told_its_last_report", asyn
   const brain = new FakeBrain(said(true, "test_api fails since the rename"), said(false));
   const notes: string[] = [];
   const file = path.join(tmp, "routines.json");
-  const rs = new Routines(file, tmp, brain, ...wiring(brain), (t) => notes.push(t), {
-    now: () => clock,
-  });
+  const rs = new Routines(
+    file,
+    tmp,
+    brain,
+    ...wiring(brain, (t) => notes.push(t), { now: () => clock }),
+  );
 
   assert.ok(
     (await rs.command("add daily 08:00 are the tests green?")).includes("added: daily 08:00"),
@@ -114,7 +127,7 @@ test("test_a_routine_reports_only_what_is_new_and_is_told_its_last_report", asyn
   assert.ok(second.includes("test_api fails since the rename"));
   assert.equal(notes.length, 1); // nothing new: nobody is told
 
-  const again = new Routines(file, tmp, brain, ...wiring(brain), (t) => notes.push(t)); // a restart
+  const again = new Routines(file, tmp, brain, ...wiring(brain, (t) => notes.push(t))); // a restart
   const saved = JSON.parse(readFileSync(file, "utf-8")) as { last_report: string }[];
   assert.equal(saved[0].last_report, "test_api fails since the rename");
   assert.ok(Math.abs(again.status()[0].cost_usd - 0.02) < 1e-9);
@@ -131,10 +144,11 @@ test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => 
     said(true, "1 more", "remove bar()"),
   );
   const notes: string[] = [];
-  const [orch, memory, links] = wiring(brain);
-  const rs = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, memory, links, (t) =>
-    notes.push(t),
-  );
+  const [orch, wired] = wiring(brain);
+  const rs = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
+    ...wired,
+    notify: (t) => notes.push(t),
+  });
 
   await rs.command("cleanup weekly fri 17:00");
   const rid = rs.status()[0].id;
@@ -149,7 +163,7 @@ test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => 
   );
   const f0 = features[0] as (typeof features)[number];
   assert.ok(f0.request.includes("remove unused foo()"));
-  assert.equal(links.chat(f0.id), ROUTINES_CHAT);
+  assert.equal(wired.links.chat(f0.id), ROUTINES_CHAT);
   const [n0, n1] = notes as [string, string];
   assert.equal(n0.split("→ feature").length - 1, 3);
   assert.ok(n0.includes("(1 more left for a later run"));
@@ -180,11 +194,12 @@ test("test_a_news_routine_reads_only_the_web_and_a_report_is_handed_the_work_sin
     said(true, "Claude 5 is out"),
     said(true, "CSV"),
   );
-  const [orch, memory, links] = wiring(brain);
+  const [orch, wired] = wiring(brain);
   const notes: string[] = [];
-  const rs = new Routines(path.join(tmp, "routines.json"), repo, brain, orch, memory, links, (t) =>
-    notes.push(t),
-  );
+  const rs = new Routines(path.join(tmp, "routines.json"), repo, brain, orch, {
+    ...wired,
+    notify: (t) => notes.push(t),
+  });
 
   const fid = await orch.startFeature("add login", { chat: "web:1" });
   await orch.waitIdle(); // the AI team's feature waits at its spec gate
@@ -235,9 +250,7 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
     path.join(tmp, "routines.json"),
     tmp,
     brain,
-    ...wiring(brain),
-    (t) => notes.push(t),
-    { post },
+    ...wiring(brain, (t) => notes.push(t), { post }),
   );
 
   await rs.command("add daily 08:00 are the tests green?");
@@ -295,7 +308,7 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
     ),
     "utf-8",
   );
-  const loaded = new Routines(file, tmp, brain, ...wiring(brain), () => {});
+  const loaded = new Routines(file, tmp, brain, ...wiring(brain));
   assert.equal(loaded.status()[0].when, "every 1h");
   assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
 });
@@ -304,7 +317,7 @@ test("test_routines_json_keeps_the_dataclass_key_order_of_python", async () => {
   const tmp = tmpDir();
   const file = path.join(tmp, "routines.json");
   const brain = new FakeBrain();
-  const rs = new Routines(file, tmp, brain, ...wiring(brain), () => {});
+  const rs = new Routines(file, tmp, brain, ...wiring(brain));
   await rs.command("add daily 08:00 x");
   await rs.command("memory every 1h");
   const saved = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>[];
@@ -319,7 +332,7 @@ test("test_a_paused_routine_is_skipped_by_the_clock_but_runs_on_demand", async (
   let clock = new Date(2026, 10, 16, 7, 0);
   const file = path.join(tmp, "routines.json");
   const brain = new FakeBrain(said(false), said(false));
-  const rs = new Routines(file, tmp, brain, ...wiring(brain), () => {}, { now: () => clock });
+  const rs = new Routines(file, tmp, brain, ...wiring(brain, () => {}, { now: () => clock }));
   await rs.command("add every 5m x");
   const rid = rs.status()[0].id;
   assert.equal(
@@ -333,7 +346,7 @@ test("test_a_paused_routine_is_skipped_by_the_clock_but_runs_on_demand", async (
   assert.equal(brain.requests.length, 0);
   await rs.command(`run ${rid}`);
   assert.equal(brain.requests.length, 1);
-  assert.equal(new Routines(file, tmp, brain, ...wiring(brain), () => {}).status()[0].paused, true);
+  assert.equal(new Routines(file, tmp, brain, ...wiring(brain)).status()[0].paused, true);
   assert.equal(await rs.command(`resume ${rid}`), `routine ${rid} resumed`);
   assert.ok(!(await rs.command("")).includes("paused"));
   assert.equal(rs.status()[0]?.next_run, "2026-11-16T09:05:00");
@@ -353,9 +366,12 @@ test("test_next_run_is_the_first_slot_after_the_last_run", () => {
 test("test_status_has_no_slack_url_and_names_the_kind", async () => {
   const tmp = tmpDir();
   const brain = new FakeBrain();
-  const rs = new Routines(path.join(tmp, "routines.json"), tmp, brain, ...wiring(brain), () => {}, {
-    post: async () => {},
-  });
+  const rs = new Routines(
+    path.join(tmp, "routines.json"),
+    tmp,
+    brain,
+    ...wiring(brain, () => {}, { post: async () => {} }),
+  );
   await rs.command("memory every 1h");
   await rs.command("news every 1h ai");
   const secret = "https://hooks.slack.com/services/T/B/secret";

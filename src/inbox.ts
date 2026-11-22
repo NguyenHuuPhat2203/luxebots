@@ -133,10 +133,9 @@ class Store {
   }
 
   get(key: string): string | null {
-    const row = this.db.prepare("SELECT value FROM state WHERE key = ?").get(key) as
-      | { value: string }
-      | undefined;
-    return row ? row.value : null;
+    return (
+      this.query<{ value: string }>("SELECT value FROM state WHERE key = ?", key)[0]?.value ?? null
+    );
   }
 
   set(key: string, value: string): void {
@@ -191,9 +190,16 @@ class Store {
     );
   }
 
+  /** The rows of `sql` as `T`: the one cast of this store's SQLite rows. */
+  private query<T>(sql: string, ...args: (string | number)[]): T[] {
+    return this.db.prepare(sql).all(...args) as unknown as T[];
+  }
+
   private rows(where: string, ...args: (string | number)[]): MailRow[] {
-    const sql = `SELECT rowid AS n, * FROM mail WHERE ${where} ORDER BY received, id`;
-    return this.db.prepare(sql).all(...args) as unknown as MailRow[]; // the one cast: the columns of `mail`
+    return this.query<MailRow>(
+      `SELECT rowid AS n, * FROM mail WHERE ${where} ORDER BY received, id`,
+      ...args,
+    );
   }
 
   all(): MailRow[] {
@@ -227,8 +233,9 @@ class Store {
   }
 
   threads(): Set<string> {
-    const rows = this.db.prepare("SELECT DISTINCT thread FROM mail").all() as { thread: string }[];
-    return new Set(rows.map((r) => r.thread));
+    return new Set(
+      this.query<{ thread: string }>("SELECT DISTINCT thread FROM mail").map((r) => r.thread),
+    );
   }
 
   /** The mails of its conversation that came before it, oldest first. */
@@ -584,6 +591,8 @@ interface InboxOptions {
   now?: () => Date;
   /** sends to Slack (tests replace it) */
   post?: slack.Post;
+  /** builds the owner's Microsoft sign-in over its token file (tests replace it: no browser) */
+  signIn?: (file: string, clientId: string, tenantId: string) => GraphAuth;
 }
 
 export class Inbox {
@@ -600,11 +609,13 @@ export class Inbox {
   private readonly file: string;
   private readonly busy = new Lock(); // the scheduled fetch and /inbox never overlap
   private auth: GraphAuth; // the owner's sign-in, kept: each use of it unseals the token file
+  private readonly makeAuth: NonNullable<InboxOptions["signIn"]>;
   private failed = ""; // the last scheduled failure, said once
   private next = 0; // the time (ms since the epoch) of the next scheduled round
 
   /** `notify(text)` posts to the inbox chat. */
   constructor(root: string, brain: Brain, notify: (text: string) => void, opts: InboxOptions = {}) {
+    this.makeAuth = opts.signIn ?? ((file, c, t) => new GraphAuth(file, c, t));
     mkdirSync(root, { recursive: true });
     this.root = root;
     this.brain = brain;
@@ -659,7 +670,7 @@ export class Inbox {
 
   private signIn(): GraphAuth {
     const c = this.config;
-    return new GraphAuth(path.join(this.root, "inbox.token"), c.client_id, c.tenant_id);
+    return this.makeAuth(path.join(this.root, "inbox.token"), c.client_id, c.tenant_id);
   }
 
   private source(): MailSource {
@@ -820,8 +831,8 @@ export class Inbox {
   }
 
   /**
-   * Another mailbox: what the old one left (mails, cursor) must not mix with it. Under the
-   * lock, so a fetch in flight ends in the old mailbox before it is swapped.
+   * Another mailbox: what the old one left (mails, cursor, sign-in) must not mix with it.
+   * Under the lock, so a fetch in flight ends in the old mailbox before it is swapped.
    */
   private async use(
     source: "graph" | "mock",
@@ -835,6 +846,7 @@ export class Inbox {
       c.client_id = clientId;
       c.tenant_id = tenantId;
       c.owner = who;
+      this.auth.retire(); // its token is the old mailbox's: not for the new one
       this.auth = this.signIn();
       this.save();
       this.store.clear();
@@ -863,11 +875,16 @@ export class Inbox {
         if (rest.length !== 2) return USAGE;
         await this.use("graph", rest[0], rest[1]);
         return "inbox: Microsoft app saved. Now /inbox login (opens your browser).";
-      case "login":
+      case "login": {
         if (rest.length > 0 || this.config.source !== "graph") return USAGE;
-        this.config.owner = await this.auth.login();
+        const auth = this.auth;
+        const who = await auth.login();
+        // /inbox setup or mock may have come while the owner was in the browser
+        if (auth !== this.auth) return "inbox: the mailbox changed during the sign-in; not saved.";
+        this.config.owner = who;
         this.save();
-        return `inbox: signed in to Microsoft as ${this.config.owner}.`;
+        return `inbox: signed in to Microsoft as ${who || "this account"}.`;
+      }
       case "on":
       case "off":
         if (rest.length > 0) return USAGE;
