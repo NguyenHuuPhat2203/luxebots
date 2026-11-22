@@ -27,7 +27,7 @@ import {
 } from "../domain.ts";
 import { type CheckResult, FILE, type Flow, OLD_FILE } from "../flow.ts";
 import { home, projectDir } from "../home.ts";
-import { type Graph, Who } from "../memory.ts";
+import { type Graph, type HarnessMemory, Who } from "../memory.ts";
 import { memoryTools } from "../memory_tools.ts";
 import { mapOf } from "../repo.ts";
 import { Roster } from "../roster.ts";
@@ -335,7 +335,7 @@ export class Orchestrator {
       this._features.set(fid, [this.store.mark(fid), feature]);
       return { feature, before, planned, actions };
     });
-    if (this.memory) this.remember(this.memory, feature, before, planned);
+    if (this.memory) this.remember(this.memory.harness, feature, before, planned);
     if (this.onState) this.onState(feature, event);
     for (const action of actions) await this.execute(feature, action);
     if (event.kind === EventKind.DEPLOYED && feature.state === State.DEPLOYED) {
@@ -351,7 +351,7 @@ export class Orchestrator {
    */
   rememberAll(): void {
     if (this.memory?.fresh) {
-      for (const f of this.features()) this.remember(this.memory, f, 0, false, false);
+      for (const f of this.features()) this.remember(this.memory.harness, f, 0, false, false);
     }
   }
 
@@ -363,10 +363,16 @@ export class Orchestrator {
    * when rebuilding from the log: those gates were answered long ago, and the facts written
    * since belong to the gates still to come.
    */
-  private remember(g: Graph, f: Feature, before: number, planned = false, settle = true): void {
-    g.feature(f.id, title(f), f.request);
+  private remember(
+    h: HarnessMemory,
+    f: Feature,
+    before: number,
+    planned = false,
+    settle = true,
+  ): void {
+    h.feature(f.id, title(f), f.request);
     if (f.planned && !planned) {
-      g.planned(
+      h.planned(
         f.id,
         f.planned.tasks.map((t) => [t.id, String(t.role), t.files]),
       );
@@ -378,11 +384,16 @@ export class Orchestrator {
       if (task && files.length === 0 && f.planned) {
         files = [...(f.planned.tasks.find((t) => t.id === task)?.files ?? [])];
       }
-      g.decided(f.id, n, d.gate, task, d.approved, d.by, d.reason, files);
-      if (settle) g.settle(f.id, task, d.approved, d.by === By.HUMAN);
+      h.decided(
+        f.id,
+        n,
+        { gate: d.gate, task, approved: d.approved, by: d.by, reason: d.reason },
+        files,
+      );
+      if (settle) h.settle(f.id, task, { approved: d.approved, human: d.by === By.HUMAN });
       if (d.approved && d.gate === Gate.CHANGE && task) {
         const shipped = f.shipped.get(task)?.files;
-        g.changed(f.id, task, shipped && shipped.length > 0 ? shipped : files);
+        h.changed(f.id, task, shipped && shipped.length > 0 ? shipped : files);
       }
     }
   }
@@ -575,7 +586,7 @@ export class Orchestrator {
     this.store.delete(feature_id);
     this._features.delete(feature_id);
     this.dropUndo(feature_id);
-    if (this.memory) this.memory.dropFeature(feature_id);
+    if (this.memory) this.memory.harness.dropFeature(feature_id);
     if (request === null) return false;
     await this.handle(newEvent(feature_id, EventKind.REQUESTED, request));
     return true;
@@ -631,7 +642,7 @@ export class Orchestrator {
       }
       case "ask_human": {
         let text = action.text;
-        const more = this.memory ? this.memory.pendingText(fid, action.task_id) : "";
+        const more = this.memory ? this.memory.harness.pendingText(fid, action.task_id) : "";
         if (more) text = `${text}\n\n${more}`;
         await this.human.ask(fid, action.gate, text, action.task_id, action.data);
         break;
@@ -686,7 +697,9 @@ export class Orchestrator {
       pending: true,
       heard: () => this.heard(feature_id),
     });
-    const remembering = this.memory ? memoryTools(this.memory, who, !kit?.readonly) : [];
+    const remembering = this.memory
+      ? memoryTools(this.memory.agents, who, !kit?.readonly, null)
+      : [];
     return agent(role, this.brain, this.sessions, {
       name,
       prompt,
@@ -887,7 +900,7 @@ export class Orchestrator {
     return { task, kept, resumed };
   }
 
-  /** What the memory tells a run before it starts (`Graph.brief`); "" when nothing. */
+  /** What the memory tells a run before it starts (`AgentMemory.briefFiles` and `briefRequest`); "" when nothing. */
   private recalled(
     feature_id: string,
     role: Role,
@@ -901,9 +914,11 @@ export class Orchestrator {
     if (CODER_ROLES.has(role)) {
       if (!task_id || f.touched.has(task_id) || undo) return "";
       const planned = f.plan ? f.plan.tasks : [];
-      return this.memory.brief(who, planned.find((t) => t.id === task_id)?.files ?? []);
+      return this.memory.agents.briefFiles(who, planned.find((t) => t.id === task_id)?.files ?? []);
     }
-    return resumed ? "" : this.memory.brief(who, [], `${f.spec?.title ?? ""}\n${f.request}`);
+    return resumed
+      ? ""
+      : this.memory.agents.briefRequest(who, `${f.spec?.title ?? ""}\n${f.request}`);
   }
 
   /**

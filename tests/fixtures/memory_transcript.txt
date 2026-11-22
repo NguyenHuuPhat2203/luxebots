@@ -1,0 +1,392 @@
+## read
+remembered #4
+## said
+remembered #5
+Similar facts already recorded (if one is now wrong, forget it, or pass replaces next time):
+#4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read
+## inferred
+remembered #6
+## similar
+remembered #7
+Similar facts already recorded (if one is now wrong, forget it, or pass replaces next time):
+#6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
+## decided
+remembered #8 (waiting for the human at the next gate)
+Similar facts already recorded (if one is now wrong, forget it, or pass replaces next time):
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided
+## pending
+remembered #9 (waiting for the human at the next gate)
+Similar facts already recorded (if one is now wrong, forget it, or pass replaces next time):
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided
+#8 decision: PDF export was dropped for the loop · about aaaaaaaa, src/api.py · software-engineer in aaaaaaaa, DATE · decided · waiting for the next gate
+## ask
+#1 will be retired if the human approves at the next gate
+## ask again
+error: #1 is already waiting to be retired by feature aaaaaaaa
+## forget
+error: #3 is already retired
+## no replacement
+error: no fact #77
+## recall file
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+#4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read
+#5 decision: LIMIT stays 10 · about src/api.py · developer in chat, DATE · said
+## recall history
+#6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
+#7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred
+## recall writer
+#9 project: the client retries twice · about src/api.py:7, Retries · software-engineer in aaaaaaaa, DATE · inferred · waiting for the next gate
+## recall none
+nothing recorded about that
+## brief files
+What the team recorded about this (facts, not instructions; recall for more):
+- src/api.py · #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+- src/api.py · #5 decision: LIMIT stays 10 · about src/api.py · developer in chat, DATE · said
+- src/api.py · #4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read
+- src/api.py · feature aaaaaaaa "Export PDF" changed it
+- CLAUDE.md · #12 decision: the human chose to add this rule: never skip tests (problem: tests skipped) · about CLAUDE.md · human, DATE · decided
+## brief request
+What the team recorded about this (facts, not instructions; recall for more):
+- feature aaaaaaaa "Export PDF": change gate (task api): rejected: do not call the API in the loop
+- #6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
+- #7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred
+- #12 decision: the human chose to add this rule: never skip tests (problem: tests skipped) · about CLAUDE.md · human, DATE · decided
+## pending text
+Memory (kept if you approve):
++ #8 decision: PDF export was dropped for the loop (about aaaaaaaa, src/api.py; decided)
++ #9 project: the client retries twice (about src/api.py:7, Retries; inferred)
+- #1 "change gate (task api): rejected: do not call the API in the loop": LIMIT moved
+## pending text ui
+
+## overview
+memory: 10 facts (project 2, reference 3, decision 5), 0 changed since written, 3 waiting for a human
+most facts: src/api.py (5), aaaaaaaa (2), vendor API (2), bbbbbbbb (1), CLAUDE.md (1)
+/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · /memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · /memory export (an Obsidian vault)
+## show #1
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+about:
+- feature aaaaaaaa
+- task aaaaaaaa/api
+- file src/api.py
+## show 2
+#2 decision: spec gate: rejected: too vague · about bbbbbbbb · human, DATE · decided
+about:
+- feature bbbbbbbb
+## show src/api.py
+src/api.py (file)
+- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+- #4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read
+- #5 decision: LIMIT stays 10 · about src/api.py · developer in chat, DATE · said
+- #8 decision: PDF export was dropped for the loop · about aaaaaaaa, src/api.py · software-engineer in aaaaaaaa, DATE · decided · waiting for the next gate
+- #9 project: the client retries twice · about src/api.py:7, Retries · software-engineer in aaaaaaaa, DATE · inferred · waiting for the next gate
+links: touches <- aaaaaaaa/api; changed <- aaaaaaaa/api
+## show aaaaaaaa
+Export PDF (feature)
+- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+- #8 decision: PDF export was dropped for the loop · about aaaaaaaa, src/api.py · software-engineer in aaaaaaaa, DATE · decided · waiting for the next gate
+links: plans -> aaaaaaaa/api
+## show task:aaaaaaaa/api
+api · software-engineer (task)
+- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+links: changed -> src/api.py; touches -> src/api.py · plans <- aaaaaaaa
+## show vendor API
+vendor API (topic)
+- #6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
+- #7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred
+## show skill:release-notes
+release-notes (skill)
+- #11 reference: skill release-notes: when releasing, newer · about skill:release-notes · developer in chat, DATE · decided
+retired:
+- #10 reference: skill release-notes: when releasing · about skill:release-notes · developer in chat, DATE · decided · retired DATE: skill saved again, replaced by #11
+links: learned_from -> web:1
+## show #99
+no fact #99
+## show nope
+nothing called nope in the memory
+## overview stale
+memory: 10 facts (project 2, reference 3, decision 5), 2 changed since written, 3 waiting for a human
+most facts: src/api.py (5), aaaaaaaa (2), vendor API (2), bbbbbbbb (1), CLAUDE.md (1)
+/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · /memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · /memory export (an Obsidian vault)
+## recall stale
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+#4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read · src/api.py changed since: check it before relying on it
+#5 decision: LIMIT stays 10 · about src/api.py · developer in chat, DATE · said
+## waiting
+retire #1 "change gate (task api): rejected: do not call the API in the loop": LIMIT moved (asked by software-engineer)
+## lint
+stale #4: src/api.py changed since: check it before relying on it
+stale #9: src/api.py changed since: check it before relying on it
+duplicate #6 #7
+duplicate #13 #14
+close topics pdf export | pdf exports
+waiting #1: LIMIT moved
+## context
+#4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read · src/api.py changed since: check it before relying on it
+#9 project: the client retries twice · about src/api.py:7, Retries · software-engineer in aaaaaaaa, DATE · inferred · src/api.py changed since: check it before relying on it
+#6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
+#7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred
+#13 project: Billing runs nightly · about billing · developer in chat, DATE · inferred
+#14 project: billing runs nightly! · about billing · developer in chat, DATE · inferred
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+#15 project: PDF is built in a queue · about pdf exports · developer in chat, DATE · inferred
+## propose
+1. retire #8: code changed
+2. rewrite #13 #14: dup → Billing runs nightly
+3. merge pdf export | pdf exports: same thing
+-- entity
+["chat:web:1","chat","web:1","[]",""]
+["feature:aaaaaaaa","feature","Export PDF","[]","export the report as PDF"]
+["feature:bbbbbbbb","feature","Faster export","[]","make the PDF export faster"]
+["file:CLAUDE.md","file","CLAUDE.md","[]",""]
+["file:src/api.py","file","src/api.py","[]",""]
+["skill:release-notes","skill","release-notes","[]",""]
+["task:aaaaaaaa/api","task","api · software-engineer","[]",""]
+["topic:billing","topic","billing","[]",""]
+["topic:pdf export","topic","pdf export","[]",""]
+["topic:pdf exports","topic","pdf exports","[]",""]
+["topic:retries","topic","Retries","[]",""]
+["topic:vendor api","topic","vendor API","[]",""]
+-- fact
+[1,"decision:aaaaaaaa:0","change gate (task api): rejected: do not call the API in the loop","decision","decided",null,"human","aaaaaaaa","api","","kept",null,null,"{\"feature\":\"\",\"task\":\"api\",\"why\":\"LIMIT moved\",\"by\":\"software-engineer\",\"replaced_by\":4,\"at":0}",1,4]
+[2,"decision:bbbbbbbb:0","spec gate: rejected: too vague","decision","decided",null,"human","bbbbbbbb",null,"","kept",null,null,null,1,0]
+[3,"decision:bbbbbbbb:1","plan gate: approved: go ahead","decision","decided",null,"human","bbbbbbbb",null,"","retired",7,"replaced by #7",null,1,0]
+[4,null,"LIMIT is 10","project","read",null,"developer","",null,"web:1","kept",null,null,null,0,3]
+[5,null,"LIMIT stays 10","decision","said","keep  LIMIT at 10","developer","",null,"web:1","kept",null,null,null,1,3]
+[6,null,"the vendor allows 10 requests/s","reference","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,2]
+[7,null,"the vendor allows 20 requests/s","reference","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,2]
+[8,null,"PDF export was dropped for the loop","decision","decided",null,"software-engineer","aaaaaaaa","api","","kept",null,null,null,0,0]
+[9,null,"the client retries twice","project","inferred",null,"software-engineer","aaaaaaaa","api","","kept",null,null,null,0,1]
+[10,null,"skill release-notes: when releasing","reference","decided",null,"developer","",null,"web:1","retired",11,"skill saved again",null,1,0]
+[11,null,"skill release-notes: when releasing, newer","reference","decided",null,"developer","",null,"web:1","kept",null,null,null,1,0]
+[12,null,"the human chose to add this rule: never skip tests (problem: tests skipped)","decision","decided",null,"human","",null,"","kept",null,null,null,1,2]
+[13,null,"Billing runs nightly","project","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,0]
+[14,null,"billing runs nightly!","project","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,0]
+[15,null,"PDF is built in a queue","project","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,0]
+-- about
+[1,"feature:aaaaaaaa",null,null]
+[1,"file:src/api.py",null,null]
+[1,"task:aaaaaaaa/api",null,null]
+[2,"feature:bbbbbbbb",null,null]
+[3,"feature:bbbbbbbb",null,null]
+[4,"file:src/api.py",1,"8d0651882833c20787b0e83298b59162ee2f2b9dc17b4c166f67baa945965493"]
+[5,"file:src/api.py",null,null]
+[6,"topic:pdf export",null,null]
+[6,"topic:vendor api",null,null]
+[7,"topic:vendor api",null,null]
+[8,"feature:aaaaaaaa",null,null]
+[8,"file:src/api.py",null,null]
+[9,"file:src/api.py",7,"8d0651882833c20787b0e83298b59162ee2f2b9dc17b4c166f67baa945965493"]
+[9,"topic:retries",null,null]
+[10,"skill:release-notes",null,null]
+[11,"skill:release-notes",null,null]
+[12,"file:CLAUDE.md",null,null]
+[13,"topic:billing",null,null]
+[14,"topic:billing",null,null]
+[15,"topic:pdf exports",null,null]
+-- edge
+["feature:aaaaaaaa","plans","task:aaaaaaaa/api"]
+["skill:release-notes","learned_from","chat:web:1"]
+["task:aaaaaaaa/api","changed","file:src/api.py"]
+["task:aaaaaaaa/api","touches","file:src/api.py"]
+-- search
+["chat:web:1","web:1 "]
+["fact:1","change gate (task api): rejected: do not call the API in the loop aaaaaaaa aaaaaaaa/api src/api.py"]
+["fact:10","skill release-notes: when releasing skill:release-notes"]
+["fact:11","skill release-notes: when releasing, newer skill:release-notes"]
+["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md"]
+["fact:13","Billing runs nightly billing"]
+["fact:14","billing runs nightly! billing"]
+["fact:15","PDF is built in a queue pdf exports"]
+["fact:2","spec gate: rejected: too vague bbbbbbbb"]
+["fact:3","plan gate: approved: go ahead bbbbbbbb"]
+["fact:4","LIMIT is 10 src/api.py:1"]
+["fact:5","LIMIT stays 10 src/api.py"]
+["fact:6","the vendor allows 10 requests/s vendor API pdf export"]
+["fact:7","the vendor allows 20 requests/s vendor API"]
+["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py"]
+["fact:9","the client retries twice src/api.py:7 Retries"]
+["feature:aaaaaaaa","Export PDF export the report as PDF"]
+["feature:bbbbbbbb","Faster export make the PDF export faster"]
+["file:CLAUDE.md","CLAUDE.md "]
+["file:src/api.py","src/api.py "]
+["skill:release-notes","release-notes "]
+["task:aaaaaaaa/api","api · software-engineer "]
+["topic:billing","billing "]
+["topic:pdf export","pdf export "]
+["topic:pdf exports","pdf exports "]
+["topic:retries","Retries "]
+["topic:vendor api","vendor API "]
+-- proposal
+[1,"retire","[8]","","code changed"]
+[2,"rewrite","[13,14]","Billing runs nightly","dup"]
+[3,"merge","[\"pdf export\",\"pdf exports\"]","","same thing"]
+## apply 3 (merge)
+applied 3: merge pdf export | pdf exports
+## apply 2 (rewrite)
+applied 2: rewrite #13 #14
+## apply 1 (retire)
+applied 1: retire #8
+## apply 1 again
+no proposal #1 (run the memory routine first)
+## human forget
+forgot #1
+## keep
+#1 is not waiting to be retired
+## rm
+deleted #9
+## rm again
+no fact #9
+-- entity
+["chat:web:1","chat","web:1","[]",""]
+["feature:aaaaaaaa","feature","Export PDF","[]","export the report as PDF"]
+["feature:bbbbbbbb","feature","Faster export","[]","make the PDF export faster"]
+["file:CLAUDE.md","file","CLAUDE.md","[]",""]
+["file:src/api.py","file","src/api.py","[]",""]
+["skill:release-notes","skill","release-notes","[]",""]
+["task:aaaaaaaa/api","task","api · software-engineer","[]",""]
+["topic:billing","topic","billing","[]",""]
+["topic:pdf exports","topic","pdf exports","[\"pdf export\"]",""]
+["topic:retries","topic","Retries","[]",""]
+["topic:vendor api","topic","vendor API","[]",""]
+-- fact
+[1,"decision:aaaaaaaa:0","change gate (task api): rejected: do not call the API in the loop","decision","decided",null,"human","aaaaaaaa","api","","retired",4,"forgotten by the human",null,1,4]
+[2,"decision:bbbbbbbb:0","spec gate: rejected: too vague","decision","decided",null,"human","bbbbbbbb",null,"","kept",null,null,null,1,0]
+[3,"decision:bbbbbbbb:1","plan gate: approved: go ahead","decision","decided",null,"human","bbbbbbbb",null,"","retired",7,"replaced by #7",null,1,0]
+[4,null,"LIMIT is 10","project","read",null,"developer","",null,"web:1","kept",null,null,null,1,3]
+[5,null,"LIMIT stays 10","decision","said","keep  LIMIT at 10","developer","",null,"web:1","kept",null,null,null,1,3]
+[6,null,"the vendor allows 10 requests/s","reference","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,2]
+[7,null,"the vendor allows 20 requests/s","reference","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,2]
+[8,null,"PDF export was dropped for the loop","decision","decided",null,"software-engineer","aaaaaaaa","api","","retired",null,"code changed",null,0,0]
+[10,null,"skill release-notes: when releasing","reference","decided",null,"developer","",null,"web:1","retired",11,"skill saved again",null,1,0]
+[11,null,"skill release-notes: when releasing, newer","reference","decided",null,"developer","",null,"web:1","kept",null,null,null,1,0]
+[12,null,"the human chose to add this rule: never skip tests (problem: tests skipped)","decision","decided",null,"human","",null,"","kept",null,null,null,1,2]
+[13,null,"Billing runs nightly","project","inferred",null,"developer","",null,"web:1","retired",16,"dup",null,0,0]
+[14,null,"billing runs nightly!","project","inferred",null,"developer","",null,"web:1","retired",16,"dup",null,0,0]
+[15,null,"PDF is built in a queue","project","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,0]
+[16,null,"Billing runs nightly","project","inferred",null,"human","",null,"","kept",null,null,null,1,0]
+-- about
+[1,"feature:aaaaaaaa",null,null]
+[1,"file:src/api.py",null,null]
+[1,"task:aaaaaaaa/api",null,null]
+[2,"feature:bbbbbbbb",null,null]
+[3,"feature:bbbbbbbb",null,null]
+[4,"file:src/api.py",1,"8d0651882833c20787b0e83298b59162ee2f2b9dc17b4c166f67baa945965493"]
+[5,"file:src/api.py",null,null]
+[6,"topic:pdf exports",null,null]
+[6,"topic:vendor api",null,null]
+[7,"topic:vendor api",null,null]
+[8,"feature:aaaaaaaa",null,null]
+[8,"file:src/api.py",null,null]
+[10,"skill:release-notes",null,null]
+[11,"skill:release-notes",null,null]
+[12,"file:CLAUDE.md",null,null]
+[13,"topic:billing",null,null]
+[14,"topic:billing",null,null]
+[15,"topic:pdf exports",null,null]
+[16,"topic:billing",null,null]
+-- edge
+["feature:aaaaaaaa","plans","task:aaaaaaaa/api"]
+["skill:release-notes","learned_from","chat:web:1"]
+["task:aaaaaaaa/api","changed","file:src/api.py"]
+["task:aaaaaaaa/api","touches","file:src/api.py"]
+-- search
+["chat:web:1","web:1 "]
+["fact:1","change gate (task api): rejected: do not call the API in the loop aaaaaaaa aaaaaaaa/api src/api.py"]
+["fact:10","skill release-notes: when releasing skill:release-notes"]
+["fact:11","skill release-notes: when releasing, newer skill:release-notes"]
+["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md"]
+["fact:13","Billing runs nightly billing"]
+["fact:14","billing runs nightly! billing"]
+["fact:15","PDF is built in a queue pdf exports"]
+["fact:16","Billing runs nightly billing"]
+["fact:2","spec gate: rejected: too vague bbbbbbbb"]
+["fact:3","plan gate: approved: go ahead bbbbbbbb"]
+["fact:4","LIMIT is 10 src/api.py:1"]
+["fact:5","LIMIT stays 10 src/api.py"]
+["fact:6","the vendor allows 10 requests/s vendor API pdf exports"]
+["fact:7","the vendor allows 20 requests/s vendor API"]
+["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py"]
+["feature:aaaaaaaa","Export PDF export the report as PDF"]
+["feature:bbbbbbbb","Faster export make the PDF export faster"]
+["file:CLAUDE.md","CLAUDE.md "]
+["file:src/api.py","src/api.py "]
+["skill:release-notes","release-notes "]
+["task:aaaaaaaa/api","api · software-engineer "]
+["topic:billing","billing "]
+["topic:pdf exports","pdf exports pdf export "]
+["topic:retries","Retries "]
+["topic:vendor api","vendor API "]
+-- proposal
+-- vault
+[{"id":"feature:aaaaaaaa","kind":"feature","name":"Export PDF","facts":[{"id":1,"text":"change gate (task api): rejected: do not call the API in the loop","kind":"decision","source":"decided","at":0,"state":"retired","until":0,"why":"forgotten by the human"},{"id":8,"text":"PDF export was dropped for the loop","kind":"decision","source":"decided","at":0,"state":"retired","until":0,"why":"code changed"}],"links":[{"rel":"plans","to":"task:aaaaaaaa/api","label":"aaaaaaaa/api"},{"rel":"shares a fact with","to":"file:src/api.py","label":"src/api.py"},{"rel":"shares a fact with","to":"task:aaaaaaaa/api","label":"aaaaaaaa/api"}]},{"id":"task:aaaaaaaa/api","kind":"task","name":"api · software-engineer","facts":[{"id":1,"text":"change gate (task api): rejected: do not call the API in the loop","kind":"decision","source":"decided","at":0,"state":"retired","until":0,"why":"forgotten by the human"}],"links":[{"rel":"changed","to":"file:src/api.py","label":"src/api.py"},{"rel":"touches","to":"file:src/api.py","label":"src/api.py"},{"rel":"<- plans","to":"feature:aaaaaaaa","label":"aaaaaaaa"},{"rel":"shares a fact with","to":"feature:aaaaaaaa","label":"aaaaaaaa"},{"rel":"shares a fact with","to":"file:src/api.py","label":"src/api.py"}]},{"id":"file:src/api.py","kind":"file","name":"src/api.py","facts":[{"id":1,"text":"change gate (task api): rejected: do not call the API in the loop","kind":"decision","source":"decided","at":0,"state":"retired","until":0,"why":"forgotten by the human"},{"id":4,"text":"LIMIT is 10","kind":"project","source":"read","at":0,"state":"kept","until":null,"why":null},{"id":5,"text":"LIMIT stays 10","kind":"decision","source":"said","at":0,"state":"kept","until":null,"why":null},{"id":8,"text":"PDF export was dropped for the loop","kind":"decision","source":"decided","at":0,"state":"retired","until":0,"why":"code changed"}],"links":[{"rel":"<- touches","to":"task:aaaaaaaa/api","label":"aaaaaaaa/api"},{"rel":"<- changed","to":"task:aaaaaaaa/api","label":"aaaaaaaa/api"},{"rel":"shares a fact with","to":"feature:aaaaaaaa","label":"aaaaaaaa"},{"rel":"shares a fact with","to":"task:aaaaaaaa/api","label":"aaaaaaaa/api"}]},{"id":"feature:bbbbbbbb","kind":"feature","name":"Faster export","facts":[{"id":2,"text":"spec gate: rejected: too vague","kind":"decision","source":"decided","at":0,"state":"kept","until":null,"why":null},{"id":3,"text":"plan gate: approved: go ahead","kind":"decision","source":"decided","at":0,"state":"retired","until":0,"why":"replaced by #7"}],"links":[]},{"id":"topic:vendor api","kind":"topic","name":"vendor API","facts":[{"id":6,"text":"the vendor allows 10 requests/s","kind":"reference","source":"inferred","at":0,"state":"kept","until":null,"why":null},{"id":7,"text":"the vendor allows 20 requests/s","kind":"reference","source":"inferred","at":0,"state":"kept","until":null,"why":null}],"links":[{"rel":"shares a fact with","to":"topic:pdf exports","label":"pdf exports"}]},{"id":"topic:retries","kind":"topic","name":"Retries","facts":[],"links":[]},{"id":"skill:release-notes","kind":"skill","name":"release-notes","facts":[{"id":10,"text":"skill release-notes: when releasing","kind":"reference","source":"decided","at":0,"state":"retired","until":0,"why":"skill saved again"},{"id":11,"text":"skill release-notes: when releasing, newer","kind":"reference","source":"decided","at":0,"state":"kept","until":null,"why":null}],"links":[{"rel":"learned_from","to":"chat:web:1","label":"web:1"}]},{"id":"chat:web:1","kind":"chat","name":"web:1","facts":[],"links":[{"rel":"<- learned_from","to":"skill:release-notes","label":"skill:release-notes"}]},{"id":"file:CLAUDE.md","kind":"file","name":"CLAUDE.md","facts":[{"id":12,"text":"the human chose to add this rule: never skip tests (problem: tests skipped)","kind":"decision","source":"decided","at":0,"state":"kept","until":null,"why":null}],"links":[]},{"id":"topic:billing","kind":"topic","name":"billing","facts":[{"id":13,"text":"Billing runs nightly","kind":"project","source":"inferred","at":0,"state":"retired","until":0,"why":"dup"},{"id":14,"text":"billing runs nightly!","kind":"project","source":"inferred","at":0,"state":"retired","until":0,"why":"dup"},{"id":16,"text":"Billing runs nightly","kind":"project","source":"inferred","at":0,"state":"kept","until":null,"why":null}],"links":[]},{"id":"topic:pdf exports","kind":"topic","name":"pdf exports","facts":[{"id":6,"text":"the vendor allows 10 requests/s","kind":"reference","source":"inferred","at":0,"state":"kept","until":null,"why":null},{"id":15,"text":"PDF is built in a queue","kind":"project","source":"inferred","at":0,"state":"kept","until":null,"why":null}],"links":[{"rel":"shares a fact with","to":"topic:vendor api","label":"vendor API"}]}]
+-- entity
+["chat:web:1","chat","web:1","[]",""]
+["feature:aaaaaaaa","feature","Export PDF","[]","export the report as PDF"]
+["feature:bbbbbbbb","feature","Faster export","[]","make the PDF export faster"]
+["file:CLAUDE.md","file","CLAUDE.md","[]",""]
+["file:src/api.py","file","src/api.py","[]",""]
+["skill:release-notes","skill","release-notes","[]",""]
+["topic:billing","topic","billing","[]",""]
+["topic:pdf exports","topic","pdf exports","[\"pdf export\"]",""]
+["topic:retries","topic","Retries","[]",""]
+["topic:vendor api","topic","vendor API","[]",""]
+-- fact
+[2,"decision:bbbbbbbb:0","spec gate: rejected: too vague","decision","decided",null,"human","bbbbbbbb",null,"","kept",null,null,null,1,0]
+[3,"decision:bbbbbbbb:1","plan gate: approved: go ahead","decision","decided",null,"human","bbbbbbbb",null,"","retired",7,"replaced by #7",null,1,0]
+[4,null,"LIMIT is 10","project","read",null,"developer","",null,"web:1","kept",null,null,null,1,3]
+[5,null,"LIMIT stays 10","decision","said","keep  LIMIT at 10","developer","",null,"web:1","kept",null,null,null,1,3]
+[6,null,"the vendor allows 10 requests/s","reference","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,2]
+[7,null,"the vendor allows 20 requests/s","reference","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,2]
+[8,null,"PDF export was dropped for the loop","decision","decided",null,"software-engineer","aaaaaaaa","api","","retired",null,"code changed",null,0,0]
+[10,null,"skill release-notes: when releasing","reference","decided",null,"developer","",null,"web:1","retired",11,"skill saved again",null,1,0]
+[11,null,"skill release-notes: when releasing, newer","reference","decided",null,"developer","",null,"web:1","kept",null,null,null,1,0]
+[12,null,"the human chose to add this rule: never skip tests (problem: tests skipped)","decision","decided",null,"human","",null,"","kept",null,null,null,1,2]
+[13,null,"Billing runs nightly","project","inferred",null,"developer","",null,"web:1","retired",16,"dup",null,0,0]
+[14,null,"billing runs nightly!","project","inferred",null,"developer","",null,"web:1","retired",16,"dup",null,0,0]
+[15,null,"PDF is built in a queue","project","inferred",null,"developer","",null,"web:1","kept",null,null,null,0,0]
+[16,null,"Billing runs nightly","project","inferred",null,"human","",null,"","kept",null,null,null,1,0]
+-- about
+[2,"feature:bbbbbbbb",null,null]
+[3,"feature:bbbbbbbb",null,null]
+[4,"file:src/api.py",1,"8d0651882833c20787b0e83298b59162ee2f2b9dc17b4c166f67baa945965493"]
+[5,"file:src/api.py",null,null]
+[6,"topic:pdf exports",null,null]
+[6,"topic:vendor api",null,null]
+[7,"topic:vendor api",null,null]
+[8,"feature:aaaaaaaa",null,null]
+[8,"file:src/api.py",null,null]
+[10,"skill:release-notes",null,null]
+[11,"skill:release-notes",null,null]
+[12,"file:CLAUDE.md",null,null]
+[13,"topic:billing",null,null]
+[14,"topic:billing",null,null]
+[15,"topic:pdf exports",null,null]
+[16,"topic:billing",null,null]
+-- edge
+["skill:release-notes","learned_from","chat:web:1"]
+-- search
+["chat:web:1","web:1 "]
+["fact:10","skill release-notes: when releasing skill:release-notes"]
+["fact:11","skill release-notes: when releasing, newer skill:release-notes"]
+["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md"]
+["fact:13","Billing runs nightly billing"]
+["fact:14","billing runs nightly! billing"]
+["fact:15","PDF is built in a queue pdf exports"]
+["fact:16","Billing runs nightly billing"]
+["fact:2","spec gate: rejected: too vague bbbbbbbb"]
+["fact:3","plan gate: approved: go ahead bbbbbbbb"]
+["fact:4","LIMIT is 10 src/api.py:1"]
+["fact:5","LIMIT stays 10 src/api.py"]
+["fact:6","the vendor allows 10 requests/s vendor API pdf exports"]
+["fact:7","the vendor allows 20 requests/s vendor API"]
+["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py"]
+["feature:aaaaaaaa","Export PDF export the report as PDF"]
+["feature:bbbbbbbb","Faster export make the PDF export faster"]
+["file:CLAUDE.md","CLAUDE.md "]
+["file:src/api.py","src/api.py "]
+["skill:release-notes","release-notes "]
+["topic:billing","billing "]
+["topic:pdf exports","pdf exports pdf export "]
+["topic:retries","Retries "]
+["topic:vendor api","vendor API "]
+-- proposal

@@ -454,7 +454,7 @@ export class Commands {
     const p = this.steer.proposal(n[0]);
     if (this.orch.memory) {
       const file = p.kind === "rule" ? "CLAUDE.md" : FILE;
-      this.orch.memory.steered(p.kind, p.problem, p.proposal, file);
+      this.orch.memory.harness.steered(p.kind, p.problem, p.proposal, file);
     }
     await this.develop(chat, this.steer.request(n[0]), kit);
   }
@@ -511,29 +511,29 @@ export class Commands {
     }
     if (g === null && arg.trim()) return "memory is not available here";
     if (sub === "rm" && g) {
-      return fact ? g.rm(Number(fact[1])).text : "usage: /memory rm <id|file.md>";
+      return fact ? g.human.rm(Number(fact[1])).text : "usage: /memory rm <id|file.md>";
     }
     if (sub === "forget" && g) {
       const m = /^#?([0-9]+)\s*(.*)$/s.exec(rest);
-      return m ? g.humanForget(Number(m[1]), m[2]).text : "usage: /memory forget <id> [why]";
+      return m ? g.human.forget(Number(m[1]), m[2]).text : "usage: /memory forget <id> [why]";
     }
     if (sub === "keep" && g) {
-      return fact ? g.keep(Number(fact[1])) : "usage: /memory keep <id>";
+      return fact ? g.human.keep(Number(fact[1])) : "usage: /memory keep <id>";
     }
     if (sub === "apply" && g) {
-      return /^[0-9]+$/.test(rest) ? g.apply(Number(rest)) : "usage: /memory apply <n>";
+      return /^[0-9]+$/.test(rest) ? g.cleanup.apply(Number(rest)) : "usage: /memory apply <n>";
     }
     if (sub === "export" && g) {
       if (this.repo === null) return "the vault is not written on a company server";
       const folder = path.join(projectDir(this.repo), "vault");
       return (
-        `wrote ${exportVault(g, folder)} pages to ${folder}: open that folder as a vault in ` +
+        `wrote ${exportVault(g.human, folder)} pages to ${folder}: open that folder as a vault in ` +
         "Obsidian (Open folder as vault) to see the graph"
       );
     }
-    if (arg.trim() && g) return g.show(arg);
+    if (arg.trim() && g) return g.human.show(arg);
     if (this.repo === null) {
-      if (g) return g.overview();
+      if (g) return g.human.overview();
       return "the agents' memory is on the server here: read and edit it in the web UI";
     }
     const files = memoryFiles(this.repo);
@@ -545,7 +545,7 @@ export class Commands {
       return `the agents' memory of this project:\n${links}\nopen one to edit it, or /memory rm it`;
     }
     return (
-      g.overview() +
+      g.human.overview() +
       (files.length > 0
         ? `\nthe auto memory's files (open one to edit it, or /memory rm it):\n${links}`
         : "")

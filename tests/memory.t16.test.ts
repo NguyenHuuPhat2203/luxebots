@@ -31,7 +31,7 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   const g = new Graph(path.join(tmpDir(), "memory.db"), null);
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { memory: g });
   const lobby = new Lobby(orch, brain, sessions, human, orch.background);
-  g.remember(
+  g.agents.remember(
     new Who("developer", { chat: "web:0" }),
     "PDF export uses wkhtmltopdf",
     "project",

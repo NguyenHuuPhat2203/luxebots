@@ -20,7 +20,7 @@ test("test_a_saved_skill_is_a_fact_linked_to_its_chat", async () => {
 
   const saved = (name: string, about: string): void => {
     got.push([name, about]);
-    g.skillSaved(name, about, "web:1");
+    g.harness.skillSaved(name, about, "web:1");
   };
 
   const save = skillWriter(tmp, saved).handler;
@@ -28,7 +28,7 @@ test("test_a_saved_skill_is_a_fact_linked_to_its_chat", async () => {
   assert.equal(await save(args), "saved .claude/skills/release-notes/SKILL.md");
   assert.ok(statSync(path.join(tmp, ".claude/skills/release-notes/SKILL.md")).isFile());
   assert.deepEqual(got, [["release-notes", "when releasing"]]);
-  const shown = g.show("skill:release-notes");
+  const shown = g.human.show("skill:release-notes");
   assert.ok(shown.includes("skill release-notes: when releasing"));
   assert.ok(shown.includes("learned_from -> web:1"));
 });

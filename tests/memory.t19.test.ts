@@ -30,13 +30,28 @@ function graph(tmp: string): Graph {
 
 function seeded(tmp: string): Graph {
   const g = graph(tmp);
-  g.feature(A, "Export PDF", "export the report as PDF");
-  g.planned(A, [["api", "software-engineer", ["src/api.py"]]]);
-  g.decided(A, 0, "change", "api", false, "human", "do not call the API in the loop", [
-    "src/api.py",
-  ]);
-  g.remember(DEV, "LIMIT is 10 per minute", "project", ["src/api.py:1"], "read");
-  g.remember(DEV, "the vendor allows 10 requests/s", "reference", ["vendor API"], "inferred");
+  g.harness.feature(A, "Export PDF", "export the report as PDF");
+  g.harness.planned(A, [["api", "software-engineer", ["src/api.py"]]]);
+  g.harness.decided(
+    A,
+    0,
+    {
+      gate: "change",
+      task: "api",
+      approved: false,
+      by: "human",
+      reason: "do not call the API in the loop",
+    },
+    ["src/api.py"],
+  );
+  g.agents.remember(DEV, "LIMIT is 10 per minute", "project", ["src/api.py:1"], "read");
+  g.agents.remember(
+    DEV,
+    "the vendor allows 10 requests/s",
+    "reference",
+    ["vendor API"],
+    "inferred",
+  );
   return g;
 }
 

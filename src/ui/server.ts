@@ -645,7 +645,7 @@ export function createApp(
   async function memory(req: Req, res: ServerResponse): Promise<void> {
     const g = cur(req).orch.memory;
     sendJson(res, {
-      facts: g ? g.facts() : [],
+      facts: g ? g.human.facts() : [],
       files: memoryFiles(cur(req).repo).map((f) => ({
         name: path.basename(f),
         text: readFileSync(f, "utf-8").replace(/\r\n?/g, "\n"),
@@ -669,13 +669,13 @@ export function createApp(
     } catch (e) {
       if (!(e instanceof BadRequest)) throw e;
     }
-    factAnswer(res, g ? g.humanForget(fact, why) : noFact(fact));
+    factAnswer(res, g ? g.human.forget(fact, why) : noFact(fact));
   }
 
   async function factDelete(req: Req, res: ServerResponse): Promise<void> {
     const g = cur(req).orch.memory;
     const fact = Number(req.params.id);
-    factAnswer(res, g ? g.rm(fact) : noFact(fact));
+    factAnswer(res, g ? g.human.rm(fact) : noFact(fact));
   }
 
   async function memoryPut(req: Req, res: ServerResponse): Promise<void> {

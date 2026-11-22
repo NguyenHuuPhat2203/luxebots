@@ -5,7 +5,7 @@
  */
 import { type Json, pyRepr, pyStr, ValueError } from "./compat.ts";
 import { type HarnessTool, newHarnessTool } from "./domain.ts";
-import { type Graph, KINDS, MAX_ABOUT, type Outcome, SOURCES, type Who } from "./memory.ts";
+import { type AgentMemory, KINDS, MAX_ABOUT, type Outcome, SOURCES, type Who } from "./memory.ts";
 
 function pyType(v: unknown): string {
   if (v === null || v === undefined) return "NoneType";
@@ -42,10 +42,19 @@ function items(v: unknown): unknown[] {
   throw new TypeError(`'${pyType(v)}' object is not iterable`);
 }
 
-/** The tools an agent gets: recall always, remember and forget when it may write. */
-export function memoryTools(g: Graph, who: Who, write: boolean): readonly HarnessTool[] {
+/**
+ * The tools an agent gets: recall always, remember and forget when it may write. `told` says a
+ * kept fact or a forgotten one in the chat the agent works for (the lobby; a feature's run has
+ * none).
+ */
+export function memoryTools(
+  agents: AgentMemory,
+  who: Who,
+  write: boolean,
+  told: ((line: string) => Promise<void>) | null,
+): readonly HarnessTool[] {
   const recall = async (a: Json): Promise<string> =>
-    g.recall(
+    agents.recall(
       who,
       pyStr(a.query ?? ""),
       items(a.about ?? []).map(pyStr),
@@ -61,7 +70,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Harnes
       if (e instanceof TypeError || e instanceof ValueError) return `error: ${e.message}`;
       throw e;
     }
-    const out = g.remember(
+    const out = agents.remember(
       who,
       text,
       pyStr(a.kind ?? ""),
@@ -70,7 +79,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Harnes
       a.quote == null ? null : pyStr(a.quote),
       replaces,
     );
-    if (out.done && !who.pending && who.told) await who.told(`remembered #${out.id}: ${text}`);
+    if (out.done && !who.pending && told) await told(`remembered #${out.id}: ${text}`);
     return out.text;
   };
 
@@ -78,7 +87,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Harnes
     const why = pyStr(a.why ?? "").trim();
     let out: Outcome;
     try {
-      out = g.forget(
+      out = agents.forget(
         who,
         pyInt(a.id ?? 0),
         why,
@@ -88,7 +97,7 @@ export function memoryTools(g: Graph, who: Who, write: boolean): readonly Harnes
       if (e instanceof TypeError || e instanceof ValueError) return `error: ${e.message}`;
       throw e;
     }
-    if (out.done && !who.pending && who.told) await who.told(`${out.text}: ${why}`);
+    if (out.done && !who.pending && told) await told(`${out.text}: ${why}`);
     return out.text;
   };
 

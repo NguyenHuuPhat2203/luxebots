@@ -393,12 +393,12 @@ export class Routines {
           this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
           return true;
         }
-        const found = g.lint();
+        const found = g.cleanup.lint();
         if (found.length === 0) return false;
         parts = [
           r.prompt,
           `What the harness's lint found:\n${found.join("\n")}`,
-          `The live facts those lines concern:\n${g.context(found)}`,
+          `The live facts those lines concern:\n${g.cleanup.context(found)}`,
         ];
       } else {
         parts = [r.prompt];
@@ -440,7 +440,7 @@ export class Routines {
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report as string];
       const memory = this.orch.memory;
       if (kind === "memory" && memory !== null) {
-        const shown = memory.propose(out.proposals ?? []);
+        const shown = memory.cleanup.propose(out.proposals ?? []);
         if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
       }
       if (kind === "cleanup") lines.push(...(await this.openFeatures(out.requests)));

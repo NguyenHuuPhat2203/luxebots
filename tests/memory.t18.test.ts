@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
@@ -30,21 +31,21 @@ function graph(tmp: string, notes = false): Graph {
 function linted(tmp: string): Graph {
   const g = graph(tmp, true);
   const h = new Who("human", { chat: "web:1" });
-  g.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "read"); // 1: goes stale
+  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "read"); // 1: goes stale
   writeFileSync(path.join(tmp, "repo", "src", "api.py"), "LIMIT = 20\n", "utf-8");
-  g.remember(h, "Billing runs nightly", "project", ["billing"], "inferred"); // 2
-  g.remember(h, "billing runs nightly!", "project", ["billing"], "inferred"); // 3: duplicate of 2
-  g.remember(h, "PDF is built in a queue", "project", ["pdf export"], "inferred"); // 4
-  g.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred"); // 5
-  g.remember(h, "Vendor allows ten calls a second", "reference", ["vendor"], "inferred"); // 6
-  (g as unknown as { db: { prepare(sql: string): { run(...a: number[]): void } } }).db
-    .prepare("UPDATE fact SET used_at = ? WHERE id = 6")
-    .run(Date.now() / 1000 - 31 * 86400);
-  g.remember(h, "Staging is slow on Mondays", "project", ["staging"], "inferred"); // 7
+  g.agents.remember(h, "Billing runs nightly", "project", ["billing"], "inferred"); // 2
+  g.agents.remember(h, "billing runs nightly!", "project", ["billing"], "inferred"); // 3: duplicate of 2
+  g.agents.remember(h, "PDF is built in a queue", "project", ["pdf export"], "inferred"); // 4
+  g.agents.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred"); // 5
+  g.agents.remember(h, "Vendor allows ten calls a second", "reference", ["vendor"], "inferred"); // 6
+  const db = new DatabaseSync(path.join(tmp, "memory.db"));
+  db.prepare("UPDATE fact SET used_at = ? WHERE id = 6").run(Date.now() / 1000 - 31 * 86400);
+  db.close();
+  g.agents.remember(h, "Staging is slow on Mondays", "project", ["staging"], "inferred"); // 7
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  g.remember(DEV, "Cache lives in Redis", "project", ["cache"], "inferred"); // 8
-  g.forget(who, 8, "gone");
-  g.settle(A, "api", true, false); // the gate passed on its own: waits for a human
+  g.agents.remember(DEV, "Cache lives in Redis", "project", ["cache"], "inferred"); // 8
+  g.agents.forget(who, 8, "gone");
+  g.harness.settle(A, "api", { approved: true, human: false }); // the gate passed on its own: waits for a human
   mkdirSync(path.join(tmp, "notes"), { recursive: true });
   writeFileSync(path.join(tmp, "notes", "api.md"), "The limit is in `src/api.py`.\n", "utf-8");
   return g;
@@ -84,7 +85,7 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
   );
   await cmds.run("/steer apply 1", "web:1");
   assert.ok(asked.length > 0);
-  const out = g.recall(DEV, "run ruff");
+  const out = g.agents.recall(DEV, "run ruff");
   assert.ok(out.includes("the human chose to add this check: run ruff (problem: lint drift)"));
 });
 
@@ -166,8 +167,8 @@ test("test_the_memory_routine_shows_the_model_the_facts_of_close_topics", async 
   const tmp = tmpDir();
   const g = graph(tmp);
   const h = new Who("human", { chat: "web:1" });
-  g.remember(h, "PDF is built in a queue", "project", ["PDF export"], "inferred");
-  g.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred");
+  g.agents.remember(h, "PDF is built in a queue", "project", ["PDF export"], "inferred");
+  g.agents.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred");
   const brain = new FakeBrain(done({ new: false, report: "", proposals: [] }));
   const { rs } = memoryRoutine(tmp, brain, g);
 

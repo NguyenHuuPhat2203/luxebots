@@ -5,7 +5,7 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { relativeTo, resolveReal } from "./compat.ts";
-import { day, type Graph, norm, parts, type VaultEntity } from "./memory.ts";
+import { day, type HumanMemory, norm, parts, type VaultEntity } from "./memory.ts";
 
 // not allowed in a Windows file name
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the point
@@ -14,8 +14,8 @@ const UNSAFE = /[<>:"\\|?*\x00-\x1f]/g;
 /**
  * Write the graph as a vault, rewritten whole each time. Returns the pages written.
  */
-export function exportVault(g: Graph, folder: string): number {
-  const { entities, notes } = g.vault();
+export function exportVault(human: HumanMemory, folder: string): number {
+  const { entities, notes } = human.vault();
   rmSync(folder, { recursive: true, force: true });
   const root = resolveReal(folder);
 

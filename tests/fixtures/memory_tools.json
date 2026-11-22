@@ -1,0 +1,103 @@
+[
+  {
+    "read_only": true,
+    "name": "recall",
+    "description": "What the team recorded about this project: facts about files, features and topics, and the decisions humans made at the gates with their reasons. Give about (file paths, feature ids, topic names), query (words), or both. A fact marked 'changed since' may be out of date: read the cited code before relying on it; if it still holds, remember it again with replaces=[its id].",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "about": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "retired": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "read_only": false,
+    "name": "remember",
+    "description": "Record one fact about this project's code, product or decisions for the agents after you: one or two sentences, what it is about (file paths with :line, feature ids, topic names) and how you know it (source: said = the human said it, put their exact words in quote; read = you read it in the code; decided = a human decision at a gate; inferred = your own conclusion). Not for the human's preferences or how they like to work: your auto memory holds those. Recall first; if this replaces an older fact, pass replaces.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "project",
+            "reference",
+            "decision"
+          ]
+        },
+        "about": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 6
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "said",
+            "read",
+            "decided",
+            "inferred"
+          ]
+        },
+        "quote": {
+          "type": "string"
+        },
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "text",
+        "kind",
+        "about",
+        "source"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "read_only": false,
+    "name": "forget",
+    "description": "Mark a fact as no longer true, with why (and the fact that replaces it, if any). Nothing is deleted: the history stays.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "why": {
+          "type": "string"
+        },
+        "replaced_by": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "why"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

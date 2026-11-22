@@ -307,10 +307,11 @@ export class Lobby {
       const who = new Who("developer", {
         chat,
         heard: () => (said ? said(chat) : words),
-        told: (line) => this.human.notify(chat, line),
       });
-      remembering = memoryTools(g, who, !(kit?.readonly ?? false));
-      const block = g.brief(who, [], task.instruction);
+      remembering = memoryTools(g.agents, who, !(kit?.readonly ?? false), (line) =>
+        this.human.notify(chat, line),
+      );
+      const block = g.agents.briefRequest(who, task.instruction);
       if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
     }
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
@@ -332,7 +333,7 @@ export class Lobby {
     const dev = new DeveloperAgent(this.brain, this.sessions, {
       kit,
       skillsIn: kit ? null : this.cwd,
-      saved: g ? (name, about) => g.skillSaved(name, about, chat) : null,
+      saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
       subagents: CREW.map((s) => this.ownModel(s)),
       cacheTtl: this.orch.settings.cacheTtl(),
       functions: remembering,

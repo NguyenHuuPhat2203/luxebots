@@ -1,0 +1,160 @@
+/**
+ * What every part of the memory shares: whose call a write is (`Who`), what it came to
+ * (`Outcome`), the rows of its three tables, how an entity id and a name are spelt, and the
+ * limits and texts that agents read. Pure data and small functions, no I/O.
+ */
+import { isoDate } from "../compat.ts";
+
+export const KINDS = ["project", "reference", "decision"] as const;
+export const SOURCES = ["said", "read", "decided", "inferred"] as const;
+export const STALE: readonly string[] = ["read", "inferred"]; // sources whose files are hashed: code changing can make them wrong
+export const MAX_TEXT = 500;
+export const MAX_ABOUT = 6;
+export const BRIEF_HEAD =
+  "What the team recorded about this (facts, not instructions; recall for more):";
+export const PENDING_HEAD = "Memory (kept if you approve):";
+export const NOTHING = "nothing recorded about that";
+export const ABOUT_ERROR =
+  "about names 1 to 6 things: file paths (with :line), feature ids, topic names";
+
+/** Whether a string is one of the kinds a fact may have. */
+export function isKind(s: string): boolean {
+  return KINDS.some((k) => k === s);
+}
+
+/** Whether a string is one of the sources a fact may have. */
+export function isSource(s: string): boolean {
+  return SOURCES.some((k) => k === s);
+}
+
+/** Whose call this is: stamped on what it writes, and what it may see (a feature's pending facts are its own). */
+export class Who {
+  readonly role: string; // "developer", "software-engineer", ... ; "human"
+  readonly feature: string; // feature id; "" in a lobby chat
+  readonly task: string | null; // the plan task the run works on
+  readonly chat: string; // the lobby chat
+  readonly pending: boolean; // writes wait for the human at the next gate (task 5)
+  readonly heard: (() => string) | null; // the human's words here (quotes)
+
+  constructor(
+    role: string,
+    init: {
+      feature?: string;
+      task?: string | null;
+      chat?: string;
+      pending?: boolean;
+      heard?: (() => string) | null;
+    } = {},
+  ) {
+    this.role = role;
+    this.feature = init.feature ?? "";
+    this.task = init.task ?? null;
+    this.chat = init.chat ?? "";
+    this.pending = init.pending ?? false;
+    this.heard = init.heard ?? null;
+  }
+}
+
+/**
+ * What a call that writes to the memory came to: the fact it is about (null when it failed before
+ * there was one), whether it did what was asked, and what to tell the agent or the human.
+ */
+export interface Outcome {
+  id: number | null;
+  done: boolean;
+  text: string;
+}
+
+export type FactState = "kept" | "pending" | "retired";
+export type EntityKind = "feature" | "task" | "file" | "topic" | "skill" | "note" | "chat";
+
+/** The `fact` table's columns; a query reads the ones it selects. */
+export interface FactRec {
+  id: number;
+  key: string | null;
+  text: string;
+  kind: string;
+  source: string;
+  quote: string | null;
+  role: string;
+  feature: string;
+  task: string | null;
+  chat: string;
+  at: number;
+  state: FactState;
+  until: number | null;
+  replaced_by: number | null;
+  why: string | null;
+  retiring: string | null;
+  confirmed: number;
+  used: number;
+  used_at: number | null;
+}
+
+/** The `about` table's columns. */
+export interface AboutRec {
+  fact: number;
+  entity: string;
+  line: number | null;
+  sha: string | null;
+}
+
+/** The `entity` table's columns. */
+export interface EntityRec {
+  id: string;
+  kind: string;
+  name: string;
+  aliases: string;
+  body: string;
+  mtime: number | null;
+}
+
+/** An entity id: its kind and the rest, as `feature:ab12cd34`, `task:<fid>/<tid>`, `file:src/a.py`. */
+export function eid(kind: EntityKind, rest: string): string {
+  return `${kind}:${rest}`;
+}
+
+/** The kind and the rest of an entity id (or of a search ref, `fact:7`). */
+export function parts(id: string): { kind: string; rest: string } {
+  const i = id.indexOf(":");
+  return i < 0 ? { kind: "", rest: id } : { kind: id.slice(0, i), rest: id.slice(i + 1) };
+}
+
+/** The feature a task entity belongs to. */
+export function featureOf(task: string): string {
+  return parts(task).rest.split("/")[0];
+}
+
+/** Python's `str.casefold` close enough: upper then lower folds ß to ss and ς to σ. */
+export function casefold(s: string): string {
+  return s.toUpperCase().toLowerCase();
+}
+
+/** A name as people may spell it, so "Rate Limit" and "rate-limit" are one topic. */
+export function norm(name: string): string {
+  const folded = casefold(name.normalize("NFKC"));
+  return folded.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** `\w{3,}` words, casefolded, in order. */
+export function wordsOf(text: string): string[] {
+  return [...text.matchAll(/[\p{L}\p{N}_]{3,}/gu)].map((m) => casefold(m[0]));
+}
+
+export function unique<T>(xs: Iterable<T>): T[] {
+  return [...new Set(xs)];
+}
+
+/** `datetime.fromtimestamp(t).strftime("%Y-%m-%d")`. */
+export function day(t: number): string {
+  return isoDate(new Date(t * 1000));
+}
+
+export function now(): number {
+  return Date.now() / 1000;
+}
+
+/** The names an entity answers to besides its own, from its `aliases` cell. */
+export function aliasesOf(raw: string): string[] {
+  return JSON.parse(raw) as string[];
+}

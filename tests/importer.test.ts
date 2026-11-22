@@ -48,7 +48,7 @@ test("test_import_copies_a_project_that_reads_back", () => {
   assert.equal(f.state, State.EXECUTING);
   assert.equal(new UiLog(path.join(dir, "events.db")).load(fid).length, 1);
   assert.equal(new Links(path.join(dir, "links.json")).chat(fid), "web:1");
-  const facts = new Graph(path.join(dir, "memory.db"), null).facts();
+  const facts = new Graph(path.join(dir, "memory.db"), null).human.facts();
   assert.deepEqual(
     facts.map((x) => x.text),
     ["API limit is 10 per second"],
