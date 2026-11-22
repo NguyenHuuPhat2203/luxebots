@@ -1,6 +1,6 @@
 # Connections: Telegram và Discord trên web UI
 
-Ngày: 2026-11-22. Trạng thái: **spec đã duyệt, đang code.**
+Ngày: 2026-11-22. Trạng thái: **đã code xong; đã kiểm bảng trên trình duyệt với bot tắt, chưa chạy với bot thật.** Thêm sau review cuối: `disconnect` xoá luôn các yêu cầu đang chờ; câu chữ cài đặt chỉ tới bảng Connections (VS Code từ chối token). Mô tả đúng với code: `docs/architecture/chat-apps.md`, `web-ui.md`, `vscode.md`.
 
 ## Vì sao
 
