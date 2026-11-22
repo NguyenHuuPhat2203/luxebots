@@ -14,7 +14,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 2. Ở tab Connections của Settings trong web UI (nút phích cắm hoặc bánh răng; hoặc gõ `/telegram token <token>` ở ô chat của web UI; VS Code từ chối) (kiểm bằng `getMe`, lưu `<home>/telegram.json`, không echo).
 3. Nhắn bot từ Telegram: bot báo đã hỏi chủ bot; chủ bấm Allow (hay `/telegram allow <id>`) và bot nhắn lại.
 
-`/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi hay gửi, và `waiting:` khi có yêu cầu), `deny <id>`, `ignore <id>`, `disconnect`, `on`/`off`, `reports on|off`.
+`/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi, xử lý một update (`event: …`) hay gửi, và `waiting:` khi có yêu cầu), `deny <id>`, `ignore <id>`, `disconnect`, `on`/`off`, `reports on|off`.
 
 **Nhận** (`TelegramChat.run`, chạy trong `lifespan` cạnh đồng hồ inbox/routine):
 - Long polling `getUpdates` (`timeout` 10 s): không cần URL công khai, không thư viện mới (`fetch` của Node, như `slack.ts`; mỗi lời gọi nhận `AbortSignal` hết hạn sau thời gian chờ). `Bot.call` nhận thời gian chờ HTTP là `wait`, để `timeout` là tham số của Telegram (bản đầu trùng tên, vòng poll chết ngay lần gọi đầu mà không báo; test `test_the_bot_polls_and_answers_while_the_server_runs` chạy chính vòng này).
@@ -46,7 +46,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 
 Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ bản cá nhân, chỉ DM: tin từ server Discord (có `guild_id`) và tin của bot khác bị bỏ qua; không đăng ký lệnh slash với Discord (lệnh `/` gõ như chữ). `chatSource` trả `"discord"`.
 
-**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
+**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. Móc `reach` của lớp con (mặc định `""`) là các bước để chạm tới bot: lớp cha nối nó vào câu "connected as" và dòng trạng thái khi chưa ai được phép (Discord đặt link mời và các bước ở đó). `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
 
 **Người lạ thành yêu cầu** (`receive`, chung cho cả hai app): người chưa được phép nhắn lần đầu thì thành một yêu cầu `{id, name, text, at, chat}` trong `<home>/<app>.json` (tên hiện của họ từ `Incoming.who`; `text` 200 ký tự đầu hoặc `(a photo)`; tối đa 20, bỏ cái cũ nhất). Bot trả đúng một lần: "I asked the owner of this bot to let you in…". Họ nhắn thêm khi yêu cầu còn chờ (kể cả sau khi server khởi động lại, yêu cầu vẫn nằm trong file), hay sau khi bị Ignore trong cùng lần chạy: bot im lặng, không thêm yêu cầu (`strangers` trong bộ nhớ, Ignore không lưu lâu dài).
 - `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai. Allow cũng bỏ id khỏi `strangers`, nên người bị Remove rồi nhắn lại trong cùng lần chạy thành yêu cầu mới.

@@ -113,7 +113,12 @@ class FakeGateway {
   };
 }
 
-function bridge(dir: string, p: Project, allow: string[]): [DiscordChat, FakeRest, FakeGateway] {
+function bridge(
+  dir: string,
+  p: Project,
+  allow: string[],
+  clock?: () => number,
+): [DiscordChat, FakeRest, FakeGateway] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeFileSync(path.join(home, "discord.json"), JSON.stringify({ token: "t0k3n", allow }));
@@ -129,7 +134,11 @@ function bridge(dir: string, p: Project, allow: string[]): [DiscordChat, FakeRes
   };
   const rest = new FakeRest();
   const gateway = new FakeGateway();
-  return [new DiscordChat(home, hub, { rest: rest.make, gateway: gateway.make }), rest, gateway];
+  return [
+    new DiscordChat(home, hub, { rest: rest.make, gateway: gateway.make, clock }),
+    rest,
+    gateway,
+  ];
 }
 
 const dm = (user: string, content: string, extra: Json = {}): Json => ({
@@ -208,9 +217,8 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
 test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_and_closed", async () => {
   const dir = tmpDir();
   const p = repoProject(dir, new FakeBrain());
-  const [dc, rest] = bridge(dir, p, [ME]);
   let now = 0;
-  dc.clock = () => now;
+  const [dc, rest] = bridge(dir, p, [ME], () => now);
   const out = {
     lines: new Lines(new Set(), CHAT, true),
     text: "a",
@@ -403,7 +411,7 @@ test("test_the_discord_command_checks_the_token_and_never_echoes_it", async () =
   assert.ok((await dc.command("")).includes("developer portal"));
   const refused = await dc.command("token bad");
   assert.ok(refused.includes("refused") && refused.includes("Unauthorized"));
-  assert.ok(!refused.includes("token bad") && dc.rest === null);
+  assert.ok(!refused.includes("token bad") && !dc.status().connected);
   const said = await dc.command("token 123.good");
   assert.ok(said.includes("@crewbot") && !said.includes("123.good"));
   await dc.command(`allow ${ME}`);
@@ -487,9 +495,8 @@ test("test_every_interaction_gets_one_answer", async () => {
 test("test_a_failed_preview_edit_is_tried_again", async () => {
   const dir = tmpDir();
   const p = repoProject(dir, new FakeBrain());
-  const [dc, rest] = bridge(dir, p, [ME]);
   let now = 0;
-  dc.clock = () => now;
+  const [dc, rest] = bridge(dir, p, [ME], () => now);
   const out = {
     lines: new Lines(new Set(), CHAT, true),
     text: "a",

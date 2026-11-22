@@ -11,18 +11,15 @@
  * `<home>/<name>.json` = token, on/off, allowed user ids, reports on/off.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type Handle, isAbort, sleep } from "../aio.ts";
-import { isOSError } from "../compat.ts";
+import { errorText, isOSError, resolveReal } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/index.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
 import type { Lines, Project } from "./server.ts";
-
-// biome-ignore lint/suspicious/noExplicitAny: the apps' events and the log's messages are JSON, read by key
-export type Json = Record<string, any>;
 
 // Typed in a chat these would put a key or a bot's token on the app's servers.
 export const REFUSED = ["/login", "/code", "/logout", "/telegram", "/discord"];
@@ -86,7 +83,7 @@ export interface Out {
   text: string;
   turn: Handle<void> | null; // its lobby turn, while one runs
   live: boolean; // its developer is writing (a turn a command started too)
-  slips: [Project, Json][];
+  slips: [Project, Ask][];
 }
 
 /** What a transport hands `receive` for one message of a user. */
@@ -99,18 +96,22 @@ export interface Incoming<Id extends string | number> {
   reply: (text: string) => Promise<void>; // plain text back to where it came from
 }
 
-export function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
+/** A gate slip, as `Lines` collects it from the channel's `ask` messages. */
+export type Ask = {
+  feature_id: string;
+  gate: Gate;
+  task_id?: string;
+  text: string;
+};
 
-/** `Path.resolve()`: absolute, links followed when the path exists. */
-function resolved(p: string): string {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
+/** The fields of a channel message the bridge reads. */
+type ChannelMsg = {
+  type?: string;
+  feature_id?: string;
+  kind?: string;
+  parent?: string | null;
+  text?: string;
+};
 
 export abstract class ChatBridge<Id extends string | number> {
   readonly config: Config<Id>;
@@ -125,8 +126,8 @@ export abstract class ChatBridge<Id extends string | number> {
   private readonly file: string;
   private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
   // ponytail: in memory, a slip from before a restart answers "use /approve"
-  private readonly slips = new Map<string, [Project, string, Json]>();
-  private readonly rejecting = new Map<string, [Project, Json]>(); // chat -> slip
+  private readonly slips = new Map<string, [Project, string, Ask]>();
+  private readonly rejecting = new Map<string, [Project, Ask]>(); // chat -> slip
   private readonly strangers = new Set<Id>();
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
@@ -136,7 +137,9 @@ export abstract class ChatBridge<Id extends string | number> {
     this.label = name[0].toUpperCase() + name.slice(1);
     this.prefix = `${name}:`;
     this.file = path.join(root, `${name}.json`);
-    const saved: Json = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf-8")) : {};
+    const saved = (
+      existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf-8")) : {}
+    ) as Partial<Config<Id>>;
     this.config = {
       token: saved.token ?? "",
       name: saved.name ?? "",
@@ -191,6 +194,15 @@ export abstract class ChatBridge<Id extends string | number> {
   /** `/<name> disconnect`: forget the client (the config's token is cleared by the caller). */
   protected abstract drop(): void;
 
+  /**
+   * Steps to reach the bot, when the app needs them (Discord: a bot shares no server with its
+   * owner); "" = none. `/<name> token`'s answer and the status line while nobody is allowed
+   * carry them, so a change to the base's sentences cannot drop them.
+   */
+  protected get reach(): string {
+    return "";
+  }
+
   // -- in -------------------------------------------------------------------------------
 
   /** As long as the server runs (until `signal` aborts): messages in, the projects' messages out. */
@@ -212,30 +224,7 @@ export abstract class ChatBridge<Id extends string | number> {
 
   /** One message of an allowed user, or the first of a stranger. */
   protected async receive(m: Incoming<Id>): Promise<void> {
-    const user = m.user;
-    if (!this.config.allow.includes(user)) {
-      if (this.strangers.has(user)) return;
-      this.strangers.add(user);
-      const c = this.config;
-      if (c.requests.some((r) => r.id === String(user))) return; // still waiting, from before a restart
-      c.requests.push({
-        id: String(user),
-        name: m.who,
-        text: m.text.trim().slice(0, 200) || "(a photo)",
-        at: Math.trunc(Date.now() / 1000),
-        chat: m.chat,
-      });
-      if (c.requests.length > MAX_REQUESTS) c.requests.splice(0, c.requests.length - MAX_REQUESTS);
-      this.save();
-      await m.reply(
-        "luxebots: I asked the owner of this bot to let you in. You will get a message here when they do.",
-      );
-      return;
-    }
-    if (!this.config.names[String(user)] && m.who) {
-      this.config.names[String(user)] = m.who;
-      this.save();
-    }
+    if (!(await this.admit(m))) return;
     const chat = m.chat;
     const text = m.text.trim();
     const images = await m.images();
@@ -248,24 +237,7 @@ export abstract class ChatBridge<Id extends string | number> {
       return;
     }
     if (text.startsWith("/")) {
-      const r = this.rejecting.get(chat);
-      this.rejecting.delete(chat);
-      if (r !== undefined) {
-        await say(`not rejected: \`/reject ${r[1].feature_id} <what to change>\``);
-      }
-      const i = text.indexOf(" ");
-      const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
-      if (REFUSED.includes(cmd)) {
-        await say(`${cmd}: type it in the web UI (keys stay off ${this.label})`);
-      } else if (cmd === "/start" && this.hello !== null) {
-        await say(this.hello);
-      } else if (cmd === "/repo") {
-        await say(this.repo(arg.trim()));
-      } else if (cmd === "/stop") {
-        await say(this.stop(chat) ? "stopping" : "nothing is running here");
-      } else {
-        await this.hub.command(p, text, chat);
-      }
+      await this.slash(p, chat, text);
       return;
     }
     const r = this.rejecting.get(chat);
@@ -289,6 +261,58 @@ export abstract class ChatBridge<Id extends string | number> {
     if (!told) this.out(chat).turn = p.lobby.say(text, { chat, images });
   }
 
+  /** True for an allowed user. A stranger is kept as a request (once) and told so; a name is kept. */
+  private async admit(m: Incoming<Id>): Promise<boolean> {
+    const user = m.user;
+    const c = this.config;
+    if (!c.allow.includes(user)) {
+      if (this.strangers.has(user)) return false;
+      this.strangers.add(user);
+      if (c.requests.some((r) => r.id === String(user))) return false; // still waiting, from before a restart
+      c.requests.push({
+        id: String(user),
+        name: m.who,
+        text: m.text.trim().slice(0, 200) || "(a photo)",
+        at: Math.trunc(Date.now() / 1000),
+        chat: m.chat,
+      });
+      if (c.requests.length > MAX_REQUESTS) c.requests.splice(0, c.requests.length - MAX_REQUESTS);
+      this.save();
+      await m.reply(
+        "luxebots: I asked the owner of this bot to let you in. You will get a message here when they do.",
+      );
+      return false;
+    }
+    if (!c.names[String(user)] && m.who) {
+      c.names[String(user)] = m.who;
+      this.save();
+    }
+    return true;
+  }
+
+  /** A `/` command typed in a chat: a pending Reject reason is dropped, then the command runs. */
+  private async slash(p: Project, chat: string, text: string): Promise<void> {
+    const say = (t: string) => p.channel.notify(chat, t);
+    const r = this.rejecting.get(chat);
+    this.rejecting.delete(chat);
+    if (r !== undefined) {
+      await say(`not rejected: \`/reject ${r[1].feature_id} <what to change>\``);
+    }
+    const i = text.indexOf(" ");
+    const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
+    if (REFUSED.includes(cmd)) {
+      await say(`${cmd}: type it in the web UI (keys stay off ${this.label})`);
+    } else if (cmd === "/start" && this.hello !== null) {
+      await say(this.hello);
+    } else if (cmd === "/repo") {
+      await say(this.repo(arg.trim()));
+    } else if (cmd === "/stop") {
+      await say(this.stop(chat) ? "stopping" : "nothing is running here");
+    } else {
+      await this.hub.command(p, text, chat);
+    }
+  }
+
   /** Cancel the chat's running turn; false when none runs. */
   protected stop(chat: string): boolean {
     const turn = this.outs.get(chat)?.turn;
@@ -299,7 +323,7 @@ export abstract class ChatBridge<Id extends string | number> {
 
   private repo(arg: string): string {
     const repos = this.hub.known();
-    const now = resolved(this.hub.current().repo);
+    const now = resolveReal(this.hub.current().repo);
     if (!arg) {
       const rows = repos.map((r, i) => `${i + 1}. ${r}${r === now ? " (now)" : ""}`);
       return `projects (\`/repo <n>\` switches):\n${rows.join("\n")}`;
@@ -315,19 +339,19 @@ export abstract class ChatBridge<Id extends string | number> {
    * The slip a button belongs to, left in place: Discord's Reject reads it to open its modal,
    * and only the modal's submit `takeSlip`s it, so a closed modal leaves the buttons working.
    */
-  protected slip(key: string): [Project, string, Json] | undefined {
+  protected slip(key: string): [Project, string, Ask] | undefined {
     return this.slips.get(key);
   }
 
   /** The slip a button answers (once: it is forgotten), or undefined after a restart. */
-  protected takeSlip(key: string): [Project, string, Json] | undefined {
+  protected takeSlip(key: string): [Project, string, Ask] | undefined {
     const slip = this.slips.get(key);
     this.slips.delete(key);
     return slip;
   }
 
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
-  protected expectReason(chat: string, p: Project, ask: Json): void {
+  protected expectReason(chat: string, p: Project, ask: Ask): void {
     this.rejecting.set(chat, [p, ask]);
   }
 
@@ -335,7 +359,7 @@ export abstract class ChatBridge<Id extends string | number> {
   protected async decide(
     p: Project,
     chat: string,
-    ask: Json,
+    ask: Ask,
     approved: boolean,
     reason: string,
   ): Promise<void> {
@@ -390,8 +414,8 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** `msg` into the outbox of the chat it belongs to, if any. */
-  private take(p: Project, msg: Json): Promise<void> | void {
-    const fid: string = msg.feature_id ?? "";
+  private take(p: Project, msg: ChannelMsg): Promise<void> | void {
+    const fid = msg.feature_id ?? "";
     if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
       if (msg.type === "notify" && this.config.reports && this.connected) {
         return this.report(`\n${msg.text}\n`);
@@ -413,7 +437,7 @@ export abstract class ChatBridge<Id extends string | number> {
     const line = out.lines.call(msg);
     if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
     for (let ask = out.lines.asks.shift(); ask !== undefined; ask = out.lines.asks.shift()) {
-      out.slips.push([p, ask]);
+      out.slips.push([p, ask as Ask]);
     }
   }
 
@@ -481,7 +505,8 @@ export abstract class ChatBridge<Id extends string | number> {
       const error = this.error ? `; last error: ${this.error}` : "";
       const rows = c.requests.map((r) => `${r.name} (${r.id})`).join(", ");
       const waiting = rows ? `; waiting: ${rows}: /${this.name} allow <id> or ignore <id>` : "";
-      return `${this.label} @${c.name}: ${c.on ? "on" : "off"}, for ${who}; reports ${c.reports ? "on" : "off"}${waiting}${error}`;
+      const line = `${this.label} @${c.name}: ${c.on ? "on" : "off"}, for ${who}; reports ${c.reports ? "on" : "off"}${waiting}${error}`;
+      return c.allow.length === 0 && this.reach ? `${line}. To reach it: ${this.reach}` : line;
     }
     if (w[0] === "token" && w.length === 2) {
       let bot: { name: string; link: string };
@@ -497,10 +522,9 @@ export abstract class ChatBridge<Id extends string | number> {
       c.on = true;
       this.error = "";
       this.save();
-      return (
-        `connected as @${c.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it` +
-        ` (or /${this.name} allow <id>)`
-      );
+      return this.reach
+        ? `connected as @${c.name}. ${this.reach}`
+        : `connected as @${c.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it (or /${this.name} allow <id>)`;
     }
     if (w[0] === "disconnect" && w.length === 1) {
       this.drop();

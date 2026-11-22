@@ -13,10 +13,10 @@
  */
 import { randomInt } from "node:crypto";
 import { abortable, isAbort, sleep } from "../aio.ts";
-import { isOSError, pieces } from "../compat.ts";
+import { errorText, isOSError, type Json, pieces } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
-import { ChatBridge, DIGITS, errorText, type Hub, type Json, type Out } from "./chat_bridge.ts";
+import { ChatBridge, DIGITS, type Hub, type Out } from "./chat_bridge.ts";
 import type { TelegramCommand } from "./commands.ts";
 
 export const PREFIX = "telegram:";
@@ -25,10 +25,29 @@ const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
 
 /** What the bridge needs of the Bot API client (tests pass a fake). */
 export interface BotApi {
-  // biome-ignore lint/suspicious/noExplicitAny: `result` is whatever the method returns
-  call(method: string, wait?: number, params?: Record<string, unknown>): Promise<any>;
+  call(method: string, wait?: number, params?: Json): Promise<unknown>;
   download(fileId: string): Promise<Uint8Array>;
 }
+
+// What is read of the Bot API's updates. Aliases, not interfaces: `handle` takes them as `Json`.
+type TUser = { id: number; first_name?: string; last_name?: string; username?: string };
+type TMessage = {
+  message_id: number;
+  chat: { id: number; type: string };
+  from?: TUser;
+  text?: string;
+  caption?: string;
+  photo?: { file_id: string }[];
+  is_topic_message?: boolean;
+  message_thread_id?: number;
+};
+type TCallback = { id: string; data?: string; from: TUser; message?: TMessage };
+type TUpdate = {
+  update_id: number;
+  message?: TMessage;
+  callback_query?: TCallback;
+  stopped_message_generation?: { chat: { id: number }; message_thread_id?: number };
+};
 
 /** One chat's draft: the preview of a running turn, which shows for 30 seconds. */
 interface Draft {
@@ -46,13 +65,13 @@ function where(chat: string): [number, number | null] {
 }
 
 /** The name Telegram shows for a user: `first last`, else `@username`, else the id. */
-function person(u: Json | undefined): string {
+function person(u: TUser | undefined): string {
   const full = [u?.first_name, u?.last_name].filter(Boolean).join(" ");
   return full || (u?.username ? `@${u.username}` : String(u?.id ?? ""));
 }
 
 export class TelegramChat extends ChatBridge<number> implements TelegramCommand {
-  bot: BotApi | null;
+  private bot: BotApi | null;
 
   protected readonly noBot =
     "Telegram: no bot yet. Make one with @BotFather, then paste its token under Connections in the" +
@@ -76,10 +95,13 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
     }
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: `result` is whatever the method returns
-  private call(method: string, wait = 30, params: Json = {}): Promise<any> {
+  private api(): BotApi {
     if (this.bot === null) throw new Error("no bot");
-    return this.bot.call(method, wait, params);
+    return this.bot;
+  }
+
+  private async call<T = unknown>(method: string, wait = 30, params: Json = {}): Promise<T> {
+    return (await this.api().call(method, wait, params)) as T;
   }
 
   protected get connected(): boolean {
@@ -94,10 +116,10 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
         await sleep(2000, signal);
         continue;
       }
-      let updates: Json[];
+      let updates: TUpdate[];
       try {
         updates = await abortable(
-          this.call("getUpdates", 40, {
+          this.call<TUpdate[]>("getUpdates", 40, {
             offset: this.offset,
             timeout: 10,
             allowed_updates: UPDATES,
@@ -119,8 +141,9 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
     }
   }
 
-  /** One update. A failure is told to the chat it came from, never stops the bot. */
-  async handle(u: Json): Promise<void> {
+  /** One update. A failure is recorded in `error` and told to the chat it came from, never stops the bot. */
+  async handle(raw: Json): Promise<void> {
+    const u = raw as TUpdate;
     try {
       if (u.message) {
         await this.message(u.message);
@@ -134,6 +157,7 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
       }
     } catch (e) {
       // one bad update must not stop the bot
+      this.error = `event: ${errorText(e)}`;
       try {
         if (u.message) {
           await this.call("sendMessage", 30, {
@@ -147,27 +171,29 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
     }
   }
 
-  private async message(m: Json): Promise<void> {
+  private async message(m: TMessage): Promise<void> {
     if (m.chat.type !== "private") return;
     let chat = PREFIX + String(m.chat.id);
     if (m.is_topic_message && m.message_thread_id) chat += `-${m.message_thread_id}`;
     await this.receive({
-      user: m.from?.id,
+      user: m.from?.id as number,
       who: person(m.from),
       chat,
       text: m.text || m.caption || "",
       images: async (): Promise<Image[]> => {
         if (!m.photo?.length) return [];
-        const raw = await (this.bot as BotApi).download(m.photo[m.photo.length - 1].file_id);
+        const raw = await this.api().download(m.photo[m.photo.length - 1].file_id);
         return [{ media_type: "image/jpeg", data: Buffer.from(raw).toString("base64") }];
       },
-      reply: (text) => this.call("sendMessage", 30, { chat_id: m.chat.id, text }),
+      reply: async (text) => {
+        await this.call("sendMessage", 30, { chat_id: m.chat.id, text });
+      },
     });
   }
 
-  private async callback(cb: Json): Promise<void> {
-    const data: string = cb.data || "";
-    const msg: Json = cb.message || {};
+  private async callback(cb: TCallback): Promise<void> {
+    const data = cb.data || "";
+    const msg: Partial<TMessage> = cb.message || {};
     await this.call("answerCallbackQuery", 30, { callback_query_id: cb.id });
     if (!this.config.allow.includes(cb.from.id)) return;
     const slip = this.takeSlip(data.slice(1));
@@ -291,7 +317,7 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
 
   protected async connect(token: string): Promise<{ name: string; link: string }> {
     const bot = this.make(token);
-    const me = await bot.call("getMe");
+    const me = (await bot.call("getMe")) as { username: string };
     this.bot = bot;
     this.offset = 0;
     return { name: me.username, link: `https://t.me/${me.username}` };
