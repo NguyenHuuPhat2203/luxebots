@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DeveloperAgent, TechLeadAgent } from "../src/agents.ts";
+import { DepartmentAgent, DeveloperAgent, TechLeadAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, newHarnessTool, newTask, Toolkit } from "../src/domain.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -45,4 +45,32 @@ test("test_a_lent_kit_keeps_the_functions_the_agent_was_built_with", async () =>
     brain.requests[0].functions.map((f) => f.name),
     ["read_file", "remember"],
   );
+});
+
+test("test_a_department_answers_in_free_text_with_the_read_tools_and_no_team", async () => {
+  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "hello", cost_usd: 0.3 }));
+  const dept = new DepartmentAgent(brain, new InMemorySessionStore(), {
+    name: "legal",
+    prompt: "You are legal.",
+  });
+  const done = await dept.run(
+    newTask({ feature_id: "department:legal", instruction: "hi", cwd: "." }),
+  );
+  assert.deepEqual([done.output, done.cost], ["hello", 0.3]);
+  const [request] = brain.requests;
+  assert.deepEqual(request.tools, ["Read", "Glob", "Grep", "Agent"]);
+  assert.deepEqual(request.subagents, []);
+  assert.deepEqual([request.max_turns, request.max_budget_usd], [40, 2.0]);
+  assert.equal(request.output_schema, null);
+  assert.ok(request.system_prompt.startsWith("You are legal."));
+  assert.ok(!request.system_prompt.includes("Coder roles")); // the planner's facts are not its own
+});
+
+test("test_a_run_returns_its_usage_instead_of_keeping_it_on_the_agent", async () => {
+  const usage = { input: 5, output: 7 };
+  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "ok", usage }));
+  const dev = new DeveloperAgent(brain, new InMemorySessionStore(), { subagents: [] });
+  const done = await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: "." }));
+  assert.deepEqual(done.usage, usage);
+  assert.ok(!("usage" in dev));
 });

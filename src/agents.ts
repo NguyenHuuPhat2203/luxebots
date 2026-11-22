@@ -4,9 +4,9 @@
  * `Agent.run` fixes the algorithm (resume session → ask brain → persist session → parse).
  * Kinds declare tool set, output schema, and `parse`; the role picks the persona prompt
  * from `personas/<role>/` (SOUL.md + BEHAVIOR.md; copy a folder to ~/.luxebots/agents/ to
- * customise). Kinds: BA, Coder (ai/se/ui), Review (qa/devops), Lead (chats in the lobby,
- * plans inside a feature), General (front desk: chats or routes to a department), Desk (only
- * the tools it is handed: the inbox's agent).
+ * customise). Kinds: BA, Coder (ai/se/ui), Review (qa/devops), Lead (plans inside a feature),
+ * Developer (the lobby's one writer), Department (a custom persona in a chat), Router (front
+ * desk: picks the department), Desk (only the tools it is handed: the inbox's agent).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -185,6 +185,13 @@ function equipped(
   };
 }
 
+/** What a run returns: the parsed output, its cost in USD (the orchestrator enforces budgets), the tokens it used. */
+export interface Done<T> {
+  readonly output: T;
+  readonly cost: number;
+  readonly usage: Partial<Usage>;
+}
+
 export abstract class Agent<T> {
   /** built-in tools, the editor's stand-ins swapped in when it lent a kit */
   readonly tools: readonly string[];
@@ -197,25 +204,23 @@ export abstract class Agent<T> {
   readonly stateless: boolean = false;
   /** false: our prompt alone, no repo settings (router) */
   readonly claudeCode: boolean = true;
-  readonly subagents: readonly Subagent[];
-  /** subagents due once it changed a file */
-  readonly afterEdits: readonly string[];
   readonly functions: readonly HarnessTool[];
+  private readonly subagents: readonly Subagent[];
+  /** subagents due once it changed a file */
+  private readonly afterEdits: readonly string[];
   /** `Toolkit.note` of the kit it was lent */
-  readonly note: string;
-  readonly cacheTtl: string | null;
-  /** of its last run (`BrainResult.usage`) */
-  usage: Partial<Usage> = {};
-  readonly followUps: BrainRequest["follow_ups"];
-  readonly beforeWrite: BrainRequest["before_write"];
-  readonly beforeStop: BrainRequest["before_stop"];
+  private readonly note: string;
+  private readonly cacheTtl: string | null;
+  private readonly followUps: BrainRequest["follow_ups"];
+  private readonly beforeWrite: BrainRequest["before_write"];
+  private readonly beforeStop: BrainRequest["before_stop"];
   /**
    * A run with no sign of work this long (no text, no tool call, no result), or running
    * this long in all, is stopped: a stuck tool or a dropped connection would otherwise
    * hold its feature, or its chat, for good. Seconds.
    */
-  readonly idleS: number;
-  readonly runS: number;
+  private readonly idleS: number;
+  private readonly runS: number;
 
   readonly role: Role;
   /** custom persona folder name, else the role */
@@ -255,13 +260,13 @@ export abstract class Agent<T> {
   }
 
   /**
-   * Returns [parsed output, cost in USD] so the orchestrator can enforce budgets.
-   * `trace` sees every visible step (text, tool calls) while the agent works; `signal`
-   * stops the run (the brain is aborted and this rejects with an abort error).
+   * The parsed output, with its cost and tokens. `trace` sees every visible step (text,
+   * tool calls) while the agent works; `signal` stops the run (the brain is aborted and
+   * this rejects with an abort error).
    */
-  async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<[T, number]> {
+  async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
     const result = await this.turn(task, trace, this.outputSchema, this.rules, signal);
-    return [this.parse(result), result.cost_usd];
+    return { output: this.parse(result), cost: result.cost_usd, usage: result.usage };
   }
 
   protected async turn(
@@ -295,7 +300,6 @@ export abstract class Agent<T> {
       before_stop: this.beforeStop,
     });
     const result = await this.watched(request, trace, signal);
-    this.usage = result.usage;
     if (!this.stateless) this.sessions.set(task.feature_id, this.role, result.session_id);
     if (result.is_error) throw new AgentError(this.role, result.error || result.text);
     return result;
@@ -504,11 +508,7 @@ export class CoderAgent extends Agent<Changeset> {
    * The files are the writes the agent was seen making (failed calls dropped),
    * never what it reports.
    */
-  override async run(
-    task: Task,
-    trace?: Trace,
-    signal?: AbortSignal,
-  ): Promise<[Changeset, number]> {
+  override async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<Done<Changeset>> {
     const writes = new Map<string, string[]>();
     const failed = new Set<string>();
 
@@ -529,7 +529,8 @@ export class CoderAgent extends Agent<Changeset> {
           (p) => relativeTo(resolveReal(task.cwd), resolveReal(path.resolve(task.cwd, p))) ?? p,
         ),
       );
-    return [{ ...this.parse(result), files: [...new Set(files)] }, result.cost_usd];
+    const output = { ...this.parse(result), files: [...new Set(files)] };
+    return { output, cost: result.cost_usd, usage: result.usage };
   }
 
   parse(result: BrainResult): Changeset {
@@ -620,9 +621,8 @@ export const TEAM: readonly Subagent[] = CONSULTANTS.map((r) =>
 const SORTED_CODERS = [...CODER_ROLES].sort();
 
 /**
- * Two modes. `run` inside a feature: turns the approved spec into a validated task DAG,
- * consulting the team (Agent tool). `chat`: free text, used by custom departments with
- * their own persona and session. It takes no turn or budget limit of its own.
+ * Inside a feature: turns the approved spec into a validated task DAG, consulting the team
+ * (Agent tool).
  */
 export class TechLeadAgent extends Agent<Plan> {
   // facts the planner needs, not behaviour (that is personas/tech-lead/BEHAVIOR.md)
@@ -645,25 +645,14 @@ export class TechLeadAgent extends Agent<Plan> {
     },
   });
 
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    role: Role = Role.TECH_LEAD,
-    opts: AgentOptions = {},
-  ) {
-    super(brain, sessions, role, {
+  constructor(brain: Brain, sessions: SessionStore, opts: AgentOptions = {}) {
+    super(brain, sessions, Role.TECH_LEAD, {
       ...opts,
       tools: [...READ_TOOLS, "Agent"],
       maxTurns: 40,
       maxBudgetUsd: 2.0,
       subagents: opts.subagents ?? TEAM,
     });
-  }
-
-  /** Free-text reply, same tools, no structured output. Returns [reply, cost]. */
-  async chat(task: Task, trace?: Trace, signal?: AbortSignal): Promise<[string, number]> {
-    const result = await this.turn(task, trace, null, "", signal);
-    return [result.text, result.cost_usd];
   }
 
   parse(result: BrainResult): Plan {
@@ -683,7 +672,7 @@ type AgentCtor = new (
   opts?: AgentOptions,
 ) => Agent<unknown>;
 
-/** Role → behaviour kind. The tech-lead is the feature's planner. */
+/** Role → behaviour kind (the tech-lead, the feature's planner, is built apart: it takes no role). */
 const KIND: Partial<Record<Role, AgentCtor>> = {
   [Role.BUSINESS_ANALYST]: BusinessAnalystAgent,
   [Role.AI_ENGINEER]: CoderAgent,
@@ -691,7 +680,6 @@ const KIND: Partial<Record<Role, AgentCtor>> = {
   [Role.UI_ENGINEER]: CoderAgent,
   [Role.QUALITY_ASSURANCE]: ReviewAgent,
   [Role.DEVOPS_ENGINEER]: ReviewAgent,
-  [Role.TECH_LEAD]: TechLeadAgent,
 };
 
 /**
@@ -829,6 +817,30 @@ export class DeskAgent extends Agent<string> {
 }
 
 /**
+ * A custom department (a roster folder: persona and nothing else): free text out, the read
+ * tools and the Agent tool, in its own session per chat. It has no team of its own.
+ */
+export class DepartmentAgent extends Agent<string> {
+  constructor(
+    brain: Brain,
+    sessions: SessionStore,
+    opts: AgentOptions & { name: string; prompt: string },
+  ) {
+    super(brain, sessions, Role.TECH_LEAD, {
+      ...opts,
+      tools: [...READ_TOOLS, "Agent"],
+      maxTurns: 40,
+      maxBudgetUsd: 2.0,
+      subagents: [],
+    });
+  }
+
+  parse(result: BrainResult): string {
+    return result.text;
+  }
+}
+
+/**
  * The router's verdict on one message: which department, how much model/effort, and
  * whether it starts the gated flow (`flow="start"`) or answers a waiting gate
  * (`flow="decide"`: `feature_id`, `approved`, `reason` = what the human wants changed).
@@ -930,6 +942,7 @@ export function agent(
   sessions: SessionStore,
   opts: AgentOptions = {},
 ): Agent<unknown> {
+  if (role === Role.TECH_LEAD) return new TechLeadAgent(brain, sessions, opts);
   const kind = KIND[role];
   if (kind === undefined) throw new KeyError(`'${role}'`);
   return new kind(brain, sessions, role, opts);

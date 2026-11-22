@@ -11,7 +11,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { noWait, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -33,9 +33,6 @@ const PASS = { findings: [], unverified: [], summary: "correct" };
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
-/** What the tests reach into (Python reads `orch._human`). */
-const humanOf = (o: Orchestrator) => (o as unknown as { human: FakeHumanChannel }).human;
-
 /** Rows of a query as arrays (`fetchall()`), read through a second connection to the memory file. */
 function q(tmp: string, sql: string): unknown[][] {
   const db = new DatabaseSync(path.join(tmp, "memory.db"));
@@ -49,18 +46,22 @@ function q(tmp: string, sql: string): unknown[][] {
   }
 }
 
+/** An orchestrator over a project with its memory; its retries do not wait. */
 function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventStore) {
   const repos = Object.fromEntries(
     [Role.SOFTWARE_ENGINEER, Role.TECH_LEAD, Role.BUSINESS_ANALYST].map((r) => [r, tmp]),
   );
-  return new Orchestrator(
+  const memory = new Graph(path.join(tmp, file), tmp);
+  const human = new FakeHumanChannel();
+  const orch = new Orchestrator(
     store ?? new EventStore(path.join(tmp, "events.db")),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    human,
     repos,
-    { memory: new Graph(path.join(tmp, file), tmp) },
+    { memory, sleep: noWait },
   );
+  return { orch, memory, human };
 }
 
 const results = (...outputs: unknown[]) =>
@@ -68,15 +69,9 @@ const results = (...outputs: unknown[]) =>
     newBrainResult({ session_id: `s${i}`, text: "", structured: o, cost_usd: 0.1 }),
   );
 
-const memoryOf = (orch: Orchestrator): Graph => {
-  assert.ok(orch.memory);
-  return orch.memory;
-};
-
 test("test_a_coder_hears_why_a_change_to_its_file_was_rejected_before", async () => {
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, PASS, PASS));
-  const orch = flow(tmpDir(), brain);
-  const g = memoryOf(orch);
+  const { orch, memory: g } = flow(tmpDir(), brain);
   g.harness.feature(A, "Old");
   g.harness.planned(A, [["api", "software-engineer", ["api.py"]]]);
   g.harness.decided(
@@ -112,49 +107,47 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them", async () 
   const changed = { ...CHANGE, files: ["api.py"] };
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, changed));
   const store = new EventStore(path.join(tmp, "events.db"));
-  const orch = flow(tmp, brain, "memory.db", store);
+  const { orch, memory } = flow(tmp, brain, "memory.db", store);
 
   await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
   await orch.decide("F6", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
   await orch.waitIdle();
-  assert.ok(
-    memoryOf(orch).agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"),
-  );
+  assert.ok(memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"));
 
   const brain2 = new FakeBrain(...results(SPEC, ONE_TASK, changed));
-  const orch2 = flow(tmp, brain2, "memory2.db", store);
-  await orch2.resume();
+  const second = flow(tmp, brain2, "memory2.db", store);
+  await second.orch.resume();
   assert.ok(
-    memoryOf(orch2).agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"),
+    second.memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"),
   );
 
-  await orch2.delete("F6");
-  assert.equal(memoryOf(orch2).agents.recall(DEV, "wrong endpoint"), NOTHING);
-  await orch2.waitIdle();
+  await second.orch.delete("F6");
+  assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
+  await second.orch.waitIdle();
 });
 
 test("test_a_bypass_feature_links_a_rejected_change_to_its_planned_file", async () => {
   const tmp = tmpDir();
   writeFileSync(path.join(tmp, "api.py"), "LIMIT = 10\n", "utf-8");
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, CHANGE));
-  const orch = flow(tmp, brain);
+  const { orch, memory } = flow(tmp, brain);
 
   await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
   await orch.decide("F7", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
   await orch.waitIdle();
 
-  assert.ok(memoryOf(orch).agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
+  assert.ok(memory.agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
 });
 
 test("test_the_gate_slip_lists_what_the_run_asks_to_remember", async () => {
   const tmp = tmpDir();
   const changed = { ...CHANGE, files: ["api.py"] };
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, PASS, PASS));
-  const orch = flow(tmp, brain);
+  const { orch, memory, human } = flow(tmp, brain);
   writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
-  memoryOf(orch).agents.remember(
+  memory.agents.remember(
     new Who("software-engineer", { feature: "F7", task: "api", pending: true }),
     "the client retries twice",
     "project",
@@ -164,7 +157,6 @@ test("test_the_gate_slip_lists_what_the_run_asks_to_remember", async () => {
 
   await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
-  const human = humanOf(orch);
   const last = human.texts.at(-1) as string;
   assert.ok(last.includes(PENDING_HEAD) && last.includes("+ #"));
   await orch.decide("F7", true, { at: [Gate.CHANGE, "api"] });
@@ -177,8 +169,7 @@ test("test_a_restart_does_not_settle_old_gates_again", async () => {
   const tmp = tmpDir();
   const changed = { ...CHANGE, files: ["api.py"] };
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed));
-  const orch = flow(tmp, brain);
-  const g = memoryOf(orch);
+  const { orch, memory: g } = flow(tmp, brain);
 
   await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
@@ -202,19 +193,24 @@ test("test_a_decision_the_human_deleted_stays_gone_after_a_restart", async () =>
   const tmp = tmpDir();
   const changed = { ...CHANGE, files: ["api.py"] };
   const store = new EventStore(path.join(tmp, "events.db"));
-  const orch = flow(tmp, new FakeBrain(...results(SPEC, ONE_TASK, changed)), "memory.db", store);
-  assert.ok(memoryOf(orch).fresh);
+  const { orch, memory } = flow(
+    tmp,
+    new FakeBrain(...results(SPEC, ONE_TASK, changed)),
+    "memory.db",
+    store,
+  );
+  assert.ok(memory.fresh);
 
   await orch.handle(newEvent("F9", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
   await orch.decide("F9", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
   await orch.waitIdle();
 
-  const g = memoryOf(orch);
+  const g = memory;
   const [fact] = q(tmp, "SELECT id FROM fact WHERE text LIKE '%wrong endpoint%'").map((r) => r[0]);
   assert.equal(g.human.rm(fact as number).text, `deleted #${fact}`);
   const again = flow(tmp, new FakeBrain(), "memory.db", store);
-  assert.ok(!memoryOf(again).fresh);
-  again.rememberAll();
-  assert.equal(memoryOf(again).agents.recall(DEV, "wrong endpoint"), NOTHING);
+  assert.ok(!again.memory.fresh);
+  again.orch.rememberAll();
+  assert.equal(again.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
 });

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ClaudeAuth } from "../src/auth.ts";
 import type { Context } from "../src/context.ts";
 import type { Orchestrator } from "../src/orchestrator/service.ts";
+import type { Roster } from "../src/roster.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
 
@@ -20,6 +21,8 @@ test("test_login_command_takes_the_method_and_never_echoes_the_key", async () =>
   const c = new Commands(
     auth as unknown as ClaudeAuth,
     null as unknown as Settings,
+    null as unknown as Roster,
+    null,
     null as unknown as Context,
     null as unknown as Orchestrator,
     say,

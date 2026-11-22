@@ -36,8 +36,8 @@ test("test_qa_agent_parses_and_resumes_its_own_session", async () => {
   const qa = new ReviewAgent(brain, new InMemorySessionStore(), Role.QUALITY_ASSURANCE);
   const task = newTask({ feature_id: "FEAT-1", instruction: "run acceptance tests", cwd: "." });
 
-  const [first, cost] = await qa.run(task);
-  const [second] = await qa.run(task);
+  const { output: first, cost } = await qa.run(task);
+  const { output: second } = await qa.run(task);
 
   const found = first.findings[0];
   assert.ok(found.kind === BugKind.INTEGRATION && found.owner === Role.SOFTWARE_ENGINEER);
@@ -84,7 +84,9 @@ test("test_a_change_lists_the_files_its_coder_was_seen_writing", async () => {
     }),
   );
   const coder = new CoderAgent(brain, new InMemorySessionStore(), Role.SOFTWARE_ENGINEER);
-  const [change] = await coder.run(newTask({ feature_id: "F", instruction: "x", cwd: tmpDir() }));
+  const { output: change } = await coder.run(
+    newTask({ feature_id: "F", instruction: "x", cwd: tmpDir() }),
+  );
   assert.deepEqual(change.files, ["a.py", "sub/d.py"]);
 });
 

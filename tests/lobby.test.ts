@@ -8,6 +8,7 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
+import { lobbyDeps } from "./helpers.ts";
 
 const ROUTE = {
   department: "it-department",
@@ -53,7 +54,7 @@ test("a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   const first = lobby.say("hang", { chat: "web:1" });
   await brain.began.wait();

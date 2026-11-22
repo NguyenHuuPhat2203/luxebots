@@ -13,6 +13,12 @@ interface Link {
   editor: boolean;
 }
 
+/** What `links.json` holds. */
+interface LinksFile {
+  order: string[];
+  of: Record<string, Link>;
+}
+
 /**
  * Which chat a feature answers to, on disk so a restart forgets neither: the chat
  * that last started or decided it (whose "ok" means its gate, whose stream follows it),
@@ -27,7 +33,7 @@ export class Links {
   constructor(file: string | null = null) {
     this.path = file;
     if (file && existsSync(file)) {
-      const d = JSON.parse(readFileSync(file, "utf-8"));
+      const d = JSON.parse(readFileSync(file, "utf-8")) as LinksFile; // the file's one reader
       this.order = d.order;
       this.of = new Map(Object.entries(d.of));
     }
@@ -115,10 +121,11 @@ export class EventStore {
   /** (how many events, the last one's id): changes with every append or delete. */
   mark(feature_id: string): [number, number] {
     const row = this.db
-      .prepare("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM events WHERE feature_id = ?")
-      .get(feature_id) as Record<string, number>;
-    const [count, last] = Object.values(row);
-    return [Number(count), Number(last)];
+      .prepare(
+        "SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS last FROM events WHERE feature_id = ?",
+      )
+      .get(feature_id) as { n: number; last: number };
+    return [Number(row.n), Number(row.last)];
   }
 
   /** Feature -> when its first and its last event were logged (epoch seconds). */

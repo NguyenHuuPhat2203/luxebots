@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { FakeBrain } from "../src/brain.ts";
+import {
+  type BrainRequest,
+  type BrainResult,
+  newBrainResult,
+  newTraceEvent,
+  Role,
+  type Trace,
+} from "../src/domain.ts";
+import { FILE, OLD_FILE } from "../src/flow.ts";
+import { AgentRunner, type RunnerDeps } from "../src/orchestrator/runner.ts";
+import { EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
+import { Links } from "../src/orchestrator/store.ts";
+import { Roster } from "../src/roster.ts";
+import { InMemorySessionStore } from "../src/sessions.ts";
+import { Settings } from "../src/settings.ts";
+import { noWait, tmpDir } from "./helpers.ts";
+
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+
+const result = (structured: unknown, cost_usd = 0.1): BrainResult =>
+  newBrainResult({ session_id: "s", text: "", structured, cost_usd });
+
+/** A runner over a feature built by hand: no event log, no orchestrator, nothing replayed. */
+function runnerOn(brain: FakeBrain, feature = new Feature("F"), deps: Partial<RunnerDeps> = {}) {
+  const tmp = tmpDir();
+  const notes: string[] = [];
+  const slept: number[] = [];
+  const runner = new AgentRunner({
+    brain,
+    sessions: new InMemorySessionStore(),
+    roster: new Roster(path.join(tmp, "agents")),
+    settings: new Settings(path.join(tmp, "settings.json")),
+    memory: null,
+    links: new Links(),
+    repos: { [Role.BUSINESS_ANALYST]: tmp, [Role.SOFTWARE_ENGINEER]: tmp },
+    limits: newLimits(),
+    shots: null,
+    pinned: false,
+    notify: async (_fid, text) => void notes.push(text),
+    feature: () => feature,
+    onTrace: null,
+    sleep: (ms, signal) => {
+      slept.push(ms);
+      return noWait(ms, signal);
+    },
+    ...deps,
+  });
+  return { runner, notes, slept, signal: new AbortController().signal, repo: tmp };
+}
+
+/** Fails its first run the way a provider does, then answers. */
+class Flaky extends FakeBrain {
+  private failed = false;
+
+  override async run(
+    request: BrainRequest,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    if (!this.failed) {
+      this.failed = true;
+      this.requests.push(request);
+      return newBrainResult({ session_id: "s", text: "", is_error: true, error: "overloaded" });
+    }
+    return super.run(request, trace, signal);
+  }
+}
+
+test("test_a_run_gives_back_the_finished_event_for_the_orchestrator_to_handle", async () => {
+  const brain = new FakeBrain(result(SPEC, 0.25));
+  const { runner, signal, notes } = runnerOn(brain);
+  const event = await runner.run(
+    "F",
+    new RunAgent(Role.BUSINESS_ANALYST, "write the spec"),
+    signal,
+  );
+  assert.equal(event.kind, EventKind.AGENT_FINISHED);
+  assert.equal(event.feature_id, "F");
+  assert.deepEqual(
+    [event.payload.role, event.payload.task_id, event.payload.output, event.payload.cost_usd],
+    [Role.BUSINESS_ANALYST, null, SPEC, 0.25],
+  );
+  const run = event.payload.run as { resumed: boolean; model: string; tools: string[] };
+  assert.deepEqual([run.resumed, run.tools], [false, ["Read", "Glob", "Grep"]]);
+  assert.ok(brain.requests[0].instruction.startsWith("write the spec"));
+  assert.deepEqual(notes, []);
+});
+
+test("test_a_run_that_keeps_failing_is_retried_after_each_back_off_and_then_fails", async () => {
+  const brain = new FakeBrain(); // nothing scripted: every attempt fails
+  const { runner, signal, notes, slept } = runnerOn(brain);
+  const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+  assert.deepEqual(slept, [5000, 20000, 60000]);
+  assert.equal(notes.length, 3);
+  assert.match(
+    notes[0],
+    /^business-analyst failed \(FakeBrain: no scripted result left\); retry 1\/3 in 5s$/,
+  );
+  assert.ok(notes[2].endsWith("retry 3/3 in 60s"));
+  assert.equal(event.kind, EventKind.AGENT_FAILED);
+  assert.deepEqual(Object.keys(event.payload), ["role", "task_id", "reason"]);
+  assert.equal(event.payload.role, Role.BUSINESS_ANALYST);
+  assert.equal(brain.requests.length, 4);
+});
+
+test("test_a_coder_that_is_tried_again_is_told_once_that_its_last_attempt_ended_early", async () => {
+  const brain = new Flaky(result(CHANGE));
+  const { runner, signal, notes, slept } = runnerOn(brain);
+  const event = await runner.run("F", new RunAgent(Role.SOFTWARE_ENGINEER, "add x", "api"), signal);
+  assert.equal(event.kind, EventKind.AGENT_FINISHED);
+  assert.deepEqual(slept, [5000]);
+  assert.match(notes[0], /software-engineer failed \(.*overloaded\); retry 1\/3 in 5s/);
+  const [first, second] = brain.requests;
+  assert.ok(!first.instruction.includes("ended early"));
+  assert.equal(second.instruction.split("ended early").length - 1, 1);
+  assert.equal(event.payload.task_id, "api");
+});
+
+test("test_the_quota_wait_sleeps_until_the_window_resets_before_the_next_run", async () => {
+  const resets_at = Date.now() / 1000 + 120;
+  class QuotaHit extends FakeBrain {
+    override async run(
+      request: BrainRequest,
+      trace?: Trace,
+      signal?: AbortSignal,
+    ): Promise<BrainResult> {
+      const input = { status: "rejected", type: "five_hour", resets_at };
+      trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
+      return super.run(request, trace, signal);
+    }
+  }
+  const { runner, signal, notes, slept } = runnerOn(new QuotaHit(result(SPEC), result(SPEC)));
+  assert.equal(runner.rateLimit(), null);
+  await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "one"), signal);
+  assert.equal(runner.rateLimit()?.status, "rejected");
+  assert.deepEqual(slept, []); // the first run did not wait
+  await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "two"), signal);
+  assert.equal(slept.length, 1);
+  assert.ok(slept[0] > 110_000 && slept[0] <= 120_000, String(slept[0]));
+  assert.equal(notes[0], "rate limit hit (five_hour); waiting 2 min");
+});
+
+test("test_the_back_off_comes_from_the_limits_the_runner_is_given", async () => {
+  const limits = newLimits({ retry_backoff_s: [0.5] });
+  const { runner, signal, slept, notes } = runnerOn(new FakeBrain(), new Feature("F"), { limits });
+  const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+  assert.deepEqual(slept, [500]);
+  assert.ok(notes[0].endsWith("retry 1/1 in 0.5s"));
+  assert.equal(event.kind, EventKind.AGENT_FAILED);
+});
+
+/** Writes a file before it answers, as a coder's Write call shows in the trace. */
+class Writing extends FakeBrain {
+  file = "";
+
+  override async run(
+    request: BrainRequest,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    const input = { file_path: this.file };
+    trace?.(newTraceEvent({ kind: "tool_use", text: "", tool: "Write", call: "c1", input }));
+    return super.run(request, trace, signal);
+  }
+}
+
+test("test_a_change_that_edits_the_checks_file_gets_none_run_and_keeps_its_gate", async () => {
+  // The repo's own file, the one hrstcrew's repos have, and the same path written with backslashes.
+  for (const file of [FILE, OLD_FILE, FILE.replaceAll("/", "\\")]) {
+    const brain = new Writing(result(CHANGE));
+    brain.file = file;
+    const { runner, signal, repo } = runnerOn(brain);
+    mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
+    const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
+    const declared = `auto_approve_change = true\n[checks.tests]\nrun = ${argv}\n`;
+    writeFileSync(path.join(repo, FILE), declared, "utf-8");
+    const action = new RunAgent(Role.SOFTWARE_ENGINEER, "edit", "api");
+    const event = await runner.run("F", action, signal);
+    const out = event.payload.output as { checks: { name: string; ok: boolean | null }[] };
+    assert.deepEqual(
+      out.checks.map((c) => [c.name, c.ok]),
+      [["checks", null]],
+      file,
+    );
+    assert.equal(event.payload.auto, false, file);
+  }
+});

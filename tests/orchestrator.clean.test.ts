@@ -277,3 +277,49 @@ test("test_a_feature_with_an_empty_request_is_called_by_its_id", () => {
   assert.equal(title(new Feature("F9", { request: " \n " })), "F9");
   assert.equal(title(new Feature("F9", { request: "add  a\nbutton" })), "add a button");
 });
+
+/** A feature at its change gate with the one task `api` dispatched and no change made yet. */
+function executing(): Feature {
+  const f = new Feature("F8", { bypass: true, state: State.PLANNING });
+  step(
+    f,
+    newEvent("F8", EventKind.AGENT_FINISHED, { role: Role.TECH_LEAD, output: { tasks: [API] } }),
+  );
+  assert.equal(f.state, State.EXECUTING);
+  return f;
+}
+
+test("test_approving_a_change_the_task_never_made_throws_instead_of_shipping_nothing", () => {
+  const f = executing();
+  assert.throws(
+    () => step(f, newEvent("F8", EventKind.APPROVED, { gate: "change", task_id: "api" })),
+    /feature F8: task api has no change to approve/,
+  );
+  assert.equal(f.shipped.size, 0);
+  assert.equal(f.done_tasks.size, 0);
+});
+
+test("test_a_task_event_that_names_no_task_throws", () => {
+  const f = executing();
+  assert.throws(
+    () => step(f, newEvent("F8", EventKind.APPROVED, { gate: "change" })),
+    /feature F8: the event names no task/,
+  );
+  assert.equal(f.state, State.EXECUTING);
+});
+
+test("test_an_event_of_a_kind_with_no_payload_carries_an_empty_one", () => {
+  assert.deepEqual(newEvent("F", EventKind.DEPLOYED).payload, {});
+  assert.deepEqual(newEvent("F", EventKind.STAGING_READY).payload, {});
+});
+
+test("test_the_stores_mark_counts_a_features_events_and_names_its_last", () => {
+  const store = new EventStore();
+  assert.deepEqual(store.mark("F"), [0, 0]);
+  store.append(newEvent("F", EventKind.STAGING_READY));
+  store.append(newEvent("G", EventKind.DEPLOYED));
+  store.append(newEvent("F", EventKind.DEPLOYED));
+  assert.deepEqual(store.mark("F"), [2, 3]);
+  store.delete("F");
+  assert.deepEqual(store.mark("F"), [0, 0]);
+});

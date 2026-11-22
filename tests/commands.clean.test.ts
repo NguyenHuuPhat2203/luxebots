@@ -8,6 +8,7 @@ import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
 import { Inbox } from "../src/inbox.ts";
 import type { Orchestrator } from "../src/orchestrator/service.ts";
+import type { Roster } from "../src/roster.ts";
 import type { Settings } from "../src/settings.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { ADMIN, COMMANDS, Commands, HELP, refusal } from "../src/ui/commands.ts";
@@ -124,6 +125,8 @@ function commands(said: string[], opts: { inbox?: Inbox | null; editor?: boolean
   return new Commands(
     null as unknown as ClaudeAuth,
     null as unknown as Settings,
+    null as unknown as Roster,
+    null,
     null as unknown as Context,
     null as unknown as Orchestrator,
     async (_chat, text) => void said.push(text),

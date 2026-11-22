@@ -9,7 +9,7 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const ROUTE = {
   department: "it-department",
@@ -30,7 +30,10 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   const sessions = new InMemorySessionStore();
   const g = new Graph(path.join(tmpDir(), "memory.db"), null);
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { memory: g });
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+    ...lobbyDeps(),
+    memory: g,
+  });
   g.agents.remember(
     new Who("developer", { chat: "web:0" }),
     "PDF export uses wkhtmltopdf",

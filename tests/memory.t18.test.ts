@@ -10,7 +10,8 @@ import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { Graph, Who } from "../src/memory.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
+import { EventStore, Links } from "../src/orchestrator/store.ts";
+import type { Roster } from "../src/roster.ts";
 import { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
@@ -74,6 +75,8 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
   const cmds = new Commands(
     none as ClaudeAuth,
     none as Settings,
+    none as Roster,
+    g,
     none as Context,
     orch,
     say,
@@ -104,6 +107,8 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
     path.join(tmp, "repo"),
     brain,
     orch,
+    g,
+    new Links(),
     (t) => notes.push(t),
   );
   const said: string[] = [];
@@ -113,6 +118,8 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
   const cmds = new Commands(
     none as ClaudeAuth,
     new Settings(path.join(tmp, "s.json")),
+    none as Roster,
+    g,
     none as Context,
     orch,
     say,

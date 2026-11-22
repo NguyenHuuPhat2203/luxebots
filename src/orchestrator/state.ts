@@ -100,11 +100,26 @@ export interface Event {
   readonly payload: Json;
 }
 
-export function newEvent(feature_id: string, kind: EventKind, payload: Json = {}): Event {
-  return { feature_id, kind, payload };
+/** The payload of each kind (aliases, not interfaces: a payload is a `Json`). */
+export type Payloads = {
+  requested: Requested;
+  agent_finished: Finished;
+  agent_failed: Failed;
+  approved: Answered & { gate: Gate };
+  rejected: Answered & { gate: Gate };
+  staging_ready: Record<string, never>;
+  deployed: Record<string, never>;
+};
+
+/** An event of `kind` (a kind with an empty payload needs none). */
+export function newEvent<K extends EventKind>(
+  feature_id: string,
+  kind: K,
+  ...[payload]: Record<string, never> extends Payloads[K] ? [Payloads[K]?] : [Payloads[K]]
+): Event {
+  return { feature_id, kind, payload: payload ?? {} };
 }
 
-// The payloads, by kind (aliases, not interfaces: a payload is a `Json`).
 type Requested = {
   request: string;
   bypass?: boolean;
@@ -122,10 +137,12 @@ type Finished = {
   /** the repo lets a change that passes its checks skip its gate */
   auto?: boolean;
 };
-type Failed = { role: string; reason: string };
+type Failed = { role: Role; task_id?: string | null; reason: string };
 type Answered = { task_id?: string | null; reason?: string; output?: unknown };
 
-const payload = <T>(e: Event): T => e.payload as T;
+/** What `e` carries, read as the payload of `kind` (the one place the log's `Json` is cast). */
+export const payloadOf = <K extends EventKind>(e: Event, _kind: K): Payloads[K] =>
+  e.payload as Payloads[K];
 
 // --- Actions (what the service must do next) ---------------------------------
 
@@ -383,6 +400,24 @@ export function taskOf(f: Feature, id: string): PlanTask {
   return task;
 }
 
+/** The task a task event names (a gate answer and a change always do). */
+function taskIdOf(f: Feature, p: { task_id?: string | null }): string {
+  if (p.task_id == null) throw new Error(`feature ${f.id}: the event names no task`);
+  return p.task_id;
+}
+
+/** The state a reviewer's run puts a feature in. */
+const REVIEW_STATE: Partial<Record<Role, State>> = {
+  [Role.QUALITY_ASSURANCE]: State.QA,
+  [Role.DEVOPS_ENGINEER]: State.SECURITY,
+};
+
+function reviewState(role: Role): State {
+  const state = REVIEW_STATE[role];
+  if (state === undefined) throw new Error(`${role} reviews nothing`);
+  return state;
+}
+
 const GATE_AT: Partial<Record<State, Gate>> = {
   [State.SPEC_REVIEW]: Gate.SPEC,
   [State.PLAN_REVIEW]: Gate.PLAN,
@@ -422,11 +457,11 @@ type Handler = (f: Feature, e: Event, limits: Limits) => Action[];
 
 export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
   if (e.kind === EventKind.AGENT_FAILED) {
-    const p = payload<Failed>(e);
+    const p = payloadOf(e, EventKind.AGENT_FAILED);
     return halt(f, `${p.role} failed: ${p.reason}`);
   }
   if (e.kind === EventKind.AGENT_FINISHED) {
-    const p = payload<Finished>(e);
+    const p = payloadOf(e, EventKind.AGENT_FINISHED);
     f.cost_usd += p.cost_usd ?? 0.0;
     if (p.run) f.runs.push({ role: p.role, task_id: p.task_id ?? null, ...p.run });
     if (f.cost_usd > limits.max_cost_usd) {
@@ -440,7 +475,7 @@ export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Act
   if (handler === undefined) return [new Notify(`ignored ${e.kind} in state ${f.state}`)];
   const gate = GATE_AT[f.state];
   if ((e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) && gate !== undefined) {
-    const p = payload<Answered>(e);
+    const p = payloadOf(e, e.kind);
     answer(f, {
       gate,
       task_id: p.task_id ?? null,
@@ -468,7 +503,7 @@ export function inFlight(
     JSON.stringify([role, task_id ?? null]);
   for (const e of events) {
     if (e.kind === EventKind.AGENT_FINISHED || e.kind === EventKind.AGENT_FAILED) {
-      const p = payload<Failed & Finished>(e);
+      const p = payloadOf(e, e.kind);
       open.delete(agentKey(p.role, p.task_id));
     } else {
       open.delete(e.kind);
@@ -541,7 +576,7 @@ function askDone(f: Feature, limits: Limits): Action[] {
 // --- Handlers ----------------------------------------------------------------
 
 function onRequested(f: Feature, e: Event): Action[] {
-  const p = payload<Requested>(e);
+  const p = payloadOf(e, EventKind.REQUESTED);
   f.request = p.request;
   f.bypass = Boolean(p.bypass ?? false);
   f.model = p.model || DEFAULT_MODEL;
@@ -559,7 +594,7 @@ function onRequested(f: Feature, e: Event): Action[] {
 }
 
 function onSpecDone(f: Feature, e: Event): Action[] {
-  const spec = payload<Finished>(e).output as Spec;
+  const spec = payloadOf(e, EventKind.AGENT_FINISHED).output as Spec;
   f.spec = spec;
   if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
   f.state = State.SPEC_REVIEW;
@@ -568,7 +603,7 @@ function onSpecDone(f: Feature, e: Event): Action[] {
 
 function onSpecApproved(f: Feature, e: Event): Action[] {
   // a human may edit the spec before approving
-  f.spec = edited<Spec>(payload<Answered>(e).output) ?? f.spec;
+  f.spec = edited<Spec>(payloadOf(e, EventKind.APPROVED).output) ?? f.spec;
   return startPlanning(f, `Plan the approved spec:\n${dump(f.spec)}`);
 }
 
@@ -577,7 +612,7 @@ function onSpecRejected(f: Feature, e: Event): Action[] {
   return [
     new RunAgent(
       Role.BUSINESS_ANALYST,
-      `Revise the spec. Reviewer feedback: ${payload<Answered>(e).reason}`,
+      `Revise the spec. Reviewer feedback: ${payloadOf(e, EventKind.REJECTED).reason}`,
     ),
   ];
 }
@@ -588,7 +623,7 @@ function startPlanning(f: Feature, instruction: string): Action[] {
 }
 
 function onPlanDone(f: Feature, e: Event): Action[] {
-  const out = payload<Finished>(e).output as Json;
+  const out = payloadOf(e, EventKind.AGENT_FINISHED).output as Json;
   f.plan = planFromDict(out);
   if (!asks(f, Gate.PLAN)) return startExecuting(f);
   f.state = State.PLAN_REVIEW;
@@ -596,13 +631,16 @@ function onPlanDone(f: Feature, e: Event): Action[] {
 }
 
 function onPlanApproved(f: Feature, e: Event): Action[] {
-  const out = edited<Json>(payload<Answered>(e).output); // a human may edit the plan before approving
+  const out = edited<Json>(payloadOf(e, EventKind.APPROVED).output); // a human may edit the plan before approving
   if (out) f.plan = planFromDict(out);
   return startExecuting(f);
 }
 
 function onPlanRejected(f: Feature, e: Event): Action[] {
-  return startPlanning(f, `Revise the plan. Reviewer feedback: ${payload<Answered>(e).reason}`);
+  return startPlanning(
+    f,
+    `Revise the plan. Reviewer feedback: ${payloadOf(e, EventKind.REJECTED).reason}`,
+  );
 }
 
 function startExecuting(f: Feature): Action[] {
@@ -644,8 +682,8 @@ function dispatchReady(f: Feature): Action[] {
  */
 function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
   planOf(f);
-  const p = payload<Finished>(e);
-  const task_id = p.task_id as string;
+  const p = payloadOf(e, EventKind.AGENT_FINISHED);
+  const task_id = taskIdOf(f, p);
   const reported = p.output as Change;
   // Every run of the task counts: a rework's own writes are not the whole change.
   const files = [...new Set([...(f.touched.get(task_id) ?? []), ...(reported.files ?? [])])];
@@ -688,14 +726,17 @@ function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
 }
 
 function onChangeApproved(f: Feature, e: Event, limits: Limits): Action[] {
-  return changeApproved(f, payload<Answered>(e).task_id as string, limits);
+  return changeApproved(f, taskIdOf(f, payloadOf(e, EventKind.APPROVED)), limits);
 }
 
 /** Every task in: staging for the reviewers the flow has, or straight to the done gate. */
 function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
   const plan = planOf(f);
+  const change = f.changes.get(task_id);
+  if (change === undefined)
+    throw new Error(`feature ${f.id}: task ${task_id} has no change to approve`);
   f.done_tasks.add(task_id);
-  f.shipped.set(task_id, f.changes.get(task_id) as Change);
+  f.shipped.set(task_id, change);
   if (f.done_tasks.size < plan.tasks.length) return dispatchReady(f);
   if (!(f.steps.has("qa") || f.steps.has("security"))) return askDone(f, limits);
   f.state = State.STAGING;
@@ -708,8 +749,8 @@ function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
  * the change that was just sent back).
  */
 function onChangeRejected(f: Feature, e: Event): Action[] {
-  const p = payload<Answered>(e);
-  const task_id = p.task_id as string;
+  const p = payloadOf(e, EventKind.REJECTED);
+  const task_id = taskIdOf(f, p);
   const task = taskOf(f, task_id);
   f.changes.delete(task_id);
   f.check_rounds.delete(task_id);
@@ -722,7 +763,7 @@ function onStagingReady(f: Feature): Action[] {
 
 /** Run a reviewer (`reviewText`: what it is asked). */
 function review(f: Feature, role: Role): Action[] {
-  f.state = role === Role.QUALITY_ASSURANCE ? State.QA : State.SECURITY;
+  f.state = reviewState(role);
   return [new RunAgent(role, reviewText(f, role))];
 }
 
@@ -732,7 +773,7 @@ function review(f: Feature, role: Role): Action[] {
  * them, a person decides instead of a halt.
  */
 function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
-  const p = payload<Finished>(e);
+  const p = payloadOf(e, EventKind.AGENT_FINISHED);
   const role = asRole(p.role);
   const report = p.output as Review;
   f.reports.push([String(role), report]);
@@ -792,11 +833,11 @@ function onBugsConfirmed(f: Feature): Action[] {
 /** The human disagrees: the reviewer that filed the findings looks again with why. */
 function onBugsRejected(f: Feature, e: Event): Action[] {
   const role = asRole(f.findings_by);
-  f.state = role === Role.QUALITY_ASSURANCE ? State.QA : State.SECURITY;
+  f.state = reviewState(role);
   return [
     new RunAgent(
       role,
-      `Review again. The human disagrees with these findings: ${payload<Answered>(e).reason}\n${dump(f.findings)}`,
+      `Review again. The human disagrees with these findings: ${payloadOf(e, EventKind.REJECTED).reason}\n${dump(f.findings)}`,
     ),
   ];
 }
@@ -812,7 +853,10 @@ function onDeployed(f: Feature): Action[] {
 }
 
 function onDoneRejected(f: Feature, e: Event): Action[] {
-  return halt(f, `deploy declined: ${payload<Answered>(e).reason || "no reason given"}`);
+  return halt(
+    f,
+    `deploy declined: ${payloadOf(e, EventKind.REJECTED).reason || "no reason given"}`,
+  );
 }
 
 const HANDLERS = new Map<string, Handler>([

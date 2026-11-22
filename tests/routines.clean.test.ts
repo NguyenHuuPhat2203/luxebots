@@ -7,7 +7,7 @@ import { which } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
+import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { kindOf, Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
@@ -38,7 +38,7 @@ test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", asy
     {},
   );
   const notes: string[] = [];
-  const routines = new Routines(file, tmp, brain, orch, (t) => notes.push(t));
+  const routines = new Routines(file, tmp, brain, orch, null, new Links(), (t) => notes.push(t));
   const r = routines.items[0];
   assert.equal(kindOf(r), "memory");
   assert.equal(routines.status()[0].kind, "memory");
@@ -64,7 +64,16 @@ test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
     new FakeHumanChannel(),
     {},
   );
-  const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, () => {});
+  const links = new Links();
+  const routines = new Routines(
+    path.join(tmp, "routines.json"),
+    tmp,
+    brain,
+    orch,
+    null,
+    links,
+    () => {},
+  );
   await routines.command("report daily 17:30 write it");
   await routines.run(routines.items[0]);
   const told = brain.requests[0].instruction;
@@ -96,7 +105,7 @@ test("test_the_routine_list_and_the_cost_line_print_an_exact_tie_the_same_way", 
     new FakeHumanChannel(),
     {},
   );
-  const routines = new Routines(file, tmp, brain, orch, () => undefined);
+  const routines = new Routines(file, tmp, brain, orch, null, new Links(), () => undefined);
   const cost = (await routines.command("")).match(/\$\d+\.\d+/)?.[0];
   assert.equal(cost, "$0.062");
   assert.ok(costLine({ cost_usd: 0.0625, tokens: 0, duration_ms: 0 }).startsWith(cost as string));

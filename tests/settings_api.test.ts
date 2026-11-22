@@ -170,7 +170,7 @@ test("test_a_line_outside_the_area_is_a_400_and_runs_nothing", async () => {
     assert.equal((await post(server.url, "/api/settings", { command: 7 })).status, 400);
     assert.equal((await post(server.url, "/api/settings", {})).status, 400);
     assert.deepEqual(
-      project.orch.settings.describe(),
+      project.settings.describe(),
       "no overrides: every role uses the model picked in the composer",
     );
     assert.deepEqual(project.routines?.status(), []);

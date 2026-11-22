@@ -19,9 +19,11 @@ import { FILE, Flow } from "../flow.ts";
 import { memoryFile, memoryFiles, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { ASK_ONLY } from "../lobby.ts";
+import type { Graph } from "../memory.ts";
 import { exportVault } from "../memory_export.ts";
 import type { Orchestrator } from "../orchestrator/service.ts";
 import { waitingGate } from "../orchestrator/state.ts";
+import type { Roster } from "../roster.ts";
 import type { Routines } from "../routines.ts";
 import { ALIASES, type Settings, TTLS } from "../settings.ts";
 import * as stats from "../stats.ts";
@@ -179,6 +181,8 @@ const words = (text: string): string[] => text.split(/\s+/).filter(Boolean);
 export class Commands {
   private readonly auth: ClaudeAuth;
   private readonly settings: Settings;
+  private readonly roster: Roster;
+  private readonly memoryGraph: Graph | null;
   private readonly context: Context;
   private readonly orch: Orchestrator;
   private readonly notify: (chat: string, text: string) => Promise<void>;
@@ -207,6 +211,8 @@ export class Commands {
   constructor(
     auth: ClaudeAuth,
     settings: Settings,
+    roster: Roster,
+    memory: Graph | null,
     context: Context,
     orch: Orchestrator,
     say: (chat: string, text: string) => Promise<void>,
@@ -224,6 +230,8 @@ export class Commands {
   ) {
     this.auth = auth;
     this.settings = settings;
+    this.roster = roster;
+    this.memoryGraph = memory;
     this.context = context;
     this.orch = orch;
     this.notify = say;
@@ -384,10 +392,10 @@ export class Commands {
       case "/agents": {
         const [sub, role] = partition(arg);
         if (sub === "copy") {
-          const dst = this.orch.roster.copyTemplate(role.trim());
+          const dst = this.roster.copyTemplate(role.trim());
           return say(`copied to ${dst}: edit SOUL.md / BEHAVIOR.md there; it is live now`);
         }
-        return say(this.orch.roster.describe());
+        return say(this.roster.describe());
       }
       case "/settings":
         return this.settingsCmd(words(arg), say);
@@ -452,9 +460,9 @@ export class Commands {
     if (kit?.readonly) return say(ASK_ONLY);
     if (n.length !== 1) return say(STEER_USAGE);
     const p = this.steer.proposal(n[0]);
-    if (this.orch.memory) {
+    if (this.memoryGraph) {
       const file = p.kind === "rule" ? "CLAUDE.md" : FILE;
-      this.orch.memory.harness.steered(p.kind, p.problem, p.proposal, file);
+      this.memoryGraph.harness.steered(p.kind, p.problem, p.proposal, file);
     }
     await this.develop(chat, this.steer.request(n[0]), kit);
   }
@@ -493,7 +501,7 @@ export class Commands {
    * `export` writes an Obsidian vault.
    */
   private memory(arg: string): string {
-    const g = this.orch.memory;
+    const g = this.memoryGraph;
     const [sub, restRaw] = partition(arg.trim());
     const rest = restRaw.trim();
     // ponytail: ASCII digits only; Python's `\d` and int() also take other Unicode digits

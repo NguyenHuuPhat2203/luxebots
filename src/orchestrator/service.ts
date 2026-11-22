@@ -2,46 +2,31 @@
  * Orchestrator service: event in → persist → step → execute actions → events out.
  *
  * Per-feature lock keeps a feature's events ordered; different features run concurrently.
- * Only the gated flow lives here: lobby chat is `lobby`, context windows are `context`.
+ * Only the gated flow lives here: an agent job is `AgentRunner`, lobby chat is `lobby`,
+ * context windows are `context`.
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type Agent, AgentError, type AgentOptions, agent } from "../agents.ts";
-import { isAbort, Lock, sleep } from "../aio.ts";
+import { Lock } from "../aio.ts";
 import { Background } from "../background.ts";
-import { type Brain, BrainError } from "../brain.ts";
-import { Browser, BrowserError, NOTE } from "../browser.ts";
+import type { Brain } from "../brain.ts";
 import * as checks from "../checks.ts";
-import { errorText, fixed, isOSError, type Json, pyG, pyRepr, ValueError } from "../compat.ts";
-import {
-  CODER_ROLES,
-  type Effort,
-  newTask,
-  Plan,
-  planToDict,
-  Role,
-  type Task,
-  type Toolkit,
-  type TraceEvent,
-} from "../domain.ts";
-import { type CheckResult, FILE, type Flow, OLD_FILE } from "../flow.ts";
+import { isOSError, type Json, pyRepr, ValueError } from "../compat.ts";
+import { type Effort, Role, type Toolkit, type TraceEvent } from "../domain.ts";
+import type { CheckResult, Flow } from "../flow.ts";
 import { home, projectDir } from "../home.ts";
-import { type Graph, type HarnessMemory, Who } from "../memory.ts";
-import { memoryTools } from "../memory_tools.ts";
-import { mapOf } from "../repo.ts";
+import type { Graph, HarnessMemory } from "../memory.ts";
 import { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
-import { signals, Undo } from "../undo.ts";
 import type { RateLimit } from "../wire.ts";
 import type { HumanChannel } from "./ports.ts";
 import { PATH, record } from "./record.ts";
-import { criterionLine } from "./slips.ts";
+import { AgentRunner, cutOff, type Sleep } from "./runner.ts";
 import {
   type Action,
   By,
-  type Change,
   DEFAULT_LIMITS,
   type Event,
   EventKind,
@@ -50,72 +35,13 @@ import {
   inFlight,
   type Limits,
   newEvent,
-  type Review,
-  RunAgent,
-  type RunRecord,
+  type Payloads,
   State,
   step,
   title,
   waitingGates,
 } from "./state.ts";
 import { type EventStore, Links } from "./store.ts";
-
-// Added to the instruction of an agent run that a restart cut off.
-const CUT_OFF =
-  "\n\n(The harness restarted while you were on this. Whatever you already wrote is still" +
-  " on disk: read what is in place before you redo any of it.)";
-// Added once to a coder's instruction when its run is tried again (it failed or was stopped).
-const RETRY =
-  "\n\n(Your last attempt on this ended early. Whatever it already wrote is still on disk:" +
-  " read what is in place before you redo any of it.)";
-// Added to an agent's first turn in a feature (`repo.mapOf`).
-const MAP =
-  "\n\nThe repository's files, listed by the harness (no need to list folders yourself;" +
-  " ignored files such as dependencies are left out):\n```\n{files}\n```";
-
-/**
- * What keeps a change at its gate for a human even when it could pass on its own (the
- * repo's `[change_gate]` on every file the task wrote, what its diff shows), and what is
- * only worth knowing. A change made with an editor's tools has no kept copies: no diff.
- */
-function marks(repo: string, files: string[], kept: Undo | null): Pick<Change, "held" | "hints"> {
-  let [held, hints] = kept ? signals(kept.diffs()) : [[], []];
-  try {
-    held = [...checks.load(repo).change_gate.held(files), ...held]; // a broken file is on the slip already, as checks
-  } catch (e) {
-    if (!(e instanceof ValueError)) throw e;
-  }
-  const out: Pick<Change, "held" | "hints"> = {};
-  if (held.length > 0) out.held = held;
-  if (hints.length > 0) out.hints = hints;
-  return out;
-}
-
-/** What `brief` prepares for an agent job: the task as told, what the harness keeps, whether it resumes. */
-interface Brief {
-  task: Task;
-  /** a coder's files as they were before the task (null: no undo for this run) */
-  kept: Undo | null;
-  /** the agent has a session to resume */
-  resumed: boolean;
-}
-
-/** One agent run: its output, cost, the screenshots it took (null: no browser was lent), the agent, when it began (epoch seconds). */
-interface Ran {
-  output: unknown;
-  cost: number;
-  shots: string[] | null;
-  agent: Agent<unknown>;
-  start: number;
-}
-
-/** A review's output with only what has its screenshot counted as seen in the app. */
-function onlySeen(report: Review, seen: readonly string[]): object {
-  const verified = report.verified
-    .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
-    .filter((v) => seen.includes(v.shot));
-  return { ...report, shots: seen, verified };
-}
 
 /**
  * Python's `copy.deepcopy` for a feature: Maps, Sets, arrays and plain objects copied, class
@@ -148,6 +74,8 @@ interface OrchestratorOptions {
   memory?: Graph | null;
   /** Company server (see `Orchestrator.pinned`). */
   pinned?: boolean;
+  /** Waits out an agent's retry back-off and the quota window; a test passes one that does not wait. */
+  sleep?: Sleep;
 }
 
 interface StartOptions {
@@ -168,45 +96,30 @@ interface DecideOptions {
 }
 
 export class Orchestrator {
-  readonly memory: Graph | null;
   readonly background: Background;
-  readonly settings: Settings;
-  readonly roster: Roster;
+  /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
+  readonly shots: string | null;
+
+  private readonly store: EventStore;
+  private readonly sessions: SessionStore;
+  private readonly human: HumanChannel;
+  private readonly repos: Partial<Record<Role, string>>;
+  private readonly limits: Limits;
+  private readonly onState: OrchestratorOptions["onState"];
+  private readonly memory: Graph | null;
   /**
    * Request origin rules the tools: a feature last started/decided from an editor chat
    * runs its agents with that editor's tools (`links.editor`: feature -> chat;
    * `useEditor`: chat -> its Toolkit, set by the server). Else: built-ins.
    */
-  readonly links: Links;
-  /**
-   * Company server: a feature keeps the editor chat that started it, wherever its
-   * gates are answered (there are no built-ins to move to).
-   */
-  readonly pinned: boolean;
-  /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
-  readonly shots: string | null;
-
-  private readonly store: EventStore;
-  private readonly brain: Brain;
-  private readonly sessions: SessionStore;
-  private readonly human: HumanChannel;
-  private readonly repos: Partial<Record<Role, string>>;
-  private readonly limits: Limits;
-  private readonly onTrace: OrchestratorOptions["onTrace"];
-  private readonly onState: OrchestratorOptions["onState"];
-  /** chat -> the tools its editor lends; set once the server has its editor endpoint */
-  private editorKit: ((chat: string) => Toolkit | null) | null = null;
-  /** last RateLimitEvent seen, any agent */
-  private limit: RateLimit | null = null;
+  private readonly links: Links;
+  private readonly _pinned: boolean;
+  private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
   /** feature -> agent and event jobs in flight */
   private readonly _running = new Map<string, number>();
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
-  /** one run of the repo's checks at a time */
-  private readonly checking = new Lock();
-  /** one app of the repo at a time: they share its port */
-  private readonly staging = new Lock();
   /**
    * feature -> (the store's mark when it was built, its state): replayed only when the
    * log has moved past what this process has seen.
@@ -223,29 +136,57 @@ export class Orchestrator {
   ) {
     this.store = store;
     this.memory = opts.memory ?? null;
-    this.brain = brain;
     this.sessions = sessions;
     this.human = human;
     this.repos = repos;
     this.limits = opts.limits ?? DEFAULT_LIMITS;
-    this.onTrace = opts.onTrace ?? null;
     this.onState = opts.onState ?? null;
-    this.pinned = opts.pinned ?? false;
+    this._pinned = opts.pinned ?? false;
     this.background = opts.background ?? new Background();
-    this.settings = opts.settings ?? new Settings(path.join(home(), "settings.json"));
-    this.roster = opts.roster ?? new Roster();
     this.links = opts.links ?? new Links();
     this.shots = opts.shots ?? null;
+    this.runner = new AgentRunner({
+      brain,
+      sessions,
+      roster: opts.roster ?? new Roster(),
+      settings: opts.settings ?? new Settings(path.join(home(), "settings.json")),
+      memory: this.memory,
+      links: this.links,
+      repos,
+      limits: this.limits,
+      shots: this.shots,
+      pinned: this._pinned,
+      notify: (fid, text) => human.notify(fid, text),
+      feature: (fid) => this.feature(fid),
+      onTrace: opts.onTrace ?? null,
+      sleep: opts.sleep,
+    });
+  }
+
+  /**
+   * Company server: a feature keeps the editor chat that started it, wherever its
+   * gates are answered (there are no built-ins to move to).
+   */
+  get pinned(): boolean {
+    return this._pinned;
   }
 
   /** From now on a feature started from an editor chat runs its agents with `kit(chat)`'s tools. */
   useEditor(kit: (chat: string) => Toolkit | null): void {
-    this.editorKit = kit;
+    this.runner.useEditor(kit);
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
   rateLimit(): RateLimit | null {
-    return this.limit;
+    return this.runner.rateLimit();
+  }
+
+  /**
+   * The repo's declared checks, one run at a time in the whole project (a coder's change
+   * and the lobby developer's turn share it).
+   */
+  runChecks(repo: string, declared: checks.Checks, signal?: AbortSignal): Promise<CheckResult[]> {
+    return this.runner.runChecks(repo, declared, signal);
   }
 
   /** The id of every feature of this project, oldest first. */
@@ -259,10 +200,10 @@ export class Orchestrator {
   }
 
   /**
-   * The feature's state as its log says. Shared, not copied: read it, never change it
-   * (`handle` steps a copy and keeps that).
+   * The feature's state as its log says. Shared, not copied: `Readonly` says what the
+   * callers may do (`handle` steps a copy and keeps that).
    */
-  feature(feature_id: string): Feature {
+  feature(feature_id: string): Readonly<Feature> {
     const mark = this.store.mark(feature_id);
     let hit = this._features.get(feature_id);
     if (hit === undefined || hit[0][0] !== mark[0] || hit[0][1] !== mark[1]) {
@@ -274,7 +215,7 @@ export class Orchestrator {
   }
 
   /** Every feature of this project, oldest first. */
-  features(): Feature[] {
+  features(): Readonly<Feature>[] {
     return this.store.featureIds().map((fid) => this.feature(fid));
   }
 
@@ -299,20 +240,13 @@ export class Orchestrator {
   async resume(): Promise<number> {
     this.rememberAll();
     let started = 0;
-    for (const fid of this.pinned ? [] : this.store.featureIds()) {
+    for (const fid of this._pinned ? [] : this.store.featureIds()) {
       const actions = inFlight(fid, this.store.load(fid), this.limits);
       if (actions.length === 0 || this.running(fid)) continue;
       const names = actions.map((a) => (a.kind === "run_agent" ? a.role : a.kind)).join(", ");
       await this.human.notify(fid, `picking up after a restart: ${names}`);
       const feature = this.feature(fid);
-      for (let a of actions) {
-        if (a.kind === "run_agent") {
-          // A reject's undo ran when the rework started: again, it would undo
-          // the rework's own writes.
-          a = new RunAgent(a.role, a.instruction + CUT_OFF, a.task_id, false);
-        }
-        await this.execute(feature, a);
-      }
+      for (const a of actions) await this.execute(feature, a.kind === "run_agent" ? cutOff(a) : a);
       started += actions.length;
     }
     return started;
@@ -365,7 +299,7 @@ export class Orchestrator {
    */
   private remember(
     h: HarnessMemory,
-    f: Feature,
+    f: Readonly<Feature>,
     before: number,
     planned = false,
     settle = true,
@@ -399,16 +333,6 @@ export class Orchestrator {
   }
 
   /**
-   * What the human wrote to this feature: its request and every reason they gave at a
-   * gate (the words a `said` fact may quote).
-   */
-  private heard(feature_id: string): string {
-    const f = this.feature(feature_id);
-    const said = f.decisions.filter((d) => d.by === By.HUMAN && d.reason).map((d) => d.reason);
-    return [f.request, ...said].join("\n");
-  }
-
-  /**
    * The files a feature's tasks kept for an undo: none is coming once it is deployed,
    * or when it starts over.
    */
@@ -422,9 +346,9 @@ export class Orchestrator {
    * A deployed feature leaves its record in the repo (see `record`). Not on a company
    * server: the repo is not on this disk.
    */
-  private async record(f: Feature): Promise<void> {
+  private async record(f: Readonly<Feature>): Promise<void> {
     const repo = this.repos[Role.TECH_LEAD];
-    if (repo === undefined || this.pinned) return;
+    if (repo === undefined || this._pinned) return;
     const rel = PATH.replace("{id}", f.id);
     try {
       mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
@@ -438,49 +362,6 @@ export class Orchestrator {
   }
 
   /**
-   * The repo's declared checks on a coder's change -> (their results, whether the
-   * repo lets a change that passes them skip its gate). A change that edits the checks
-   * file gets none run and keeps its gate: a check is a command, and a coder has no
-   * shell until a human has read what it wrote there.
-   */
-  private async checks(
-    feature_id: string,
-    repo: string,
-    files: readonly string[],
-  ): Promise<[CheckResult[], boolean]> {
-    let declared: checks.Checks;
-    try {
-      declared = checks.load(repo);
-    } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
-      return [[{ name: "checks", ok: null, output: e.message }], false];
-    }
-    const edited = files.map((f) => f.replaceAll("\\", "/").toLowerCase());
-    if (edited.some((f) => f === FILE || f === OLD_FILE)) {
-      const said = `this change edits ${FILE}: not run, the gate stays`;
-      return [[{ name: "checks", ok: null, output: said }], false];
-    }
-    if (declared.commands.size === 0) return [[], false];
-    await this.human.notify(
-      feature_id,
-      `running checks: ${[...declared.commands.keys()].join(", ")}`,
-    );
-    return [await this.runChecks(repo, declared), declared.auto_approve_change];
-  }
-
-  /**
-   * The repo's declared checks, one run at a time in the whole project: a coder's and
-   * the lobby developer's would share a port, a database, a build folder.
-   */
-  async runChecks(
-    repo: string,
-    declared: checks.Checks,
-    signal?: AbortSignal,
-  ): Promise<CheckResult[]> {
-    return this.checking.run(() => checks.run(repo, declared, signal), signal);
-  }
-
-  /**
    * An agent, staging or deploy job of this feature is in flight in this process (after a
    * restart: once `resume` has started its cut-off work again).
    */
@@ -489,7 +370,7 @@ export class Orchestrator {
   }
 
   /** The chat's features, latest touched first; a chat with none: every feature, newest first. */
-  chatFeatures(chat: string): Feature[] {
+  chatFeatures(chat: string): Readonly<Feature>[] {
     const mine = this.links.features(chat);
     const ids = mine.length > 0 ? mine : [...this.store.featureIds()].reverse();
     return ids.map((fid) => this.feature(fid));
@@ -524,7 +405,7 @@ export class Orchestrator {
     }
     const fid = randomBytes(4).toString("hex");
     this.links.touch(chat, fid, editor);
-    const payload: Json = { request, bypass, model, effort };
+    const payload: Payloads["requested"] = { request, bypass, model, effort };
     if (picked) {
       payload.flow = {
         name: flow || "default",
@@ -555,14 +436,14 @@ export class Orchestrator {
       return null;
     }
     const [gate, task_id] = at ?? waiting[0];
-    if (this.pinned) {
+    if (this._pinned) {
       // the feature keeps the chat that started it
     } else if (chat === null) {
       this.links.web(feature_id);
     } else {
       this.links.touch(chat, feature_id, editor);
     }
-    const payload: Json = { gate, task_id, reason };
+    const payload: Payloads["approved"] = { gate, task_id, reason };
     if (output !== null) payload.output = output;
     const kind = approved ? EventKind.APPROVED : EventKind.REJECTED;
     await this.handle(newEvent(feature_id, kind, payload));
@@ -580,34 +461,19 @@ export class Orchestrator {
       for (const job of live) job.abort();
       await Promise.allSettled(live.map((job) => job.promise));
     }
-    const events = this.store.load(feature_id);
-    const request = events.find((e) => e.kind === EventKind.REQUESTED)?.payload ?? null;
+    const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
     this.sessions.clearAll(feature_id);
     this.store.delete(feature_id);
     this._features.delete(feature_id);
     this.dropUndo(feature_id);
     if (this.memory) this.memory.harness.dropFeature(feature_id);
-    if (request === null) return false;
-    await this.handle(newEvent(feature_id, EventKind.REQUESTED, request));
+    if (first === undefined) return false;
+    await this.handle(first);
     return true;
   }
 
   async waitIdle(): Promise<void> {
     await this.background.waitIdle();
-  }
-
-  /** Model precedence: /settings override for the role > the feature's pick. */
-  task(feature_id: string, instruction: string, role: Role): Task {
-    const f = this.feature(feature_id);
-    const o = this.settings.role(role);
-    const cwd = this.repos[role] ?? process.cwd();
-    return newTask({
-      feature_id,
-      instruction,
-      cwd,
-      model: o.model || f.model,
-      effort: o.effort || f.effort,
-    });
   }
 
   private live(feature_id: string): { abort(): void; promise: Promise<void> }[] {
@@ -632,14 +498,12 @@ export class Orchestrator {
     mine.add(handle);
   }
 
-  private async execute(feature: Feature, action: Action): Promise<void> {
+  private async execute(feature: Readonly<Feature>, action: Action): Promise<void> {
     const fid = feature.id;
     switch (action.kind) {
-      case "run_agent": {
-        const { role, instruction, task_id, undo } = action;
-        this.spawn(fid, (signal) => this.runAgent(fid, role, instruction, task_id, undo, signal));
+      case "run_agent":
+        this.spawn(fid, async (signal) => this.handle(await this.runner.run(fid, action, signal)));
         break;
-      }
       case "ask_human": {
         let text = action.text;
         const more = this.memory ? this.memory.harness.pendingText(fid, action.task_id) : "";
@@ -647,7 +511,7 @@ export class Orchestrator {
         await this.human.ask(fid, action.gate, text, action.task_id, action.data);
         break;
       }
-      // Nothing outside to wait for: QA starts the repo's own app for its run (`inApp`), and
+      // Nothing outside to wait for: QA starts the repo's own app for its run (`AgentRunner`), and
       // a deploy is a human's act. Both are done as soon as their job runs; the job keeps
       // the feature counted as busy until the event is handled.
       case "staging":
@@ -664,338 +528,5 @@ export class Orchestrator {
         throw new Error(`unhandled action ${JSON.stringify(unreachable)}`);
       }
     }
-  }
-
-  /** Subscription quota hit: sleep until the window resets instead of burning retries. */
-  private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<void> {
-    const rl = this.limit;
-    if (rl?.status === "rejected" && rl.resets_at) {
-      const wait = rl.resets_at - Date.now() / 1000;
-      if (wait > 0) {
-        await this.human.notify(
-          feature_id,
-          `rate limit hit (${rl.type}); waiting ${fixed(wait / 60, 0)} min`,
-        );
-        await sleep(wait * 1000, signal);
-      }
-    }
-  }
-
-  /** `extra`: what only this run has (a browser's tools, the undo's `beforeWrite`). */
-  private agent(
-    role: Role,
-    feature_id = "",
-    task_id: string | null = null,
-    extra: Pick<AgentOptions, "functions" | "beforeWrite"> = {},
-  ): Agent<unknown> {
-    const [name, prompt] = this.roster.persona(role);
-    const chat = this.links.editor(feature_id);
-    const kit = chat && this.editorKit ? this.editorKit(chat) : null;
-    const who = new Who(role, {
-      feature: feature_id,
-      task: task_id,
-      pending: true,
-      heard: () => this.heard(feature_id),
-    });
-    const remembering = this.memory
-      ? memoryTools(this.memory.agents, who, !kit?.readonly, null)
-      : [];
-    return agent(role, this.brain, this.sessions, {
-      name,
-      prompt,
-      kit,
-      subagents: role === Role.TECH_LEAD ? this.roster.team() : undefined,
-      cacheTtl: this.settings.cacheTtl(),
-      functions: [...remembering, ...(extra.functions ?? [])],
-      beforeWrite: extra.beforeWrite,
-    });
-  }
-
-  /**
-   * The app to start for this run: QA's, when the repo declares one. Not on a company
-   * server: neither the repo nor its app is on this machine.
-   */
-  private stage(role: Role, repo: string): checks.Staging | null {
-    if (role !== Role.QUALITY_ASSURANCE || this.pinned || this.shots === null) return null;
-    try {
-      return checks.load(repo).staging;
-    } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
-      return null;
-    }
-  }
-
-  /**
-   * One agent run. QA gets the repo's app, running for as long as its run, and a browser on
-   * it (`inApp`); an app or a browser that does not start is said and QA reads only.
-   */
-  private async run(
-    feature_id: string,
-    role: Role,
-    task: Task,
-    trace: (ev: TraceEvent) => void,
-    keep: ((file: string) => void) | null,
-    task_id: string | null,
-    signal: AbortSignal,
-  ): Promise<Ran> {
-    const start = Date.now() / 1000;
-    const stage = this.stage(role, task.cwd);
-    if (stage !== null && this.shots !== null) {
-      const app = { feature_id, role, task_id, stage, shots: this.shots };
-      const ran = await this.inApp(app, task, trace, signal);
-      if (ran !== null) return { ...ran, start };
-    }
-    const a = this.agent(role, feature_id, task_id, { beforeWrite: keep });
-    const [output, cost] = await a.run(task, trace, signal);
-    return { output, cost, shots: null, agent: a, start };
-  }
-
-  /**
-   * QA's run in the repo's app, kept up for as long as the run, with a browser on it ->
-   * null when the app or the browser does not start (said). `shots`: where its screenshots go.
-   */
-  private async inApp(
-    app: {
-      feature_id: string;
-      role: Role;
-      task_id: string | null;
-      stage: checks.Staging;
-      shots: string;
-    },
-    task: Task,
-    trace: (ev: TraceEvent) => void,
-    signal: AbortSignal,
-  ): Promise<Omit<Ran, "start"> | null> {
-    const { feature_id, role, task_id, stage } = app;
-    const criteria = this.feature(feature_id).spec?.acceptance_criteria ?? [];
-    const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
-    const asked = {
-      ...task,
-      instruction: `${task.instruction}${NOTE}Acceptance criteria by number:\n${numbered}`,
-    };
-    const browsing = async (): Promise<Omit<Ran, "start">> => {
-      const browser = await Browser.open(stage.url, path.join(app.shots, feature_id));
-      try {
-        const a = this.agent(role, feature_id, task_id, { functions: browser.tools() });
-        const [output, cost] = await a.run(asked, trace, signal);
-        return { output, cost, shots: browser.shots, agent: a };
-      } finally {
-        await browser.stop();
-      }
-    };
-    return this.staging.run(async () => {
-      try {
-        return await checks.serve(task.cwd, stage, browsing, signal);
-      } catch (e) {
-        if (!(e instanceof checks.StagingError || e instanceof BrowserError)) throw e;
-        await this.human.notify(feature_id, `QA reads only, the app was not started: ${e.message}`);
-        return null;
-      }
-    });
-  }
-
-  /**
-   * A rejected change undone -> what its coder is told about it; the human is told
-   * which files were put back.
-   */
-  private async putBack(feature_id: string, task_id: string, kept: Undo): Promise<string> {
-    const [put, left] = kept.restore();
-    if (put.length === 0 && left.length === 0) {
-      // nothing kept: an editor's tools made it, or nothing changed
-      return "\n\n(Your rejected change is still in the files: change what it asks for.)";
-    }
-    const said: string[] = [];
-    if (put.length > 0) said.push(`${put.join(", ")} put back as before the task`);
-    if (left.length > 0) said.push(`${left.join(", ")} left as is (changed after the coder's run)`);
-    await this.human.notify(feature_id, `change (task ${task_id}) undone: ${said.join("; ")}`);
-    let told = `The harness undid your rejected change: ${put.join(", ") || "no file"} back as`;
-    told += " they were before this task.";
-    if (left.length > 0) {
-      told += ` ${left.join(", ")} changed after your run, so they were left as they are.`;
-    }
-    return `\n\n(${told} Read what is there now before you start.)`;
-  }
-
-  /**
-   * One agent job: what the agent is told (`brief`), the run, tried again when the provider
-   * fails; `finished` turns what a run returns into an event.
-   */
-  private async runAgent(
-    feature_id: string,
-    role: Role,
-    instruction: string,
-    task_id: string | null,
-    undo: boolean,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const trace = (ev: TraceEvent): void => {
-      if (ev.kind === "rate_limit") this.limit = ev.input as RateLimit | null;
-      if (this.onTrace) this.onTrace(feature_id, role, ev);
-    };
-    const told = await this.brief(feature_id, role, instruction, task_id, undo);
-    const { kept } = told;
-    let task = told.task;
-    const backoff = this.limits.retry_backoff_s;
-    const meta = { role, task_id };
-    for (const [attempt, delay] of [...backoff, null].entries()) {
-      let ran: Ran;
-      try {
-        await this.waitRateLimit(feature_id, signal);
-        const keep = kept ? (file: string) => kept.keep(file) : null;
-        ran = await this.run(feature_id, role, task, trace, keep, task_id, signal);
-      } catch (e) {
-        if (isAbort(e)) throw e;
-        const reason = errorText(e);
-        // Provider-side failures (rate limit, auth flag, crash) are usually transient,
-        // and so is a run stopped for showing no sign of work (`Agent.idleS`). Bad
-        // output or a parse error is not retried: halt.
-        if (!(e instanceof AgentError || e instanceof BrainError) || delay === null) {
-          await this.handle(newEvent(feature_id, EventKind.AGENT_FAILED, { ...meta, reason }));
-          return;
-        }
-        const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${pyG(delay)}s`;
-        await this.human.notify(feature_id, note);
-        await sleep(delay * 1000, signal);
-        if (CODER_ROLES.has(role) && !task.instruction.includes(RETRY)) {
-          task = { ...task, instruction: task.instruction + RETRY };
-        }
-        continue;
-      }
-      await this.finished(feature_id, role, task_id, task, told, ran);
-      return;
-    }
-  }
-
-  /**
-   * What the agent is told beyond its instruction (a rejected change's undo, the repo's
-   * files on a first turn, what the memory holds) and what the harness keeps for the run:
-   * a coder's task keeps each file it writes as it was before, until the change is decided
-   * (a Reject puts them back before the rework starts). `resumed`: it has a session.
-   */
-  private async brief(
-    feature_id: string,
-    role: Role,
-    instruction: string,
-    task_id: string | null,
-    undo: boolean,
-  ): Promise<Brief> {
-    let task = this.task(feature_id, instruction, role);
-    let kept: Undo | null = null;
-    if (CODER_ROLES.has(role) && task_id && !this.pinned) {
-      kept = new Undo(path.join(projectDir(task.cwd), "undo", feature_id, task_id), task.cwd);
-      if (undo) {
-        const told = await this.putBack(feature_id, task_id, kept);
-        task = { ...task, instruction: task.instruction + told };
-      }
-    }
-    const resumed = this.sessions.get(feature_id, role) !== null;
-    if (!resumed && this.repos[role] !== undefined && !this.pinned) {
-      // A first turn gets the repo's files listed: one map instead of each agent
-      // listing folders with tools (kept while the files stay the same).
-      const files = await mapOf(task.cwd);
-      task = { ...task, instruction: task.instruction + MAP.replace("{files}", () => files) };
-    }
-    const block = this.recalled(feature_id, role, task_id, undo, resumed);
-    if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
-    return { task, kept, resumed };
-  }
-
-  /** What the memory tells a run before it starts (`AgentMemory.briefFiles` and `briefRequest`); "" when nothing. */
-  private recalled(
-    feature_id: string,
-    role: Role,
-    task_id: string | null,
-    undo: boolean,
-    resumed: boolean,
-  ): string {
-    if (!this.memory) return "";
-    const f = this.feature(feature_id);
-    const who = new Who(role, { feature: feature_id, task: task_id });
-    if (CODER_ROLES.has(role)) {
-      if (!task_id || f.touched.has(task_id) || undo) return "";
-      const planned = f.plan ? f.plan.tasks : [];
-      return this.memory.agents.briefFiles(who, planned.find((t) => t.id === task_id)?.files ?? []);
-    }
-    return resumed
-      ? ""
-      : this.memory.agents.briefRequest(who, `${f.spec?.title ?? ""}\n${f.request}`);
-  }
-
-  /**
-   * A run that ended well becomes the event the flow goes on from: the output as a plain
-   * object, a review's `verified` cut to what has its screenshot, a coder's change with the
-   * repo's checks run on it and what keeps it at its gate.
-   */
-  private async finished(
-    feature_id: string,
-    role: Role,
-    task_id: string | null,
-    task: Task,
-    brief: Brief,
-    ran: Ran,
-  ): Promise<void> {
-    const { output, cost, shots, agent: a, start } = ran;
-    const run = await this.runRecord(feature_id, a, task, brief.resumed, start);
-    // `asdict(output)`: the plan is a class, the other outputs are plain objects
-    const body = output instanceof Plan ? planToDict(output) : { ...(output as object) };
-    let out: object = body;
-    const extra: { run: RunRecord; auto?: boolean } = { run };
-    if (Object.hasOwn(body, "verified")) out = onlySeen(body as Review, shots ?? []);
-    if (CODER_ROLES.has(role) && (body as Change).status === "changed") {
-      const change = body as Change;
-      const [results, auto] = await this.checks(feature_id, task.cwd, change.files);
-      const before = this.feature(feature_id).touched.get(task_id ?? "") ?? [];
-      const files = [...new Set([...before, ...change.files])];
-      out = {
-        ...change,
-        ...(results.length > 0 && { checks: results }),
-        ...marks(task.cwd, files, brief.kept),
-      };
-      if (results.length > 0) extra.auto = auto;
-    }
-    brief.kept?.seal();
-    const payload = { role, task_id, output: out, cost_usd: cost, ...extra };
-    await this.handle(newEvent(feature_id, EventKind.AGENT_FINISHED, payload));
-  }
-
-  /**
-   * What the run used (`Feature.runs`). A resumed session that comes back on another
-   * model or another set of built-in tools has its conversation read again without the
-   * prompt cache: said, so the price of that turn is not a mystery.
-   */
-  private async runRecord(
-    feature_id: string,
-    a: Agent<unknown>,
-    task: Task,
-    resumed: boolean,
-    start: number,
-  ): Promise<RunRecord> {
-    const last = this.feature(feature_id).runs.findLast((r) => r.role === a.role);
-    const tools = [...a.tools];
-    const changed: string[] = [];
-    if (resumed && last) {
-      if (last.model !== task.model) changed.push(`model (${last.model} → ${task.model})`);
-      if (JSON.stringify(last.tools) !== JSON.stringify(tools)) {
-        const was = new Set<string>(last.tools);
-        const now = new Set(tools);
-        const apart = [...was]
-          .filter((t) => !now.has(t))
-          .concat([...now].filter((t) => !was.has(t)));
-        changed.push(`tools (${apart.sort().join(", ")})`);
-      }
-    }
-    if (changed.length > 0) {
-      const said = `${a.role} came back with other ${changed.join(" and ")}: its conversation was`;
-      await this.human.notify(feature_id, `${said} read again without the prompt cache`);
-    }
-    return {
-      start,
-      at: Date.now() / 1000,
-      resumed,
-      usage: a.usage,
-      model: task.model,
-      tools,
-      changed,
-    };
   }
 }

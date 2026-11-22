@@ -98,7 +98,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   });
 
   // Quota hit (the BA's run reports it): the plan waits for the reset instead of burning a retry.
-  const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" };
+  const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" as const };
   await orch.handle(newEvent("F5", EventKind.REQUESTED, req));
   await orch.waitIdle();
   assert.ok(human.notices[0][1].startsWith("rate limit hit"));
@@ -251,7 +251,9 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   // The state is kept between events, and a log written by someone else is still seen.
   assert.equal(orch.feature("F30"), f);
   assert.ok(f instanceof Feature);
-  store.append(newEvent("F30", EventKind.AGENT_FAILED, { role: "x", reason: "elsewhere" }));
+  store.append(
+    newEvent("F30", EventKind.AGENT_FAILED, { role: Role.AI_ENGINEER, reason: "elsewhere" }),
+  );
   assert.equal(orch.feature("F30").state, State.HALTED);
 });
 

@@ -8,7 +8,7 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 // the settings are private: a test edits them as inbox.json would, after mails were synced
 const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
@@ -83,7 +83,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   lobby.useInbox(inbox);
 
   async function ask(text: string, chat: string): Promise<void> {

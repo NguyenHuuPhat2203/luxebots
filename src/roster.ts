@@ -17,7 +17,7 @@
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadPersona, PERSONAS, promptFor, READ_TOOLS, TEAM } from "./agents.ts";
-import { comparePaths, isDir, ValueError } from "./compat.ts";
+import { comparePaths, ValueError } from "./compat.ts";
 import { asRole, newSubagent, Role, type Subagent } from "./domain.ts";
 import { home } from "./home.ts";
 
@@ -163,11 +163,11 @@ export class Roster {
 
   /** Duplicate a built-in persona into the roster so the human can edit it. */
   copyTemplate(role: string): string {
-    const src = path.join(PERSONAS, role);
-    const dst = path.join(this.path, role);
-    if (!isDir(src)) {
+    if (!ROLES.some((r) => r === role)) {
       throw new ValueError(`no template ${role}; templates: ${ROLES.join(", ")}`);
     }
+    const src = path.join(PERSONAS, role);
+    const dst = path.join(this.path, role);
     if (existsSync(dst)) {
       throw new ValueError(`${dst} already exists; edit it or delete it first`);
     }

@@ -8,8 +8,9 @@ import { classify, Lobby } from "../src/lobby.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { IT } from "../src/roster.ts";
+import { IT, Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
+import { lobbyDeps } from "./helpers.ts";
 
 const route = (department: string, flow = "none") =>
   newRoute({ department, flow, model: "sonnet", effort: "low" });
@@ -58,9 +59,13 @@ test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", asy
       throw new Error("persona unreadable");
     },
   };
-  orch.roster.department = () => broken as never;
-  orch.roster.departments = () => new Map([["legal", "law"]]);
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const roster = new Roster();
+  roster.department = () => broken as never;
+  roster.departments = () => new Map([["legal", "law"]]);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+    ...lobbyDeps(),
+    roster,
+  });
   await lobby.say("hi", { chat: "web:1" }).promise; // resolves: the turn does not reject
   assert.deepEqual(human.notices, [["web:1", "legal could not answer: persona unreadable"]]);
 });

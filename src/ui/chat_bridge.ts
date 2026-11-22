@@ -582,7 +582,7 @@ export abstract class ChatBridge<Id extends string | number> {
       }
       return;
     }
-    const chat = fid.startsWith(this.prefix) ? fid : fid ? p.orch.links.chat(fid) : null;
+    const chat = fid.startsWith(this.prefix) ? fid : fid ? p.links.chat(fid) : null;
     if (!chat?.startsWith(this.prefix)) return;
     const out = this.out(chat);
     const own = (msg.parent ?? null) === null ? msg.kind : null;

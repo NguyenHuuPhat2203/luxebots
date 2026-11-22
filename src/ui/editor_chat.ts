@@ -728,7 +728,7 @@ export class EditorEndpoint {
     // tool calls need an open response of this chat to go out through.
     const orch = p.orch;
     const follow = new Set(
-      tools.length > 0 ? orch.links.features(chat).filter((f) => orch.running(f)) : [],
+      tools.length > 0 ? p.links.features(chat).filter((f) => orch.running(f)) : [],
     );
     for (const t of stalled) for (const f of t.lines.fids) follow.add(f);
     const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);

@@ -13,12 +13,12 @@
  */
 import {
   CREW,
+  DepartmentAgent,
   DeskAgent,
   DeveloperAgent,
   newRoute,
   type Route,
   RouterAgent,
-  TechLeadAgent,
 } from "./agents.ts";
 import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
 import type { Background } from "./background.ts";
@@ -40,15 +40,15 @@ import {
 } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
 import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
-import { Who } from "./memory.ts";
+import { type Graph, Who } from "./memory.ts";
 import { memoryTools } from "./memory_tools.ts";
 import type { HumanChannel } from "./orchestrator/ports.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { isOpen, waitingGate } from "./orchestrator/state.ts";
 import { fingerprint } from "./repo.ts";
-import { IT } from "./roster.ts";
+import { IT, type Roster } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
-import { ALIASES } from "./settings.ts";
+import { ALIASES, type Settings } from "./settings.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
@@ -120,6 +120,12 @@ export function classify(
 }
 
 interface LobbyOptions {
+  /** the model each role runs on (`/settings`) */
+  settings: Settings;
+  /** the custom departments */
+  roster: Roster;
+  /** null: the developer remembers nothing */
+  memory: Graph | null;
   cwd?: string | null;
   onTrace?: Hear | null;
   /** The human's words in a chat (a `said` fact quotes them). */
@@ -138,6 +144,9 @@ export class Lobby {
   private readonly cwd: string;
   private readonly onTrace: Hear | null;
   private readonly said: ((chat: string) => string) | null;
+  private readonly settings: Settings;
+  private readonly roster: Roster;
+  private readonly memory: Graph | null;
   /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
   private readonly turns = new Map<string, Lock>();
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
@@ -149,7 +158,7 @@ export class Lobby {
     sessions: SessionStore,
     human: HumanChannel,
     background: Background,
-    opts: LobbyOptions = {},
+    opts: LobbyOptions,
   ) {
     this.orch = orch;
     this.brain = brain;
@@ -159,6 +168,9 @@ export class Lobby {
     this.cwd = opts.cwd ?? process.cwd();
     this.onTrace = opts.onTrace ?? null;
     this.said = opts.said ?? null;
+    this.settings = opts.settings;
+    this.roster = opts.roster;
+    this.memory = opts.memory;
   }
 
   /** The server's inbox, which exists only after the projects (null: none). */
@@ -185,7 +197,7 @@ export class Lobby {
   develop(text: string, opts: { chat?: string; kit?: Toolkit | null } = {}): Handle<void> {
     const { chat = "", kit = null } = opts;
     const turn = async (signal: AbortSignal): Promise<void> => {
-      const o = this.orch.settings.role(String(Role.SOFTWARE_ENGINEER));
+      const o = this.settings.role(String(Role.SOFTWARE_ENGINEER));
       const task = newTask({
         feature_id: chat,
         instruction: text,
@@ -255,7 +267,7 @@ export class Lobby {
     }
     const [waiting, open] = this.gates(chat);
     const route = await this.route(text, chat, waiting, open, inbox !== null, signal);
-    const o = this.orch.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
+    const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
     const task = newTask({
       feature_id: chat,
       instruction: t.context !== "" ? `${text}\n\n${t.context}` : text,
@@ -299,7 +311,7 @@ export class Lobby {
       ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
       : undefined;
     const chat = task.feature_id;
-    const g = this.orch.memory;
+    const g = this.memory;
     let remembering: readonly HarnessTool[] = [];
     if (g) {
       const said = this.said;
@@ -335,7 +347,7 @@ export class Lobby {
       skillsIn: kit ? null : this.cwd,
       saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
       subagents: CREW.map((s) => this.ownModel(s)),
-      cacheTtl: this.orch.settings.cacheTtl(),
+      cacheTtl: this.settings.cacheTtl(),
       functions: remembering,
       followUps: (s) => heard.get(s),
       beforeStop,
@@ -424,7 +436,7 @@ export class Lobby {
    * so the one that reads a change is not the one that wrote it. Unset: the developer's.
    */
   private ownModel(s: Subagent): Subagent {
-    const o = this.orch.settings.role(s.name);
+    const o = this.settings.role(s.name);
     return { ...s, model: o.model || s.model, effort: o.effort || s.effort };
   }
 
@@ -460,7 +472,7 @@ export class Lobby {
     mail: boolean,
     signal: AbortSignal,
   ): Promise<Route> {
-    const o = this.orch.settings.role(String(Role.ROUTER));
+    const o = this.settings.role(String(Role.ROUTER));
     const task = newTask({
       feature_id: "",
       instruction: text,
@@ -468,7 +480,7 @@ export class Lobby {
       model: o.model || ALIASES.haiku,
       effort: o.effort || "low",
     });
-    const departments = this.orch.roster.departments();
+    const departments = this.roster.departments();
     if (mail) departments.set(DESK, DESK_FOR);
     const router = new RouterAgent(this.brain, this.sessions, { departments, waiting, open });
 
@@ -477,7 +489,7 @@ export class Lobby {
     };
 
     try {
-      const [route] = await router.run(task, trace, signal);
+      const { output: route } = await router.run(task, trace, signal);
       return route;
     } catch (e) {
       if (isAbort(e)) throw e;
@@ -520,20 +532,16 @@ export class Lobby {
 
   /** A custom department answers in its own session per chat; no team, no feature. */
   private async department(name: string, task: Task, signal: AbortSignal): Promise<void> {
-    const a = this.orch.roster.department(name);
+    const a = this.roster.department(name);
     if (a === null) {
       // the router only names known departments; the roster changed since
       await this.human.notify(task.feature_id, `unknown department ${name}`);
       return;
     }
     // built inside the guarded call: a persona that cannot be read is said in the chat
-    const lead = () =>
-      new TechLeadAgent(this.brain, this.sessions, Role.TECH_LEAD, {
-        name: a.name,
-        prompt: a.prompt,
-        subagents: [],
-      });
-    await this.answer((t, trace, s) => lead().chat(t, trace, s), name, task, signal);
+    const agent = () =>
+      new DepartmentAgent(this.brain, this.sessions, { name: a.name, prompt: a.prompt });
+    await this.answer((t, trace, s) => agent().run(t, trace, s), name, task, signal);
   }
 
   /**

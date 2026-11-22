@@ -37,11 +37,12 @@ Sơ đồ trên là flow có sẵn. Repo có thể bỏ bước (spec, qa, secur
 
 | Module | Pattern | Vai trò |
 | --- | --- | --- |
-| `orchestrator/state.ts` | State (bảng `(State, EventKind) → handler`), Command (`Action`) | `step(feature, event) -> [Action]` thuần. `Feature.replay(events)` dựng lại state. `Feature` mang kiểu của domain (`Spec`, `Change`, `Review`, `Finding`, `Decision`, `Run`); `Event.payload` là `Json` duy nhất, mỗi handler đọc nó thành đúng dạng của loại event một lần. `Action` là union có trường `kind` (`run_agent`, `ask_human`, `staging`, `deploy`, `notify`): service rẽ nhánh bằng `switch (a.kind)`. `isOpen(f)` = chưa deploy, chưa halt; `planOf(f)` và `taskOf(f, id)` ném lỗi có tên feature và task khi thiếu. |
+| `orchestrator/state.ts` | State (bảng `(State, EventKind) → handler`), Command (`Action`) | `step(feature, event) -> [Action]` thuần. `Feature.replay(events)` dựng lại state. `Feature` mang kiểu của domain (`Spec`, `Change`, `Review`, `Finding`, `Decision`, `Run`). `Event.payload` lưu là `Json`, nhưng `Payloads` khai payload của từng loại event (một khoá mỗi `EventKind`): `newEvent(fid, kind, payload)` kiểm payload lúc dựng, `payloadOf(e, kind)` đọc lại (chỗ ép kiểu duy nhất của log), nên đổi tên một khoá là lỗi biên dịch ở cả bên ghi lẫn bên đọc; định dạng lưu không đổi. `Action` là union có trường `kind` (`run_agent`, `ask_human`, `staging`, `deploy`, `notify`): service rẽ nhánh bằng `switch (a.kind)`. `isOpen(f)` = chưa deploy, chưa halt; `planOf(f)`, `taskOf(f, id)`, `taskIdOf(p)` và việc tra `changes` ở `changeApproved` ném lỗi có tên feature và task khi thiếu (replay một event approve cho task chưa có change không còn đẩy `undefined` vào `shipped`). `REVIEW_STATE` đổi role reviewer thành state của nó. |
 | `orchestrator/slips.ts` | — | Chữ thuần dựng từ state: phiếu cổng spec, change, bugs, done (`specText`, `changeText`, `findingsText`, `doneText`, `leftOpen`), prompt của review (`reviewText`), `seenRunning`, `criterionLine`. Không đổi gì trong feature. |
 | `orchestrator/store.ts` | Event sourcing | `EventStore` SQLite append-only; state = fold(events); `Links` (feature → chat). Log UI (`UiLog`) không ở đây: xem `src/uilog.ts`. |
 | `orchestrator/ports.ts` | Port/Adapter | `HumanChannel` (Slack) + fake. Không có cổng cho staging hay deploy: xem "Staging và deploy". |
-| `orchestrator/service.ts` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; agent chạy nền, kết quả quay lại thành event. |
+| `orchestrator/runner.ts` | — | `AgentRunner`: một job agent. `run(fid, action, signal)` dựng đề bài (`brief`: undo của change bị reject, bản đồ repo, memory), chạy agent (QA chạy trong app của repo với trình duyệt, `inApp`, khoá `staging`), thử lại khi provider lỗi (5, 20, 60 giây; ghi chú `retry n/3`), chờ quota, chạy check của repo (khoá `checking`) rồi trả **event** `AGENT_FINISHED`/`AGENT_FAILED`; không tự ghi gì vào log. Đọc feature qua hàm `feature(fid)`, báo người qua `notify(fid, text)`. `sleep` của back-off là tham số dựng (test truyền bản không chờ). Test chạy nó với một `Feature` dựng tay, không replay cả flow. |
+| `orchestrator/service.ts` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; job agent giao cho `AgentRunner`, event nó trả về quay lại `handle`. Giữ đọc state (`feature`, `features`, trả `Readonly<Feature>`), memory feed (`remember`), file trong repo (`dropUndo`, `record`). `memory`, `links` là private; `pinned` chỉ đọc; settings, roster, memory, links do `Project` (`ui/project.ts`) giữ và đưa cho `Lobby`, `Routines`, `Commands`, server. |
 
 Luồng một event:
 
@@ -111,7 +112,7 @@ Idempotency: Slack retry cùng `trigger_id` → bỏ qua nếu `(feature, gate, 
 ## Staging và deploy
 
 - Không còn `Infra`/`FakeInfra` (cổng chỉ có một adapter, lại là fake). `execute` tự phát `STAGING_READY` / `DEPLOYED` trong một job nền của feature (feature vẫn tính là đang bận tới lúc event được xử lý), đúng thứ tự như trước: staging ngay sau cổng change, deploy ngay sau cổng done.
-- App thật của repo (staging cho QA) do `Orchestrator.inApp` bật bằng `checks.serve`; deploy thật là việc của người.
+- App thật của repo (staging cho QA) do `AgentRunner.inApp` bật bằng `checks.serve`; deploy thật là việc của người.
 - Chưa làm: bật staging bằng `docker compose` và ghi `ReleaseSet` vào payload `STAGING_READY`, deploy đúng `ReleaseSet` đã pass. Khi cần thì thêm lúc đó, đúng chỗ `execute`, không thêm cổng trước.
 
 ## Giới hạn hiện tại

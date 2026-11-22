@@ -16,7 +16,7 @@ import { images } from "../src/ui/editor_chat.ts";
 import { buildProject, newProject, WebHumanChannel } from "../src/ui/project.ts";
 import { createApp, type MakeChats } from "../src/ui/server.ts";
 import { UiLog } from "../src/uilog.ts";
-import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
 
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
 
@@ -31,12 +31,18 @@ async function developerEffort(effort: unknown): Promise<string> {
   const sessions = new InMemorySessionStore();
   const log = new UiLog(path.join(dir, "e.db"));
   const channel = new WebHumanChannel(log);
-  const orch = new Orchestrator(new EventStore(path.join(dir, "e.db")), brain, sessions, channel, {
-    [Role.SOFTWARE_ENGINEER]: dir,
-  });
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background);
+  const deps = projectDeps();
+  const orch = new Orchestrator(
+    new EventStore(path.join(dir, "e.db")),
+    brain,
+    sessions,
+    channel,
+    { [Role.SOFTWARE_ENGINEER]: dir },
+    deps,
+  );
+  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, deps);
   const context = new Context(sessions, log, brain, channel, orch.background);
-  const project = newProject({ repo: dir, orch, lobby, context, log, channel });
+  const project = newProject({ repo: dir, orch, lobby, context, log, channel, ...deps });
   const server = await startServer(createApp(project, new FakeAuth(), brain, dir));
   try {
     const res = await fetch(`${server.url}/api/lobby`, {

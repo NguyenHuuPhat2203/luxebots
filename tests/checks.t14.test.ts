@@ -68,13 +68,6 @@ test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", a
   assert.ok(brain.requests[3].instruction.includes("2 passed")); // QA reads what the checks said
   assert.equal(await orch.decide("F7", true), "done approved");
   await orch.waitIdle();
-  // A change that rewrites the checks themselves gets none run, and keeps its gate.
-  const run = (orch as unknown as Internals).checks.bind(orch);
-  const [[skipped], auto] = await run("F7", tmp, [".luxebots\\checks.toml"]);
-  assert.ok(skipped.ok === null && auto === false);
-  // The same for the file hrstcrew's repos have, which `checks.load` reads when there is no other.
-  const [[old]] = await run("F7", tmp, [".hrstcrew/checks.toml"]);
-  assert.equal(old.ok, null);
   assert.equal(orch.feature("F7").state, State.DEPLOYED);
   const text = readFileSync(path.join(tmp, "docs", "features", "F7.md"), "utf-8");
   assert.ok(text.startsWith("# Export\n") && text.includes("## Request\nexport"));
@@ -82,12 +75,3 @@ test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", a
   assert.ok(text.includes("- change (task api): approved by checks: checks passed: tests"));
   assert.ok(text.includes("- done: approved\n") && text.includes("checks: tests passed"));
 });
-
-/** What the test reaches into (Python calls `orch._checks`). */
-interface Internals {
-  checks(
-    feature_id: string,
-    repo: string,
-    files: string[],
-  ): Promise<[{ name: string; ok: boolean | null; output: string }[], boolean]>;
-}

@@ -10,7 +10,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
 
@@ -41,7 +41,10 @@ test("test_router_picks_department_and_model_silently", async () => {
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster });
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+    ...lobbyDeps(),
+    roster,
+  });
 
   for (const [text, model] of [
     ["design it", undefined],

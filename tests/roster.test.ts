@@ -17,7 +17,7 @@ test("test_copy_template_makes_a_live_editable_persona", () => {
   assert.ok(
     roster.persona(Role.SOFTWARE_ENGINEER)[1].startsWith("You are the Go backend engineer."),
   );
-  for (const bad of ["software-engineer", "nope"]) {
+  for (const bad of ["software-engineer", "nope", "", "developer"]) {
     assert.throws(() => roster.copyTemplate(bad), ValueError);
   }
 });

@@ -26,7 +26,6 @@ import { planFromDict, Role, type Toolkit } from "../domain.ts";
 import { memoryFile, memoryFiles, projectDir, slug } from "../home.ts";
 import { INBOX_CHAT, type Inbox } from "../inbox.ts";
 import type { Outcome } from "../memory.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
 import { asGate, Gate, title, waitingGate } from "../orchestrator/state.ts";
 import { card } from "../stats.ts";
 import { chatSource } from "../uilog.ts";
@@ -234,7 +233,8 @@ export function createApp(
     });
   }
 
-  function summary(orch: Orchestrator, fid: string): FeatureSummary {
+  function summary(p: Project, fid: string): FeatureSummary {
+    const orch = p.orch;
     const f = orch.feature(fid);
     const w = waitingGate(f);
     const tasks = (f.plan ? f.plan.tasks : []).map(
@@ -262,7 +262,7 @@ export function createApp(
       state: String(f.state),
       halted: f.halted,
       waiting: w ? { gate: String(w[0]), task_id: w[1] } : null,
-      chat: orch.links.chat(fid),
+      chat: p.links.chat(fid),
       cost_usd: f.cost_usd,
       fix_round: f.fix_round,
       model: f.model,
@@ -385,7 +385,9 @@ export function createApp(
 
     return new Commands(
       auth,
-      p.orch.settings,
+      p.settings,
+      p.roster,
+      p.memory,
       p.context,
       p.orch,
       (chat, text) => (say ? say(text) : p.channel.notify(chat, text)),
@@ -415,10 +417,10 @@ export function createApp(
   }
 
   async function features(req: Req, res: ServerResponse): Promise<void> {
-    const orch = cur(req).orch;
+    const p = cur(req);
     sendJson(
       res,
-      orch.featureIds().map((i) => summary(orch, i)),
+      p.orch.featureIds().map((i) => summary(p, i)),
     );
   }
 
@@ -540,7 +542,7 @@ export function createApp(
   });
   const modelSettings = area({
     commands: ["/settings"],
-    status: (p) => settingsStatus(p.orch.settings),
+    status: (p) => settingsStatus(p.settings),
   });
   const inboxArea = area({
     commands: ["/inbox"],
@@ -643,7 +645,7 @@ export function createApp(
    * the auto memory's files (`MEMORY.md` first, then by name).
    */
   async function memory(req: Req, res: ServerResponse): Promise<void> {
-    const g = cur(req).orch.memory;
+    const g = cur(req).memory;
     sendJson(res, {
       facts: g ? g.human.facts() : [],
       files: memoryFiles(cur(req).repo).map((f) => ({
@@ -661,7 +663,7 @@ export function createApp(
   }
 
   async function factForget(req: Req, res: ServerResponse): Promise<void> {
-    const g = cur(req).orch.memory;
+    const g = cur(req).memory;
     const fact = Number(req.params.id);
     let why = "";
     try {
@@ -673,7 +675,7 @@ export function createApp(
   }
 
   async function factDelete(req: Req, res: ServerResponse): Promise<void> {
-    const g = cur(req).orch.memory;
+    const g = cur(req).memory;
     const fact = Number(req.params.id);
     factAnswer(res, g ? g.human.rm(fact) : noFact(fact));
   }

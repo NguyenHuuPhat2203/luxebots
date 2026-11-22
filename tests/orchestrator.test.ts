@@ -42,7 +42,7 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
       idleS: idle,
       runS: total,
     });
-    return (await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp })))[0];
+    return (await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp }))).output;
   }
 
   assert.equal(await run(new Slow(10), 0.1, 5), "done"); // 0.2 s of steady work is not idle

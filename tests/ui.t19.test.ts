@@ -25,7 +25,7 @@ import { buildProject, newProject, type Project, WebHumanChannel } from "../src/
 import { createApp } from "../src/ui/server.ts";
 import { UiLog } from "../src/uilog.ts";
 import { Users } from "../src/users.ts";
-import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies and chunks are JSON, read by key
 type Json = Record<string, any>;
@@ -49,19 +49,21 @@ function build(dir: string, brain: Brain, repos: Partial<Record<Role, string>> =
   const sessions = new InMemorySessionStore();
   const log = new UiLog(path.join(dir, "e.db"));
   const channel = new WebHumanChannel(log);
+  const deps = projectDeps();
   const orch = new Orchestrator(
     new EventStore(path.join(dir, "e.db")),
     brain,
     sessions,
     channel,
     repos,
-    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev) },
+    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), ...deps },
   );
   const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
+    ...deps,
     onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
   });
   const context = new Context(sessions, log, brain, channel, orch.background);
-  return newProject({ repo: dir, orch, lobby, context, log, channel });
+  return newProject({ repo: dir, orch, lobby, context, log, channel, ...deps });
 }
 
 /** A real directory with its on-disk spelling (what `Path.resolve()` gives). */

@@ -12,7 +12,13 @@ import { Lobby } from "../lobby.ts";
 import { Graph } from "../memory.ts";
 import { HumanChannel } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
-import { type Event, EventKind, type Feature, type Gate } from "../orchestrator/state.ts";
+import {
+  type Event,
+  EventKind,
+  type Feature,
+  type Gate,
+  payloadOf,
+} from "../orchestrator/state.ts";
 import { EventStore, Links } from "../orchestrator/store.ts";
 import { Roster } from "../roster.ts";
 import { ROUTINES_CHAT, Routines } from "../routines.ts";
@@ -100,11 +106,32 @@ export interface Project {
   readonly workspace: string;
   readonly steer: Steer | null;
   readonly routines: Routines | null;
+  /** What the project's agents remember; null: nothing. */
+  readonly memory: Graph | null;
+  /** The model each role runs on (`/settings`). */
+  readonly settings: Settings;
+  /** The custom agents of the roster folder. */
+  readonly roster: Roster;
+  /** Which chat each feature answers to. */
+  readonly links: Links;
 }
 
 /** A `Project` with the dataclass's defaults. */
 export function newProject(
-  init: Pick<Project, "repo" | "orch" | "lobby" | "context" | "log" | "channel"> & Partial<Project>,
+  init: Pick<
+    Project,
+    | "repo"
+    | "orch"
+    | "lobby"
+    | "context"
+    | "log"
+    | "channel"
+    | "memory"
+    | "settings"
+    | "roster"
+    | "links"
+  > &
+    Partial<Project>,
 ): Project {
   return { user: "", workspace: "", steer: null, routines: null, ...init };
 }
@@ -144,15 +171,18 @@ export function buildProject(
       chat: links.chat(f.id),
     });
     if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
+      const answered = payloadOf(e, e.kind);
       channel.push({
         type: "decision",
         feature_id: f.id,
-        gate: String(e.payload.gate),
-        task_id: (e.payload.task_id as string | undefined) ?? null,
+        gate: answered.gate,
+        task_id: answered.task_id ?? null,
         approved: e.kind === EventKind.APPROVED,
       });
     }
   };
+  const settings = new Settings(path.join(root, "settings.json"));
+  const roster = new Roster(path.join(root, "agents"));
   const orch = new Orchestrator(
     new EventStore(path.join(project, "events.db")),
     brain,
@@ -164,8 +194,8 @@ export function buildProject(
       onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
       onState,
       pinned: Boolean(state), // a company server's project
-      settings: new Settings(path.join(root, "settings.json")),
-      roster: new Roster(path.join(root, "agents")),
+      settings,
+      roster,
       background,
       links,
       memory,
@@ -173,6 +203,9 @@ export function buildProject(
   );
   if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
   const lobby = new Lobby(orch, brain, sessions, channel, background, {
+    settings,
+    roster,
+    memory,
     cwd: repo,
     onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
     said: (chat) => log.said(chat),
@@ -190,7 +223,30 @@ export function buildProject(
 
   const routines = state
     ? null
-    : new Routines(path.join(project, "routines.json"), repo, brain, orch, routineNote);
+    : new Routines(
+        path.join(project, "routines.json"),
+        repo,
+        brain,
+        orch,
+        memory,
+        links,
+        routineNote,
+      );
   const steer = new Steer(orch, brain, repo);
-  return { repo, orch, lobby, context, log, channel, user, workspace, steer, routines };
+  return {
+    repo,
+    orch,
+    lobby,
+    context,
+    log,
+    channel,
+    user,
+    workspace,
+    steer,
+    routines,
+    memory,
+    settings,
+    roster,
+    links,
+  };
 }

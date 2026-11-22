@@ -39,7 +39,7 @@ function changed(
   change: Record<string, unknown> = {},
 ) {
   const out = { ...CHANGE, ...change, files: [...files], checks: results };
-  const payload = { role: "software-engineer", task_id: "api", output: out, cost_usd: 0.0 };
+  const payload = { role: Role.SOFTWARE_ENGINEER, task_id: "api", output: out, cost_usd: 0.0 };
   return newEvent("F", EventKind.AGENT_FINISHED, { ...payload, auto });
 }
 
@@ -145,7 +145,7 @@ test("test_a_flow_picks_the_steps_a_feature_runs_and_the_gates_a_human_signs", (
     newEvent("F", EventKind.REQUESTED, { request: "fix the 500", flow }),
   ) as RunAgent[];
   assert.ok(plan.role === Role.TECH_LEAD && plan.instruction.includes("fix the 500")); // no spec step
-  const planned = { role: "tech-lead", output: { tasks: [TASK] }, cost_usd: 0.0 };
+  const planned = { role: Role.TECH_LEAD, output: { tasks: [TASK] }, cost_usd: 0.0 };
   const [ask0] = step(f, newEvent("F", EventKind.AGENT_FINISHED, planned)) as AskHuman[];
   assert.equal(ask0.gate, Gate.PLAN);
   step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.PLAN }));
@@ -164,7 +164,7 @@ test("test_a_flow_picks_the_steps_a_feature_runs_and_the_gates_a_human_signs", (
     owner: "software-engineer",
   };
   const found = { findings: [bug], unverified: [], summary: "broken" };
-  const review = { role: "quality-assurance", cost_usd: 0.0 };
+  const review = { role: Role.QUALITY_ASSURANCE, cost_usd: 0.0 };
   // No bugs gate either: the fix round starts by itself.
   const [note2, fix] = step(
     f,
@@ -172,7 +172,7 @@ test("test_a_flow_picks_the_steps_a_feature_runs_and_the_gates_a_human_signs", (
   ) as [Notify, RunAgent];
   assert.ok(note2.text.includes("keeps no bugs gate") && fix.task_id === "fix1-software-engineer");
   const fixed = {
-    role: "software-engineer",
+    role: Role.SOFTWARE_ENGINEER,
     task_id: fix.task_id,
     cost_usd: 0.0,
     output: { ...CHANGE, files: [] },

@@ -36,8 +36,10 @@ import {
 } from "./compat.ts";
 import { newBrainRequest } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
+import type { Graph } from "./memory.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { type Feature, isOpen, State, title, waitingGate } from "./orchestrator/state.ts";
+import type { Links } from "./orchestrator/store.ts";
 import { gitRun } from "./repo.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
@@ -306,6 +308,8 @@ export class Routines {
   private readonly repo: string;
   private readonly brain: Brain;
   private readonly orch: Orchestrator;
+  private readonly memory: Graph | null;
+  private readonly links: Links;
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
   private readonly post: (url: string, text: string) => Promise<void>;
@@ -317,6 +321,8 @@ export class Routines {
     repo: string,
     brain: Brain,
     orch: Orchestrator,
+    memory: Graph | null,
+    links: Links,
     notify: (text: string) => void,
     now: () => Date = () => new Date(),
     post: (url: string, text: string) => Promise<void> = slack.post,
@@ -325,6 +331,8 @@ export class Routines {
     this.repo = repo;
     this.brain = brain;
     this.orch = orch;
+    this.memory = memory;
+    this.links = links;
     this.notify = notify;
     this.now = now;
     this.post = post;
@@ -388,7 +396,7 @@ export class Routines {
         const facts = await this.work(since);
         parts = [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, facts];
       } else if (kind === "memory") {
-        const g = this.orch.memory;
+        const g = this.memory;
         if (g === null) {
           this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
           return true;
@@ -438,7 +446,7 @@ export class Routines {
       if (!out.new) return false;
       r.last_report = out.report;
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report as string];
-      const memory = this.orch.memory;
+      const memory = this.memory;
       if (kind === "memory" && memory !== null) {
         const shown = memory.cleanup.propose(out.proposals ?? []);
         if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
@@ -499,7 +507,7 @@ export class Routines {
    * wait for a later run instead of piling up at the gates.
    */
   private async openFeatures(requests: string[]): Promise<string[]> {
-    const mine = this.orch.links.features(ROUTINES_CHAT).map((fid) => this.orch.feature(fid));
+    const mine = this.links.features(ROUTINES_CHAT).map((fid) => this.orch.feature(fid));
     const room = OPEN - mine.filter(isOpen).length;
     const out: string[] = [];
     for (const request of requests.slice(0, Math.max(room, 0))) {

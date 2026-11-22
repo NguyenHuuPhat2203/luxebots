@@ -10,7 +10,8 @@ import { FILE } from "../src/flow.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { Gate } from "../src/orchestrator/state.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
+import { EventStore, Links } from "../src/orchestrator/store.ts";
+import type { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
@@ -41,7 +42,10 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   );
   const human = new FakeHumanChannel();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
-  const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, repos);
+  const links = new Links();
+  const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, repos, {
+    links,
+  });
   const out: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
     out.push(text);
@@ -50,6 +54,8 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   const cmds = new Commands(
     none as ClaudeAuth,
     none as Settings,
+    none as Roster,
+    null,
     none as Context,
     orch,
     say,
@@ -69,6 +75,6 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   assert.ok(refused.includes("no flow 'nope'") && refused.includes("docs"));
   const [f, ...rest] = orch.features();
   assert.equal(rest.length, 0);
-  assert.ok(started.includes(f.id) && orch.links.chat(f.id) === "web:1");
+  assert.ok(started.includes(f.id) && links.chat(f.id) === "web:1");
   assert.deepEqual(human.asked, [[f.id, Gate.DONE, null]]); // no spec, no review, one signature
 });

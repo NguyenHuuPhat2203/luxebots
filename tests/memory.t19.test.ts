@@ -13,7 +13,7 @@ import { InMemorySessionStore } from "../src/sessions.ts";
 import { newProject, WebHumanChannel } from "../src/ui/project.ts";
 import { createApp } from "../src/ui/server.ts";
 import { UiLog } from "../src/uilog.ts";
-import { FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -63,19 +63,21 @@ async function memoryClient() {
   const log = new UiLog(path.join(tmp, "e.db"));
   const channel = new WebHumanChannel(log);
   const repo = path.join(tmp, "repo");
+  const deps = { ...projectDeps(), memory: seeded(tmp) };
   const orch = new Orchestrator(
     new EventStore(path.join(tmp, "e.db")),
     brain,
     sessions,
     channel,
     { [Role.SOFTWARE_ENGINEER]: repo },
-    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), memory: seeded(tmp) },
+    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), ...deps },
   );
   const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
+    ...deps,
     onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
   });
   const context = new Context(sessions, log, brain, channel, orch.background);
-  const project = newProject({ repo, orch, lobby, context, log, channel });
+  const project = newProject({ repo, orch, lobby, context, log, channel, ...deps });
   return startServer(createApp(project, new FakeAuth(), brain, tmp));
 }
 

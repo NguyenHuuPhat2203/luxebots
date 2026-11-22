@@ -12,12 +12,13 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import type { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
 import { evidence, Steer } from "../src/steer.ts";
 import { Commands } from "../src/ui/commands.ts";
 import { ASK } from "../src/ui/editor_tools.ts";
-import { tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -54,12 +55,16 @@ test("test_steer_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
     ["f2", "cannot test these criteria"],
   ]) {
     store.append(newEvent(fid, EventKind.REQUESTED, { request: "r" }));
-    const finished = { role: "business-analyst", output: SPEC, cost_usd: 0.0 };
+    const finished = { role: Role.BUSINESS_ANALYST, output: SPEC, cost_usd: 0.0 };
     store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
     store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
   }
   const orch = new Orchestrator(store, brain, sessions, human, {}, { settings });
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, { cwd: tmp });
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+    ...lobbyDeps(),
+    settings,
+    cwd: tmp,
+  });
   const out: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
     out.push(text);
@@ -69,10 +74,17 @@ test("test_steer_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
   };
   const steer = new Steer(orch, brain, tmp);
   const none = null as never;
-  const cmds = new Commands(none as ClaudeAuth, settings, none as Context, orch, say, () => {}, {
-    steer,
-    develop,
-  });
+  const cmds = new Commands(
+    none as ClaudeAuth,
+    settings,
+    none as Roster,
+    null,
+    none as Context,
+    orch,
+    say,
+    () => {},
+    { steer, develop },
+  );
 
   await cmds.run("/steer apply 1", "web:1");
   assert.ok((out.at(-1) as string).includes("run /steer first"));
@@ -133,6 +145,7 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
   );
   const orch = new Orchestrator(new EventStore(), asked, sessions, new FakeHumanChannel(), {});
   const lobby = new Lobby(orch, asked, sessions, new FakeHumanChannel(), orch.background, {
+    ...lobbyDeps(),
     cwd: tmp,
   });
 

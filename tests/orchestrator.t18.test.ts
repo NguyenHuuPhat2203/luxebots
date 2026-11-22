@@ -4,16 +4,24 @@ import { DeveloperAgent } from "../src/agents.ts";
 import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
-import { type BrainResult, newBrainResult, newHarnessTool, Toolkit } from "../src/domain.ts";
+import {
+  type BrainResult,
+  newBrainResult,
+  newHarnessTool,
+  newTask,
+  Toolkit,
+} from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
+import { EventStore, Links } from "../src/orchestrator/store.ts";
+import type { Roster } from "../src/roster.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { Settings } from "../src/settings.ts";
 import { Commands } from "../src/ui/commands.ts";
 import { ASK, NO_TOOLS } from "../src/ui/editor_tools.ts";
+import { lobbyDeps } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -61,8 +69,9 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const links = new Links();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { links });
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   const said: string[] = [];
   const say = async (_chat: string, text: string): Promise<void> => {
     said.push(text);
@@ -72,7 +81,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
     await lobby.say(request, { chat: "web:1" }).promise;
     await orch.waitIdle();
   }
-  const [b, a] = orch.links.features("web:1"); // latest first
+  const [b, a] = links.features("web:1"); // latest first
   const ok = { ...ROUTE, flow: "decide", approved: true };
   push(brain, result({ ...ok, feature_id: b }, { session_id: "s-r3" }));
   await lobby.say("ok", { chat: "web:1" }).promise;
@@ -93,6 +102,8 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   const commands = new Commands(
     none as ClaudeAuth,
     none as Settings,
+    none as Roster,
+    null,
     none as Context,
     orch,
     say,
@@ -126,7 +137,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { pinned: true });
   orch.useEditor((chat) => (chat === "vscode:1" ? kit : NO_TOOLS));
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   await lobby.say("build a login API", { chat: "vscode:1", kit }).promise;
   await orch.waitIdle();
@@ -163,14 +174,16 @@ test("test_ask_mode_answers_but_never_starts_a_feature", async () => {
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background);
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   await lobby.say("build a login API", { chat: "vscode:2", kit: ASK }).promise;
   await orch.waitIdle();
 
   assert.deepEqual(orch.featureIds(), []);
   assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
-  const dev = new DeveloperAgent(brain, sessions, { kit: ASK });
+  const crew = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
+  const dev = new DeveloperAgent(crew, sessions, { kit: ASK });
   assert.deepEqual(dev.tools, ["Read", "Glob", "Grep", "Agent"]); // no edits, no shell
-  assert.ok(dev.subagents.every((s) => s.tools.join() === "Read,Glob,Grep")); // nor for the crew
+  await dev.run(newTask({ feature_id: "web:9", instruction: "go", cwd: "." }));
+  assert.ok(crew.requests[0].subagents.every((s) => s.tools.join() === "Read,Glob,Grep")); // nor for the crew
 });

@@ -3,10 +3,14 @@ import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { sleep } from "../src/aio.ts";
+import { abortable, sleep } from "../src/aio.ts";
 import { ClaudeAuth } from "../src/auth.ts";
 import type { Brain } from "../src/brain.ts";
+import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
+import { Links } from "../src/orchestrator/store.ts";
+import { Roster } from "../src/roster.ts";
+import { Settings } from "../src/settings.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
 import type { MakeChats } from "../src/ui/server.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
@@ -109,3 +113,27 @@ export function chatsFor(root: string, brain: Brain): MakeChats {
     ),
   });
 }
+
+/** What a `Lobby` is given beside its brain: this home's default `Settings` and `Roster`, no memory. */
+interface LobbyDeps {
+  settings: Settings;
+  roster: Roster;
+  memory: null;
+}
+
+export function lobbyDeps(): LobbyDeps {
+  return {
+    settings: new Settings(path.join(home(), "settings.json")),
+    roster: new Roster(),
+    memory: null,
+  };
+}
+
+/** What a project built by hand shares between its `Orchestrator`, `Lobby` and `Project`: `lobbyDeps` and a `Links`. */
+export function projectDeps(): LobbyDeps & { links: Links } {
+  return { ...lobbyDeps(), links: new Links() };
+}
+
+/** A `sleep` that does not wait (but still stops at an abort): the orchestrator's retry back-off in a test. */
+export const noWait = (_ms: number, signal?: AbortSignal): Promise<void> =>
+  abortable(Promise.resolve(), signal);
