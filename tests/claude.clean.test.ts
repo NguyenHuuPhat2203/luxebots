@@ -97,3 +97,28 @@ test("test_a_trace_callback_that_throws_is_not_a_retryable_brain_error", async (
     (e) => e === boom,
   );
 });
+
+test("test_a_result_without_the_cache_split_still_yields_its_run", async () => {
+  const query: QueryFn = () =>
+    (async function* (): AsyncGenerator<SDKMessage> {
+      yield {
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "done",
+        session_id: "s1",
+        total_cost_usd: 0.5,
+        duration_ms: 1,
+        usage: {
+          input_tokens: 3,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          output_tokens: 2,
+        },
+      } as unknown as SDKMessage;
+    })();
+  const result = await new ClaudeBrain({ query }).run(ask());
+  assert.equal(result.text, "done");
+  assert.equal(result.cost_usd, 0.5);
+  assert.equal(result.usage.cache_write_1h, 0);
+});
