@@ -318,6 +318,28 @@ test("test_a_log_holding_a_malformed_spec_edit_replays_and_the_bad_items_are_dro
   assert.equal(f.state, State.PLANNING);
 });
 
+test("test_a_hand_edited_spec_keeps_only_the_fields_the_type_names", () => {
+  const edit = {
+    title: "x",
+    user_stories: [],
+    acceptance_criteria: [{ ...RUN, note: "x" }],
+    questions: [
+      { question: "q", options: ["a", "b"], recommended: 1, answer: "a", extra: 1 },
+      { question: "q2", options: ["a"], recommended: 0, answer: 7 },
+    ],
+  };
+  const f = Feature.replay("F", [
+    newEvent("F", EventKind.REQUESTED, { request: "r" }),
+    finished(Role.BUSINESS_ANALYST, SPEC),
+    newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: edit }),
+  ]);
+  assert.deepEqual(f.spec?.acceptance_criteria, [RUN]);
+  assert.deepEqual(f.spec?.questions, [
+    { question: "q", options: ["a", "b"], recommended: 1, answer: "a" },
+    { question: "q2", options: ["a"], recommended: 0 },
+  ]);
+});
+
 test("test_an_event_the_state_machine_refuses_is_not_written_to_the_log", async () => {
   const store = new EventStore();
   store.append(newEvent("F", EventKind.REQUESTED, { request: "r" }));

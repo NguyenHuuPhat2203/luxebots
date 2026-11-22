@@ -652,12 +652,17 @@ function readSpec(d: unknown): { spec: Spec; refused: string | null } {
       list("acceptance_criteria").filter((c) => typeof c !== "string"),
       isCriterion,
       "each criterion needs a text and a verify of read, run or human",
-    ),
+    ).map(({ text, verify }) => ({ text, verify })), // only the fields the type names
     questions: keep(
       list("questions"),
       isQuestion,
       "each question needs a question, string options and a recommended index into them",
-    ),
+    ).map(({ question, options, recommended, answer }) => ({
+      question,
+      options: [...options],
+      recommended,
+      ...(typeof answer === "string" && { answer }),
+    })),
   };
   return { spec, refused: refusals[0] ?? null };
 }
