@@ -123,7 +123,7 @@ interface Waiting {
 }
 
 /** A fact as the web UI lists it. */
-export interface FactRow {
+interface FactRow {
   id: number;
   text: string;
   kind: string;
@@ -136,7 +136,7 @@ export interface FactRow {
   waiting: boolean;
 }
 
-export type FactState = "kept" | "pending" | "retired";
+type FactState = "kept" | "pending" | "retired";
 type EntityKind = "feature" | "task" | "file" | "topic" | "skill" | "note" | "chat";
 
 /** The `fact` table's columns; a query reads the ones it selects. */
@@ -181,7 +181,7 @@ interface EntityRec {
 }
 
 /** A fact as a page of the vault shows it. */
-export interface VaultFact {
+interface VaultFact {
   id: number;
   text: string;
   kind: string;
@@ -193,7 +193,7 @@ export interface VaultFact {
 }
 
 /** A link from an entity to another, with the other's shown name. */
-export interface VaultLink {
+interface VaultLink {
   rel: string;
   to: string;
   label: string;
@@ -209,7 +209,7 @@ export interface VaultEntity {
 }
 
 /** What the vault is written from: every entity, and the folder of the notes it copies. */
-export interface Vault {
+interface Vault {
   entities: VaultEntity[];
   notes: string | null;
 }
@@ -275,7 +275,7 @@ export function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number 
 }
 
 /** What lint compares of a fact: its words, and its text as a name. */
-export interface Gist {
+interface Gist {
   words: ReadonlySet<string>;
   norm: string;
 }
@@ -899,7 +899,7 @@ export class Graph {
         text: `#${fact} will be retired if the human approves at the next gate`,
       };
     }
-    this.retire(fact, why, replacedBy, who.role === "human", at);
+    this.retire(fact, why, replacedBy, false, at);
     return forgot(fact);
   }
 

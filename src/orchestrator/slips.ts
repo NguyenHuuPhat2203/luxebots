@@ -16,6 +16,13 @@ export function criterionLine(c: Criterion, bullet = "-"): string {
   return `${bullet} [${c.verify}] ${c.text}`;
 }
 
+/** A spec's criteria as lines; an older log's plain-string criterion has no verifier and is skipped. */
+export function criterionLines(spec: Spec): string[] {
+  return spec.acceptance_criteria
+    .filter((c) => typeof c === "object" && c !== null)
+    .map((c) => criterionLine(c));
+}
+
 /**
  * The spec gate slip: stories, criteria with who can check each, and the open
  * questions with the answer the spec assumes (*).
@@ -26,7 +33,7 @@ export function specText(spec: Spec): string {
     ...spec.user_stories.map((s) => `- ${s}`),
     "",
     "Acceptance criteria:",
-    ...spec.acceptance_criteria.map((c) => criterionLine(c)),
+    ...criterionLines(spec),
   ];
   const questions = spec.questions ?? []; // a spec an older log or a person made may have none
   if (questions.length > 0) {

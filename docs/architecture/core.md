@@ -61,10 +61,10 @@ classDiagram
   - Phụ thuộc: agents.
 - `src/background.ts`: `Background.spawn/waitIdle` — task nền dùng chung.
   - Phụ thuộc: không.
-- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `HumanChannel`, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`pinned`, `onState`) qua options, cái đổi lúc chạy qua method có tên (`useEditor`, `rateLimit()`).
-- `src/uilog.ts`: `UiLog` (log của những gì con người đã thấy theo kênh: chat, tìm kiếm), `chatSource`, `SEARCH`. Không thuộc flow nên nằm ngoài `orchestrator/`.
-  - Phụ thuộc: compat.
+- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `HumanChannel`, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`pinned`, `onState`) qua options, cái đổi lúc chạy qua method có tên (`useEditor`, `rateLimit()`). `slips.ts` giữ chữ của phiếu cổng và prompt review (`specText`, `criterionLines` bỏ tiêu chí chuỗi của log cũ, `leftOpen`); `record.ts` là hồ sơ feature.
   - Phụ thuộc: agents.
+- `src/uilog.ts` (tầng 3): `UiLog` (log của những gì con người đã thấy theo kênh: chat, tìm kiếm), `chatSource`, `SEARCH`. Không thuộc flow nên nằm ngoài `orchestrator/`. Tính tổng chi phí chat từ dòng `result` bằng kiểu `RunCost` của domain, không giữ bản chép kiểu.
+  - Phụ thuộc: compat, domain, wire. Dưới tầng 3 không ai import nó.
 - `src/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
   - Mỗi tin qua router (im lặng) → phòng ban: IT → `DeveloperAgent` (writer duy nhất, crew `review`/`test` là subagent), phòng ban custom → session riêng.
   - Mỗi chat một lượt một lúc (`turns`: lượt sau chờ vì dùng chung session của chat; chat khác chạy song song); tin gõ lúc developer của chat đang làm đi vào lượt đó (`Lobby.tell`, từ web hoặc "Steer with message" của VS Code, xem "Lái khi đang làm" trong [agents.md](agents.md)).
@@ -75,6 +75,8 @@ classDiagram
   - Phụ thuộc: trên.
 - `src/ui/server.ts`: Routes + registry project + auth + vòng đời; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400. `createApp` nhận `MakeChats` từ `cli.ts` (Inbox + map `apps` các bridge chat, theo tên: Telegram, Discord; xem [chat-apps.md](chat-apps.md)); không có thì bản cá nhân chạy không inbox, không bot.
   - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse), `project.ts` (Project, buildProject, WebHumanChannel), `lines.ts` (Lines, Msg), `editor_chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`).
+
+Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; tầng trong không import tầng ngoài): `aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml/proc/flow → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (cùng cli, index)`. Module mới phải vào `LAYERS`.
 
 Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id → Context · prompt tự do → Lobby · auth → Auth · chuỗi lệnh → commands.
 
@@ -172,10 +174,13 @@ luxebots là bản TypeScript của hrstcrew (Python, đã đóng băng, chỉ s
 Module mới so với hrstcrew:
 
 - `src/aio.ts` (tầng 0): phần asyncio mà Promise không có: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (trả `Handle` có `signal`), `isAbort`. Huỷ = một `AbortSignal` đi xuống mọi chỗ chờ; `isAbort` phân biệt nó với lỗi thật.
-- `src/compat.ts` (tầng 0): hành vi Python mà port phải giữ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `isoSeconds` (isoformat), `pyRound` (làm tròn chẵn), `which`, `sha256Hex`, `comparePaths`.
+- `src/compat.ts` (tầng 0): nhà duy nhất của các hàm nhỏ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, ngày giờ (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr`, `pyDumps`, `pyRound` (làm tròn chẵn; giữ vì dòng chi phí và `/stats` pin cách làm tròn hoà của Python), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cắt tin dài, không cắt giữa cặp surrogate), `reason`. Không file nào giữ bản chép riêng.
 - `src/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk) và `unifiedDiff`, đúng phần `difflib` mà `undo.ts` và `browser.ts` dùng.
 - `src/wire.ts` (tầng 0): chỉ kiểu, không import gì: dạng JSON mà server trả cho web UI (`StatusBody`, `FeatureSummary`, `Chat`, `BotStatus`, `AccountStatus`, `SettingsStatus`, `InboxStatus`, `RoutineStatus`, `Scorecard`, `ProposalRow`, `RateLimit`, `CommandRow`). Handler và `status()` của server trả đúng các kiểu này; `web/src` `import type` từ đây, không giữ bản chép tay. Chỉ kiểu, nên body không đổi một byte.
 - `src/toml.ts` (tầng 1): bộ đọc TOML nhỏ (`parseToml`) cho `checks.toml`: bảng, mảng bảng, khoá chấm, chuỗi, số, bool, mảng, bảng inline; không đọc ngày giờ.
+- `src/proc.ts` (tầng 1): tiến trình con: `launch` (cả `.cmd` trên Windows), `exec` chờ có hạn giờ và gom output, `stop` dừng cả cây con. Không biết gì về checks.
+- `src/flow.ts` (tầng 1): phần thuần của `checks.toml`: `Flow`, `ChangeGate`, `CheckResult` và chữ của nó; không file, không tiến trình, để state machine import được.
+- `src/graph.ts` (tầng 3): Microsoft Graph không kèm mail: đăng nhập (PKCE, token niêm bằng DPAPI) và `graphGet`; `inbox.ts` dựng nguồn thư trên nó, module này không import inbox.
 - `src/importer.ts` (tầng ngay trong `ui`): `importHome(source, target, { force })`.
 - `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `import`).
 
@@ -194,7 +199,21 @@ Module mới so với hrstcrew:
 - `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
 - Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
 - Mọi chỗ Python `sorted(Path…)` dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch so với hrstcrew.
-- `Orchestrator.store` và `.sessions` public (readonly) để `ui/server.ts` đọc.
+- Từ chối bí mật ở mọi đường vào: một hàm `refusal()` trong `ui/commands.ts` dùng cho web, VS Code, Telegram và Discord (hrstcrew mỗi đường một danh sách). Chặn `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<app> token`; lệnh có thật không phải app chat (`/search token`, `/learn token`) vẫn chạy, `/<từ lạ> token` vẫn bị chặn. Xem [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
+- Câu trả lời dài của Telegram cắt qua `pieces` chung với Discord: không bao giờ cắt giữa một cặp surrogate (emoji), lỗi của `telegram.py`.
+- Diff trang của QA trong browser giữ các dòng nội dung bắt đầu bằng `--` hay `++` (bản đầu lọc mất chúng; luxebots dựng dòng từ `getOpcodes`).
+- `checks.toml` thiếu trường thì báo bằng lời, nêu tên trường và file, thay vì `'run'` của KeyError.
+- `effort` từ body web được chuẩn hoá ngay ở rìa (`/api/lobby`, endpoint editor): giá trị không có thật thành `null` (router quyết), như "auto".
+- Dòng chặn chi phí ghi `limit 10.00` (hrstcrew: `10.0`).
+- Routine một loại duy nhất theo thứ tự `memory > cleanup > report > news` ở mọi chỗ (lobby, `routines.ts`, `/routine`); hrstcrew suy loại ở nhiều nơi theo thứ tự khác nhau.
+- Prompt của tech-lead nêu role coder bằng tên thường (`ai-engineer, software-engineer, ui-engineer`), không phải repr của list enum như bản Python.
+- Trạng thái Discord ghi "To reach it: Add the bot …" kèm link mời.
+- `ClaudeBrain`: chỉ lỗi của luồng SDK mới thành `BrainError` (thử lại được); lỗi ghi `Ledger` hay lỗi callback trace sau khi lượt chạy đã xong không bị bọc, nên lượt đã trả tiền không bị chạy lại.
+- `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây, và một lần hỏi bắt đầu trước khi đổi credential không được lưu câu trả lời cũ (bộ đếm thế hệ).
+- Tiêu chí dạng chuỗi trong log cũ bị bỏ qua ở phiếu spec và hồ sơ feature (hrstcrew in `[undefined] undefined`).
+- `tools` của request editor không phải mảng thì coi như không có tool, không ném lỗi.
+
+Đã để lại có chủ ý (audit `docs/research/2026-11-22-audit-clean-code-solid.md`): `pyRound` giữ, `Msg` (union của sự kiện SSE) còn là kiểu của web vì server không có một nơi sinh có kiểu, mục 7 của audit giữ nguyên.
 
 ## Chỉ mục chủ đề
 

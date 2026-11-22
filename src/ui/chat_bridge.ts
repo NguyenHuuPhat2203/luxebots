@@ -73,7 +73,7 @@ export interface Out {
 }
 
 /** What a transport hands `receive` for one message of a user. */
-export interface Incoming<Id extends string | number> {
+interface Incoming<Id extends string | number> {
   user: Id;
   who: string; // the sender's name now, as the app shows it
   chat: string; // `<name>:<chat>`, the key of the chat's outbox and log
@@ -346,7 +346,7 @@ export abstract class ChatBridge<Id extends string | number> {
     const fid: string = ask.feature_id;
     const note = await p.orch.decide(fid, approved, {
       reason,
-      at: [ask.gate as Gate, ask.task_id ?? null],
+      at: [ask.gate, ask.task_id ?? null],
       chat,
     });
     await p.channel.notify(chat, `feature ${fid} ${note || "is not waiting at that gate"}`);
@@ -375,7 +375,9 @@ export abstract class ChatBridge<Id extends string | number> {
       if (!this.pumps.has(p)) {
         const c = new AbortController();
         this.pumps.set(p, c);
-        this.pump(p, c.signal).catch(() => {});
+        this.pump(p, c.signal).catch((e) => {
+          this.error = `follow: ${errorText(e)}`;
+        });
       }
     }
   }

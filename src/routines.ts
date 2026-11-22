@@ -116,7 +116,15 @@ const MEMORY_SCHEMA = {
   additionalProperties: false,
 };
 
-export interface Routine {
+/** What a routine's agent answers (its output schema); the kinds fill the fields they ask for. */
+interface Output {
+  new?: boolean;
+  report: string;
+  proposals?: unknown[];
+  requests: string[];
+}
+
+interface Routine {
   id: string;
   /** "daily 08:00" | "weekly fri 17:00" | "every 30m" */
   when: string;
@@ -430,8 +438,7 @@ export class Routines {
       r.cost_usd += result.cost_usd;
       this.save();
       if (result.is_error) throw new Error(result.error || result.text);
-      // biome-ignore lint/suspicious/noExplicitAny: the model's JSON (R20 border)
-      const out = (result.structured ?? {}) as Record<string, any>;
+      const out = (result.structured ?? {}) as Output; // the model's JSON, read once here
       if (!out.new) return false;
       r.last_report = out.report;
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report as string];

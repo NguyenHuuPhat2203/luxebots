@@ -72,7 +72,7 @@ const NOISE = new RegExp(
 
 type Hear = (chat: string, role: string, ev: TraceEvent) => void;
 
-export interface SayOptions {
+interface SayOptions {
   chat?: string;
   model?: string | null;
   effort?: string | null;
@@ -93,7 +93,7 @@ interface Turn {
 }
 
 /** Where a message goes. */
-export type Destination = "ask_only" | "decide" | "desk" | "department" | "start" | "developer";
+type Destination = "ask_only" | "decide" | "desk" | "department" | "start" | "developer";
 
 /**
  * Where the router's `route` sends a message. Pure: `mail` = the inbox is ready, `readonly` =
@@ -115,7 +115,7 @@ export function classify(
   return flow === "start" ? "start" : "developer";
 }
 
-export interface LobbyOptions {
+interface LobbyOptions {
   cwd?: string | null;
   onTrace?: Hear | null;
   /** The human's words in a chat (a `said` fact quotes them). */

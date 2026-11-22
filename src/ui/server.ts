@@ -46,8 +46,8 @@ import { NO_TOOLS } from "./editor_tools.ts";
 import { BadRequest, field, Req, SameOrigin, sendFile, sendJson, sendPlain, sse } from "./http.ts";
 import { buildProject, type Project } from "./project.ts";
 
-export const DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
-export const COOKIE = "luxebots_key"; // company server: the web UI's personal key
+const DIST = path.resolve(import.meta.dirname, "..", "..", "web", "dist");
+const COOKIE = "luxebots_key"; // company server: the web UI's personal key
 const CLOCK = 5; // seconds between two looks at what is due (the inbox's fetch, the routines)
 
 /** Composer value -> explicit pick, or null when the router should decide. */

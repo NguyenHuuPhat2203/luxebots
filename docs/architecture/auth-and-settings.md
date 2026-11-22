@@ -34,7 +34,7 @@ Quay lại [core.md](core.md).
 - Login Claude Code của host (`~/.claude`) không bị đọc hay sửa: mọi lệnh `claude` chạy với `CLAUDE_CONFIG_DIR` riêng.
 - `/logout` đăng xuất cách đang dùng.
 - Mỗi lệnh `claude` một lần (`auth status`, `auth logout`) chạy qua `proc.exec`: hết 30 giây thì dừng cả cây tiến trình và báo `TimeoutError`; kết quả có cả mã thoát lẫn output. `auth logout` thoát khác 0 thì `setApiKey` ném lỗi (`claude auth logout exited with code N: …`) và không ghi key, để không có hai credential cùng lúc.
-- `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây (mỗi tin chat đều hỏi, mỗi lần hỏi chạy một process `claude`). `setApiKey`, `dropApiKey`, `submitCode` và `logout` xoá phần nhớ; `status()` luôn hỏi lại.
+- `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây (mỗi tin chat đều hỏi, mỗi lần hỏi chạy một process `claude`). `setApiKey`, `dropApiKey`, `submitCode` và `logout` xoá phần nhớ và tăng một bộ đếm thế hệ: một lần hỏi bắt đầu trước khi credential đổi vẫn trả câu trả lời của nó nhưng không lưu, nên câu trả lời cũ không sống thêm 30 giây; `status()` luôn hỏi lại.
 - Lệnh `/` không vào log, không echo key.
 - `/v1/chat/completions` từ chối tin bắt đầu bằng `/login`, `/code` hoặc chứa `sk-ant-` (400), và cho biết Copilot có thể đã gửi tin đầu lên GitHub để đặt tiêu đề (xem [vscode.md](vscode.md)); Agent mode bọc tin trong `<userRequest>`, server chỉ lấy phần đó.
 
@@ -72,7 +72,7 @@ Chat và lobby dùng cùng lựa chọn.
 
 - Claude Code tính chi phí của một session từ lúc nó bắt đầu: khi resume, `total_cost_usd` và cả `max_budget_usd` gồm mọi lượt trước (đo với CLI 2.1.322: ba lượt resume báo $0.000045, $0.000093, $0.000144; lượt resume với budget $0.0001 dừng `error_max_budget_usd`).
 - Trước đây mỗi lượt bị tính lại cả quá khứ (cột chi phí danh sách chat, `Feature.cost_usd`, dòng `$` trong VS Code) và một chat dài sẽ chết khi tổng vượt budget.
-- `ClaudeBrain` giữ tổng của từng session (`Ledger`, ghi ra `session_costs.json`): `BrainResult.cost_usd` và dòng `result` chỉ còn phần lượt này thêm vào (`since`), budget truyền cho CLI = tổng cũ + budget của lượt.
+- `ClaudeBrain` giữ tổng của từng session (`Ledger`, ghi ra `session_costs.json`): `BrainResult.cost_usd` và dòng `result` chỉ còn phần lượt này thêm vào (`since`), budget truyền cho CLI = tổng cũ + budget của lượt. Chỉ lỗi từ luồng của SDK mới thành `BrainError` (thử lại được); ghi sổ hay callback trace hỏng sau khi có kết quả thì lỗi đi nguyên, để một lượt đã xong và đã trả tiền không bị chạy lại.
 - Session có trước sổ này: lượt đầu sau khi nâng cấp vẫn bị tính cả quá khứ một lần.
 
 ## Project theo workspace

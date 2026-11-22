@@ -130,3 +130,23 @@ test("test_every_credential_change_makes_logged_in_ask_again", async () => {
   await askedAgain("submitCode");
   assert.equal(asked, 4);
 });
+
+test("test_a_logged_in_that_started_before_a_credential_change_does_not_keep_its_answer", async () => {
+  const a = new ClaudeAuth(path.join(tmpDir(), "claude"));
+  let release: () => void = () => {};
+  const held = new Promise<void>((ok) => {
+    release = ok;
+  });
+  let calls = 0;
+  (a as unknown as Seam).run = async () => {
+    calls++;
+    if (calls === 1) await held; // the first ask is still running when the key is dropped
+    return { code: 0, output: JSON.stringify({ loggedIn: calls === 1 }) };
+  };
+  const stale = a.loggedIn();
+  a.dropApiKey();
+  release();
+  assert.equal(await stale, true); // its own answer, from before the change
+  assert.equal(await a.loggedIn(), false); // but not kept: the next ask runs the cli again
+  assert.equal(calls, 2);
+});

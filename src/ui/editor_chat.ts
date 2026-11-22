@@ -31,7 +31,7 @@ const LEAKED =
  * What the endpoint needs of the server around it: the projects, the login, and the
  * commands of the chat box.
  */
-export interface EditorHost {
+interface EditorHost {
   readonly remote: boolean;
   /** What agents get when no editor lends tools. */
   readonly nothing: Toolkit | null;
@@ -286,7 +286,7 @@ function together(jobs: Job[]): Job {
  * What a call waiting on the editor gets when its result never comes: the human sent a new
  * message instead (VS Code cancels a call it was asking about, or the whole request).
  */
-export const NOT_RUN =
+const NOT_RUN =
   "no result came back: the human sent a new message instead (the call may not have run)";
 
 /**
@@ -523,7 +523,7 @@ export class EditorEndpoint {
       res,
       body,
       messages: body.messages ?? [],
-      tools: body.tools ?? [],
+      tools: Array.isArray(body.tools) ? body.tools : [],
       rid: `chatcmpl-${randomBytes(8).toString("hex")}`,
       created: Math.trunc(Date.now() / 1000),
       user: req.user,

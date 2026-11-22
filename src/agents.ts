@@ -8,18 +8,11 @@
  * plans inside a feature), General (front desk: chats or routes to a department), Desk (only
  * the tools it is handed: the inbox's agent).
  */
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { abortable, sleep } from "./aio.ts";
 import type { Brain } from "./brain.ts";
-import { KeyError, ValueError } from "./compat.ts";
+import { KeyError, resolveReal, ValueError } from "./compat.ts";
 import type {
   BrainRequest,
   BrainResult,
@@ -57,7 +50,7 @@ import type { SessionStore } from "./sessions.ts";
 import { ALIASES, EFFORTS } from "./settings.ts";
 
 export const READ_TOOLS: readonly string[] = ["Read", "Glob", "Grep"];
-export const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
+const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
 
 /** Built-in templates: <role>/SOUL.md, BEHAVIOR.md. */
 export const PERSONAS = path.join(import.meta.dirname, "personas");
@@ -203,14 +196,14 @@ export abstract class Agent<T> {
   /** built-in tools, the editor's stand-ins swapped in when it lent a kit */
   readonly tools: readonly string[];
   /** appended to the role's persona prompt */
-  rules = "";
-  outputSchema: Record<string, unknown> | null = null;
+  readonly rules: string = "";
+  readonly outputSchema: Record<string, unknown> | null = null;
   /** read-only roles: no network at all */
-  sandbox: SandboxPolicy = newSandboxPolicy();
+  readonly sandbox: SandboxPolicy = newSandboxPolicy();
   /** true: every call is fresh, no session kept */
-  stateless = false;
+  readonly stateless: boolean = false;
   /** false: our prompt alone, no repo settings (router) */
-  claudeCode = true;
+  readonly claudeCode: boolean = true;
   readonly subagents: readonly Subagent[];
   /** subagents due once it changed a file */
   readonly afterEdits: readonly string[];
@@ -415,7 +408,7 @@ const RECORDS =
 
 export class BusinessAnalystAgent extends Agent<Spec> {
   // Facts the BA cannot know (behaviour is personas/business-analyst/BEHAVIOR.md).
-  override rules =
+  override readonly rules =
     " Who can check what in this team: reviewers read the code and the tests; nobody" +
     " can run a command of their own, but the harness runs the checks the repo declares" +
     " (its tests, its linter) on every change and shows reviewers the results." +
@@ -423,7 +416,7 @@ export class BusinessAnalystAgent extends Agent<Spec> {
     " criterion, run when only running the app does, human when a person must" +
     " look (staging, UX). Run and human criteria go to the human at the done gate." +
     RECORDS;
-  override outputSchema = schema({
+  override readonly outputSchema = schema({
     title: { type: "string" },
     user_stories: STRINGS,
     acceptance_criteria: {
@@ -487,23 +480,6 @@ function written(tool: string, args: Record<string, unknown>): string[] {
   return paths.filter((p): p is string => typeof p === "string" && p !== "");
 }
 
-/** `Path.resolve()`: symlinks followed; a part that does not exist yet is kept as written. */
-function resolveReal(p: string): string {
-  const full = path.resolve(p);
-  const rest: string[] = [];
-  let dir = full;
-  for (;;) {
-    try {
-      return path.join(realpathSync.native(dir), ...rest);
-    } catch {
-      const parent = path.dirname(dir);
-      if (parent === dir) return full;
-      rest.unshift(path.basename(dir));
-      dir = parent;
-    }
-  }
-}
-
 /** Repo-relative when inside the repo (how the human reads it), else as given. */
 function rel(file: string, cwd: string): string {
   const r = path.relative(resolveReal(cwd), resolveReal(path.resolve(cwd, file)));
@@ -521,7 +497,7 @@ export class CoderAgent extends Agent<Changeset> {
   }
 
   // A fact the coder cannot know: it once stopped "at a gate" the planner had invented.
-  override rules =
+  override readonly rules =
     " The spec and this plan were already approved by a human at their gates. Do the" +
     " task now: no other approval or confirmation is coming. An open question in the" +
     " spec is yours to settle with the simplest reasonable choice; say which in summary." +
@@ -532,7 +508,7 @@ export class CoderAgent extends Agent<Changeset> {
     " declares checks (its tests, its linter), the harness runs them on your change" +
     " as soon as you finish and sends it back to you if one fails, so do not report" +
     " them as not run.";
-  override outputSchema = schema({
+  override readonly outputSchema = schema({
     status: { type: "string", enum: ["changed", "no_change"] },
     summary: { type: "string" },
     branch: { type: "string" },
@@ -578,13 +554,13 @@ export class CoderAgent extends Agent<Changeset> {
  * (`READ_TOOLS`): Bash is off for now (re-enable: READ_TOOLS + ("Bash",)).
  */
 export class ReviewAgent extends Agent<Report> {
-  override rules =
+  override readonly rules =
     " You have no shell. Unless this run's instruction lends you a browser on the" +
     " running app, you cannot run it either: what only a run or a person can settle" +
     " goes in unverified, never in findings, and verified stays empty. The harness ran" +
     " the checks the repo declares on each change: a change's `checks` lists the" +
     " results, and a passed check settles what it covers: do not list that in unverified.";
-  override outputSchema = schema({
+  override readonly outputSchema = schema({
     findings: {
       type: "array",
       items: schema({
@@ -660,13 +636,13 @@ const SORTED_CODERS = [...CODER_ROLES].sort();
  */
 export class TechLeadAgent extends Agent<Plan> {
   // facts the planner needs, not behaviour (that is personas/tech-lead/BEHAVIOR.md)
-  override rules =
+  override readonly rules =
     ` Coder roles: ${SORTED_CODERS.join(", ")}. Tools per role: ` +
     SORTED_CODERS.map((r) => `${r}=${CODER_TOOLS.join(",")}`).join("; ") +
     ". Tasks run at the same time only when their roles differ and their files lists" +
     " do not overlap; a task with no files listed runs alone." +
     RECORDS;
-  override outputSchema = schema({
+  override readonly outputSchema = schema({
     tasks: {
       type: "array",
       items: schema({
@@ -803,7 +779,7 @@ export function skillWriter(
 }
 
 /** The developer's options beyond `AgentOptions`. */
-export interface DeveloperOptions extends AgentOptions {
+interface DeveloperOptions extends AgentOptions {
   /** the repo it may save skills to (`skillWriter`) */
   skillsIn?: string | null;
   /** told after each skill is saved */
@@ -842,7 +818,7 @@ export class DeveloperAgent extends Agent<string> {
  * mail, text from outside the team.
  */
 export class DeskAgent extends Agent<string> {
-  override claudeCode = false;
+  override readonly claudeCode = false;
 
   constructor(
     brain: Brain,
@@ -890,9 +866,10 @@ export function newRoute(
  */
 export class RouterAgent extends Agent<Route> {
   // a classifier: no Claude Code prompt, no repo settings
-  override claudeCode = false;
-  override stateless = true;
-  override outputSchema = schema({
+  override readonly rules: string; // set from the live lists in the constructor
+  override readonly claudeCode = false;
+  override readonly stateless = true;
+  override readonly outputSchema = schema({
     department: { type: "string" },
     model: { type: "string", enum: Object.keys(ALIASES).sort() },
     effort: { type: "string", enum: [...EFFORTS] },

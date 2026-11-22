@@ -16,13 +16,13 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isDir } from "./compat.ts";
 
-export interface ImportReport {
+interface ImportReport {
   copied: string[];
   skipped: string[];
   notes: string[];
@@ -50,7 +50,7 @@ export function importHome(
   target: string,
   opts: { force?: boolean } = {},
 ): ImportReport {
-  if (!existsSync(source) || !statSync(source).isDirectory()) {
+  if (!isDir(source)) {
     throw new Error(`no hrstcrew home at ${source}`);
   }
   if (path.resolve(source) === path.resolve(target)) {
@@ -92,12 +92,12 @@ export function importHome(
     r.copied.push(rel);
   };
   const has = (rel: string) => existsSync(path.join(source, rel));
-  const isDir = (rel: string) => has(rel) && statSync(path.join(source, rel)).isDirectory();
+  const isSub = (rel: string) => isDir(path.join(source, rel));
 
   for (const f of FILES) if (has(f)) file(f);
   for (const db of ROOT_DBS) if (has(db)) snapshot(db);
-  for (const d of DIRS) if (isDir(d)) tree(d);
-  if (isDir("claude")) tree("claude", true);
+  for (const d of DIRS) if (isSub(d)) tree(d);
+  if (isSub("claude")) tree("claude", true);
 
   if (has("telegram.json")) {
     const cfg = JSON.parse(readFileSync(path.join(source, "telegram.json"), "utf-8"));
@@ -119,19 +119,19 @@ export function importHome(
       }
       for (const db of PROJECT_DBS) if (has(`${dir}/${db}`)) snapshot(`${dir}/${db}`);
       for (const f of PROJECT_FILES) if (has(`${dir}/${f}`)) file(`${dir}/${f}`);
-      for (const d of PROJECT_DIRS) if (isDir(`${dir}/${d}`)) tree(`${dir}/${d}`);
+      for (const d of PROJECT_DIRS) if (isSub(`${dir}/${d}`)) tree(`${dir}/${d}`);
       for (const e of readdirSync(path.join(source, dir))) {
         const rel = `${dir}/${e}`;
         if (!r.copied.some((c) => c === rel || c.startsWith(`${rel}/`))) r.skipped.push(rel);
       }
     }
   };
-  if (isDir("projects")) projects("projects");
-  if (isDir("users")) {
+  if (isSub("projects")) projects("projects");
+  if (isSub("users")) {
     for (const u of readdirSync(path.join(source, "users"), { withFileTypes: true })) {
       const dir = `users/${u.name}`;
-      if (isDir(dir) && isDir(`${dir}/projects`)) projects(`${dir}/projects`);
-      for (const e of isDir(dir) ? readdirSync(path.join(source, dir)) : [""]) {
+      if (isSub(dir) && isSub(`${dir}/projects`)) projects(`${dir}/projects`);
+      for (const e of isSub(dir) ? readdirSync(path.join(source, dir)) : [""]) {
         if (e !== "projects") r.skipped.push(e === "" ? dir : `${dir}/${e}`);
       }
     }

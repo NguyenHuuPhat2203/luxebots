@@ -30,7 +30,9 @@ export default function Connections(p: { conns: Conns; reload: () => void; fetch
   }, [p.reload]);
   return (
     <div className="tab">
-      <p className="conn-reach">Chat with the team from {Object.values(p.conns).map((s) => s.label).join(" or ")}. Strangers who write to the bot wait here until you allow them.</p>
+      {Object.keys(p.conns).length > 0 && (
+        <p className="conn-reach">Chat with the team from {Object.values(p.conns).map((s) => s.label).join(" or ")}. Strangers who write to the bot wait here until you allow them.</p>
+      )}
       {Object.values(p.conns).map((s) => <AppCard key={s.app} s={s} reload={p.reload} />)}
       <InboxCard fetchInbox={p.fetchInbox} />
     </div>

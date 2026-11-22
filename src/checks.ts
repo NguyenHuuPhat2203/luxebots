@@ -47,7 +47,7 @@ const OLD_FILE = ".hrstcrew/checks.toml";
  * A check that passed is not run again on the same files for this long: what it reads
  * beyond the repo's files (installed packages, a database) may still change.
  */
-export const REUSE_S = 3600;
+const REUSE_S = 3600;
 /** `[repo, name, argv]` as JSON -> (fingerprint, when (seconds, monotonic), output). */
 const passed = new Map<string, [string, number, string]>();
 const TAIL = 2000; // characters of a failed check's output kept (the end: where the errors are)

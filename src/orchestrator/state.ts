@@ -254,7 +254,7 @@ export interface Run extends RunRecord {
   task_id: string | null;
 }
 
-export interface FeatureInit {
+interface FeatureInit {
   request?: string;
   bypass?: boolean;
   model?: string;

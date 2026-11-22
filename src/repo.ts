@@ -22,7 +22,7 @@ const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
 const MAP_LINES = 150;
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 
-let gitExe: string | null | undefined; // `which("git")`, looked up once
+let gitExe: string | null | undefined; // `which("git")`, looked up once; a missing git stays null for the process on purpose (installing one means a restart)
 
 /** A git command's output, null when git is missing, fails, or `cwd` is no repository. */
 export async function git(args: string[], cwd: string): Promise<Buffer | null> {

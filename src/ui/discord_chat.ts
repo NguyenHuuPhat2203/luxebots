@@ -35,7 +35,7 @@ export interface GatewayApi {
   run(signal: AbortSignal): Promise<void>;
 }
 
-export interface Parts {
+interface Parts {
   rest?: (token: string) => RestApi;
   gateway?: (token: string, onEvent: (type: string, data: Json) => Promise<void>) => GatewayApi;
   /** Milliseconds, for the edit rate; tests move it. */

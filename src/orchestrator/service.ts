@@ -139,7 +139,7 @@ function deepcopy<T>(x: T): T {
   return out;
 }
 
-export interface OrchestratorOptions {
+interface OrchestratorOptions {
   limits?: Limits;
   onTrace?: ((feature_id: string, role: Role, ev: TraceEvent) => void) | null;
   /**
@@ -158,7 +158,7 @@ export interface OrchestratorOptions {
   pinned?: boolean;
 }
 
-export interface StartOptions {
+interface StartOptions {
   model?: string | null;
   effort?: string | null;
   bypass?: boolean;
@@ -167,7 +167,7 @@ export interface StartOptions {
   flow?: string;
 }
 
-export interface DecideOptions {
+interface DecideOptions {
   reason?: string;
   at?: [Gate, string | null] | null;
   chat?: string | null;

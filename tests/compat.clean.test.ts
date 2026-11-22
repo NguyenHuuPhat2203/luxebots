@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -42,7 +42,7 @@ test("test_is_os_error_is_false_for_abort_and_url_errors", async () => {
 test("test_is_os_error_is_true_for_system_errors_and_os_error", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "compat-"));
   try {
-    const enoent = thrown(() => isFile(path.join(dir, "x")) || mkdirSync(path.join(dir, "a", "b")));
+    const enoent = thrown(() => statSync(path.join(dir, "x")));
     assert.equal((enoent as { code?: string }).code, "ENOENT");
     assert.equal(isOSError(enoent), true);
     assert.equal(isOSError(new OSError("x")), true);

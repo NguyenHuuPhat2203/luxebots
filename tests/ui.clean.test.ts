@@ -140,3 +140,23 @@ test("test_a_bot_that_dies_leaves_its_error_in_the_log", async () => {
     await app.stop();
   }
 });
+
+test("test_an_editor_request_with_tools_that_is_not_a_list_is_an_ordinary_chat", async () => {
+  const { server } = await personalServer();
+  try {
+    for (const tools of [false, 0, "", null, {}]) {
+      const r = await fetch(`${server.url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          stream: true,
+          tools,
+          messages: [{ role: "user", content: "/telegram" }],
+        }),
+      });
+      assert.equal(r.status, 200, JSON.stringify(tools));
+    }
+  } finally {
+    await server.close();
+  }
+});

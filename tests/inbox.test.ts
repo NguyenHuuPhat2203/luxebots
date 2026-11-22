@@ -344,18 +344,31 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   const brain = new FakeBrain(
     summed(...Array.from({ length: 4 }, () => ["s", false, ""] as [string, boolean, string])),
   );
-  const inbox = new Inbox(
-    path.join(tmp, "home"),
-    brain,
-    (t) => notes.push(t),
-    null,
-    () => new Date(2026, 10, 16, 8),
-  );
+  const home = path.join(tmp, "home");
+  const open = () =>
+    new Inbox(
+      home,
+      brain,
+      (t) => notes.push(t),
+      null,
+      () => new Date(2026, 10, 16, 8),
+    );
+  // inbox.json names the MCP server: a test edits the file and opens the inbox again
+  const withMcp = (mcp: Config["mcp"]): Inbox => {
+    const file = path.join(home, "inbox.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")), mcp }),
+      "utf-8",
+    );
+    return open();
+  };
+  let inbox = open();
   const script = path.join(import.meta.dirname, "mailbox_server.ts");
 
   await inbox.command("mock");
   await inbox.sync();
-  const fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
+  let fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
   const names = Object.keys(fns);
   assert.deepEqual(names, ["inbox_list", "inbox_read", "inbox_calendar"]);
   assert.ok((await fns.inbox_read?.({ n: 4 }))?.includes("file trắng"));
@@ -372,7 +385,8 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   );
   const day = [{ start: "11:00", end: "11:30", subject: "Server standup" }];
   writeFileSync(path.join(there, "calendar", "day.json"), JSON.stringify(day), "utf-8");
-  config(inbox).mcp = { command: process.execPath, args: [script, there] };
+  inbox = withMcp({ command: process.execPath, args: [script, there] });
+  fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
   assert.deepEqual(
     inbox.desk().map((f) => f.name),
     names,
@@ -383,7 +397,8 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   assert.ok((await fns.inbox_calendar?.({}))?.includes("11:00-11:30 · Server standup"));
   assert.ok(!notes.some((n) => n.includes("MCP")));
 
-  config(inbox).mcp = { command: process.execPath, args: ["-e", "process.exit(1)"] };
+  inbox = withMcp({ command: process.execPath, args: ["-e", "process.exit(1)"] });
+  fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
   assert.ok((await fns.inbox_read?.({ n: 4 }))?.includes("file trắng"));
   assert.ok((await fns.inbox_calendar?.({}))?.includes("09:30-10:00 · Họp đầu ngày"));
   assert.equal(notes.filter((n) => n.includes("the MCP server did not answer")).length, 1);

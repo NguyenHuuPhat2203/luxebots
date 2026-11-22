@@ -3,7 +3,7 @@
  * (no `isjunk`, so only the autojunk rule marks lines as junk).
  */
 
-export type Opcode = [tag: string, i1: number, i2: number, j1: number, j2: number];
+type Opcode = [tag: string, i1: number, i2: number, j1: number, j2: number];
 type Block = [i: number, j: number, size: number];
 
 export class SequenceMatcher {

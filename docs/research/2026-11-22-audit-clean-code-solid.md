@@ -2,6 +2,8 @@
 
 Ngày: 2026-11-22. Commit: `121bc17`. Phạm vi: `src/` (17.776 dòng, 44 file), `web/src/` (4.044 dòng), `tests/` (11.387 dòng, 346 test). Báo cáo không sửa mã.
 
+**Trạng thái (2026-11-22, sau kế hoạch dọn `docs/plans/2026-11-22-luxebots-clean-plan.md`, 18 task):** đã sửa các lỗi thật của mục 4 và các phát hiện thiết kế của mục 5; hành vi đổi cố ý ghi ở `docs/architecture/core.md`, mục "Quyết định cố ý đổi hành vi so với hrstcrew". Cố ý để lại: `pyRound` trong `compat.ts` (dòng chi phí, dòng chi phí của inbox và `/stats` pin cách làm tròn hoà của Python, `toFixed` làm đổi số in ra); `Msg` (union sự kiện SSE) vẫn là kiểu của web vì server không có một nơi sinh có kiểu; mọi mục của mục 7 (không nên làm) giữ nguyên. Còn lại `any` chỉ ở rìa dữ liệu ngoài (Telegram, Discord, Graph, MCP, JSON của CLI), kèm lý do.
+
 ## Cách làm
 
 - 8 reviewer đọc mã theo phần: core và brain; memory; agents và orchestrator; lobby, inbox và routines; server và lệnh; chat app và auth; hạ tầng repo; web. Cả 8 dùng chung một bộ tiêu chí:

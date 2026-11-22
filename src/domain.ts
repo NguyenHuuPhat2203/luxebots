@@ -282,7 +282,7 @@ export class Toolkit {
   }
 }
 
-export type TraceKind =
+type TraceKind =
   | "delta"
   | "text"
   | "tool_use"
@@ -403,12 +403,6 @@ export type Spec = {
   readonly questions: readonly Question[];
 };
 
-export function newSpec(
-  init: Pick<Spec, "title" | "user_stories" | "acceptance_criteria"> & Partial<Spec>,
-): Spec {
-  return { questions: [], ...init };
-}
-
 /**
  * Execution-team output. `no_change` is a valid result (nothing to do, `summary` says
  * why); `files` are what the harness saw the agent write, not what it reports.
@@ -461,10 +455,6 @@ export interface Report {
   readonly unverified: readonly string[];
   readonly summary: string;
   readonly verified: readonly Record<string, unknown>[];
-}
-
-export function newReport(init: Partial<Report> = {}): Report {
-  return { findings: [], unverified: [], summary: "", verified: [], ...init };
 }
 
 export const CODER_ROLES: ReadonlySet<Role> = new Set([

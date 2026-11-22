@@ -4,6 +4,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";
+import type { RunCost } from "./domain.ts";
 import type { Chat, Hit } from "./wire.ts";
 
 /**
@@ -96,7 +97,7 @@ export class UiLog {
       if (m.type === "human") {
         c.title = c.title || (m.text ?? "").slice(0, 120);
       } else if (m.kind === "result" && m.role !== "router") {
-        const cost: { cost_usd?: number } = m.input ?? {};
+        const cost: Partial<RunCost> = m.input ?? {};
         c.cost_usd += cost.cost_usd ?? 0.0;
       }
     }

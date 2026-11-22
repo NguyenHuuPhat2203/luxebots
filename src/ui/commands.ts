@@ -133,7 +133,7 @@ export function refusal(said: string): string | null {
 const unavailable = (cmd: string): string => `${cmd} is not available on a company server yet`;
 
 /** What `/learn` asks of the chat's developer, which has the conversation in its session. */
-export const LEARN =
+const LEARN =
   "Turn what this conversation taught you about working in this repo into a skill, so the" +
   " next agent does not have to be told again{topic}. A skill is the file" +
   " `.claude/skills/<short-kebab-name>/SKILL.md`: YAML frontmatter with `name` and" +
@@ -161,7 +161,7 @@ export const ADMIN: readonly string[] = [
 type Say = (text: string) => Promise<void>;
 
 /** What `Commands` needs of a chat app: its `/<name>` and what a user reads of it. */
-export interface ChatCommand {
+interface ChatCommand {
   readonly label: string;
   command(arg: string): Promise<string>;
 }
@@ -596,8 +596,7 @@ export function settingsStatus(s: Settings): SettingsStatus {
 }
 
 /** Python's `str` of the dict `/code` reports on a failed login (JSON values only). */
-// biome-ignore lint/suspicious/noExplicitAny: the CLI's JSON status
-function pyValue(x: any): string {
+function pyValue(x: unknown): string {
   if (x === null || x === undefined) return "None";
   if (x === true) return "True";
   if (x === false) return "False";

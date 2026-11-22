@@ -22,7 +22,7 @@ import { asRole, newSubagent, Role, type Subagent } from "./domain.ts";
 import { home } from "./home.ts";
 
 export const IT = "it-department";
-export const IT_DESCRIPTION =
+const IT_DESCRIPTION =
   "software: this repo and product, features, bugs, code, deploy, technical questions";
 
 /** agent.json: user-written, read at the boundary */
@@ -35,7 +35,7 @@ interface Meta {
 
 const TEXT_FIELDS = ["role", "description", "department"] as const;
 
-export interface CustomAgent {
+interface CustomAgent {
   readonly name: string;
   readonly prompt: string;
   /** replaces this role's persona; null = consultant only */

@@ -193,7 +193,7 @@ button:disabled { cursor: default; opacity: .45; }
 .human .told { margin-right: var(--s-2); font: 12px var(--mono); color: var(--muted); }
 .cursor { color: var(--accent-ink); animation: blink 1s steps(2) infinite; }
 @keyframes blink { to { opacity: 0; } }
-.tool { color: var(--muted); cursor: pointer; margin-top: var(--s-2); transition: color var(--m-out) var(--m-ease); }
+.tool { color: var(--muted); margin-top: var(--s-2); transition: color var(--m-out) var(--m-ease); }
 @media (hover: hover) { .tool:hover { color: var(--fg); transition-duration: var(--m-in); } }
 .tool b { color: var(--fg); font-weight: 500; }
 /* a line that opens on click is a button that looks like its line */
@@ -327,6 +327,8 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 .agent.failed { border-left-color: var(--danger); }
 .agent-head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); cursor: pointer; width: 100%; height: auto; border: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; }
 .agent-head b { font-weight: 500; }
+.agent-head:hover:not(:disabled) { background: transparent; }
+.agent-head:active:not(:disabled) { transform: none; }
 .agent-desc { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-status { color: var(--dim); font: 12px var(--mono); white-space: nowrap; display: inline-flex; align-items: center; }
 .agent-steps { padding: var(--s-1) var(--s-3) var(--s-2); border-top: 1px solid var(--border); font: 12px/1.6 var(--mono); max-height: 280px; overflow-y: auto; }

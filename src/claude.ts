@@ -289,7 +289,20 @@ export class ClaudeBrain extends Brain {
     });
     try {
       // Drain the stream: returning mid-iteration leaves the SDK generator un-closed.
-      for await (const message of stream) {
+      const messages = stream[Symbol.asyncIterator]();
+      while (true) {
+        let next: IteratorResult<SDKMessage>;
+        try {
+          next = await messages.next();
+        } catch (e) {
+          if (signal?.aborted) throw abortError(signal); // the SDK's own abort error is not ours
+          // Claude Code exiting mid-run is the provider failing, like Codex: a run the caller may retry.
+          throw e instanceof BrainError ? e : new BrainError(errorText(e), { cause: e });
+        }
+        if (next.done) break;
+        // what follows is ours, not the provider's: a failed trace sink or ledger write must not
+        // read as a provider failure, or a finished (and paid) run would be retried
+        const message = next.value;
         budget.count(message);
         if (message.type === "stream_event" && !message.parent_tool_use_id) {
           const event = message.event as unknown as StreamBody; // any at the SDK boundary
@@ -303,10 +316,6 @@ export class ClaudeBrain extends Brain {
           this.ledger.set(message.session_id, spent);
         }
       }
-    } catch (e) {
-      if (signal?.aborted) throw abortError(signal); // the SDK's own abort error is not ours
-      // Claude Code exiting mid-run is the provider failing, like Codex: a run the caller may retry.
-      throw e instanceof BrainError ? e : new BrainError(errorText(e), { cause: e });
     } finally {
       done.set(); // the follow-up stream ends with the run
       signal?.removeEventListener("abort", abort);

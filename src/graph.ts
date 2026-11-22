@@ -24,7 +24,7 @@ export interface GraphPage<T> {
   "@odata.nextLink"?: string;
 }
 
-export interface GraphAddress {
+interface GraphAddress {
   emailAddress?: { name?: string; address?: string };
 }
 

@@ -312,14 +312,14 @@ env = { APP_USER = "test" }
 
 - **App sống đúng bằng một lượt QA**: `Orchestrator.inApp` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
   (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`staging` lock). Staging của flow không còn cổng `Infra`: `execute` tự phát `STAGING_READY` (xem `orchestrator.md`).
-- **Stop lúc app đang khởi động**: `checks.serve(repo, staging, body, signal)` kiểm signal ở mỗi vòng chờ `url` (mỗi lần hỏi `url` và mỗi quãng nghỉ 300 ms đều nghe signal), nên Stop huỷ ngay (dưới 1 giây), không chờ hết `timeout`, và dừng cả cây tiến trình của app; `Orchestrator` truyền signal của lượt QA vào.
+- **Stop lúc app đang khởi động**: `checks.serve(repo, staging, body, signal)` kiểm signal ở mỗi vòng chờ `url` (mỗi lần hỏi `url` và mỗi quãng nghỉ 300 ms đều nghe signal), nên Stop huỷ ngay, không chờ hết `timeout` (test chứng minh: trước hạn boot timeout), và dừng cả cây tiến trình của app; `Orchestrator` truyền signal của lượt QA vào.
 - **Không bật được thì nói ra và QA chỉ đọc như cũ**: lệnh không có, app thoát sớm, hết giờ, trình duyệt không chạy, hoặc đã có thứ khác trả lời ở `url` (tránh thử nhầm app).
 - **Trình duyệt** (`Browser`): Playwright lái trình duyệt đã cài (`LUXEBOTS_BROWSER`, mặc định `msedge`), chạy ẩn, context mới mỗi lượt (không cookie, không đăng nhập của người dùng).
   `context.route` và `routeWebSocket` huỷ mọi request khác origin của app, kể cả cổng khác trên cùng máy (web UI luxebots có nút Approve).
 - **7 tool** (`mcp__luxebots__browser_*`), lái theo cách Orca: `browser_open(path)`, `browser_snapshot()`, `browser_click(ref)`, `browser_fill(ref, value)`,
   `browser_press(key)`, `browser_wait(text)`, `browser_shot(name)`.
   - Trang trả về là cây accessibility có `[ref=e12]` (`page.aria_snapshot(mode="ai")`); QA chỉ vào phần tử bằng ref. Ref không có trong cây vừa thấy thì trả lỗi ngay "snapshot lại" (trang tải lại là ref đổi).
-  - Mỗi thao tác chờ trang đứng yên (hai lần đọc giống nhau cách 150 ms) rồi trả hệ quả: URL nếu đổi, lỗi console mới, các dòng của cây bị bỏ (-) và thêm (+).
+  - Mỗi thao tác chờ trang đứng yên (hai lần đọc giống nhau cách 150 ms) rồi trả hệ quả: URL nếu đổi, lỗi console mới, các dòng của cây bị bỏ (-) và thêm (+). Các dòng này dựng từ `getOpcodes` nên một dòng nội dung bắt đầu bằng `--` hay `++` vẫn được giữ (test có cả hai).
   - Thao tác dẫn ra ngoài app thì trình duyệt dừng ở trang lỗi; harness mở lại trang trước và trả "refused".
   - Mọi thứ đọc từ trang nằm giữa hai dòng mốc có mã ngẫu nhiên; không có tool chạy JavaScript hay mở URL tuỳ ý; tối đa 40 thao tác một lượt.
 - **Kết quả của QA** (`Report.verified`): mỗi tiêu chí đạt là `{criterion: số thứ tự trong spec, shot: tên ảnh}`.

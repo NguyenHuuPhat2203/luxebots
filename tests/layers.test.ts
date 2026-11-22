@@ -8,8 +8,8 @@ import { test } from "node:test";
 const LAYERS: Set<string>[] = [
   new Set(["aio", "compat", "difflib", "wire"]),
   new Set(["repo", "undo", "slack", "telegram", "discord", "toml", "proc", "flow"]),
-  new Set(["domain", "home", "settings", "users", "background", "checks", "auth", "uilog"]),
-  new Set(["brain", "sessions", "browser", "memory", "graph"]),
+  new Set(["domain", "home", "settings", "users", "background", "checks", "auth"]),
+  new Set(["brain", "sessions", "browser", "memory", "graph", "uilog"]),
   new Set(["codex", "claude", "memory_tools", "memory_export"]),
   new Set(["agents"]),
   new Set(["roster", "inbox"]),

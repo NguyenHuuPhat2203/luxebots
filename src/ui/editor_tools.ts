@@ -27,6 +27,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { timeout } from "../aio.ts";
+import type { Json } from "../compat.ts";
 import { newFunction, type Function as ToolFunction, Toolkit } from "../domain.ts";
 
 export const WAIT = 600; // ponytail: 10 min for the human to Keep/Undo; then the call fails and Claude goes on
@@ -139,23 +140,25 @@ export function remoteNote(workspace: string, environment: string): string {
   );
 }
 
+/** One of the editor's tools as it sends it: an OpenAI function schema (the parts read here). */
+interface EditorFunction {
+  name: string;
+  description?: string;
+  parameters?: Json;
+}
+
 /**
  * The tools an editor request lends to every agent it sets off; null = built-ins
  * (`native` mode). No tools offered (Ask mode) = read-only.
  */
-export function toolkit(
-  bridge: Bridge,
-  // biome-ignore lint/suspicious/noExplicitAny: OpenAI function schemas, JSON from the editor
-  tools: Record<string, any>[],
-  mode: string,
-): Toolkit | null {
+export function toolkit(bridge: Bridge, tools: Json[], mode: string): Toolkit | null {
   if (mode === "native") return null;
-  // biome-ignore lint/suspicious/noExplicitAny: as above
-  const offered = new Map<string, Record<string, any>>();
-  for (const t of tools) {
-    const f = t.function || {};
+  const offered = new Map<string, EditorFunction>();
+  for (const t of tools as { function?: Partial<EditorFunction> }[]) {
+    // one cast, at the editor border
+    const f = t.function ?? {};
     if (typeof f.name === "string" && ALLOWED.has(f.name) && NAME.test(f.name)) {
-      offered.set(f.name, f);
+      offered.set(f.name, f as EditorFunction);
     }
   }
   if (offered.size === 0) return ASK;
@@ -172,9 +175,8 @@ export function toolkit(
   return ASK; // wrap mode without the editor's edit tools
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: an OpenAI function schema
-function passthrough(bridge: Bridge, f: Record<string, any>): ToolFunction {
-  const name: string = f.name;
+function passthrough(bridge: Bridge, f: EditorFunction): ToolFunction {
+  const name = f.name;
   const schema = { type: "object", properties: {}, ...(f.parameters || {}) };
   return newFunction({
     name,
@@ -205,8 +207,7 @@ const WRITE = {
  * Fallback: Edit/Write arguments, run as the editor's edit tools; Bash = the editor's
  * terminal under its own schema, or no shell when it is not offered.
  */
-// biome-ignore lint/suspicious/noExplicitAny: OpenAI function schemas
-function wrapped(bridge: Bridge, offered: Map<string, Record<string, any>>): Toolkit {
+function wrapped(bridge: Bridge, offered: Map<string, EditorFunction>): Toolkit {
   // One replace of the whole file: create_file refuses an existing file and
   // replace_string_in_file changes only one occurrence.
   // `filePath` is `str(Path(file))`: separators as the OS spells them.
@@ -238,9 +239,10 @@ function wrapped(bridge: Bridge, offered: Map<string, Record<string, any>>): Too
     return bridge.call("create_file", { filePath: file, content });
   };
 
-  const term = STANDS_IN.Bash.filter((n) => offered.has(n)).map((n) =>
-    passthrough(bridge, offered.get(n) ?? {}),
-  );
+  const term = STANDS_IN.Bash.flatMap((n) => {
+    const f = offered.get(n);
+    return f ? [passthrough(bridge, f)] : [];
+  });
   const fns = [
     newFunction({
       name: "vscode_edit",

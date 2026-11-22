@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DeveloperAgent, TechLeadAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { newBrainResult, newFunction, newTask, Role, Toolkit } from "../src/domain.ts";
+import { newBrainResult, newFunction, newTask, Toolkit } from "../src/domain.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 
 const nop = async (): Promise<string> => "";
@@ -45,5 +45,4 @@ test("test_a_lent_kit_keeps_the_functions_the_agent_was_built_with", async () =>
     brain.requests[0].functions.map((f) => f.name),
     ["read_file", "remember"],
   );
-  assert.equal(Role.SOFTWARE_ENGINEER, dev.role);
 });

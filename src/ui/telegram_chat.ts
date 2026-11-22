@@ -19,7 +19,7 @@ import { Bot, html, LIMIT } from "../telegram.ts";
 import { ChatBridge, DIGITS, type Hub, type Out } from "./chat_bridge.ts";
 
 export const PREFIX = "telegram:";
-export const UPDATES = ["message", "callback_query", "stopped_message_generation"];
+const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
 
 /** What the bridge needs of the Bot API client (tests pass a fake). */
@@ -171,11 +171,11 @@ export class TelegramChat extends ChatBridge<number> {
   }
 
   private async message(m: TMessage): Promise<void> {
-    if (m.chat.type !== "private") return;
+    if (m.chat.type !== "private" || m.from === undefined) return; // a private chat always has a sender
     let chat = PREFIX + String(m.chat.id);
     if (m.is_topic_message && m.message_thread_id) chat += `-${m.message_thread_id}`;
     await this.receive({
-      user: m.from?.id as number,
+      user: m.from.id,
       who: person(m.from),
       chat,
       text: m.text || m.caption || "",

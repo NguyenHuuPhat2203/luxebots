@@ -60,6 +60,15 @@ function merged(child: ChildProcess): PassThrough {
   return out;
 }
 
+/** What `claude auth status --json` says: the fields read here, anything else it adds kept as is. */
+interface AuthStatus {
+  loggedIn?: boolean;
+  email?: string;
+  authMethod?: string;
+  error?: string;
+  [key: string]: unknown;
+}
+
 export class ClaudeAuth {
   readonly configDir: string;
   readonly keyFile: string;
@@ -71,6 +80,7 @@ export class ClaudeAuth {
   private login: ChildProcess | null = null;
   private readonly cliTimeoutMs: number;
   private seen: { loggedIn: boolean; at: number } | null = null;
+  private generation = 0; // bumped by every credential change
 
   constructor(configDir: string, cliTimeoutMs = CLI_TIMEOUT_MS) {
     this.configDir = configDir;
@@ -101,7 +111,7 @@ export class ClaudeAuth {
     writeFileSync(this.keyFile, key, "utf-8");
     chmodSync(this.keyFile, 0o600); // owner-only on POSIX; Windows keeps the profile ACL
     this.env[KEY_ENV] = key;
-    this.seen = null;
+    this.forgetLogin();
   }
 
   /** Delete the key (before a subscription login). Returns whether one was set. */
@@ -109,7 +119,7 @@ export class ClaudeAuth {
     rmSync(this.keyFile, { force: true });
     const had = Boolean(this.env[KEY_ENV]);
     this.env[KEY_ENV] = "";
-    this.seen = null;
+    this.forgetLogin();
     return had;
   }
 
@@ -117,8 +127,7 @@ export class ClaudeAuth {
     return Boolean(this.env[KEY_ENV]);
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: JSON from `auth status --json`, read by key
-  async status(): Promise<Record<string, any>> {
+  async status(): Promise<AuthStatus> {
     const { output } = await this.run("auth", "status", "--json");
     try {
       return JSON.parse(output);
@@ -130,9 +139,17 @@ export class ClaudeAuth {
   /** Whether a login exists; the answer is kept for `LOGGED_IN_TTL_MS` unless the credentials change. */
   async loggedIn(): Promise<boolean> {
     if (this.seen && performance.now() - this.seen.at < LOGGED_IN_TTL_MS) return this.seen.loggedIn;
+    const generation = this.generation;
     const loggedIn = Boolean((await this.status()).loggedIn);
-    this.seen = { loggedIn, at: performance.now() };
+    // a credential change while the cli ran made this answer stale: give it, do not keep it
+    if (generation === this.generation) this.seen = { loggedIn, at: performance.now() };
     return loggedIn;
+  }
+
+  /** The credentials changed: the kept `loggedIn` answer, and any still being fetched, no longer holds. */
+  private forgetLogin(): void {
+    this.seen = null;
+    this.generation++;
   }
 
   /**
@@ -162,8 +179,7 @@ export class ClaudeAuth {
     }
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: see `status`
-  async submitCode(code: string): Promise<Record<string, any>> {
+  async submitCode(code: string): Promise<AuthStatus> {
     const child = this.login;
     if (!child?.stdin) throw new Error("no login in progress; run /login first");
     child.stdin.end(`${code.trim()}\n`);
@@ -171,7 +187,7 @@ export class ClaudeAuth {
       await timeout(exited(child), 60_000);
     } finally {
       this.login = null;
-      this.seen = null;
+      this.forgetLogin();
     }
     return await this.status();
   }
@@ -189,7 +205,7 @@ export class ClaudeAuth {
   async logout(): Promise<string> {
     if (this.dropApiKey()) return "API key removed";
     const { output } = await this.run("auth", "logout");
-    this.seen = null;
+    this.forgetLogin();
     return output.trim() || "logged out";
   }
 

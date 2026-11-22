@@ -256,3 +256,15 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
   assert.equal(orch.feature("F").state, State.DEPLOYED);
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 });
+
+test("test_the_spec_slip_and_record_skip_a_string_criterion_of_an_older_log", () => {
+  const legacy = {
+    ...SPEC,
+    acceptance_criteria: ["it works", { text: "ac2", verify: "run" }],
+  } as unknown as Spec;
+  const slip = specText(legacy);
+  assert.ok(slip.includes("- [run] ac2") && !slip.includes("undefined"), slip);
+  const f = new Feature("F", { state: State.DONE_REVIEW, spec: legacy });
+  const spec = record(f).split("## Spec")[1].split("##")[0];
+  assert.ok(spec.includes("- [run] ac2") && !spec.includes("undefined"), spec);
+});

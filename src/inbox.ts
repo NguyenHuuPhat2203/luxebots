@@ -67,7 +67,7 @@ import * as slack from "./slack.ts";
 import type { InboxStatus } from "./wire.ts";
 
 export const INBOX_CHAT = "web:inbox"; // the lobby chat its notes and digests go to
-export const MOCK_OWNER = "you@hrst.example"; // whose mailbox the mock one plays
+const MOCK_OWNER = "you@hrst.example"; // whose mailbox the mock one plays
 export const DESK = "inbox"; // the inbox's agent, and the department the router sends mail questions to
 export const DESK_FOR =
   "the human's own e-mail and calendar: what came in, what a mail says, who is waiting for" +
@@ -1163,6 +1163,8 @@ export class Inbox {
   async round(): Promise<void> {
     const t = this.now().getTime();
     if (!(this.config.on && this.config.source) || t < this.next) return;
+    // ponytail: the schedule runs on the wall clock, so a backward jump delays the next round
+    // by the jump; a monotonic clock if that ever matters
     this.next = t + this.config.interval_s * 1000;
     try {
       await this.tick();

@@ -9,16 +9,21 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 
 `src/` (one line per module, from its JSDoc; `src/x.ts` ports `hrstcrew/x.py`):
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
-- `compat.ts`: Python's small standard-library pieces Node lacks: errors, isoformat, round, `which`, `comparePaths`.
+- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates, `splitLines`, `pyRepr`, `pyRound` (half-to-even), `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher` and `unifiedDiff`.
 - `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
+- `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered, stop it with everything it started.
+- `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `ChangeGate`, a check's result and its text. Pure.
 - `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
 - `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
 - `sessions.ts`: `SessionStore` = (feature_id, role) → provider session id, so an agent resumes its conversation.
-- `memory.ts`: the project's memory as a typed graph in SQLite (`node:sqlite`), with the tools agents remember and recall with.
+- `memory.ts`: the project's memory as a typed graph in SQLite (`node:sqlite`): `Graph`, its facts, links and vault view.
+- `memory_tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `Graph`'s public API.
+- `memory_export.ts`: the graph written as an Obsidian vault (`exportVault`).
+- `graph.ts`: Microsoft Graph without the mail: the owner's sign-in (PKCE in the system browser) and the authenticated GET; the inbox builds its mail source on it.
 - `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
 - `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
 - `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them.
@@ -52,7 +57,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml → domain/home/settings/users/background/checks/auth/uilog → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
+`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml/proc/flow → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks

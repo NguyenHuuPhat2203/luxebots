@@ -16,7 +16,7 @@ export const EFFORTS = ["low", "medium", "high"] as const;
 export const TTLS = ["5m", "1h"] as const;
 const CACHE = "cache"; // the key holding {"ttl": ...}; every other key is a role
 
-export interface RoleModel {
+interface RoleModel {
   readonly model: string | null;
   readonly effort: string | null;
 }

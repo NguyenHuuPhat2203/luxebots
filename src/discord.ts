@@ -6,7 +6,7 @@
 import { OSError, reason } from "./compat.ts";
 
 export const API = "https://discord.com/api/v10";
-export const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
+const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
 export const DIRECT_MESSAGES = 1 << 12;
 export const LIMIT = 2000; // characters per message
 

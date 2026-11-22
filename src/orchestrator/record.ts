@@ -5,7 +5,7 @@
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
 import { pyRound } from "../compat.ts";
-import { criterionLine, leftOpen, seenRunning } from "./slips.ts";
+import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
 import { By, DEFAULT_LIMITS, type Feature, type Limits } from "./state.ts";
 
 export const PATH = "docs/features/{id}.md";
@@ -29,7 +29,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
   if (spec) {
     const lines = spec.user_stories.map((s) => `- ${s}`);
     lines.push("", "Acceptance criteria:");
-    lines.push(...spec.acceptance_criteria.map((c) => criterionLine(c)));
+    lines.push(...criterionLines(spec));
     if ((spec.questions ?? []).length > 0) {
       lines.push("", "Open questions and the answer the spec went with:");
       for (const q of spec.questions) lines.push(`- ${q.question} ${q.options[q.recommended]}`);

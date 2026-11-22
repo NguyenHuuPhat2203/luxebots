@@ -8,7 +8,7 @@ import { EventStore, FakeHumanChannel, Orchestrator } from "../src/orchestrator/
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 
-// the settings are private: a test edits them as inbox.json would
+// the settings are private: a test edits them as inbox.json would, after mails were synced
 const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
 
 class Box extends MailSource {
@@ -92,7 +92,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   await inbox.sync();
   await ask("mail?", "web:inbox"); // no mailbox set up: an ordinary message
   assert.ok(brain.requests.at(-1)?.tools.includes("Edit"));
-  config(inbox).source = "mock";
+  config(inbox).source = "mock"; // `mock` would clear the mails the test synced first
   await ask("mail nào cần trả lời?", "web:inbox");
   const desk = brain.requests.at(-1);
   assert.ok(desk); // no router call came before it
