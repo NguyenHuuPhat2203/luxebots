@@ -87,7 +87,10 @@ test("test_inbox_status_has_no_slack_url_or_mcp_headers", () => {
 test("test_using_api_key_follows_set_and_drop", async () => {
   const tmp = tmpDir();
   const a = new ClaudeAuth(path.join(tmp, "claude"));
-  (a as unknown as { run: () => Promise<string> }).run = async () => "";
+  (a as unknown as { run: () => Promise<{ code: number; output: string }> }).run = async () => ({
+    code: 0,
+    output: "",
+  });
   assert.equal(a.usingApiKey(), false);
   const realFetch = globalThis.fetch;
   try {
