@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { ClaudeAuth, KEY_ENV } from "../src/auth.ts";
@@ -72,9 +73,10 @@ test("test_steer_status_lists_the_last_proposals_by_number", async () => {
 
 test("test_inbox_status_has_no_slack_url_or_mcp_headers", () => {
   const url = "https://hooks.slack.com/services/T0/B0/secret";
-  const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {});
-  inbox.config.slack = url;
-  inbox.config.mcp = { type: "http", url: "https://mcp.example/x", headers: { a: "tok" } };
+  const root = tmpDir();
+  const mcp = { type: "http", url: "https://mcp.example/x", headers: { a: "tok" } };
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ slack: url, mcp }), "utf-8");
+  const inbox = new Inbox(root, new FakeBrain(), () => {});
   const s = inbox.status();
   assert.equal(s.slack, true);
   assert.equal(s.cost_usd, 0);

@@ -36,6 +36,7 @@ Chỉ thư mục Inbox được fetch, nên không cần bỏ qua theo thư mụ
   - Microsoft Graph delta query trên Inbox, `$filter=receivedDateTime ge` 3 ngày ở lần đầu, cursor = `@odata.deltaLink`;
   - lịch = `calendarView` của ngày;
   - đăng nhập `GraphAuth` = auth code + PKCE (S256) về `http://localhost:<cổng>` do server `node:http` tạm của luxebots nhận, mở trình duyệt hệ thống, tự gọi endpoint `authorize`/`token` của Microsoft (không có thư viện MSAL; quyền delegated `Mail.Read`, xin thêm `Calendars.Read` lúc đăng nhập, cache token mã hoá DPAPI (qua PowerShell, CurrentUser) ở `<home>/inbox.token`).
+  - đăng nhập và lời gọi GET có token nằm trong `src/graph.ts` (`GraphAuth`, `graphGet`; không import `inbox.ts`); `inbox.ts` chỉ dựng `GraphSource` trên đó. Lịch chạy dùng đồng hồ `now` được tiêm vào, nên test đặt được giờ.
 - `MockSource` (thư mục `<home>/inbox-mock/*.json`, một file một mail; `calendar/day.json` là lịch).
 
 ### Lịch chạy

@@ -202,7 +202,7 @@ export class Lobby {
     images: readonly Image[],
     signal: AbortSignal,
   ): Promise<void> {
-    const inbox = this.inbox !== null && this.inbox.config.source !== "" ? this.inbox : null;
+    const inbox = this.inbox?.ready() ? this.inbox : null;
     if (inbox !== null && chat === INBOX_CHAT) {
       // the inbox's own chat: no router in between
       const desk = newTask({

@@ -6,8 +6,9 @@ import { test } from "node:test";
 import { BrainError, FakeBrain } from "../src/brain.ts";
 import { OSError, ValueError } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
+import { GraphAuth } from "../src/graph.ts";
 import {
-  GraphAuth,
+  type Config,
   GraphSource,
   Inbox,
   InboxError,
@@ -16,6 +17,9 @@ import {
   type Meeting,
 } from "../src/inbox.ts";
 import { tmpDir } from "./helpers.ts";
+
+// the settings are private: a test edits them as inbox.json would
+const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
 
 class Box extends MailSource {
   /** what the next fetch brings */
@@ -199,7 +203,7 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   await inbox.tick();
   assert.ok((notes.at(-1) as string).startsWith("daily digest · "));
   assert.deepEqual(posted.slice(1), [[live, notes.at(-1) as string]]);
-  inbox.config.slack = gone; // the channel was deleted since
+  config(inbox).slack = gone; // the channel was deleted since
   clock = new Date(2026, 10, 17, 8, 0);
   box.inbox = [OFFER];
   push(brain, summed(["Minh offers 3% off", true, ""]));
@@ -212,7 +216,7 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
     "inbox: the digest did not reach Slack: Slack answered 404 no_service",
   );
   assert.equal(notes.filter((n) => n.startsWith("daily digest")).length, 2); // no twin after a failure
-  assert.equal(new Inbox(root, brain, (t) => notes.push(t), box).config.slack, live); // saved
+  assert.equal(config(new Inbox(root, brain, (t) => notes.push(t), box)).slack, live); // saved
 });
 
 test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
@@ -368,7 +372,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   );
   const day = [{ start: "11:00", end: "11:30", subject: "Server standup" }];
   writeFileSync(path.join(there, "calendar", "day.json"), JSON.stringify(day), "utf-8");
-  inbox.config.mcp = { command: process.execPath, args: [script, there] };
+  config(inbox).mcp = { command: process.execPath, args: [script, there] };
   assert.deepEqual(
     inbox.desk().map((f) => f.name),
     names,
@@ -379,7 +383,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   assert.ok((await fns.inbox_calendar?.({}))?.includes("11:00-11:30 · Server standup"));
   assert.ok(!notes.some((n) => n.includes("MCP")));
 
-  inbox.config.mcp = { command: process.execPath, args: ["-e", "process.exit(1)"] };
+  config(inbox).mcp = { command: process.execPath, args: ["-e", "process.exit(1)"] };
   assert.ok((await fns.inbox_read?.({ n: 4 }))?.includes("file trắng"));
   assert.ok((await fns.inbox_calendar?.({}))?.includes("09:30-10:00 · Họp đầu ngày"));
   assert.equal(notes.filter((n) => n.includes("the MCP server did not answer")).length, 1);

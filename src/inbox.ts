@@ -25,18 +25,7 @@
  * <home>/inbox.token  Microsoft token cache, sealed for this Windows user (DPAPI)
  * <home>/inbox-mock/  the mock mailbox
  */
-import { execFile, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -45,7 +34,18 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
 import { Lock, timeout } from "./aio.ts";
 import type { Brain } from "./brain.ts";
-import { comparePaths, isOSError, KeyError, OSError, pyRound, ValueError } from "./compat.ts";
+import {
+  comparePaths,
+  dayMonthTime,
+  errorText,
+  hourMinute,
+  isOSError,
+  isoDate,
+  type Json,
+  KeyError,
+  pyRound,
+  ValueError,
+} from "./compat.ts";
 import {
   type BrainResult,
   type Function as Fn,
@@ -53,6 +53,15 @@ import {
   newBrainRequest,
   newFunction,
 } from "./domain.ts";
+import {
+  GRAPH,
+  GraphAuth,
+  GraphError,
+  type GraphEvent,
+  type GraphMessage,
+  type GraphPage,
+  graphGet,
+} from "./graph.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
 
@@ -78,9 +87,6 @@ const LINES = 15; // mails listed in one note or digest
 const THREADS = 20; // conversations whose history one fetch looks up
 const WAIT = 20; // seconds an MCP server has for one answer
 const DAY_MS = 86_400_000;
-
-// biome-ignore lint/suspicious/noExplicitAny: Graph and MCP answers are JSON read at the boundary
-type Json = Record<string, any>;
 
 export class InboxError extends Error {
   override name = "InboxError";
@@ -109,16 +115,26 @@ export interface Meeting {
   readonly all_day: boolean;
 }
 
-function utc(at: Date): string {
-  return `${at.toISOString().slice(0, 19)}Z`;
+/** One file of the mock mailbox, as read. */
+interface MockMail {
+  thread: string;
+  subject: string;
+  sender: string;
+  received: string;
+  body: string;
+  to?: string;
 }
 
-const p2 = (n: number): string => String(n).padStart(2, "0");
+/** One entry of the mock calendar: times of day, as read. */
+interface MockMeeting {
+  start: string;
+  end: string;
+  subject: string;
+  where?: string;
+}
 
-/** `%d/%m %H:%M` of an ISO time, in the machine's zone. */
-function local(at: string): string {
-  const d = new Date(at);
-  return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+function utc(at: Date): string {
+  return `${at.toISOString().slice(0, 19)}Z`;
 }
 
 /** Python's `urllib.parse.quote`: everything but letters, digits, `_.-~` and `safe`. */
@@ -171,7 +187,7 @@ export class MockSource extends MailSource {
 
   async changes(_cursor: string | null): Promise<[Mail[], string]> {
     const mails = this.files().map((n) => {
-      const m = JSON.parse(readFileSync(path.join(this.folder, n), "utf-8")) as Json;
+      const m: MockMail = JSON.parse(readFileSync(path.join(this.folder, n), "utf-8"));
       return {
         id: n.slice(0, -".json".length),
         thread: m.thread,
@@ -196,7 +212,7 @@ export class MockSource extends MailSource {
       d.setHours(Number(hm.slice(0, 2)), Number(hm.slice(3)));
       return utc(d);
     };
-    const day: Json[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : [];
+    const day: MockMeeting[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : [];
     return day.map((e) => ({
       start: at(e.start),
       end: at(e.end),
@@ -288,7 +304,6 @@ export class MockSource extends MailSource {
   }
 }
 
-const GRAPH = "https://graph.microsoft.com/v1.0";
 const FIELDS =
   "$select=subject,from,toRecipients,ccRecipients,receivedDateTime,conversationId,body";
 
@@ -299,7 +314,6 @@ const FIELDS =
  * `Calendars.Read` as well.
  */
 export class GraphSource extends MailSource {
-  private readonly tokenOf: () => Promise<string>;
   private readonly getJson: (url: string) => Promise<Json>;
   private readonly now: () => Date;
 
@@ -310,9 +324,13 @@ export class GraphSource extends MailSource {
     now: () => Date = () => new Date(),
   ) {
     super();
-    this.tokenOf = token;
-    this.getJson = get ?? ((url) => this.http(url));
+    this.getJson = get ?? (async (url) => graphGet(url, await token()));
     this.now = now;
+  }
+
+  /** The one place an answer of Graph is taken for the shape that was asked for. */
+  private async read<T>(url: string): Promise<T> {
+    return (await this.getJson(url)) as T;
   }
 
   async changes(cursor: string | null): Promise<[Mail[], string]> {
@@ -321,24 +339,27 @@ export class GraphSource extends MailSource {
     let url = cursor || `${first}&$filter=receivedDateTime+ge+${since}`;
     const mails: Mail[] = [];
     while (true) {
-      const page = await this.getJson(url);
-      for (const m of (page.value ?? []) as Json[]) if (!("@removed" in m)) mails.push(toMail(m));
+      const page = await this.read<GraphPage<GraphMessage>>(url);
+      for (const m of page.value ?? []) if (!("@removed" in m)) mails.push(toMail(m));
       const link = page["@odata.deltaLink"];
       if (link) return [mails, link];
-      if (!("@odata.nextLink" in page)) throw new KeyError("'@odata.nextLink'");
-      url = page["@odata.nextLink"];
+      const next = page["@odata.nextLink"];
+      if (next === undefined) throw new KeyError("'@odata.nextLink'");
+      url = next;
     }
   }
 
   async thread(thread: string): Promise<Mail[]> {
     const which = quote(`conversationId eq '${thread}'`);
-    const page = await this.getJson(`${GRAPH}/me/messages?$filter=${which}&${FIELDS}&$top=25`);
-    return ((page.value ?? []) as Json[]).map(toMail);
+    const page = await this.read<GraphPage<GraphMessage>>(
+      `${GRAPH}/me/messages?$filter=${which}&${FIELDS}&$top=25`,
+    );
+    return (page.value ?? []).map((m) => toMail(m));
   }
 
   /** One mail by the id the mailbox knows it by. */
   async mail(id: string): Promise<Mail> {
-    return toMail(await this.getJson(`${GRAPH}/me/messages/${quote(id, "")}?${FIELDS}`));
+    return toMail(await this.read<GraphMessage>(`${GRAPH}/me/messages/${quote(id, "")}?${FIELDS}`));
   }
 
   override async events(start: Date, end: Date): Promise<Meeting[]> {
@@ -346,55 +367,39 @@ export class GraphSource extends MailSource {
     const span = `startDateTime=${quotePlus(utc(start))}&endDateTime=${quotePlus(utc(end))}`;
     const fields =
       "$select=subject,start,end,location,isAllDay,isCancelled&$orderby=start/dateTime";
-    const page = await this.getJson(`${GRAPH}/me/calendarView?${span}&${fields}&$top=50`);
-    return ((page.value ?? []) as Json[])
+    const page = await this.read<GraphPage<GraphEvent>>(
+      `${GRAPH}/me/calendarView?${span}&${fields}&$top=50`,
+    );
+    return (page.value ?? [])
       .filter((e) => !e.isCancelled)
       .map((e) => ({
-        start: `${String(e.start.dateTime).slice(0, 19)}Z`, // Graph answers in UTC unless asked otherwise
-        end: `${String(e.end.dateTime).slice(0, 19)}Z`,
+        start: `${e.start.dateTime.slice(0, 19)}Z`, // Graph answers in UTC unless asked otherwise
+        end: `${e.end.dateTime.slice(0, 19)}Z`,
         subject: e.subject || "(no subject)",
         where: e.location?.displayName ?? "",
         all_day: Boolean(e.isAllDay),
       }));
   }
-
-  private async http(url: string): Promise<Json> {
-    const headers = {
-      Authorization: `Bearer ${await this.tokenOf()}`,
-      Prefer: 'outlook.body-content-type="text", odata.maxpagesize=50',
-    };
-    let res: Response;
-    try {
-      res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-    } catch (e) {
-      throw new OSError(`<urlopen error ${(e as Error).message}>`);
-    }
-    if (res.status === 401) {
-      throw new InboxError("Microsoft no longer accepts the sign-in: /inbox login");
-    }
-    if (!res.ok) throw new InboxError(`Microsoft Graph answered HTTP ${res.status}`);
-    return (await res.json()) as Json;
-  }
 }
 
-function toMail(m: Json): Mail {
+function toMail(m: GraphMessage): Mail {
   const who = m.from?.emailAddress ?? {};
   const sender = `${who.name ?? ""} <${who.address ?? ""}>`.trim();
   const to = (
     [
-      ["to", "toRecipients"],
-      ["cc", "ccRecipients"],
+      ["to", m.toRecipients],
+      ["cc", m.ccRecipients],
     ] as const
   )
-    .filter(([, key]) => Array.isArray(m[key]) && m[key].length > 0)
+    .filter(([, list]) => list && list.length > 0)
     .map(
-      ([kind, key]) =>
-        `${kind}: ${(m[key] as Json[]).map((r) => r.emailAddress.address ?? "").join(", ")}`,
+      ([kind, list]) =>
+        `${kind}: ${(list ?? []).map((r) => r.emailAddress?.address ?? "").join(", ")}`,
     )
     .join("; ");
   return {
     id: m.id,
-    thread: "conversationId" in m ? m.conversationId : m.id,
+    thread: m.conversationId ?? m.id,
     subject: m.subject || "(no subject)",
     sender,
     received: m.receivedDateTime,
@@ -403,237 +408,22 @@ function toMail(m: Json): Mail {
   };
 }
 
-const DPAPI =
-  "Add-Type -AssemblyName System.Security;" +
-  "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
-  "$s=[Security.Cryptography.DataProtectionScope]::CurrentUser;" +
-  "$o=[Security.Cryptography.ProtectedData]::#(#b,$null,$s);" +
-  "[Console]::Out.Write([Convert]::ToBase64String($o))";
-
-/** DPAPI through PowerShell, CurrentUser scope; the bytes go in and out as base64 on stdio. */
-function dpapi(op: "Protect" | "Unprotect", data: Buffer): Promise<Buffer> {
-  const script = DPAPI.replace("#(#b", `${op}($b`);
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { windowsHide: true, encoding: "utf-8" },
-      (err, out) => (err ? reject(err) : resolve(Buffer.from(out.trim(), "base64"))),
-    );
-    child.stdin?.end(data.toString("base64"));
-  });
+/** A row of `mail`. `n` is its rowid: the number a human names a mail by. */
+interface MailRow {
+  n: number;
+  id: string;
+  thread: string;
+  subject: string;
+  sender: string;
+  received: string;
+  body: string;
+  sent_to: string;
+  seen: string;
+  pending: number;
+  summary: string | null;
+  needs_reply: number;
+  story: string;
 }
-
-/** Readable only by this Windows user (DPAPI); elsewhere the file mode protects it. */
-async function seal(data: Buffer): Promise<Buffer> {
-  return process.platform === "win32" ? dpapi("Protect", data) : data;
-}
-
-async function unseal(blob: Buffer): Promise<Buffer> {
-  return process.platform === "win32" ? dpapi("Unprotect", blob) : blob;
-}
-
-/** The system browser, as Python's `webbrowser.open` does it. */
-async function openBrowser(url: string): Promise<void> {
-  const [cmd, args] =
-    process.platform === "win32"
-      ? ["explorer.exe", [url]]
-      : process.platform === "darwin"
-        ? ["open", [url]]
-        : ["xdg-open", [url]];
-  const child = spawn(cmd as string, args as string[], {
-    stdio: "ignore",
-    windowsHide: true,
-    detached: true,
-  });
-  child.on("error", () => {}); // no browser: the owner can paste the link, see `login`
-  child.unref();
-}
-
-interface TokenCache {
-  access_token: string;
-  refresh_token: string;
-  /** seconds since the epoch */
-  expires_at: number;
-  username: string;
-}
-
-const DONE_PAGE =
-  "<!doctype html><meta charset=utf-8><title>luxebots</title>" +
-  "<p>Sign-in is done. You can close this window.</p>";
-
-/**
- * Microsoft sign-in as the mailbox owner, in the system browser (authorization code with
- * PKCE to http://localhost on a free port). The tokens are kept in `file`, sealed for this
- * user. The app registration is the owner's: `clientId`, `tenantId` (not secrets).
- */
-export class GraphAuth {
-  static readonly SCOPES = ["Mail.Read"];
-  /** asked for at sign-in; the mail works without it */
-  static readonly CALENDAR = ["Calendars.Read"];
-
-  private readonly file: string;
-  private readonly clientId: string;
-  private readonly authority: string;
-  private readonly http: typeof fetch;
-  private readonly open: (url: string) => Promise<void>;
-  private cache: TokenCache | null = null;
-  private loaded: Promise<void> | null = null;
-
-  /** `http` and `open` (the browser) are replaced in tests. */
-  constructor(
-    file: string,
-    clientId: string,
-    tenantId: string,
-    http: typeof fetch = fetch,
-    open: (url: string) => Promise<void> = openBrowser,
-  ) {
-    this.file = file;
-    this.clientId = clientId;
-    this.authority = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0`;
-    this.http = http;
-    this.open = open;
-  }
-
-  private load(): Promise<void> {
-    this.loaded ??= (async () => {
-      if (existsSync(this.file)) {
-        this.cache = JSON.parse((await unseal(readFileSync(this.file))).toString("utf-8"));
-      }
-    })();
-    return this.loaded;
-  }
-
-  private async form(url: string, body: Record<string, string>): Promise<Json> {
-    let res: Response;
-    try {
-      res = await this.http(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(body),
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch (e) {
-      throw new OSError(`<urlopen error ${(e as Error).message}>`);
-    }
-    try {
-      return (await res.json()) as Json;
-    } catch {
-      throw new InboxError(`Microsoft sign-in answered HTTP ${res.status}`);
-    }
-  }
-
-  private async keep(result: Json | null, username = ""): Promise<Json> {
-    if (!result || !("access_token" in result)) {
-      const why = result?.error_description || "sign in with /inbox login";
-      throw new InboxError(`not signed in to Microsoft: ${why}`);
-    }
-    this.cache = {
-      access_token: result.access_token,
-      refresh_token: result.refresh_token ?? this.cache?.refresh_token ?? "",
-      expires_at: Date.now() / 1000 + Number(result.expires_in ?? 3600),
-      username: username || this.cache?.username || "",
-    };
-    writeFileSync(this.file, await seal(Buffer.from(JSON.stringify(this.cache), "utf-8")));
-    chmodSync(this.file, 0o600);
-    return result;
-  }
-
-  /**
-   * What msal sends: `openid profile offline_access Mail.Read` to /token, and the calendar
-   * only on /authorize as an extra scope to consent to (declining it must not stop sign-in).
-   */
-  private scope(consent = false): string {
-    const scopes = ["openid", "profile", "offline_access", ...GraphAuth.SCOPES];
-    return (consent ? [...scopes, ...GraphAuth.CALENDAR] : scopes).join(" ");
-  }
-
-  /**
-   * Opens the browser and waits for the owner (5 minutes; `signal` aborts). Returns who
-   * signed in.
-   */
-  async login(signal?: AbortSignal): Promise<string> {
-    await this.load();
-    const verifier = randomBytes(32).toString("base64url");
-    const challenge = createHash("sha256").update(verifier).digest("base64url");
-    const state = randomBytes(16).toString("base64url");
-    let arrived!: (q: URLSearchParams) => void;
-    const redirect = new Promise<URLSearchParams>((resolve) => {
-      arrived = resolve;
-    });
-    const server = createServer((req, res) => {
-      const q = new URL(req.url ?? "/", "http://localhost").searchParams;
-      if (q.get("state") !== state) {
-        res.writeHead(404).end(); // not the redirect (a favicon, a stray request)
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(DONE_PAGE);
-      arrived(q);
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const timer = setTimeout(() => arrived(new URLSearchParams()), 300_000);
-    const onAbort = () => arrived(new URLSearchParams());
-    signal?.addEventListener("abort", onAbort, { once: true });
-    try {
-      const redirectUri = `http://localhost:${(server.address() as AddressInfo).port}`;
-      const query = new URLSearchParams({
-        client_id: this.clientId,
-        response_type: "code",
-        redirect_uri: redirectUri,
-        scope: this.scope(true),
-        state,
-        code_challenge: challenge,
-        code_challenge_method: "S256",
-      });
-      await this.open(`${this.authority}/authorize?${query}`);
-      const q = await redirect;
-      if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
-      if (!q.get("code")) await this.keep({ error_description: q.get("error_description") ?? "" });
-      const result = await this.form(`${this.authority}/token`, {
-        grant_type: "authorization_code",
-        client_id: this.clientId,
-        code: q.get("code") as string,
-        redirect_uri: redirectUri,
-        code_verifier: verifier,
-        scope: this.scope(),
-      });
-      const name = idClaims(result.id_token).preferred_username || "this account";
-      await this.keep(result, name === "this account" ? "" : name);
-      return name;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      server.close();
-      server.closeAllConnections();
-    }
-  }
-
-  async token(): Promise<string> {
-    await this.load();
-    const c = this.cache;
-    if (c && c.expires_at - 60 > Date.now() / 1000) return c.access_token;
-    if (!c?.refresh_token) await this.keep(null);
-    const result = await this.form(`${this.authority}/token`, {
-      grant_type: "refresh_token",
-      client_id: this.clientId,
-      refresh_token: (c as TokenCache).refresh_token,
-      scope: this.scope(),
-    });
-    return (await this.keep(result)).access_token;
-  }
-}
-
-/** The claims of an id token (not verified: it only names who signed in). */
-function idClaims(idToken: unknown): Json {
-  if (typeof idToken !== "string") return {};
-  try {
-    return JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf-8"));
-  } catch {
-    return {};
-  }
-}
-
-type Row = Record<string, string | number | null>;
 
 /**
  * `pending`: arrived and not yet summed up. A mail with no summary and not pending was only
@@ -726,10 +516,39 @@ class Store {
     );
   }
 
-  rows(where: string, ...args: (string | number)[]): Row[] {
-    // `n` (the rowid) is the number a human names a mail by.
+  private rows(where: string, ...args: (string | number)[]): MailRow[] {
     const sql = `SELECT rowid AS n, * FROM mail WHERE ${where} ORDER BY received, id`;
-    return this.db.prepare(sql).all(...args) as Row[];
+    return this.db.prepare(sql).all(...args) as unknown as MailRow[]; // the one cast: the columns of `mail`
+  }
+
+  all(): MailRow[] {
+    return this.rows("1");
+  }
+
+  /** Arrived and not yet summed up. */
+  pending(): MailRow[] {
+    return this.rows("pending = 1");
+  }
+
+  /** The summed-up mails among `ids`. */
+  byIds(ids: string[]): MailRow[] {
+    const marks = ids.map(() => "?").join(",");
+    return this.rows(`summary IS NOT NULL AND (id IN (${marks}))`, ...ids);
+  }
+
+  /** The summed-up mails fetched after `since` (UTC, ISO 8601; "" = all). */
+  seenSince(since: string): MailRow[] {
+    return this.rows("summary IS NOT NULL AND (seen > ?)", since);
+  }
+
+  /** The summed-up mails received after `since` (UTC, ISO 8601). */
+  receivedSince(since: string): MailRow[] {
+    return this.rows("summary IS NOT NULL AND (received > ?)", since);
+  }
+
+  /** The mail a human names by `n`, as typed; null when there is none. */
+  byNumber(n: string): MailRow | null {
+    return (/^[0-9]+$/.test(n) ? this.rows("rowid = ?", n)[0] : undefined) ?? null;
   }
 
   threads(): Set<string> {
@@ -738,9 +557,22 @@ class Store {
   }
 
   /** The mails of its conversation that came before it, oldest first. */
-  earlier(row: Row): Row[] {
-    return this.rows("thread = ? AND received < ?", row.thread as string, row.received as string);
+  earlier(row: MailRow): MailRow[] {
+    return this.rows("thread = ? AND received < ?", row.thread, row.received);
   }
+}
+
+/**
+ * An MCP server the inbox's agent reads the mailbox through: `type`, `url` and `headers` for
+ * one over HTTP, `command`, `args` and `env` for one started on this machine.
+ */
+interface McpServer {
+  type?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
 }
 
 export interface Config {
@@ -764,7 +596,7 @@ export interface Config {
    * {"type": "http", "url": ..., "headers": {...}}, or {"command": ..., "args": [...]} for one
    * started on this machine. {} = none: it reads what the fetch reads and stored.
    */
-  mcp: Json;
+  mcp: McpServer;
   /**
    * A Slack incoming webhook the daily digest also goes to ("" = none). Mail summaries: a
    * channel only the owner reads.
@@ -789,6 +621,14 @@ function newConfig(init: Partial<Config> = {}): Config {
   };
 }
 
+/** One mail of the model's answer to `SCHEMA`. */
+interface Summary {
+  n: number;
+  summary?: string;
+  needs_reply?: boolean;
+  story?: string;
+}
+
 const SCHEMA = {
   type: "object",
   properties: {
@@ -811,42 +651,54 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
+/** What an MCP server's `fetch` tool answers, as far as it is read. */
+interface McpAnswer {
+  structuredContent?: McpResults;
+  content?: { text?: string }[];
+  isError?: boolean;
+}
+
+interface McpResults {
+  results?: { data: Json; statusCode?: number }[];
+}
+
 /**
  * One Graph path read through an MCP server's `fetch` tool, as Microsoft's Work IQ MCP shapes
  * it: relative paths in `entityUrls`, `{"results": [{"data", "statusCode"}]}` out.
  * ponytail: a connection per call, and Work IQ MCP's tool only; keep the connection open when
  * calls come in rows, map the names when another server is used.
  */
-async function _fetch(config: Json, pathOf: string, signal: AbortSignal): Promise<Json> {
+async function _fetch(config: McpServer, pathOf: string, signal: AbortSignal): Promise<Json> {
   const transport =
-    "command" in config
+    config.command !== undefined
       ? new StdioClientTransport({
           command: config.command,
           args: [...(config.args ?? [])],
           env: config.env,
         })
-      : new StreamableHTTPClientTransport(new URL(config.url), {
+      : new StreamableHTTPClientTransport(new URL(config.url as string), {
           requestInit: { headers: config.headers },
         });
   const client = new Client({ name: "luxebots-inbox", version: "1.0.0" });
-  let result: Json;
+  let result: McpAnswer;
   try {
     await client.connect(transport, { signal });
     result = (await client.callTool(
       { name: "fetch", arguments: { entityUrls: [pathOf] } },
       undefined,
       { signal },
-    )) as Json;
+    )) as McpAnswer;
   } finally {
     await client.close().catch(() => {});
   }
-  let data: Json = result.structuredContent ?? {};
+  let data: McpResults = result.structuredContent ?? {};
   if (!("results" in data)) {
     // a server that answers in text
-    const text = (result.content as Json[]).find((c) => "text" in c);
-    data = JSON.parse(text?.text);
+    const text = result.content?.find((c) => "text" in c);
+    data = JSON.parse(text?.text as string);
   }
-  const first = data.results[0];
+  const first = data.results?.[0];
+  if (!first) throw new InboxError(`the MCP server answered without a result for ${pathOf}`);
   if (result.isError || (first.statusCode ?? 200) >= 400) {
     throw new InboxError(`the MCP server answered ${first.statusCode} for ${pathOf}`);
   }
@@ -854,7 +706,7 @@ async function _fetch(config: Json, pathOf: string, signal: AbortSignal): Promis
 }
 
 /** `GraphSource`'s `get`, answered by an MCP server in place of an HTTP call to Graph. */
-function via(config: Json): (url: string) => Promise<Json> {
+function via(config: McpServer): (url: string) => Promise<Json> {
   return async (url) => {
     const stop = new AbortController();
     try {
@@ -867,14 +719,11 @@ function via(config: Json): (url: string) => Promise<Json> {
   };
 }
 
-const ymd = (d: Date): string => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const hm = (d: Date): string => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-
 /** Python's `casefold` as far as mail senders need it. */
 const fold = (s: string): string => s.toLowerCase();
 
 export class Inbox {
-  config: Config;
+  private config: Config;
   private readonly root: string;
   private readonly brain: Brain;
   private readonly notify: (text: string) => void;
@@ -886,7 +735,7 @@ export class Inbox {
   private readonly busy = new Lock(); // the scheduled fetch and /inbox never overlap
   private failed = ""; // the last scheduled failure, said once
   private mcpFailed = ""; // the last reason the MCP server did not answer, said once
-  private next = 0; // `performance.now() / 1000` of the next scheduled round
+  private next = 0; // the time (ms since the epoch) of the next scheduled round
 
   /**
    * `notify(text)` posts to the inbox chat; `source` overrides the configured one (tests);
@@ -909,7 +758,9 @@ export class Inbox {
     this.post = post;
     this.store = new Store(path.join(root, "inbox.db"));
     this.file = path.join(root, "inbox.json");
-    const saved = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf-8")) : {};
+    const saved: Partial<Config> = existsSync(this.file)
+      ? JSON.parse(readFileSync(this.file, "utf-8"))
+      : {};
     this.config = newConfig(saved);
   }
 
@@ -939,8 +790,18 @@ export class Inbox {
       keep_days: c.keep_days,
       skip: [...c.skip],
       slack: Boolean(c.slack),
-      cost_usd: Number(this.store.get("cost_usd") || 0),
+      cost_usd: this.spent(),
     };
+  }
+
+  /** Whether a mailbox is chosen: until then mail questions are ordinary messages. */
+  ready(): boolean {
+    return this.config.source !== "";
+  }
+
+  /** What the model has cost the inbox so far. */
+  private spent(): number {
+    return Number(this.store.get("cost_usd") || 0);
   }
 
   private auth(): GraphAuth {
@@ -987,12 +848,10 @@ export class Inbox {
         const before = history.filter((h) => h.received < at && this.wanted(h));
         this.store.add(before, seen, false);
       }
-      const pending = this.store.rows("pending = 1");
+      const pending = this.store.pending();
       for (let i = 0; i < pending.length; i += CHUNK) await this.sumUp(pending.slice(i, i + CHUNK));
       if (pending.length > 0) {
-        const ids = pending.map((r) => r.id as string);
-        const marks = ids.map(() => "?").join(",");
-        this.notify(this.list("inbox, new", `id IN (${marks})`, ids));
+        this.notify(this.list("inbox, new", this.store.byIds(pending.map((r) => r.id))));
       }
       return pending.length;
     });
@@ -1027,59 +886,49 @@ export class Inbox {
       }),
     );
     if (result.is_error) throw new InboxError(result.error || result.text);
-    const spent = Number(this.store.get("cost_usd") || 0) + result.cost_usd;
-    this.store.set("cost_usd", spent.toFixed(4));
+    const total = this.spent() + result.cost_usd;
+    this.store.set("cost_usd", total.toFixed(4));
     return result;
   }
 
   /** A mail as the model reads it, with the mails before it in its conversation. */
-  private quote(n: number, r: Row): string {
+  private quote(n: number, r: MailRow): string {
     let out =
       `<mail n="${n}">\nFrom: ${r.sender}\nRecipients: ${r.sent_to}\n` +
       `Received: ${r.received}\nSubject: ${r.subject}\n\n` +
-      `${(r.body as string).slice(0, BODY)}\n</mail>`;
+      `${r.body.slice(0, BODY)}\n</mail>`;
     const earlier = this.store.earlier(r).slice(-EARLIER);
     if (earlier.length > 0) {
       const lines = earlier.map(
-        (e) => `- ${e.received} ${e.sender}: ${e.summary || (e.body as string).slice(0, 300)}`,
+        (e) => `- ${e.received} ${e.sender}: ${e.summary || e.body.slice(0, 300)}`,
       );
       out += `\n\n<earlier of="${n}">\n${lines.join("\n")}\n</earlier>`;
     }
     return out;
   }
 
-  private async sumUp(rows: Row[]): Promise<void> {
+  private async sumUp(rows: MailRow[]): Promise<void> {
     const mails = rows.map((r, i) => this.quote(i + 1, r)).join("\n\n");
     const result = await this.ask("inbox", mails, SCHEMA);
-    const list = (result.structured as Json | null)?.mails ?? [];
-    const got = new Map<number, Json>((list as Json[]).map((x) => [x.n, x]));
+    const list = (result.structured as { mails?: Summary[] } | null)?.mails ?? [];
+    const got = new Map<number, Summary>(list.map((x) => [x.n, x]));
     rows.forEach((r, i) => {
       // a mail the model skipped is not asked again
-      const x = got.get(i + 1) ?? {};
-      this.store.done(
-        r.id as string,
-        x.summary || "(no summary)",
-        Boolean(x.needs_reply),
-        x.story ?? "",
-      );
+      const x: Partial<Summary> = got.get(i + 1) ?? {};
+      this.store.done(r.id, x.summary || "(no summary)", Boolean(x.needs_reply), x.story ?? "");
     });
   }
 
   /**
-   * `head`, then the summed-up mails matching `where`: one entry per conversation (its latest
-   * mail), the ones that need a reply first, each with the mails before it. `waiting`: only the
+   * `head`, then `rows` (summed-up mails): one entry per conversation (its latest mail), the
+   * ones that need a reply first, each with the mails before it. `waiting`: only the
    * conversations whose latest mail needs a reply.
    */
-  private list(head: string, where: string, args: (string | number)[], waiting = false): string {
-    const rows = this.store.rows(`summary IS NOT NULL AND (${where})`, ...args);
-    const latest = new Map<string, Row>();
-    for (const r of rows) latest.set(r.thread as string, r);
+  private list(head: string, rows: MailRow[], waiting = false): string {
+    const latest = new Map<string, MailRow>();
+    for (const r of rows) latest.set(r.thread, r);
     let ordered = [...latest.values()].sort((a, b) =>
-      (a.received as string) < (b.received as string)
-        ? 1
-        : (a.received as string) > (b.received as string)
-          ? -1
-          : 0,
+      a.received < b.received ? 1 : a.received > b.received ? -1 : 0,
     );
     ordered.sort((a, b) => Number(!a.needs_reply) - Number(!b.needs_reply));
     if (waiting) ordered = ordered.filter((r) => r.needs_reply);
@@ -1092,19 +941,21 @@ export class Inbox {
     ];
     for (const r of ordered.slice(0, LINES)) {
       const flag = r.needs_reply ? "needs reply · " : "";
-      const who = (r.sender as string).split(" <")[0];
-      out.push(`• #${r.n} · ${flag}${who} · ${r.subject} · ${local(r.received as string)}`);
+      const who = r.sender.split(" <")[0];
+      const at = dayMonthTime(new Date(r.received));
+      out.push(`• #${r.n} · ${flag}${who} · ${r.subject} · ${at}`);
       out.push(`  ${r.summary}`);
       const earlier = this.store.earlier(r);
-      if (earlier.length > 0) {
-        const since = local(earlier[0]?.received as string);
+      const [oldest] = earlier;
+      if (oldest) {
+        const since = dayMonthTime(new Date(oldest.received));
         out.push(`  ↳ ${earlier.length} earlier in this conversation, since ${since}:`);
         out.push(`    ${r.story}`);
         for (const e of earlier.slice(-3)) {
-          let said = (e.summary || e.subject) as string;
+          let said = e.summary || e.subject;
           said = said.length <= 140 ? said : `${said.slice(0, 139)}…`;
-          const by = (e.sender as string).split(" <")[0];
-          out.push(`    - ${local(e.received as string)} ${by}: ${said}`);
+          const by = e.sender.split(" <")[0];
+          out.push(`    - ${dayMonthTime(new Date(e.received))} ${by}: ${said}`);
         }
       }
     }
@@ -1115,7 +966,8 @@ export class Inbox {
   /** What came in since the last daily digest. */
   digest(): string {
     const since = this.store.get("digest_since") || "";
-    return this.list(`inbox since ${since ? local(since) : "the start"}`, "seen > ?", [since]);
+    const head = `inbox since ${since ? dayMonthTime(new Date(since)) : "the start"}`;
+    return this.list(head, this.store.seenSince(since));
   }
 
   /**
@@ -1126,12 +978,12 @@ export class Inbox {
   async tick(): Promise<void> {
     const fresh = await this.sync();
     const now = this.now();
-    const today = ymd(now);
-    if (hm(now) >= this.config.digest_at && this.store.get("digest_day") !== today) {
+    const today = isoDate(now);
+    if (hourMinute(now) >= this.config.digest_at && this.store.get("digest_day") !== today) {
       const since = this.store.get("digest_since") || "";
       const parts = [await this.agenda(now)];
       // The mail too, unless the note this very fetch posted already says all of it.
-      if (this.store.rows("summary IS NOT NULL AND seen > ?", since).length > fresh) {
+      if (this.store.seenSince(since).length > fresh) {
         parts.push(this.digest());
       }
       this.store.set("digest_day", today); // first: a failed post never brings a twin
@@ -1151,7 +1003,7 @@ export class Inbox {
         await this.post(this.config.slack, text);
       } catch (e) {
         if (!(isOSError(e) || e instanceof ValueError)) throw e;
-        this.notify(`inbox: the digest did not reach Slack: ${(e as Error).message}`);
+        this.notify(`inbox: the digest did not reach Slack: ${errorText(e)}`);
       }
     }
   }
@@ -1170,23 +1022,24 @@ export class Inbox {
       if (meetings === null) meetings = await this.source().events(day, end);
     } catch (e) {
       // the mail still gets its digest
-      if (!(e instanceof InboxError)) throw e;
+      if (!(e instanceof InboxError || e instanceof GraphError)) throw e;
       return `today's calendar: not available (${e.message})`;
     }
     if (meetings.length === 0) return "";
     const out = [`today's calendar: ${meetings.length} meeting${meetings.length === 1 ? "" : "s"}`];
     for (const m of meetings) {
-      const when = m.all_day ? "all day" : `${local(m.start).slice(-5)}-${local(m.end).slice(-5)}`;
+      const when = m.all_day
+        ? "all day"
+        : `${hourMinute(new Date(m.start))}-${hourMinute(new Date(m.end))}`;
       out.push(`• ${when} · ${m.subject}${m.where ? ` · ${m.where}` : ""}`);
     }
     return out.join("\n");
   }
 
-  private mail(n: string): Row {
-    const rows = /^[0-9]+$/.test(n) ? this.store.rows("rowid = ?", n) : [];
-    if (rows.length === 0)
-      throw new InboxError(`no mail #${n}: the numbers are in the /inbox list`);
-    return rows[0] as Row;
+  private mail(n: string): MailRow {
+    const row = this.store.byNumber(n);
+    if (!row) throw new InboxError(`no mail #${n}: the numbers are in the /inbox list`);
+    return row;
   }
 
   /**
@@ -1202,27 +1055,25 @@ export class Inbox {
         await this.sync();
       } catch (e) {
         // what is already here still answers
-        failed = `(could not fetch new mail: ${(e as Error).message})\n`;
+        failed = `(could not fetch new mail: ${errorText(e)})\n`;
       }
-      const days = args.days || 0;
+      const days = args.days;
       let head: string;
-      let where: string;
-      let since: string;
-      if (Number.isInteger(days) && days > 0) {
+      let rows: MailRow[];
+      if (typeof days === "number" && Number.isInteger(days) && days > 0) {
         head = `inbox, last ${days} day${days === 1 ? "" : "s"}`;
-        where = "received > ?";
-        since = utc(new Date(this.now().getTime() - days * DAY_MS));
+        rows = this.store.receivedSince(utc(new Date(this.now().getTime() - days * DAY_MS)));
       } else {
-        since = this.store.get("digest_since") || "";
-        head = `inbox since ${since ? local(since) : "the start"}`;
-        where = "seen > ?";
+        const since = this.store.get("digest_since") || "";
+        head = `inbox since ${since ? dayMonthTime(new Date(since)) : "the start"}`;
+        rows = this.store.seenSince(since);
       }
-      const listing = this.list(head, where, [since], Boolean(args.needs_reply));
+      const listing = this.list(head, rows, Boolean(args.needs_reply));
       return failed + fenced("mail list, data from outside the team", listing);
     };
 
     const read = async (args: Json): Promise<string> => {
-      let r: Row;
+      let r: MailRow;
       try {
         const n = args.n === undefined ? "" : args.n === null ? "None" : String(args.n);
         r = this.mail(n);
@@ -1230,13 +1081,13 @@ export class Inbox {
         if (e instanceof InboxError) return `error: ${e.message}`;
         throw e;
       }
-      const shown: Row = { ...r };
-      const now = await this.server((s) => s.mail(r.id as string)); // as the mailbox has it
+      const shown: MailRow = { ...r };
+      const now = await this.server((s) => s.mail(r.id)); // as the mailbox has it
       if (now) {
         Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
         shown.body = now.body;
       }
-      return fenced("mail, data from outside the team", this.quote(r.n as number, shown));
+      return fenced("mail, data from outside the team", this.quote(r.n, shown));
     };
 
     const calendar = async (_: Json): Promise<string> => {
@@ -1303,7 +1154,7 @@ export class Inbox {
       let e = err;
       while (e instanceof AggregateError && e.errors.length > 0) e = e.errors[0]; // what a group wraps
       const name = e instanceof Error ? e.name : typeof e;
-      const why = `${name}: ${e instanceof Error ? e.message : String(e)}`.replace(/[: ]+$/, "");
+      const why = `${name}: ${errorText(e)}`.replace(/[: ]+$/, "");
       if (why !== this.mcpFailed) {
         this.mcpFailed = why;
         this.notify(`inbox: the MCP server did not answer (${why}); reading without it`);
@@ -1319,15 +1170,15 @@ export class Inbox {
    * `interval_s` has passed since the last. A failure is said once, not every round.
    */
   async round(): Promise<void> {
-    const t = performance.now() / 1000;
+    const t = this.now().getTime();
     if (!(this.config.on && this.config.source) || t < this.next) return;
-    this.next = t + this.config.interval_s;
+    this.next = t + this.config.interval_s * 1000;
     try {
       await this.tick();
       this.failed = "";
     } catch (e) {
       // the schedule outlives one bad round
-      const why = e instanceof Error ? e.message : String(e);
+      const why = errorText(e);
       if (why !== this.failed) {
         this.failed = why;
         this.notify(`inbox: could not fetch: ${why}`);
@@ -1352,7 +1203,7 @@ export class Inbox {
     const [head, ...rest] = parts;
     if (parts.length === 0) {
       await this.sync();
-      const spent = Number(this.store.get("cost_usd") || 0);
+      const spent = this.spent();
       return `${this.digest()}\n(model cost of the inbox so far: $${pyRound(spent, 3).toFixed(3)})`;
     }
     if (head === "mock" && parts.length === 1) {
@@ -1386,9 +1237,9 @@ export class Inbox {
       this.config.skip = [...new Set([...this.config.skip, text])].sort();
       this.save();
       const gone = this.store
-        .rows("1")
-        .filter((r) => fold(r.sender as string).includes(text))
-        .map((r) => r.id as string);
+        .all()
+        .filter((r) => fold(r.sender).includes(text))
+        .map((r) => r.id);
       this.store.drop(gone);
       return `inbox: skipping senders containing '${text}'; ${gone.length} mail forgotten`;
     }

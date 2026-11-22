@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
-import { Inbox, type Mail, MailSource } from "../src/inbox.ts";
+import { type Config, Inbox, type Mail, MailSource } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
 import {
   EventStore,
@@ -12,6 +12,9 @@ import {
 } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
+
+// the settings are private: a test edits them as inbox.json would
+const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
 
 class Box extends MailSource {
   /** what the next fetch brings */
@@ -94,7 +97,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   await inbox.sync();
   await ask("mail?", "web:inbox"); // no mailbox set up: an ordinary message
   assert.ok(brain.requests.at(-1)?.tools.includes("Edit"));
-  inbox.config.source = "mock";
+  config(inbox).source = "mock";
   await ask("mail nào cần trả lời?", "web:inbox");
   const desk = brain.requests.at(-1);
   assert.ok(desk); // no router call came before it
