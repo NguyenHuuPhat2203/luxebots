@@ -82,8 +82,11 @@ export function useFeed(status: StatusBody | null) {
       // `reset` (/clear, /delete): forget that channel's lines; history reloads on next select.
       for (const id of resets(batch)) loaded.current.delete(id);
       setMsgs((p) => applyBatch(p, batch));
-      const rl = batch.findLast((m) => m.type === "trace" && m.kind === "rate_limit");
-      if (rl && rl.type === "trace") setRate(rl.input as unknown as RateLimit);
+      const rl = batch.findLast(
+        (m): m is Extract<ChannelMsg, { kind: "rate_limit" }> =>
+          m.type === "trace" && m.kind === "rate_limit",
+      );
+      if (rl) setRate(rl.input);
       if (batch.some((m) => m.type !== "trace" || m.kind === "result")) refresh();
     };
     es.onmessage = (e) => {

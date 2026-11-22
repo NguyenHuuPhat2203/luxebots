@@ -276,18 +276,23 @@ export type ChannelMsg =
       type: "trace";
       feature_id: string;
       role: string;
-      kind:
-        | "delta"
-        | "text"
-        | "tool_use"
-        | "tool_result"
-        | "diff"
-        | "result"
-        | "rate_limit"
-        | "task";
+      kind: "delta" | "text" | "tool_use" | "tool_result" | "diff" | "result" | "task";
       text: string;
       tool?: string | null;
       input?: TraceInput | null;
+      call?: string | null;
+      parent?: string | null;
+      id?: number;
+    }
+  /** the CLI's subscription quota, as it came */
+  | {
+      type: "trace";
+      feature_id: string;
+      role: string;
+      kind: "rate_limit";
+      text: string;
+      tool?: string | null;
+      input: RateLimit;
       call?: string | null;
       parent?: string | null;
       id?: number;

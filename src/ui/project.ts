@@ -101,7 +101,7 @@ export class WebHumanChannel extends HumanChannel {
       input: event.input,
       call: event.call,
       parent: event.parent,
-    });
+    } as Extract<ChannelMsg, { type: "trace" }>); // a `rate_limit` event carries a RateLimit: TraceEvent does not tell it apart
   }
 }
 

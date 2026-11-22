@@ -17,14 +17,15 @@ import {
 } from "../web/src/feed.ts";
 import type { Trace } from "../web/src/types.ts";
 
-const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace => ({
-  type: "trace",
-  feature_id: "",
-  role: "software-engineer",
-  kind,
-  text: "",
-  ...extra,
-});
+const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
+  ({
+    type: "trace",
+    feature_id: "",
+    role: "software-engineer",
+    kind,
+    text: "",
+    ...extra,
+  }) as Trace;
 const human = (id: number): ChannelMsg => ({ type: "human", feature_id: "", text: "hi", id });
 const reply =
   (body: unknown, status = 200) =>
