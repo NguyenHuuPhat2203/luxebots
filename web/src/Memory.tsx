@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FactRow, MemoryBody } from "../../src/wire.ts";
 import Icon from "./Icon";
 import { ago, type Called, call, jsonInit, post, useDismiss } from "./shared";
 
-type File = { name: string; text: string; updated: number };
-type Fact = {
-  id: number;
-  text: string;
-  about: string[];
-  by: string;
-  source: string;
-  stale: string[];
-  waiting: boolean;
-};
+type File = MemoryBody["files"][number];
 /** What a memory file is about: its frontmatter's `description`, else its first line of text. */
 const about = (text: string) =>
   text.match(/^description:\s*(.+)$/m)?.[1] ??
@@ -27,16 +19,16 @@ const about = (text: string) =>
 export default function Memory(p: { ping: object | null }) {
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
-  const [facts, setFacts] = useState<Fact[]>([]);
+  const [facts, setFacts] = useState<FactRow[]>([]);
   const [edit, setEdit] = useState<{ name: string; text: string } | null>(null);
   const [error, setError] = useState(""); // why the last call was refused, shown over the list
   const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
-    const r = await call<{ files: File[]; facts?: Fact[] }>("/api/memory");
+    const r = await call<MemoryBody>("/api/memory");
     if (!r.ok) return setError(r.error);
     setFiles(r.body.files);
-    setFacts(r.body.facts ?? []);
+    setFacts(r.body.facts);
   }, []);
   /** A change the human asked for: its refusal is shown and the list reloads; says whether it went through. */
   const change = async (request: Promise<Called<unknown>>) => {

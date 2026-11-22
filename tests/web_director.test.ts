@@ -1,19 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ChannelMsg } from "../src/wire.ts";
 import { type Cue, Director } from "../web/src/office/director.ts";
-import type { Msg, Trace } from "../web/src/types.ts";
+import type { Trace } from "../web/src/types.ts";
 
 const SE = "software-engineer";
-const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): Msg =>
-  ({ type: "trace", feature_id: "f", role: SE, kind, text: "", ...extra }) as Msg;
-const ask = (feature_id: string, gate: string, task_id: string | null = null): Msg => ({
+const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): ChannelMsg =>
+  ({ type: "trace", feature_id: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
+const ask = (feature_id: string, gate: string, task_id: string | null = null): ChannelMsg => ({
   type: "ask",
   feature_id,
   gate,
   text: "",
   task_id,
 });
-const state = (feature_id: string, s: string): Msg => ({
+const state = (feature_id: string, s: string): ChannelMsg => ({
   type: "state",
   feature_id,
   state: s,
@@ -25,7 +26,7 @@ const decision = (
   gate: string,
   approved: boolean,
   task_id: string | null = null,
-): Msg => ({ type: "decision", feature_id, gate, task_id, approved });
+): ChannelMsg => ({ type: "decision", feature_id, gate, task_id, approved });
 
 /** The walking cues only; markers, labels and idle cues are checked on their own. */
 const work = (cs: Cue[]) => cs.filter((c) => !["status", "label", "idle"].includes(c.action.kind));
@@ -40,7 +41,7 @@ const marks = (cs: Cue[]) =>
           ? [[c.fig, "idle", c.action.on]]
           : [],
   );
-const flow = (...ms: Msg[]): unknown[][] =>
+const flow = (...ms: ChannelMsg[]): unknown[][] =>
   work(new Director().direct(ms)).map((c) => [
     c.fig,
     c.action.kind === "release" ? c.action.approved : c.action.kind,
@@ -48,8 +49,8 @@ const flow = (...ms: Msg[]): unknown[][] =>
 
 test("test_tools_become_walking_cues_and_a_subagent_enters_and_leaves", () => {
   const d = new Director();
-  const direct = (b: Msg[]) => work(d.direct(b));
-  const kinds = (b: Msg[]) => direct(b).map((c) => c.action.kind);
+  const direct = (b: ChannelMsg[]) => work(d.direct(b));
+  const kinds = (b: ChannelMsg[]) => direct(b).map((c) => c.action.kind);
   // Read -> fetch (shelf trip); Edit -> write; Bash -> type
   assert.deepEqual(kinds([t("tool_use", { tool: "Read" })]), ["fetch"]);
   assert.deepEqual(kinds([t("tool_use", { tool: "Edit" })]), ["write"]);
@@ -175,7 +176,7 @@ test("test_a_halted_or_wiped_feature_frees_whoever_waits_on_it", () => {
 
 test("test_markers_and_labels_are_cues_on_change_only", () => {
   const x = new Director();
-  const at = (ms: number, ...m: Msg[]) => marks(x.direct(m, 1_000_000 + ms));
+  const at = (ms: number, ...m: ChannelMsg[]) => marks(x.direct(m, 1_000_000 + ms));
   // thinking: the first delta shows it, the next hundred say nothing
   assert.deepEqual(at(0, t("delta", { input: { start: true } })), [[SE, "icon", "think"]]);
   assert.deepEqual(at(10, ...Array.from({ length: 100 }, () => t("delta", { text: "x" }))), []);
@@ -248,7 +249,7 @@ test("test_markers_and_labels_are_cues_on_change_only", () => {
 
 test("test_waiting_for_the_human_beats_every_marker_until_the_gate_is_closed", () => {
   const x = new Director();
-  const at = (ms: number, ...m: Msg[]) => marks(x.direct(m, ms));
+  const at = (ms: number, ...m: ChannelMsg[]) => marks(x.direct(m, ms));
   assert.deepEqual(at(0, ask("a", "plan")), [["tech-lead", "icon", "wait"]]);
   const TL = (kind: Trace["kind"], extra: Partial<Trace> = {}) =>
     t(kind, { role: "tech-lead", ...extra });
@@ -270,7 +271,7 @@ test("test_waiting_for_the_human_beats_every_marker_until_the_gate_is_closed", (
 
 test("test_subagents_have_their_own_marker_and_a_failed_one_marks_its_caller", () => {
   const x = new Director();
-  const at = (ms: number, ...m: Msg[]) => x.direct(m, ms);
+  const at = (ms: number, ...m: ChannelMsg[]) => x.direct(m, ms);
   const agent = (call: string) =>
     t("tool_use", { tool: "Agent", call, input: { subagent_type: "review" } });
   at(0, agent("c1"));
@@ -292,7 +293,7 @@ test("test_subagents_have_their_own_marker_and_a_failed_one_marks_its_caller", (
 test("test_a_role_stands_up_after_twenty_seconds_of_silence_and_sits_on_any_trace", () => {
   // not while a tool runs, not at a gate; any trace sits it back down
   const x = new Director();
-  const at = (ms: number, ...m: Msg[]) => x.direct(m, ms);
+  const at = (ms: number, ...m: ChannelMsg[]) => x.direct(m, ms);
   assert.deepEqual(x.tick(100_000), []); // nobody has worked yet: nothing to stand up
   at(1, t("tool_use", { tool: "Edit", text: "a.py", call: "e1" })); // waiting on VS Code's Keep/Undo: no tool_result
   assert.deepEqual(x.tick(60_000), []);

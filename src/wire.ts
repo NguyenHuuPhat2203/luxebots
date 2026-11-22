@@ -51,6 +51,8 @@ export interface StatusBody {
   user: string;
   /** May run the `ADMIN` commands; always true on a personal install. */
   admin: boolean;
+  /** Whether this server has routines: a company server has none (the repo is not on its disk). */
+  routines: boolean;
 }
 
 /** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `<app>:<chat>` the chats of a chat app (`telegram:<chat>[-<topic>]`, `discord:<channel>`), `web:inbox` and `web:routines` the notes the harness posts on its own. `source` is null for a feature's channel. */
@@ -293,3 +295,25 @@ export type ChannelMsg =
 
 /** A gate slip as the channel carries it. */
 export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;
+
+/** A fact as the web UI lists it: one row of `facts` in GET /api/memory. */
+export interface FactRow {
+  id: number;
+  text: string;
+  kind: string;
+  source: string;
+  about: string[];
+  by: string;
+  /** Unix s. */
+  at: number;
+  confirmed: boolean;
+  stale: string[];
+  /** A retirement or a new fact waits for a human. */
+  waiting: boolean;
+}
+
+/** GET /api/memory: the graph's facts, newest first, and the auto memory's files (`MEMORY.md` first, then by name). */
+export interface MemoryBody {
+  facts: FactRow[];
+  files: { name: string; text: string; updated: number }[];
+}

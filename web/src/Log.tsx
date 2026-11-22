@@ -5,10 +5,11 @@ import FeatureRun from "./FeatureRun";
 import GateRecord from "./GateRecord";
 import { linkify, type Subscribe } from "./shared";
 import Transcript from "./Transcript";
-import { FEEDS, type Msg } from "./types";
+import type { ChannelMsg } from "../../src/wire.ts";
+import { FEEDS } from "./types";
 
 /** What a screen reader is told of a new message: the developer's finished words and results, and notes. */
-const spoken = (m: Msg) =>
+const spoken = (m: ChannelMsg) =>
   m.type === "notify"
     ? m.text
     : m.type === "trace" && !m.parent && (m.kind === "text" || m.kind === "result")

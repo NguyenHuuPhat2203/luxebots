@@ -28,6 +28,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
       repos: projects.known(p.user),
       user: req.user.name, // "" = a personal install: nobody to sign out
       admin: req.user.admin,
+      routines: cur(req).routines !== null,
     };
     sendJson(res, body);
   }

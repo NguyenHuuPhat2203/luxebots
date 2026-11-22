@@ -13,8 +13,8 @@ import Settings from "./Settings";
 import { post } from "./shared";
 import Sidebar from "./Sidebar";
 import TeamStrip from "./TeamStrip";
-import type { FeatureSummary, StatusBody } from "../../src/wire.ts";
-import { hiddenTabs, INBOX, type Msg, type Opens, ROUTINES_PROBE, type Tab } from "./types";
+import type { ChannelMsg, FeatureSummary, StatusBody } from "../../src/wire.ts";
+import { hiddenTabs, INBOX, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
 
@@ -52,16 +52,10 @@ export default function App(p: { status: StatusBody | null }) {
     setSheet(null);
     gear.current?.focus(); // the sheet took the focus when it opened: it goes back to the button
   }, []);
-  // Tabs the server does not offer: the admin's (`admin` of the one /api/status), Routines (404 on a company server, asked once); Connections is `conns` null.
-  const [noRoutines, setNoRoutines] = useState(false);
-  useEffect(() => {
-    fetch(ROUTINES_PROBE)
-      .then((r) => (r.status === 403 || r.status === 404) && setNoRoutines(true))
-      .catch(() => {});
-  }, []);
+  // Tabs the server does not offer: the admin's and Routines (`admin`, `routines` of the one /api/status); Connections is `conns` null.
   const gone = useMemo(
-    () => hiddenTabs(p.status?.admin ?? true, noRoutines),
-    [p.status, noRoutines],
+    () => hiddenTabs(p.status?.admin ?? true, p.status?.routines ?? true),
+    [p.status],
   );
   // A bare command opens its UI; where the UI is not on offer the bare line is sent, as before.
   const open = (ui: Opens, text: string) => {
@@ -90,7 +84,7 @@ export default function App(p: { status: StatusBody | null }) {
 
   /** Null when the server took the decision, else its reason: the slip shows it, and so does a line in the open chat. */
   const decide =
-    (fid: string, m: Extract<Msg, { type: "ask" }>) =>
+    (fid: string, m: Extract<ChannelMsg, { type: "ask" }>) =>
     async (approved: boolean, reason: string, output?: object) => {
       const r = await post(`/api/features/${fid}/decide`, {
         gate: m.gate,

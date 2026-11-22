@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
 import { call } from "./shared";
-import type { Chat, Connections, FeatureSummary, RateLimit, StatusBody } from "../../src/wire.ts";
-import { FEEDS, type Me, type Msg } from "./types";
+import type {
+  ChannelMsg,
+  Chat,
+  Connections,
+  FeatureSummary,
+  RateLimit,
+  StatusBody,
+} from "../../src/wire.ts";
+import { FEEDS, type Me } from "./types";
 
 /** What the server says, kept current: the features, the chats, the chat apps, the quota, who asks (`me`) and the
  *  transcript of every channel the page has seen. The transcript is the server's log of a channel (`load`, once per
@@ -13,7 +20,7 @@ import { FEEDS, type Me, type Msg } from "./types";
  *  same listeners. */
 export function useFeed(status: StatusBody | null) {
   const [features, setFeatures] = useState<FeatureSummary[]>([]);
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [msgs, setMsgs] = useState<ChannelMsg[]>([]);
   const [rate, setRate] = useState<RateLimit | null>(status?.rate_limit ?? null);
   const [me] = useState<Me | null>(
     status && { repo: status.repo, repos: status.repos, user: status.user },
@@ -22,7 +29,7 @@ export function useFeed(status: StatusBody | null) {
   // The chat apps (personal install only: `null` when the server has none, which hides the button).
   const [conns, setConns] = useState<Connections | null>(null);
   const loaded = useRef(new Set<string>());
-  const listeners = useRef(new Set<(m: Msg) => void>());
+  const listeners = useRef(new Set<(m: ChannelMsg) => void>());
 
   const refresh = useCallback(async () => {
     const r = await call<FeatureSummary[]>("/api/features");
@@ -39,7 +46,7 @@ export function useFeed(status: StatusBody | null) {
       else if (r.status === 404) setConns(null);
     } catch {} // server down: keep what we have; the next poll or stream message asks again
   }, []);
-  const subscribe = useCallback((fn: (m: Msg) => void) => {
+  const subscribe = useCallback((fn: (m: ChannelMsg) => void) => {
     listeners.current.add(fn);
     return () => void listeners.current.delete(fn);
   }, []);
@@ -50,7 +57,7 @@ export function useFeed(status: StatusBody | null) {
     });
   }, []);
   const notify = useCallback((channel: string, text: string) => {
-    const m: Msg = { type: "notify", feature_id: channel, text };
+    const m: ChannelMsg = { type: "notify", feature_id: channel, text };
     for (const fn of listeners.current) fn(m);
     setMsgs((p) => [...p, m]);
   }, []);
@@ -64,7 +71,7 @@ export function useFeed(status: StatusBody | null) {
     let chatTimer = 0;
     const es = new EventSource("/api/stream"); // auto-reconnects natively
     // Deltas arrive many times per second: coalesce into one state update per frame.
-    let pending: Msg[] = [];
+    let pending: ChannelMsg[] = [];
     let raf = 0;
     const flush = () => {
       raf = 0;
@@ -76,14 +83,14 @@ export function useFeed(status: StatusBody | null) {
       for (const id of resets(batch)) loaded.current.delete(id);
       setMsgs((p) => applyBatch(p, batch));
       const rl = batch.findLast((m) => m.type === "trace" && m.kind === "rate_limit");
-      if (rl && rl.type === "trace") setRate(rl.input as RateLimit);
+      if (rl && rl.type === "trace") setRate(rl.input as unknown as RateLimit);
       if (batch.some((m) => m.type !== "trace" || m.kind === "result")) refresh();
     };
     es.onmessage = (e) => {
       const raw = JSON.parse(e.data);
       // `connections`: a request or a user changed; it is no line of any transcript
       if (raw.type === "connections") return void loadConns();
-      const m: Msg = raw;
+      const m: ChannelMsg = raw;
       for (const fn of listeners.current) fn(m);
       const mail = m.type === "notify" && FEEDS.includes(m.feature_id);
       if (mail || m.type === "human" || (m.type === "trace" && m.kind === "result")) {

@@ -1,4 +1,5 @@
 /** The command lines the Settings forms send: the same text a person would type. */
+import type { RoutineKind } from "../../src/wire.ts";
 
 /** `/settings <role> <model> [effort]`, or `/settings <role> default`; "default" is the empty pick. */
 export function settingsLine(role: string, model: string, effort: string): string {
@@ -8,8 +9,14 @@ export function settingsLine(role: string, model: string, effort: string): strin
     : `/settings ${role} default`;
 }
 
-export const KINDS = ["custom", "cleanup", "report", "news", "memory"] as const;
-export type Kind = (typeof KINDS)[number];
+export const KINDS = [
+  "custom",
+  "cleanup",
+  "report",
+  "news",
+  "memory",
+] as const satisfies readonly RoutineKind[];
+export type Kind = RoutineKind;
 export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type When = {
   every: "daily" | "weekly" | "every";

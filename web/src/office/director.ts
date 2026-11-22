@@ -1,5 +1,6 @@
 import { agentName, fmtSecs, resultInput, subagentDone, taskInput } from "../feed.ts";
-import type { Msg, Trace } from "../types.ts";
+import type { ChannelMsg } from "../../../src/wire.ts";
+import type { Trace } from "../types.ts";
 
 export type Icon = "wait" | "error" | "think" | "done";
 /** Line under the name tag. `since` (ms epoch): ticking `· 12s`; `fade`: shown briefly, then gone. */
@@ -105,7 +106,7 @@ export class Director {
   private figs = new Map<string, Fig>();
 
   /** Turn a batch of new messages into cues, in order. Pure apart from this object's memory. */
-  direct(batch: Msg[], now = Date.now()): Cue[] {
+  direct(batch: ChannelMsg[], now = Date.now()): Cue[] {
     const out: Cue[] = [];
     for (const m of batch) {
       if (m.type === "trace") this.trace(m, out, now);

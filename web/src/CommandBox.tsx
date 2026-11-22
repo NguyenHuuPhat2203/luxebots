@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { FeatureSummary } from "../../src/wire.ts";
 import Icon from "./Icon";
 import { ROLES } from "./types";
 
@@ -16,7 +17,7 @@ type Step = {
 };
 
 /** A feature waiting at a gate, as listed by GET /api/features. */
-export type Waiting = { id: string; gate: string; task_id: string | null };
+export type Waiting = { id: string } & NonNullable<FeatureSummary["waiting"]>;
 const slip = (w: Waiting) => [w.id, w.gate, w.task_id].filter(Boolean).join(" · ");
 
 function first(box: Box, features: string[], waiting: Waiting[]): Step {

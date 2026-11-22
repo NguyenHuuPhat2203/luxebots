@@ -3,6 +3,8 @@
  * list the web UI shows, the waiting retirements, forgetting and deleting a fact, and what the
  * Obsidian vault is written from.
  */
+
+import type { FactRow } from "../wire.ts";
 import type { Entities } from "./entities.ts";
 import { Facts } from "./facts.ts";
 import {
@@ -16,20 +18,6 @@ import {
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
 import type { Store } from "./store.ts";
-
-/** A fact as the web UI lists it. */
-interface FactRow {
-  id: number;
-  text: string;
-  kind: string;
-  source: string;
-  about: string[];
-  by: string;
-  at: number;
-  confirmed: boolean;
-  stale: string[];
-  waiting: boolean;
-}
 
 /** A fact as a page of the vault shows it. */
 interface VaultFact {

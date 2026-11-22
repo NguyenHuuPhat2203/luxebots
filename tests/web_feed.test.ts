@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FeatureSummary } from "../src/wire.ts";
+import type { ChannelMsg, FeatureSummary } from "../src/wire.ts";
 import {
   agentName,
   applyBatch,
@@ -15,7 +15,7 @@ import {
   taskInput,
   withHistory,
 } from "../web/src/feed.ts";
-import type { Msg, Trace } from "../web/src/types.ts";
+import type { Trace } from "../web/src/types.ts";
 
 const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace => ({
   type: "trace",
@@ -25,7 +25,7 @@ const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace => ({
   text: "",
   ...extra,
 });
-const human = (id: number): Msg => ({ type: "human", feature_id: "", text: "hi", id });
+const human = (id: number): ChannelMsg => ({ type: "human", feature_id: "", text: "hi", id });
 const reply =
   (body: unknown, status = 200) =>
   async () =>
@@ -81,16 +81,16 @@ test("test_with_history_puts_history_before_live_and_keeps_a_row_once", () => {
     [1, 2, 3, 4],
   );
   // lines with no log id (deltas, local notes) are never taken for each other
-  const notes: Msg[] = [{ type: "notify", feature_id: "", text: "a" }];
+  const notes: ChannelMsg[] = [{ type: "notify", feature_id: "", text: "a" }];
   assert.equal(withHistory(notes, [{ type: "notify", feature_id: "", text: "b" }]).length, 2);
 });
 
 test("test_apply_batch_drops_state_lines_and_forgets_a_reset_channel", () => {
-  const prev: Msg[] = [
+  const prev: ChannelMsg[] = [
     { ...human(1), feature_id: "f1" },
     { ...human(2), feature_id: "f2" },
   ];
-  const batch: Msg[] = [
+  const batch: ChannelMsg[] = [
     { type: "reset", feature_id: "f1" },
     { type: "state", feature_id: "f2", state: "x", cost_usd: 0, chat: null },
     { type: "decision", feature_id: "f2", gate: "g", task_id: null, approved: true },
@@ -121,7 +121,7 @@ test("test_subagent_done_ends_on_a_terminal_task_or_a_non_async_result", () => {
 test("test_subagents_nests_steps_and_lights_running_and_done_agents", () => {
   const call = (id: string, name: string) =>
     trace("tool_use", { tool: "Agent", call: id, input: { subagent_type: name }, id: 1 });
-  const msgs: Msg[] = [
+  const msgs: ChannelMsg[] = [
     human(1),
     call("a", "review"),
     trace("tool_use", { tool: "Read", call: "s1", parent: "a" }),
@@ -208,7 +208,7 @@ const asking = (
   gate: string,
   text: string,
   task_id: string | null = null,
-): Msg => ({
+): ChannelMsg => ({
   type: "ask",
   id,
   feature_id,
@@ -218,7 +218,7 @@ const asking = (
 });
 
 test("test_chat_view_slots_a_feature_run_among_the_lines_by_row_id", () => {
-  const msgs: Msg[] = [
+  const msgs: ChannelMsg[] = [
     { type: "human", feature_id: "web:a", text: "go", id: 1 },
     line(2, "F", "tool_use", { tool: "Read", call: "t1" }),
     line(3, "F", "result", { input: { cost_usd: 0.1 } }),
@@ -238,7 +238,7 @@ test("test_chat_view_slots_a_feature_run_among_the_lines_by_row_id", () => {
 });
 
 test("test_chat_view_puts_a_run_last_when_the_lines_have_no_later_row", () => {
-  const msgs: Msg[] = [
+  const msgs: ChannelMsg[] = [
     { type: "human", feature_id: "web:a", text: "go", id: 1 },
     line(9, "F", "text", { text: "hi" }),
   ];
@@ -250,7 +250,7 @@ test("test_chat_view_puts_a_run_last_when_the_lines_have_no_later_row", () => {
 });
 
 test("test_chat_view_pairs_a_waiting_feature_with_its_newest_matching_ask", () => {
-  const msgs: Msg[] = [
+  const msgs: ChannelMsg[] = [
     asking(1, "F", "plan", "old plan"),
     asking(2, "F", "plan", "new plan"),
     asking(3, "F", "change", "a change", "T1"),
@@ -273,7 +273,7 @@ test("test_chat_view_pairs_a_waiting_feature_with_its_newest_matching_ask", () =
 });
 
 test("test_chat_view_slips_are_the_gate_texts_without_the_memory_tail", () => {
-  const msgs: Msg[] = [
+  const msgs: ChannelMsg[] = [
     asking(1, "F", "plan", "the plan\n\nMemory (kept if you approve):\n- a fact"),
     asking(2, "G", "plan", "not mine"),
   ];
@@ -288,7 +288,7 @@ test("test_chat_view_slips_are_the_gate_texts_without_the_memory_tail", () => {
 test("test_chat_view_reads_the_current_turn_after_the_last_human_line", () => {
   const call = (id: number, c: string) =>
     line(id, "", "tool_use", { tool: "Agent", call: c, input: { subagent_type: "review" } });
-  const msgs: Msg[] = [
+  const msgs: ChannelMsg[] = [
     call(1, "old"),
     { type: "human", feature_id: "", text: "next", id: 2 },
     call(3, "new"),
@@ -343,8 +343,8 @@ test("test_the_input_of_a_trace_reads_as_its_kind_and_defaults_to_empty", () => 
 test("test_only_a_dated_line_of_a_feed_chat_is_a_note", () => {
   const note = (
     feature_id: string,
-    extra: Partial<Extract<Msg, { type: "notify" }>> = {},
-  ): Msg => ({
+    extra: Partial<Extract<ChannelMsg, { type: "notify" }>> = {},
+  ): ChannelMsg => ({
     type: "notify",
     feature_id,
     text: "mail",

@@ -1,4 +1,4 @@
-import type { StatusBody } from "../../src/wire.ts";
+import type { ChannelMsg, StatusBody } from "../../src/wire.ts";
 
 export type Role =
   | "business-analyst"
@@ -26,59 +26,8 @@ export const MODELS = [
   { id: "claude-haiku-5-5", alias: "haiku", label: "haiku 5.5" },
 ];
 export const EFFORTS = ["auto", "low", "medium", "high"];
-/** `id` = server log row; absent on `state` and `delta` (not persisted). */
-export type Msg =
-  | {
-      type: "state";
-      feature_id: string;
-      state: string;
-      cost_usd: number;
-      chat: string | null;
-      id?: number;
-    } // every feature event; chat = the lobby chat that owns it
-  | { type: "notify"; feature_id: string; text: string; at?: number; id?: number } // `at` (unix s): a notification, listed by the bell
-  | { type: "reset"; feature_id: string; id?: number } // /clear or /delete: drop that channel's transcript
-  | { type: "project"; feature_id: string; repo: string; id?: number } // web UI switched repo: reload
-  | { type: "human"; feature_id: string; text: string; told?: boolean; id?: number } // told: typed while the chat's developer worked, it read it then
-  | {
-      type: "ask";
-      feature_id: string;
-      gate: string;
-      text: string;
-      task_id: string | null;
-      data?: object | null;
-      id?: number;
-    }
-  | {
-      type: "decision";
-      feature_id: string;
-      gate: string;
-      task_id: string | null;
-      approved: boolean;
-      id?: number;
-    } // a human answered a gate, from anywhere
-  | {
-      type: "trace";
-      feature_id: string;
-      role: string;
-      kind:
-        | "delta"
-        | "text"
-        | "tool_use"
-        | "tool_result"
-        | "diff"
-        | "result"
-        | "rate_limit"
-        | "task";
-      text: string;
-      tool?: string;
-      input?: unknown;
-      /** tool call id (tool_use / tool_result / task); `parent` = the Agent call a subagent step ran inside */
-      call?: string | null;
-      parent?: string | null;
-      id?: number;
-    };
-export type Trace = Extract<Msg, { type: "trace" }>;
+/** A trace line of the channel. */
+export type Trace = Extract<ChannelMsg, { type: "trace" }>;
 /** What the `input` of a `tool_use` of the `Agent` tool carries. */
 export type AgentInput = { subagent_type?: string; description?: string };
 /** What the `input` of a `task` line (the CLI's subagent progress) carries. */
@@ -121,12 +70,10 @@ export const TAB_NAMES: Record<Tab, string> = {
 };
 /** The tabs only an admin has (`ADMIN` commands on the server); a company server answers anyone else 403. */
 const ADMIN_TABS: readonly Tab[] = ["account", "models"];
-/** The one tab still asked of the server: it answers 404 on a company server, which has no routines. */
-export const ROUTINES_PROBE = "/api/routines";
-/** The tabs to hide: the admin's ones for anyone else (`StatusBody.admin`), Routines once its probe said it is not here. */
-export function hiddenTabs(admin: boolean, noRoutines: boolean): Tab[] {
+/** The tabs to hide: the admin's ones for anyone else, Routines on a server that has none (`StatusBody.admin`, `.routines`). */
+export function hiddenTabs(admin: boolean, routines: boolean): Tab[] {
   const out: Tab[] = admin ? [] : [...ADMIN_TABS];
-  if (noRoutines) out.push("routines");
+  if (!routines) out.push("routines");
   return out;
 }
 /** A bare command that opens its UI instead of being sent (Enter and the palette both read this one table).

@@ -1,13 +1,6 @@
 // What the transcript is made of: pure, no React and no DOM, so node checks it (tests/web_feed.test.ts).
-import type { FeatureSummary } from "../../src/wire.ts";
-import {
-  type AgentInput,
-  FEEDS,
-  type Msg,
-  type ResultInput,
-  type TaskInput,
-  type Trace,
-} from "./types.ts";
+import type { ChannelMsg, FeatureSummary } from "../../src/wire.ts";
+import { type AgentInput, FEEDS, type ResultInput, type TaskInput, type Trace } from "./types.ts";
 
 /** Which subagents are lit in the team strip. */
 export type Activity = Record<string, "idle" | "running" | "done">;
@@ -41,9 +34,9 @@ export function subagentDone(task?: Trace, result?: Trace): boolean {
  *  - other `delta`s append to the last live line of the same feature/role/parent;
  *  - `text` replaces the live text line, `tool_use` replaces the live line with the same `call`;
  *  - `task` (subagent progress) replaces the previous task line with the same `call`. */
-export function merge(prev: Msg[], batch: Msg[]): Msg[] {
+export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   const out = prev.slice();
-  const same = (o: Msg, m: Trace) =>
+  const same = (o: ChannelMsg, m: Trace) =>
     o.type === "trace" &&
     o.feature_id === m.feature_id &&
     o.role === m.role &&
@@ -85,12 +78,12 @@ export function merge(prev: Msg[], batch: Msg[]): Msg[] {
 }
 
 /** The channels a batch resets (/clear, /delete). */
-export const resets = (batch: readonly Msg[]): Set<string> =>
+export const resets = (batch: readonly ChannelMsg[]): Set<string> =>
   new Set(batch.filter((m) => m.type === "reset").map((m) => m.feature_id));
 
 /** The transcript after a batch of live messages: a `reset` forgets that channel's lines;
  *  `state` and `decision` only drive the feature list and the office, they are no lines. */
-export function applyBatch(prev: Msg[], batch: Msg[]): Msg[] {
+export function applyBatch(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   const gone = resets(batch);
   return merge(
     gone.size ? prev.filter((m) => !gone.has(m.feature_id)) : prev,
@@ -99,14 +92,14 @@ export function applyBatch(prev: Msg[], batch: Msg[]): Msg[] {
 }
 
 /** A channel's history from the server log goes before what arrived live; a row both have (same log id) is kept once, live. */
-export function withHistory(live: Msg[], hist: Msg[]): Msg[] {
+export function withHistory(live: ChannelMsg[], hist: ChannelMsg[]): ChannelMsg[] {
   const seen = new Set(live.map((m) => m.id).filter(Boolean));
   return [...hist.filter((m) => !seen.has(m.id)), ...live];
 }
 
 /** A chat's subagent runs, read off its lines: steps with a `parent` nest under the `Agent` call with that id; the call's
  *  tool_result ends it; `task` lines carry CLI progress. `top` is everything else, the lines drawn in order. */
-export function subagents(shown: readonly Msg[]) {
+export function subagents(shown: readonly ChannelMsg[]) {
   const steps = new Map<string, Trace[]>();
   const results = new Map<string, Trace>();
   const tasks = new Map<string, Trace>();
@@ -140,13 +133,13 @@ export async function loadHistory(
   loaded: Set<string>,
   channel: string,
   get: typeof fetch,
-): Promise<Msg[]> {
+): Promise<ChannelMsg[]> {
   if (loaded.has(channel)) return [];
   loaded.add(channel);
   try {
     const r = await get(`/api/log?channel=${encodeURIComponent(channel)}`);
     if (!r.ok) throw new Error(`error ${r.status}`);
-    return (await r.json()) as Msg[];
+    return (await r.json()) as ChannelMsg[];
   } catch {
     loaded.delete(channel);
     return [];
@@ -155,7 +148,7 @@ export async function loadHistory(
 
 /** A dated line of a feed chat (inbox, routines): what the bell lists. */
 export type Note = { id: number; feature_id: string; text: string; at: number };
-export const isNote = (m: Msg): m is Msg & Note =>
+export const isNote = (m: ChannelMsg): m is ChannelMsg & Note =>
   m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
 
 /** 12000 → `12s`, 75000 → `1m15s`, 119600 → `2m00s`: the one duration format (whole seconds first, so `1m60s` cannot happen). */
@@ -199,7 +192,7 @@ export const ownedFeatures = (features: readonly FeatureSummary[], chat: string)
 /** (= src/memory.ts PENDING_HEAD) the line a gate's text may end with: the memory kept if the human approves. */
 const PENDING_HEAD = "Memory (kept if you approve):";
 
-export type Item = Msg | Run;
+export type Item = ChannelMsg | Run;
 /** What the open chat shows, read off the transcript (`chatView`):
  *  - `asks`: the live slip of every feature waiting at a gate, whichever chat is open;
  *  - `items`: the chat's lines in order, with each feature run of this chat slotted in by row id;
@@ -208,7 +201,7 @@ export type Item = Msg | Run;
  *  - `turnCalls`, `turnResult`: the developer's current turn (after the last human line), whose Agent calls fan out in parallel;
  *  - `leadBusy`: the developer is streaming or a subagent runs. */
 export interface ChatView {
-  asks: { f: FeatureSummary; ask: Extract<Msg, { type: "ask" }> }[];
+  asks: { f: FeatureSummary; ask: Extract<ChannelMsg, { type: "ask" }> }[];
   items: Item[];
   slips: Set<string>;
   steps: Map<string, Trace[]>;
@@ -221,7 +214,7 @@ export interface ChatView {
 }
 
 export function chatView(
-  msgs: readonly Msg[],
+  msgs: readonly ChannelMsg[],
   features: readonly FeatureSummary[],
   selected: string,
 ): ChatView {
@@ -230,7 +223,7 @@ export function chatView(
     const ask =
       w &&
       msgs.findLast(
-        (m): m is Extract<Msg, { type: "ask" }> =>
+        (m): m is Extract<ChannelMsg, { type: "ask" }> =>
           m.type === "ask" && m.feature_id === f.id && m.gate === w.gate && m.task_id === w.task_id,
       );
     return ask ? [{ f, ask }] : [];

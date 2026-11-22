@@ -201,6 +201,7 @@ test("test_chat_completions_streams_one_lobby_turn", async () => {
     assert.equal(brain.requests.at(-1)?.cwd, other);
     // The web UI followed the editor's workspace; the picker switches back.
     assert.equal(((await (await fetch(`${server.url}/api/status`)).json()) as Json).repo, other);
+    assert.equal(((await (await fetch(`${server.url}/api/status`)).json()) as Json).routines, true);
     const chats = (await (await fetch(`${server.url}/api/chats`)).json()) as Json[];
     assert.equal(chats.length, 1);
     const [chat] = chats;
@@ -582,6 +583,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
     const cookie = { cookie: setCookie.split(";")[0] };
     const me = await getJson("/api/status", cookie);
     assert.deepEqual([me.user, me.admin, me.repo], ["alice", true, "C:\\Users\\dev\\app"]);
+    assert.equal(me.routines, false); // a company server has none: the web hides the tab
     const out = await fetch(`${server.url}/api/session`, { method: "DELETE", headers: cookie });
     assert.equal(out.status, 200);
     assert.ok(out.headers.getSetCookie()[0].includes("Max-Age=0")); // the browser drops the cookie

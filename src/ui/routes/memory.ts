@@ -4,6 +4,7 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { memoryFile, memoryFiles, removeMemoryFile } from "../../home.ts";
 import type { Outcome } from "../../memory.ts";
+import type { MemoryBody } from "../../wire.ts";
 import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
@@ -28,14 +29,15 @@ export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
    */
   async function memory(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
-    sendJson(res, {
+    const body: MemoryBody = {
       facts: p.memory ? p.memory.human.facts() : [],
       files: memoryFiles(p.repo).map((f) => ({
         name: path.basename(f),
         text: readFileSync(f, "utf-8").replace(/\r\n?/g, "\n"),
         updated: statSync(f).mtimeMs / 1000,
       })),
-    });
+    };
+    sendJson(res, body);
   }
 
   async function factForget(req: Req, res: ServerResponse): Promise<void> {

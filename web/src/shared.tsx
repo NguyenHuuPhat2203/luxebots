@@ -1,9 +1,8 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
-import type { RateLimit } from "../../src/wire.ts";
-import type { Msg } from "./types";
+import type { ChannelMsg, RateLimit } from "../../src/wire.ts";
 
 /** The raw event feed of the stream: every message as it came; returns the stop. */
-export type Subscribe = (fn: (m: Msg) => void) => () => void;
+export type Subscribe = (fn: (m: ChannelMsg) => void) => () => void;
 
 /** Plain text with http(s) URLs turned into links (login URL, PR links). */
 export function linkify(text: string) {
