@@ -38,7 +38,8 @@ export const HELP =
   "unskip <sender> | keep <days> | slack <webhook url>|off] (Outlook inbox, summed up, a " +
   "digest at 09:00, in Slack too; ask the rest in the Inbox chat), " +
   "/routine [add <when> [model] <what> | cleanup <when> | report <when> [how to write it] | " +
-  "news <when> <topic> | memory <when> [model] | slack <id> <webhook url>|off | run <id> | " +
+  "news <when> <topic> | memory <when> [model] | slack <id> <webhook url>|off | pause <id> | " +
+  "resume <id> | run <id> | " +
   "rm <id>] (scheduled, " +
   "read-only; <when>: daily HH:MM | weekly mon..sun HH:MM | every <N>m|h), " +
   "/steer [apply <n>] (what keeps going wrong across features, and a rule or check for it), " +

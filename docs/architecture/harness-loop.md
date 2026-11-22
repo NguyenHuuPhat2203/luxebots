@@ -200,11 +200,13 @@ Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt cachin
 - Routine thuộc về một project, lưu ở `<project>/routines.json`; khi server khởi động, project nào có file này được dựng sẵn.
 - Lịch: `daily HH:MM`, `weekly mon..sun HH:MM`, `every <N>m|h` (tối thiểu 5 phút vì mỗi lần chạy là một lượt model).
   Giờ bị lỡ lúc server tắt được chạy bù một lần. Routine mới thêm chạy lần đầu ở mốc kế tiếp; `/routine run <id>` chạy ngay.
+- Pause/Resume: routine đang dừng (`paused` trong `routines.json`, mặc định false) bị `tick()` bỏ qua, nhưng `/routine run <id>` vẫn chạy nó; dòng liệt kê ghi thêm `paused`.
+  `Routines.status()` trả `RoutineStatus[]` cho giao diện (kind, lịch, model, prompt, `slack` chỉ là có/không, lần chạy trước, lần chạy tới `nextRun` = slot đầu tiên sau lần chạy trước, null khi đang dừng, chi phí); không bao giờ có URL Slack.
 - Mỗi lần chạy là một agent mới, **chỉ đọc**, model riêng của routine (mặc định haiku).
   Routine đọc repo (`Read`, `Glob`, `Grep`) không sửa repo và không chạy lệnh: nếu repo có lệnh kiểm thì harness chạy trước rồi đưa kết quả vào đề bài. Routine tin tức chỉ đọc web.
 - Agent nhận lại báo cáo lần trước (tối đa 2.000 ký tự) và chỉ nói phần thay đổi; `new: false` thì không có ghi chú nào.
 - Báo cáo là ghi chú có `at` trong chat `web:routines` (chuông liệt kê, danh sách chat hiện tên "Routines"), và vào một kênh Slack nếu routine có webhook (xem "Slack" bên dưới). Báo cáo là chữ thường, không Markdown (luật trong persona): web và Slack hiện đúng như gõ.
-- Lệnh: `/routine`, `/routine add <when> [sonnet|opus|haiku] <việc>`, `/routine cleanup <when> [model]`, `/routine report <when> [model] [cách viết]`, `/routine news <when> [model] <chủ đề>`, `/routine memory <when> [model]`, `/routine slack <id> <url>|off`, `/routine run <id>`, `/routine rm <id>`.
+- Lệnh: `/routine`, `/routine add <when> [sonnet|opus|haiku] <việc>`, `/routine cleanup <when> [model]`, `/routine report <when> [model] [cách viết]`, `/routine news <when> [model] <chủ đề>`, `/routine memory <when> [model]`, `/routine slack <id> <url>|off`, `/routine pause <id>`, `/routine resume <id>`, `/routine run <id>`, `/routine rm <id>`.
 - Chỉ có ở bản cá nhân: routine cần repo nằm trên đĩa của server.
 
 ### Routine dọn rác

@@ -14,7 +14,7 @@ import {
   Orchestrator,
   State,
 } from "../src/orchestrator/index.ts";
-import { due, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
+import { due, nextRun, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -309,7 +309,67 @@ test("test_routines_json_keeps_the_dataclass_key_order_of_python", async () => {
   await rs.command("memory every 1h");
   const saved = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>[];
   const order =
-    "id when prompt model cleanup last_run last_report cost_usd report news slack memory";
+    "id when prompt model cleanup last_run last_report cost_usd report news slack memory paused";
   for (const r of saved) assert.equal(Object.keys(r).join(" "), order);
   assert.equal(saved.length, 2);
+});
+
+test("test_a_paused_routine_is_skipped_by_the_clock_but_runs_on_demand", async () => {
+  const tmp = tmpDir();
+  let clock = new Date(2026, 10, 16, 7, 0);
+  const file = path.join(tmp, "routines.json");
+  const brain = new FakeBrain(said(false), said(false));
+  const rs = new Routines(
+    file,
+    tmp,
+    brain,
+    orchOf(brain),
+    () => {},
+    () => clock,
+  );
+  await rs.command("add every 5m x");
+  const rid = (rs.items[0] as (typeof rs.items)[number]).id;
+  assert.equal(
+    await rs.command(`pause ${rid}`),
+    `routine ${rid} paused: it runs only with /routine run until /routine resume ${rid}`,
+  );
+  assert.ok((await rs.command("")).includes(" · paused"));
+  assert.equal(rs.status()[0]?.next_run, null);
+  clock = new Date(2026, 10, 16, 9, 0);
+  await rs.tick();
+  assert.equal(brain.requests.length, 0);
+  await rs.command(`run ${rid}`);
+  assert.equal(brain.requests.length, 1);
+  assert.equal(new Routines(file, tmp, brain, orchOf(brain), () => {}).items[0]?.paused, true);
+  assert.equal(await rs.command(`resume ${rid}`), `routine ${rid} resumed`);
+  assert.ok(!(await rs.command("")).includes("paused"));
+  assert.equal(rs.status()[0]?.next_run, "2026-11-16T09:05:00");
+  await assert.rejects(rs.command("pause nope"), ValueError);
+});
+
+test("test_next_run_is_the_first_slot_after_the_last_run", () => {
+  const at = (d: Date) => d.toISOString();
+  const mon8 = new Date(2026, 10, 16, 8, 0); // a Monday
+  assert.equal(at(nextRun("daily 08:00", mon8)), at(new Date(2026, 10, 17, 8, 0)));
+  assert.equal(at(nextRun("daily 09:00", mon8)), at(new Date(2026, 10, 16, 9, 0)));
+  assert.equal(at(nextRun("weekly mon 08:00", mon8)), at(new Date(2026, 10, 23, 8, 0)));
+  assert.equal(at(nextRun("weekly wed 07:00", mon8)), at(new Date(2026, 10, 18, 7, 0)));
+  assert.equal(at(nextRun("every 2h", mon8)), at(new Date(2026, 10, 16, 10, 0)));
+});
+
+test("test_status_has_no_slack_url_and_names_the_kind", async () => {
+  const tmp = tmpDir();
+  const brain = new FakeBrain();
+  const rs = new Routines(path.join(tmp, "routines.json"), tmp, brain, orchOf(brain), () => {});
+  await rs.command("memory every 1h");
+  await rs.command("news every 1h ai");
+  const r = rs.items[1] as (typeof rs.items)[number];
+  r.slack = "https://hooks.slack.com/services/T/B/secret";
+  const st = rs.status();
+  assert.deepEqual(
+    st.map((x) => x.kind),
+    ["memory", "news"],
+  );
+  assert.equal(st[1]?.slack, true);
+  assert.ok(!JSON.stringify(st).includes("secret"));
 });

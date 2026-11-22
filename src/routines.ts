@@ -42,7 +42,8 @@ const USAGE =
   " up on the web) | /routine memory <when> [model] (the memory's clean-up: stale, duplicate," +
   " unused facts; proposals you apply with /memory apply <n>) | /routine slack <id>" +
   " <webhook url>|off (its reports in a Slack channel" +
-  " too) | /routine run <id> | /routine rm <id>. <when>: daily HH:MM | weekly mon..sun HH:MM" +
+  " too) | /routine pause <id> | /routine resume <id> (a paused one runs only with run) |" +
+  " /routine run <id> | /routine rm <id>. <when>: daily HH:MM | weekly mon..sun HH:MM" +
   " | every <N>m | every <N>h";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WHEN = new RegExp(
@@ -128,6 +129,8 @@ export interface Routine {
   slack: string;
   /** it lints the memory and proposes a clean-up (`/memory apply`) */
   memory: boolean;
+  /** the clock skips it; `/routine run` still runs it */
+  paused: boolean;
 }
 
 /** A routine with the dataclass's defaults, in the order routines.json keeps its keys. */
@@ -145,6 +148,7 @@ function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Rout
     news: init.news ?? false,
     slack: init.slack ?? "",
     memory: init.memory ?? false,
+    paused: init.paused ?? false,
   };
 }
 
@@ -193,6 +197,34 @@ export function due(when: string, last: Date, now: Date): boolean {
   return last < slot;
 }
 
+/** The first scheduled time after `last`. */
+export function nextRun(when: string, last: Date): Date {
+  if (when.startsWith("every")) return new Date(last.getTime() + everyMs(when));
+  const [kind, ...rest] = when.split(" ");
+  const at = rest.pop() as string;
+  const slot = new Date(last);
+  slot.setHours(Number(at.slice(0, 2)), Number(at.slice(3)), 0, 0);
+  if (kind === "weekly") {
+    const weekday = (slot.getDay() + 6) % 7; // Monday is 0
+    slot.setDate(slot.getDate() + ((DAYS.indexOf(rest[0] as string) - weekday + 7) % 7));
+  }
+  if (slot <= last) slot.setDate(slot.getDate() + (kind === "weekly" ? 7 : 1));
+  return slot;
+}
+
+export interface RoutineStatus {
+  id: string;
+  kind: "custom" | "cleanup" | "report" | "news" | "memory";
+  when: string;
+  model: string;
+  prompt: string;
+  slack: boolean;
+  paused: boolean;
+  last_run: string;
+  next_run: string | null;
+  cost_usd: number;
+}
+
 const p2 = (n: number) => String(n).padStart(2, "0");
 /** `%d/%m %H:%M` */
 const dayTime = (d: Date) =>
@@ -239,13 +271,37 @@ export class Routines {
     writeFileSync(this.file, JSON.stringify(this.items, null, 1), "utf-8");
   }
 
+  /** What a screen shows of each routine: no Slack URL (a secret), only whether there is one. */
+  status(): RoutineStatus[] {
+    return this.items.map((r) => ({
+      id: r.id,
+      kind: r.memory
+        ? "memory"
+        : r.cleanup
+          ? "cleanup"
+          : r.report
+            ? "report"
+            : r.news
+              ? "news"
+              : "custom",
+      when: r.when,
+      model: r.model,
+      prompt: r.prompt,
+      slack: r.slack !== "",
+      paused: r.paused,
+      last_run: r.last_run,
+      next_run: r.paused ? null : isoSeconds(nextRun(r.when, fromIso(r.last_run))),
+      cost_usd: r.cost_usd,
+    }));
+  }
+
   /**
    * Called by the server's clock: run what is due. A failure is a note, and the
    * routine waits for its next time.
    */
   async tick(): Promise<void> {
     for (const r of [...this.items]) {
-      if (due(r.when, fromIso(r.last_run), this.now())) {
+      if (!r.paused && due(r.when, fromIso(r.last_run), this.now())) {
         try {
           await this.run(r);
         } catch (e) {
@@ -474,7 +530,7 @@ export class Routines {
         return this.items
           .map(
             (r) =>
-              `${r.id} · ${r.when} · ${r.model}${r.slack !== "" ? " · slack" : ""}` +
+              `${r.id} · ${r.when} · ${r.model}${r.slack !== "" ? " · slack" : ""}${r.paused ? " · paused" : ""}` +
               ` · last run ${r.last_run.slice(0, 16).replace("T", " ")} · $${r.cost_usd.toFixed(3)}` +
               ` · ${this.title(r)}`,
           )
@@ -491,6 +547,15 @@ export class Routines {
         const rid = i < 0 ? t : t.slice(0, i);
         const url = i < 0 ? "" : t.slice(i + 1);
         return this.slackTo(this.find(rid), url.trim());
+      }
+      case "pause":
+      case "resume": {
+        const r = this.find(rest.trim());
+        r.paused = sub === "pause";
+        this.save();
+        return r.paused
+          ? `routine ${r.id} paused: it runs only with /routine run until /routine resume ${r.id}`
+          : `routine ${r.id} resumed`;
       }
       case "run": {
         const r = this.find(rest.trim());
