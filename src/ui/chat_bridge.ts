@@ -243,7 +243,8 @@ export class BotFile<Id extends string | number> {
 type Failure = { kind: "poll" | "gateway" | "event" | "send" | "follow"; text: string };
 
 export abstract class ChatBridge<Id extends string | number> {
-  private readonly outs = new Map<string, Out>();
+  /** Every chat's outbox: for the subclasses, which test it through a probe. */
+  protected readonly outs = new Map<string, Out>();
 
   protected readonly hub: Hub;
   protected readonly file: BotFile<Id>;
@@ -524,18 +525,8 @@ export abstract class ChatBridge<Id extends string | number> {
 
   // -- out ------------------------------------------------------------------------------
 
-  /** The chat's outbox, or undefined when nothing was ever said to it. */
-  peek(chat: string): Out | undefined {
-    return this.outs.get(chat);
-  }
-
-  /** Send what every chat has waiting (the flusher does this once a second). */
-  async flushAll(): Promise<void> {
-    for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
-  }
-
   /** The chat's outbox, made when it has none. */
-  out(chat: string): Out {
+  protected out(chat: string): Out {
     let out = this.outs.get(chat);
     if (out === undefined) {
       out = {

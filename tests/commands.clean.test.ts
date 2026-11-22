@@ -13,9 +13,10 @@ import type { Hub } from "../src/ui/chat_bridge.ts";
 import { ADMIN, COMMANDS, Commands, HELP, refusal } from "../src/ui/commands.ts";
 import { buildProject } from "../src/ui/project.ts";
 import { createApp } from "../src/ui/server.ts";
-import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
+import type { BotApi } from "../src/ui/telegram_chat.ts";
 import { Users } from "../src/users.ts";
 import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { TelegramProbe } from "./probes.ts";
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
 
@@ -70,7 +71,7 @@ test("test_a_key_or_slack_url_typed_in_a_chat_app_is_refused_and_never_kept", as
     changed: () => {},
   };
   const bot = new FakeBot();
-  const tg = new TelegramChat(home, hub, () => bot);
+  const tg = new TelegramProbe(home, hub, () => bot);
   const typed = ["my key sk-ant-SECRETKEY", `/inbox slack ${SLACK}`, `use ${SLACK} please`];
   for (const text of typed) {
     await tg.handle({ message: { chat: { id: ME, type: "private" }, from: { id: ME }, text } });

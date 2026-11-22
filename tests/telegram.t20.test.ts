@@ -10,8 +10,9 @@ import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/index.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { buildProject, type Project } from "../src/ui/project.ts";
-import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
+import type { BotApi } from "../src/ui/telegram_chat.ts";
 import { tmpDir } from "./helpers.ts";
+import { TelegramProbe } from "./probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API params and updates are JSON, read by key
 type Json = Record<string, any>;
@@ -67,7 +68,7 @@ class FakeBot implements BotApi {
   }
 }
 
-function bridge(dir: string, p: Project, allow: number[]): [TelegramChat, FakeBot] {
+function bridge(dir: string, p: Project, allow: number[]): [TelegramProbe, FakeBot] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow }));
@@ -81,7 +82,7 @@ function bridge(dir: string, p: Project, allow: number[]): [TelegramChat, FakeBo
     changed: () => {},
   };
   const bot = new FakeBot();
-  return [new TelegramChat(home, hub, bot.make), bot];
+  return [new TelegramProbe(home, hub, bot.make), bot];
 }
 
 function msg(user: number, text: string): Json {
@@ -89,7 +90,7 @@ function msg(user: number, text: string): Json {
 }
 
 /** Let the followers take what was pushed, then send it. */
-async function settle(tg: TelegramChat): Promise<void> {
+async function settle(tg: TelegramProbe): Promise<void> {
   await sleep(50);
   await tg.flushAll();
 }
@@ -231,7 +232,7 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
     changed: () => {},
   };
   const bot = new FakeBot();
-  const tg = new TelegramChat(dir, hub, bot.make);
+  const tg = new TelegramProbe(dir, hub, bot.make);
   assert.ok((await tg.command("")).includes("@BotFather"));
   assert.ok((await tg.command("token bad")).includes("refused"));
   const said = await tg.command("token 123:good");
