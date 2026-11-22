@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Plain text with http(s) URLs turned into links (login URL, PR links). */
 export function linkify(text: string) {
@@ -29,6 +29,19 @@ export function useResource<T>(url: string, every = 0) {
     return () => clearInterval(t);
   }, [load, every]);
   return { data, error, load };
+}
+
+/** A button that locks for `ms` after a click, so a double click sends once. */
+export function useLock(ms = 4000) {
+  const [locked, setLocked] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const lock = () => {
+    setLocked(true);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setLocked(false), ms);
+  };
+  return [locked, lock] as const;
 }
 
 /** Runs command lines through a tab's route: `POST {command}` -> `{reply}`. One at a time (`busy` = the key of the

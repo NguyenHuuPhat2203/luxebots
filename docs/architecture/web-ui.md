@@ -40,7 +40,7 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 **Bộ nhớ** (2026-11-17, `Memory.tsx`): nút sách mở popover có hai phần. Phần **Facts** (chỉ hiện khi có fact, 2026-11-20) liệt kê fact sống của đồ thị bộ nhớ, mới trước: id, câu, `about`, ai ghi, nguồn; huy hiệu chữ `changed since` (file nguồn đã đổi) hoặc `waiting` (chờ cổng); hai nút chữ `Forget` (đóng fact, giữ làm lịch sử) và `Delete` (xoá hẳn, có hỏi `confirm`), gọi `POST /api/memory/facts/{id}/forget` và `DELETE /api/memory/facts/{id}`. Phần dưới là danh sách file auto memory, sửa hoặc xoá từng file; xem "Bộ nhớ của agent" trong [agents.md](agents.md).
 
-**Settings** (2026-11-22, `Settings.tsx`, `App.tsx`): nút bánh răng (và nút phích cắm, mở thẳng tab Connections) mở một tấm che lên sân khấu (`.settings`, `inset` 12px, trên office và HUD); khung chat bên phải vẫn dùng được. Đóng bằng nút Close hoặc Escape (không đóng khi Escape gõ trong ô composer, nơi nó đóng palette). Năm tab, mỗi tab tải khi được mở và sau mỗi thao tác:
+**Settings** (2026-11-22, `Settings.tsx`, `App.tsx`): nút bánh răng (và nút phích cắm, mở thẳng tab Connections) mở một tấm che lên sân khấu (`.settings`, `inset` 12px, trên office và HUD); khung chat bên phải vẫn dùng được. Đóng bằng nút Close hoặc Escape (không đóng khi Escape gõ trong ô composer, nơi nó đóng palette, khi Escape đến từ trong một popover, hay khi còn popover nào đang mở: Escape đó đóng popover). Năm tab, mỗi tab tải khi được mở và sau mỗi thao tác:
 
 | Tab | GET | Gửi (`POST {command}` → `{reply, status}`) |
 |---|---|---|
@@ -55,9 +55,9 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 - Ô bí mật (API key, URL Slack): `type=password`, `autocomplete=off`, xoá trước khi gửi, không vào `localStorage`. Lỗi mạng thành dòng trả lời của tab (`shared.tsx` `useRun`), không ném lên console. Nút đang chạy bị khoá và hiện `working…` tới khi có trả lời.
 - Account: đang đăng nhập hay không, bằng gì, email, quota. Chưa đăng nhập thì sau Use subscription hiện link đăng nhập (từ câu trả lời) và ô code. Không bao giờ hiện key.
 - Models: bảng mọi vai trò và subagent, ô model (mặc định, các model server cho, `codex` chỉ cho vai trò server báo `codex: true` = vai trò này được dùng Codex; model đang lưu mà không có trong danh sách vẫn hiện), ô effort (khoá khi model là mặc định, vì lệnh cần model), ô cache.
-- Connections: thẻ Telegram, Discord (như dưới đây) và thẻ **Outlook inbox**: nguồn (Microsoft, mock, chưa cài), hộp thư, giờ digest, số ngày giữ, Slack có hay không (không bao giờ URL), chi phí; nút Setup (client id, tenant id), Use mock, Sign in (mở trình duyệt trên máy chạy server), Turn on/off, Skip và Remove người gửi, Keep n ngày, Slack (password) và Off, **Fetch now** gửi `/inbox` vào chat `web:inbox` như gõ ở đó rồi chuyển sang chat đó.
-- Routines: mỗi routine có loại, lịch, model, nội dung, Slack, lần chạy trước, lần chạy tới (`due` khi đã quá giờ, `none` khi đang dừng), chi phí; Run now, Pause/Resume, Delete (`confirm`), Slack. Form Add ghép `/routine add|cleanup|report|news|memory <when> [model] [what]`.
-- Scorecard: số liệu `/stats` có cấu trúc (tổng, theo tuần, tỉ lệ ký lần đầu, cổng qua không cần người, chi phí mỗi thay đổi, trung bình feature đã deploy, check hỏng, cache) và đề xuất của `/steer`: Refresh gửi `/steer` (một lần gọi model, có chi phí), Apply n gửi `/steer apply n` vào chat đang mở như gõ ở đó.
+- Connections: thẻ Telegram, Discord (như dưới đây) và thẻ **Outlook inbox**: nguồn (Microsoft, mock, chưa cài), hộp thư, giờ digest, số ngày giữ, Slack có hay không (không bao giờ URL), chi phí; nút Setup (client id, tenant id), Use mock, Sign in (mở trình duyệt trên máy chạy server), Turn on/off, Skip và Remove người gửi, Keep n ngày, Slack (password) và Off, **Fetch now** gửi `/inbox` vào chat `web:inbox` như gõ ở đó rồi chuyển sang chat đó (nút khoá vài giây sau mỗi lần bấm, tránh gửi đôi).
+- Routines: mỗi routine có loại, lịch, model, nội dung, Slack, lần chạy trước, lần chạy tới (`due` khi đã quá giờ, `none` khi đang dừng), chi phí; Run now, Pause/Resume, Delete (`confirm`), Slack; nội dung chỉ hiện với custom, report, news (cleanup và memory dùng prompt nội bộ của agent). Form Add ghép `/routine add|cleanup|report|news|memory <when> [model] [what]`.
+- Scorecard: số liệu `/stats` có cấu trúc (tổng, theo tuần, tỉ lệ ký lần đầu, cổng qua không cần người, chi phí mỗi thay đổi, trung bình feature đã deploy, check hỏng, cache) và đề xuất của `/steer`: Refresh gửi `/steer` (một lần gọi model, có chi phí), Apply n gửi `/steer apply n` vào chat đang mở như gõ ở đó (nút khoá vài giây sau mỗi lần bấm).
 
 **Kết nối** (`Connections.tsx`, nay là một tab của Settings): hai thẻ Telegram và Discord, cùng chạy lệnh `/telegram` và `/discord` qua `POST /api/connections/<app>` `{command}` → `{reply, status}`. App giữ `GET /api/connections` (`{telegram: Status, discord: Status}`, id là chuỗi, không có token), tải lại khi mở trang, mỗi 2 giây khi tab mở, và khi stream đẩy `{type: "connections"}`; tin này App bắt ngay ở `onmessage`, không vào `msgs`, transcript hay office. 404 (company server) thì ẩn nút phích cắm và tab.
 - Thẻ chưa nối: các bước cài kèm link (@BotFather; Developer Portal), ô token `type=password` `autocomplete=off`, nút Connect. Token chỉ nằm trong state của ô, xoá ngay khi gửi, không vào `localStorage`; câu trả lời (vd. token bị từ chối) hiện dưới ô.
@@ -80,7 +80,7 @@ Các popover (tìm, bộ nhớ, ⋯, chuông) đóng cùng một cách: bấm ra
 ## Composer
 
 Model sonnet/opus/haiku + effort.
-Gõ `/` mở bảng lệnh (`COMMANDS` trong `Composer.tsx`, phản chiếu `HELP` của `ui/commands.ts`): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi.
+Gõ `/` mở bảng lệnh (`COMMANDS` trong `Composer.tsx`, phản chiếu `HELP` của `ui/commands.ts`): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi. Với lệnh trơn có giao diện (bên dưới), Tab chỉ điền `/lệnh ` để gõ đối số; Enter hay bấm mới mở giao diện.
 **Lệnh trơn mở giao diện** (2026-11-22): bảng `OPENS` trong `types.ts`, Enter và palette cùng đọc: gõ hoặc chọn `/status`, `/login` → Settings › Account; `/settings` → Models; `/telegram`, `/discord`, `/inbox` → Connections; `/routine` → Routines; `/stats`, `/steer` → Scorecard; `/search` → ô tìm; `/memory` → bảng Memory. `/lệnh đối số` vẫn gửi và chạy như cũ; `/logout`, `/clear`, `/new`, `/compact`, `/learn`, `/flow` trơn vẫn chạy.
 Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặc chat VS Code đang mở trên web) đi thẳng vào lượt của developer và hiện nhãn `while it works` (xem "Lái khi đang làm" trong [agents.md](agents.md)).
 
@@ -127,7 +127,7 @@ Một chỗ cho mọi thứ đang muốn con người, dù đang mở chat nào.
 - **For your info**: ghi chú có `at` của các chat trong `FEEDS` (`web:inbox`, `web:routines`).
   Chưa đọc cho tới khi tab này đã được nhìn rồi đóng danh sách, hoặc chat đó đang ở trên màn hình.
 - **Done**: ghi chú đã đọc, feature dừng đã mở, và feature đã `deployed`.
-- Mỗi yêu cầu của người lạ (từ `Connections`) là một dòng trong Needs you: "<name> wants to chat on <App>" kèm câu đầu; bấm thì mở bảng Connections. Hết khi yêu cầu được Allow hoặc Ignore.
+- Mỗi yêu cầu của người lạ (từ `Connections`) là một dòng trong Needs you: "<name> wants to chat on <App>" kèm câu đầu; bấm thì mở tab Connections của Settings. Hết khi yêu cầu được Allow hoặc Ignore.
 - Số trên chuông = Needs you + For your info. Số trên tiêu đề tab trình duyệt vẫn là số cổng đang chờ.
 - Bấm một cổng: `App.openGate` đặt `front` = feature đó (phiếu ở `gate-dock` ưu tiên `front`) và mở chat sở hữu nó.
   Bấm ghi chú hoặc feature: mở chat của nó.

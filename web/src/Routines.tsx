@@ -40,7 +40,7 @@ export default function Routines() {
       {data?.map((r) => (
         <section key={r.id} className="conn">
           <h3>{r.id} <small>{r.kind}</small>{r.paused && <small>paused</small>}</h3>
-          <p className="conn-reach">{r.prompt}</p>
+          {r.kind !== "cleanup" && r.kind !== "memory" && <p className="conn-reach">{r.prompt}</p>}
           <dl className="facts">
             <dt>Schedule</dt><dd>{r.when}</dd>
             <dt>Model</dt><dd>{r.model}</dd>

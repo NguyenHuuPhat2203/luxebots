@@ -21,7 +21,7 @@ const COMMANDS: [string, string][] = [
   ["/delete", "wipe a feature and restart it"],
   ["/approve", "approve a feature waiting at a gate"],
   ["/reject", "send a waiting feature back with what to change"],
-  ["/inbox", "Outlook inbox: fetch and sum up, a digest at 09:00; skip <sender>, keep <days>, slack <webhook url>|off, mock, setup, login, on, off. Ask the rest in the Inbox chat"],
+  ["/inbox", "Outlook inbox, a digest at 09:00: opens Connections, where Fetch now fetches and sums up (in VS Code, /inbox fetches); skip <sender>, keep <days>, slack <webhook url>|off, mock, setup, login, on, off. Ask the rest in the Inbox chat"],
   ["/routine", "scheduled read-only runs: add <when> <what>, cleanup <when>, report <when> [how], news <when> <topic>, memory <when>, slack <id> <webhook url>, pause <id>, resume <id>, run <id>, rm <id>"],
   ["/steer", "what keeps going wrong across features, with a rule or check for each; apply <n>"],
   ["/stats", "how the features went in numbers: gates signed first time, fix rounds, cost, by week"],
@@ -95,6 +95,7 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
           if (hits.length > 0) {
             if (e.key === "ArrowDown") { e.preventDefault(); setCur((cur + 1) % hits.length); return; }
             if (e.key === "ArrowUp") { e.preventDefault(); setCur((cur + hits.length - 1) % hits.length); return; }
+            if (e.key === "Tab" && Object.hasOwn(OPENS, hits[cur][0])) { e.preventDefault(); setText(hits[cur][0] + " "); return; } // Tab: type arguments; Enter opens the UI
             if (e.key === "Tab" || (e.key === "Enter" && hits[cur][0] !== text)) { e.preventDefault(); choose(hits[cur][0]); return; }
             if (e.key === "Escape") { setText(""); return; }
           }

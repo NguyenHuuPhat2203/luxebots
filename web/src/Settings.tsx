@@ -22,11 +22,11 @@ export default function Settings(p: {
   useEffect(() => list.current?.querySelector<HTMLElement>("[aria-selected=true]")?.focus(), []); // on open: into the sheet
   useEffect(() => {
     const away = (e: KeyboardEvent) => {
-      // Escape in the chat's input belongs to the chat (it closes the palette), in a popover to that popover
-      if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.(".composer, .bell-pop")) p.close();
+      // Escape belongs to the chat's input (it closes the palette) and to an open popover (focus may sit on its trigger)
+      if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element | null)?.closest?.(".composer, .bell-pop") && !document.querySelector(".bell-pop")) p.close();
     };
-    document.addEventListener("keydown", away);
-    return () => document.removeEventListener("keydown", away);
+    document.addEventListener("keydown", away, true); // capture: before a popover closes itself
+    return () => document.removeEventListener("keydown", away, true);
   }, [p.close]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = TABS.filter((t) => !p.gone.includes(t) && (t !== "connections" || p.conns));
   const tab = shown.includes(p.tab) ? p.tab : shown[0];

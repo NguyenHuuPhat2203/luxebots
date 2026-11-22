@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useResource, useRun } from "./shared";
+import { useLock, useResource, useRun } from "./shared";
 import type { ScorecardBody, Stats } from "./types";
 
 const usd = (n: number, d = 2) => `$${n.toFixed(d)}`;
@@ -80,6 +80,7 @@ function Numbers({ s }: { s: Stats }) {
 export default function Scorecard(p: { apply: (n: number) => void }) {
   const { data, error, load } = useResource<ScorecardBody>("/api/scorecard");
   const { busy, reply, run, label } = useRun("/api/scorecard", load);
+  const [locked, lock] = useLock();
   return (
     <div className="tab">
       {error && <p className="tab-reply">{error}</p>}
@@ -95,7 +96,7 @@ export default function Scorecard(p: { apply: (n: number) => void }) {
                 <span>{x.n}. {x.kind}: {x.problem}</span>
                 <small>seen {x.seen} {x.seen === 1 ? "time" : "times"}</small>
                 <small>{x.proposal}</small>
-                <div><button onClick={() => p.apply(x.n)}>Apply {x.n}</button></div>
+                <div><button disabled={locked} onClick={() => { lock(); p.apply(x.n); }}>Apply {x.n}</button></div>
               </li>
             ))}
           </ul>

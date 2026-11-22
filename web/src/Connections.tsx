@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ago } from "./ChatList";
-import { useResource, useRun } from "./shared";
+import { useLock, useResource, useRun } from "./shared";
 import type { Connections as Conns, Inbox, Status } from "./types";
 
 const APPS = {
@@ -126,6 +126,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
   const [skip, setSkip] = useState("");
   const [keep, setKeep] = useState("");
   const [url, setUrl] = useState("");
+  const [locked, lock] = useLock();
   const source = !data ? "" : data.source === "graph" ? "Microsoft" : data.source === "mock" ? "mock" : "not set up";
   const setup = () => {
     const client = ids.client.trim();
@@ -169,7 +170,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
             <button disabled={!!busy} onClick={() => run("/inbox mock", "mock")}>{label("mock", "Use mock")}</button>
             <button disabled={!!busy} onClick={() => run("/inbox login", "login")} title="Opens the browser on the machine that runs the server">{label("login", "Sign in")}</button>
             <button disabled={!!busy} onClick={() => run(data.on ? "/inbox off" : "/inbox on", "on")}>{label("on", data.on ? "Turn off" : "Turn on")}</button>
-            <button className="primary" onClick={p.fetchInbox}>Fetch now</button>
+            <button className="primary" disabled={locked} onClick={() => { lock(); p.fetchInbox(); }}>Fetch now</button>
           </div>
           <form onSubmit={(e) => { e.preventDefault(); setup(); }}>
             <input autoComplete="off" placeholder="Client id" aria-label="Microsoft client id" value={ids.client} onChange={(e) => setIds({ ...ids, client: e.target.value })} />
