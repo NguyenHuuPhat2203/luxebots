@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import Icon from "./Icon";
 import { ago, useDismiss } from "./shared";
-import { type Chat, INBOX, ROUTINES } from "./types";
+import type { Chat } from "../../src/wire.ts";
+import { INBOX, ROUTINES } from "./types";
 
 const NAMES: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines" };
 

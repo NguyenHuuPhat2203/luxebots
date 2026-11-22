@@ -11,12 +11,14 @@ import { linkify, post } from "./shared";
 import Sidebar from "./Sidebar";
 import TeamStrip from "./TeamStrip";
 import Transcript from "./Transcript";
-import { type Feature, FEEDS, INBOX, type Msg, type Opens, PROBE, type Tab, type Trace } from "./types";
+import type { FeatureSummary, StatusBody } from "../../src/wire.ts";
+import { FEEDS, hiddenTabs, INBOX, type Msg, type Opens, ROUTINES_PROBE, type Tab, type Trace } from "./types";
 import { useFeed } from "./useFeed";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
 
-export default function App() {
-  const { features, msgs, rate, me, chats, conns, subscribe, load, notify, loadConns } = useFeed();
+/** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it. */
+export default function App(p: { status: StatusBody | null }) {
+  const { features, msgs, rate, me, chats, conns, subscribe, load, notify, loadConns } = useFeed(p.status);
   // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads.
   const [selected, setSelected] = useState(() => localStorage.getItem("chat") ?? "");
   useEffect(() => localStorage.setItem("chat", selected), [selected]);
@@ -24,7 +26,7 @@ export default function App() {
     setSelected(`web:${Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("")}`);
   // The gate picked in the bell: its slip comes to the front, in the chat that owns it.
   const [front, setFront] = useState("");
-  const openGate = useCallback((f: Feature) => {
+  const openGate = useCallback((f: FeatureSummary) => {
     setFront(f.id);
     if (f.chat !== null) setSelected(f.chat);
   }, []);
@@ -37,12 +39,12 @@ export default function App() {
   // The Settings sheet over the stage: its tab, `null` = shut. A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
-  // Tabs the server does not offer (403: not an admin, 404: company server), asked once; Connections is `conns` null.
-  const [gone, setGone] = useState<readonly Tab[]>([]);
+  // Tabs the server does not offer: the admin's (`admin` of the one /api/status), Routines (404 on a company server, asked once); Connections is `conns` null.
+  const [noRoutines, setNoRoutines] = useState(false);
   useEffect(() => {
-    for (const [tab, url] of Object.entries(PROBE) as [Tab, string][])
-      fetch(url).then((r) => (r.status === 403 || r.status === 404) && setGone((g) => [...g, tab])).catch(() => {});
+    fetch(ROUTINES_PROBE).then((r) => (r.status === 403 || r.status === 404) && setNoRoutines(true)).catch(() => {});
   }, []);
+  const gone = useMemo(() => hiddenTabs(p.status?.admin ?? true, noRoutines), [p.status, noRoutines]);
   // A bare command opens its UI; where the UI is not on offer the bare line is sent, as before.
   const open = (ui: Opens, text: string) => {
     if (ui === "search" || ui === "memory") setPing({ to: ui });

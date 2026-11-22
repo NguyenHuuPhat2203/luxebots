@@ -16,6 +16,7 @@ import { type Finding, newBrainRequest } from "./domain.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import type { Feature } from "./orchestrator/state.ts";
 import { ALIASES } from "./settings.ts";
+import type { Proposal, ProposalRow } from "./wire.ts";
 
 export const USAGE = "usage: /steer (what keeps repeating, with a fix for each) | /steer apply <n>";
 const RULES = 6000; // characters of the repo's CLAUDE.md shown to the model
@@ -50,14 +51,6 @@ const APPLY: Record<string, string> = {
     " `timeout = <seconds>`; create the file if there is none), after confirming the command" +
     " exists and passes in this repo as it is now. Change nothing else.",
 };
-
-/** One thing that keeps going wrong, with the rule or check that would stop it. */
-export interface Proposal {
-  problem: string;
-  seen: number;
-  kind: "rule" | "check";
-  proposal: string;
-}
 
 /** One line per thing that went wrong, the feature's id first. */
 export function evidence(features: Feature[]): string[] {
@@ -141,7 +134,7 @@ export class Steer {
   }
 
   /** The last report's proposals, numbered as `/steer apply <n>`. */
-  status(): (Proposal & { n: number })[] {
+  status(): ProposalRow[] {
     return this.proposals.map((p, i) => ({
       n: i + 1,
       kind: p.kind,

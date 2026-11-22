@@ -31,6 +31,14 @@ import { asGate } from "../orchestrator/state.ts";
 import { card } from "../stats.ts";
 import { chatSource } from "../uilog.ts";
 import { LOCAL, type Users } from "../users.ts";
+import type {
+  AccountStatus,
+  Connections,
+  FeatureSummary,
+  ScorecardBody,
+  StatusBody,
+  TaskSummary,
+} from "../wire.ts";
 import type { ChatBridge, Hub } from "./chat_bridge.ts";
 import { ADMIN, appRows, COMMANDS, Commands, settingsStatus } from "./commands.ts";
 import { EditorEndpoint, effortPick } from "./editor_chat.ts";
@@ -226,21 +234,23 @@ export function createApp(
     });
   }
 
-  function summary(orch: Orchestrator, fid: string): Json {
+  function summary(orch: Orchestrator, fid: string): FeatureSummary {
     const f = orch.feature(fid);
     const w = waitingGate(f);
-    const tasks = (f.plan ? f.plan.tasks : []).map((t) => ({
-      id: t.id,
-      role: String(t.role),
-      depends_on: [...t.depends_on],
-      status: f.done_tasks.has(t.id)
-        ? "done"
-        : f.changes.has(t.id)
-          ? "review"
-          : f.dispatched.has(t.id)
-            ? "running"
-            : "pending",
-    }));
+    const tasks = (f.plan ? f.plan.tasks : []).map(
+      (t): TaskSummary => ({
+        id: t.id,
+        role: String(t.role),
+        depends_on: [...t.depends_on],
+        status: f.done_tasks.has(t.id)
+          ? "done"
+          : f.changes.has(t.id)
+            ? "review"
+            : f.dispatched.has(t.id)
+              ? "running"
+              : "pending",
+      }),
+    );
     const sessions: Record<string, string> = {};
     for (const r of Object.values(Role)) {
       const s = orch.session(fid, r);
@@ -453,7 +463,10 @@ export function createApp(
 
   async function connections(_req: Req, res: ServerResponse): Promise<void> {
     if (chats === null) return sendJson(res, { error: "no connections here" }, 404);
-    sendJson(res, Object.fromEntries([...apps].map(([name, app]) => [name, app.status()])));
+    const body: Connections = Object.fromEntries(
+      [...apps].map(([name, app]) => [name, app.status()]),
+    );
+    sendJson(res, body);
   }
 
   /** One chat app (personal install only), by the name `/api/connections/<app>` uses. */
@@ -513,7 +526,7 @@ export function createApp(
 
   const account = area({
     commands: ["/login", "/code", "/logout"],
-    status: async (p) => {
+    status: async (p): Promise<AccountStatus> => {
       const s = await auth.status();
       const logged_in = Boolean(s.loggedIn);
       return {
@@ -542,19 +555,20 @@ export function createApp(
   const scorecardArea = area({
     commands: ["/steer"],
     accepts: (c) => c === "/steer", // only the report; `/steer apply` starts a developer turn
-    status: (p) => ({ stats: card(p.orch), steer: p.steer?.status() ?? [] }),
+    status: (p): ScorecardBody => ({ stats: card(p.orch), steer: p.steer?.status() ?? [] }),
   });
 
   async function status(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
-    sendJson(res, {
+    const body: StatusBody = {
       logged_in: await auth.loggedIn(),
       rate_limit: p.orch.rateLimit(),
       repo: label(p),
       repos: known(p.user),
       user: req.user.name, // "" = a personal install: nobody to sign out
       admin: req.user.admin,
-    });
+    };
+    sendJson(res, body);
   }
 
   async function switchProject(req: Req, res: ServerResponse): Promise<void> {

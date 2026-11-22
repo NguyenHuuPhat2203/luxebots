@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { ago, useLock, useResource, useRun } from "./shared";
-import type { Connections as Conns, Inbox, Status } from "./types";
+import type { BotStatus, Connections as Conns, InboxStatus } from "../../src/wire.ts";
 
 /** What the card says of an app it knows: how to get a bot token, and how to reach the bot once it is on. Any other app gets the generic steps. */
 const APPS: Record<string, { steps: ReactNode[]; reach?: string }> = {
@@ -40,7 +40,7 @@ export default function Connections(p: { conns: Conns; reload: () => void; fetch
 /** One chat app: connects a bot (the token goes only to POST /api/connections/<app> and is cleared at once). Every
  *  button runs the same `/<app> <command>` the chat command does, one at a time (`busy` locks them until the answer),
  *  and the server's answer or its reason for refusing shows under the card. */
-function AppCard({ s, reload }: { s: Status; reload: () => void }) {
+function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
   const a = APPS[s.app] ?? GENERIC;
   const { busy, reply, run } = useRun(`/api/connections/${s.app}`, reload);
   const [token, setToken] = useState("");
@@ -112,7 +112,7 @@ function AppCard({ s, reload }: { s: Status; reload: () => void }) {
 
 /** Outlook inbox: its state (never the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
 function InboxCard(p: { fetchInbox: () => void }) {
-  const { data, error, load } = useResource<Inbox>("/api/inbox", 2000);
+  const { data, error, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
   const [ids, setIds] = useState({ client: "", tenant: "" });
   const [skip, setSkip] = useState("");

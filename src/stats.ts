@@ -11,6 +11,7 @@ import type { Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { By, type Feature, isOpen, type Run, State } from "./orchestrator/state.ts";
+import type { Scorecard } from "./wire.ts";
 
 const AUTHOR: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" }; // whose work the gate judges
 const WEEKS = 6; // how many of the latest weeks are listed
@@ -156,30 +157,6 @@ function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
-
-export interface Scorecard {
-  features: number;
-  deployed: number;
-  halted: number;
-  open: number;
-  cost_usd: number;
-  first_answers: { who: string; gate: string; signed: number; asked: number }[];
-  without_human: { by: string; count: number }[];
-  cost_per_change: number | null;
-  changes_approved: number; // approved / sent back change gates, behind cost_per_change
-  changes_sent_back: number;
-  deployed_means: { cost_usd: number; fix_rounds: number; median_s: number } | null;
-  failed_checks: { name: string; count: number }[];
-  weeks: {
-    week: string;
-    started: number;
-    deployed: number;
-    signed_first_pct: number | null;
-    avg_cost_usd: number;
-  }[];
-  /** Empty without usage. Keys: runs, input, cache_read, cache_write, cache_write_1h, resumed, expired, rewritten, changed, hour_net (only when an hour cache is judged; negative = it would cost). */
-  cache: Record<string, number>;
 }
 
 /** `spans`: feature -> (its first event, its last), epoch seconds. */

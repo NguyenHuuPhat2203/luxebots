@@ -1,10 +1,11 @@
 import { memo } from "react";
 import { subagentDone } from "./feed";
-import type { PlanTask, Trace } from "./types";
+import type { TaskSummary } from "../../src/wire.ts";
+import type { Trace } from "./types";
 
 const W = 190, H = 34, GX = 22, GY = 10, PAD = 8;
 
-export type Node = { id: string; role: string; label?: string; meta?: string; depends_on: string[]; status: PlanTask["status"] | "failed" };
+export type Node = { id: string; role: string; label?: string; meta?: string; depends_on: string[]; status: TaskSummary["status"] | "failed" };
 
 /** Column = longest dependency chain before the node; rows = order within column. */
 function layout(nodes: Node[]) {

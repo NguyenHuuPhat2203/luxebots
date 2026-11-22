@@ -1,19 +1,20 @@
 import { useState } from "react";
 import { DAYS, KINDS, type Kind, routineLine, type When } from "./lines";
 import { useResource, useRun } from "./shared";
-import { MODELS, type Routine } from "./types";
+import type { RoutineStatus } from "../../src/wire.ts";
+import { MODELS } from "./types";
 
 const ROUTINE_MODELS = ["default", ...MODELS.map((m) => m.alias)];
 const WHAT: Record<Kind, string> = { custom: "What to look at", cleanup: "", report: "How to write it (optional)", news: "Topic", memory: "" };
 const NEW: When = { every: "daily", day: "mon", time: "09:00", n: "30", unit: "m" };
 const stamp = (iso: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "never");
 /** "due" once the slot has passed; a paused routine has none. */
-const next = (r: Routine) => (r.paused || !r.next_run ? "none" : new Date(r.next_run) <= new Date() ? "due" : stamp(r.next_run));
+const next = (r: RoutineStatus) => (r.paused || !r.next_run ? "none" : new Date(r.next_run) <= new Date() ? "due" : stamp(r.next_run));
 
 /** The project's scheduled runs, and the same `/routine …` lines the chat takes: Run now, Pause or Resume,
  *  Delete, a Slack webhook (kept only in the field until sent), and a form that builds an `add` line. */
 export default function Routines() {
-  const { data, error, load } = useResource<Routine[]>("/api/routines");
+  const { data, error, load } = useResource<RoutineStatus[]>("/api/routines");
   const { busy, reply, run, label } = useRun("/api/routines", load);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [kind, setKind] = useState<Kind>("custom");

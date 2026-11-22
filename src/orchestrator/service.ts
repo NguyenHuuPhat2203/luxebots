@@ -41,6 +41,7 @@ import { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { signals, Undo } from "../undo.ts";
+import type { RateLimit } from "../wire.ts";
 import type { HumanChannel } from "./ports.ts";
 import { PATH, record } from "./record.ts";
 import { criterionLine } from "./slips.ts";
@@ -204,7 +205,7 @@ export class Orchestrator {
   /** chat -> the tools its editor lends; set once the server has its editor endpoint */
   private editorKit: ((chat: string) => Toolkit | null) | null = null;
   /** last RateLimitEvent seen, any agent */
-  private limit: Json | null = null;
+  private limit: RateLimit | null = null;
   private readonly locks = new Map<string, Lock>();
   /** feature -> agent and event jobs in flight */
   private readonly _running = new Map<string, number>();
@@ -251,7 +252,7 @@ export class Orchestrator {
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
-  rateLimit(): Json | null {
+  rateLimit(): RateLimit | null {
     return this.limit;
   }
 
@@ -666,7 +667,7 @@ export class Orchestrator {
 
   /** Subscription quota hit: sleep until the window resets instead of burning retries. */
   private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<void> {
-    const rl = this.limit as { status?: string; type?: string; resets_at?: number } | null;
+    const rl = this.limit;
     if (rl?.status === "rejected" && rl.resets_at) {
       const wait = rl.resets_at - Date.now() / 1000;
       if (wait > 0) {
@@ -826,7 +827,7 @@ export class Orchestrator {
     signal: AbortSignal,
   ): Promise<void> {
     const trace = (ev: TraceEvent): void => {
-      if (ev.kind === "rate_limit") this.limit = ev.input;
+      if (ev.kind === "rate_limit") this.limit = ev.input as RateLimit | null;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
     const told = await this.brief(feature_id, role, instruction, task_id, undo);

@@ -174,6 +174,7 @@ Module mới so với hrstcrew:
 - `src/aio.ts` (tầng 0): phần asyncio mà Promise không có: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (trả `Handle` có `signal`), `isAbort`. Huỷ = một `AbortSignal` đi xuống mọi chỗ chờ; `isAbort` phân biệt nó với lỗi thật.
 - `src/compat.ts` (tầng 0): hành vi Python mà port phải giữ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `isoSeconds` (isoformat), `pyRound` (làm tròn chẵn), `which`, `sha256Hex`, `comparePaths`.
 - `src/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk) và `unifiedDiff`, đúng phần `difflib` mà `undo.ts` và `browser.ts` dùng.
+- `src/wire.ts` (tầng 0): chỉ kiểu, không import gì: dạng JSON mà server trả cho web UI (`StatusBody`, `FeatureSummary`, `Chat`, `BotStatus`, `AccountStatus`, `SettingsStatus`, `InboxStatus`, `RoutineStatus`, `Scorecard`, `ProposalRow`, `RateLimit`, `CommandRow`). Handler và `status()` của server trả đúng các kiểu này; `web/src` `import type` từ đây, không giữ bản chép tay. Chỉ kiểu, nên body không đổi một byte.
 - `src/toml.ts` (tầng 1): bộ đọc TOML nhỏ (`parseToml`) cho `checks.toml`: bảng, mảng bảng, khoá chấm, chuỗi, số, bool, mảng, bảng inline; không đọc ngày giờ.
 - `src/importer.ts` (tầng ngay trong `ui`): `importHome(source, target, { force })`.
 - `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `import`).

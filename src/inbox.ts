@@ -64,6 +64,7 @@ import {
 } from "./graph.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
+import type { InboxStatus } from "./wire.ts";
 
 export const INBOX_CHAT = "web:inbox"; // the lobby chat its notes and digests go to
 export const MOCK_OWNER = "you@hrst.example"; // whose mailbox the mock one plays
@@ -769,17 +770,7 @@ export class Inbox {
   }
 
   /** What the settings sheet shows: no Slack webhook URL, no MCP URL or headers. */
-  status(): {
-    source: "graph" | "mock" | "";
-    owner: string;
-    on: boolean;
-    digest_at: string;
-    interval_s: number;
-    keep_days: number;
-    skip: string[];
-    slack: boolean;
-    cost_usd: number;
-  } {
+  status(): InboxStatus {
     const c = this.config;
     return {
       source: c.source as "graph" | "mock" | "",

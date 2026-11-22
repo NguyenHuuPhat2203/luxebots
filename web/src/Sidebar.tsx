@@ -4,11 +4,12 @@ import Icon from "./Icon";
 import Memory from "./Memory";
 import Search from "./Search";
 import { initialTheme, post, type Theme } from "./shared";
-import type { Chat, Connections as Conns, Feature, Msg, RateLimit, Tab } from "./types";
+import type { Chat, Connections as Conns, FeatureSummary, RateLimit, StatusBody } from "../../src/wire.ts";
+import type { Msg, Tab } from "./types";
 
 /** What GET /api/status says about the requester: the project their UI shows, the ones they
  *  can switch to, and (company server) who they are; `user: ""` is a personal install. */
-export type Me = { repo: string; repos: string[]; user: string };
+export type Me = Pick<StatusBody, "repo" | "repos" | "user">;
 
 /** Head of the chat panel: the wordmark, search, the agents' memory, the chat-app connections, the settings, the bell, who is signed
  *  in, the repo picker, the quota. For the bell: `subscribe` = the raw event feed (it listens
@@ -22,10 +23,10 @@ function Sidebar(p: {
   rate: RateLimit | null;
   me: Me | null;
   subscribe: (fn: (m: Msg) => void) => () => void;
-  features: Feature[];
+  features: FeatureSummary[];
   selected: string;
   onChat: (chat: string) => void;
-  onGate: (f: Feature) => void;
+  onGate: (f: FeatureSummary) => void;
   chats: Chat[];
   onHit: (chat: string, id: number) => void;
   conns: Conns | null;

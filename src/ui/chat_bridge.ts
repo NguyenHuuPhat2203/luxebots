@@ -19,6 +19,7 @@ import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/index.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
+import type { BotStatus } from "../wire.ts";
 import { refusal } from "./commands.ts";
 import { Lines, type Msg } from "./lines.ts";
 import type { Project } from "./project.ts";
@@ -36,20 +37,6 @@ export interface Request extends Person {
   text: string;
   at: number;
   chat: string;
-}
-
-/** What the web UI shows of a bot. Never holds the token. */
-export interface Status {
-  app: string;
-  label: string; // what a user reads: "Telegram"
-  connected: boolean;
-  name: string;
-  link: string;
-  on: boolean;
-  reports: boolean;
-  error: string;
-  allow: Person[];
-  requests: { id: string; name: string; text: string; at: number }[];
 }
 
 const MAX_REQUESTS = 20;
@@ -594,7 +581,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** What the web UI shows of the bot: never the token. */
-  status(): Status {
+  status(): BotStatus {
     const c = this.config;
     return {
       app: this.name,

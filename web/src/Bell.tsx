@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { ago, useDismiss } from "./shared";
-import { type Connections, FEEDS, type Feature, type Msg, type Tab as SheetTab } from "./types";
+import type { Connections, FeatureSummary } from "../../src/wire.ts";
+import { FEEDS, type Msg, type Tab as SheetTab } from "./types";
 
 type Note = { id: number; feature_id: string; text: string; at: number };
 const isNote = (m: Msg): m is Msg & Note => m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
@@ -24,10 +25,10 @@ type Row = { key: string; head: string; sub: string; when: string; fresh: boolea
  *  The number counts the first two. In the page only: nothing is raised on the host. */
 function Bell(p: {
   subscribe: (fn: (m: Msg) => void) => () => void;
-  features: Feature[];
+  features: FeatureSummary[];
   selected: string;
   onChat: (chat: string) => void;
-  onGate: (f: Feature) => void;
+  onGate: (f: FeatureSummary) => void;
   conns: Connections | null;
   setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
 }) {
@@ -68,10 +69,10 @@ function Bell(p: {
   };
   useDismiss(open, box, close);
 
-  const name = (f: Feature) => [f.title, f.id, f.waiting?.task_id].filter(Boolean).join(" · ");
-  const chat = (f: Feature) => () => f.chat !== null && p.onChat(f.chat);
-  const gate = (f: Feature): Row => ({ key: f.id, head: `Waiting for you: the ${f.waiting?.gate} gate`, sub: name(f), when: "gate", fresh: true, open: () => p.onGate(f) });
-  const stopped = (f: Feature, fresh: boolean): Row => ({
+  const name = (f: FeatureSummary) => [f.title, f.id, f.waiting?.task_id].filter(Boolean).join(" · ");
+  const chat = (f: FeatureSummary) => () => f.chat !== null && p.onChat(f.chat);
+  const gate = (f: FeatureSummary): Row => ({ key: f.id, head: `Waiting for you: the ${f.waiting?.gate} gate`, sub: name(f), when: "gate", fresh: true, open: () => p.onGate(f) });
+  const stopped = (f: FeatureSummary, fresh: boolean): Row => ({
     key: f.id,
     head: `Stopped: ${f.halted}`,
     sub: name(f),

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { Msg, RateLimit } from "../types";
+import type { RateLimit } from "../../../src/wire.ts";
+import type { Msg } from "../types";
 import { Director } from "./director";
 import { ROLE_COLOR } from "./world";
 import { Stage } from "./stage";

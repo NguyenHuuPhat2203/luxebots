@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useLock, useResource, useRun } from "./shared";
-import type { ScorecardBody, Stats } from "./types";
+import type { ScorecardBody } from "../../src/wire.ts";
 
 const usd = (n: number, d = 2) => `$${n.toFixed(d)}`;
 const pct = (signed: number, asked: number) => (asked ? `${Math.round((signed / asked) * 100)}% (${signed} of ${asked})` : "none asked");
@@ -11,7 +11,7 @@ const KEYS: Record<string, string> = {
 
 const Row = ({ k, v }: { k: string; v: ReactNode }) => <><dt>{k}</dt><dd>{v}</dd></>;
 
-function Numbers({ s }: { s: Stats }) {
+function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
   const d = s.deployed_means;
   return (
     <>

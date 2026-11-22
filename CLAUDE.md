@@ -11,6 +11,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
 - `compat.ts`: Python's small standard-library pieces Node lacks: errors, isoformat, round, `which`, `comparePaths`.
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher` and `unifiedDiff`.
+- `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
@@ -51,7 +52,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib → repo/undo/slack/telegram/discord/toml → domain/home/settings/users/background/checks/auth/uilog → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
+`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml → domain/home/settings/users/background/checks/auth/uilog → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks

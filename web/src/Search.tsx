@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { ago, useDismiss } from "./shared";
-import type { Chat, Feature } from "./types";
+import type { Chat, FeatureSummary } from "../../src/wire.ts";
 
 type Hit = { channel: string; id: number; role: string | null; text: string; at: number | null };
 
@@ -20,7 +20,7 @@ function marked(text: string, q: string) {
 
 /** Search over every chat and feature of the open project. `open(chat, id)` shows the chat
  *  that owns the hit and, if the line is on screen, jumps to it. A new `ping` (a bare /search) opens the box. */
-export default function Search(p: { chats: Chat[]; features: Feature[]; open: (chat: string, id: number) => void; ping: object | null }) {
+export default function Search(p: { chats: Chat[]; features: FeatureSummary[]; open: (chat: string, id: number) => void; ping: object | null }) {
   const [shown, setShown] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);

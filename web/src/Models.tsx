@@ -1,6 +1,6 @@
 import { settingsLine } from "./lines";
 import { useResource, useRun } from "./shared";
-import type { RoleSetting, Settings } from "./types";
+import type { RoleSetting, SettingsStatus } from "../../src/wire.ts";
 
 const CACHES = ["default", "5m", "1h"];
 const pick = (v: string | null | undefined) => v || "default";
@@ -9,9 +9,9 @@ const withCurrent = (list: string[], cur: string) => (list.includes(cur) || cur 
 
 /** Per-role model and effort, and the prompt cache's lifetime: each change sends the `/settings` line the chat takes. */
 export default function Models() {
-  const { data, error, load } = useResource<Settings>("/api/settings");
+  const { data, error, load } = useResource<SettingsStatus>("/api/settings");
   const { busy, reply, run } = useRun("/api/settings", load);
-  const row = (r: RoleSetting, d: Settings) => {
+  const row = (r: RoleSetting, d: SettingsStatus) => {
     const model = pick(r.model);
     const effort = pick(r.effort);
     const models = withCurrent(d.models.filter((m) => r.codex || m !== "codex"), model);

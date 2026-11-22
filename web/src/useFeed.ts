@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyBatch, loadHistory, resets, withHistory } from "./feed";
 import type { Me } from "./Sidebar";
-import { type Chat, type Connections, FEEDS, type Feature, type Msg, type RateLimit } from "./types";
+import type { Chat, Connections, FeatureSummary, RateLimit, StatusBody } from "../../src/wire.ts";
+import { FEEDS, type Msg } from "./types";
 
 /** What the server says, kept current: the features, the chats, the chat apps, the quota, who asks (`me`) and the
  *  transcript of every channel the page has seen. The transcript is the server's log of a channel (`load`, once per
  *  channel) with what the SSE stream brings after it. `subscribe` hands out the raw stream for views that need
  *  every event as it came (the office animates tool calls the transcript merges in place). `notify` adds a line
  *  only this page sees (a 409 from the server). */
-export function useFeed() {
-  const [features, setFeatures] = useState<Feature[]>([]);
+export function useFeed(status: StatusBody | null) {
+  const [features, setFeatures] = useState<FeatureSummary[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
-  const [rate, setRate] = useState<RateLimit | null>(null);
-  const [me, setMe] = useState<Me | null>(null);
+  const [rate, setRate] = useState<RateLimit | null>(status?.rate_limit ?? null);
+  const [me] = useState<Me | null>(status && { repo: status.repo, repos: status.repos, user: status.user });
   const [chats, setChats] = useState<Chat[]>([]);
   // The chat apps (personal install only: `null` when the server has none, which hides the button).
   const [conns, setConns] = useState<Connections | null>(null);
@@ -45,15 +46,6 @@ export function useFeed() {
     });
   }, []);
   const notify = useCallback((channel: string, text: string) => setMsgs((p) => [...p, { type: "notify", feature_id: channel, text }]), []);
-
-  useEffect(() => {
-    fetch("/api/status").then(async (r) => {
-      if (!r.ok) return;
-      const s = await r.json();
-      setRate(s.rate_limit);
-      setMe({ repo: s.repo, repos: s.repos, user: s.user });
-    });
-  }, []);
 
   useEffect(() => {
     refresh();

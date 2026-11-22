@@ -39,6 +39,7 @@ import { type Feature, isOpen, State, waitingGate } from "./orchestrator/state.t
 import { git } from "./repo.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
+import type { RoutineKind, RoutineStatus } from "./wire.ts";
 
 export const ROUTINES_CHAT = "web:routines"; // the lobby chat their reports go to
 const USAGE =
@@ -219,24 +220,9 @@ export function nextRun(when: string, last: Date): Date {
   return slot;
 }
 
-export interface RoutineStatus {
-  id: string;
-  kind: Kind;
-  when: string;
-  model: string;
-  prompt: string;
-  slack: boolean;
-  paused: boolean;
-  last_run: string;
-  next_run: string | null;
-  cost_usd: number;
-}
-
-export type Kind = "custom" | "cleanup" | "report" | "news" | "memory";
-
 /** What each kind runs with; `title` is what its notes and the list call it. */
 const KINDS: Record<
-  Kind,
+  RoutineKind,
   {
     persona: string;
     tools: readonly string[];
@@ -297,7 +283,7 @@ const KINDS: Record<
 };
 
 /** The one kind of a routine, from the booleans routines.json keeps: memory wins over cleanup, report, news. */
-export function kindOf(r: Routine): Kind {
+export function kindOf(r: Routine): RoutineKind {
   if (r.memory) return "memory";
   if (r.cleanup) return "cleanup";
   if (r.report) return "report";
@@ -533,7 +519,7 @@ export class Routines {
    * anything) or news (the topic).
    */
   private add(verb: string, arg: string): string {
-    const kind: Kind = verb === "add" ? "custom" : (verb as Kind);
+    const kind: RoutineKind = verb === "add" ? "custom" : (verb as RoutineKind);
     const [when, rest] = splitWhen(arg);
     const cut = rest.indexOf(" ");
     const first = cut < 0 ? rest : rest.slice(0, cut);

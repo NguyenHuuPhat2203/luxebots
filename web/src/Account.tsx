@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { linkify, useResource, useRun } from "./shared";
-import type { Account as Acct } from "./types";
+import type { AccountStatus } from "../../src/wire.ts";
 
 /** Who is signed in and how, the quota, and the same `/login`, `/code`, `/logout` lines the chat takes.
  *  The API key lives only in the field's state and is cleared before it is sent. */
 export default function Account() {
-  const { data, error, load } = useResource<Acct>("/api/account");
+  const { data, error, load } = useResource<AccountStatus>("/api/account");
   const { busy, reply, run, label } = useRun("/api/account", load);
   const [key, setKey] = useState("");
   const [code, setCode] = useState("");

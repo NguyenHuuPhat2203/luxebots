@@ -26,9 +26,7 @@ import { ALIASES, EFFORTS, type Settings, TTLS } from "../settings.ts";
 import * as stats from "../stats.ts";
 import { USAGE as STEER_USAGE, type Steer } from "../steer.ts";
 import { chatSource, SEARCH, type UiLog } from "../uilog.ts";
-
-/** A slash command: its name, its arguments (as typed, "" for none) and what it does. */
-export type CommandRow = readonly [name: string, args: string, about: string];
+import type { CommandRow, SettingsStatus } from "../wire.ts";
 
 /** What every chat app's `/<name>` takes (`ChatBridge.command`). */
 const APP_ARGS =
@@ -581,18 +579,7 @@ export class Commands {
 }
 
 /** What the Models tab shows: every role and subagent with its override, and the choices. */
-export function settingsStatus(s: Settings): {
-  roles: {
-    name: string;
-    subagent: boolean;
-    codex: boolean;
-    model: string | null;
-    effort: string | null;
-  }[];
-  models: string[];
-  efforts: string[];
-  cache: string | null;
-} {
+export function settingsStatus(s: Settings): SettingsStatus {
   const row = (name: string, subagent: boolean) => {
     const { model, effort } = s.role(name);
     return { name, subagent, codex: !subagent && !CODER_ROLES.has(name as Role), model, effort };

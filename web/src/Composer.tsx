@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
+import type { CommandRow } from "../../src/wire.ts";
 import { EFFORTS, MODELS, OPENS, type Opens } from "./types";
 
 export type Pick = { model: string; effort: string };
@@ -7,9 +8,6 @@ export const stored = (): Pick => ({
   model: localStorage.getItem("model") ?? "auto",
   effort: localStorage.getItem("effort") ?? "auto",
 });
-
-/** One slash command of the harness, as GET /api/commands lists it (src/ui/commands.ts COMMANDS). */
-type CommandRow = [name: string, args: string, about: string];
 
 /** The table, or nothing when the server does not answer (the next `/` asks again). */
 const loadCommands = (set: (rows: CommandRow[]) => void) =>

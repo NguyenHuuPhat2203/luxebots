@@ -4,7 +4,8 @@ import Connections from "./Connections";
 import Models from "./Models";
 import Routines from "./Routines";
 import Scorecard from "./Scorecard";
-import { TABS, TAB_NAMES, type Connections as Conns, type Tab } from "./types";
+import type { Connections as Conns } from "../../src/wire.ts";
+import { TABS, TAB_NAMES, type Tab } from "./types";
 
 /** The sheet over the stage (the chat on the right stays usable): Account, Models, Connections, Routines, Scorecard.
  *  Closes with its button or Escape. `conns` null (company server) hides Connections. A tab loads when opened. */
