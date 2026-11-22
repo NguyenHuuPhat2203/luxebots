@@ -45,7 +45,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 Elsewhere:
 - `web/`: React + TS (Vite) web UI; `web/src/office/` is the 3D office (three.js, every shape built in code, no asset files).
 - `tests/`: `node:test` suite; `FakeBrain`, no network; test names are the Python test names (`tests/setup.ts` isolates `LUXEBOTS_HOME`).
-- `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules.
+- `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules; `docs/research/`: audits and research reports.
 
 ## Layers
 
