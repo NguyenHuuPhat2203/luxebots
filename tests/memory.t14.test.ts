@@ -174,7 +174,7 @@ test("test_a_restart_does_not_settle_old_gates_again", async () => {
   writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
   const who = new Who("software-engineer", { feature: "F8", task: "api", pending: true });
   assert.equal(
-    g.remember(who, "the client retries twice", "project", ["api.py"], "inferred").slice(0, 2),
+    g.remember(who, "the client retries twice", "project", ["api.py"], "inferred").text.slice(0, 2),
     "re",
   );
   (g as unknown as { fresh: boolean }).fresh = true; // a replay into this graph, as on its first open

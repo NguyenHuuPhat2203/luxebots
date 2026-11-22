@@ -18,6 +18,7 @@ import { ASK_ONLY, CODER_ROLES, describe, Role, type Toolkit } from "../domain.t
 import { Flow } from "../flow.ts";
 import { memoryFile, memoryFiles, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
+import { exportVault } from "../memory_export.ts";
 import { type Orchestrator, type UiLog, waitingGate } from "../orchestrator/index.ts";
 import { SEARCH } from "../orchestrator/store.ts";
 import type { Routines } from "../routines.ts";
@@ -423,7 +424,7 @@ export class Commands {
       if (this.repo === null) return "the vault is not written on a company server";
       const folder = path.join(projectDir(this.repo), "vault");
       return (
-        `wrote ${g.export(folder)} pages to ${folder}: open that folder as a vault in ` +
+        `wrote ${exportVault(g, folder)} pages to ${folder}: open that folder as a vault in ` +
         "Obsidian (Open folder as vault) to see the graph"
       );
     }

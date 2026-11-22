@@ -39,6 +39,7 @@ import {
 import { text as checksText } from "./flow.ts";
 import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
 import { Who } from "./memory.ts";
+import { memoryTools } from "./memory_tools.ts";
 import { type HumanChannel, State, waitingGate } from "./orchestrator/index.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { fingerprint } from "./repo.ts";
@@ -279,7 +280,7 @@ export class Lobby {
         heard: () => (said ? said(chat) : words),
         told: (line) => this.human.notify(chat, line),
       });
-      dev.functions = [...dev.functions, ...g.functions(who, !(kit?.readonly ?? false))];
+      dev.functions = [...dev.functions, ...memoryTools(g, who, !(kit?.readonly ?? false))];
       const block = g.brief(who, [], task.instruction);
       if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
     }

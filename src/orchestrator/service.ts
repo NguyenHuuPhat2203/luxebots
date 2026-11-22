@@ -27,6 +27,7 @@ import {
 import type { CheckResult, Flow } from "../flow.ts";
 import { home, projectDir } from "../home.ts";
 import { type Graph, Who } from "../memory.ts";
+import { memoryTools } from "../memory_tools.ts";
 import { mapOf } from "../repo.ts";
 import { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
@@ -290,7 +291,7 @@ export class Orchestrator {
       this._features.set(fid, [this.store.mark(fid), feature]);
       return { feature, before, planned, actions };
     });
-    if (this.memory) this.remember(feature, before, planned);
+    if (this.memory) this.remember(this.memory, feature, before, planned);
     if (this.onState) this.onState(feature, event);
     for (const action of actions) await this.execute(feature, action);
     if (event.kind === EventKind.DEPLOYED && feature.state === State.DEPLOYED) {
@@ -306,7 +307,7 @@ export class Orchestrator {
    */
   rememberAll(): void {
     if (this.memory?.fresh) {
-      for (const f of this.features()) this.remember(f, 0, false, false);
+      for (const f of this.features()) this.remember(this.memory, f, 0, false, false);
     }
   }
 
@@ -318,8 +319,7 @@ export class Orchestrator {
    * when rebuilding from the log: those gates were answered long ago, and the facts written
    * since belong to the gates still to come.
    */
-  private remember(f: Feature, before: number, planned = false, settle = true): void {
-    const g = this.memory as Graph;
+  private remember(g: Graph, f: Feature, before: number, planned = false, settle = true): void {
     const request = f.request.trim();
     const name = f.spec?.title || (request === "" ? f.id : request.split(FIRST_LINE)[0]);
     g.feature(f.id, name, f.request);
@@ -628,7 +628,7 @@ export class Orchestrator {
         pending: true,
         heard: () => this.heard(feature_id),
       });
-      a.functions = [...a.functions, ...this.memory.functions(who, !kit?.readonly)];
+      a.functions = [...a.functions, ...memoryTools(this.memory, who, !kit?.readonly)];
     }
     return a;
   }

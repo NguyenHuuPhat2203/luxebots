@@ -383,10 +383,9 @@ export class Routines {
       if (!out.new) return false;
       r.last_report = out.report;
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report as string];
-      if (r.memory) {
-        const shown = (this.orch.memory as NonNullable<typeof this.orch.memory>).propose(
-          out.proposals ?? [],
-        );
+      const memory = this.orch.memory;
+      if (r.memory && memory !== null) {
+        const shown = memory.propose(out.proposals ?? []);
         if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
       }
       if (r.cleanup) lines.push(...(await this.openFeatures(out.requests)));

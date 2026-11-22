@@ -45,8 +45,10 @@ classDiagram
   - Phụ thuộc: brain, checks, domain.
 - `src/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, role)`, channel = feature id hoặc `""` (lobby).
   - Phụ thuộc: domain.
-- `src/memory.ts`: `Graph` = bộ nhớ của project dưới dạng đồ thị có kiểu trong SQLite (`<project>/memory.db`): fact về feature, file và chủ đề, cùng các tool `recall`, `remember`, `forget` cho agent; orchestrator và lobby nối vào, xem "Bộ nhớ của agent" trong [agents.md](agents.md).
-  - Phụ thuộc: domain.
+- `src/memory.ts`: `Graph` = bộ nhớ của project dưới dạng đồ thị có kiểu trong SQLite (`<project>/memory.db`): fact về feature, file và chủ đề; orchestrator và lobby nối vào, xem "Bộ nhớ của agent" trong [agents.md](agents.md).
+  - Phụ thuộc: compat.
+- `src/memory_tools.ts`: các tool `recall`, `remember`, `forget` của agent (`memoryTools`), chỉ dùng API công khai của `Graph`. `src/memory_export.ts`: `exportVault`, ghi graph thành vault Obsidian từ `Graph.vault()`.
+  - Phụ thuộc: memory, domain.
 - `src/agents.ts`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent`, `DeveloperAgent`, `RouterAgent`.
   - `agent(role, …)` factory.
   - `TEAM` (consultant của tech-lead), `CREW` (review/test của developer).

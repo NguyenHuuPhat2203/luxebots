@@ -3,7 +3,9 @@ import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSy
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Graph, NOTHING, PENDING_HEAD, Who } from "../src/memory.ts";
+import { Graph, NOTHING, type Outcome, PENDING_HEAD, Who } from "../src/memory.ts";
+import { exportVault } from "../src/memory_export.ts";
+import { memoryTools } from "../src/memory_tools.ts";
 import { tmpDir } from "./helpers.ts";
 
 /** What the tests reach into (Python reads `g._db`, `g._line`...). */
@@ -12,7 +14,7 @@ interface Internals {
   line(fact: number): string;
   resolve(name: string, create: boolean): [string, number | null] | null;
   tx<T>(fn: () => T): T;
-  _humanForget(fact: number, why: string): string;
+  _humanForget(fact: number, why: string): Outcome;
 }
 const internals = (g: Graph) => g as unknown as Internals;
 
@@ -139,22 +141,33 @@ test("test_a_planned_file_that_is_not_on_disk_cannot_be_remembered_about", () =>
 
 test("test_remember_checks_what_it_is_given", () => {
   const g = graph(tmpDir());
-  assert.ok(g.remember(DEV, "x", "user", ["topic"], "inferred").startsWith("error: kind"));
+  assert.ok(g.remember(DEV, "x", "user", ["topic"], "inferred").text.startsWith("error: kind"));
   assert.ok(
     g
       .remember(DEV, "x", "project", ["src/nope.py"], "read")
-      .includes("no such file in the repo: src/nope.py"),
+      .text.includes("no such file in the repo: src/nope.py"),
   );
-  assert.ok(g.remember(DEV, "x", "project", [], "inferred").startsWith("error: about"));
-  assert.ok(g.remember(DEV, "x", "project", ["vendor API"], "read").includes("read needs a file"));
+  assert.ok(g.remember(DEV, "x", "project", [], "inferred").text.startsWith("error: about"));
+  assert.ok(
+    g.remember(DEV, "x", "project", ["vendor API"], "read").text.includes("read needs a file"),
+  );
   const said = new Who("developer", {
     chat: "web:1",
     heard: () => "Nhớ là API chỉ cho 10 request mỗi giây",
   });
   assert.ok(
-    g.remember(said, "limit 10/s", "project", ["vendor API"], "said").includes("said needs quote"),
+    g
+      .remember(said, "limit 10/s", "project", ["vendor API"], "said")
+      .text.includes("said needs quote"),
   );
-  const wrong = g.remember(said, "limit 10/s", "project", ["vendor API"], "said", "20 request");
+  const wrong = g.remember(
+    said,
+    "limit 10/s",
+    "project",
+    ["vendor API"],
+    "said",
+    "20 request",
+  ).text;
   assert.ok(wrong.includes("not in what the human wrote"));
   const ok = g.remember(
     said,
@@ -163,7 +176,7 @@ test("test_remember_checks_what_it_is_given", () => {
     ["vendor API"],
     "said",
     "API chỉ cho  10 request",
-  );
+  ).text;
   assert.ok(ok.startsWith("remembered #"));
 });
 
@@ -196,7 +209,7 @@ test("test_a_replaced_fact_stays_in_the_history", () => {
   const old = Number(
     g
       .remember(DEV, "the vendor allows 10 requests/s", "project", ["vendor API"], "inferred")
-      .split("#")[1]
+      .text.split("#")[1]
       .split(/\s+/)
       .filter(Boolean)[0],
   );
@@ -208,7 +221,7 @@ test("test_a_replaced_fact_stays_in_the_history", () => {
     "inferred",
     null,
     [old],
-  );
+  ).text;
   assert.ok(created.startsWith("remembered #"));
   const live = g.recall(DEV, "", ["vendor API"]);
   assert.ok(live.includes("20 requests/s") && !live.includes("10 requests/s"));
@@ -225,7 +238,7 @@ test("test_remember_points_at_facts_it_may_repeat", () => {
     "project",
     ["pdf  EXPORT"],
     "inferred",
-  );
+  ).text;
   assert.ok(
     again.includes("Similar facts already recorded") &&
       again.includes("#1 project: PDF export uses wkhtmltopdf"),
@@ -241,10 +254,10 @@ test("test_forget_closes_a_fact_and_says_so_in_the_chat", async () => {
       told.push(line);
     },
   });
-  const tools = new Map(g.functions(who, true).map((f) => [f.name, f]));
+  const tools = new Map(memoryTools(g, who, true).map((f) => [f.name, f]));
   assert.deepEqual([...tools.keys()], ["recall", "remember", "forget"]);
   assert.deepEqual(
-    g.functions(who, false).map((f) => f.name),
+    memoryTools(g, who, false).map((f) => f.name),
     ["recall"],
   );
   const said = await tools.get("remember")?.handler({
@@ -261,7 +274,7 @@ test("test_forget_closes_a_fact_and_says_so_in_the_chat", async () => {
   );
   assert.equal(told.at(-1), "forgot #1: we moved to WeasyPrint");
   assert.equal(g.recall(who, "", ["PDF export"]), NOTHING);
-  assert.ok(g.forget(who, 1, "again").includes("#1 is already retired"));
+  assert.ok(g.forget(who, 1, "again").text.includes("#1 is already retired"));
 });
 
 test("test_a_coders_brief_leads_with_rejections_on_its_files", () => {
@@ -307,12 +320,12 @@ test("test_replaces_listing_a_fact_twice_is_one_replacement", () => {
     "inferred",
     null,
     [1, 1],
-  );
+  ).text;
   assert.ok(out.startsWith("remembered #2"));
   assert.ok(
     g
       .remember(DEV, "x", "project", ["vendor API"], "inferred", null, [1])
-      .startsWith("error: #1 is already"),
+      .text.startsWith("error: #1 is already"),
   );
 });
 
@@ -399,7 +412,7 @@ test("test_the_vault_links_point_at_pages_that_exist", () => {
   const g = seeded(tmp);
   g.humanForget(2, "gone");
   const vault = path.join(tmp, "vault");
-  const n = g.export(vault);
+  const n = exportVault(g, vault);
   assert.ok(isFile(path.join(vault, "features", `${A}.md`)));
   assert.ok(isFile(path.join(vault, "files/src/api.py.md")));
   assert.ok(isFile(path.join(vault, "topics", "vendor-api.md")));
@@ -424,14 +437,14 @@ test("test_the_vault_links_point_at_pages_that_exist", () => {
 test("test_a_crafted_skill_name_is_refused_and_never_leaves_the_vault", () => {
   const tmp = tmpDir();
   const g = seeded(tmp);
-  const out = g.remember(DEV, "x", "reference", ["skill:../../evil"], "inferred");
+  const out = g.remember(DEV, "x", "reference", ["skill:../../evil"], "inferred").text;
   assert.equal(out, "error: skill names are lowercase-kebab-case");
   g.remember(DEV, "uses it", "reference", ["skill:deploy-app"], "inferred");
   for (const eid of ["skill:../../evil", 'skill:a<b>:"c"']) {
     internals(g).db.prepare("INSERT INTO entity(id, kind, name) VALUES (?, 'skill', 'x')").run(eid);
   }
   const vault = path.join(tmp, "out", "vault");
-  g.export(vault);
+  exportVault(g, vault);
   assert.ok(isFile(path.join(vault, "skills", "deploy-app.md")));
   const allowed = new Set(["skills", "features", "tasks", "files", "src", "topics", A]);
   const out2 = rglob(path.join(tmp, "out"));
@@ -482,7 +495,7 @@ function pending(g: Graph, task: string, text = "LIMIT is 10", fid = A): Who {
 test("test_a_features_pending_fact_is_its_own_until_the_gate", () => {
   const g = graph(tmpDir());
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  const out = g.remember(who, "LIMIT is 10", "project", ["src/api.py"], "inferred");
+  const out = g.remember(who, "LIMIT is 10", "project", ["src/api.py"], "inferred").text;
   assert.ok(out.includes("waiting for the human at the next gate"));
   assert.equal(g.recall(DEV, "", ["src/api.py"]), NOTHING);
   assert.ok(g.recall(who, "", ["src/api.py"]).includes("LIMIT is 10"));
@@ -506,7 +519,7 @@ test("test_approving_keeps_and_rejecting_drops", () => {
 function asked(g: Graph): Who {
   g.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "inferred");
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  assert.ok(g.forget(who, 1, "gone").includes("will be retired"));
+  assert.ok(g.forget(who, 1, "gone").text.includes("will be retired"));
   return who;
 }
 
@@ -547,7 +560,7 @@ test("test_a_human_approval_carries_out_a_retirement_and_a_rejection_drops_it", 
 test("test_two_features_cannot_both_retire_a_fact", () => {
   const g = graph(tmpDir());
   asked(g);
-  const out = g.forget(new Who("software-engineer", { feature: B, pending: true }), 1, "no");
+  const out = g.forget(new Who("software-engineer", { feature: B, pending: true }), 1, "no").text;
   assert.equal(out, "error: #1 is already waiting to be retired by feature aaaaaaaa");
 });
 
@@ -560,7 +573,7 @@ test("test_a_decision_about_another_feature_stays_with_that_feature", () => {
     "decision",
     [A],
     "decided",
-  );
+  ).text;
   assert.ok(out.startsWith("remembered #1"));
   assert.ok(
     g
@@ -577,7 +590,15 @@ test("test_a_decision_about_another_feature_stays_with_that_feature", () => {
 test("test_a_pending_writer_may_name_a_fact_twice_in_replaces", () => {
   const g = graph(tmpDir());
   const who = pending(g, "api");
-  const out = g.remember(who, "LIMIT is 20", "project", ["src/api.py"], "inferred", null, [1, 1]);
+  const out = g.remember(
+    who,
+    "LIMIT is 20",
+    "project",
+    ["src/api.py"],
+    "inferred",
+    null,
+    [1, 1],
+  ).text;
   assert.ok(out.startsWith("remembered #2") && !out.includes("error:"));
   assert.equal(g.recall(who, "", ["src/api.py"]).split("LIMIT is").length - 1, 1);
   assert.deepEqual(q(g, "SELECT COUNT(*) FROM fact WHERE id = 1"), [[0]]);
@@ -601,9 +622,9 @@ test("test_a_waiting_retirement_the_developer_closes_is_not_waiting_any_more", (
   const g = graph(tmpDir());
   asked(g);
   g.settle(A, "api", true, false);
-  const out = g.forget(new Who("software-engineer", { feature: B, pending: true }), 1, "no");
+  const out = g.forget(new Who("software-engineer", { feature: B, pending: true }), 1, "no").text;
   assert.equal(out, "error: #1 is already waiting for the human to retire it");
-  assert.equal(g.forget(DEV, 1, "wrong"), "forgot #1");
+  assert.equal(g.forget(DEV, 1, "wrong").text, "forgot #1");
   assert.ok(g.waiting().length === 0 && !internals(g).line(1).includes("waiting to be retired"));
 });
 
@@ -768,15 +789,17 @@ test("test_names_and_reasons_keep_to_their_caps", () => {
   const g = graph(tmpDir());
   const long = "x".repeat(81);
   assert.equal(
-    g.remember(DEV, "t", "project", [long], "inferred"),
+    g.remember(DEV, "t", "project", [long], "inferred").text,
     "error: names in about are at most 80 characters",
   );
   assert.ok(
-    g.remember(DEV, "t", "project", [`skill:${long}`], "inferred").startsWith("error: names"),
+    g.remember(DEV, "t", "project", [`skill:${long}`], "inferred").text.startsWith("error: names"),
   );
-  assert.ok(g.remember(DEV, "t", "project", ["x".repeat(80)], "inferred").startsWith("remembered"));
-  assert.equal(g.forget(DEV, 1, "w".repeat(501)), "error: why is at most 500 characters");
-  assert.equal(g.forget(DEV, 1, "w".repeat(500)), "forgot #1");
+  assert.ok(
+    g.remember(DEV, "t", "project", ["x".repeat(80)], "inferred").text.startsWith("remembered"),
+  );
+  assert.equal(g.forget(DEV, 1, "w".repeat(501)).text, "error: why is at most 500 characters");
+  assert.equal(g.forget(DEV, 1, "w".repeat(500)).text, "forgot #1");
 });
 
 test("test_apply_changes_all_of_a_proposal_or_nothing", () => {
@@ -784,7 +807,7 @@ test("test_apply_changes_all_of_a_proposal_or_nothing", () => {
   g.propose([{ op: "retire", ids: ["#2", "#3"], why: "dup" }]);
   const real = internals(g)._humanForget.bind(g);
   const calls: number[] = [];
-  internals(g)._humanForget = (fact: number, why: string): string => {
+  internals(g)._humanForget = (fact: number, why: string): Outcome => {
     calls.push(fact);
     if (calls.length === 2) throw new Error("boom");
     return real(fact, why);
@@ -799,13 +822,13 @@ test("test_a_file_path_keeps_to_its_cap_even_without_a_repo", () => {
   const g = new Graph(path.join(tmpDir(), "server.db"), null);
   const long = `docs/${"x".repeat(256)}.md`;
   assert.equal(
-    g.remember(DEV, "t", "project", [long], "inferred"),
+    g.remember(DEV, "t", "project", [long], "inferred").text,
     "error: file paths in about are at most 260 characters",
   );
   assert.ok(
     g
       .remember(DEV, "t", "project", [`docs/${"x".repeat(200)}.md`], "inferred")
-      .startsWith("remembered"),
+      .text.startsWith("remembered"),
   );
 });
 
