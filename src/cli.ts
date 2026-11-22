@@ -106,7 +106,7 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
 /** The real identity, brain, mailbox and bots of `luxebots` (`serve`: a company server). */
 function realParts(serve: boolean, users: Users): Parts {
   const root = home();
-  const editorTools = process.env.LUXEBOTS_EDITOR_TOOLS ?? "mcp"; // read once, for every request
+  const editorTools = process.env.LUXEBOTS_EDITOR_TOOLS; // read once, for every request; compose defaults it
   const auth = new ClaudeAuth(path.join(root, "claude"));
   const ledger = path.join(root, "session_costs.json");
   if (serve) {

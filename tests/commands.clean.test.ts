@@ -8,14 +8,9 @@ import { Inbox } from "../src/inbox.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { appCommands } from "../src/ui/commands/apps.ts";
 import { authCommands } from "../src/ui/commands/auth.ts";
-import { featureCommands } from "../src/ui/commands/features.ts";
 import { inboxCommands, routineCommands } from "../src/ui/commands/inbox.ts";
 import { Commands } from "../src/ui/commands/index.ts";
-import { memoryCommands } from "../src/ui/commands/memory.ts";
 import type { AppCommand, Part } from "../src/ui/commands/part.ts";
-import { contextCommands } from "../src/ui/commands/session.ts";
-import { setupCommands } from "../src/ui/commands/setup.ts";
-import { steerCommands } from "../src/ui/commands/steer.ts";
 import { ADMIN, COMMANDS, HELP, refusal } from "../src/ui/commands/table.ts";
 import type { BotApi } from "../src/ui/telegram_chat.ts";
 import { Users } from "../src/users.ts";
@@ -194,30 +189,25 @@ test("test_the_inbox_states_facts_and_commands_add_where_to_fetch", async () => 
   assert.ok(usage[0].startsWith("usage:") && !usage[0].includes("Fetch now"));
 });
 
-test("test_the_parts_between_them_hold_every_command_of_the_table_and_no_other", () => {
-  const brain = new FakeBrain();
-  const { project: p } = personalApp(tmpDir(), brain, chatsOf(brain));
-  const reset = () => {};
-  const develop = async (): Promise<void> => {};
-  const parts: Part[] = [
-    authCommands(new FakeAuth()),
-    setupCommands(p.settings, p.roster),
-    contextCommands(p.context, reset),
-    featureCommands(p.orch, p.context, reset),
-    inboxCommands(null, []),
-    routineCommands(null),
-    steerCommands(p.orch, p.steer, p.memory, develop),
-    memoryCommands(p.log, p.memory, null, []),
-    appCommands(new Map()),
+/** The names of the commands that are in `COMMANDS` and no part holds, and the other way round. */
+function drift(held: string[]): string[] {
+  return [
+    ...COMMANDS.filter(([name]) => !held.includes(name)).map(([name]) => `${name}: no part`),
+    ...held.filter((name) => !COMMANDS.some(([n]) => n === name)).map((n) => `${n}: not listed`),
   ];
-  const held = new Set(parts.flatMap((part) => Object.keys(part)));
-  for (const [name] of COMMANDS) assert.ok(held.has(name), `no part holds ${name}`);
-  for (const name of held)
-    assert.ok(
-      COMMANDS.some(([n]) => n === name),
-      `${name} is not listed`,
-    );
-  // a command is in one part only
+}
+
+test("test_the_commands_of_a_built_project_are_the_commands_of_the_table_and_no_other", () => {
+  const brain = new FakeBrain();
+  const personal = personalApp(tmpDir(), brain, chatsOf(brain)).project;
+  assert.deepEqual(drift(personal.commands.names()), []);
+  const users = new Users(path.join(tmpDir(), "users.json"));
+  users.add("alice");
+  const company = companyApp(users).projects.for("alice", "/work/app");
+  assert.deepEqual(drift(company.commands.names()), []); // the apps' rows answer "not available"
+});
+
+test("test_a_command_is_in_one_part_only", () => {
   const twice = [authCommands(new FakeAuth()), authCommands(new FakeAuth())];
   assert.throws(() => new Commands(twice, async () => {}), /\/login is in two parts/);
 });

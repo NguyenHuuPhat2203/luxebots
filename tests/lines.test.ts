@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { chatId, editorContext, editorCwd, images, lastUserText } from "../src/ui/editor_chat.ts";
+import {
+  chatId,
+  editorContext,
+  editorCwd,
+  images,
+  lastUserText,
+} from "../src/ui/editor_messages.ts";
 import { Lines } from "../src/ui/lines.ts";
 import type { ChannelMsg as Channel } from "../src/wire.ts";
 import { tmpDir } from "./helpers.ts";

@@ -97,8 +97,8 @@ export const ADMIN: readonly string[] = [
   "/agents",
 ];
 
-/** Why `/logout` and a chat app's own commands are not typed in a chat app. */
-const ROUTE = "type it in the web UI";
+/** Why `/logout` and a chat app's own commands are not typed in a chat app: the one reason that is no secret. */
+export const ROUTE = "type it in the web UI";
 
 /**
  * Why `said` may not come in `via`, or null: every "not through this way in" rule.

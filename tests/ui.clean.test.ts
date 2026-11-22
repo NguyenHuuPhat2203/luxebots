@@ -8,7 +8,7 @@ import { type BrainRequest, newBrainResult } from "../src/domain.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
 import type { ChatBridge } from "../src/ui/chat_bridge.ts";
-import { images } from "../src/ui/editor_chat.ts";
+import { images } from "../src/ui/editor_messages.ts";
 import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
 import { personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
 
