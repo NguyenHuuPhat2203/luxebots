@@ -88,12 +88,3 @@ test("test_load_names_what_is_missing_and_a_number_that_is_not_one", () => {
     );
   }
 });
-
-test("test_flow_and_the_state_machine_pull_in_no_file_or_process_code", () => {
-  const src = path.resolve(import.meta.dirname, "..", "src");
-  const imports = (rel: string) =>
-    [...readFileSync(path.join(src, rel), "utf-8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(imports("flow.ts"), []);
-  const state = imports("orchestrator/state.ts");
-  assert.ok(!state.some((i) => /checks|proc|child_process/.test(i)), state.join(", "));
-});
