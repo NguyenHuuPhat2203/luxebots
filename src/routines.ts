@@ -159,7 +159,7 @@ function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Rout
     id: init.id,
     when: init.when,
     prompt: init.prompt,
-    model: init.model ?? (ALIASES.haiku as string),
+    model: init.model ?? ALIASES.haiku,
     cleanup: init.cleanup ?? false,
     last_run: init.last_run ?? "",
     last_report: init.last_report ?? "",
@@ -186,7 +186,7 @@ export function splitWhen(arg: string): [string, string] {
 }
 
 function everyMs(when: string): number {
-  const n = when.split(" ")[1] as string;
+  const n = when.split(" ")[1];
   return Number(n.slice(0, -1)) * (n.endsWith("h") ? 60 : 1) * 60_000;
 }
 
@@ -204,17 +204,7 @@ function fromIso(text: string): Date {
  * missed while the server was off count once.
  */
 export function due(when: string, last: Date, now: Date): boolean {
-  if (when.startsWith("every")) return now.getTime() - last.getTime() >= everyMs(when);
-  const [kind, ...rest] = when.split(" ");
-  const at = rest.pop() as string;
-  const slot = new Date(now);
-  slot.setHours(Number(at.slice(0, 2)), Number(at.slice(3)), 0, 0);
-  if (slot > now) slot.setDate(slot.getDate() - 1);
-  if (kind === "weekly") {
-    const weekday = (slot.getDay() + 6) % 7; // Monday is 0
-    slot.setDate(slot.getDate() - ((((weekday - DAYS.indexOf(rest[0] as string)) % 7) + 7) % 7));
-  }
-  return last < slot;
+  return nextRun(when, last) <= now;
 }
 
 /** The first scheduled time after `last`. */
@@ -226,7 +216,7 @@ export function nextRun(when: string, last: Date): Date {
   slot.setHours(Number(at.slice(0, 2)), Number(at.slice(3)), 0, 0);
   if (kind === "weekly") {
     const weekday = (slot.getDay() + 6) % 7; // Monday is 0
-    slot.setDate(slot.getDate() + ((DAYS.indexOf(rest[0] as string) - weekday + 7) % 7));
+    slot.setDate(slot.getDate() + ((DAYS.indexOf(rest[0]) - weekday + 7) % 7));
   }
   if (slot <= last) slot.setDate(slot.getDate() + (kind === "weekly" ? 7 : 1));
   return slot;
@@ -240,6 +230,8 @@ const KINDS: Record<
     tools: readonly string[];
     schema: Json;
     runsChecks: boolean;
+    /** it is Claude Code with the repo's CLAUDE.md (news looks at the web, not the repo) */
+    claudeCode: boolean;
     /** `add`: the prompt the kind brings itself (null: the human gives it) */
     fixed: string | null;
     /** `add`: the human must give one (report: how to write it, if anything) */
@@ -252,6 +244,7 @@ const KINDS: Record<
     tools: READ_TOOLS,
     schema: SCHEMA,
     runsChecks: true,
+    claudeCode: true,
     fixed: null,
     asks: true,
     title: (r) => r.prompt.slice(0, 60),
@@ -261,6 +254,7 @@ const KINDS: Record<
     tools: READ_TOOLS,
     schema: SCHEMA,
     runsChecks: true,
+    claudeCode: true,
     fixed: CLEANUP,
     asks: false,
     title: () => "cleanup",
@@ -270,6 +264,7 @@ const KINDS: Record<
     tools: READ_TOOLS,
     schema: SCHEMA,
     runsChecks: true,
+    claudeCode: true,
     fixed: null,
     asks: false,
     title: (_, repo) => `report on ${path.basename(repo)}`,
@@ -279,6 +274,7 @@ const KINDS: Record<
     tools: WEB,
     schema: SCHEMA,
     runsChecks: false,
+    claudeCode: false,
     fixed: null,
     asks: true,
     title: (r) => `news: ${r.prompt.slice(0, 60)}`,
@@ -288,6 +284,7 @@ const KINDS: Record<
     tools: READ_TOOLS,
     schema: MEMORY_SCHEMA,
     runsChecks: false,
+    claudeCode: true,
     fixed: PROPOSE,
     asks: false,
     title: () => "memory clean-up",
@@ -302,8 +299,18 @@ export function kindOf(r: Routine): RoutineKind {
   return r.news ? "news" : "custom";
 }
 
+/** The booleans routines.json keeps for a kind: what `kindOf` reads back. */
+function flags(kind: RoutineKind): Pick<Routine, "cleanup" | "report" | "news" | "memory"> {
+  return {
+    cleanup: kind === "cleanup",
+    report: kind === "report",
+    news: kind === "news",
+    memory: kind === "memory",
+  };
+}
+
 export class Routines {
-  items: Routine[];
+  private items: Routine[];
   private readonly file: string;
   private readonly repo: string;
   private readonly brain: Brain;
@@ -376,6 +383,11 @@ export class Routines {
     }
   }
 
+  /** The routines, in the order they were added. */
+  get list(): readonly Routine[] {
+    return this.items;
+  }
+
   /** One run -> whether it had something new to say (then it is a note). */
   async run(r: Routine): Promise<boolean> {
     return this.busy.run(async () => {
@@ -385,32 +397,8 @@ export class Routines {
       this.save();
       const kind = kindOf(r);
       const k = KINDS[kind];
-      let parts: string[];
-      if (kind === "news") {
-        // without the repo's settings and Claude Code's prompt: the time is said
-        parts = [`It is now ${isoDate(now)} ${hourMinute(now)}. Look for news on: ${r.prompt}`];
-      } else if (kind === "report") {
-        // The first report covers a day; each next one what came after the last.
-        const since =
-          r.last_report !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
-        const facts = await this.work(since);
-        parts = [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, facts];
-      } else if (kind === "memory") {
-        const g = this.memory;
-        if (g === null) {
-          this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
-          return true;
-        }
-        const found = g.cleanup.lint();
-        if (found.length === 0) return false;
-        parts = [
-          r.prompt,
-          `What the harness's lint found:\n${found.join("\n")}`,
-          `The live facts those lines concern:\n${g.cleanup.context(found)}`,
-        ];
-      } else {
-        parts = [r.prompt];
-      }
+      const parts = await this.brief(r, kind, last, now);
+      if (typeof parts === "boolean") return parts;
       if (k.runsChecks) {
         const declared = checks.load(this.repo);
         if (declared.commands.size > 0) {
@@ -436,7 +424,7 @@ export class Routines {
           output_schema: k.schema,
           max_turns: 25,
           max_budget_usd: 0.5,
-          claude_code: kind !== "news", // the web, not the repo: no CLAUDE.md to load
+          claude_code: k.claudeCode,
         }),
       );
       r.cost_usd += result.cost_usd;
@@ -445,7 +433,7 @@ export class Routines {
       const out = (result.structured ?? {}) as Output; // the model's JSON, read once here
       if (!out.new) return false;
       r.last_report = out.report;
-      const lines = [`routine ${r.id} · ${this.title(r)}`, out.report as string];
+      const lines = [`routine ${r.id} · ${this.title(r)}`, out.report];
       const memory = this.memory;
       if (kind === "memory" && memory !== null) {
         const shown = memory.cleanup.propose(out.proposals ?? []);
@@ -453,18 +441,60 @@ export class Routines {
       }
       if (kind === "cleanup") lines.push(...(await this.openFeatures(out.requests)));
       this.save();
-      const text = lines.join("\n");
-      this.notify(text);
-      if (r.slack !== "") {
-        try {
-          await this.post(r.slack, text);
-        } catch (e) {
-          if (!(isOSError(e) || e instanceof ValueError)) throw e;
-          this.notify(`routine ${r.id}: the report did not reach Slack: ${errorText(e)}`);
-        }
-      }
+      await this.deliver(r, lines.join("\n"));
       return true;
     });
+  }
+
+  /**
+   * What a run asks the model, by kind; a boolean when there is nothing to ask: the
+   * run's answer (the memory has no lint to read, or nothing was found).
+   */
+  private async brief(
+    r: Routine,
+    kind: RoutineKind,
+    last: string,
+    now: Date,
+  ): Promise<string[] | boolean> {
+    switch (kind) {
+      case "news":
+        // without the repo's settings and Claude Code's prompt: the time is said
+        return [`It is now ${isoDate(now)} ${hourMinute(now)}. Look for news on: ${r.prompt}`];
+      case "report": {
+        // The first report covers a day; each next one what came after the last.
+        const since =
+          r.last_report !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
+        return [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, await this.work(since)];
+      }
+      case "memory": {
+        const g = this.memory;
+        if (g === null) {
+          this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
+          return true;
+        }
+        const found = g.cleanup.lint();
+        if (found.length === 0) return false;
+        return [
+          r.prompt,
+          `What the harness's lint found:\n${found.join("\n")}`,
+          `The live facts those lines concern:\n${g.cleanup.context(found)}`,
+        ];
+      }
+      default:
+        return [r.prompt];
+    }
+  }
+
+  /** A report is a note in the Routines chat, and in Slack when the routine has a channel. */
+  private async deliver(r: Routine, text: string): Promise<void> {
+    this.notify(text);
+    if (r.slack === "") return;
+    try {
+      await this.post(r.slack, text);
+    } catch (e) {
+      if (!(isOSError(e) || e instanceof ValueError)) throw e;
+      this.notify(`routine ${r.id}: the report did not reach Slack: ${errorText(e)}`);
+    }
   }
 
   /**
@@ -536,7 +566,7 @@ export class Routines {
     const first = cut < 0 ? rest : rest.slice(0, cut);
     const more = cut < 0 ? "" : rest.slice(cut + 1);
     const [model, prompt] = Object.hasOwn(ALIASES, first)
-      ? [ALIASES[first] as string, more.trim()]
+      ? [ALIASES[first], more.trim()]
       : ["", rest];
     const k = KINDS[kind];
     if ((k.fixed !== null && prompt !== "") || (k.asks && prompt === "")) {
@@ -546,12 +576,9 @@ export class Routines {
       id: randomBytes(2).toString("hex"),
       when,
       prompt: k.fixed ?? prompt,
-      model: model || (ALIASES.haiku as string),
-      cleanup: kind === "cleanup",
+      model: model || ALIASES.haiku,
       last_run: isoSeconds(this.now()), // its first run: the next time
-      report: kind === "report",
-      news: kind === "news",
-      memory: kind === "memory",
+      ...flags(kind),
     });
     this.items.push(r);
     this.save();

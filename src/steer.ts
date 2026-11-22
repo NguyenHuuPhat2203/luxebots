@@ -81,7 +81,12 @@ export class Steer {
   private readonly brain: Brain;
   private readonly repo: string;
   /** of the last report, in this process only */
-  proposals: Proposal[] = [];
+  private kept: Proposal[] = [];
+
+  /** The last report's proposals. */
+  get proposals(): readonly Proposal[] {
+    return this.kept;
+  }
 
   constructor(orch: Orchestrator, brain: Brain, repo: string) {
     this.orch = orch;
@@ -121,7 +126,7 @@ export class Steer {
       }),
     );
     if (result.is_error) throw new Error(result.error || result.text);
-    this.proposals = (result.structured as { patterns: Proposal[] } | null)?.patterns ?? [];
+    this.kept = (result.structured as { patterns: Proposal[] } | null)?.patterns ?? [];
     const head = `steer: ${lines.length} events in ${features.length} features ($${fixed(result.cost_usd, 3)})`;
     if (this.proposals.length === 0) return `${head}: nothing repeats`;
     const out = [`${head}, ${this.proposals.length} repeat:`];

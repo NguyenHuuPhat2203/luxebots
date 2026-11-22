@@ -11,7 +11,7 @@ import type { Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { By, type Feature, isOpen, type Run, State } from "./orchestrator/state.ts";
-import type { Scorecard } from "./wire.ts";
+import type { CacheNumbers, Scorecard } from "./wire.ts";
 
 const AUTHOR: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" }; // whose work the gate judges
 const WEEKS = 6; // how many of the latest weeks are listed
@@ -29,19 +29,25 @@ function count(c: Map<string, number>, key: string, n = 1): void {
 }
 
 /**
- * (what was judged, approved) for a human's first answer at each gate of the feature:
- * `spec · business-analyst`, `change · <the task's coder>`, `bugs`, `done`. An answer to
- * the same gate asked again (the rework after a reject) does not count.
+ * What a human answered the first time at each gate of the feature: the gate, whose work it
+ * judged (`business-analyst` for spec, `tech-lead` for plan, the task's coder for change,
+ * else none) and whether it signed. An answer to the same gate asked again (the rework
+ * after a reject) does not count.
  */
-function firstAnswers(f: Feature): [string, boolean][] {
+interface FirstAnswer {
+  gate: string;
+  who: string;
+  approved: boolean;
+}
+
+function firstAnswers(f: Feature): FirstAnswer[] {
   const seen = new Set<string>();
-  const out: [string, boolean][] = [];
+  const out: FirstAnswer[] = [];
   for (const d of f.decisions) {
     const key = JSON.stringify([d.gate, d.task_id]);
     if (d.by !== By.HUMAN || seen.has(key)) continue;
     seen.add(key);
-    const who = AUTHOR[d.gate] || d.role;
-    out.push([who ? `${d.gate} · ${who}` : d.gate, d.approved]);
+    out.push({ gate: d.gate, who: AUTHOR[d.gate] || d.role || "", approved: d.approved });
   }
   return out;
 }
@@ -73,14 +79,14 @@ const READ = 0.1;
  * resumed sessions found it expired (a run that writes back at least 80% of what its
  * session held), and whether an hour-long cache would have paid for itself here.
  */
-function cacheNumbers(features: Feature[]): Record<string, number> {
+function cacheNumbers(features: Feature[]): CacheNumbers | null {
   const runs = features.flatMap((f) => f.runs).filter(counted);
-  if (runs.length === 0) return {};
+  if (runs.length === 0) return null;
   const tot = new Map<string, number>();
   for (const r of runs) for (const [name, n] of Object.entries(usageOf(r))) count(tot, name, n);
   const t = (name: string): number => tot.get(name) ?? 0;
   const seen = t("input") + t("cache_read") + t("cache_write");
-  if (!seen) return {};
+  if (!seen) return null;
   const write = t("cache_write");
   let resumed = 0;
   let cold = 0;
@@ -101,7 +107,7 @@ function cacheNumbers(features: Feature[]): Record<string, number> {
       }
     }
   }
-  const out: Record<string, number> = {
+  const out: CacheNumbers = {
     runs: runs.length,
     input: t("input"),
     cache_read: t("cache_read"),
@@ -120,8 +126,8 @@ function cacheNumbers(features: Feature[]): Record<string, number> {
   return out;
 }
 
-function cacheLines(c: Record<string, number>): string[] {
-  if (!c.runs) return [];
+function cacheLines(c: CacheNumbers | null): string[] {
+  if (c === null) return [];
   const seen = c.input + c.cache_read + c.cache_write;
   const hour = c.cache_write
     ? ` (${percent(c.cache_write_1h / c.cache_write)} kept for an hour)`
@@ -159,30 +165,79 @@ function median(xs: number[]): number {
 }
 
 /** `spans`: feature -> (its first event, its last), epoch seconds. */
-export function compute(
-  features: Feature[],
-  spans: ReadonlyMap<string, [number, number]>,
-): Scorecard | null {
+type Spans = ReadonlyMap<string, [number, number]>;
+
+function deployedMeans(deployed: Feature[], spans: Spans): Scorecard["deployed_means"] {
+  if (deployed.length === 0) return null;
+  const span = (f: Feature): number => {
+    const [first, last] = spans.get(f.id) ?? [0, 0];
+    return last - first;
+  };
+  return {
+    cost_usd: sum(deployed.map((f) => f.cost_usd)) / deployed.length,
+    fix_rounds: sum(deployed.map((f) => f.fix_round)) / deployed.length,
+    median_s: median(deployed.map(span)),
+  };
+}
+
+/** The latest weeks, by the Monday a feature started; none while all began in one week. */
+function byWeek(features: Feature[], spans: Spans, deployed: Feature[]): Scorecard["weeks"] {
+  const weeks = new Map<string, Feature[]>();
+  for (const f of features) {
+    const day = new Date((spans.get(f.id) ?? [0, 0])[0] * 1000);
+    const monday = new Date(
+      day.getFullYear(),
+      day.getMonth(),
+      day.getDate() - ((day.getDay() + 6) % 7),
+    );
+    const key = isoDate(monday);
+    weeks.set(key, [...(weeks.get(key) ?? []), f]);
+  }
+  if (weeks.size <= 1) return [];
+  return [...weeks.keys()]
+    .sort()
+    .slice(-WEEKS)
+    .map((monday) => {
+      const fs = weeks.get(monday) ?? [];
+      const answers = fs.flatMap(firstAnswers).map((a) => a.approved);
+      return {
+        week: monday,
+        started: fs.length,
+        deployed: fs.filter((f) => deployed.includes(f)).length,
+        signed_first_pct:
+          answers.length > 0 ? (answers.filter(Boolean).length / answers.length) * 100 : null,
+        avg_cost_usd: sum(fs.map((f) => f.cost_usd)) / fs.length,
+      };
+    });
+}
+
+export function compute(features: Feature[], spans: Spans): Scorecard | null {
   if (features.length === 0) return null;
   const deployed = features.filter((f) => f.state === State.DEPLOYED);
   const halted = features.filter((f) => f.state === State.HALTED).length;
   const spent = sum(features.map((f) => f.cost_usd));
   const asked = new Map<string, number>();
   const signed = new Map<string, number>();
+  const answered = new Map<string, { gate: string; who: string }>();
   for (const f of features) {
-    for (const [what, ok] of firstAnswers(f)) {
-      count(asked, what);
-      count(signed, what, ok ? 1 : 0);
+    for (const a of firstAnswers(f)) {
+      const key = JSON.stringify([a.gate, a.who]);
+      answered.set(key, a);
+      count(asked, key);
+      count(signed, key, a.approved ? 1 : 0);
     }
   }
-  const gateIndex = (w: string) => (GATES as readonly string[]).indexOf(w.split(" ")[0]);
-  const first_answers = [...asked.keys()]
-    .sort((a, b) => gateIndex(a) - gateIndex(b) || (a < b ? -1 : a > b ? 1 : 0))
-    .map((w) => ({
-      who: w.includes(" · ") ? w.slice(w.indexOf(" · ") + 3) : "",
-      gate: w.split(" ")[0],
-      signed: signed.get(w) ?? 0,
-      asked: asked.get(w) as number,
+  const gateIndex = (gate: string) => (GATES as readonly string[]).indexOf(gate);
+  const first_answers = [...answered]
+    .sort(
+      ([, a], [, b]) =>
+        gateIndex(a.gate) - gateIndex(b.gate) || (a.who < b.who ? -1 : a.who > b.who ? 1 : 0),
+    )
+    .map(([key, a]) => ({
+      who: a.who,
+      gate: a.gate,
+      signed: signed.get(key) ?? 0,
+      asked: asked.get(key) ?? 0,
     }));
   const own = new Map<string, number>();
   for (const f of features) for (const d of f.decisions) if (d.by !== By.HUMAN) count(own, d.by);
@@ -193,46 +248,8 @@ export function compute(
     .filter((d) => d.gate === "change")
     .map((d) => d.approved);
   const ok = changes.filter(Boolean).length;
-  let deployed_means: Scorecard["deployed_means"] = null;
-  if (deployed.length > 0) {
-    const span = (f: Feature) => {
-      const [first, last] = spans.get(f.id) as [number, number];
-      return last - first;
-    };
-    deployed_means = {
-      cost_usd: sum(deployed.map((f) => f.cost_usd)) / deployed.length,
-      fix_rounds: sum(deployed.map((f) => f.fix_round)) / deployed.length,
-      median_s: median(deployed.map(span)),
-    };
-  }
   const failed = new Map<string, number>();
   for (const f of features) for (const name of f.check_failed) count(failed, name);
-  const byWeek = new Map<string, Feature[]>();
-  for (const f of features) {
-    const day = new Date((spans.get(f.id) as [number, number])[0] * 1000);
-    const monday = new Date(
-      day.getFullYear(),
-      day.getMonth(),
-      day.getDate() - ((day.getDay() + 6) % 7),
-    );
-    const key = isoDate(monday);
-    byWeek.set(key, [...(byWeek.get(key) ?? []), f]);
-  }
-  const weeks: Scorecard["weeks"] = [];
-  if (byWeek.size > 1) {
-    for (const monday of [...byWeek.keys()].sort().slice(-WEEKS)) {
-      const fs = byWeek.get(monday) as Feature[];
-      const answers = fs.flatMap(firstAnswers).map(([, a]) => a);
-      weeks.push({
-        week: monday,
-        started: fs.length,
-        deployed: fs.filter((f) => deployed.includes(f)).length,
-        signed_first_pct:
-          answers.length > 0 ? (answers.filter(Boolean).length / answers.length) * 100 : null,
-        avg_cost_usd: sum(fs.map((f) => f.cost_usd)) / fs.length,
-      });
-    }
-  }
   return {
     features: features.length,
     deployed: deployed.length,
@@ -244,9 +261,9 @@ export function compute(
     cost_per_change: ok > 0 ? spent / ok : null,
     changes_approved: ok,
     changes_sent_back: changes.length - ok,
-    deployed_means,
+    deployed_means: deployedMeans(deployed, spans),
     failed_checks: mostCommon(failed).map(([name, n]) => ({ name, count: n })),
-    weeks,
+    weeks: byWeek(features, spans, deployed),
     cache: cacheNumbers(features),
   };
 }

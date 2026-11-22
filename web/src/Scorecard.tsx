@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { TabStatus, useLock, useResource, useRun } from "./shared";
-import type { ScorecardBody } from "../../src/wire.ts";
+import type { CacheNumbers, ScorecardBody } from "../../src/wire.ts";
 
 const usd = (n: number, d = 2) => `$${n.toFixed(d)}`;
 const pct = (signed: number, asked: number) =>
   asked ? `${Math.round((signed / asked) * 100)}% (${signed} of ${asked})` : "none asked";
-const KEYS: Record<string, string> = {
+const KEYS: Record<keyof CacheNumbers, string> = {
   runs: "Agent runs",
   input: "Uncached input tokens",
   cache_read: "Read from cache",
@@ -27,6 +27,7 @@ const Row = ({ k, v }: { k: string; v: ReactNode }) => (
 
 function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
   const d = s.deployed_means;
+  const c = s.cache;
   return (
     <>
       <section className="card">
@@ -125,13 +126,14 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
           </dl>
         </section>
       )}
-      {Object.keys(s.cache).length > 0 && (
+      {c !== null && (
         <section className="card">
           <h3>Prompt cache</h3>
           <dl className="facts">
-            {Object.entries(s.cache).map(([k, v]) => (
-              <Row key={k} k={KEYS[k] ?? k} v={v.toLocaleString()} />
-            ))}
+            {(Object.keys(KEYS) as (keyof CacheNumbers)[]).map((k) => {
+              const v = c[k];
+              return v === undefined ? null : <Row key={k} k={KEYS[k]} v={v.toLocaleString()} />;
+            })}
           </dl>
         </section>
       )}

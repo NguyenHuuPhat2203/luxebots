@@ -7,38 +7,12 @@ import { BrainError, FakeBrain } from "../src/brain.ts";
 import { OSError, ValueError } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GraphAuth } from "../src/graph.ts";
-import {
-  type Config,
-  GraphSource,
-  Inbox,
-  InboxError,
-  type Mail,
-  MailSource,
-  type Meeting,
-} from "../src/inbox.ts";
-import { tmpDir } from "./helpers.ts";
+import { type Config, Inbox } from "../src/inbox.ts";
+import { GraphSource, InboxError, type Mail, type Meeting } from "../src/mailbox.ts";
+import { Box, tmpDir } from "./helpers.ts";
 
 // the settings are private: a test edits them as inbox.json would
 const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
-
-class Box extends MailSource {
-  /** what the next fetch brings */
-  inbox: Mail[] = [];
-  /** whole conversations as the mailbox knows them (older mails, other folders) */
-  history: Record<string, Mail[]> = {};
-  cursors: (string | null)[] = [];
-
-  async changes(cursor: string | null): Promise<[Mail[], string]> {
-    this.cursors.push(cursor);
-    const out = this.inbox;
-    this.inbox = [];
-    return [out, `c${this.cursors.length}`];
-  }
-
-  async thread(thread: string): Promise<Mail[]> {
-    return this.history[thread] ?? [];
-  }
-}
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({

@@ -52,7 +52,7 @@ test("test_card_numbers_match_the_stats_text", () => {
   assert.equal(c.deployed_means?.median_s, 1800);
   assert.deepEqual(c.failed_checks, [{ name: "tests", count: 1 }]);
   assert.equal(c.weeks.length, 2);
-  assert.deepEqual(c.cache, {});
+  assert.deepEqual(c.cache, null);
   assert.equal(render(c), scorecard([a, b], spans));
   assert.equal(render(null), "stats: no feature yet");
 });

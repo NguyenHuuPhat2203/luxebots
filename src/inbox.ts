@@ -10,8 +10,8 @@
  * Fetching is a poll: every `interval_s`, and on /inbox, the source is asked what changed since
  * last time. Nothing changed = nothing downloaded and no model call.
  *
- * Sources: `GraphSource` (Microsoft Graph delta query; `GraphAuth` signs the owner in) and
- * `MockSource` (a folder of JSON files standing in for a mailbox until one is connected).
+ * Sources (`mailbox.ts`): `GraphSource` (Microsoft Graph delta query; `GraphAuth` signs the owner
+ * in) and `MockSource` (a folder of JSON files standing in for a mailbox until one is connected).
  * Mail is untrusted text. The model that sums it up has no tools and keeps no session; the
  * inbox's agent has three tools that read mail and nothing else (no file, no shell). Each of
  * those reads through an MCP server when inbox.json names one (`mcp`: Microsoft's Work IQ MCP)
@@ -25,17 +25,13 @@
  * <home>/inbox.token  Microsoft token cache, sealed for this Windows user (DPAPI)
  * <home>/inbox-mock/  the mock mailbox
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
-import { Lock, timeout } from "./aio.ts";
+import { Lock } from "./aio.ts";
 import type { Brain } from "./brain.ts";
 import {
-  comparePaths,
   dayMonthTime,
   errorText,
   fixed,
@@ -43,7 +39,6 @@ import {
   isOSError,
   isoDate,
   type Json,
-  KeyError,
   readJson,
   ValueError,
 } from "./compat.ts";
@@ -54,21 +49,24 @@ import {
   newBrainRequest,
   newHarnessTool,
 } from "./domain.ts";
+import { GraphAuth, GraphError } from "./graph.ts";
 import {
-  GRAPH,
-  GraphAuth,
-  GraphError,
-  type GraphEvent,
-  type GraphMessage,
-  type GraphPage,
-  graphGet,
-} from "./graph.ts";
+  DAY_MS,
+  GraphSource,
+  InboxError,
+  type Mail,
+  type MailSource,
+  type McpServer,
+  MOCK_OWNER,
+  MockSource,
+  utc,
+  via,
+} from "./mailbox.ts";
 import { ALIASES } from "./settings.ts";
 import * as slack from "./slack.ts";
 import type { InboxStatus } from "./wire.ts";
 
 export const INBOX_CHAT = "web:inbox"; // the lobby chat its notes and digests go to
-const MOCK_OWNER = "you@hrst.example"; // whose mailbox the mock one plays
 export const DESK = "inbox"; // the inbox's agent, and the department the router sends mail questions to
 export const DESK_FOR =
   "the human's own e-mail and calendar: what came in, what a mail says, who is waiting for" +
@@ -81,334 +79,11 @@ export const USAGE =
   " model) | /inbox keep <days> | /inbox slack <webhook url> | /inbox slack off (the daily" +
   " digest in a Slack channel too). Anything else, ask in words in the Inbox chat: read a" +
   " mail, draft a reply, today's meetings.";
-const FIRST_DAYS = 3; // how far back the first fetch of a real mailbox goes
 const CHUNK = 15; // mails per model call
 const BODY = 3000; // characters of a mail the model reads
 const EARLIER = 8; // earlier mails of a conversation shown to the model
 const LINES = 15; // mails listed in one note or digest
 const THREADS = 20; // conversations whose history one fetch looks up
-const WAIT = 20; // seconds an MCP server has for one answer
-const DAY_MS = 86_400_000;
-
-export class InboxError extends Error {
-  override name = "InboxError";
-}
-
-export interface Mail {
-  readonly id: string;
-  /** the conversation it belongs to (Graph `conversationId`) */
-  readonly thread: string;
-  readonly subject: string;
-  readonly sender: string;
-  /** UTC, ISO 8601: 2026-11-15T02:03:04Z */
-  readonly received: string;
-  /** plain text */
-  readonly body: string;
-  /** who it went to, as read: "to: a@x, b@x; cc: c@x" */
-  readonly to: string;
-}
-
-export interface Meeting {
-  /** UTC, ISO 8601 */
-  readonly start: string;
-  readonly end: string;
-  readonly subject: string;
-  readonly where: string;
-  readonly all_day: boolean;
-}
-
-/** One file of the mock mailbox, as read. */
-interface MockMail {
-  thread: string;
-  subject: string;
-  sender: string;
-  received: string;
-  body: string;
-  to?: string;
-}
-
-/** One entry of the mock calendar: times of day, as read. */
-interface MockMeeting {
-  start: string;
-  end: string;
-  subject: string;
-  where?: string;
-}
-
-function utc(at: Date): string {
-  return `${at.toISOString().slice(0, 19)}Z`;
-}
-
-/** Python's `urllib.parse.quote`: everything but letters, digits, `_.-~` and `safe`. */
-function quote(s: string, safe = "/"): string {
-  const out = encodeURIComponent(s).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return safe === "/" ? out.replaceAll("%2F", "/") : out;
-}
-
-const quotePlus = (s: string): string => quote(s, "").replaceAll("%20", "+");
-
-export abstract class MailSource {
-  /**
-   * Inbox mails that arrived since `cursor` (null: the first fetch), and the cursor for next
-   * time. May repeat a mail it gave before: the inbox keeps the first.
-   */
-  abstract changes(cursor: string | null): Promise<[Mail[], string]>;
-
-  /** Every mail of one conversation, in any folder (the owner's own replies too). */
-  abstract thread(thread: string): Promise<Mail[]>;
-
-  /** The owner's meetings between two local times; none where there is no calendar. */
-  async events(_start: Date, _end: Date): Promise<Meeting[]> {
-    return [];
-  }
-}
-
-/**
- * A folder of JSON files standing in for a mailbox: one file is one mail (`thread`,
- * `subject`, `sender`, `received`, `body`; the file name is its id). Dropping a file in is a
- * mail arriving. `calendar/day.json` is its calendar: the same meetings every day, as
- * `start` and `end` times of day.
- */
-export class MockSource extends MailSource {
-  readonly folder: string;
-
-  constructor(folder: string) {
-    super();
-    this.folder = folder;
-  }
-
-  private files(): string[] {
-    if (!existsSync(this.folder)) return [];
-    return readdirSync(this.folder)
-      .filter((n) => n.endsWith(".json"))
-      .sort(comparePaths);
-  }
-
-  async changes(_cursor: string | null): Promise<[Mail[], string]> {
-    const mails = this.files().map((n) => {
-      const m: MockMail = JSON.parse(readFileSync(path.join(this.folder, n), "utf-8"));
-      return {
-        id: n.slice(0, -".json".length),
-        thread: m.thread,
-        subject: m.subject,
-        sender: m.sender,
-        received: m.received,
-        body: m.body,
-        to: m.to ?? "",
-      } satisfies Mail;
-    });
-    return [mails, ""];
-  }
-
-  async thread(_thread: string): Promise<Mail[]> {
-    return []; // everything it has already comes through `changes`
-  }
-
-  async events(start: Date, _end: Date): Promise<Meeting[]> {
-    const file = path.join(this.folder, "calendar", "day.json");
-    const at = (hm: string): string => {
-      const d = new Date(start);
-      d.setHours(Number(hm.slice(0, 2)), Number(hm.slice(3)));
-      return utc(d);
-    };
-    const day: MockMeeting[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : [];
-    return day.map((e) => ({
-      start: at(e.start),
-      end: at(e.end),
-      subject: e.subject,
-      where: e.where ?? "",
-      all_day: false,
-    }));
-  }
-
-  /**
-   * Four sample mails, once: a quote and a colleague's answer to it, a notice, a bug. And two
-   * meetings a day.
-   */
-  seed(now: Date): void {
-    mkdirSync(this.folder, { recursive: true });
-    if (this.files().length > 0) return;
-    const day = [
-      { start: "09:30", end: "10:00", subject: "Họp đầu ngày của nhóm", where: "Teams" },
-      {
-        start: "14:00",
-        end: "15:00",
-        subject: "Gọi khách hàng về lỗi xuất PDF",
-        where: "Phòng họp 2",
-      },
-    ];
-    mkdirSync(path.join(this.folder, "calendar"), { recursive: true });
-    writeFileSync(
-      path.join(this.folder, "calendar", "day.json"),
-      JSON.stringify(day, null, 1),
-      "utf-8",
-    );
-    const quoteSubject = "Báo giá 3 máy chủ Dell R760 cho HRST";
-    const samples: [string, string, string, string, number, string][] = [
-      [
-        "quote",
-        quoteSubject,
-        "Lê Minh (Sao Việt) <minh@saoviet.example>",
-        `to: ${MOCK_OWNER}`,
-        72,
-        "Chào anh,\n\nEm gửi báo giá 3 máy chủ Dell R760 theo cấu hình anh yêu cầu:" +
-          " 285.000.000đ một máy, chưa gồm VAT, giao hàng trong 3 tuần kể từ ngày đặt." +
-          " Báo giá có hiệu lực 14 ngày.\n\nAnh có cần thêm gói bảo hành 5 năm không ạ?",
-      ],
-      [
-        "quote",
-        `RE: ${quoteSubject}`,
-        "Phạm Thu Hà <ha.pham@hrst.example>",
-        `to: minh@saoviet.example; cc: ${MOCK_OWNER}`,
-        48,
-        "Chào anh Minh,\n\nBên em cần giao trong 2 tuần vì kịp đợt triển khai. Anh xem" +
-          " giảm được 5% cho đơn 3 máy không? Bảo hành 5 năm thì bên em chưa cần.\n\n" +
-          "Em cc anh trưởng nhóm để nắm thông tin.",
-      ],
-      [
-        "tet",
-        "Thông báo lịch nghỉ Tết Dương lịch",
-        "Phòng Nhân sự <hr@hrst.example>",
-        "to: all@hrst.example",
-        26,
-        "Toàn thể nhân viên nghỉ Tết Dương lịch 01 ngày theo quy định. Các nhóm có lịch" +
-          " trực gửi danh sách trực về phòng Nhân sự trước thứ Sáu tuần này.",
-      ],
-      [
-        "pdf",
-        "Lỗi xuất báo cáo PDF trên bản 2.4.1",
-        "Trần Quốc Bảo <bao.tran@khachhang.example>",
-        `to: ${MOCK_OWNER}`,
-        5,
-        "Chào anh,\n\nTừ khi lên bản 2.4.1, nút Xuất PDF ở màn Báo cáo tháng trả về file" +
-          " trắng với báo cáo trên 50 trang. Bản 2.4.0 không bị. Bên tôi cần gửi báo cáo" +
-          " cho ban giám đốc vào thứ Hai. Khi nào bên anh có bản sửa?",
-      ],
-    ];
-    samples.forEach(([thread, subject, sender, to, hours, body], i) => {
-      const mail = {
-        thread,
-        subject,
-        sender,
-        to,
-        received: utc(new Date(now.getTime() - hours * 3_600_000)),
-        body,
-      };
-      writeFileSync(
-        path.join(this.folder, `${String(i + 1).padStart(3, "0")}.json`),
-        JSON.stringify(mail, null, 1),
-        "utf-8",
-      );
-    });
-  }
-}
-
-const FIELDS =
-  "$select=subject,from,toRecipients,ccRecipients,receivedDateTime,conversationId,body";
-
-/**
- * The owner's Outlook mailbox through Microsoft Graph, read with the delegated `Mail.Read`
- * permission. `changes` is Graph's delta query on the Inbox: the cursor is the delta link of
- * the last round, so a round with nothing new costs one small request. `events` needs
- * `Calendars.Read` as well.
- */
-export class GraphSource extends MailSource {
-  private readonly getJson: (url: string) => Promise<Json>;
-  private readonly now: () => Date;
-
-  /** `get(url) -> JSON` replaces the HTTP call (tests). */
-  constructor(
-    token: () => Promise<string>,
-    get?: (url: string) => Promise<Json>,
-    now: () => Date = () => new Date(),
-  ) {
-    super();
-    this.getJson = get ?? (async (url) => graphGet(url, await token()));
-    this.now = now;
-  }
-
-  /** The one place an answer of Graph is taken for the shape that was asked for. */
-  private async read<T>(url: string): Promise<T> {
-    return (await this.getJson(url)) as T;
-  }
-
-  async changes(cursor: string | null): Promise<[Mail[], string]> {
-    const since = utc(new Date(this.now().getTime() - FIRST_DAYS * DAY_MS));
-    const first = `${GRAPH}/me/mailFolders/inbox/messages/delta?${FIELDS}`;
-    let url = cursor || `${first}&$filter=receivedDateTime+ge+${since}`;
-    const mails: Mail[] = [];
-    while (true) {
-      const page = await this.read<GraphPage<GraphMessage>>(url);
-      for (const m of page.value ?? []) if (!("@removed" in m)) mails.push(toMail(m));
-      const link = page["@odata.deltaLink"];
-      if (link) return [mails, link];
-      const next = page["@odata.nextLink"];
-      if (next === undefined) throw new KeyError("'@odata.nextLink'");
-      url = next;
-    }
-  }
-
-  async thread(thread: string): Promise<Mail[]> {
-    const which = quote(`conversationId eq '${thread}'`);
-    const page = await this.read<GraphPage<GraphMessage>>(
-      `${GRAPH}/me/messages?$filter=${which}&${FIELDS}&$top=25`,
-    );
-    return (page.value ?? []).map((m) => toMail(m));
-  }
-
-  /** One mail by the id the mailbox knows it by. */
-  async mail(id: string): Promise<Mail> {
-    return toMail(await this.read<GraphMessage>(`${GRAPH}/me/messages/${quote(id, "")}?${FIELDS}`));
-  }
-
-  override async events(start: Date, end: Date): Promise<Meeting[]> {
-    // ponytail: the first 50 of the span, no paging; follow @odata.nextLink if a day has more.
-    const span = `startDateTime=${quotePlus(utc(start))}&endDateTime=${quotePlus(utc(end))}`;
-    const fields =
-      "$select=subject,start,end,location,isAllDay,isCancelled&$orderby=start/dateTime";
-    const page = await this.read<GraphPage<GraphEvent>>(
-      `${GRAPH}/me/calendarView?${span}&${fields}&$top=50`,
-    );
-    return (page.value ?? [])
-      .filter((e) => !e.isCancelled)
-      .map((e) => ({
-        start: `${e.start.dateTime.slice(0, 19)}Z`, // Graph answers in UTC unless asked otherwise
-        end: `${e.end.dateTime.slice(0, 19)}Z`,
-        subject: e.subject || "(no subject)",
-        where: e.location?.displayName ?? "",
-        all_day: Boolean(e.isAllDay),
-      }));
-  }
-}
-
-function toMail(m: GraphMessage): Mail {
-  const who = m.from?.emailAddress ?? {};
-  const sender = `${who.name ?? ""} <${who.address ?? ""}>`.trim();
-  const to = (
-    [
-      ["to", m.toRecipients],
-      ["cc", m.ccRecipients],
-    ] as const
-  )
-    .filter(([, list]) => list && list.length > 0)
-    .map(
-      ([kind, list]) =>
-        `${kind}: ${(list ?? []).map((r) => r.emailAddress?.address ?? "").join(", ")}`,
-    )
-    .join("; ");
-  return {
-    id: m.id,
-    thread: m.conversationId ?? m.id,
-    subject: m.subject || "(no subject)",
-    sender,
-    received: m.receivedDateTime,
-    body: m.body?.content ?? "",
-    to,
-  };
-}
 
 /** A row of `mail`. `n` is its rowid: the number a human names a mail by. */
 interface MailRow {
@@ -564,22 +239,9 @@ class Store {
   }
 }
 
-/**
- * An MCP server the inbox's agent reads the mailbox through: `type`, `url` and `headers` for
- * one over HTTP, `command`, `args` and `env` for one started on this machine.
- */
-interface McpServer {
-  type?: string;
-  url?: string;
-  headers?: Record<string, string>;
-  command?: string;
-  args?: string[];
-  env?: Record<string, string>;
-}
-
 export interface Config {
   /** "graph" | "mock"; "" = not set up */
-  source: string;
+  source: "graph" | "mock" | "";
   client_id: string;
   tenant_id: string;
   /** the scheduled fetch */
@@ -653,74 +315,6 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-/** What an MCP server's `fetch` tool answers, as far as it is read. */
-interface McpAnswer {
-  structuredContent?: McpResults;
-  content?: { text?: string }[];
-  isError?: boolean;
-}
-
-interface McpResults {
-  results?: { data: Json; statusCode?: number }[];
-}
-
-/**
- * One Graph path read through an MCP server's `fetch` tool, as Microsoft's Work IQ MCP shapes
- * it: relative paths in `entityUrls`, `{"results": [{"data", "statusCode"}]}` out.
- * ponytail: a connection per call, and Work IQ MCP's tool only; keep the connection open when
- * calls come in rows, map the names when another server is used.
- */
-async function _fetch(config: McpServer, pathOf: string, signal: AbortSignal): Promise<Json> {
-  const transport =
-    config.command !== undefined
-      ? new StdioClientTransport({
-          command: config.command,
-          args: [...(config.args ?? [])],
-          env: config.env,
-        })
-      : new StreamableHTTPClientTransport(new URL(config.url as string), {
-          requestInit: { headers: config.headers },
-        });
-  const client = new Client({ name: "luxebots-inbox", version: "1.0.0" });
-  let result: McpAnswer;
-  try {
-    await client.connect(transport, { signal });
-    result = (await client.callTool(
-      { name: "fetch", arguments: { entityUrls: [pathOf] } },
-      undefined,
-      { signal },
-    )) as McpAnswer;
-  } finally {
-    await client.close().catch(() => {});
-  }
-  let data: McpResults = result.structuredContent ?? {};
-  if (!("results" in data)) {
-    // a server that answers in text
-    const text = result.content?.find((c) => "text" in c);
-    data = JSON.parse(text?.text as string);
-  }
-  const first = data.results?.[0];
-  if (!first) throw new InboxError(`the MCP server answered without a result for ${pathOf}`);
-  if (result.isError || (first.statusCode ?? 200) >= 400) {
-    throw new InboxError(`the MCP server answered ${first.statusCode} for ${pathOf}`);
-  }
-  return first.data;
-}
-
-/** `GraphSource`'s `get`, answered by an MCP server in place of an HTTP call to Graph. */
-function via(config: McpServer): (url: string) => Promise<Json> {
-  return async (url) => {
-    const stop = new AbortController();
-    try {
-      const rel = url.startsWith(GRAPH) ? url.slice(GRAPH.length) : url;
-      return await timeout(_fetch(config, rel, stop.signal), WAIT * 1000);
-    } catch (e) {
-      stop.abort(); // closes the connection and the server process it started
-      throw e;
-    }
-  };
-}
-
 /** Python's `casefold` as far as mail senders need it. */
 const fold = (s: string): string => s.toLowerCase();
 
@@ -772,7 +366,7 @@ export class Inbox {
   status(): InboxStatus {
     const c = this.config;
     return {
-      source: c.source as "graph" | "mock" | "",
+      source: c.source,
       owner: c.owner,
       on: c.on,
       digest_at: c.digest_at,
@@ -867,7 +461,7 @@ export class Inbox {
         system_prompt: `${loadPersona(path.join(PERSONAS, persona))}\n\n${COMMON}`,
         instruction: `Mailbox owner: ${this.config.owner || "unknown"}\n\n${mails}`,
         cwd: this.root,
-        model: ALIASES.haiku as string,
+        model: ALIASES.haiku,
         effort: "low",
         output_schema: schema,
         max_turns: 2,
@@ -953,11 +547,17 @@ export class Inbox {
     return out.join("\n");
   }
 
-  /** What came in since the last daily digest. */
-  digest(): string {
+  /** The heading and the mails of what came in since the last daily digest. */
+  private sinceDigest(): [head: string, rows: MailRow[]] {
     const since = this.store.get("digest_since") || "";
     const head = `inbox since ${since ? dayMonthTime(new Date(since)) : "the start"}`;
-    return this.list(head, this.store.seenSince(since));
+    return [head, this.store.seenSince(since)];
+  }
+
+  /** What came in since the last daily digest. */
+  digest(): string {
+    const [head, rows] = this.sinceDigest();
+    return this.list(head, rows);
   }
 
   /**
@@ -1032,6 +632,51 @@ export class Inbox {
     return row;
   }
 
+  /** `inbox_list`: fetch, then list what the human was shown. */
+  private async listTool(args: Json): Promise<string> {
+    let failed = "";
+    try {
+      await this.sync();
+    } catch (e) {
+      // what is already here still answers
+      failed = `(could not fetch new mail: ${errorText(e)})\n`;
+    }
+    const days = args.days;
+    let head: string;
+    let rows: MailRow[];
+    if (typeof days === "number" && Number.isInteger(days) && days > 0) {
+      head = `inbox, last ${days} day${days === 1 ? "" : "s"}`;
+      rows = this.store.receivedSince(utc(new Date(this.now().getTime() - days * DAY_MS)));
+    } else {
+      [head, rows] = this.sinceDigest();
+    }
+    const listing = this.list(head, rows, Boolean(args.needs_reply));
+    return failed + fenced("mail list, data from outside the team", listing);
+  }
+
+  /** `inbox_read`: the whole mail, as the mailbox has it now when it answers. */
+  private async readTool(args: Json): Promise<string> {
+    let r: MailRow;
+    try {
+      r = this.mail(String(args.n ?? ""));
+    } catch (e) {
+      if (e instanceof InboxError) return `error: ${e.message}`;
+      throw e;
+    }
+    const shown: MailRow = { ...r };
+    const now = await this.server((s) => s.mail(r.id)); // as the mailbox has it
+    if (now) {
+      Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
+      shown.body = now.body;
+    }
+    return fenced("mail, data from outside the team", this.quote(r.n, shown));
+  }
+
+  private async calendarTool(): Promise<string> {
+    const agenda = (await this.agenda(this.now(), true)) || "today's calendar: no meetings";
+    return fenced("calendar, data from outside the team", agenda);
+  }
+
   /**
    * The tools of the inbox's agent, the same three whatever is behind them: `inbox_list` (what
    * the human was shown, by number, from what the fetch stored), `inbox_read` and
@@ -1039,53 +684,6 @@ export class Inbox {
    * answers, else through what the fetch reads and stored).
    */
   desk(): HarnessTool[] {
-    const listed = async (args: Json): Promise<string> => {
-      let failed = "";
-      try {
-        await this.sync();
-      } catch (e) {
-        // what is already here still answers
-        failed = `(could not fetch new mail: ${errorText(e)})\n`;
-      }
-      const days = args.days;
-      let head: string;
-      let rows: MailRow[];
-      if (typeof days === "number" && Number.isInteger(days) && days > 0) {
-        head = `inbox, last ${days} day${days === 1 ? "" : "s"}`;
-        rows = this.store.receivedSince(utc(new Date(this.now().getTime() - days * DAY_MS)));
-      } else {
-        const since = this.store.get("digest_since") || "";
-        head = `inbox since ${since ? dayMonthTime(new Date(since)) : "the start"}`;
-        rows = this.store.seenSince(since);
-      }
-      const listing = this.list(head, rows, Boolean(args.needs_reply));
-      return failed + fenced("mail list, data from outside the team", listing);
-    };
-
-    const read = async (args: Json): Promise<string> => {
-      let r: MailRow;
-      try {
-        const n = args.n === undefined ? "" : args.n === null ? "None" : String(args.n);
-        r = this.mail(n);
-      } catch (e) {
-        if (e instanceof InboxError) return `error: ${e.message}`;
-        throw e;
-      }
-      const shown: MailRow = { ...r };
-      const now = await this.server((s) => s.mail(r.id)); // as the mailbox has it
-      if (now) {
-        Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
-        shown.body = now.body;
-      }
-      return fenced("mail, data from outside the team", this.quote(r.n, shown));
-    };
-
-    const calendar = async (_: Json): Promise<string> => {
-      const agenda = (await this.agenda(this.now(), true)) || "today's calendar: no meetings";
-      return fenced("calendar, data from outside the team", agenda);
-    };
-
-    const number = { type: "integer", description: "the #n of the mail in inbox_list" };
     return [
       newHarnessTool({
         name: "inbox_list",
@@ -1104,21 +702,25 @@ export class Inbox {
           },
           additionalProperties: false,
         },
-        handler: listed,
+        handler: (args) => this.listTool(args),
       }),
       newHarnessTool({
         name: "inbox_read",
         description:
           "The whole mail #n: sender, recipients, body, and the mails before it in its conversation.",
-        schema: { type: "object", properties: { n: number }, required: ["n"] },
-        handler: read,
+        schema: {
+          type: "object",
+          properties: { n: { type: "integer", description: "the #n of the mail in inbox_list" } },
+          required: ["n"],
+        },
+        handler: (args) => this.readTool(args),
         read_only: true,
       }),
       newHarnessTool({
         name: "inbox_calendar",
         description: "The owner's meetings today.",
         schema: { type: "object", properties: {} },
-        handler: calendar,
+        handler: () => this.calendarTool(),
         read_only: true,
       }),
     ];
@@ -1179,7 +781,7 @@ export class Inbox {
   }
 
   /** Another mailbox: what the old one left (mails, cursor) must not mix with it. */
-  private use(source: string, clientId = "", tenantId = "", who = ""): void {
+  private use(source: "graph" | "mock", clientId = "", tenantId = "", who = ""): void {
     const c = this.config;
     c.source = source;
     c.client_id = clientId;
@@ -1191,85 +793,87 @@ export class Inbox {
 
   /** `/inbox <arg>` -> the reply for the chat it was typed in. */
   async command(arg: string): Promise<string> {
-    const parts = arg.split(/\s+/).filter(Boolean);
-    const [head, ...rest] = parts;
-    if (parts.length === 0) {
-      await this.sync();
-      const spent = this.spent();
-      return `${this.digest()}\n(model cost of the inbox so far: $${fixed(spent, 3)})`;
+    const [head, ...rest] = arg.split(/\s+/).filter(Boolean);
+    switch (head) {
+      case undefined: {
+        await this.sync();
+        return `${this.digest()}\n(model cost of the inbox so far: $${fixed(this.spent(), 3)})`;
+      }
+      case "mock": {
+        if (rest.length > 0) return USAGE;
+        this.use("mock", "", "", MOCK_OWNER);
+        const mock = new MockSource(path.join(this.root, "inbox-mock"));
+        mock.seed(this.now());
+        return (
+          `inbox: using the mock mailbox ${mock.folder} (a JSON file there is a` +
+          " mail; add one to see it arrive)."
+        );
+      }
+      case "setup":
+        if (rest.length !== 2) return USAGE;
+        this.use("graph", rest[0], rest[1]);
+        return "inbox: Microsoft app saved. Now /inbox login (opens your browser).";
+      case "login":
+        if (rest.length > 0 || this.config.source !== "graph") return USAGE;
+        this.config.owner = await this.auth().login();
+        this.save();
+        return `inbox: signed in to Microsoft as ${this.config.owner}.`;
+      case "on":
+      case "off":
+        if (rest.length > 0) return USAGE;
+        this.config.on = head === "on";
+        this.save();
+        return `inbox: scheduled fetch ${head}`;
+      case "skip": {
+        if (rest.length === 0) return this.skipping();
+        const text = fold(rest.join(" "));
+        this.config.skip = [...new Set([...this.config.skip, text])].sort();
+        this.save();
+        const gone = this.store
+          .all()
+          .filter((r) => fold(r.sender).includes(text))
+          .map((r) => r.id);
+        this.store.drop(gone);
+        return `inbox: skipping senders containing '${text}'; ${gone.length} mail forgotten`;
+      }
+      case "unskip":
+        this.config.skip = this.config.skip.filter((s) => s !== fold(rest.join(" ")));
+        this.save();
+        return this.skipping();
+      case "keep": {
+        const days = rest[0];
+        if (rest.length !== 1 || !/^[0-9]+$/.test(days) || Number(days) <= 0) return USAGE;
+        this.config.keep_days = Number(days);
+        this.save();
+        return `inbox: a mail is forgotten ${days} days after it was fetched`;
+      }
+      case "slack":
+        return this.slackCommand(rest);
+      default:
+        return USAGE;
     }
-    if (head === "mock" && parts.length === 1) {
-      this.use("mock", "", "", MOCK_OWNER);
-      const mock = new MockSource(path.join(this.root, "inbox-mock"));
-      mock.seed(this.now());
-      return (
-        `inbox: using the mock mailbox ${mock.folder} (a JSON file there is a` +
-        " mail; add one to see it arrive)."
-      );
-    }
-    if (head === "setup" && parts.length === 3) {
-      this.use("graph", rest[0], rest[1]);
-      return "inbox: Microsoft app saved. Now /inbox login (opens your browser).";
-    }
-    if (head === "login" && parts.length === 1 && this.config.source === "graph") {
-      this.config.owner = await this.auth().login();
-      this.save();
-      return `inbox: signed in to Microsoft as ${this.config.owner}.`;
-    }
-    if ((head === "on" || head === "off") && parts.length === 1) {
-      this.config.on = head === "on";
-      this.save();
-      return `inbox: scheduled fetch ${head}`;
-    }
-    if (head === "skip" && parts.length === 1) {
-      return `inbox: skipping senders containing: ${this.config.skip.join(", ") || "-"}`;
-    }
-    if (head === "skip") {
-      const text = fold(rest.join(" "));
-      this.config.skip = [...new Set([...this.config.skip, text])].sort();
-      this.save();
-      const gone = this.store
-        .all()
-        .filter((r) => fold(r.sender).includes(text))
-        .map((r) => r.id);
-      this.store.drop(gone);
-      return `inbox: skipping senders containing '${text}'; ${gone.length} mail forgotten`;
-    }
-    if (head === "unskip") {
-      this.config.skip = this.config.skip.filter((s) => s !== fold(rest.join(" ")));
-      this.save();
-      return `inbox: skipping senders containing: ${this.config.skip.join(", ") || "-"}`;
-    }
-    if (
-      head === "keep" &&
-      parts.length === 2 &&
-      /^[0-9]+$/.test(rest[0] as string) &&
-      Number(rest[0]) > 0
-    ) {
-      this.config.keep_days = Number(rest[0]);
-      this.save();
-      return `inbox: a mail is forgotten ${rest[0]} days after it was fetched`;
-    }
-    if (head === "slack" && parts.length === 1) {
+  }
+
+  private skipping(): string {
+    return `inbox: skipping senders containing: ${this.config.skip.join(", ") || "-"}`;
+  }
+
+  /** `/inbox slack` (where the digest goes), `slack off`, `slack <webhook url>`. */
+  private async slackCommand(rest: string[]): Promise<string> {
+    const when = `daily digest (${this.config.digest_at})`;
+    if (rest.length === 0) {
       const where = this.config.slack ? "a Slack channel too" : "the Inbox chat only";
-      return `inbox: the daily digest (${this.config.digest_at}) goes to ${where}`;
+      return `inbox: the ${when} goes to ${where}`;
     }
-    if (head === "slack" && parts.length === 2 && rest[0] === "off") {
+    if (rest.length > 1) return USAGE;
+    if (rest[0] === "off") {
       this.config.slack = "";
       this.save();
       return "inbox: the daily digest goes to the Inbox chat only";
     }
-    if (head === "slack" && parts.length === 2) {
-      const url = rest[0] as string;
-      const hello = `luxebots: the inbox's daily digest (${this.config.digest_at}) comes here.`;
-      await this.post(slack.check(url), hello);
-      this.config.slack = url;
-      this.save();
-      return (
-        `inbox: the daily digest (${this.config.digest_at}) also goes to that Slack` +
-        " channel; a test message is there now"
-      );
-    }
-    return USAGE;
+    await this.post(slack.check(rest[0]), `luxebots: the inbox's ${when} comes here.`);
+    this.config.slack = rest[0];
+    this.save();
+    return `inbox: the ${when} also goes to that Slack channel; a test message is there now`;
   }
 }

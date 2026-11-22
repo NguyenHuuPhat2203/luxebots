@@ -5,7 +5,7 @@ Quay lại [core.md](core.md).
 
 ## Inbox Outlook
 
-(2026-11-15, `src/inbox.ts`, `personas/inbox/SOUL.md`, `personas/inbox-desk/SOUL.md`, thiết kế và hướng dẫn nối Outlook: `docs/plans/2026-11-15-outlook-inbox.md`, tool và MCP: `docs/plans/2026-11-16-inbox-mcp.md`):
+(2026-11-15, `src/inbox.ts` (dịch vụ) và `src/mailbox.ts` (các nguồn thư), `personas/inbox/SOUL.md`, `personas/inbox-desk/SOUL.md`, thiết kế và hướng dẫn nối Outlook: `docs/plans/2026-11-15-outlook-inbox.md`, tool và MCP: `docs/plans/2026-11-16-inbox-mcp.md`):
 tính năng đầu tiên ngoài việc code.
 
 ### Sync
@@ -36,7 +36,7 @@ Chỉ thư mục Inbox được fetch, nên không cần bỏ qua theo thư mụ
   - Microsoft Graph delta query trên Inbox, `$filter=receivedDateTime ge` 3 ngày ở lần đầu, cursor = `@odata.deltaLink`;
   - lịch = `calendarView` của ngày;
   - đăng nhập `GraphAuth` = auth code + PKCE (S256) về `http://localhost:<cổng>` do server `node:http` tạm của luxebots nhận, mở trình duyệt hệ thống, tự gọi endpoint `authorize`/`token` của Microsoft (không có thư viện MSAL; quyền delegated `Mail.Read`, xin thêm `Calendars.Read` lúc đăng nhập, cache token mã hoá DPAPI (qua PowerShell, CurrentUser) ở `<home>/inbox.token`).
-  - đăng nhập và lời gọi GET có token nằm trong `src/graph.ts` (`GraphAuth`, `graphGet`; không import `inbox.ts`); `inbox.ts` chỉ dựng `GraphSource` trên đó. Lịch chạy dùng đồng hồ `now` được tiêm vào, nên test đặt được giờ.
+  - đăng nhập và lời gọi GET có token nằm trong `src/graph.ts` (`GraphAuth`, `graphGet`; không import mail); dạng thư và lịch của Graph (`GraphMessage`, `GraphEvent`) và `GraphSource` nằm trong `src/mailbox.ts`, cùng `MailSource`, `MockSource`, `via` (MCP). `inbox.ts` import `mailbox.ts`, `mailbox.ts` import `graph.ts`; `Inbox` chỉ giữ dịch vụ. Lịch chạy dùng đồng hồ `now` được tiêm vào, nên test đặt được giờ.
 - `MockSource` (thư mục `<home>/inbox-mock/*.json`, một file một mail; `calendar/day.json` là lịch).
 
 ### Lịch chạy
@@ -71,7 +71,8 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 - **Hai tool sau là wrapper** (`Inbox.server`): khi `inbox.json` có `mcp`, code luxebots gọi tool `fetch` của server đó (dạng của Work IQ MCP: `entityUrls` là đường dẫn Graph tương đối, kết quả `{"results": [{"data", "statusCode"}]}`) với đường dẫn cố định trong code:
   - `inbox_read` → `/me/messages/{id}` (id lấy từ `inbox.db`), thân thư và người nhận lấy theo server;
   - `inbox_calendar` → `/me/calendarView` của ngày;
-  - cách nối: `GraphSource` vốn nhận hàm `get(url)`; `via(config)` đưa cho nó một `get` đi qua MCP (`_fetch`, `@modelcontextprotocol/sdk`, mỗi lần gọi một kết nối, chờ tối đa 20 s), nên phần đọc và chuyển dữ liệu Graph dùng lại nguyên.
+  - cách nối: `GraphSource` vốn nhận hàm `get(url)`; `via(config)` (trong `mailbox.ts`) đưa cho nó một `get` đi qua MCP (`_fetch`, `@modelcontextprotocol/sdk`, mỗi lần gọi một kết nối, chờ tối đa 20 s), nên phần đọc và chuyển dữ liệu Graph dùng lại nguyên.
+  - ba tool là ba method private của `Inbox` (`listTool`, `readTool`, `calendarTool`); `desk()` chỉ khai báo chúng. `inbox_read` nhận `n` là JSON null thì coi như không có số (`no mail #`).
 - **Dự phòng theo từng lần gọi**: không khai `mcp`, hoặc server lỗi (báo một lần vào chat Inbox), thì `inbox_read` lấy thư từ `inbox.db` và `inbox_calendar` gọi `MailSource.events` của nguồn đang dùng (Graph, hoặc mock). Đây là đường đang dùng: Work IQ MCP chưa được bật cho tenant.
 - Vì model không tự viết đường dẫn và không thấy tool của server, không cần danh sách tool được phép hay hook chặn: tool gửi, xoá của server không có đường nào tới model.
 - **Nháp trả lời**: agent tự viết sau khi đọc thư (luật trong persona: viết thay chủ hộp thư, chỗ thiếu dữ kiện để `[...]`, không hứa thay). Không gửi, không ghi gì vào hộp thư.

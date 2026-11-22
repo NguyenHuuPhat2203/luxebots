@@ -24,33 +24,6 @@ export interface GraphPage<T> {
   "@odata.nextLink"?: string;
 }
 
-interface GraphAddress {
-  emailAddress?: { name?: string; address?: string };
-}
-
-/** The fields of a mail that the inbox selects. */
-export interface GraphMessage {
-  id: string;
-  conversationId?: string;
-  subject?: string;
-  from?: GraphAddress;
-  toRecipients?: GraphAddress[];
-  ccRecipients?: GraphAddress[];
-  receivedDateTime: string;
-  body?: { content?: string };
-  "@removed"?: unknown;
-}
-
-/** The fields of a calendar entry that the inbox selects. */
-export interface GraphEvent {
-  subject?: string;
-  start: { dateTime: string };
-  end: { dateTime: string };
-  location?: { displayName?: string };
-  isAllDay?: boolean;
-  isCancelled?: boolean;
-}
-
 /** One GET of Graph as the signed-in owner; the body as text, not HTML. */
 export async function graphGet(url: string, token: string): Promise<Json> {
   const headers = {
@@ -134,6 +107,11 @@ interface TokenReply {
   error_description?: string;
 }
 
+/** Not signed in (or Microsoft refused the sign-in): say why, and stop. */
+function signedOut(why?: string): never {
+  throw new GraphError(`not signed in to Microsoft: ${why || "sign in with /inbox login"}`);
+}
+
 const DONE_PAGE =
   "<!doctype html><meta charset=utf-8><title>luxebots</title>" +
   "<p>Sign-in is done. You can close this window.</p>";
@@ -202,11 +180,8 @@ export class GraphAuth {
   }
 
   /** Remembers a token reply and writes the cache; the access token it carries. */
-  private async keep(result: TokenReply | null, username = ""): Promise<string> {
-    if (!result?.access_token) {
-      const why = result?.error_description || "sign in with /inbox login";
-      throw new GraphError(`not signed in to Microsoft: ${why}`);
-    }
+  private async keep(result: TokenReply, username = ""): Promise<string> {
+    if (!result.access_token) signedOut(result.error_description);
     this.cache = {
       access_token: result.access_token,
       refresh_token: result.refresh_token ?? this.cache?.refresh_token ?? "",
@@ -236,10 +211,8 @@ export class GraphAuth {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
-    let arrived!: (q: URLSearchParams) => void;
-    const redirect = new Promise<URLSearchParams>((resolve) => {
-      arrived = resolve;
-    });
+    const arrived = Promise.withResolvers<URLSearchParams>();
+    const redirect = arrived.promise;
     const server = createServer((req, res) => {
       const q = new URL(req.url ?? "/", "http://localhost").searchParams;
       if (q.get("state") !== state) {
@@ -247,11 +220,11 @@ export class GraphAuth {
         return;
       }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(DONE_PAGE);
-      arrived(q);
+      arrived.resolve(q);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const timer = setTimeout(() => arrived(new URLSearchParams()), 300_000);
-    const onAbort = () => arrived(new URLSearchParams());
+    const timer = setTimeout(() => arrived.resolve(new URLSearchParams()), 300_000);
+    const onAbort = () => arrived.resolve(new URLSearchParams());
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const redirectUri = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -268,11 +241,11 @@ export class GraphAuth {
       const q = await redirect;
       if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
       const code = q.get("code");
-      if (!code) await this.keep({ error_description: q.get("error_description") ?? "" });
+      if (!code) signedOut(q.get("error_description") ?? "");
       const result = await this.form(`${this.authority}/token`, {
         grant_type: "authorization_code",
         client_id: this.clientId,
-        code: code as string,
+        code,
         redirect_uri: redirectUri,
         code_verifier: verifier,
         scope: this.scope(),
@@ -292,11 +265,11 @@ export class GraphAuth {
     await this.load();
     const c = this.cache;
     if (c && c.expires_at - 60 > Date.now() / 1000) return c.access_token;
-    if (!c?.refresh_token) await this.keep(null);
+    if (!c?.refresh_token) signedOut();
     const result = await this.form(`${this.authority}/token`, {
       grant_type: "refresh_token",
       client_id: this.clientId,
-      refresh_token: (c as TokenCache).refresh_token,
+      refresh_token: c.refresh_token,
       scope: this.scope(),
     });
     return this.keep(result);

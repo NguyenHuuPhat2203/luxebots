@@ -13,6 +13,8 @@ router đặt `flow`.
 - Lobby chỉ thực thi khi chat có **đúng một** cổng đang chờ, hoặc tin nêu rõ id feature; còn lại hỏi "Which gate?" kèm danh sách, không bao giờ duyệt theo đoán.
 - Lệnh rõ ràng luôn chạy: `/approve [<fid>]` (bỏ id = cổng duy nhất của chat), `/reject <fid> <cần sửa gì>` (`Commands.gate`, không qua router).
 
+`Lobby.turn` chọn nhánh bằng `switch` trên `Destination` có nhánh `default` kiểu `never`: thêm một đích mới mà quên `case` thì lỗi lúc biên dịch, tin không bị bỏ rơi. Lượt của developer tách `remembering` (công cụ và đoạn nhắc từ memory) và `gate` (checks của repo thành `before_stop`) khỏi `_develop`.
+
 Mọi cách duyệt (web card, lời, lệnh, hộp chọn VS Code) đi qua `Orchestrator.decide`:
 
 - kiểm tra cổng còn chờ (web card nhận 409 nếu không),

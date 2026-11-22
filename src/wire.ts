@@ -150,6 +150,21 @@ export interface RoutineStatus {
   cost_usd: number;
 }
 
+/** The prompt cache across a project's agent runs. */
+export interface CacheNumbers {
+  runs: number;
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  cache_write_1h: number;
+  resumed: number;
+  expired: number;
+  rewritten: number;
+  changed: number;
+  /** only when an hour cache is judged; negative = it would cost */
+  hour_net?: number;
+}
+
 /** The numbers behind /stats. */
 export interface Scorecard {
   features: number;
@@ -172,8 +187,8 @@ export interface Scorecard {
     signed_first_pct: number | null;
     avg_cost_usd: number;
   }[];
-  /** Empty without usage. Keys: runs, input, cache_read, cache_write, cache_write_1h, resumed, expired, rewritten, changed, hour_net (only when an hour cache is judged; negative = it would cost). */
-  cache: Record<string, number>;
+  /** Null without usage. */
+  cache: CacheNumbers | null;
 }
 
 /** One thing that keeps going wrong, with the rule or check that would stop it. */

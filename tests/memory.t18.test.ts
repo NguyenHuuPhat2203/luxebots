@@ -6,10 +6,11 @@ import { test } from "node:test";
 import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
 import type { Context } from "../src/context.ts";
-import { type BrainResult, newBrainResult } from "../src/domain.ts";
+import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { Graph, Who } from "../src/memory.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import type { Roster } from "../src/roster.ts";
 import { Routines } from "../src/routines.ts";
@@ -57,16 +58,36 @@ const none = null as never;
 test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async () => {
   const tmp = tmpDir();
   const g = graph(tmp);
+  const store = new EventStore();
+  for (const fid of ["f1", "f2"]) {
+    store.append(newEvent(fid, EventKind.REQUESTED, { request: "r" }));
+    const spec = { title: "T", user_stories: ["s"], acceptance_criteria: [], questions: [] };
+    store.append(
+      newEvent(fid, EventKind.AGENT_FINISHED, {
+        role: Role.BUSINESS_ANALYST,
+        output: spec,
+        cost_usd: 0,
+      }),
+    );
+    store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: "lint drift" }));
+  }
   const orch = new Orchestrator(
-    new EventStore(),
+    store,
     new FakeBrain(),
     new InMemorySessionStore(),
     new FakeHumanChannel(),
     {},
     { memory: g },
   );
-  const steer = new Steer(orch, new FakeBrain(), tmp);
-  steer.proposals = [{ kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" }];
+  const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
+  const steer = new Steer(
+    orch,
+    new FakeBrain(
+      newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
+    ),
+    tmp,
+  );
+  await steer.report();
   const asked: string[] = [];
   const develop = async (_chat: string, text: string): Promise<void> => {
     asked.push(text);
@@ -143,8 +164,8 @@ test("test_the_memory_routine_proposes_and_apply_carries_one_out", async () => {
   const { rs, notes, cmds, said } = memoryRoutine(dir, brain, g);
 
   assert.ok((await rs.command("memory daily 08:00")).includes("added"));
-  assert.ok(rs.items[0].memory && rs.items[0].model);
-  assert.ok((await rs.command(`run ${rs.items[0].id}`)).includes("routine"));
+  assert.ok(rs.list[0].memory && rs.list[0].model);
+  assert.ok((await rs.command(`run ${rs.list[0].id}`)).includes("routine"));
   await cmds.run("/memory apply 1", "web:1");
 
   assert.ok(notes[0].includes("2 duplicates") && notes[0].includes("1. retire #1: duplicate"));
@@ -164,7 +185,7 @@ test("test_the_memory_routine_asks_nothing_of_a_clean_memory", async () => {
   const { rs, notes } = memoryRoutine(tmp, brain, graph(tmp));
 
   await rs.command("memory daily 08:00 haiku");
-  assert.ok((await rs.command(`run ${rs.items[0].id}`)).includes("nothing new"));
+  assert.ok((await rs.command(`run ${rs.list[0].id}`)).includes("nothing new"));
 
   assert.deepEqual(brain.requests, []);
   assert.deepEqual(notes, []);
@@ -180,7 +201,7 @@ test("test_the_memory_routine_shows_the_model_the_facts_of_close_topics", async 
   const { rs } = memoryRoutine(tmp, brain, g);
 
   await rs.command("memory daily 08:00");
-  await rs.command(`run ${rs.items[0].id}`);
+  await rs.command(`run ${rs.list[0].id}`);
 
   const asked = brain.requests[0].instruction;
   assert.ok(asked.includes("close topics PDF export | pdf exports"));

@@ -4,27 +4,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
-import { Inbox, type Mail, MailSource } from "../src/inbox.ts";
-import { tmpDir } from "./helpers.ts";
-
-/** A mailbox that brings what it is given, or fails when told to. */
-class Box extends MailSource {
-  inbox: Mail[] = [];
-  fails = "";
-  fetches = 0;
-
-  async changes(_cursor: string | null): Promise<[Mail[], string]> {
-    this.fetches++;
-    if (this.fails) throw new Error(this.fails);
-    const out = this.inbox;
-    this.inbox = [];
-    return [out, `c${this.fetches}`];
-  }
-
-  async thread(_thread: string): Promise<Mail[]> {
-    return [];
-  }
-}
+import { Inbox } from "../src/inbox.ts";
+import type { Mail } from "../src/mailbox.ts";
+import { Box, tmpDir } from "./helpers.ts";
 
 const MAIL: Mail = {
   id: "a",

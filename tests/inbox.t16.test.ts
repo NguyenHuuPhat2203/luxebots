@@ -2,35 +2,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
-import { type Config, Inbox, type Mail, MailSource } from "../src/inbox.ts";
+import { type Config, Inbox } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
+import type { Mail } from "../src/mailbox.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { lobbyDeps, tmpDir } from "./helpers.ts";
+import { Box, lobbyDeps, tmpDir } from "./helpers.ts";
 
 // the settings are private: a test edits them as inbox.json would, after mails were synced
 const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
-
-class Box extends MailSource {
-  /** what the next fetch brings */
-  inbox: Mail[] = [];
-  /** whole conversations as the mailbox knows them (older mails, other folders) */
-  history: Record<string, Mail[]> = {};
-  cursors: (string | null)[] = [];
-
-  async changes(cursor: string | null): Promise<[Mail[], string]> {
-    this.cursors.push(cursor);
-    const out = this.inbox;
-    this.inbox = [];
-    return [out, `c${this.cursors.length}`];
-  }
-
-  async thread(thread: string): Promise<Mail[]> {
-    return this.history[thread] ?? [];
-  }
-}
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({
@@ -112,6 +94,8 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   const read = fns.get("inbox_read") as (a: object) => Promise<string>;
   assert.ok((await read({ n: 1 })).includes("3% off if you confirm"));
   assert.ok((await read({ n: 9 })).includes("no mail #9"));
+  const none = await read({ n: null });
+  assert.ok(none.includes("no mail #:") && !none.includes("None")); // a JSON null is no number
   // From another chat the router knows the inbox as a department.
   await ask("có mail nào của anh Minh không?", "vscode:1");
   assert.ok(brain.requests.at(-2)?.system_prompt.includes("inbox: the human's own e-mail"));

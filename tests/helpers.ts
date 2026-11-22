@@ -8,6 +8,7 @@ import { ClaudeAuth } from "../src/auth.ts";
 import type { Brain } from "../src/brain.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
+import { type Mail, MailSource } from "../src/mailbox.ts";
 import { Links } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
 import { Settings } from "../src/settings.ts";
@@ -137,3 +138,31 @@ export function projectDeps(): LobbyDeps & { links: Links } {
 /** A `sleep` that does not wait (but still stops at an abort): the orchestrator's retry back-off in a test. */
 export const noWait = (_ms: number, signal?: AbortSignal): Promise<void> =>
   abortable(Promise.resolve(), signal);
+
+/** A mailbox that brings what it is given, or fails when told to. */
+export class Box extends MailSource {
+  /** what the next fetch brings */
+  inbox: Mail[] = [];
+  /** whole conversations as the mailbox knows them (older mails, other folders) */
+  history: Record<string, Mail[]> = {};
+  /** the cursor of each fetch so far */
+  cursors: (string | null)[] = [];
+  /** a fetch fails with this text while it is set */
+  fails = "";
+
+  get fetches(): number {
+    return this.cursors.length;
+  }
+
+  async changes(cursor: string | null): Promise<[Mail[], string]> {
+    this.cursors.push(cursor);
+    if (this.fails) throw new Error(this.fails);
+    const out = this.inbox;
+    this.inbox = [];
+    return [out, `c${this.cursors.length}`];
+  }
+
+  async thread(thread: string): Promise<Mail[]> {
+    return this.history[thread] ?? [];
+  }
+}

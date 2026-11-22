@@ -421,7 +421,7 @@ export class Commands {
       }
       case "/inbox":
         if (this.inbox === null) return say(unavailable(cmd));
-        return say(this.inboxHint(arg, chat, await this.inbox.command(arg)));
+        return say(this.inboxHint(arg, chat, await this.inbox.command(arg), this.inbox));
       case "/routine":
         if (this.routines === null) return say(unavailable(cmd));
         return say(await this.routines.command(arg));
@@ -469,12 +469,15 @@ export class Commands {
 
   /**
    * The inbox says what happened; where to fetch depends on where the human typed: the web UI
-   * has a button, VS Code and the chat apps only the command. Only the replies that chose a
-   * mailbox get it.
+   * has a button, VS Code and the chat apps only the command. Only the commands that chose a
+   * mailbox get it: `mock`, and `login` into Microsoft.
    */
-  private inboxHint(arg: string, chat: string, reply: string): string {
-    const [head] = words(arg);
-    if ((head !== "mock" && head !== "login") || !reply.startsWith("inbox:")) return reply;
+  private inboxHint(arg: string, chat: string, reply: string, inbox: Inbox): string {
+    const [head, ...rest] = words(arg);
+    const chose =
+      rest.length === 0 &&
+      (head === "mock" || (head === "login" && inbox.status().source === "graph"));
+    if (!chose) return reply;
     const button = !this.editor && chatSource(chat, this.chats.keys()) === "web";
     return `${reply} ${button ? "Fetch now in Settings › Connections." : "Fetch now with /inbox."}`;
   }

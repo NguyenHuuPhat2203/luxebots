@@ -26,6 +26,7 @@ import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
 import { errorText, ValueError } from "./compat.ts";
 import {
+  type BrainRequest,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   type Effort,
@@ -53,6 +54,9 @@ import { ALIASES, type Settings } from "./settings.ts";
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
   "Ask mode is read-only: switch to Agent mode to start a feature or answer a gate";
+
+/** What a developer's turn asks before it may stop (the repo's checks), or null. */
+type BeforeStop = BrainRequest["before_stop"];
 
 /**
  * A developer's turn whose change fails the repo's checks goes back to it this many times
@@ -262,7 +266,7 @@ export class Lobby {
     });
     if (inbox !== null && chat === INBOX_CHAT) {
       // the inbox's own chat: no router in between
-      await this.mail(inbox, desk({ model: ALIASES.haiku as string, effort: "low" }), signal);
+      await this.mail(inbox, desk({ model: ALIASES.haiku, effort: "low" }), signal);
       return;
     }
     const [waiting, open] = this.gates(chat);
@@ -276,7 +280,8 @@ export class Lobby {
       effort: o.effort || effort || route.effort,
       images: t.images,
     });
-    switch (classify(route, inbox !== null, kit?.readonly ?? false, this.orch.pinned)) {
+    const dest = classify(route, inbox !== null, kit?.readonly ?? false, this.orch.pinned);
+    switch (dest) {
       case "ask_only":
         await this.human.notify(chat, ASK_ONLY);
         break;
@@ -302,6 +307,40 @@ export class Lobby {
       case "developer":
         await this._develop(task, kit, signal);
         break;
+      default: {
+        const never: never = dest;
+        throw new Error(`no case for ${never}`);
+      }
+    }
+  }
+
+  /** The developer's memory: its tools, and the task with what the memory recalls for it. */
+  private remembering(
+    task: Task,
+    kit: Toolkit | null,
+  ): { functions: readonly HarnessTool[]; task: Task } {
+    const g = this.memory;
+    if (!g) return { functions: [], task };
+    const chat = task.feature_id;
+    const said = this.said;
+    const words = task.instruction;
+    const who = new Who("developer", { chat, heard: () => (said ? said(chat) : words) });
+    const functions = memoryTools(g.agents, who, !(kit?.readonly ?? false), (line) =>
+      this.human.notify(chat, line),
+    );
+    const block = g.agents.briefRequest(who, words);
+    return { functions, task: block ? { ...task, instruction: `${words}\n\n${block}` } : task };
+  }
+
+  /** The checks the repo declares, as the developer's `before_stop`; none: nothing to keep it to. */
+  private async gate(task: Task, chat: string, signal: AbortSignal): Promise<BeforeStop> {
+    try {
+      if (checks.load(task.cwd).commands.size === 0) return null;
+      return this.checker(task.cwd, chat, await fingerprint(task.cwd), signal);
+    } catch (e) {
+      // a broken file: no checks to keep it to
+      if (!(e instanceof ValueError)) throw e;
+      return null;
     }
   }
 
@@ -311,49 +350,27 @@ export class Lobby {
       ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
       : undefined;
     const chat = task.feature_id;
-    const g = this.memory;
-    let remembering: readonly HarnessTool[] = [];
-    if (g) {
-      const said = this.said;
-      const words = task.instruction;
-      const who = new Who("developer", {
-        chat,
-        heard: () => (said ? said(chat) : words),
-      });
-      remembering = memoryTools(g.agents, who, !(kit?.readonly ?? false), (line) =>
-        this.human.notify(chat, line),
-      );
-      const block = g.agents.briefRequest(who, task.instruction);
-      if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
-    }
+    const remembered = this.remembering(task, kit);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = new Queue<string>();
     this.listening.set(chat, heard);
-    let beforeStop: ((edited: boolean) => Promise<string | null>) | null = null;
-    try {
-      // a broken file: no checks to keep it to
-      if (checks.load(task.cwd).commands.size > 0) {
-        const start = await fingerprint(task.cwd);
-        beforeStop = this.checker(task.cwd, chat, start, signal);
-      }
-    } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
-    }
+    const beforeStop = await this.gate(task, chat, signal);
     // Its own tools only: an editor's file tools write `.claude/` themselves (and show
     // the human the diff); a chat that lends none cannot write at all.
+    const g = this.memory;
     const dev = new DeveloperAgent(this.brain, this.sessions, {
       kit,
       skillsIn: kit ? null : this.cwd,
       saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
       subagents: CREW.map((s) => this.ownModel(s)),
       cacheTtl: this.settings.cacheTtl(),
-      functions: remembering,
+      functions: remembered.functions,
       followUps: (s) => heard.get(s),
       beforeStop,
     });
     try {
-      await dev.run(task, trace, signal);
+      await dev.run(remembered.task, trace, signal);
     } catch (e) {
       if (isAbort(e)) throw e;
       await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);

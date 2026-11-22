@@ -166,6 +166,7 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 - khi có từ hai tuần trở lên: mỗi tuần (theo ngày feature bắt đầu, 6 tuần gần nhất) có bao nhiêu feature, bao nhiêu đã deploy, tỉ lệ ký lần đầu, chi phí mỗi feature. Đây là chỗ xem một luật mới từ `/steer apply` có giúp không.
 
 Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`). `Scorecard.deployed_means.median_s` là trung vị bằng giây; `/stats` và web tự đổi ra phút hoặc giờ.
+`Scorecard.cache` là `CacheNumbers | null` (`src/wire.ts`; null khi chưa có số token nào), web đọc theo khoá của kiểu đó. `compute` chia ra `deployedMeans` và `byWeek`; `firstAnswers` trả `{gate, who, approved}`. `Steer.proposals` chỉ đọc; test đi qua `Steer.report()` với `FakeBrain`.
 
 API (2026-11-22): `GET /api/scorecard` → `{stats: card(orch) | null, steer: Steer.status()}`: số liệu có cấu trúc của `/stats` (cùng `compute`, nên khớp chữ của lệnh) và đề xuất của báo cáo `/steer` gần nhất. `POST /api/scorecard` chỉ nhận `/steer` trơn (báo cáo, gọi model); `/steer apply <n>` bắt đầu một lượt của developer trong một chat nên bị 400. Trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat.
 
@@ -204,6 +205,8 @@ Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt cachin
 - Routine thuộc về một project, lưu ở `<project>/routines.json`; khi server khởi động, project nào có file này được dựng sẵn.
 - Lịch: `daily HH:MM`, `weekly mon..sun HH:MM`, `every <N>m|h` (tối thiểu 5 phút vì mỗi lần chạy là một lượt model).
   Giờ bị lỡ lúc server tắt được chạy bù một lần. Routine mới thêm chạy lần đầu ở mốc kế tiếp; `/routine run <id>` chạy ngay.
+  Một phép tính duy nhất: `due(when, last, now)` = `nextRun(when, last) <= now`, nên đồng hồ (`tick`) và cột "next run" của tab Routines không thể lệch nhau.
+  `Routines.run` chia việc theo kind qua bảng `KINDS` (`claudeCode` cũng ở đó): `brief` dựng đề bài, `deliver` đăng ghi chú và Slack; `flags(kind)` là chiều ngược của `kindOf` (4 boolean trong `routines.json`, schema không đổi). Danh sách routine chỉ đọc qua `Routines.list`.
 - Pause/Resume: routine đang dừng (`paused` trong `routines.json`, mặc định false) bị `tick()` bỏ qua, nhưng `/routine run <id>` vẫn chạy nó; dòng liệt kê ghi thêm `paused`.
   `Routines.status()` trả `RoutineStatus[]` cho giao diện (kind, lịch, model, prompt, `slack` chỉ là có/không, lần chạy trước, lần chạy tới `nextRun` = slot đầu tiên sau lần chạy trước, null khi đang dừng, chi phí); không bao giờ có URL Slack.
 - Mỗi lần chạy là một agent mới, **chỉ đọc**, model riêng của routine (mặc định haiku).
