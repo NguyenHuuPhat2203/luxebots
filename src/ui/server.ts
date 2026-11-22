@@ -23,7 +23,14 @@ import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
 import { KeyError, pyRound, ValueError } from "../compat.ts";
 import { Context } from "../context.ts";
-import { type Image, planFromDict, Role, Toolkit, type TraceEvent } from "../domain.ts";
+import {
+  type Image,
+  planFromDict,
+  Role,
+  type RunCost,
+  Toolkit,
+  type TraceEvent,
+} from "../domain.ts";
 import { memoryDir, memoryFile, memoryFiles, projectDir, slug } from "../home.ts";
 import { INBOX_CHAT, Inbox } from "../inbox.ts";
 import { Lobby } from "../lobby.ts";
@@ -281,7 +288,7 @@ export class Lines {
   readonly box: boolean;
   readonly drawn: ReadonlySet<string>;
   asks: Json[] = [];
-  usage: Json = {};
+  usage: Partial<RunCost> = {};
   private streamed = false;
   private open = false; // the last emitted text left its line unterminated
   private runs = new Map<string, number>(); // running feature agent -> tool calls
@@ -358,7 +365,7 @@ export class Lines {
     if (kind !== "result") return start;
     const tools = this.runs.get(run) as number;
     this.runs.delete(run);
-    const c: Json = msg.input || {};
+    const c: Partial<RunCost> = msg.input || {};
     const bits = [`${tools} tools`, `$${pyRound(c.cost_usd ?? 0, 3).toFixed(3)}`];
     if (c.duration_ms) bits.push(`${pyRound(c.duration_ms / 1000).toFixed(0)}s`);
     const mark = c.is_error ? "✗" : "✓";

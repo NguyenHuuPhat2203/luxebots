@@ -17,16 +17,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { abortable } from "./aio.ts";
-import { Brain, BrainError, costLine, SNIPPET } from "./brain.ts";
-import { which } from "./compat.ts";
+import { Brain, BrainError, effortOf, resultEvent, SNIPPET } from "./brain.ts";
+import { errorText, which } from "./compat.ts";
 import {
   type BrainRequest,
   type BrainResult,
   describe,
   FILE_WRITERS,
+  newBrainRequest,
   newBrainResult,
   newTraceEvent,
+  type RunCost,
   type Trace,
+  type Usage,
 } from "./domain.ts";
 import { launch, stop } from "./proc.ts";
 
@@ -38,8 +41,31 @@ export function isCodex(model: string): boolean {
   return model === "codex" || model.startsWith(PREFIX);
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: JSONL events from the codex CLI, at the boundary
-type Json = Record<string, any>;
+/** What a request without any special ask looks like: the baseline for "was this field set". */
+const PLAIN = newBrainRequest({ system_prompt: "", instruction: "", cwd: "" });
+
+/**
+ * What the request asks of its engine that Codex cannot do here, as the prompt names it, so
+ * the model does not plan with a team or a limit it does not have. A field counts when the
+ * caller set it: `max_turns`, `max_budget_usd` and `sandbox` when they differ from
+ * `newBrainRequest`'s. Not listed: `tools` (the read-only sandbox is the limit, and `run`
+ * refuses the writers) and `claude_code` (Claude Code's repo settings: no meaning here).
+ */
+function unavailable(request: BrainRequest): string[] {
+  const asked: [string, boolean][] = [
+    [`tools ${request.functions.map((f) => f.name).join(", ")}`, request.functions.length > 0],
+    [`subagents ${request.subagents.map((s) => s.name).join(", ")}`, request.subagents.length > 0],
+    ["after_edits", request.after_edits.length > 0],
+    ["max_turns", request.max_turns !== PLAIN.max_turns],
+    ["max_budget_usd", request.max_budget_usd !== PLAIN.max_budget_usd],
+    ["sandbox", JSON.stringify(request.sandbox) !== JSON.stringify(PLAIN.sandbox)],
+    ["cache_ttl", request.cache_ttl !== null],
+    ["follow_ups", request.follow_ups !== null],
+    ["before_write", request.before_write !== null],
+    ["before_stop", request.before_stop !== null],
+  ];
+  return asked.filter(([, set]) => set).map(([what]) => what);
+}
 
 export class CodexBrain extends Brain {
   private readonly command: string[];
@@ -64,10 +90,8 @@ export class CodexBrain extends Brain {
     const resume = sid.startsWith(PREFIX) ? sid.slice(PREFIX.length) : null;
     let prompt = request.instruction;
     if (resume === null) prompt = `${request.system_prompt}\n\n${prompt}`;
-    if (request.functions.length > 0) {
-      const names = request.functions.map((f) => f.name).join(", ");
-      prompt += `\n\n(Tools unavailable on this engine: ${names}.)`;
-    }
+    const missing = unavailable(request);
+    if (missing.length > 0) prompt += `\n\n(Unavailable on this engine: ${missing.join("; ")}.)`;
     const tmp = mkdtempSync(path.join(tmpdir(), "luxebots-codex-"));
     try {
       const argv = this.argv(request, resume, tmp);
@@ -85,7 +109,8 @@ export class CodexBrain extends Brain {
     argv.push(...(resume ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
     if (!resume) argv.push("-C", String(request.cwd));
     if (request.model.startsWith(PREFIX)) argv.push("-m", request.model.slice(PREFIX.length));
-    argv.push("-c", `model_reasoning_effort="${request.effort}"`);
+    const effort = effortOf(request.effort);
+    if (effort !== undefined) argv.push("-c", `model_reasoning_effort="${effort}"`);
     if (request.output_schema !== null) {
       const schema = path.join(tmp, "schema.json");
       writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
@@ -121,7 +146,7 @@ export class CodexBrain extends Brain {
         stdio: ["pipe", "pipe", said],
       });
     } catch (e) {
-      throw new BrainError(`codex: cannot start ${argv[0]}: ${(e as Error).message}`);
+      throw new BrainError(`codex: cannot start ${argv[0]}: ${errorText(e)}`);
     } finally {
       closeSync(said);
     }
@@ -151,6 +176,30 @@ export class CodexBrain extends Brain {
   }
 }
 
+/** The JSONL events of `codex exec --json`, as far as a run reads them. */
+interface CodexEvent {
+  type?: string;
+  thread_id?: string;
+  message?: string;
+  error?: { message?: string };
+  usage?: { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number };
+  item?: CodexItem;
+}
+
+interface CodexItem {
+  type?: string;
+  id?: string;
+  text?: string;
+  command?: string;
+  exit_code?: number | null;
+  aggregated_output?: string;
+  server?: string;
+  tool?: string;
+  arguments?: unknown;
+  query?: string;
+  changes?: { path?: string }[];
+}
+
 /** Folds the JSONL events of one run into a result, tracing the visible ones. */
 class Run {
   private thread: string | null = null;
@@ -158,7 +207,7 @@ class Run {
   private failed: string | null = null;
   private lastError = "";
   private done = false;
-  private usage: Record<string, number> = {};
+  private usage: Partial<Usage> = {};
   private readonly trace: Trace;
   private readonly structured: boolean;
 
@@ -175,7 +224,7 @@ class Run {
       return; // a log line among the events
     }
     if (typeof ev !== "object" || ev === null || Array.isArray(ev)) return;
-    const e = ev as Json;
+    const e = ev as CodexEvent; // the one cast: the boundary with the codex CLI
     const kind = e.type;
     if (kind === "thread.started") {
       this.thread = e.thread_id ?? null;
@@ -200,7 +249,7 @@ class Run {
     }
   }
 
-  private item(completed: boolean, item: Json): void {
+  private item(completed: boolean, item: CodexItem): void {
     const kind = item.type;
     const call = item.id ?? null;
     if (kind === "agent_message" && completed) {
@@ -243,7 +292,7 @@ class Run {
           newTraceEvent({ kind: "tool_use", text: item.query || "", tool: "WebSearch", call }),
         );
       } else if (kind === "file_change") {
-        const files = ((item.changes ?? []) as Json[]).map((c) => c.path ?? "").join(", ");
+        const files = (item.changes ?? []).map((c) => c.path ?? "").join(", ");
         this.trace(newTraceEvent({ kind: "tool_use", text: files, tool: "FileChange", call }));
       }
     }
@@ -267,7 +316,7 @@ class Run {
     }
     const tokens =
       (this.usage.input ?? 0) + (this.usage.cache_read ?? 0) + (this.usage.output ?? 0);
-    const cost = {
+    const cost: RunCost = {
       cost_usd: 0.0, // a ChatGPT plan reports no price
       tokens,
       duration_ms: ms,
@@ -275,10 +324,10 @@ class Run {
       output_tokens: this.usage.output ?? 0,
       is_error: error !== null,
     };
-    if (error) this.trace(newTraceEvent({ kind: "result", text: error, input: cost }));
-    else if (structured !== null) {
-      this.trace(newTraceEvent({ kind: "result", text: describe(structured), input: cost }));
-    } else this.trace(newTraceEvent({ kind: "result", text: costLine(cost), input: cost }));
+    let shown: string | null = null;
+    if (error) shown = error;
+    else if (structured !== null) shown = describe(structured);
+    this.trace(resultEvent(cost, shown));
     return newBrainResult({
       session_id: PREFIX + this.thread,
       text: this.text,

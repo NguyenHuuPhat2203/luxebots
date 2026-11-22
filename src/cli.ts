@@ -21,7 +21,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { timeout } from "./aio.ts";
 import { ClaudeAuth } from "./auth.ts";
-import { ClaudeBrain } from "./brain.ts";
+import { ClaudeBrain } from "./claude.ts";
 import { CodexBrain, WithCodex } from "./codex.ts";
 import { ValueError } from "./compat.ts";
 import { home } from "./home.ts";

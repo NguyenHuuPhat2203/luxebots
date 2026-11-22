@@ -1,19 +1,18 @@
-/** Domain objects shared by every layer. Pure data, no I/O, no SDK imports. */
+/**
+ * Domain objects shared by every layer. Plain data and the small functions that make or read
+ * it; no I/O and no SDK imports. The one outside call is `fenced`, which takes its marker
+ * from `node:crypto`.
+ */
 import { randomBytes } from "node:crypto";
-import { KeyError, ValueError } from "./compat.ts";
+import { KeyError, pyRepr, ValueError } from "./compat.ts";
 
 /** `Enum(x)`: the member whose value is `x`, or ValueError like Python's. */
 function member<T extends string>(kind: string, values: Record<string, T>, x: unknown): T {
   const found = Object.values(values).find((v) => v === x);
-  if (found === undefined) throw new ValueError(`${pyRepr(x)} is not a valid ${kind}`);
+  if (found === undefined) {
+    throw new ValueError(`${typeof x === "string" ? pyRepr(x) : String(x)} is not a valid ${kind}`);
+  }
   return found;
-}
-
-/** Python `repr` of a str (the only kind the messages here show). */
-function pyRepr(x: unknown): string {
-  if (typeof x !== "string") return String(x);
-  const q = x.includes("'") && !x.includes('"') ? '"' : "'";
-  return q + x.replaceAll("\\", "\\\\").replaceAll(q, `\\${q}`) + q;
 }
 
 /**
@@ -245,6 +244,7 @@ export function fenced(what: string, text: string): string {
   return `--- ${what} ${mark} ---\n${text}\n--- end ${mark} ---`;
 }
 
+/** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
   "Ask mode is read-only: switch to Agent mode to start a feature or answer a gate";
 
@@ -322,11 +322,33 @@ export interface BrainResult {
   readonly cost_usd: number;
   readonly is_error: boolean;
   readonly error: string | null;
-  /**
-   * Tokens of the run: input (uncached), cache_read, cache_write (of which cache_write_1h
-   * kept for an hour), output, and context = the prompt of its last model call.
-   */
-  readonly usage: Readonly<Record<string, number>>;
+  /** `{}` when the provider reported no token counts */
+  readonly usage: Partial<Usage>;
+}
+
+/**
+ * Tokens of a run: input (uncached), cache_read, cache_write (of which cache_write_1h kept
+ * for an hour), output, and context = the prompt of its last model call.
+ */
+export interface Usage {
+  readonly input: number;
+  readonly cache_read: number;
+  readonly cache_write: number;
+  readonly cache_write_1h: number;
+  readonly output: number;
+  readonly context: number;
+}
+
+/** What one run cost, as its `result` trace line carries it (and the chat's cost line reads it). */
+export interface RunCost {
+  readonly cost_usd: number;
+  /** every token the run counted, input and output */
+  readonly tokens: number;
+  readonly duration_ms: number;
+  /** the prompt of the run's last model call: what an editor shows as used */
+  readonly context_tokens: number;
+  readonly output_tokens: number;
+  readonly is_error: boolean;
 }
 
 export function newBrainResult(

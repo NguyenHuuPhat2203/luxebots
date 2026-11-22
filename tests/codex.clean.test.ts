@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { CodexBrain } from "../src/codex.ts";
+import {
+  type BrainRequest,
+  newBrainRequest,
+  newFunction,
+  newSandboxPolicy,
+  newSubagent,
+} from "../src/domain.ts";
+import { tmpDir, withEnv } from "./helpers.ts";
+
+/** A fake `codex` that logs argv and the prompt, then reports one finished turn. */
+const FAKE = `
+const fs = require("node:fs");
+const stdin = fs.readFileSync(0, "utf8");
+fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), stdin }));
+console.log(JSON.stringify({ type: "thread.started", thread_id: "T1" }));
+console.log(JSON.stringify({ type: "turn.completed", usage: {} }));
+`;
+
+/** The prompt and argv codex got for `kw` on top of a plain read-only request. */
+async function sent(kw: Partial<BrainRequest>): Promise<{ argv: string[]; stdin: string }> {
+  const dir = tmpDir();
+  const script = path.join(dir, "fake_codex.js");
+  const logFile = path.join(dir, "log.json");
+  writeFileSync(script, FAKE, "utf8");
+  const request = newBrainRequest({
+    system_prompt: "SYS",
+    instruction: "INS",
+    cwd: dir,
+    model: "codex",
+    tools: ["Read"],
+    claude_code: false,
+    ...kw,
+  });
+  await withEnv({ FAKE_LOG: logFile }, () =>
+    new CodexBrain([process.execPath, script]).run(request),
+  );
+  return JSON.parse(readFileSync(logFile, "utf8"));
+}
+
+const NOTE = /\(Unavailable on this engine: ([^)]*)\.\)/;
+
+test("test_a_plain_request_carries_no_unavailable_note", async () => {
+  const { stdin } = await sent({});
+  assert.equal(stdin, "SYS\n\nINS");
+});
+
+test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", async () => {
+  const fn = newFunction({ name: "recall", description: "d", schema: {}, handler: async () => "" });
+  const { stdin } = await sent({
+    functions: [fn],
+    subagents: [newSubagent({ name: "review", description: "d", prompt: "p" })],
+    after_edits: ["review"],
+    max_turns: 12,
+    max_budget_usd: 1,
+    sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
+    cache_ttl: "1h",
+    follow_ups: async () => "more",
+    before_write: () => undefined,
+    before_stop: async () => null,
+  });
+  assert.equal(
+    stdin.match(NOTE)?.[1],
+    "tools recall; subagents review; after_edits; max_turns; max_budget_usd; sandbox; " +
+      "cache_ttl; follow_ups; before_write; before_stop",
+  );
+});
+
+test("test_an_effort_codex_does_not_take_is_not_passed_to_its_config", async () => {
+  const { argv } = await sent({ effort: 'x"\nsandbox_mode="danger-full-access' });
+  assert.ok(!argv.some((a) => a.startsWith("model_reasoning_effort")));
+  assert.ok(!argv.some((a) => a.includes("danger-full-access")));
+  assert.ok((await sent({ effort: "low" })).argv.includes('model_reasoning_effort="low"'));
+});

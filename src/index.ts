@@ -17,7 +17,8 @@ export {
   TechLeadAgent,
 } from "./agents.ts";
 export { Background } from "./background.ts";
-export { Brain, BrainError, ClaudeBrain, FakeBrain } from "./brain.ts";
+export { Brain, BrainError, FakeBrain } from "./brain.ts";
+export { ClaudeBrain } from "./claude.ts";
 export {
   type BrainRequest,
   type BrainResult,

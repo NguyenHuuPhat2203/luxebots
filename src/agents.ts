@@ -35,6 +35,7 @@ import type {
   Toolkit,
   Trace,
   TraceEvent,
+  Usage,
 } from "./domain.ts";
 import {
   asBugKind,
@@ -167,7 +168,7 @@ export abstract class Agent<T> {
   /** how long its conversation stays cached (`BrainRequest`) */
   cacheTtl: string | null = null;
   /** of its last run (`BrainResult.usage`) */
-  usage: Readonly<Record<string, number>> = {};
+  usage: Partial<Usage> = {};
   /** what the human types meanwhile */
   followUps: BrainRequest["follow_ups"] = null;
   /** see `BrainRequest.before_write` */

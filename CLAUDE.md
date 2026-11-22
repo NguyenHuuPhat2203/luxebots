@@ -13,7 +13,8 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher` and `unifiedDiff`.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports.
-- `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `ClaudeBrain`, `FakeBrain`.
+- `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
+- `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
 - `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
 - `sessions.ts`: `SessionStore` = (feature_id, role) → provider session id, so an agent resumes its conversation.
 - `memory.ts`: the project's memory as a typed graph in SQLite (`node:sqlite`), with the tools agents remember and recall with.

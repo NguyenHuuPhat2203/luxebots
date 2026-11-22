@@ -7,18 +7,16 @@ import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-a
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { isAbort, Queue } from "../src/aio.ts";
+import { BrainError, costLine, FakeBrain } from "../src/brain.ts";
 import {
-  BrainError,
   Budget,
   ClaudeBrain,
   Crew,
-  costLine,
-  FakeBrain,
   MCP_PREFIX,
   type QueryFn,
   sdkServer,
   traceMessage,
-} from "../src/brain.ts";
+} from "../src/claude.ts";
 import type { BrainRequest, TraceEvent } from "../src/domain.ts";
 import {
   newBrainRequest,

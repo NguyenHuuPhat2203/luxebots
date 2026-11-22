@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { RunCost } from "../domain.ts";
 import { asEventKind, type Event, type EventKind, type Json, pyDumps } from "./state.ts";
 
 /**
@@ -225,7 +226,8 @@ export class UiLog {
       if (m.type === "human") {
         c.title = c.title || (m.text ?? "").slice(0, 120);
       } else if (m.kind === "result" && m.role !== "router") {
-        c.cost_usd += m.input?.cost_usd ?? 0.0;
+        const cost: Partial<RunCost> = m.input ?? {};
+        c.cost_usd += cost.cost_usd ?? 0.0;
       }
     }
     return [...out.values()].sort((a, b) => b.updated - a.updated);

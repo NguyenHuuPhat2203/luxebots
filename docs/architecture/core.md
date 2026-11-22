@@ -37,8 +37,10 @@ classDiagram
 
 - `src/domain.ts`: Value objects: `Role` (7: lead, ba, ai, se, ui, qa, devops), `Task`, `BrainRequest/Result`, `Spec`, `Plan/PlanTask`, `Changeset`, `BugKind`, `Report`.
   - Phụ thuộc: không.
-- `src/brain.ts`: `Brain` + `ClaudeBrain` (adapter `@anthropic-ai/claude-agent-sdk`) + `FakeBrain`.
-  - Phụ thuộc: domain, home, SDK.
+- `src/brain.ts`: hợp đồng `Brain`, `BrainError`, `FakeBrain`, `costLine` và `resultEvent` (dòng `result` chung cho Claude và Codex). Không nạp SDK nào: test chỉ cần `FakeBrain` thì không phải nạp SDK, MCP SDK và ajv.
+  - Phụ thuộc: domain, settings.
+- `src/claude.ts`: `ClaudeBrain` (adapter `@anthropic-ai/claude-agent-sdk`), `Ledger` (chi phí từng session), các hook (`Budget`, `Crew`, `keep`, `stop`), MCP server trong process (`sdkServer`) và `traceMessage` (mỗi loại tin của SDK một hàm). Lỗi của SDK (Claude Code thoát giữa chừng) được bọc thành `BrainError` để `runAgent` thử lại như với Codex.
+  - Phụ thuộc: brain, domain, home, SDK.
 - `src/codex.ts`: `CodexBrain` (CLI `codex exec --json`, chỉ role đọc) + `WithCodex` (gửi mỗi lượt sang hãng mà model của nó chỉ), xem "Codex" trong [agents.md](agents.md).
   - Phụ thuộc: brain, checks, domain.
 - `src/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, role)`, channel = feature id hoặc `""` (lobby).
@@ -107,7 +109,7 @@ OOP: đóng gói (`Agent` giấu brain/session/budget sau `_`), trừu tượng 
 
 - `BrainRequest.tools` vừa **giới hạn** vừa **tự duyệt** tool (`tools` + `allowedTools` trong SDK). Agent đọc-only không bao giờ có `Edit/Write/Bash`.
 - Mọi agent có `max_turns` và `max_budget_usd`.
-  - `max_turns` là ngân sách mềm theo kiểu omp (2026-11-11, `Budget` trong `brain.ts`): agent chính gọi model đủ số lần đó thì kết quả tool kế tiếp kèm lời nhắc gói lại, một lần (PostToolUse hook; bỏ qua tool của subagent và `StructuredOutput`), và SDK dừng hẳn ở 1,5×.
+  - `max_turns` là ngân sách mềm theo kiểu omp (2026-11-11, `Budget` trong `claude.ts`): agent chính gọi model đủ số lần đó thì kết quả tool kế tiếp kèm lời nhắc gói lại, một lần (PostToolUse hook; bỏ qua tool của subagent và `StructuredOutput`), và SDK dừng hẳn ở 1,5×.
   - Subagent không spawn subagent (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`; mặc định Claude Code cho lồng 3 tầng).
   - Chạy thật với haiku: ngân sách 3, yêu cầu đọc 5 file → dừng sau 3 file, báo còn `d.txt`, `e.txt`, không lỗi; với depth 1, subagent còn `Read` nhưng mất `Agent`.
 - `session_id` luôn được lưu kể cả khi lỗi, để lần sau tiếp tục thay vì làm lại từ đầu.

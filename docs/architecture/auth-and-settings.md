@@ -20,7 +20,7 @@ Quay lại [core.md](core.md).
 
 (`src/auth.ts`):
 
-- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `options.env` của SDK, do `ClaudeBrain` dựng trong `src/brain.ts`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
+- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `options.env` của SDK, do `ClaudeBrain` dựng trong `src/claude.ts`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
 - Lệnh `/` trong ô chat (cùng `POST /api/lobby`) không tới agent: `/login` (hiện link OAuth), `/code <mã>`, `/status`, `/logout`, `/settings`, `/clear`, `/new`, `/compact`, `/delete <fid>`.
 - Nói với lead khi chưa login → 409.
 
@@ -72,7 +72,7 @@ Chat và lobby dùng cùng lựa chọn.
 
 - Claude Code tính chi phí của một session từ lúc nó bắt đầu: khi resume, `total_cost_usd` và cả `max_budget_usd` gồm mọi lượt trước (đo với CLI 2.1.322: ba lượt resume báo $0.000045, $0.000093, $0.000144; lượt resume với budget $0.0001 dừng `error_max_budget_usd`).
 - Trước đây mỗi lượt bị tính lại cả quá khứ (cột chi phí danh sách chat, `Feature.cost_usd`, dòng `$` trong VS Code) và một chat dài sẽ chết khi tổng vượt budget.
-- `ClaudeBrain` giữ tổng của từng session (`totals`, ghi ra `session_costs.json`): `BrainResult.cost_usd` và dòng `result` chỉ còn phần lượt này thêm vào (`since`), budget truyền cho CLI = tổng cũ + budget của lượt.
+- `ClaudeBrain` giữ tổng của từng session (`Ledger`, ghi ra `session_costs.json`): `BrainResult.cost_usd` và dòng `result` chỉ còn phần lượt này thêm vào (`since`), budget truyền cho CLI = tổng cũ + budget của lượt.
 - Session có trước sổ này: lượt đầu sau khi nâng cấp vẫn bị tính cả quá khứ một lần.
 
 ## Project theo workspace

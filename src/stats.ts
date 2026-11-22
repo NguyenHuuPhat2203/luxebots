@@ -7,7 +7,7 @@
  */
 
 import { pyRound } from "./compat.ts";
-import { Role } from "./domain.ts";
+import { Role, type Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { type Feature, type Json, State } from "./orchestrator/state.ts";
@@ -69,6 +69,10 @@ function k(tokens: number): string {
   return tokens >= 1e6 ? `${fixed(tokens / 1e6, 1)}M` : `${fixed(tokens / 1e3, 0)}k`;
 }
 
+/** A run's token counts (`{}` for one that reported none). */
+const usageOf = (run: Json): Partial<Usage> => run.usage ?? {};
+const counted = (run: Json): boolean => Object.keys(usageOf(run)).length > 0;
+
 // Cache prices in units of an uncached input token (Anthropic's prompt caching pricing).
 const WRITE_5M = 1.25;
 const WRITE_1H = 2.0;
@@ -80,13 +84,10 @@ const READ = 0.1;
  * session held), and whether an hour-long cache would have paid for itself here.
  */
 function cacheNumbers(features: Feature[]): Record<string, number> {
-  const runs = features
-    .flatMap((f) => f.runs)
-    .filter((r) => r.usage && Object.keys(r.usage).length > 0);
+  const runs = features.flatMap((f) => f.runs).filter(counted);
   if (runs.length === 0) return {};
   const tot = new Map<string, number>();
-  for (const r of runs)
-    for (const [name, n] of Object.entries(r.usage)) count(tot, name, n as number);
+  for (const r of runs) for (const [name, n] of Object.entries(usageOf(r))) count(tot, name, n);
   const t = (name: string): number => tot.get(name) ?? 0;
   const seen = t("input") + t("cache_read") + t("cache_write");
   if (!seen) return {};
@@ -100,11 +101,10 @@ function cacheNumbers(features: Feature[]): Record<string, number> {
     for (const r of f.runs) {
       const prev = last.get(r.role);
       last.set(r.role, r);
-      const usage = (u: Json | undefined) => u && Object.keys(u).length > 0;
-      if (!(r.resumed && prev && usage(prev.usage) && usage(r.usage))) continue;
+      if (!(r.resumed && prev && counted(prev) && counted(r))) continue;
       resumed += 1;
-      const held: number = prev.usage.context;
-      if (held && !(r.changed.length > 0) && r.usage.cache_write >= 0.8 * held) {
+      const held = usageOf(prev).context ?? 0;
+      if (held && !(r.changed.length > 0) && (usageOf(r).cache_write ?? 0) >= 0.8 * held) {
         cold += 1;
         rewritten += held;
         inHour += r.start - prev.at >= 300 && r.start - prev.at <= 3600 ? held : 0;
