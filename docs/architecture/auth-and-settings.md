@@ -50,7 +50,7 @@ Quay lại [core.md](core.md).
 (2026-11-22, `server.ts` `area`, `commands.settingsStatus`; chỉ admin, người khác nhận 403)
 
 - `GET /api/account` → `{logged_in, method: "subscription"|"api key"|"none", email, rate_limit}`: `method` từ `ClaudeAuth.usingApiKey()` và `logged_in`, `email` từ `auth.status()` khi đã đăng nhập. Không bao giờ có key.
-- `GET /api/settings` → `{roles: [{name, subagent, codex, model, effort}], models, efforts, cache}`.
+- `GET /api/settings` → `{roles: [{name, subagent, codex, model, effort}], models, efforts, cache}`; `codex` = role này được dùng Codex (role chỉ đọc, không phải coder hay subagent: cùng luật `/settings` áp), không phải "đang chạy trên Codex".
 - `POST` của mỗi route nhận `{command}` là cả dòng lệnh có `/` và trả `{reply, status}`: `/api/account` nhận `/login`, `/code`, `/logout`; `/api/settings` nhận `/settings`. Từ đầu khác thì 400. Lệnh chạy qua đúng `Commands.run` như ô chat; khác ở chỗ câu trả lời được thu lại (tham số `say` của `commands()`) thay vì đăng vào chat, nên không vào log.
 
 ## Quota

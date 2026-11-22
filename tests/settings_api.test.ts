@@ -60,6 +60,11 @@ test("test_get_of_each_area_has_its_shape", async () => {
     assert.deepEqual(Object.keys(s), ["roles", "models", "efforts", "cache"]);
     assert.ok(s.roles.some((r: Json) => r.name === "tech-lead" && !r.subagent));
     assert.ok(s.roles.some((r: Json) => r.name === "review" && r.subagent));
+    // `codex` = may use Codex (the /settings rule), not "is on Codex now"
+    const may = (name: string) => s.roles.find((r: Json) => r.name === name).codex;
+    assert.equal(may("tech-lead"), true);
+    assert.equal(may("software-engineer"), false);
+    assert.equal(may("review"), false);
     assert.deepEqual(Object.keys(s.roles[0]), ["name", "subagent", "codex", "model", "effort"]);
     assert.deepEqual(s.efforts, ["low", "medium", "high"]);
     assert.equal(s.cache, null);

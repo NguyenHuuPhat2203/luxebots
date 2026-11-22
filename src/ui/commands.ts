@@ -497,7 +497,7 @@ export function settingsStatus(s: Settings): {
 } {
   const row = (name: string, subagent: boolean) => {
     const { model, effort } = s.role(name);
-    return { name, subagent, codex: model !== null && isCodex(model), model, effort };
+    return { name, subagent, codex: !subagent && !CODER_ROLES.has(name as Role), model, effort };
   };
   return {
     roles: [
