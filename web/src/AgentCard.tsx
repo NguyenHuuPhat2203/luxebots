@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { subagentDone } from "./feed";
+import { agentInput, agentName, subagentDone, taskInput } from "./feed";
 import Icon from "./Icon";
 import Transcript from "./Transcript";
 import type { Trace } from "./types";
@@ -9,9 +9,9 @@ import type { Trace } from "./types";
  *  agents return an ack (input.async) at once: then only a terminal `task` ends the card. */
 function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trace }) {
   const [open, setOpen] = useState(false);
-  const input = (p.call.input ?? {}) as { subagent_type?: string; description?: string };
-  const name = input.subagent_type ?? "agent";
-  const status = (p.task?.input as { status?: string; last_tool?: string } | undefined) ?? {};
+  const input = agentInput(p.call);
+  const name = agentName(p.call);
+  const status = taskInput(p.task);
   const done = subagentDone(p.task, p.result);
   const failed = done && status.status !== undefined && status.status !== "completed";
   const summary = done ? (status.status === "completed" ? p.task?.text : p.result?.text) ?? "" : "";

@@ -1,17 +1,24 @@
 // What the transcript is made of: pure, no React and no DOM, so node checks it (tests/web_feed.test.ts).
-import type { Msg, Trace } from "./types.ts";
+import type { FeatureSummary } from "../../src/wire.ts";
+import { type AgentInput, FEEDS, type Msg, type ResultInput, type TaskInput, type Trace } from "./types.ts";
 
 /** Which subagents are lit in the team strip. */
 export type Activity = Record<string, "idle" | "running" | "done">;
 
 /** Subagent task statuses that end a run (TaskUpdated/TaskNotification). */
-const TERMINAL: Record<string, true> = { completed: true, failed: true, killed: true, stopped: true };
+export const TERMINAL: Record<string, true> = { completed: true, failed: true, killed: true, stopped: true };
+
+/** The `input` of a trace, read as the shape its kind carries: the one place that casts it. */
+export const agentInput = (t: Trace) => (t.input ?? {}) as AgentInput;
+export const taskInput = (t?: Trace) => (t?.input ?? {}) as TaskInput;
+export const resultInput = (t?: Trace) => (t?.input ?? {}) as ResultInput;
+/** The subagent an `Agent` call spawns. */
+export const agentName = (t: Trace) => agentInput(t).subagent_type ?? "agent";
 
 /** Whether a subagent's run is over: its `task` line says so, or its `Agent` call returned a result. A background
  *  agent returns an ack (`input.async`) at once: then only a terminal `task` ends it. */
 export function subagentDone(task?: Trace, result?: Trace): boolean {
-  const status = (task?.input as { status?: string } | undefined)?.status ?? "";
-  return Object.hasOwn(TERMINAL, status) || (!!result && (result.input as { async?: boolean } | null | undefined)?.async !== true);
+  return Object.hasOwn(TERMINAL, taskInput(task).status ?? "") || (!!result && resultInput(result).async !== true);
 }
 
 /** Append a batch to the transcript. Streaming model:
@@ -83,7 +90,7 @@ export function subagents(shown: readonly Msg[]) {
   for (const m of shown) {
     if (m.type !== "trace") continue;
     if (m.kind === "tool_use" && m.tool === "Agent" && m.call)
-      calls.set(m.call, (m.input as { subagent_type?: string } | undefined)?.subagent_type ?? "agent");
+      calls.set(m.call, agentName(m));
     if (m.parent) steps.set(m.parent, [...(steps.get(m.parent) ?? []), m]);
     else if (m.kind === "tool_result" && m.call && calls.has(m.call)) results.set(m.call, m);
     else if (m.kind === "task" && m.call) tasks.set(m.call, m);
@@ -113,4 +120,87 @@ export async function loadHistory(loaded: Set<string>, channel: string, get: typ
     loaded.delete(channel);
     return [];
   }
+}
+
+/** A dated line of a feed chat (inbox, routines): what the bell lists. */
+export type Note = { id: number; feature_id: string; text: string; at: number };
+export const isNote = (m: Msg): m is Msg & Note => m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
+
+/** 12000 → `12s`, 125000 → `2m05s`, 119600 → `2m00s`: the one duration format. */
+export const fmtSecs = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 100 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+};
+
+/** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line. */
+export type Run = { key: string; fid: string; role: string; rows: Trace[]; at: number };
+const SKIP: Record<string, true> = { delta: true, rate_limit: true, task: true };
+
+export function featureRuns(rows: Trace[]): Run[] {
+  const open = new Map<string, Run>();
+  const runs: Run[] = [];
+  for (const m of rows) {
+    if (SKIP[m.kind]) continue;
+    const k = `${m.feature_id}/${m.role}`;
+    let r = open.get(k);
+    if (!r) {
+      r = { key: `${k}#${m.id ?? runs.length}`, fid: m.feature_id, role: m.role, rows: [], at: m.id ?? Infinity };
+      open.set(k, r);
+      runs.push(r);
+    }
+    r.rows.push(m);
+    if (m.kind === "result") open.delete(k);
+  }
+  return runs;
+}
+
+/** The ids of the features a chat owns: their runs are drawn in that chat. */
+export const ownedFeatures = (features: readonly FeatureSummary[], chat: string) => features.filter((f) => f.chat === chat).map((f) => f.id);
+
+/** (= src/memory.ts PENDING_HEAD) the line a gate's text may end with: the memory kept if the human approves. */
+const PENDING_HEAD = "Memory (kept if you approve):";
+
+export type Item = Msg | Run;
+/** What the open chat shows, read off the transcript (`chatView`):
+ *  - `asks`: the live slip of every feature waiting at a gate, whichever chat is open;
+ *  - `items`: the chat's lines in order, with each feature run of this chat slotted in by row id;
+ *  - `slips`: the texts of this chat's gate slips (a run's result equal to one is shown by the slip);
+ *  - `steps`, `results`, `tasks`, `activity`: the subagents (see `subagents`);
+ *  - `turnCalls`, `turnResult`: the developer's current turn (after the last human line), whose Agent calls fan out in parallel;
+ *  - `leadBusy`: the developer is streaming or a subagent runs. */
+export interface ChatView {
+  asks: { f: FeatureSummary; ask: Extract<Msg, { type: "ask" }> }[];
+  items: Item[];
+  slips: Set<string>;
+  steps: Map<string, Trace[]>;
+  results: Map<string, Trace>;
+  tasks: Map<string, Trace>;
+  activity: Activity;
+  turnCalls: Trace[];
+  turnResult: Trace | undefined;
+  leadBusy: boolean;
+}
+
+export function chatView(msgs: readonly Msg[], features: readonly FeatureSummary[], selected: string): ChatView {
+  const asks = features.flatMap((f) => {
+    const w = f.waiting;
+    const ask = w && msgs.findLast((m): m is Extract<Msg, { type: "ask" }> => m.type === "ask" && m.feature_id === f.id && m.gate === w.gate && m.task_id === w.task_id);
+    return ask ? [{ f, ask }] : [];
+  });
+  const shown = msgs.filter((m) => m.feature_id === selected);
+  const { steps, results, tasks, top, activity } = subagents(shown);
+  const fids = ownedFeatures(features, selected);
+  const runs = featureRuns(msgs.filter((m): m is Trace => m.type === "trace" && fids.includes(m.feature_id)));
+  const slips = new Set(msgs.flatMap((m) => (m.type === "ask" && fids.includes(m.feature_id) ? [m.text.split(`\n\n${PENDING_HEAD}`)[0]] : [])));
+  const items: Item[] = [...top];
+  for (const r of runs) {
+    const at = items.findIndex((m) => !("rows" in m) && m.id !== undefined && m.id > r.at);
+    items.splice(at < 0 ? items.length : at, 0, r);
+  }
+  const turn = shown.slice(shown.findLastIndex((m) => m.type === "human") + 1);
+  const turnCalls = turn.filter((m): m is Trace => m.type === "trace" && m.kind === "tool_use" && m.tool === "Agent" && !!m.call && !m.parent);
+  const turnResult = turn.findLast((m): m is Trace => m.type === "trace" && m.kind === "result" && !m.parent);
+  const last = shown.findLast((m) => m.type === "trace");
+  const leadBusy = (last?.type === "trace" && last.role === "software-engineer" && last.kind === "delta") || Object.values(activity).includes("running");
+  return { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy };
 }

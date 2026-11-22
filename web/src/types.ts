@@ -1,3 +1,5 @@
+import type { StatusBody } from "../../src/wire.ts";
+
 export type Role =
   | "business-analyst" | "ai-engineer" | "software-engineer" | "ui-engineer"
   | "quality-assurance" | "devops-engineer" | "tech-lead" | "router";
@@ -35,6 +37,15 @@ export type Msg =
       id?: number;
     };
 export type Trace = Extract<Msg, { type: "trace" }>;
+/** What the `input` of a `tool_use` of the `Agent` tool carries. */
+export type AgentInput = { subagent_type?: string; description?: string };
+/** What the `input` of a `task` line (the CLI's subagent progress) carries. */
+export type TaskInput = { status?: string; last_tool?: string; total_tokens?: number; duration_ms?: number; tool_uses?: number };
+/** What the `input` of a `result` (a turn's end) or a `tool_result` carries. */
+export type ResultInput = { cost_usd?: number; duration_ms?: number; is_error?: boolean; tokens?: number; async?: boolean };
+/** What GET /api/status says about the requester: the project their UI shows, the ones they
+ *  can switch to, and (company server) who they are; `user: ""` is a personal install. */
+export type Me = Pick<StatusBody, "repo" | "repos" | "user">;
 /** The chat the inbox posts to (= src/inbox.ts INBOX_CHAT). */
 export const INBOX = "web:inbox";
 /** The chat the routines post to (= src/routines.ts ROUTINES_CHAT). */

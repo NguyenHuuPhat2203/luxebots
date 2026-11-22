@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Chibi, plate, type Pose } from "./chibi";
-import { fmtSecs, type Action, type Cue, type Label } from "./director";
+import type { Action, Cue, Label } from "./director";
+import { fmtSecs } from "../feed";
 import { AISLE, BACK, buildWorld, colorFor, type P, type Spot, type World } from "./world";
 
 type Step = { walk: P[]; to: Spot } | { pose: Pose; dur: number; laptop?: boolean; book?: boolean } | { remove: true } | { face: number };
@@ -47,8 +48,8 @@ const AT = new THREE.Vector3(0.4, 0.4, 0), FROM = new THREE.Vector3(0, 0.58, 0.8
 /** The office in WebGL with a 2D canvas over it for the labels (crisp text, and a label that would
  *  cover another moves up). Cues queue per figure; one loop advances the queues and draws both. */
 export class Stage {
-  readonly world: World = buildWorld();
-  readonly figures = new Map<string, Fig>();
+  private readonly world: World = buildWorld();
+  private readonly figures = new Map<string, Fig>();
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true });
   private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 600);
   private readonly controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -57,7 +58,6 @@ export class Stage {
   private t = 0; // seconds of animation so far
   private raf = 0;
   private quotaHit = false;
-  private dusk: boolean | null = null;
   private speakers: Chibi[] = []; // visible bubbles, oldest first
   private extra = new Map<string, string>(); // subagents beyond the row: fig id → role (ponytail: not promoted when a slot frees)
 
@@ -99,6 +99,11 @@ export class Stage {
 
   setQuotaHit(hit: boolean) {
     this.quotaHit = hit;
+  }
+
+  /** Evening (the dark theme) or day: the page's theme, passed in when it changes. */
+  setDusk(on: boolean) {
+    this.world.dusk(on);
   }
 
   /** Feed director cues. Same-kind busywork collapses into the queued one (5 reads = 1 trip). */
@@ -165,9 +170,7 @@ export class Stage {
     const z = desk.at.z + SUB_DZ;
     const home: Spot = sub ? { x: desk.at.x + SUB_DX[slot], z, yaw: 0, exit: { x: desk.at.x + 1.5, z } } : desk;
     const stand: Spot = { x: desk.x - 1.4, z: desk.z + 0.15, yaw: 0.35 };
-    const chibi = new Chibi(this.world.kit, role, colorFor(role), sub ? 0.8 : 1);
-    chibi.still = this.still;
-    chibi.seated = !sub;
+    const chibi = new Chibi(this.world.kit, role, colorFor(role), sub ? 0.8 : 1, this.still, !sub);
     const start = sub ? this.world.door : home;
     chibi.teleport(start, start.yaw);
     chibi.pose = sub ? "idle" : "sit";
@@ -235,7 +238,7 @@ export class Stage {
       if ("walk" in s) {
         f.at = s.to;
         next();
-        f.chibi.walk(s.walk, () => undefined);
+        f.chibi.walk(s.walk);
       } else if ("face" in s) {
         f.chibi.yaw = s.face;
         next();
@@ -248,20 +251,11 @@ export class Stage {
           f.started = true;
           f.chibi.pose = s.pose;
           f.wait = s.dur;
-          const desk = this.world.desks[f.role];
-          if (desk && !f.sub) {
-            desk.lid.emissive.set(s.laptop ? "#35b6ff" : "#000000");
-            desk.book.visible = !s.book;
-          }
+          if (!f.sub) this.world.deskBusy(f.role, { laptop: !!s.laptop, book: !!s.book });
         }
         f.wait -= dt;
         if (f.wait <= 0) next();
       }
-    }
-    const dusk = document.documentElement.dataset.theme === "dark"; // the dark theme sees the same office in the evening
-    if (dusk !== this.dusk) {
-      this.dusk = dusk;
-      this.world.dusk(dusk);
     }
     if (!this.still) this.world.drift(t);
     // quota hit: the room pulses red (reduced motion: steady)

@@ -1,4 +1,5 @@
-import type { Msg, Trace } from "../types";
+import { agentName, fmtSecs, resultInput, subagentDone, taskInput } from "../feed.ts";
+import type { Msg, Trace } from "../types.ts";
 
 export type Icon = "wait" | "error" | "think" | "done";
 /** Line under the name tag. `since` (ms epoch): ticking `· 12s`; `fade`: shown briefly, then gone. */
@@ -23,11 +24,6 @@ export type Cue = { fig: string; role: string; sub: boolean; action: Action };
 
 /** A role with no trace for this long (nothing in flight, no gate) stands up. */
 export const IDLE_MS = 20_000;
-/** 12000 → `12s`, 125000 → `2m05s`. */
-export const fmtSecs = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return s < 100 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
-};
 /** A path becomes its basename; anything else its first line, trimmed. */
 const short = (s: string) => {
   s = s.trim().split("\n")[0];
@@ -44,7 +40,6 @@ const WRITE: Record<string, true> = Object.fromEntries(
     "create_file", "create_directory", "edit_notebook_file", "vscode_edit", "vscode_write"].map((k) => [k, true as const]),
 );
 const GATE_ROLE: Record<string, string> = { spec: "business-analyst", plan: "tech-lead", change: "software-engineer", bugs: "quality-assurance", done: "devops-engineer" };
-const TERMINAL: Record<string, true> = { completed: true, failed: true, killed: true, stopped: true };
 const FAILED: Record<string, true> = { failed: true, killed: true };
 /** A gate waiting for the human; `task` tells the per-task change gates of one feature apart. */
 type Open = { fid: string; gate: string; task: string | null; role: string };
@@ -179,11 +174,9 @@ export class Director {
 
   private trace(m: Trace, out: Cue[], now: number) {
     if (m.kind === "rate_limit") return;
-    const input = m.input as { async?: boolean; is_error?: boolean; status?: string; cost_usd?: number; duration_ms?: number } | null | undefined;
     if (m.kind === "task") {
       if (!m.call || !this.calls.has(m.call)) return;
-      const st = input?.status ?? "";
-      if (TERMINAL[st]) this.leave(m.call, !!FAILED[st], out);
+      if (subagentDone(m)) this.leave(m.call, Object.hasOwn(FAILED, taskInput(m).status ?? ""), out);
       else if (m.text) {
         // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
         const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
@@ -228,7 +221,7 @@ export class Director {
         f.err = null;
         f.inflight.set(m.call ?? `#${f.inflight.size}`, { tool, text: short(m.text), at: now });
         if (tool === "Agent" && m.call) {
-          const name = (m.input as { subagent_type?: string } | undefined)?.subagent_type ?? "agent";
+          const name = agentName(m);
           this.calls.set(m.call, name);
           this.owners.set(m.call, fig);
           cue({ kind: "type" });
@@ -247,18 +240,22 @@ export class Director {
         cue({ kind: "write" });
         break;
       }
-      case "tool_result":
+      case "tool_result": {
+        const res = resultInput(m);
         if (m.call) f.inflight.delete(m.call);
-        if (input?.is_error) f.err = "tool";
-        if (!m.parent && m.call && this.calls.has(m.call) && input?.async !== true) this.leave(m.call, false, out);
+        if (res.is_error) f.err = "tool";
+        if (!m.parent && m.call && this.calls.has(m.call) && subagentDone(undefined, m)) this.leave(m.call, false, out);
         break;
-      case "result":
+      }
+      case "result": {
+        const res = resultInput(m);
         f.inflight.clear();
         f.thinking = false;
-        if (input?.is_error) f.err = "turn";
+        if (res.is_error) f.err = "turn";
         else f.done = true;
-        f.summary = `$${(input?.cost_usd ?? 0).toFixed(2)} · ${fmtSecs(input?.duration_ms ?? 0)}`;
+        f.summary = `$${(res.cost_usd ?? 0).toFixed(2)} · ${fmtSecs(res.duration_ms ?? 0)}`;
         break;
+      }
     }
     this.sync(fig, f, out);
   }

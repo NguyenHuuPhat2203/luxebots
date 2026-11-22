@@ -24,9 +24,8 @@ export function colorFor(name: string): string {
 export type P = { x: number; z: number };
 /** A place to stand, facing `yaw` (0 = toward the viewer). `exit`: step aside there before walking off. */
 export type Spot = P & { yaw: number; exit?: P };
-/** The seat behind a desk; `at` is the desk itself. The stage lights `lid` (the laptop) while the
- *  figure types and hides `book` (lying closed on the desk) while the figure reads it. */
-export type Desk = Spot & { at: P; lid: THREE.MeshLambertMaterial; book: THREE.Object3D };
+/** The seat behind a desk; `at` is the desk itself. */
+export type Desk = Spot & { at: P };
 type V3 = [number, number, number];
 
 /** Everything in the office is made of these: soft-edged shapes in flat matt colours. Geometries
@@ -146,6 +145,9 @@ export type World = {
   desks: Record<string, Desk>;
   /** Desk for any name: a role's own desk, else a guest desk built on first use. */
   deskFor: (name: string) => Desk;
+  /** What its figure does at the desk: the laptop's lid lights while it types (`laptop`), the closed book disappears from the
+   *  desk while it reads or writes in it (`book`). A role without a desk is ignored. */
+  deskBusy: (role: string, use: { laptop: boolean; book: boolean }) => void;
   shelf: Spot;
   door: Spot; // out on the garden path
   meeting: Spot[]; // places along the table's far side, centre first: gate holders each get their own
@@ -385,6 +387,7 @@ export function buildWorld(): World {
   const cloudX = clouds.map((g) => g.position.x);
 
   const desks: Record<string, Desk> = {};
+  const props: Record<string, { lid: THREE.MeshLambertMaterial; book: THREE.Object3D }> = {};
   const makeDesk = (x: number, z: number, name: string): Desk => {
     // the figure sits behind the desk, facing the room; the laptop's lid is what the room sees
     const g = group(x, 0, z), color = colorFor(name), lid = kit.own("#cdd6df");
@@ -402,7 +405,8 @@ export function buildWorld(): World {
     kit.rod(g, 0.07, 0.13, [0.62, 0.885, 0.12], "#ffffff");
     kit.ring(g, 0.04, 0.014, [0.7, 0.885, 0.12], "#ffffff");
     chair(0, -0.78, 0, color, g);
-    return { x, z: z - 0.7, yaw: 0, exit: { x: x + 1.5, z: z - 0.7 }, at: { x, z }, lid, book };
+    props[name] = { lid, book };
+    return { x, z: z - 0.7, yaw: 0, exit: { x: x + 1.5, z: z - 0.7 }, at: { x, z } };
   };
   for (const [role, [x, z]] of Object.entries(DESK_AT)) desks[role] = makeDesk(x, z, role);
   let guests = 0;
@@ -419,6 +423,12 @@ export function buildWorld(): World {
     kit,
     desks,
     deskFor,
+    deskBusy: (role, use) => {
+      const p = props[role];
+      if (!p) return;
+      p.lid.emissive.set(use.laptop ? "#35b6ff" : "#000000");
+      p.book.visible = !use.book;
+    },
     lamp,
     dusk,
     drift: (t) =>

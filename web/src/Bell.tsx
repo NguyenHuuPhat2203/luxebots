@@ -1,11 +1,10 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import type { Note } from "./feed";
 import Icon from "./Icon";
 import { ago, useDismiss } from "./shared";
 import type { Connections, FeatureSummary } from "../../src/wire.ts";
-import { FEEDS, type Msg, type Tab as SheetTab } from "./types";
+import { FEEDS, type Tab as SheetTab } from "./types";
 
-type Note = { id: number; feature_id: string; text: string; at: number };
-const isNote = (m: Msg): m is Msg & Note => m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
 const SHOWN = 8;
 const TABS = [
   ["need", "Needs you"],
@@ -19,12 +18,12 @@ type Row = { key: string; head: string; sub: string; when: string; fresh: boolea
  *  - Needs you: gates waiting for an answer (until answered), features that stopped on
  *    their own (until opened once) and strangers waiting for Allow on a chat app (`conns`;
  *    a click opens the Connections tab of Settings through `setSheet`).
- *  - For your info: what the inbox and the routines posted, unread until this tab has been
- *    looked at or their chat is the one on screen.
+ *  - For your info: what the inbox and the routines posted (`notes`, dated, oldest first), unread until this tab has
+ *    been looked at or their chat is the one on screen.
  *  - Done: the same things afterwards, and the features that were deployed.
  *  The number counts the first two. In the page only: nothing is raised on the host. */
 function Bell(p: {
-  subscribe: (fn: (m: Msg) => void) => () => void;
+  notes: Note[];
   features: FeatureSummary[];
   selected: string;
   onChat: (chat: string) => void;
@@ -32,26 +31,14 @@ function Bell(p: {
   conns: Connections | null;
   setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
 }) {
-  const [notes, setNotes] = useState<Note[]>([]);
+  const { notes } = p;
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
   const [acked, setAcked] = useState<string[]>(() => JSON.parse(localStorage.getItem("bell-ack") ?? "[]")); // stopped features opened once
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("need");
   const box = useRef<HTMLDivElement>(null);
+  const ids = useId();
   const last = notes.reduce((a, n) => Math.max(a, n.at), 0);
-
-  useEffect(() => {
-    for (const feed of FEEDS)
-      fetch(`/api/log?channel=${encodeURIComponent(feed)}`).then(async (r) => {
-        if (!r.ok) return;
-        const hist = ((await r.json()) as Msg[]).filter(isNote);
-        setNotes((live) => [...hist, ...live.filter((n) => !hist.some((h) => h.id === n.id))].sort((a, b) => a.at - b.at));
-      });
-    return p.subscribe((m) => {
-      if (m.type === "reset" && FEEDS.includes(m.feature_id)) setNotes((prev) => prev.filter((n) => n.feature_id !== m.feature_id));
-      else if (isNote(m)) setNotes((prev) => (prev.some((n) => n.id === m.id) ? prev : [...prev, m]));
-    });
-  }, [p.subscribe]);
 
   const read = useCallback(() => {
     setSeen(last);
@@ -112,9 +99,20 @@ function Bell(p: {
   };
   const unread = rows.need.length + rows.info.length;
   const empty = { need: "Nothing is waiting for you.", info: "Nothing new. Mail and routine reports show up here.", done: "Nothing yet." };
+  const tabId = (id: Tab) => `${ids}-tab-${id}`;
+  // arrow keys, Home and End move between the tabs (the tablist pattern); the tab chosen takes focus
+  const moveTab = (key: string) => {
+    const at = TABS.findIndex(([id]) => id === tab);
+    const to = key === "ArrowRight" ? at + 1 : key === "ArrowLeft" ? at - 1 : key === "Home" ? 0 : key === "End" ? TABS.length - 1 : null;
+    if (to === null) return false;
+    const next = TABS[(to + TABS.length) % TABS.length][0];
+    setTab(next);
+    box.current?.querySelector<HTMLElement>(`[id="${tabId(next)}"]`)?.focus();
+    return true;
+  };
 
   return (
-    <div className="bell" ref={box}>
+    <div className="pop" ref={box}>
       <button type="button"
         title="Notifications"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
@@ -129,32 +127,34 @@ function Bell(p: {
         {unread > 0 && <b>{unread > 9 ? "9+" : unread}</b>}
       </button>
       {open && (
-        <div className="bell-pop">
-          <div className="bell-tabs" role="tablist">
+        <div className="pop-panel">
+          <div className="bell-tabs" role="tablist" onKeyDown={(e) => moveTab(e.key) && e.preventDefault()}>
             {TABS.map(([id, label]) => (
-              <button type="button" key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+              <button type="button" key={id} id={tabId(id)} role="tab" aria-selected={tab === id} aria-controls={`${ids}-panel`} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
                 {label}
                 {id !== "done" && rows[id].length > 0 && <b>{rows[id].length}</b>}
               </button>
             ))}
           </div>
-          <ul className="bell-list">
-            {rows[tab].length === 0 && <li className="none">{empty[tab]}</li>}
-            {rows[tab].map((r) => (
-              <li key={r.key} className={r.fresh ? "new" : undefined}>
-                <button type="button"
-                  onClick={() => {
-                    close();
-                    r.open();
-                  }}
-                >
-                  <span>{r.head}</span>
-                  {r.sub && <small>{r.sub}</small>}
-                  <time>{r.when}</time>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div id={`${ids}-panel`} role="tabpanel" aria-labelledby={tabId(tab)}>
+            <ul className="pop-list">
+              {rows[tab].length === 0 && <li className="none">{empty[tab]}</li>}
+              {rows[tab].map((r) => (
+                <li key={r.key} className={r.fresh ? "new" : undefined}>
+                  <button type="button"
+                    onClick={() => {
+                      close();
+                      r.open();
+                    }}
+                  >
+                    <span>{r.head}</span>
+                    {r.sub && <small>{r.sub}</small>}
+                    <time>{r.when}</time>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
     </div>

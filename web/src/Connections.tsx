@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { ago, useLock, useResource, useRun } from "./shared";
+import { ago, TabStatus, useLock, useResource, useRun } from "./shared";
 import type { BotStatus, Connections as Conns, InboxStatus } from "../../src/wire.ts";
 
 /** What the card says of an app it knows: how to get a bot token, and how to reach the bot once it is on. Any other app gets the generic steps. */
@@ -31,7 +31,7 @@ export default function Connections(p: { conns: Conns; reload: () => void; fetch
   return (
     <div className="tab">
       {Object.keys(p.conns).length > 0 && (
-        <p className="conn-reach">Chat with the team from {Object.values(p.conns).map((s) => s.label).join(" or ")}. Strangers who write to the bot wait here until you allow them.</p>
+        <p className="note">Chat with the team from {Object.values(p.conns).map((s) => s.label).join(" or ")}. Strangers who write to the bot wait here until you allow them.</p>
       )}
       {Object.values(p.conns).map((s) => <AppCard key={s.app} s={s} reload={p.reload} />)}
       <InboxCard fetchInbox={p.fetchInbox} />
@@ -52,10 +52,10 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
     setToken("");
     run(`token ${t}`, "token");
   };
-  const note = reply && <p className="conn-reply">{reply}</p>;
+  const note = reply && <p className="note">{reply}</p>;
   if (!s.connected)
     return (
-      <section className="conn">
+      <section className="card">
         <h3>{s.label}</h3>
         <ol>
           {a.steps.map((step, i) => (
@@ -71,9 +71,9 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
       </section>
     );
   return (
-    <section className="conn">
+    <section className="card">
       <h3>{s.label} {s.name && <small>@{s.name}</small>}<small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small></h3>
-      <p className="conn-reach">
+      <p className="note">
         How to reach:{" "}
         {s.link ? <a href={s.link} target="_blank" rel="noreferrer">{s.link}</a> : "not known yet"}
         {a.reach}
@@ -81,7 +81,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
       <label><input type="checkbox" checked={s.on} disabled={!!busy} onChange={(e) => run(e.target.checked ? "on" : "off")} /> Bot</label>
       <label><input type="checkbox" checked={s.reports} disabled={!!busy} onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)} /> Reports</label>
       <h4>Waiting for you</h4>
-      <ul className="conn-list">
+      <ul className="card-list">
         {s.requests.length === 0 && <li className="none">Nobody is waiting.</li>}
         {s.requests.map((r) => (
           <li key={r.id}>
@@ -96,7 +96,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
         ))}
       </ul>
       <h4>Can talk</h4>
-      <ul className="conn-list">
+      <ul className="card-list">
         {s.allow.length === 0 && <li className="none">Nobody yet.</li>}
         {s.allow.map((u) => (
           <li key={u.id}>
@@ -114,7 +114,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
 
 /** Outlook inbox: its state (never the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
 function InboxCard(p: { fetchInbox: () => void }) {
-  const { data, error, load } = useResource<InboxStatus>("/api/inbox", 2000);
+  const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
   const [ids, setIds] = useState({ client: "", tenant: "" });
   const [skip, setSkip] = useState("");
@@ -148,9 +148,8 @@ function InboxCard(p: { fetchInbox: () => void }) {
     run(`/inbox slack ${u}`, "slack");
   };
   return (
-    <section className="conn">
+    <section className="card">
       <h3>Outlook inbox {data && <small>{source}{data.source && !data.on ? ", off" : ""}</small>}</h3>
-      {error && <p className="conn-reply">{error}</p>}
       {data && (
         <>
           <dl className="facts">
@@ -172,7 +171,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
             <button type="submit" disabled={!!busy}>{label("setup", "Setup")}</button>
           </form>
           <h4>Skipped senders</h4>
-          <ul className="conn-list">
+          <ul className="card-list">
             {data.skip.length === 0 && <li className="none">None.</li>}
             {data.skip.map((x) => (
               <li key={x}>
@@ -196,7 +195,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
           </form>
         </>
       )}
-      {reply && <p className="conn-reply">{reply}</p>}
+      <TabStatus error={error} loading={loading} reply={reply} />
     </section>
   );
 }

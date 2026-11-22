@@ -1,48 +1,40 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { GateHead, GateShots, shotsOf } from "./GateRecord";
 
-/** Gate slip: where the human signs off. Live it is one line (what + Approve/Reject); "details"
+/** Gate slip: where the human signs off. It is one line (what + Approve/Reject); "details"
  *  opens the agent's output and - for spec/plan - an editor whose JSON is sent as `output` and
  *  replaces the agent's version. A spec's open questions show as choices, the recommended one
  *  picked; a different pick goes out as the question's `answer`. The decision is a two-option
  *  picker (click, or ↑↓ + Enter when it has focus); Reject asks what to change (Enter sends,
- *  Esc goes back). In the transcript it is just the record. */
+ *  Esc goes back). The slip is stamped only once the server took the decision: when it refuses
+ *  (`onDecide` says false) the editor stays open as it was, to correct and send again.
+ *  In the transcript the gate is a GateRecord. */
 type Question = { question: string; options: string[]; recommended: number; answer?: string };
-/** The `data` of a done or bugs gate: screenshots QA took of the running app; `note` = the
- *  acceptance criterion a screenshot is the proof of, when it is one. */
-type Shots = { feature: string; shots: { name: string; note: string }[] };
-const TITLE: Record<string, string> = {
-  spec: "Spec ready",
-  plan: "Plan ready",
-  change: "Change ready to merge",
-  bugs: "Bugs found: confirm classification",
-  done: "All passed: deploy?",
-};
 
 export default function AskCard(p: {
   gate: string;
   fid?: string; // shown when the slip is docked for a feature other than the open one
   text: string;
   data?: object | null;
-  live: boolean;
-  onDecide: (approved: boolean, reason: string, output?: object) => void;
+  onDecide: (approved: boolean, reason: string, output?: object) => Promise<boolean>;
 }) {
   const [reason, setReason] = useState("");
   const qs: Question[] = p.gate === "spec" ? ((p.data as { questions?: Question[] } | null)?.questions ?? []) : [];
-  const seen = p.gate === "done" || p.gate === "bugs" ? (p.data as Shots | null) : null;
+  const seen = shotsOf(p.gate, p.data);
   const editable = p.gate === "spec" || p.gate === "plan";
   const [picked, setPicked] = useState(() => qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)));
   const [cur, setCur] = useState(0); // 0 Approve, 1 Reject
   const [rejecting, setRejecting] = useState(false);
   const picks = useRef<HTMLUListElement>(null);
+  const id = useId();
   // a new gate takes focus unless the human is mid-sentence in the composer
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on mount only; a gate that turns live later does not take focus
   useEffect(() => {
-    if (p.live && !document.querySelector<HTMLInputElement>("input.req")?.value) picks.current?.focus();
+    if (!document.querySelector<HTMLInputElement>("input.req")?.value) picks.current?.focus();
   }, []);
   const [done, setDone] = useState<null | boolean>(null);
-  const [open, setOpen] = useState(!p.live);
+  const [sending, setSending] = useState(false); // the decision is on its way: a second click waits
+  const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null); // null = not editing
-  const off = done !== null || !p.live;
   const parsed = (() => {
     if (edit === null) return undefined;
     try {
@@ -51,55 +43,42 @@ export default function AskCard(p: {
       return null; // invalid JSON
     }
   })();
-  const go = (a: boolean) => {
-    setDone(a);
+  const go = async (a: boolean) => {
+    if (sending) return;
     const answered = picked.some((x, i) => x !== qs[i].recommended)
       ? { ...p.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
       : undefined;
-    p.onDecide(a, a ? "" : reason.trim(), a ? (parsed ?? answered) : undefined);
+    setSending(true);
+    const taken = await p.onDecide(a, a ? "" : reason.trim(), a ? (parsed ?? answered) : undefined);
+    setSending(false);
+    if (taken) setDone(a);
   };
   const choose = (i: number) => (i === 0 ? parsed !== null && go(true) : setRejecting(true));
   const options = [edit !== null ? "Approve edited" : "Approve", "Reject"];
   return (
-    <div className={`ask${off ? " off" : ""}`}>
-      <div className="ask-title">
-        <span>
-          <span className="ask-gate">{p.fid ? `${p.fid} · ` : ""}{p.gate}</span>
-          {TITLE[p.gate] ?? "Your decision is needed"}
-        </span>
+    <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
+      <GateHead gate={p.gate} fid={p.fid}>
         {done !== null ? (
           <span className="ask-stamp">{done ? "Approved" : "Rejected"}</span>
         ) : (
-          !off && <button type="button" className="edit" onClick={() => setOpen(!open)}>{open ? "less" : "details"}</button>
+          <button type="button" className="edit" onClick={() => setOpen(!open)}>{open ? "less" : "details"}</button>
         )}
-      </div>
+      </GateHead>
       {open && (edit === null ? (
         <pre className="ask-text">{p.text}</pre>
       ) : (
-        <textarea className={`ask-edit${parsed === null ? " bad" : ""}`} value={edit} onChange={(e) => setEdit(e.target.value)} />
+        <textarea className={`ask-edit${parsed === null ? " bad" : ""}`} value={edit} onChange={(e) => setEdit(e.target.value)} aria-label="Edited JSON" />
       ))}
       {parsed === null && <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>}
-      {open && seen && (
-        <div className="ask-shots">
-          {seen.shots.map((s) => {
-            const src = `/api/features/${seen.feature}/shots/${s.name}`;
-            return (
-              <a key={s.name} href={src} target="_blank" rel="noreferrer" title="Open the screenshot">
-                <img src={src} alt={s.note || s.name} loading="lazy" />
-                <span>{s.note || s.name}</span>
-              </a>
-            );
-          })}
-        </div>
-      )}
-      {open && !off && p.data && editable && (
+      {open && seen && <GateShots seen={seen} />}
+      {open && done === null && p.data && editable && (
         <div className="ask-row">
           <button type="button" className="edit" onClick={() => setEdit(edit === null ? JSON.stringify(p.data, null, 2) : null)}>
             {edit === null ? "Edit" : "Discard edits"}
           </button>
         </div>
       )}
-      {!off && qs.length > 0 && (
+      {done === null && qs.length > 0 && (
         <ol className="ask-qs">
           {qs.map((q, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: questions have no id, and `picked` is kept by their place
@@ -119,12 +98,13 @@ export default function AskCard(p: {
           ))}
         </ol>
       )}
-      {!off && (rejecting ? (
+      {done === null && (rejecting ? (
         <input
           // biome-ignore lint/a11y/noAutofocus: the box opens on the human's Reject and its one field takes focus
           autoFocus
           className="ask-reject"
           placeholder="What should change? (Enter sends, Esc back)"
+          aria-label="What should change"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {
@@ -140,6 +120,7 @@ export default function AskCard(p: {
           tabIndex={0}
           ref={picks}
           aria-label="Decision"
+          aria-activedescendant={`${id}-${cur}`}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setCur(1 - cur); }
             if (e.key === "Enter") { e.preventDefault(); choose(cur); }
@@ -148,7 +129,7 @@ export default function AskCard(p: {
           {options.map((o, i) => (
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
             // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
-            <li key={o} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
+            <li key={o} id={`${id}-${i}`} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
               onMouseEnter={() => setCur(i)} onMouseDown={(e) => { e.preventDefault(); choose(i); }}>
               <b>{o}</b>
             </li>

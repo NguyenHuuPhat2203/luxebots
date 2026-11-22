@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { DAYS, KINDS, type Kind, routineLine, type When } from "./lines";
-import { useResource, useRun } from "./shared";
+import { TabStatus, useResource, useRun } from "./shared";
 import type { RoutineStatus } from "../../src/wire.ts";
 import { MODELS } from "./types";
 
@@ -14,7 +14,7 @@ const next = (r: RoutineStatus) => (r.paused || !r.next_run ? "none" : new Date(
 /** The project's scheduled runs, and the same `/routine …` lines the chat takes: Run now, Pause or Resume,
  *  Delete, a Slack webhook (kept only in the field until sent), and a form that builds an `add` line. */
 export default function Routines() {
-  const { data, error, load } = useResource<RoutineStatus[]>("/api/routines");
+  const { data, error, loading, load } = useResource<RoutineStatus[]>("/api/routines");
   const { busy, reply, run, label } = useRun("/api/routines", load);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [kind, setKind] = useState<Kind>("custom");
@@ -29,19 +29,16 @@ export default function Routines() {
     run(`/routine slack ${id} ${url}`, `slack ${id}`);
   };
   const add = async () => {
-    if (!ready) return;
-    await run(routineLine(kind, when, model, what), "add");
-    setWhat("");
+    if (ready && (await run(routineLine(kind, when, model, what), "add"))) setWhat("");
   };
   const set = (w: Partial<When>) => setWhen({ ...when, ...w });
   return (
     <div className="tab">
-      {error && <p className="tab-reply">{error}</p>}
-      {data && data.length === 0 && <p className="conn-reach">No routines yet.</p>}
+      {data && data.length === 0 && <p className="note">No routines yet.</p>}
       {data?.map((r) => (
-        <section key={r.id} className="conn">
+        <section key={r.id} className="card">
           <h3>{r.id} <small>{r.kind}</small>{r.paused && <small>paused</small>}</h3>
-          {r.kind !== "cleanup" && r.kind !== "memory" && <p className="conn-reach">{r.prompt}</p>}
+          {r.kind !== "cleanup" && r.kind !== "memory" && <p className="note">{r.prompt}</p>}
           <dl className="facts">
             <dt>Schedule</dt><dd>{r.when}</dd>
             <dt>Model</dt><dd>{r.model}</dd>
@@ -62,7 +59,8 @@ export default function Routines() {
           </form>
         </section>
       ))}
-      <section className="conn">
+      {data && (
+      <section className="card">
         <h3>Add routine</h3>
         <form className="add" onSubmit={(e) => { e.preventDefault(); add(); }}>
           <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
@@ -96,7 +94,8 @@ export default function Routines() {
           <button className="primary" type="submit" disabled={!!busy || !ready}>{label("add", "Add")}</button>
         </form>
       </section>
-      {reply && <p className="tab-reply">{reply}</p>}
+      )}
+      <TabStatus error={error} loading={loading} reply={reply} />
     </div>
   );
 }

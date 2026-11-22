@@ -69,16 +69,12 @@ function pill(c: C, free: Free, x: number, y: number, text: string, size: number
 export class Chibi {
   readonly group = new THREE.Group();
   pose: Pose = "idle";
-  speed = 2.4;
-  seated = true; // false: a visitor who reads/types standing beside a desk
-  /** prefers-reduced-motion: walks are jumps, poses are still frames, no bobbing/fades; the scene still updates. */
-  still = false;
+  private readonly speed = 2.4;
   tagged = true; // false: a neighbour in the same row already carries this name
   grow = 1; // the stage shrinks a visitor where the garden path ends
   yaw = 0; // the heading it turns toward
   private t = 0;
   private path: P[] = [];
-  private onArrive: (() => void) | null = null;
   private readonly rig = new THREE.Group(); // everything above the ground: lifts when seated, bobs when walking
   private readonly head = new THREE.Group();
   private readonly arms: THREE.Group[];
@@ -97,7 +93,9 @@ export class Chibi {
   private label: string | null = null;
   private labelUntil = Infinity;
 
-  constructor(kit: Kit, private readonly name: string, private readonly color: string, private readonly size = 1) {
+  /** `still` = prefers-reduced-motion: walks are jumps, poses are still frames, no bobbing/fades; the scene still updates.
+   *  `seated` false: a visitor who reads/types standing beside a desk. */
+  constructor(kit: Kit, private readonly name: string, private readonly color: string, private readonly size = 1, readonly still = false, readonly seated = true) {
     this.statusCanvas.width = this.statusCanvas.height = 96;
     const look = lookFor(name), { skin, hair, style } = look, robot = style === "robot";
     const g = this.rig, head = this.head, y = FACE;
@@ -186,17 +184,15 @@ export class Chibi {
     this.group.rotation.y = this.yaw = yaw;
   }
 
-  walk(path: P[], onArrive: () => void) {
+  walk(path: P[]) {
     if (this.still) {
       // no walking: jump to the destination
       const end = path.at(-1);
       if (end) this.group.position.set(end.x, 0, end.z);
       this.pose = "idle";
-      onArrive();
       return;
     }
     this.path = path.slice();
-    this.onArrive = onArrive;
     this.pose = "walk";
   }
 
@@ -282,8 +278,6 @@ export class Chibi {
       const target = this.path[0];
       if (!target) {
         this.pose = "idle";
-        this.onArrive?.();
-        this.onArrive = null;
       } else {
         const dx = target.x - at.x, dz = target.z - at.z, dist = Math.hypot(dx, dz), step = this.speed * dt;
         if (dist <= step) {

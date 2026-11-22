@@ -52,7 +52,7 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 - Tab ẩn nếu server không cho: trang chỉ hỏi `/api/status` một lần mỗi lần tải (`main.tsx`; 401 → `Login`) và chuyển body xuống `App`. Account và Models là tab của admin nên ẩn khi `admin` là false (`hiddenTabs` trong `types.ts`, không probe nữa); chỉ Routines còn probe `/api/routines` một lần, 403 hoặc 404 (company server) thì bỏ tab; Connections ẩn khi `GET /api/connections` là 404. Lệnh trơn mà tab của nó bị ẩn thì không mở gì mà gửi dòng trơn qua chat như trước (vd. `/status` của người không phải admin).
 - Tab chỉ gửi đúng dòng lệnh người ta gõ tay, không ghi vào chat, không ghi log. Dòng ghép từ form nằm ở `lines.ts` (`settingsLine`, `routineLine`; test `tests/web_lines.test.ts`).
-- Ô bí mật (API key, URL Slack): `type=password`, `autocomplete=off`, xoá trước khi gửi, không vào `localStorage`. Lỗi mạng thành dòng trả lời của tab (`shared.tsx` `useRun`), không ném lên console. Mỗi thẻ Telegram/Discord cũng chạy qua `useRun`: nút khoá tới khi có câu trả lời, lỗi của server (`error`) hiện dưới thẻ. Nút đang chạy bị khoá và hiện `working…` tới khi có trả lời.
+- Ô bí mật (API key, URL Slack): `type=password`, `autocomplete=off`, xoá trước khi gửi, không vào `localStorage`. Lỗi mạng hay lỗi của server thành dòng trả lời của tab (`useRun` dựng trên `call` của `shared.tsx`), không ném lên console. Mỗi thẻ Telegram/Discord cũng chạy qua `useRun`: nút khoá tới khi có câu trả lời, lỗi của server (`error`) hiện dưới thẻ. Nút đang chạy bị khoá và hiện `working…` tới khi có trả lời. Mỗi tab dưới đây kết thúc bằng một `TabStatus` (`shared.tsx`): lỗi tải, dòng `Loading…` khi chưa có dữ liệu, và câu trả lời của lệnh vừa chạy; đều là vùng `role=status` hoặc `alert`.
 - Account: đang đăng nhập hay không, bằng gì, email, quota. Chưa đăng nhập thì sau Use subscription hiện link đăng nhập (từ câu trả lời) và ô code. Không bao giờ hiện key.
 - Models: bảng mọi vai trò và subagent, ô model (mặc định, các model server cho, `codex` chỉ cho vai trò server báo `codex: true` = vai trò này được dùng Codex; model đang lưu mà không có trong danh sách vẫn hiện), ô effort (khoá khi model là mặc định, vì lệnh cần model), ô cache.
 - Connections: thẻ Telegram, Discord (như dưới đây) và thẻ **Outlook inbox**: nguồn (Microsoft, mock, chưa cài), hộp thư, giờ digest, số ngày giữ, Slack có hay không (không bao giờ URL), chi phí; nút Setup (client id, tenant id), Use mock, Sign in (mở trình duyệt trên máy chạy server), Turn on/off, Skip và Remove người gửi, Keep n ngày, Slack (password) và Off, **Fetch now** gửi `/inbox` vào chat `web:inbox` như gõ ở đó rồi chuyển sang chat đó (nút khoá vài giây sau mỗi lần bấm, tránh gửi đôi).
@@ -66,7 +66,20 @@ Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG
 
 **Menu ⋯ của chat** (`ChatList.tsx`): cạnh nút New chat, một popover cho chat đang mở; mỗi mục gửi qua chat như gõ ở đó: New session (`/new`), Compact (`/compact`), Clear history (`/clear`, hỏi `confirm`), Save as skill (`/learn`).
 
-Các popover (tìm, bộ nhớ, ⋯, chuông) đóng cùng một cách: bấm ra ngoài hoặc Esc (`useDismiss` trong `shared.tsx`, cùng chỗ với `ago`, `initialTheme` và `post`, đoạn POST JSON dùng chung).
+Các popover (tìm, bộ nhớ, ⋯, chuông, và nút phích cắm, bánh răng) dùng chung class `.pop` (nút + vùng chứa), `.pop-panel` (tấm bên dưới), `.pop-list` (danh sách); khối của tab Settings là `.card`, dòng chữ mờ của nó là `.note`, danh sách trong khối là `.card-list` (chữ trong chat vẫn là `.line.note`). Các popover đóng cùng một cách: bấm ra ngoài hoặc Esc (`useDismiss` trong `shared.tsx`, cùng chỗ với `ago`, `initialTheme`, `jsonInit`, `call` và `post`, `quotaText`, kiểu `Subscribe`).
+
+## Lỗi, cổng bị từ chối, trợ năng
+
+(2026-11-22)
+
+- **`call(url, init?)`** (`shared.tsx`) là cách trang nói với server: không bao giờ ném, trả `{ok: true, body}` hoặc `{ok: false, error}` (`error` của server; `error <status>` khi thân không phải JSON, như 500 dạng chữ; hay "The server did not answer."). `useRun`, `send`, `decide`, Memory, Search, đổi repo (hiện lỗi dưới ô chọn, vd. "unknown workspace"), `refresh` và `refreshChats` của `useFeed` đều dựng trên nó. Ngoại lệ: `useResource` (GET của tab, phân biệt 403/404), `Login` (cần mã 401) và luồng SSE.
+- **Quyết định bị từ chối**: `onDecide` của `AskCard` trả `Promise<boolean>` (đúng khi server nhận). Phiếu chỉ đóng dấu Approved/Rejected khi server nhận; khi server từ chối (vd. `400 invalid plan: …` cho kế hoạch sửa tay) lý do thành một dòng trong chat đang mở, phiếu và ô sửa giữ nguyên để sửa rồi gửi lại. Trong lúc chờ, bấm lần hai bị bỏ qua.
+- **Phiếu sống và bản ghi**: `AskCard` chỉ là phiếu sống (ở `gate-dock`); gate trong transcript là `GateRecord` (tiêu đề, nội dung, ảnh chụp), cùng dùng `GateHead` và `GateShots`.
+- **Memory**: lỗi của server hiện trong popover (`.pop-note`, `role=alert`); sửa file lỗi thì ô sửa và chữ đang gõ còn nguyên, chỉ đóng khi server nhận. Form Add của Routines chỉ xoá ô "what" khi lệnh chạy được.
+- **`App` / `Log`**: `App` giữ điều hướng (chat đang mở, cổng ở phía trước, Settings), hành động (`send`, `decide`) và bố cục; phần thuần của transcript là `chatView(msgs, features, selected)` trong `feed.ts` (`asks`, `items` với các lượt chạy của feature xen theo `id` dòng, `slips`, `steps`/`results`/`tasks`/`activity`, `turnCalls`, `turnResult`, `leadBusy`; test `tests/web_feed.test.ts`). `Log.tsx` giữ cuộn: dính đáy khi có dòng mới trừ khi người dùng cuộn lên, dính lại khi dòng cuối là của người, và nhảy tới dòng của kết quả tìm rồi nháy.
+- **`Sidebar({me, rate, children})`** chỉ dựng đầu panel; `App` đưa vào Search, Memory, nút phích cắm, nút bánh răng và chuông làm children. `ThemeToggle.tsx` tự giữ theme.
+- **Dạng của `input` một trace** (`TaskInput`, `ResultInput`, `AgentInput` trong `types.ts`) được đọc ở một chỗ: `agentName`, `agentInput`, `taskInput`, `resultInput` trong `feed.ts`; `TERMINAL`, `subagentDone` và `fmtSecs` (một cách ghi thời lượng: `12s`, `75s`, `2m05s`) cũng ở đó, và office (`director.ts`) dùng lại chúng.
+- **Trợ năng**: tablist của chuông có tabpanel và phím mũi tên, Home, End; palette lệnh là combobox (`aria-controls`, `aria-activedescendant`); danh sách quyết định của phiếu và hộp lệnh có `aria-activedescendant`; ô chọn chat và ô chọn workspace có `aria-label`; vùng `role=status` đọc dòng mới nhất của chat (câu của developer, kết quả, ghi chú) và cổng vừa tới; đóng Settings thì focus về nút bánh răng.
 
 ## Icon = asset
 
@@ -114,18 +127,18 @@ UI gộp delta theo (feature, role), tìm ngược dòng live gần nhất.
 ## Lịch sử
 
 Mọi message UI (trừ `delta`, `state`, `decision`) ghi bảng `log` trong `events.db` kèm `id`; `GET /api/log?channel=<chat hoặc fid>`.
-UI nạp một lần/kênh, dedupe theo `id` với SSE; lịch sử đứng trước tin live. Nạp lỗi (server khởi động lại, không phải 200, thân không phải JSON) thì gỡ dấu "đã nạp" của kênh, lần chọn kế tiếp hỏi lại. SSE, lịch sử và `refresh` nằm trong hook `useFeed()` (`useFeed.ts`); phần thuần (`merge`, `withHistory`, `loadHistory`, `subagents`, `subagentDone`, quy tắc "subagent đã xong" dùng chung cho `App`, `AgentCard`, `Dag`) nằm ở `feed.ts`, không React, kiểm bằng node (`tests/web_feed.test.ts`).
+UI nạp một lần/kênh, dedupe theo `id` với SSE; lịch sử đứng trước tin live. Nạp lỗi (server khởi động lại, không phải 200, thân không phải JSON) thì gỡ dấu "đã nạp" của kênh, lần chọn kế tiếp hỏi lại. SSE, lịch sử và `refresh` nằm trong hook `useFeed()` (`useFeed.ts`), nạp luôn lịch sử của mọi kênh trong `FEEDS` lúc bắt đầu và trả `notes` (các dòng có `at` của chúng, cũ trước) cho chuông; phần thuần (`merge`, `withHistory`, `loadHistory`, `subagents`, `subagentDone`, `chatView`, `isNote`, `fmtSecs`, quy tắc "subagent đã xong" dùng chung cho `App`, `AgentCard`, `Dag`, `director.ts`) nằm ở `feed.ts`, không React, kiểm bằng node (`tests/web_feed.test.ts`).
 Restart server không mất transcript.
 
 ## Chuông: hộp "cần anh"
 
-(2026-11-15, ba tab từ 2026-11-16; `web/src/Bell.tsx`, `App.tsx`, `Sidebar.tsx`)
+(2026-11-15, ba tab từ 2026-11-16; `web/src/Bell.tsx`, `App.tsx`; chuông nhận `notes` của `useFeed`, không tự tải lịch sử)
 
 Một chỗ cho mọi thứ đang muốn con người, dù đang mở chat nào. Chỉ nằm trong trang web, không có thông báo ở mức hệ điều hành.
 
 - **Needs you**: feature đang chờ ở cổng (`Feature.waiting` từ `GET /api/features`), được đếm cho tới khi cổng được trả lời;
   và feature tự dừng (`state: halted`, lý do ở `Feature.halted`), được đếm cho tới khi được mở một lần (`localStorage["bell-ack"]`).
-- **For your info**: ghi chú có `at` của các chat trong `FEEDS` (`web:inbox`, `web:routines`).
+- **For your info**: ghi chú có `at` của các chat trong `FEEDS` (`web:inbox`, `web:routines`; `notes` của `useFeed`).
   Chưa đọc cho tới khi tab này đã được nhìn rồi đóng danh sách, hoặc chat đó đang ở trên màn hình.
 - **Done**: ghi chú đã đọc, feature dừng đã mở, và feature đã `deployed`.
 - Mỗi yêu cầu của người lạ (từ `Connections`) là một dòng trong Needs you: "<name> wants to chat on <App>" kèm câu đầu; bấm thì mở tab Connections của Settings. Hết khi yêu cầu được Allow hoặc Ignore.

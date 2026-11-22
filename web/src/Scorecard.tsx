@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useLock, useResource, useRun } from "./shared";
+import { TabStatus, useLock, useResource, useRun } from "./shared";
 import type { ScorecardBody } from "../../src/wire.ts";
 
 const usd = (n: number, d = 2) => `$${n.toFixed(d)}`;
@@ -15,7 +15,7 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
   const d = s.deployed_means;
   return (
     <>
-      <section className="conn">
+      <section className="card">
         <h3>Features</h3>
         <dl className="facts">
           <dt>Total</dt><dd>{s.features}</dd>
@@ -28,7 +28,7 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
         </dl>
       </section>
       {s.weeks.length > 0 && (
-        <section className="conn">
+        <section className="card">
           <h3>By the week a feature started</h3>
           <table className="grid">
             <thead><tr><th>Week</th><th>Started</th><th>Deployed</th><th>Signed first time</th><th>Average cost</th></tr></thead>
@@ -45,7 +45,7 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
         </section>
       )}
       {s.first_answers.length > 0 && (
-        <section className="conn">
+        <section className="card">
           <h3>Signed the first time a human was asked</h3>
           <dl className="facts">
             {s.first_answers.map((a) => <Row key={`${a.gate}-${a.who}`} k={a.who ? `${a.gate}, ${a.who}` : a.gate} v={pct(a.signed, a.asked)} />)}
@@ -53,19 +53,19 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
         </section>
       )}
       {s.without_human.length > 0 && (
-        <section className="conn">
+        <section className="card">
           <h3>Gates that passed without a human</h3>
           <dl className="facts">{s.without_human.map((w) => <Row key={w.by} k={w.by} v={w.count} />)}</dl>
         </section>
       )}
       {s.failed_checks.length > 0 && (
-        <section className="conn">
+        <section className="card">
           <h3>Checks that failed on a coder's change</h3>
           <dl className="facts">{s.failed_checks.map((c) => <Row key={c.name} k={c.name} v={`${c.count} times`} />)}</dl>
         </section>
       )}
       {Object.keys(s.cache).length > 0 && (
-        <section className="conn">
+        <section className="card">
           <h3>Prompt cache</h3>
           <dl className="facts">{Object.entries(s.cache).map(([k, v]) => <Row key={k} k={KEYS[k] ?? k} v={v.toLocaleString()} />)}</dl>
         </section>
@@ -78,19 +78,18 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
  *  tab's route (one small model call, it costs); Apply n goes to the open chat like typed text, so the
  *  chat's developer does it (`apply`). */
 export default function Scorecard(p: { apply: (n: number) => void }) {
-  const { data, error, load } = useResource<ScorecardBody>("/api/scorecard");
+  const { data, error, loading, load } = useResource<ScorecardBody>("/api/scorecard");
   const { busy, reply, run, label } = useRun("/api/scorecard", load);
   const [locked, lock] = useLock();
   return (
     <div className="tab">
-      {error && <p className="tab-reply">{error}</p>}
-      {data && (data.stats ? <Numbers s={data.stats} /> : <p className="conn-reach">No feature yet.</p>)}
+      {data && (data.stats ? <Numbers s={data.stats} /> : <p className="note">No feature yet.</p>)}
       {data && (
-        <section className="conn">
+        <section className="card">
           <h3>What keeps going wrong</h3>
-          <p className="conn-reach">The last report's proposals. Refresh asks the model again, which costs a little.</p>
-          {data.steer.length === 0 && <p className="conn-reach">No proposals yet.</p>}
-          <ul className="conn-list">
+          <p className="note">The last report's proposals. Refresh asks the model again, which costs a little.</p>
+          {data.steer.length === 0 && <p className="note">No proposals yet.</p>}
+          <ul className="card-list">
             {data.steer.map((x) => (
               <li key={x.n}>
                 <span>{x.n}. {x.kind}: {x.problem}</span>
@@ -103,7 +102,7 @@ export default function Scorecard(p: { apply: (n: number) => void }) {
           <button type="button" disabled={!!busy} onClick={() => run("/steer", "steer")}>{label("steer", "Refresh")}</button>
         </section>
       )}
-      {reply && <p className="tab-reply">{reply}</p>}
+      <TabStatus error={error} loading={loading} reply={reply} />
     </div>
   );
 }

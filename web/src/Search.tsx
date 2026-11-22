@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
-import { ago, useDismiss } from "./shared";
+import { ago, call, useDismiss } from "./shared";
 import type { Chat, FeatureSummary, Hit } from "../../src/wire.ts";
 
 /** The snippet with each match in <mark> (case-insensitive, any script). */
@@ -33,8 +33,8 @@ export default function Search(p: { chats: Chat[]; features: FeatureSummary[]; o
     if (text.length < 2) return setHits([]);
     let stale = false;
     const t = setTimeout(async () => {
-      const r = await fetch(`/api/search?q=${encodeURIComponent(text)}`);
-      if (r.ok && !stale) setHits(await r.json());
+      const r = await call<Hit[]>(`/api/search?q=${encodeURIComponent(text)}`);
+      if (r.ok && !stale) setHits(r.body);
     }, 250);
     return () => {
       stale = true;
@@ -51,15 +51,15 @@ export default function Search(p: { chats: Chat[]; features: FeatureSummary[]; o
   };
 
   return (
-    <div className="bell" ref={box}>
+    <div className="pop" ref={box}>
       <button type="button" title="Search chats" aria-label="Search chats" aria-expanded={shown} onClick={() => (shown ? close() : setShown(true))}>
         <Icon name="search" />
       </button>
       {shown && (
-        <div className="bell-pop search">
+        <div className="pop-panel search">
           {/* biome-ignore lint/a11y/noAutofocus: the popover opens on the human's click and its one field takes focus */}
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search every chat and feature" aria-label="Search" />
-          <ul className="bell-list">
+          <ul className="pop-list">
             {q.trim().length >= 2 && hits.length === 0 && <li className="none">No match.</li>}
             {hits.map((h) => (
               <li key={h.id}>

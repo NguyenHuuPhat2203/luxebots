@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { applyBatch, loadHistory, resets, withHistory } from "./feed";
-import type { Me } from "./Sidebar";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
+import { call } from "./shared";
 import type { Chat, Connections, FeatureSummary, RateLimit, StatusBody } from "../../src/wire.ts";
-import { FEEDS, type Msg } from "./types";
+import { FEEDS, type Me, type Msg } from "./types";
 
 /** What the server says, kept current: the features, the chats, the chat apps, the quota, who asks (`me`) and the
  *  transcript of every channel the page has seen. The transcript is the server's log of a channel (`load`, once per
- *  channel) with what the SSE stream brings after it. `subscribe` hands out the raw stream for views that need
+ *  channel) with what the SSE stream brings after it; the feed chats (inbox, routines) load at the start, for the
+ *  bell's `notes` (their dated lines, oldest first). `subscribe` hands out the raw stream for views that need
  *  every event as it came (the office animates tool calls the transcript merges in place). `notify` adds a line
  *  only this page sees (a 409 from the server). */
 export function useFeed(status: StatusBody | null) {
@@ -21,12 +22,12 @@ export function useFeed(status: StatusBody | null) {
   const listeners = useRef(new Set<(m: Msg) => void>());
 
   const refresh = useCallback(async () => {
-    const r = await fetch("/api/features");
-    if (r.ok) setFeatures(await r.json());
+    const r = await call<FeatureSummary[]>("/api/features");
+    if (r.ok) setFeatures(r.body);
   }, []);
   const refreshChats = useCallback(async () => {
-    const r = await fetch("/api/chats");
-    if (r.ok) setChats(await r.json());
+    const r = await call<Chat[]>("/api/chats");
+    if (r.ok) setChats(r.body);
   }, []);
   const loadConns = useCallback(async () => {
     try {
@@ -46,6 +47,8 @@ export function useFeed(status: StatusBody | null) {
     });
   }, []);
   const notify = useCallback((channel: string, text: string) => setMsgs((p) => [...p, { type: "notify", feature_id: channel, text }]), []);
+  useEffect(() => FEEDS.forEach(load), [load]);
+  const notes = useMemo(() => msgs.filter(isNote).sort((a, b) => a.at - b.at), [msgs]);
 
   useEffect(() => {
     refresh();
@@ -90,5 +93,5 @@ export function useFeed(status: StatusBody | null) {
     };
   }, [refresh, refreshChats, loadConns]);
 
-  return { features, msgs, rate, me, chats, conns, subscribe, load, notify, loadConns };
+  return { features, msgs, notes, rate, me, chats, conns, subscribe, load, notify, loadConns };
 }

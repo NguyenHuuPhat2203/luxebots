@@ -23,11 +23,11 @@ Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D 
   - Agent → subagent đi từ lối vườn qua cửa, đứng trước bàn của role nó, `task` terminal → đi ra;
   - `ask` → cầm giấy ra bàn họp;
   - `state` sau review → `release` nod/shrug về bàn.
-- `stage.ts`: `WebGLRenderer` + `OrbitControls` (xoay, zoom), và một canvas 2D phủ lên trên cho nhãn (chữ nét, không qua texture). Hàng đợi hành vi per figure (gộp cùng loại, tối đa 6); đường đi theo lối trống gần hơn trong hai lối (`AISLE` phía trước, `BACK` dọc tường sau) và cột trống bên phải mỗi bàn. `resize` lùi camera cho vừa phòng, giữ nguyên góc nhìn.
+- `stage.ts`: `WebGLRenderer` + `OrbitControls` (xoay, zoom), và một canvas 2D phủ lên trên cho nhãn (chữ nét, không qua texture). Hàng đợi hành vi per figure (gộp cùng loại, tối đa 6); đường đi theo lối trống gần hơn trong hai lối (`AISLE` phía trước, `BACK` dọc tường sau) và cột trống bên phải mỗi bàn. `resize` lùi camera cho vừa phòng, giữ nguyên góc nhìn. `world` và `figures` là private: ngoài `Stage` chỉ có `dispatch`, `resize`, `setQuotaHit`, `setDusk(on)` và `dispose`. Nắp laptop sáng và cuốn sách trên bàn do `world.deskBusy(role, {laptop, book})` đổi, không phải `Stage` sờ vào vật liệu. Theme tối đi vào bằng `setDusk`: `Office.tsx` đọc `data-theme` của trang lúc mở và mỗi khi nó đổi (`MutationObserver`), không có vòng hỏi mỗi khung hình. `Chibi` nhận `still` (reduced motion) và `seated` làm tham số constructor; `walk(path)` không có callback.
 
 Office nhận **SSE thô** (`App.subscribe`), không phải transcript đã merge (tool_use thay dòng live tại chỗ nên không xuất hiện qua `msgs`).
 
-Check: `node src/office/director.check.ts` (chạy trong `web/`, cùng `npm run build`).
+Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `director.ts` dùng `TERMINAL`, `subagentDone`, `agentName`, `fmtSecs` của `web/src/feed.ts`, nên quy tắc "subagent đã xong" và cách ghi thời lượng chỉ có một bản). `npm run build` trong `web/` kiểm kiểu phần còn lại.
 
 Đã chạy thật 2026-11-17 (trình duyệt, cue giả lập qua `Director`): lead ra kệ lấy sách → về đọc; SE/QA gõ laptop sáng; subagent vào cửa, xếp hàng trước bàn, `+N` khi quá 4; BA và tech-lead cầm giấy ra bàn họp mỗi người một chỗ; theme tối; quota đỏ; reduced motion nhảy thẳng tới chỗ. Khoảng 390 nghìn tam giác mỗi khung (cả lượt đổ bóng).
 

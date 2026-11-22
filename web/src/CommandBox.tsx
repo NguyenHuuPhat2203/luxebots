@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Icon from "./Icon";
 import { ROLES } from "./types";
 
@@ -39,9 +39,11 @@ export default function CommandBox(p: { box: Box; features: string[]; waiting: W
   const [cur, setCur] = useState(0);
   const [value, setValue] = useState("");
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const id = useId();
   const { step } = stack[stack.length - 1];
   const opts = step.options ?? [];
-  useEffect(() => { if (!step.input) box.current?.focus(); }, [step]);
+  useEffect(() => { if (!step.input) (list.current ?? box.current)?.focus(); }, [step]); // the list takes the keys; its Escape and Enter bubble to the box
 
   const back = () => {
     setCur(0);
@@ -95,11 +97,11 @@ export default function CommandBox(p: { box: Box; features: string[]; waiting: W
         />
       ) : opts.length ? (
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the box's own onKeyDown moves the choice
-        <ul className="picks" role="listbox">
+        <ul className="picks" role="listbox" tabIndex={0} ref={list} aria-label={step.title} aria-activedescendant={`${id}-${cur}`}>
           {opts.map((o, i) => (
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
             // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the box's keys choose
-            <li key={o.label} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
+            <li key={o.label} id={`${id}-${i}`} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""}
               onMouseEnter={() => setCur(i)} onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
               <b>{o.label}</b>
               {o.hint && <span>{o.hint}</span>}

@@ -1,0 +1,337 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type Cue, Director } from "../web/src/office/director.ts";
+import type { Msg, Trace } from "../web/src/types.ts";
+
+const SE = "software-engineer";
+const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): Msg =>
+  ({ type: "trace", feature_id: "f", role: SE, kind, text: "", ...extra }) as Msg;
+const ask = (feature_id: string, gate: string, task_id: string | null = null): Msg => ({
+  type: "ask",
+  feature_id,
+  gate,
+  text: "",
+  task_id,
+});
+const state = (feature_id: string, s: string): Msg => ({
+  type: "state",
+  feature_id,
+  state: s,
+  cost_usd: 0,
+  chat: null,
+});
+const decision = (
+  feature_id: string,
+  gate: string,
+  approved: boolean,
+  task_id: string | null = null,
+): Msg => ({ type: "decision", feature_id, gate, task_id, approved });
+
+/** The walking cues only; markers, labels and idle cues are checked on their own. */
+const work = (cs: Cue[]) => cs.filter((c) => !["status", "label", "idle"].includes(c.action.kind));
+/** [fig, icon|label|idle] of the status, label and idle cues, nothing else. */
+const marks = (cs: Cue[]) =>
+  cs.flatMap<unknown[]>((c) =>
+    c.action.kind === "status"
+      ? [[c.fig, "icon", c.action.icon]]
+      : c.action.kind === "label"
+        ? [[c.fig, "label", c.action.label]]
+        : c.action.kind === "idle"
+          ? [[c.fig, "idle", c.action.on]]
+          : [],
+  );
+const flow = (...ms: Msg[]): unknown[][] =>
+  work(new Director().direct(ms)).map((c) => [
+    c.fig,
+    c.action.kind === "release" ? c.action.approved : c.action.kind,
+  ]);
+
+test("test_tools_become_walking_cues_and_a_subagent_enters_and_leaves", () => {
+  const d = new Director();
+  const direct = (b: Msg[]) => work(d.direct(b));
+  const kinds = (b: Msg[]) => direct(b).map((c) => c.action.kind);
+  // Read -> fetch (shelf trip); Edit -> write; Bash -> type
+  assert.deepEqual(kinds([t("tool_use", { tool: "Read" })]), ["fetch"]);
+  assert.deepEqual(kinds([t("tool_use", { tool: "Edit" })]), ["write"]);
+  assert.deepEqual(kinds([t("tool_use", { tool: "Bash" })]), ["type"]);
+  // VS Code Copilot tool names
+  assert.deepEqual(kinds([t("tool_use", { tool: "read_file" })]), ["fetch"]);
+  assert.deepEqual(kinds([t("tool_use", { tool: "replace_string_in_file" })]), ["write"]);
+
+  // A writer spawns a subagent: it types, a sub figure enters; its steps are attributed to it.
+  const spawn = direct([
+    t("tool_use", { tool: "Agent", call: "c1", input: { subagent_type: "review" } }),
+  ]);
+  assert.deepEqual(
+    spawn.map((c) => [c.fig, c.action.kind]),
+    [
+      [SE, "type"],
+      ["sub:c1", "enter"],
+    ],
+  );
+  const step = direct([t("tool_use", { tool: "Read", parent: "c1" })]);
+  assert.deepEqual(
+    step.map((c) => [c.fig, c.role, c.sub, c.action.kind]),
+    [["sub:c1", "review", true, "fetch"]],
+  );
+  // Async launch ack (input.async) does not end it; a terminal task does.
+  assert.deepEqual(
+    direct([t("tool_result", { call: "c1", text: "ack", input: { async: true } })]),
+    [],
+  );
+  assert.deepEqual(kinds([t("task", { call: "c1", input: { status: "completed" } })]), ["leave"]);
+});
+
+test("test_a_subagent_whose_call_returns_a_plain_result_leaves", () => {
+  const d = new Director();
+  d.direct([t("tool_use", { tool: "Agent", call: "c1", input: { subagent_type: "review" } })]);
+  const out = work(d.direct([t("tool_result", { call: "c1", text: "done" })]));
+  assert.deepEqual(
+    out.map((c) => [c.fig, c.action.kind]),
+    [["sub:c1", "leave"]],
+  );
+});
+
+test("test_a_gate_sends_its_role_to_the_table_and_a_decision_releases_it", () => {
+  // ask sends the role to the table; a decision releases it (approved picks nod/shrug)
+  assert.deepEqual(flow(ask("a", "spec")), [["business-analyst", "gate"]]);
+  assert.deepEqual(flow(ask("a", "spec"), decision("a", "spec", false)), [
+    ["business-analyst", "gate"],
+    ["business-analyst", false],
+  ]);
+  assert.deepEqual(flow(ask("a", "plan"), decision("a", "plan", true)), [
+    ["tech-lead", "gate"],
+    ["tech-lead", true],
+  ]);
+  assert.deepEqual(flow(ask("a", "change", "T1"), decision("a", "change", true, "T1")), [
+    [SE, "gate"],
+    [SE, true],
+  ]);
+  assert.deepEqual(flow(ask("a", "bugs"), decision("a", "bugs", true)), [
+    ["quality-assurance", "gate"],
+    ["quality-assurance", true],
+  ]);
+  // a state message alone (pushed on every feature event) never closes a gate; neither does a
+  // decision for another gate or task
+  assert.deepEqual(
+    flow(
+      ask("a", "bugs"),
+      state("a", "executing"),
+      state("a", "qa"),
+      decision("a", "spec", true),
+      decision("a", "bugs", true, "T9"),
+    ),
+    [["quality-assurance", "gate"]],
+  );
+});
+
+test("test_two_gates_free_their_own_figure_only_and_one_figure_waits_for_its_last_gate", () => {
+  // two features, two gates: each decision frees its own figure only
+  assert.deepEqual(flow(ask("a", "spec"), ask("b", "plan"), decision("b", "plan", true)), [
+    ["business-analyst", "gate"],
+    ["tech-lead", "gate"],
+    ["tech-lead", true],
+  ]);
+  // two gates for one figure (two features, or two change tasks): it stays at the table until the last is decided
+  assert.deepEqual(flow(ask("a", "plan"), ask("b", "plan"), decision("a", "plan", true)), [
+    ["tech-lead", "gate"],
+  ]);
+  assert.deepEqual(
+    flow(
+      ask("a", "plan"),
+      ask("b", "plan"),
+      decision("a", "plan", true),
+      decision("b", "plan", false),
+    ),
+    [
+      ["tech-lead", "gate"],
+      ["tech-lead", false],
+    ],
+  );
+  assert.deepEqual(
+    flow(
+      ask("a", "change", "T1"),
+      ask("a", "change", "T2"),
+      decision("a", "change", true, "T1"),
+      decision("a", "change", true, "T2"),
+    ),
+    [
+      [SE, "gate"],
+      [SE, true],
+    ],
+  );
+});
+
+test("test_a_halted_or_wiped_feature_frees_whoever_waits_on_it", () => {
+  assert.deepEqual(flow(ask("a", "done"), state("a", "halted")), [
+    ["devops-engineer", "gate"],
+    ["devops-engineer", false],
+  ]);
+  assert.deepEqual(flow(ask("a", "spec"), { type: "reset", feature_id: "a" }), [
+    ["business-analyst", "gate"],
+    ["business-analyst", false],
+  ]);
+});
+
+test("test_markers_and_labels_are_cues_on_change_only", () => {
+  const x = new Director();
+  const at = (ms: number, ...m: Msg[]) => marks(x.direct(m, 1_000_000 + ms));
+  // thinking: the first delta shows it, the next hundred say nothing
+  assert.deepEqual(at(0, t("delta", { input: { start: true } })), [[SE, "icon", "think"]]);
+  assert.deepEqual(at(10, ...Array.from({ length: 100 }, () => t("delta", { text: "x" }))), []);
+  // a tool runs: no icon (the pose says it), a ticking label; deltas while it runs change nothing
+  assert.deepEqual(at(20, t("tool_use", { tool: "Edit", text: "src/app/app.py", call: "e1" })), [
+    [SE, "icon", null],
+    [SE, "label", { text: "Edit app.py", since: 1_000_020 }],
+  ]);
+  assert.deepEqual(at(30, t("delta", { text: "x" })), []);
+  // tool_result ok: label gone; the model streams again -> thinking
+  assert.deepEqual(at(40, t("tool_result", { call: "e1" })), [[SE, "label", null]]);
+  assert.deepEqual(at(50, t("delta")), [[SE, "icon", "think"]]);
+  // a failed tool: error stays through thinking, until the next tool_use
+  assert.deepEqual(
+    at(
+      60,
+      t("tool_use", {
+        tool: "Bash",
+        text: "npm run build --verbose --prefix packages/web",
+        call: "b1",
+      }),
+    ),
+    [
+      [SE, "icon", null],
+      [SE, "label", { text: "Bash npm run build --verbose…", since: 1_000_060 }],
+    ],
+  );
+  assert.deepEqual(at(70, t("tool_result", { call: "b1", input: { is_error: true } })), [
+    [SE, "icon", "error"],
+    [SE, "label", null],
+  ]);
+  assert.deepEqual(at(80, t("delta")), []);
+  assert.deepEqual(at(90, t("tool_use", { tool: "Read", text: "a.py", call: "r1" })), [
+    [SE, "icon", null],
+    [SE, "label", { text: "Read a.py", since: 1_000_090 }],
+  ]);
+  // turn end without error: done + cost line; the next trace clears both
+  assert.deepEqual(
+    at(
+      100,
+      t("tool_result", { call: "r1" }),
+      t("result", { input: { cost_usd: 0.0412, duration_ms: 31_400, is_error: false } }),
+    ),
+    [
+      [SE, "label", null],
+      [SE, "icon", "done"],
+      [SE, "label", { text: "$0.04 · 31s", fade: true }],
+    ],
+  );
+  assert.deepEqual(at(110, t("delta")), [
+    [SE, "icon", "think"],
+    [SE, "label", null],
+  ]);
+  // turn end with an error: error mark until the next trace of that figure
+  assert.deepEqual(
+    at(120, t("result", { input: { cost_usd: 0, duration_ms: 1000, is_error: true } })),
+    [
+      [SE, "icon", "error"],
+      [SE, "label", { text: "$0.00 · 1s", fade: true }],
+    ],
+  );
+  assert.deepEqual(at(130, t("delta")), [
+    [SE, "icon", "think"],
+    [SE, "label", null],
+  ]);
+  // an edit answered by a diff (no tool_result) is not left running
+  assert.equal(at(140, t("tool_use", { tool: "Edit", text: "b.py", call: "e2" })).length, 2);
+  assert.deepEqual(at(150, t("diff", { text: "@@" })), [[SE, "label", null]]);
+});
+
+test("test_waiting_for_the_human_beats_every_marker_until_the_gate_is_closed", () => {
+  const x = new Director();
+  const at = (ms: number, ...m: Msg[]) => marks(x.direct(m, ms));
+  assert.deepEqual(at(0, ask("a", "plan")), [["tech-lead", "icon", "wait"]]);
+  const TL = (kind: Trace["kind"], extra: Partial<Trace> = {}) =>
+    t(kind, { role: "tech-lead", ...extra });
+  // error and thinking hide behind the wait
+  assert.deepEqual(
+    at(1, TL("tool_result", { call: "z", input: { is_error: true } }), TL("delta")),
+    [],
+  );
+  assert.deepEqual(at(2, decision("a", "plan", true)), [["tech-lead", "icon", "error"]]);
+  assert.deepEqual(at(3, ask("a", "plan"), state("a", "halted")), [
+    ["tech-lead", "icon", "wait"],
+    ["tech-lead", "icon", "error"],
+  ]);
+  assert.deepEqual(at(4, ask("b", "plan"), { type: "reset", feature_id: "b" }), [
+    ["tech-lead", "icon", "wait"],
+    ["tech-lead", "icon", "error"],
+  ]);
+});
+
+test("test_subagents_have_their_own_marker_and_a_failed_one_marks_its_caller", () => {
+  const x = new Director();
+  const at = (ms: number, ...m: Msg[]) => x.direct(m, ms);
+  const agent = (call: string) =>
+    t("tool_use", { tool: "Agent", call, input: { subagent_type: "review" } });
+  at(0, agent("c1"));
+  const prog = at(
+    1,
+    t("task", { call: "c1", text: "reading files", input: { status: "running" } }),
+  );
+  assert.deepEqual(marks(prog), [["sub:c1", "label", { text: "reading files" }]]);
+  const failed = at(2, t("task", { call: "c1", input: { status: "failed" } }));
+  assert.deepEqual(marks(failed), [
+    [SE, "icon", "error"],
+    ["sub:c1", "icon", "error"],
+  ]);
+  assert.equal(failed.at(-1)?.action.kind, "leave");
+  at(3, agent("c2"));
+  assert.deepEqual(marks(at(4, t("task", { call: "c2", input: { status: "completed" } }))), []);
+});
+
+test("test_a_role_stands_up_after_twenty_seconds_of_silence_and_sits_on_any_trace", () => {
+  // not while a tool runs, not at a gate; any trace sits it back down
+  const x = new Director();
+  const at = (ms: number, ...m: Msg[]) => x.direct(m, ms);
+  assert.deepEqual(x.tick(100_000), []); // nobody has worked yet: nothing to stand up
+  at(1, t("tool_use", { tool: "Edit", text: "a.py", call: "e1" })); // waiting on VS Code's Keep/Undo: no tool_result
+  assert.deepEqual(x.tick(60_000), []);
+  at(61_000, t("tool_result", { call: "e1" }));
+  assert.deepEqual(x.tick(80_999), []);
+  assert.deepEqual(marks(x.tick(81_000)), [[SE, "idle", true]]);
+  assert.deepEqual(x.tick(90_000), []); // once
+  const back = at(95_000, t("tool_use", { tool: "Bash", text: "ls", call: "b" }));
+  assert.deepEqual(
+    back.slice(0, 2).map((c) => c.action.kind),
+    ["idle", "type"],
+  ); // stand-up undone before the work cue
+  // a gate holder never idles; after the decision the timer restarts
+  const y = new Director();
+  y.direct([t("text", { text: "hi" }), ask("a", "change", "T1")], 1);
+  assert.deepEqual(y.tick(500_000), []);
+  y.direct([decision("a", "change", true, "T1")], 500_000);
+  assert.deepEqual(y.tick(510_000), []);
+  assert.deepEqual(marks(y.tick(520_000)), [[SE, "idle", true]]);
+  // a stalled thinking mark goes when the figure stands up
+  const z = new Director();
+  z.direct([t("delta")], 1);
+  assert.deepEqual(marks(z.tick(20_001)), [
+    [SE, "idle", true],
+    [SE, "icon", null],
+  ]);
+});
+
+test("test_seated_desk_roles_stand_up_after_a_quiet_start_and_acting_keeps_them_down", () => {
+  const s = new Director();
+  s.seat([SE, "tech-lead"], 1); // a real clock never reads 0, the "none yet" mark
+  s.direct([t("text", { text: "hi" })], 10_000);
+  assert.deepEqual(s.tick(20_000), []);
+  assert.deepEqual(
+    s.tick(20_001).map((c) => [c.fig, c.action.kind]),
+    [["tech-lead", "idle"]],
+  );
+  assert.deepEqual(
+    s.tick(30_000).map((c) => [c.fig, c.action.kind]),
+    [[SE, "idle"]],
+  );
+});

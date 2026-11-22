@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
 import type { CommandRow } from "../../src/wire.ts";
 import { EFFORTS, MODELS, OPENS, type Opens } from "./types";
@@ -22,6 +22,7 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
   const [cur, setCur] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const palette = useId();
   const [commands, setCommands] = useState<CommandRow[]>([]);
   useEffect(() => void loadCommands(setCommands), []);
   useEffect(() => {
@@ -54,11 +55,11 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
       {box && <CommandBox key={box} box={box} features={p.features} waiting={p.waiting} run={(t) => p.onSend(t, pick)} close={() => { setBox(null); input.current?.focus(); }} />}
       {hits.length > 0 && (
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the input's onKeyDown moves the choice
-        <ul className="palette" role="listbox">
+        <ul className="palette" role="listbox" id={palette}>
           {hits.map(([c, args, about], i) => (
             // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
             // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the input's keys choose
-            <li key={c} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""} onMouseDown={(e) => { e.preventDefault(); choose(c); }}>
+            <li key={c} id={`${palette}-${i}`} role="option" aria-selected={i === cur} className={i === cur ? "cur" : ""} onMouseDown={(e) => { e.preventDefault(); choose(c); }}>
               <b>{c}</b><span>{args ? `${args} · ${about}` : about}</span>
             </li>
           ))}
@@ -73,6 +74,12 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
       </select>
       <input
         className="req"
+        role="combobox"
+        aria-label="Message"
+        aria-autocomplete="list"
+        aria-expanded={hits.length > 0}
+        aria-controls={palette}
+        aria-activedescendant={hits.length > 0 ? `${palette}-${cur}` : undefined}
         ref={input}
         value={text}
         placeholder="Ask the team, or type / for commands"

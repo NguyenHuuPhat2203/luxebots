@@ -24,7 +24,7 @@ export default function ChatList(p: { chats: Chat[]; selected: string; onSelect:
   const rows = p.chats.some((c) => c.id === p.selected) ? p.chats : [{ id: p.selected, title: "New chat", updated: Date.now() / 1000, cost_usd: 0, source: "web" as const }, ...p.chats];
   return (
     <div className="chats">
-      <select value={p.selected} onChange={(e) => p.onSelect(e.target.value)} title="Chat">
+      <select value={p.selected} onChange={(e) => p.onSelect(e.target.value)} title="Chat" aria-label="Chat">
         {rows.map((c) => (
           <option key={c.id} value={c.id}>
             {[NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28), c.source, c.updated ? ago(c.updated) : "", `$${c.cost_usd.toFixed(2)}`].filter(Boolean).join(" · ")}
@@ -32,14 +32,14 @@ export default function ChatList(p: { chats: Chat[]; selected: string; onSelect:
         ))}
       </select>
       <button type="button" onClick={p.onNew}>+ New chat</button>
-      <div className="bell" ref={box}>
+      <div className="pop" ref={box}>
         <button type="button" title="This chat" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Icon name="ellipsis" />
         </button>
         {menu && (
-          <div className="bell-pop menu">
+          <div className="pop-panel menu">
             {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the menu pattern on a list; each item is a real button */}
-            <ul className="bell-list" role="menu">
+            <ul className="pop-list" role="menu">
               {MENU.map((m) => (
                 <li key={m.text} role="none">
                   <button type="button"

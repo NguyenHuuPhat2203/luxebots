@@ -1,5 +1,5 @@
 import { settingsLine } from "./lines";
-import { useResource, useRun } from "./shared";
+import { TabStatus, useResource, useRun } from "./shared";
 import type { RoleSetting, SettingsStatus } from "../../src/wire.ts";
 
 const CACHES = ["default", "5m", "1h"];
@@ -9,7 +9,7 @@ const withCurrent = (list: string[], cur: string) => (list.includes(cur) || cur 
 
 /** Per-role model and effort, and the prompt cache's lifetime: each change sends the `/settings` line the chat takes. */
 export default function Models() {
-  const { data, error, load } = useResource<SettingsStatus>("/api/settings");
+  const { data, error, loading, load } = useResource<SettingsStatus>("/api/settings");
   const { busy, reply, run } = useRun("/api/settings", load);
   const row = (r: RoleSetting, d: SettingsStatus) => {
     const model = pick(r.model);
@@ -36,10 +36,9 @@ export default function Models() {
   };
   return (
     <div className="tab">
-      {error && <p className="tab-reply">{error}</p>}
       {data && (
         <>
-          <p className="conn-reach">Default means the model chosen in the composer. Codex only reads, so only roles that only read can use it.</p>
+          <p className="note">Default means the model chosen in the composer. Codex only reads, so only roles that only read can use it.</p>
           <table className="grid">
             <thead><tr><th>Role</th><th>Model</th><th>Effort</th></tr></thead>
             <tbody>{data.roles.map((r) => row(r, data))}</tbody>
@@ -53,8 +52,7 @@ export default function Models() {
           </label>
         </>
       )}
-      {busy && <p className="tab-reply">working…</p>}
-      {!busy && reply && <p className="tab-reply">{reply}</p>}
+      <TabStatus error={error} loading={loading} reply={busy ? "working…" : reply} />
     </div>
   );
 }

@@ -1,11 +1,9 @@
 import { useEffect, useRef } from "react";
 import type { RateLimit } from "../../../src/wire.ts";
-import type { Msg } from "../types";
+import type { Subscribe } from "../shared";
 import { Director } from "./director";
 import { ROLE_COLOR } from "./world";
 import { Stage } from "./stage";
-
-export type Subscribe = (fn: (m: Msg) => void) => () => void;
 
 /** The 3D office, filling its container. Raw SSE messages (not the merged transcript: `tool_use`
  *  replaces a live line in place there) flow through the Director; the Stage animates the cues. */
@@ -27,10 +25,16 @@ export default function Office(p: { subscribe: Subscribe; rate: RateLimit | null
     }, 1000);
     const ro = new ResizeObserver(() => s.resize());
     ro.observe(el);
+    // the dark theme sees the same office in the evening: the page's `data-theme` is passed on when it changes
+    const dusk = () => s.setDusk(document.documentElement.dataset.theme === "dark");
+    dusk();
+    const theme = new MutationObserver(dusk);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       clearInterval(quiet);
       unsubscribe();
       ro.disconnect();
+      theme.disconnect();
       s.dispose();
       stage.current = null;
     };

@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { subagentDone } from "./feed";
+import { agentInput, agentName, resultInput, subagentDone, taskInput } from "./feed";
 import type { TaskSummary } from "../../src/wire.ts";
 import type { Trace } from "./types";
 
@@ -70,7 +70,6 @@ export function DagView({ nodes }: { nodes: Node[] }) {
   );
 }
 
-type Usage = { status?: string; total_tokens?: number; duration_ms?: number; tool_uses?: number };
 const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
 /** The developer's current turn as a fan-out: developer → every subagent it spawned, in parallel.
@@ -78,13 +77,13 @@ const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
  *  total split by tokens (≈), since the CLI prices the turn as a whole. */
 export const LeadDag = memo(function LeadDag(p: { calls: Trace[]; tasks: Map<string, Trace>; results: Map<string, Trace>; turn?: Trace; busy: boolean }) {
   if (!p.calls.length) return null;
-  const turnCost = (p.turn?.input as { cost_usd?: number; tokens?: number } | undefined) ?? {};
+  const turnCost = resultInput(p.turn);
   const nodes: Node[] = [{ id: "developer", role: "software-engineer", depends_on: [], status: p.busy ? "running" : "done", meta: p.turn ? p.turn.text : "thinking…" }];
   for (const c of p.calls) {
     if (!c.call) continue; // every Agent call has an id; the type does not know
-    const name = (c.input as { subagent_type?: string } | undefined)?.subagent_type ?? "agent";
+    const name = agentName(c);
     const task = p.tasks.get(c.call);
-    const u = (task?.input as Usage | undefined) ?? {};
+    const u = taskInput(task);
     const done = subagentDone(task, p.results.get(c.call));
     const failed = done && !!u.status && u.status !== "completed";
     const parts: string[] = [];
@@ -94,7 +93,7 @@ export const LeadDag = memo(function LeadDag(p: { calls: Trace[]; tasks: Map<str
     nodes.push({
       id: c.call,
       role: name,
-      label: (c.input as { description?: string } | undefined)?.description ?? name,
+      label: agentInput(c).description ?? name,
       depends_on: ["developer"],
       status: failed ? "failed" : done ? "done" : "running",
       meta: parts.join("  ") || (done ? "done" : "running"),

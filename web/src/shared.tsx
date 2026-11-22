@@ -1,4 +1,9 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import type { RateLimit } from "../../src/wire.ts";
+import type { Msg } from "./types";
+
+/** The raw event feed of the stream: every message as it came; returns the stop. */
+export type Subscribe = (fn: (m: Msg) => void) => () => void;
 
 /** Plain text with http(s) URLs turned into links (login URL, PR links). */
 export function linkify(text: string) {
@@ -12,9 +17,31 @@ export function linkify(text: string) {
   );
 }
 
+/** A request init that sends `body` as JSON with `method`. */
+export const jsonInit = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+/** What a request came to: its JSON body, or the reason it has none (the server's `error`, else `error <status>`, else
+ *  that the server did not answer). */
+export type Called<T> = { ok: true; body: T } | { ok: false; error: string };
+
+/** The one way the page talks to the server: it never throws, and a refusal, a plain-text 500 and a dead server all
+ *  come back as `{ ok: false, error }` for the caller to show or act on. `T` is the body the route promises. */
+export async function call<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<Called<T>> {
+  try {
+    const r = await fetch(url, init);
+    const body = await r.json().catch(() => undefined);
+    if (r.ok && body !== undefined) return { ok: true, body: body as T };
+    return { ok: false, error: String((body as { error?: unknown } | undefined)?.error ?? `error ${r.status}`) };
+  } catch {
+    return { ok: false, error: "The server did not answer." };
+  }
+}
+
 /** POST `body` as JSON. */
-export const post = (url: string, body: unknown) =>
-  fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export const post = (url: string, body: unknown) => call(url, jsonInit("POST", body));
+
+/** The quota's share: `42%`, else its status when the server gave no number. */
+export const quotaText = (rl: RateLimit) => (rl.utilization != null ? `${Math.round(rl.utilization * 100)}%` : rl.status);
 
 /** How long ago a unix-seconds time was: `now`, `5m`, `3h`, `2d`. */
 export const ago = (t: number) => {
@@ -52,7 +79,8 @@ export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, cl
   }, [open, box]);
 }
 
-/** What a tab's GET said: its body, or why it has none (`gone`: 403 or 404, the server does not offer this tab). */
+/** What a tab's GET said: its body, or why it has none (`gone`: 403 or 404, the server does not offer this tab);
+ *  `loading` until it said either. */
 export function useResource<T>(url: string, every = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
@@ -73,7 +101,19 @@ export function useResource<T>(url: string, every = 0) {
     const t = setInterval(load, every);
     return () => clearInterval(t);
   }, [load, every]);
-  return { data, error, load };
+  return { data, error, loading: data === null && !error, load };
+}
+
+/** What a tab says under its content: why it has no data (`error`), that it is still asking (`loading`), the `reply` to
+ *  the last command. Each is a live region, so a screen reader hears it arrive. */
+export function TabStatus(p: { error: string; loading: boolean; reply: string }) {
+  return (
+    <>
+      {p.error && <p className="tab-reply" role="alert">{p.error}</p>}
+      {p.loading && <p className="tab-reply" role="status">Loading…</p>}
+      {p.reply && <p className="tab-reply" role="status">{linkify(p.reply)}</p>}
+    </>
+  );
 }
 
 /** A button that locks for `ms` after a click, so a double click sends once. */
@@ -90,23 +130,19 @@ export function useLock(ms = 4000) {
 }
 
 /** Runs command lines through a tab's route: `POST {command}` -> `{reply}`. One at a time (`busy` = the key of the
- *  running one, buttons lock until its answer), its `reply` shown under the tab; a network error is a reply, not a throw.
- *  `reload` runs after each. */
+ *  running one, buttons lock until its answer), its `reply` shown under the tab; a refusal or a dead server is a reply,
+ *  not a throw. `run` says whether the line worked. `reload` runs after each. */
 export function useRun(url: string, reload: () => void) {
   const [busy, setBusy] = useState("");
   const [reply, setReply] = useState("");
   const run = async (command: string, key = command) => {
-    if (busy) return;
+    if (busy) return false;
     setBusy(key);
-    try {
-      const r = await post(url, { command });
-      const body = await r.json().catch(() => ({}));
-      setReply(String(r.ok ? (body.reply ?? "") : (body.error ?? `error ${r.status}`)));
-    } catch {
-      setReply("The server did not answer.");
-    }
+    const r = await post(url, { command });
+    setReply(r.ok ? String(r.body.reply ?? "") : r.error);
     setBusy("");
     reload();
+    return r.ok;
   };
   /** Button text: `working…` while this key runs. */
   const label = (key: string, text: string) => (busy === key ? "working…" : text);

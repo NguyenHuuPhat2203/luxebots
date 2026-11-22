@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
-import { ago, post, useDismiss } from "./shared";
+import { ago, type Called, call, jsonInit, post, useDismiss } from "./shared";
 
 type File = { name: string; text: string; updated: number };
 type Fact = { id: number; text: string; about: string[]; by: string; source: string; stale: string[]; waiting: boolean };
@@ -17,27 +17,28 @@ export default function Memory(p: { ping: object | null }) {
   const [files, setFiles] = useState<File[]>([]);
   const [facts, setFacts] = useState<Fact[]>([]);
   const [edit, setEdit] = useState<{ name: string; text: string } | null>(null);
+  const [error, setError] = useState(""); // why the last call was refused, shown over the list
   const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
-    const r = await fetch("/api/memory");
-    if (!r.ok) return;
-    const body = await r.json();
-    setFiles(body.files);
-    setFacts(body.facts ?? []);
+    const r = await call<{ files: File[]; facts?: Fact[] }>("/api/memory");
+    if (!r.ok) return setError(r.error);
+    setFiles(r.body.files);
+    setFacts(r.body.facts ?? []);
   }, []);
-  const forget = async (id: number) => {
-    await post(`/api/memory/facts/${id}/forget`, {});
+  /** A change the human asked for: its refusal is shown and the list reloads; says whether it went through. */
+  const change = async (request: Promise<Called<unknown>>) => {
+    const r = await request;
+    setError(r.ok ? "" : r.error);
     load();
+    return r.ok;
   };
-  const drop = async (id: number) => {
-    if (!confirm(`Delete fact #${id} for good? Forget keeps it as history.`)) return;
-    await fetch(`/api/memory/facts/${id}`, { method: "DELETE" });
-    load();
-  };
+  const forget = (id: number) => change(post(`/api/memory/facts/${id}/forget`, {}));
+  const drop = (id: number) => confirm(`Delete fact #${id} for good? Forget keeps it as history.`) && change(call(`/api/memory/facts/${id}`, { method: "DELETE" }));
   const close = () => {
     setOpen(false);
     setEdit(null);
+    setError("");
   };
   useDismiss(open, box, close);
   useEffect(() => {
@@ -47,20 +48,14 @@ export default function Memory(p: { ping: object | null }) {
   }, [p.ping, load]);
 
   const save = async () => {
-    if (!edit) return;
-    await fetch(`/api/memory/${encodeURIComponent(edit.name)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: edit.text }) });
-    setEdit(null);
-    load();
+    if (edit && (await change(call(`/api/memory/${encodeURIComponent(edit.name)}`, jsonInit("PUT", { text: edit.text }))))) setEdit(null);
   };
   const remove = async () => {
-    if (!edit || !confirm(`Delete ${edit.name}? The agents will forget it.`)) return;
-    await fetch(`/api/memory/${encodeURIComponent(edit.name)}`, { method: "DELETE" });
-    setEdit(null);
-    load();
+    if (edit && confirm(`Delete ${edit.name}? The agents will forget it.`) && (await change(call(`/api/memory/${encodeURIComponent(edit.name)}`, { method: "DELETE" })))) setEdit(null);
   };
 
   return (
-    <div className="bell" ref={box}>
+    <div className="pop" ref={box}>
       <button type="button"
         title="What the agents remember"
         aria-label="Agent memory"
@@ -74,8 +69,9 @@ export default function Memory(p: { ping: object | null }) {
         <Icon name="book-open" />
       </button>
       {open && (
-        <div className="bell-pop memory">
+        <div className="pop-panel memory">
           <p className="pop-note">What the team remembers of this project: facts the agents and the gates recorded, and the auto memory's files.</p>
+          {error && <p className="pop-note" role="alert">{error}</p>}
           {edit ? (
             <div className="memory-edit">
               <strong>{edit.name}</strong>
@@ -87,7 +83,7 @@ export default function Memory(p: { ping: object | null }) {
               </div>
             </div>
           ) : (
-            <ul className="bell-list">
+            <ul className="pop-list">
               {facts.length > 0 && <li className="none">Facts</li>}
               {facts.map((f) => (
                 <li key={`fact-${f.id}`} className="fact">
