@@ -292,7 +292,8 @@ export function createApp(
   const chatHub: Hub = {
     current: () => current(""),
     projects: () => new Set(projects.values()),
-    command: (p, text, chat) => commands(p).run(text, chat, nothing),
+    // only the bridges call this: text typed in an app, not the web composer's
+    command: (p, text, chat) => commands(p).run(text, chat, nothing, true, true),
     known: () => known(""),
     switch: (ws) => use(projectFor("", ws)),
     loggedIn: () => auth.loggedIn(),

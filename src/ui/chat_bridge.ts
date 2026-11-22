@@ -20,7 +20,7 @@ import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/index.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
 import type { BotStatus } from "../wire.ts";
-import { refusal } from "./commands.ts";
+import { APP_ARGS, refusal } from "./commands.ts";
 import { Lines, type Msg } from "./lines.ts";
 import type { Project } from "./project.ts";
 
@@ -213,9 +213,9 @@ export abstract class ChatBridge<Id extends string | number> {
       await say("luxebots reads text and photos only");
       return;
     }
-    const refused = refusal(text);
+    const refused = this.refused(text);
     if (refused) {
-      await say(`luxebots: ${refused}, not ${this.label}: it would keep it on its servers.`);
+      await say(refused);
       return;
     }
     if (text.startsWith("/")) {
@@ -241,6 +241,12 @@ export abstract class ChatBridge<Id extends string | number> {
       ...(told ? { told: true } : {}),
     });
     if (!told) this.out(chat).turn = p.lobby.say(text, { chat, images });
+  }
+
+  /** What to tell a user whose `text` holds a secret (see `refusal`), or null when it holds none. */
+  protected refused(text: string): string | null {
+    const why = refusal(text);
+    return why && `luxebots: ${why}, not ${this.label}: it would keep it on its servers.`;
   }
 
   /** True for an allowed user. A stranger is kept as a request (once) and told so; a name is kept. */
@@ -540,10 +546,7 @@ export abstract class ChatBridge<Id extends string | number> {
       this.save();
       return `inbox digest and routine reports in ${this.label}: ${w[1]}`;
     }
-    return (
-      `usage: /${this.name} [token <bot token> | allow <user id> | deny <user id> |` +
-      " ignore <user id> | disconnect | on | off | reports on|off]"
-    );
+    return `usage: /${this.name} ${APP_ARGS}`;
   }
 
   /** `allow`, `deny` or `ignore` for one user id. */

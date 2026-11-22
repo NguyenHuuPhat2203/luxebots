@@ -40,6 +40,26 @@ class Matrix extends ChatBridge<string> {
     return { name: "bot", link: "" };
   }
   protected drop(): void {}
+  /** One message of the owner, as a transport would hand it to `receive`. */
+  async hear(text: string): Promise<void> {
+    await this.receive({
+      user: "7",
+      who: "Owner",
+      chat: "matrix:9",
+      text,
+      images: async () => [],
+      reply: async () => {},
+    });
+  }
+}
+
+/** The answer of `/logout` here: the real one would run `claude`. */
+const LOGOUT = "logged out (fake)";
+
+class LoggingOut extends FakeAuth {
+  override async logout(): Promise<string> {
+    return LOGOUT;
+  }
 }
 
 /** The two built-in apps and a third, made at the one place that builds them. */
@@ -48,13 +68,19 @@ async function withThree() {
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const home = path.join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  // the owner is allowed in Telegram (user 42) and Matrix (user 7)
+  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
+  writeFileSync(path.join(home, "matrix.json"), JSON.stringify({ token: "t", allow: ["7"] }));
   const brain = new FakeBrain();
   const project = buildProject(repo, brain, home);
+  let apps: ReadonlyMap<string, ChatBridge<string | number>> = new Map();
   const chats: MakeChats = (hub, note) => {
     const two = chatsFor(home, brain)(hub, note);
-    return { ...two, apps: new Map([...two.apps, ["matrix", new Matrix(home, hub)]]) };
+    apps = new Map([...two.apps, ["matrix", new Matrix(home, hub)]]);
+    return { ...two, apps };
   };
-  const server = await startServer(createApp(project, new FakeAuth(), brain, home, null, chats));
+  const server = await startServer(createApp(project, new LoggingOut(), brain, home, null, chats));
   const lobby = (text: string, chat = "") =>
     fetch(`${server.url}/api/lobby`, {
       method: "POST",
@@ -76,7 +102,7 @@ async function withThree() {
       project.channel.unsubscribe(q);
     }
   };
-  return { server, lobby, said };
+  return { server, lobby, said, apps };
 }
 
 test("test_a_third_app_is_listed_in_connections_and_in_the_palette", async () => {
@@ -120,20 +146,50 @@ test("test_a_third_apps_command_answers_in_the_chat_it_was_typed_in", async () =
   }
 });
 
-test("test_a_chat_app_chat_may_not_run_another_apps_command_or_logout", async () => {
+test("test_a_chat_app_bridge_refuses_logout_and_any_apps_command_typed_in_its_chat", async () => {
+  const { server, apps, said } = await withThree();
+  try {
+    const telegram = apps.get("telegram") as TelegramChat;
+    const matrix = apps.get("matrix") as Matrix;
+    const typed = (text: string) =>
+      telegram.handle({ message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text } });
+    const refused = (cmd: string, label: string) => [
+      `${cmd}: type it in the web UI (keys stay off ${label})`,
+    ];
+    assert.deepEqual(
+      await said("telegram:42", () => typed("/discord allow 42")),
+      refused("/discord", "Telegram"),
+    );
+    assert.deepEqual(
+      await said("telegram:42", () => typed("/logout")),
+      refused("/logout", "Telegram"),
+    );
+    assert.deepEqual(
+      await said("matrix:9", () => matrix.hear("/telegram allow 1")),
+      refused("/telegram", "Matrix"),
+    );
+    const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    assert.deepEqual(got.discord.allow, []);
+    assert.deepEqual(
+      got.telegram.allow.map((p: Json) => p.id),
+      ["42"],
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_web_input_into_an_app_chat_runs_the_command", async () => {
   const { server, lobby, said } = await withThree();
   try {
-    for (const [chat, cmd, label] of [
-      ["matrix:9", "/telegram allow 1", "Matrix"],
-      ["telegram:5", "/matrix allow 1", "Telegram"],
-      ["discord:5", "/logout", "Discord"],
-    ]) {
-      const got = await said(chat, () => lobby(cmd, chat));
-      assert.deepEqual(got, [
-        `${cmd.split(" ")[0]}: type it in the web UI (keys stay off ${label})`,
-      ]);
-    }
-    // the web chat is not an app's: the same command runs
+    // the sidebar lists app chats like any other: what the web types there is the owner's
+    assert.deepEqual(await said("telegram:123", () => lobby("/logout", "telegram:123")), [LOGOUT]);
+    await lobby("/discord allow 42", "telegram:123");
+    const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    assert.deepEqual(
+      got.discord.allow.map((p: Json) => p.id),
+      ["42"],
+    );
     const web = await said("", () => lobby("/matrix"));
     assert.ok(web[0].startsWith("Matrix @"), web[0]);
   } finally {

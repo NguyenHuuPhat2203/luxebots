@@ -29,7 +29,7 @@ import { chatSource, SEARCH, type UiLog } from "../uilog.ts";
 import type { CommandRow, SettingsStatus } from "../wire.ts";
 
 /** What every chat app's `/<name>` takes (`ChatBridge.command`). */
-const APP_ARGS =
+export const APP_ARGS =
   "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]";
 
 /** The palette row of a chat app's `/<name>`. */
@@ -240,15 +240,23 @@ export class Commands {
   /**
    * `chat` = the lobby chat the command was typed in (/clear, /new, /compact act on
    * it; /approve and /reject answer its gates); `kit` = the editor's tools when it
-   * was typed in one; `admin`: may run the `ADMIN` commands.
+   * was typed in one; `admin`: may run the `ADMIN` commands; `fromApp`: the text came
+   * through a chat app's bridge, where `/logout` and the apps' commands are refused (the web
+   * UI types into an app's chat too, and is the owner's).
    */
-  async run(text: string, chat = "", kit: Toolkit | null = null, admin = true): Promise<void> {
+  async run(
+    text: string,
+    chat = "",
+    kit: Toolkit | null = null,
+    admin = true,
+    fromApp = false,
+  ): Promise<void> {
     const [cmd, arg] = partition(text.trim());
     const say: Say = (t) => this.notify(chat, t);
 
     try {
       const source = chatSource(chat, this.chats.keys());
-      const origin = source === null ? undefined : this.chats.get(source);
+      const origin = fromApp && source !== null ? this.chats.get(source) : undefined;
       if (origin !== undefined && (cmd === "/logout" || this.appOf(cmd) !== undefined)) {
         // typed in an app's chat these would put a token on its servers or sign the harness out
         await say(`${cmd}: type it in the web UI (keys stay off ${origin.label})`);

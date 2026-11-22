@@ -23,7 +23,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 - Chat `telegram:<chat_id>`; topic trong chat riêng (chế độ topic của bot) là `telegram:<chat_id>-<topic_id>`. `chatSource(channel, apps)` trả `"telegram"` (tên app trong map `apps`), web UI liệt kê như chat thường.
 - Chữ: giống `POST /api/lobby` (dòng `human` vào log, `Lobby.tell` khi developer đang làm, không thì `Lobby.say`). Ảnh: ảnh lớn nhất qua `getFile`, caption là chữ.
 - Project = project đang active của web UI; `/repo` liệt kê repo đã mở, `/repo <n>` đổi (web UI đổi theo).
-- Bí mật không đi qua server Telegram: `refusal` của `ui/commands.ts` (chính sách chung cho mọi đường vào) chặn mọi tin có `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<tên> token` khi `<tên>` là một app chat hoặc không phải lệnh nào trong `COMMANDS` (token bot của app nào cũng vậy, kể cả app chưa có; `/search token` vẫn là tìm kiếm, `/learn token …` vẫn chạy), dù là lệnh hay lời thường: không chạy gì, không đưa tới agent, không ghi log, chỉ trả "… go in the web UI, not Telegram". Lệnh `/logout` và `/<app>` của bất kỳ app nào gõ trong chat của một app thì `Commands.run` từ chối nguyên lệnh ("`<lệnh>`: type it in the web UI (keys stay off Telegram)"; chat web và VS Code không bị chặn). `/start` chào, `/stop` huỷ lượt đang chạy; lệnh khác qua `Commands.run`.
+- Bí mật không đi qua server Telegram: `refusal` của `ui/commands.ts` (chính sách chung cho mọi đường vào) chặn mọi tin có `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<tên> token` khi `<tên>` là một app chat hoặc không phải lệnh nào trong `COMMANDS` (token bot của app nào cũng vậy, kể cả app chưa có; `/search token` vẫn là tìm kiếm, `/learn token …` vẫn chạy), dù là lệnh hay lời thường: không chạy gì, không đưa tới agent, không ghi log, chỉ trả "… go in the web UI, not Telegram". Lệnh `/logout` và `/<app>` của bất kỳ app nào, gõ trong chat của một app *qua bridge*, thì `Commands.run` từ chối nguyên lệnh ("`<lệnh>`: type it in the web UI (keys stay off Telegram)"). Chỉ đường bridge bị chặn: `chatHub.command` (chỉ bridge gọi) truyền `fromApp = true` cho `Commands.run`. Ô chat của web UI (`POST /api/lobby`) và VS Code chạy các lệnh đó như thường, dù đang chọn một chat của app (thanh bên liệt kê chat của app như chat khác; web là của chủ máy). `/start` chào, `/stop` huỷ lượt đang chạy; lệnh khác qua `Commands.run`.
 
 **Gửi:**
 - Mỗi project đã dựng có một subscriber trên channel của nó (`follow`, `pump`). Message đi tới chat Telegram nếu chat đó là `feature_id`, hoặc `orch.links` nói feature thuộc chat đó; note của `web:inbox`/`web:routines` tới mọi user được phép khi `reports` bật.
@@ -71,7 +71,7 @@ User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ
 
 **Phiếu cổng:** tin có nút Approve (xanh, `a<key>`) và Reject (đỏ, `r<key>`).
 - Approve: tra phiếu (`slip`), trả type 7 bỏ nút, và chỉ khi trả lời được mới lấy phiếu (`takeSlip`) rồi `orch.decide`; trả lời lỗi thì phiếu còn nguyên, bấm lần nữa vẫn quyết được. Hai lần bấm sát nhau chỉ quyết một lần (chỉ lần lấy được phiếu mới quyết). Bấm lại sau khi đã quyết thì chỉ bỏ nút.
-- Reject: chỉ đọc phiếu (`slip`) và mở modal `why<key>` ("What should change?", ô nhập dài). Đóng modal thì nút vẫn dùng được; gửi modal thì trả type 7 trước, rồi mới lấy phiếu và từ chối với lý do đó (cùng quy tắc như Approve).
+- Reject: chỉ đọc phiếu (`slip`) và mở modal `why<key>` ("What should change?", ô nhập dài). Đóng modal thì nút vẫn dùng được; gửi modal thì trước hết chạy `refusal(lý do)` như mọi tin của bridge (`ChatBridge.refused`, cùng câu "luxebots: … not Discord: it would keep it on its servers."): nếu có bí mật thì trả riêng (type 4, ephemeral cờ 64), phiếu và nút giữ nguyên, không `decide`, khoá không vào log hay prompt của coder. Không thì trả type 7 trước, rồi mới lấy phiếu và từ chối với lý do đó (cùng quy tắc như Approve).
 - User không được phép bấm: type 4 ephemeral "not allowed", không gì chạy. Phiếu từ trước khi khởi động lại (khoá nằm trong bộ nhớ): type 4 ephemeral "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>." và bỏ nút của tin đó.
 
 **Chưa làm:** chạy thật với bot thật (cần token của người dùng).
@@ -83,7 +83,7 @@ Server không biết tên app nào: nó giữ `Chats.apps: ReadonlyMap<string, C
 | Chỗ | Đọc map để |
 |---|---|
 | `server.ts` | chạy `app.run` trong lifespan; `GET /api/connections` (`{<tên>: Status}`); `POST /api/connections/<tên>`; `GET /api/commands` (thêm hàng `/<tên>` nếu `COMMANDS` chưa có); `chatSource` của `POST /api/lobby` |
-| `commands.ts` | `/<tên> …` chạy `bridge.command`; từ chối `/logout` và `/<app>` gõ trong chat của app; `chatSource` cho gợi ý của `/inbox` và tên chat của `/search` |
+| `commands.ts` | `/<tên> …` chạy `bridge.command`; từ chối `/logout` và `/<app>` gõ trong chat của app khi đi qua bridge (`fromApp`); `chatSource` cho gợi ý của `/inbox` và tên chat của `/search`; `APP_ARGS` (dòng cách dùng của `/<tên>`, bridge dùng lại) |
 | `uilog.ts` | `chatSource(channel, apps)` và `UiLog.chats(apps)`: nguồn của chat `<tên>:<chat>` |
 | web | `Connections`, `Bell`, `Sidebar` lặp qua `GET /api/connections` và dùng `Status.label` |
 

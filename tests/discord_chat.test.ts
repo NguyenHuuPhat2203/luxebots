@@ -350,6 +350,51 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.deepEqual(rest.to("PATCH", `/channels/${CHANNEL}/messages/7`).at(-1)?.components, []);
 });
 
+test("test_a_key_in_the_reject_modal_decides_nothing_and_keeps_the_slip", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const buttons = (rest.posts().at(-1) as Json).components[0].components;
+  const key = buttons[1].custom_id.slice(1);
+  const press = (type: number, data: Json): Json => ({
+    id: "i1",
+    token: "tok",
+    type,
+    channel_id: CHANNEL,
+    user: { id: ME },
+    message: { id: "7", content: "slip" },
+    data,
+  });
+  const submit = (value: string) =>
+    dc.interact(press(5, { custom_id: `why${key}`, components: [{ components: [{ value }] }] }));
+
+  const requests = brain.requests.length;
+  await submit("use sk-ant-secret-key please");
+  const answer = rest.answers().at(-1) as Json;
+  assert.equal(answer.type, 4);
+  assert.equal(answer.data.flags, 64);
+  assert.equal(
+    answer.data.content,
+    "luxebots: /login, /code and keys go in the web UI, not Discord: it would keep it on its servers.",
+  );
+  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+  await p.orch.waitIdle();
+  await settle(dc);
+  assert.equal(brain.requests.length, requests);
+  const seen = JSON.stringify([brain.requests, p.log.load(fid), p.log.load(CHAT), rest.calls]);
+  assert.ok(!seen.includes("sk-ant-secret"));
+
+  // the slip and its buttons are untouched: Approve still decides it
+  await dc.interact(press(3, { custom_id: `a${key}` }));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+});
+
 test("test_the_stop_button_cancels_the_running_turn", async () => {
   const dir = tmpDir();
   const p = repoProject(dir, new FakeBrain());

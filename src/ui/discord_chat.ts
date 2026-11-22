@@ -307,6 +307,11 @@ export class DiscordChat extends ChatBridge<string> {
   private async modal(d: Interaction, key: string): Promise<void> {
     if (await this.stale(d, key, 6)) return;
     const reason = d.data?.components?.[0]?.components?.[0]?.value ?? "";
+    const refused = this.refused(reason); // a key must not reach the log or the coder's prompt
+    if (refused) {
+      await this.answer(d, 4, { content: refused, flags: 64 }); // the slip and its buttons stay
+      return;
+    }
     await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
     const slip = this.takeSlip(key);
     if (slip === undefined) return; // another submit decided it meanwhile
