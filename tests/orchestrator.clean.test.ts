@@ -293,10 +293,36 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 });
 
-test("test_a_spec_edit_of_the_wrong_type_is_refused_and_never_written_to_the_log", async () => {
+test("test_a_log_holding_a_malformed_spec_edit_replays_and_the_bad_items_are_dropped", () => {
+  // an edit made before the route checked it: stored data must never stop a replay
+  const edit = {
+    title: "x",
+    user_stories: ["a", {}],
+    acceptance_criteria: [{}, "legacy", RUN, { text: "t", verify: "maybe" }],
+    questions: [
+      { question: "q", options: ["a", "b"], recommended: 5 },
+      { question: "q2", options: ["a", "b"], recommended: 1 },
+    ],
+  };
+  const f = Feature.replay("F", [
+    newEvent("F", EventKind.REQUESTED, { request: "r" }),
+    finished(Role.BUSINESS_ANALYST, SPEC),
+    newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: edit }),
+  ]);
+  assert.deepEqual(f.spec, {
+    title: "x",
+    user_stories: ["a"],
+    acceptance_criteria: [RUN],
+    questions: [{ question: "q2", options: ["a", "b"], recommended: 1 }],
+  });
+  assert.equal(f.state, State.PLANNING);
+});
+
+test("test_an_event_the_state_machine_refuses_is_not_written_to_the_log", async () => {
   const store = new EventStore();
   store.append(newEvent("F", EventKind.REQUESTED, { request: "r" }));
   store.append(finished(Role.BUSINESS_ANALYST, SPEC));
+  store.append(newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null }));
   const orch = new Orchestrator(
     store,
     new FakeBrain(),
@@ -305,23 +331,14 @@ test("test_a_spec_edit_of_the_wrong_type_is_refused_and_never_written_to_the_log
     {},
     lobbyDeps(),
   );
-  assert.equal(orch.feature("F").state, State.SPEC_REVIEW);
-  for (const output of [
-    { acceptance_criteria: "abc" },
-    { acceptance_criteria: [{}] },
-    { acceptance_criteria: [{ text: "t", verify: "maybe" }] },
-    { user_stories: 3 },
-    { user_stories: [{}] },
-    { title: 3 },
-  ]) {
-    await assert.rejects(
-      orch.decide("F", true, { output }),
-      (e) => e instanceof ValueError && e.message.startsWith("invalid spec: "),
-    );
-  }
-  assert.equal(store.load("F").length, 2); // nothing was appended
-  assert.equal(orch.feature("F").state, State.SPEC_REVIEW);
-  assert.equal(Feature.replay("F", store.load("F")).state, State.SPEC_REVIEW); // and it still replays
+  assert.equal(orch.feature("F").state, State.PLANNING);
+  await assert.rejects(
+    orch.handle(finished(Role.TECH_LEAD, { tasks: "x" })), // a plan `planFromDict` refuses
+    (e) => e instanceof ValueError,
+  );
+  assert.equal(store.load("F").length, 3); // nothing was appended
+  assert.equal(orch.feature("F").state, State.PLANNING);
+  assert.equal(Feature.replay("F", store.load("F")).state, State.PLANNING); // and it still replays
 });
 
 test("test_a_spec_edited_at_the_gate_with_no_criteria_or_questions_replays_and_reads_as_empty", () => {

@@ -387,6 +387,8 @@ test("test_a_hand_edited_spec_of_the_wrong_type_is_a_400_not_a_poisoned_log", as
       { user_stories: 3 },
       { user_stories: [{}] },
       { questions: {} },
+      { questions: [{ question: "q", options: ["a", "b"], recommended: 5 }] },
+      { questions: [{ question: "q", options: [1], recommended: 0 }] },
     ]) {
       const r = await fetch(`${server.url}/api/features/abc/decide`, {
         method: "POST",
@@ -396,6 +398,26 @@ test("test_a_hand_edited_spec_of_the_wrong_type_is_a_400_not_a_poisoned_log", as
       assert.equal(r.status, 400, JSON.stringify(output));
       const error = ((await r.json()) as { error: string }).error;
       assert.ok(error.startsWith("invalid spec: "), error);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_an_output_that_is_not_an_object_is_a_400_at_any_gate", async () => {
+  const { server } = await personalServer();
+  try {
+    for (const gate of ["spec", "plan", "change"]) {
+      for (const output of [[], [1], "x", 7, true]) {
+        const r = await fetch(`${server.url}/api/features/abc/decide`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ gate, approved: true, output }),
+        });
+        assert.equal(r.status, 400, `${gate} ${JSON.stringify(output)}`);
+        const error = ((await r.json()) as { error: string }).error;
+        assert.equal(error, "output must be an object");
+      }
     }
   } finally {
     await server.close();

@@ -71,31 +71,31 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
     );
   }
 
+  /** Why an edited plan or spec cannot be taken (the text of the 400); null when it can. */
+  function refusal(gate: Gate, out: Json): string | null {
+    try {
+      if (gate === Gate.PLAN) planFromDict(out);
+      if (gate === Gate.SPEC) specFromDict(out);
+    } catch (e) {
+      if (!(e instanceof ValueError)) throw e;
+      return gate === Gate.PLAN ? `invalid plan: ${e.message}` : e.message;
+    }
+    return null;
+  }
+
   /** The web card's answer to the gate it shows. */
   async function decide(req: Req, res: ServerResponse): Promise<void> {
     const orch = cur(req).orch;
     const fid = req.params.id;
     const body = await req.json();
     const gate = gateField(body);
-    const out = (body.output ?? null) as Json | null; // the plan as the human edited it, checked below
-    if (out !== null && gate === Gate.PLAN) {
-      try {
-        planFromDict(out);
-      } catch (e) {
-        if (e instanceof ValueError) {
-          return sendJson(res, { error: `invalid plan: ${e.message}` }, 400);
-        }
-        throw e;
-      }
+    const raw = body.output ?? null; // the plan or spec as the human edited it
+    if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) {
+      return sendJson(res, { error: "output must be an object" }, 400);
     }
-    if (out !== null && gate === Gate.SPEC) {
-      try {
-        specFromDict(out);
-      } catch (e) {
-        if (e instanceof ValueError) return sendJson(res, { error: e.message }, 400);
-        throw e;
-      }
-    }
+    const out = raw as Json | null;
+    const refused = out === null ? null : refusal(gate, out);
+    if (refused !== null) return sendJson(res, { error: refused }, 400);
     const task = typeof body.task_id === "string" ? body.task_id : null;
     const note = await orch.decide(fid, Boolean(body.approved), {
       reason: field(body, "reason"),

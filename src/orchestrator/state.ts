@@ -8,7 +8,6 @@
 import { fixed, type Json, ValueError } from "../compat.ts";
 import {
   asEffort,
-  asVerify,
   BugKind,
   type Changeset,
   type Criterion,
@@ -610,56 +609,71 @@ function onRequested(f: Feature, e: Event): Action[] {
 }
 
 /**
- * A spec as the type says it is, from what a log or a human's edit holds (`ValueError`,
- * `invalid spec: …`, when a field has the wrong type). A log from older code holds plain-string
- * criteria (they name no verifier, so they are dropped) and no `questions`; an edit may lack
- * any field. This is the one place a spec is read.
+ * A spec as the type says it is, from what a log or an edit holds, and what is wrong with it
+ * (the first refusal; null when nothing). Missing fields are empty. Plain-string criteria
+ * (an older log: they name no verifier) are dropped without a refusal. Malformed items
+ * are dropped and refused. The shape rules of a spec live here and nowhere else.
  */
-export function specFromDict(d: Record<string, unknown>): Spec {
-  const title = d.title ?? "";
-  if (typeof title !== "string") throw new ValueError("invalid spec: title must be a string");
+function readSpec(d: unknown): { spec: Spec; refused: string | null } {
+  const o = isObject(d) ? d : {};
+  const refusals: string[] = [];
   const list = (key: string): unknown[] => {
-    const v = d[key] ?? [];
-    if (!Array.isArray(v)) throw new ValueError(`invalid spec: ${key} must be a list`);
-    return v;
+    const v = o[key];
+    if (v === undefined || v === null) return [];
+    if (Array.isArray(v)) return v;
+    refusals.push(`${key} must be a list`);
+    return [];
   };
-  const questions = list("questions");
-  if (!questions.every(isQuestion)) {
-    throw new ValueError("invalid spec: each question needs a question, options and recommended");
+  const keep = <T>(items: unknown[], ok: (x: unknown) => x is T, refusal: string): T[] => {
+    const kept = items.filter(ok);
+    if (kept.length < items.length) refusals.push(refusal);
+    return kept;
+  };
+  const title = typeof o.title === "string" ? o.title : "";
+  if (o.title !== undefined && o.title !== null && typeof o.title !== "string") {
+    refusals.push("title must be a string");
   }
-  const stories = list("user_stories");
-  if (!stories.every((s) => typeof s === "string")) {
-    throw new ValueError("invalid spec: user_stories must be strings");
-  }
-  return {
+  const spec: Spec = {
     title,
-    user_stories: stories,
-    acceptance_criteria: criteria(list("acceptance_criteria")),
-    questions,
+    user_stories: keep(list("user_stories"), isString, "user_stories must be strings"),
+    acceptance_criteria: keep(
+      list("acceptance_criteria").filter((c) => typeof c !== "string"),
+      isCriterion,
+      "each criterion needs a text and a verify of read, run or human",
+    ),
+    questions: keep(
+      list("questions"),
+      isQuestion,
+      "each question needs a question, string options and a recommended index into them",
+    ),
   };
+  return { spec, refused: refusals[0] ?? null };
+}
+
+/** What `step` reads a spec as: never throws, so no stored log can stop a replay. */
+export function cleanSpec(d: unknown): Spec {
+  return readSpec(d).spec;
+}
+
+/** A spec a human edited, read at the boundary: what `cleanSpec` would drop is refused (`ValueError`). */
+export function specFromDict(d: Record<string, unknown>): Spec {
+  const { spec, refused } = readSpec(d);
+  if (refused !== null) throw new ValueError(`invalid spec: ${refused}`);
+  return spec;
 }
 
 function isObject(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 
-/** A criterion that names its verifier; a plain string (an older log) is dropped, anything else is refused. */
-function criteria(items: unknown[]): Criterion[] {
-  const out: Criterion[] = [];
-  for (const c of items) {
-    if (typeof c === "string") continue;
-    if (
-      !isObject(c) ||
-      typeof c.text !== "string" ||
-      !Object.values(Verify).some((v) => v === c.verify)
-    ) {
-      throw new ValueError(
-        "invalid spec: each criterion needs a text and a verify of read, run or human",
-      );
-    }
-    out.push({ text: c.text, verify: asVerify(c.verify) });
-  }
-  return out;
+function isString(x: unknown): x is string {
+  return typeof x === "string";
+}
+
+function isCriterion(c: unknown): c is Criterion {
+  return (
+    isObject(c) && typeof c.text === "string" && Object.values(Verify).some((v) => v === c.verify)
+  );
 }
 
 function isQuestion(q: unknown): q is Question {
@@ -667,12 +681,16 @@ function isQuestion(q: unknown): q is Question {
     isObject(q) &&
     typeof q.question === "string" &&
     Array.isArray(q.options) &&
-    typeof q.recommended === "number"
+    q.options.every(isString) &&
+    typeof q.recommended === "number" &&
+    Number.isInteger(q.recommended) &&
+    q.recommended >= 0 &&
+    q.recommended < q.options.length
   );
 }
 
 function onSpecDone(f: Feature, e: Event): Action[] {
-  const spec = specFromDict(outputOf<Spec>(e));
+  const spec = cleanSpec(outputOf<unknown>(e));
   f.spec = spec;
   if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
   f.state = State.SPEC_REVIEW;
@@ -682,7 +700,7 @@ function onSpecDone(f: Feature, e: Event): Action[] {
 function onSpecApproved(f: Feature, e: Event): Action[] {
   // a human may edit the spec before approving
   const changed = edited<Record<string, unknown>>(payloadOf(e, EventKind.APPROVED).output);
-  if (changed) f.spec = specFromDict(changed);
+  if (changed) f.spec = cleanSpec(changed);
   return startPlanning(f, `Plan the approved spec:\n${dump(f.spec)}`);
 }
 
