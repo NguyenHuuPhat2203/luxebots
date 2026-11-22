@@ -11,7 +11,7 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 
 **Cài:**
 1. Tạo bot với @BotFather, lấy token.
-2. Ở web UI hoặc VS Code: `/telegram token <token>` (kiểm bằng `getMe`, lưu `<home>/telegram.json`, không echo).
+2. Ở bảng Connections của web UI (hoặc gõ `/telegram token <token>` ở ô chat của web UI; VS Code từ chối) (kiểm bằng `getMe`, lưu `<home>/telegram.json`, không echo).
 3. Nhắn bot từ Telegram: bot báo đã hỏi chủ bot; chủ bấm Allow (hay `/telegram allow <id>`) và bot nhắn lại.
 
 `/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi hay gửi, và `waiting:` khi có yêu cầu), `deny <id>`, `ignore <id>`, `disconnect`, `on`/`off`, `reports on|off`.
@@ -49,15 +49,15 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 **Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
 
 **Người lạ thành yêu cầu** (`receive`, chung cho cả hai app): người chưa được phép nhắn lần đầu thì thành một yêu cầu `{id, name, text, at, chat}` trong `<home>/<app>.json` (tên hiện của họ từ `Incoming.who`; `text` 200 ký tự đầu hoặc `(a photo)`; tối đa 20, bỏ cái cũ nhất). Bot trả đúng một lần: "I asked the owner of this bot to let you in…". Họ nhắn thêm khi yêu cầu còn chờ (kể cả sau khi server khởi động lại, yêu cầu vẫn nằm trong file), hay sau khi bị Ignore trong cùng lần chạy: bot im lặng, không thêm yêu cầu (`strangers` trong bộ nhớ, Ignore không lưu lâu dài).
-- `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai.
+- `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai. Allow cũng bỏ id khỏi `strangers`, nên người bị Remove rồi nhắn lại trong cùng lần chạy thành yêu cầu mới.
 - `ignore <id>`: yêu cầu mất, không nhắn gì; người đó im tới hết lần chạy server này, kể cả khi yêu cầu có từ trước khi khởi động lại. `deny <id>`: bỏ khỏi `allow` và `names`.
-- `disconnect`: quên token, tên, link và client (`drop`), tắt bot; `allow` và `names` ở lại cho token sau.
+- `disconnect`: quên token, tên, link và client (`drop`), xoá các yêu cầu đang chờ (thẻ chưa nối không hiện được, bot mới không nhắn chào được), tắt bot; `allow` và `names` ở lại cho token sau.
 - Người được phép mà chưa có tên trong `names` thì tên được ghi lại. `/<app>` không đối số thêm `; waiting: <name> (<id>), …`.
 - `status()` (`Status`, id luôn là chuỗi) là thứ bảng Connections hiển thị: không bao giờ có token và không có `chat` của yêu cầu. `Hub.changed()` được gọi sau mỗi lần `save` (yêu cầu, `allow`, `names` hay một lệnh đổi config) để server báo web UI. Hook của app: `who`, `connect` trả `{name, link}`, `drop`.
 
 **Cài:**
 1. Tạo ứng dụng và bot trong Discord developer portal. Không cần intent đặc quyền nào và không cần Interactions Endpoint URL (nút và modal đến qua Gateway).
-2. `/discord token <token>` ở web UI hoặc VS Code: kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token. Rồi `GET /applications/@me` lấy id ứng dụng và trả link mời `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=0` (gọi lỗi thì vẫn lưu token, trả các bước không có link).
+2. Ở bảng Connections của web UI (hoặc gõ `/discord token <token>` ở ô chat của web UI; VS Code từ chối): kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token. Rồi `GET /applications/@me` lấy id ứng dụng và trả link mời `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=0` (gọi lỗi thì vẫn lưu token, trả các bước không có link).
 3. Bot mới chưa chung server nào với người dùng nên chưa nhắn riêng được (và report DM lỗi 50007): mở link, thêm bot vào một server bạn có mặt (không cần quyền gì), mở hồ sơ bot ở đó rồi nhắn cho nó; bot báo đã hỏi chủ bot, và chủ bấm Allow (hay `/discord allow <id>`). Các bước này cũng nằm trong câu trả lời khi chưa có bot và trong `/discord` khi chưa ai được phép.
 
 User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `ignore`, `disconnect`, `on`/`off`, `reports on|off`. Link mời lưu ở `link` của `discord.json` (`""` khi `GET /applications/@me` lỗi hay config cũ), `status()` đưa nó ra.

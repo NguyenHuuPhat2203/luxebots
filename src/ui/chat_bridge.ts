@@ -256,7 +256,7 @@ export abstract class ChatBridge<Id extends string | number> {
       const i = text.indexOf(" ");
       const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
       if (REFUSED.includes(cmd)) {
-        await say(`${cmd}: type it in the web UI or VS Code (keys stay off ${this.label})`);
+        await say(`${cmd}: type it in the web UI (keys stay off ${this.label})`);
       } else if (cmd === "/start" && this.hello !== null) {
         await say(this.hello);
       } else if (cmd === "/repo") {
@@ -471,7 +471,7 @@ export abstract class ChatBridge<Id extends string | number> {
 
   // -- /<name> --------------------------------------------------------------------------
 
-  /** `/<name>`, typed in the web UI or VS Code. Never echoes the token. */
+  /** `/<name>`, typed in the web UI (the VS Code path refuses `token`). Never echoes the token. */
   async command(arg: string): Promise<string> {
     const c = this.config;
     const w = arg.split(/\s+/).filter(Boolean);
@@ -498,8 +498,8 @@ export abstract class ChatBridge<Id extends string | number> {
       this.error = "";
       this.save();
       return (
-        `connected as @${c.name}. Message it from ${this.label}: it asks you to let them in` +
-        ` (Allow in Connections in the web UI, or /${this.name} allow <id>)`
+        `connected as @${c.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it` +
+        ` (or /${this.name} allow <id>)`
       );
     }
     if (w[0] === "disconnect" && w.length === 1) {
@@ -507,6 +507,8 @@ export abstract class ChatBridge<Id extends string | number> {
       c.token = "";
       c.name = "";
       c.link = "";
+      c.requests = []; // a card with no bot cannot show them, a new bot cannot greet them
+      this.strangers.clear();
       c.on = false;
       this.error = "";
       this.save();
@@ -543,6 +545,7 @@ export abstract class ChatBridge<Id extends string | number> {
       this.save();
       return request ? `ignored ${request.name} (${key})` : `no request from ${key}`;
     }
+    if (verb === "allow") this.strangers.delete(id); // removed later, they ask again
     if (verb === "allow" && !c.allow.includes(id)) c.allow.push(id);
     else if (verb === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
     if (verb === "deny") delete c.names[key];

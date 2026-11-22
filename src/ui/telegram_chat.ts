@@ -8,7 +8,8 @@
  *
  * Personal install only. Updates come by long polling (`getUpdates`): no public URL needed.
  * `<home>/telegram.json` = token, on/off, allowed Telegram user ids, reports on/off. The token
- * is set from the web UI or VS Code (`/telegram token`), never typed in Telegram.
+ * is set in the web UI (Connections, or `/telegram token` typed in its composer), never typed in
+ * Telegram and refused on the VS Code path.
  */
 import { randomInt } from "node:crypto";
 import { abortable, isAbort, sleep } from "../aio.ts";
@@ -54,7 +55,8 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
   bot: BotApi | null;
 
   protected readonly noBot =
-    "Telegram: no bot yet. Make one with @BotFather, then /telegram token <it>";
+    "Telegram: no bot yet. Make one with @BotFather, then paste its token under Connections in the" +
+    " web UI (or type /telegram token <it> there)";
   protected readonly hello =
     "luxebots: write what you need, as in the web UI or VS Code. A feature's gates come here" +
     " with Approve / Reject. /repo [n] picks the project, /stop stops a turn, /help lists the" +

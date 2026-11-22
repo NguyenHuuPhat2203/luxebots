@@ -347,7 +347,32 @@ for (const [name, make] of APPS) {
   test(`test_${name}_the_token_reply_says_what_happens_now`, async () => {
     const app = make(tmpDir());
     const said = await app.bridge.command("token 1:new");
-    assert.ok(said.includes("Allow in Connections") && said.includes(`/${name} allow <id>`));
-    assert.ok(!said.includes("answers with your id"));
+    assert.ok(said.includes("under Connections") && said.includes(`/${name} allow <id>`));
+    assert.ok(!said.includes("answers with your id") && !said.includes("VS Code"));
+    await app.bridge.command("disconnect");
+    const none = await app.bridge.command("");
+    assert.ok(none.includes("Connections") && !none.includes("VS Code"));
+  });
+}
+
+for (const [name, make] of APPS) {
+  test(`test_${name}_disconnect_clears_waiting_requests`, async () => {
+    const app = make(tmpDir());
+    await app.say("999", "Ann Lee", "hi");
+    await app.bridge.command("disconnect");
+    assert.deepEqual(app.bridge.status().requests, []);
+    assert.deepEqual(JSON.parse(readFileSync(app.file, "utf-8")).requests, []);
+  });
+
+  test(`test_${name}_a_removed_user_who_writes_again_is_a_new_request`, async () => {
+    const app = make(tmpDir());
+    await app.say("999", "Ann Lee", "hi");
+    await app.bridge.command("allow 999");
+    await app.bridge.command("deny 999");
+    const before = app.said().length;
+    await app.say("999", "Ann Lee", "back");
+    assert.equal(app.bridge.status().requests.length, 1);
+    assert.equal(app.said().length, before + 1);
+    assert.ok(app.said().at(-1)?.text.startsWith("luxebots: I asked the owner"));
   });
 }

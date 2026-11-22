@@ -8,8 +8,9 @@
  *
  * Personal install only, DMs only (no guild channel, no slash command registered with Discord).
  * Messages come over the Gateway. `<home>/discord.json` = token, on/off, allowed user ids (as
- * strings: snowflakes pass JS's safe integers), reports on/off. The token is set from the web UI
- * or VS Code (`/discord token`), never typed in Discord.
+ * strings: snowflakes pass JS's safe integers), reports on/off. The token is set in the web UI
+ * (Connections, or `/discord token` typed in its composer), never typed in Discord and refused on
+ * the VS Code path.
  */
 import { sleep } from "../aio.ts";
 import { isOSError } from "../compat.ts";
@@ -52,7 +53,7 @@ const NO_MENTION = { parse: [] };
 // A bot shares no server with its owner, so it cannot be messaged until it joins one.
 const REACH =
   " the bot to a server you are in (it needs no permissions), open its profile there and send it" +
-  " a message: it asks you to let them in (Allow in Connections in the web UI, or /discord allow <id>).";
+  " a message: it waits under Connections in the web UI until you Allow it (or /discord allow <id>).";
 
 export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   rest: RestApi | null;
@@ -61,7 +62,8 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
 
   protected readonly noBot =
     "Discord: no bot yet. Make one in the Discord developer portal (no privileged intent and no" +
-    " Interactions Endpoint URL needed), then /discord token <it>: the reply has its invite link." +
+    " Interactions Endpoint URL needed), then paste its token under Connections in the web" +
+    " UI (or type /discord token <it> there): the reply has its invite link." +
     " Add" +
     REACH;
   protected readonly hello = null;
