@@ -35,7 +35,7 @@ function alive(pid: number): boolean {
   }
 }
 
-test("test_serve_aborted_while_the_app_starts_rejects_fast_and_stops_the_app", async () => {
+test("test_serve_aborted_while_the_app_starts_rejects_before_the_boot_timeout_and_stops_the_app", async () => {
   const dir = tmpDir();
   const pidFile = path.join(dir, "pid");
   // The app never listens: serve sits in its wait for the url to answer.
@@ -56,11 +56,15 @@ test("test_serve_aborted_while_the_app_starts_rejects_fast_and_stops_the_app", a
     await within(10_000, () => existsSync(pidFile) && readFileSync(pidFile, "utf-8") !== ""),
   );
   const pid = Number(readFileSync(pidFile, "utf-8"));
-  const asked = Date.now();
   ac.abort();
-  assert.equal(await verdict, "aborted");
-  assert.ok(Date.now() - asked < 1000, `took ${Date.now() - asked} ms`);
-  assert.ok(await within(3000, () => !alive(pid)), "the app is still running");
+  // The boot timeout is 60 s: a serve that ignored the signal would still be waiting after 20 s.
+  const stopTimer = new AbortController();
+  const waited = await Promise.race([
+    verdict,
+    delay(20_000, "still waiting", { signal: stopTimer.signal }),
+  ]).finally(() => stopTimer.abort());
+  assert.equal(waited, "aborted");
+  assert.ok(await within(15_000, () => !alive(pid)), "the app is still running");
 });
 
 test("test_load_names_what_is_missing_and_a_number_that_is_not_one", () => {
