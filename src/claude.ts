@@ -333,7 +333,7 @@ function toResult(message: SDKResultMessage, spent: number, context: number): Br
 }
 
 /** A run's token counts from the API's usage (the run's total) -> `BrainResult.usage`. */
-export function usage(u: NonNullableUsage, context: number): Usage {
+function usage(u: NonNullableUsage, context: number): Usage {
   return {
     input: u.input_tokens,
     cache_read: u.cache_read_input_tokens,

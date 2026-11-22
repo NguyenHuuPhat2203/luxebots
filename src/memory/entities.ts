@@ -3,10 +3,9 @@
  * the auto memory, which `notes.ts` keeps); how a name the model or a human typed finds one, how
  * they link, how the search index sees them and how a fact names them when it is shown.
  */
-import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isFile, isOSError, relativeTo, resolveReal, ValueError } from "../compat.ts";
+import { isFile, isOSError, relativeTo, resolveReal, sha256Hex, ValueError } from "../compat.ts";
 import {
   ABOUT_ERROR,
   type AboutRec,
@@ -24,7 +23,7 @@ import {
 import type { Store } from "./store.ts";
 
 /** An entity and, for a file named with `:line`, the line. */
-export type Found = [string, number | null];
+type Found = [string, number | null];
 
 const MAX_NAME = 80; // characters of a topic or skill name
 const MAX_PATH = 260; // characters of a file path in about
@@ -283,7 +282,7 @@ export class Entities {
       const key = `${file}\0${st.mtimeNs}\0${st.size}`;
       let sum = this.hashes.get(key);
       if (sum === undefined) {
-        sum = createHash("sha256").update(readFileSync(full)).digest("hex");
+        sum = sha256Hex(readFileSync(full));
         this.hashes.set(key, sum);
       }
       return sum;

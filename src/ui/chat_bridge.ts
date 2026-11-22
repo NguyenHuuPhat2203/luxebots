@@ -27,13 +27,13 @@ import type { Project } from "./project.ts";
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
 export const DIGITS = /^[0-9]+$/;
 
-export interface Person {
+interface Person {
   id: string;
   name: string;
 }
 
 /** A stranger's first message, waiting for the owner to Allow or Ignore. */
-export interface Request extends Person {
+interface Request extends Person {
   text: string;
   at: number;
   chat: string;
@@ -41,7 +41,7 @@ export interface Request extends Person {
 
 const MAX_REQUESTS = 20;
 
-export interface Config<Id extends string | number> {
+interface Config<Id extends string | number> {
   token: string;
   name: string; // the bot's username, shown by `/<app>`
   link: string; // how to reach the bot: t.me/<name>, or Discord's invite link; "" when unknown

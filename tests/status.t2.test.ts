@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ClaudeAuth, KEY_ENV } from "../src/auth.ts";
+import { KEY_ENV } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Inbox } from "../src/inbox.ts";
 import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
 import { compute, render, scorecard } from "../src/stats.ts";
 import { Steer } from "../src/steer.ts";
+import { fakeCli } from "./fake_cli.ts";
 import { tmpDir } from "./helpers.ts";
 
 const dec = (gate: Gate, approved: boolean, by: By = "human"): Decision => ({
@@ -85,12 +86,7 @@ test("test_inbox_status_has_no_slack_url_or_mcp_headers", () => {
 });
 
 test("test_using_api_key_follows_set_and_drop", async () => {
-  const tmp = tmpDir();
-  const a = new ClaudeAuth(path.join(tmp, "claude"));
-  (a as unknown as { run: () => Promise<{ code: number; output: string }> }).run = async () => ({
-    code: 0,
-    output: "",
-  });
+  const a = fakeCli({ out: "" }).auth(path.join(tmpDir(), "claude"));
   assert.equal(a.usingApiKey(), false);
   const realFetch = globalThis.fetch;
   try {

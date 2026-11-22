@@ -59,11 +59,6 @@ function result(structured: unknown, init: Partial<BrainResult> = {}): BrainResu
   return newBrainResult({ session_id: "s", text: "", structured, ...init });
 }
 
-/** `brain._results.extend(...)` */
-const push = (brain: FakeBrain, ...rs: BrainResult[]): void => {
-  (brain as unknown as { results: BrainResult[] }).results.push(...rs);
-};
-
 test("test_lobby_it_work_goes_to_the_developer_and_its_crew", async () => {
   const brain = new FakeBrain(
     result(ROUTE, { session_id: "s-r" }),
@@ -325,8 +320,7 @@ test("test_router_starts_the_gated_flow_and_answers_its_gate_in_words", async ()
   await orch.waitIdle();
   const [fid] = orch.featureIds();
   assert.equal(orch.featureIds().length, 1);
-  push(
-    brain,
+  brain.queue(
     result(
       { ...ROUTE, flow: "decide", feature_id: fid, approved: false, reason: "add a logout too" },
       { session_id: "s-r2" },
@@ -431,8 +425,7 @@ test("test_agents_use_the_tools_of_where_their_request_came_from", async () => {
   const [fid] = orch.featureIds();
   assert.equal(await orch.decide(fid, true), "spec approved"); // on the web card
   await orch.waitIdle();
-  push(
-    brain,
+  brain.queue(
     result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r2" }),
     result(CHANGE, { session_id: "s-se", cost_usd: 0.1 }),
   );

@@ -24,7 +24,7 @@ import { ClaudeAuth } from "./auth.ts";
 import type { Brain } from "./brain.ts";
 import { ClaudeBrain } from "./claude.ts";
 import { CodexBrain, WithCodex } from "./codex.ts";
-import { ValueError } from "./compat.ts";
+import { errorText, ValueError } from "./compat.ts";
 import { home } from "./home.ts";
 import { importHome } from "./importer.ts";
 import { INBOX_CHAT, Inbox } from "./inbox.ts";
@@ -45,7 +45,7 @@ const USAGE =
   "       luxebots import [hrstcrew-home] [--force]";
 
 /** Wrong arguments: `main` prints the usage and the message, and exits 2 (argparse's `ap.error`). */
-export class UsageError extends Error {}
+class UsageError extends Error {}
 
 /** A personal install: its default repo, and the mailbox and chat apps if it has them. */
 export interface Personal {
@@ -57,7 +57,7 @@ export interface Personal {
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
-export interface Parts {
+interface Parts {
   readonly auth: ClaudeAuth;
   readonly brain: Brain;
   /** company server: who may use it (null: a personal install) */
@@ -141,13 +141,13 @@ export function runImport(source: string | undefined, force: boolean): number {
     for (const n of report.notes) console.log(`note: ${n}`);
     return 0;
   } catch (e) {
-    console.error(`luxebots: ${e instanceof Error ? e.message : String(e)}`);
+    console.error(`luxebots: ${errorText(e)}`);
     return 1;
   }
 }
 
 /** `luxebots user ...`: what it prints. */
-export function runUser(
+function runUser(
   users: Users,
   action: string | undefined,
   name: string | undefined,
@@ -176,7 +176,7 @@ export function runUser(
 }
 
 /** Start the app's lifespan and listen on `port`; SIGINT and SIGTERM stop both and end the process. */
-export async function listen(app: App, port: number): Promise<Server> {
+async function listen(app: App, port: number): Promise<Server> {
   await app.start();
   const server = createServer(app.handler);
   server.listen(port, "127.0.0.1");
@@ -197,7 +197,7 @@ function parse(argv: string[]) {
   try {
     return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
   } catch (e) {
-    throw new UsageError(e instanceof Error ? e.message : String(e));
+    throw new UsageError(errorText(e));
   }
 }
 

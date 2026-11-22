@@ -49,6 +49,11 @@ export class FakeBrain extends Brain {
     this.results = results;
   }
 
+  /** Script more results after the ones it was built with. */
+  queue(...results: BrainResult[]): void {
+    this.results.push(...results);
+  }
+
   override async run(
     request: BrainRequest,
     trace?: Trace,

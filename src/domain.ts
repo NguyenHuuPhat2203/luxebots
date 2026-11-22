@@ -50,7 +50,7 @@ export function asEffort(x: unknown): Effort | null {
 }
 
 /** The image types the model API takes. */
-export type ImageType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+type ImageType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
 
 /** `x` as an ImageType; null for any other media type. */
 export function asImageType(x: unknown): ImageType | null {
@@ -458,7 +458,7 @@ export interface Finding {
 }
 
 /** An acceptance criterion QA saw hold: its number in the spec from 1, and the screenshot showing it. */
-export interface Verified {
+interface Verified {
   readonly criterion: number;
   readonly shot: string;
 }

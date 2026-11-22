@@ -18,7 +18,7 @@ import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
 import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
 
-export const PREFIX = "telegram:";
+const PREFIX = "telegram:";
 const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
 

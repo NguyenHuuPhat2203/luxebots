@@ -25,7 +25,7 @@ const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its m
 let gitExe: string | null | undefined; // `which("git")`, looked up once; a missing git stays null for the process on purpose (installing one means a restart)
 
 /** What a git command gave: its output, or the reason it gave none (as a note a person can read). */
-export type GitResult = { out: Buffer } | { why: string };
+type GitResult = { out: Buffer } | { why: string };
 
 /** Run git in `cwd`; the one runner, which `git` and the routines' reports share. */
 export async function gitRun(args: string[], cwd: string): Promise<GitResult> {

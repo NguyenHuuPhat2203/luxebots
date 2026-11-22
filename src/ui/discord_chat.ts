@@ -18,7 +18,7 @@ import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import { asImageType, type Image } from "../domain.ts";
 import { ChatBridge, DIGITS, type Hub } from "./chat_bridge.ts";
 
-export const PREFIX = "discord:";
+const PREFIX = "discord:";
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
 const RESTART =
   "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>.";

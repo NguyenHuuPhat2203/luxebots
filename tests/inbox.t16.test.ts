@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
-import { type Config, Inbox } from "../src/inbox.ts";
+import { Inbox } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
 import type { Mail } from "../src/mailbox.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
@@ -10,9 +12,6 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Box, lobbyDeps, tmpDir } from "./helpers.ts";
-
-// the settings are private: a test edits them as inbox.json would, after mails were synced
-const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({
@@ -55,27 +54,34 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
     routed({ ...ROUTE, department: "inbox", model: "haiku" }),
     newBrainResult({ session_id: "s-desk2", text: "one mail" }),
   );
-  const inbox = new Inbox(
-    tmpDir(),
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => new Date(2026, 10, 16, 8),
-  );
+  const root = tmpDir();
+  const inboxOf = (): Inbox =>
+    new Inbox(
+      root,
+      brain,
+      (t) => notes.push(t),
+      box,
+      () => new Date(2026, 10, 16, 8),
+    );
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, { ...lobbyDeps(), inbox });
+  const lobbyOf = (inbox: Inbox): Lobby =>
+    new Lobby(orch, brain, sessions, human, orch.background, { ...lobbyDeps(), inbox });
+  const first = inboxOf();
+  let lobby = lobbyOf(first);
 
   async function ask(text: string, chat: string): Promise<void> {
     lobby.say(text, { chat });
     await orch.waitIdle();
   }
 
-  await inbox.sync();
+  await first.sync();
   await ask("mail?", "web:inbox"); // no mailbox set up: an ordinary message
   assert.ok(brain.requests.at(-1)?.tools.includes("Edit"));
-  config(inbox).source = "mock"; // `mock` would clear the mails the test synced first
+  // inbox.json now names the mock mailbox (`/inbox mock` would clear the mails synced above)
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ source: "mock" }));
+  lobby = lobbyOf(inboxOf());
   await ask("mail nào cần trả lời?", "web:inbox");
   const desk = brain.requests.at(-1);
   assert.ok(desk); // no router call came before it

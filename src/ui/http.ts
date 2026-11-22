@@ -6,7 +6,7 @@ import { isAbort } from "../aio.ts";
 import type { Json } from "../compat.ts";
 import { LOCAL, type User, type Users } from "../users.ts";
 
-export type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 
 /** The request's body is not what the route reads: the server answers 400 with the message. */
 export class BadRequest extends Error {}

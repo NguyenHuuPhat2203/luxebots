@@ -403,7 +403,7 @@ const RECORDS =
   " exists, read the records that touch the same area first, and do not propose again" +
   " what a human rejected there.";
 
-export class BusinessAnalystAgent extends Agent<Spec> {
+class BusinessAnalystAgent extends Agent<Spec> {
   // Facts the BA cannot know (behaviour is personas/business-analyst/BEHAVIOR.md).
   override readonly rules =
     " Who can check what in this team: reviewers read the code and the tests; nobody" +

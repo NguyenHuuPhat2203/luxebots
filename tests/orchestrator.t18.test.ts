@@ -47,11 +47,6 @@ const ROUTE = {
 const result = (structured: unknown, init: Partial<BrainResult> = {}): BrainResult =>
   newBrainResult({ session_id: "s", text: "", structured, ...init });
 
-/** `brain._results.extend(...)` */
-const push = (brain: FakeBrain, ...rs: BrainResult[]): void => {
-  (brain as unknown as { results: BrainResult[] }).results.push(...rs);
-};
-
 test("test_a_gate_is_never_decided_on_a_guess", async () => {
   // Two gates wait in one chat: an "ok" that names neither asks which instead of
   // approving one (even when the router picks an id); naming the feature, or the
@@ -80,13 +75,12 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   }
   const [b, a] = links.features("web:1"); // latest first
   const ok = { ...ROUTE, flow: "decide", approved: true };
-  push(brain, result({ ...ok, feature_id: b }, { session_id: "s-r3" }));
+  brain.queue(result({ ...ok, feature_id: b }, { session_id: "s-r3" }));
   await lobby.say("ok", { chat: "web:1" }).promise;
   await orch.waitIdle();
   assert.deepEqual(new Set([a, b].map((f) => orch.feature(f).state)), new Set([State.SPEC_REVIEW]));
   assert.ok((human.notices.at(-1) as [string, string])[1].startsWith("Which gate?"));
-  push(
-    brain,
+  brain.queue(
     result({ ...ok, feature_id: a }, { session_id: "s-r4" }),
     result(plan, { session_id: "s-plan", cost_usd: 0.1 }),
     result(plan, { session_id: "s-plan2", cost_usd: 0.1 }),
@@ -140,8 +134,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
   const [fid] = orch.featureIds();
   assert.equal(await orch.decide(fid, true), "spec approved"); // on the web card
   await orch.waitIdle();
-  push(
-    brain,
+  brain.queue(
     result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r2" }),
     result(CHANGE, { session_id: "s-se", cost_usd: 0.1 }),
     result({ ...ROUTE, flow: "start" }, { session_id: "s-r3" }),

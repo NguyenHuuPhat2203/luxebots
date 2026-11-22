@@ -35,8 +35,7 @@ export interface AppCommand {
 }
 
 /** A command that needs what a company server does not hold. */
-export const unavailable = (cmd: string): string =>
-  `${cmd} is not available on a company server yet`;
+const unavailable = (cmd: string): string => `${cmd} is not available on a company server yet`;
 
 /** `Part` of commands a company server answers with `unavailable`. */
 export function unavailableCommands(names: readonly string[]): Part {

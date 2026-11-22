@@ -88,7 +88,7 @@ export function seenRunning(f: Feature): Map<string, string> {
 }
 
 /** The screenshots a gate slip shows: `{feature, shots: [{name, note}]}`. */
-export type Shots = { feature: string; shots: { name: string; note: string }[] };
+type Shots = { feature: string; shots: { name: string; note: string }[] };
 
 /**
  * The done gate's pictures: every screenshot of QA's last review, with the criterion

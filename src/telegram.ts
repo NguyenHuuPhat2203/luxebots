@@ -5,7 +5,7 @@
  */
 import { OSError, reason } from "./compat.ts";
 
-export const API = "https://api.telegram.org";
+const API = "https://api.telegram.org";
 export const LIMIT = 3500; // characters per message; Telegram takes 4096 after its own parsing
 
 export class Bot {

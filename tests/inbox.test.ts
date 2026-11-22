@@ -4,15 +4,18 @@ import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { BrainError, FakeBrain } from "../src/brain.ts";
-import { OSError, ValueError } from "../src/compat.ts";
+import { type Json, OSError, readJson, ValueError } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GraphAuth } from "../src/graph.ts";
-import { type Config, Inbox } from "../src/inbox.ts";
-import { GraphSource, InboxError, type Mail, type Meeting } from "../src/mailbox.ts";
+import { Inbox } from "../src/inbox.ts";
+import {
+  GraphSource,
+  InboxError,
+  type Mail,
+  type McpServer,
+  type Meeting,
+} from "../src/mailbox.ts";
 import { Box, tmpDir } from "./helpers.ts";
-
-// the settings are private: a test edits them as inbox.json would
-const config = (inbox: Inbox): Config => (inbox as unknown as { config: Config }).config;
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({
@@ -47,10 +50,6 @@ const OFFER = mail(
 );
 const CHASE = mail("z", "q", "RE: Quote", "Minh <m@x>", "2026-11-16T03:00:00Z", "can you confirm?");
 const NOTICE = mail("n", "hr", "Holiday", "HR <hr@x>", "2026-11-15T04:00:00Z", "office closed");
-
-const push = (brain: FakeBrain, r: BrainResult): void => {
-  (brain as unknown as { results: BrainResult[] }).results.push(r);
-};
 
 test("test_a_fetch_sums_up_new_mail_and_links_a_reply_to_its_conversation", async () => {
   const box = new Box();
@@ -89,7 +88,7 @@ test("test_a_fetch_sums_up_new_mail_and_links_a_reply_to_its_conversation", asyn
   assert.deepEqual(box.cursors, [null, "c1"]);
 
   box.inbox = [CHASE]; // the mail that was not taken as history arrives as new
-  push(brain, summed(["Minh asks to confirm", true, "Chases his 3% offer"]));
+  brain.queue(summed(["Minh asks to confirm", true, "Chases his 3% offer"]));
   assert.equal(await inbox.sync(), 1);
   const last = notes.at(-1) as string;
   assert.ok(last.includes("2 earlier in this conversation"));
@@ -112,7 +111,7 @@ test("test_a_failed_summary_is_retried_and_the_digest_comes_once_a_day", async (
 
   await assert.rejects(inbox.tick(), BrainError);
   assert.equal(notes.length, 0);
-  push(brain, summed(["Office closed", false, ""]));
+  brain.queue(summed(["Office closed", false, ""]));
   await inbox.tick(); // 08:00: the mail, no digest yet
   assert.equal(notes.length, 1);
   assert.ok(notes[0]?.startsWith("inbox, new: 1 mail"));
@@ -123,7 +122,7 @@ test("test_a_failed_summary_is_retried_and_the_digest_comes_once_a_day", async (
   assert.ok(notes[1]?.startsWith("daily digest · inbox since the start: 1 mail"));
   clock = new Date(2026, 10, 17, 8, 0);
   box.inbox = [OFFER];
-  push(brain, summed(["Minh offers 3% off", true, ""]));
+  brain.queue(summed(["Minh offers 3% off", true, ""]));
   await inbox.tick();
   clock = new Date(2026, 10, 17, 9, 0);
   await inbox.tick();
@@ -134,7 +133,7 @@ test("test_a_failed_summary_is_retried_and_the_digest_comes_once_a_day", async (
   );
   clock = new Date(2026, 10, 18, 9, 0);
   box.inbox = [CHASE];
-  push(brain, summed(["Minh asks to confirm", true, ""]));
+  brain.queue(summed(["Minh asks to confirm", true, ""]));
   await inbox.tick();
   assert.equal(notes.length, 5);
   assert.ok((notes.at(-1) as string).startsWith("inbox, new: 1 mail")); // no twin digest
@@ -155,14 +154,17 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   box.inbox = [NOTICE];
   const brain = new FakeBrain(summed(["Office closed", false, ""]));
   const root = tmpDir();
-  const inbox = new Inbox(
-    root,
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => clock,
-    post,
-  );
+  const file = path.join(root, "inbox.json");
+  const open = (): Inbox =>
+    new Inbox(
+      root,
+      brain,
+      (t) => notes.push(t),
+      box,
+      () => clock,
+      post,
+    );
+  let inbox = open();
 
   await assert.rejects(inbox.command("slack https://example.com/hook"), (e) => {
     assert.ok(e instanceof ValueError);
@@ -177,10 +179,12 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   await inbox.tick();
   assert.ok((notes.at(-1) as string).startsWith("daily digest · "));
   assert.deepEqual(posted.slice(1), [[live, notes.at(-1) as string]]);
-  config(inbox).slack = gone; // the channel was deleted since
+  // the channel was deleted since: inbox.json names it, and the inbox is opened again
+  writeFileSync(file, JSON.stringify({ ...readJson<Json>(file, {}), slack: gone }));
+  inbox = open();
   clock = new Date(2026, 10, 17, 8, 0);
   box.inbox = [OFFER];
-  push(brain, summed(["Minh offers 3% off", true, ""]));
+  brain.queue(summed(["Minh offers 3% off", true, ""]));
   await inbox.tick();
   clock = new Date(2026, 10, 17, 9, 0);
   await inbox.tick();
@@ -190,7 +194,7 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
     "inbox: the digest did not reach Slack: Slack answered 404 no_service",
   );
   assert.equal(notes.filter((n) => n.startsWith("daily digest")).length, 2); // no twin after a failure
-  assert.equal(config(new Inbox(root, brain, (t) => notes.push(t), box)).slack, live); // saved
+  assert.equal(readJson<Json>(file, {}).slack, gone); // a failed post leaves the saved webhook alone
 });
 
 test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
@@ -218,7 +222,7 @@ test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
     body: "Giảm 3% nếu xác nhận.",
   };
   writeFileSync(path.join(root, "inbox-mock", "005.json"), JSON.stringify(reply), "utf-8");
-  push(brain, summed(["Minh giảm 3%", true, "Trả lời đề nghị giảm 5%"]));
+  brain.queue(summed(["Minh giảm 3%", true, "Trả lời đề nghị giảm 5%"]));
   await again.command("");
   const last = notes.at(-1) as string;
   assert.ok(last.includes("2 earlier in this conversation") && last.includes("Hà xin giảm 5%"));
@@ -303,7 +307,7 @@ test("test_a_skipped_sender_is_never_kept_and_a_mail_is_forgotten_after_its_days
   assert.ok(inbox.digest().endsWith("no mail"));
   assert.ok((await inbox.command("unskip m@x")).endsWith(": hr <hr@"));
   box.inbox = [CHASE];
-  push(brain, summed(["Minh asks to confirm", true, ""]));
+  brain.queue(summed(["Minh asks to confirm", true, ""]));
   await inbox.command("keep 7");
   assert.equal(await inbox.sync(), 1);
   assert.ok(inbox.digest().includes("Minh asks to confirm"));
@@ -328,7 +332,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
       () => new Date(2026, 10, 16, 8),
     );
   // inbox.json names the MCP server: a test edits the file and opens the inbox again
-  const withMcp = (mcp: Config["mcp"]): Inbox => {
+  const withMcp = (mcp: McpServer): Inbox => {
     const file = path.join(home, "inbox.json");
     writeFileSync(
       file,

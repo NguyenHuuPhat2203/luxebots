@@ -19,11 +19,12 @@ classDiagram
     SessionStore <|-- InMemorySessionStore
     SessionStore <|-- JsonSessionStore
 
-    class Agent~T~ { <<abstract>> role tools rules output_schema +run(Task) (T, cost) #parse(BrainResult) T }
+    class Agent~T~ { <<abstract>> role tools rules output_schema +run(Task) Done~T~ #parse(BrainResult) T }
     Agent <|-- BusinessAnalystAgent : Spec
     Agent <|-- CoderAgent : Changeset (ai-engineer, software-engineer, ui-engineer)
     Agent <|-- ReviewAgent : Report (quality-assurance, devops-engineer)
-    Agent <|-- TechLeadAgent : Plan (run) / text (chat)
+    Agent <|-- TechLeadAgent : Plan
+    Agent <|-- DepartmentAgent : text (phòng ban custom)
     Agent <|-- DeveloperAgent : text
     Agent <|-- RouterAgent : Route
     Agent o-- Brain
@@ -37,22 +38,22 @@ classDiagram
 
 - `src/domain.ts`: Value objects: `Role` (7: lead, ba, ai, se, ui, qa, devops), `Task`, `BrainRequest/Result`, `Spec`, `Plan/PlanTask`, `Changeset`, `BugKind`, `Report`.
   - Phụ thuộc: không.
-- `src/brain.ts`: hợp đồng `Brain`, `BrainError`, `FakeBrain`, `costLine` và `resultEvent` (dòng `result` chung cho Claude và Codex). Không nạp SDK nào: test chỉ cần `FakeBrain` thì không phải nạp SDK, MCP SDK và ajv.
-  - Phụ thuộc: domain, settings.
+- `src/brain.ts`: hợp đồng `Brain`, `BrainError` (lỗi thử lại được), `Unsupported` (engine không phục vụ được request: không bao giờ thử lại), `FakeBrain`, `costLine`, `runCost` (một `RunCost` từ usage, dùng chung cho Claude và Codex) và `resultEvent` (dòng `result` chung). Không nạp SDK nào: test chỉ cần `FakeBrain` thì không phải nạp SDK, MCP SDK và ajv.
+  - Phụ thuộc: domain.
 - `src/claude.ts`: `ClaudeBrain` (adapter `@anthropic-ai/claude-agent-sdk`), `Ledger` (chi phí từng session), các hook (`Budget`, `Crew`, `keep`, `stop`), MCP server trong process (`sdkServer`) và `traceMessage` (mỗi loại tin của SDK một hàm). Lỗi của SDK (Claude Code thoát giữa chừng) được bọc thành `BrainError` để `runAgent` thử lại như với Codex.
   - Phụ thuộc: brain, domain, home, SDK.
 - `src/codex.ts`: `CodexBrain` (CLI `codex exec --json`, chỉ role đọc) + `WithCodex` (gửi mỗi lượt sang hãng mà model của nó chỉ), xem "Codex" trong [agents.md](agents.md).
   - Phụ thuộc: brain, proc, domain.
 - `src/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, role)`, channel = feature id hoặc `""` (lobby).
   - Phụ thuộc: domain.
-- `src/memory.ts`: `Graph` = bộ nhớ của project dưới dạng đồ thị có kiểu trong SQLite (`<project>/memory.db`): fact về feature, file và chủ đề; orchestrator và lobby nối vào, xem "Bộ nhớ của agent" trong [agents.md](agents.md).
-  - Phụ thuộc: compat.
-- `src/memory_tools.ts`: các tool `recall`, `remember`, `forget` của agent (`memoryTools`), chỉ dùng API công khai của `Graph`. `src/memory_export.ts`: `exportVault`, ghi graph thành vault Obsidian từ `Graph.vault()`.
+- `src/memory.ts`: điểm vào của `src/memory/`: `Graph` nối các phần trên một file SQLite (`<project>/memory.db`), mỗi nơi gọi lấy đúng phần mình cần (không có method chuyển tiếp): `harness` (`HarnessMemory`: cái các cổng ghi), `agents` (`AgentMemory`: recall, remember, forget, brief), `human` (`HumanMemory`: cái người thấy và đổi), `cleanup` (`MemoryCleanUp`: lint, propose, apply). Dưới chúng: `model` (kiểu và hằng), `store` (SQL), `entities`, `notes`, `facts` (nơi duy nhất `INSERT INTO fact`). Fact về feature, file và chủ đề; xem "Bộ nhớ của agent" trong [agents.md](agents.md).
+  - Phụ thuộc: compat, wire.
+- `src/memory_tools.ts`: các tool `recall`, `remember`, `forget` của agent (`memoryTools(agents, who, write, told)`), chỉ dùng `AgentMemory`. `src/memory_export.ts`: `exportVault`, ghi graph thành vault Obsidian từ `HumanMemory.vault()`.
   - Phụ thuộc: memory, domain.
-- `src/agents.ts`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent`, `DeveloperAgent`, `RouterAgent`.
+- `src/agents.ts`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent` (chỉ lập plan), `DeveloperAgent`, `DepartmentAgent` (phòng ban custom: tool đọc, 40 lượt, $2, không subagent), `RouterAgent`.
   - `agent(role, …)` factory.
   - `TEAM` (consultant của tech-lead: sáu role flow, ghi tường minh trong `CONSULTANTS`), `CREW` (review/test của developer).
-  - Cấu hình nối dây của agent (`subagents`, `functions`, `kit` editor cho mượn, `cacheTtl`, `followUps`, `beforeWrite`, `beforeStop`, `idleS`, `runS`) đi qua `AgentOptions` lúc dựng; trường của `Agent` là `readonly`. Tool editor cho mượn được áp ngay trong constructor, trước `functions`, nên không còn `lend()` ghi đè lên bộ công cụ.
+  - Cấu hình nối dây của agent (`subagents`, `functions`, `kit` editor cho mượn, `cacheTtl`, `followUps`, `beforeWrite`, `beforeStop`, `idleS`, `runS`) đi qua `AgentOptions` lúc dựng; trường của `Agent` là private. `run` trả `Done<T>` = `{output, cost, usage}`: usage của lượt không nằm lại trên agent. Tool editor cho mượn được áp ngay trong constructor, trước `functions`, nên không còn `lend()` ghi đè lên bộ công cụ.
   - Phụ thuộc: brain, sessions, domain.
 - `src/roster.ts`: Agent custom từ file.
   - `.luxebots/agents/<name>/*.md` (sắp bằng `comparePaths`, nối lại = system prompt, không cắt gọt) + `agent.json` (`{"role": "software-engineer"}` → thay persona role built-in; không `role` → consultant cho tech-lead, `description`/`tools` tuỳ chọn). Một `agent.json` hỏng (JSON sai, role lạ, sai kiểu) chỉ làm bỏ thư mục đó; lý do hiện trong `/agents` (`Roster.describe`), không ném lỗi.
@@ -61,7 +62,7 @@ classDiagram
   - Phụ thuộc: agents.
 - `src/background.ts`: `Background.spawn/waitIdle` — task nền dùng chung.
   - Phụ thuộc: không.
-- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `HumanChannel`, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`pinned`, `onState`) qua options, cái đổi lúc chạy qua method có tên (`useEditor`, `rateLimit()`). `slips.ts` giữ chữ của phiếu cổng và prompt review (`specText`, `criterionLines` bỏ tiêu chí chuỗi của log cũ, `leftOpen`); `record.ts` là hồ sơ feature.
+- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `HumanChannel`, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`pinned`, `onState`, `editorKit`, `sleep`) qua options; `rateLimit()` và `runChecks()` chuyển cho `AgentRunner`. `runner.ts`: `AgentRunner.run(fid, RunAgent, signal)` chạy một việc của agent (thử lại, chờ quota, brief, checks, QA trên app đang chạy) và trả sự kiện cho `Orchestrator.handle`. Payload của sự kiện có kiểu (`Payloads`, `newEvent`, `payloadOf(e, kind)` ném khi đọc sai loại). `slips.ts` giữ chữ của phiếu cổng và prompt review (`specText`, `criterionLines` bỏ tiêu chí chuỗi của log cũ, `leftOpen`); `record.ts` là hồ sơ feature.
   - Phụ thuộc: agents.
 - `src/uilog.ts` (tầng 3): `UiLog` (log của những gì con người đã thấy theo kênh: chat, tìm kiếm), `chatSource`, `SEARCH`. Không thuộc flow nên nằm ngoài `orchestrator/`. Tính tổng chi phí chat từ dòng `result` bằng kiểu `RunCost` của domain, không giữ bản chép kiểu.
   - Phụ thuộc: compat, domain, wire. Dưới tầng 3 không ai import nó.
@@ -71,16 +72,16 @@ classDiagram
   - Phụ thuộc: orchestrator, agents.
 - `src/context.ts`: `Context.new/clear/compact(channel)`: thao tác lên context window (session Claude), không chạm state/cost.
   - Phụ thuộc: sessions, brain.
-- `src/ui/commands.ts`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.delete / log (`/search`) / thư mục bộ nhớ (`/memory`).
+- `src/ui/commands/`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.delete / log (`/search`) / thư mục bộ nhớ (`/memory`). `table.ts` là bảng `COMMANDS` duy nhất và luật "gõ ở đâu" (`refusal`), `part.ts` kiểu `Part`/`Call`, `index.ts` `Commands`, mỗi mảng một file (`auth`, `setup`, `session`, `features`, `inbox`, `steer`, `memory`, `apps`); xem "Lệnh theo mảng" trong [lobby-and-gates.md](lobby-and-gates.md).
   - Phụ thuộc: trên.
-- `src/ui/server.ts`: Routes + registry project + auth + vòng đời; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400. `createApp` nhận `MakeChats` từ `cli.ts` (Inbox + map `apps` các bridge chat, theo tên: Telegram, Discord; xem [chat-apps.md](chat-apps.md)); không có thì bản cá nhân chạy không inbox, không bot.
-  - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse), `project.ts` (Project, buildProject, WebHumanChannel), `lines.ts` (Lines, Msg), `editor_chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`).
+- `src/ui/server.ts`: `createApp(s, editor, users)` chỉ ghép route (`http.ts`: `router`, `authed`) và vòng đời; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400; `gate` sai hay thiếu → 400 `invalid gate: …`. Handler theo mảng ở `routes/` (`session`, `features`, `chat`, `memory`, `settings`, `static`). `cli.ts` `compose` dựng mọi thứ cả process dùng chung (Inbox, map `apps` các bridge chat, hub, endpoint editor, `Projects`; xem [chat-apps.md](chat-apps.md)); bản cá nhân không có inbox hay bot thì chạy không có chúng.
+  - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse, `router`, `authed`), `projects.ts` (`Projects`: `for`, `current`, `use`, `openKnown`), `project.ts` (Project, buildProject, WebHumanChannel), `lines.ts` (Lines), `editor_chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`), `editor_messages.ts` (đọc tin của request editor). Tin của kênh SSE là `ChannelMsg` trong `wire.ts`.
 
-Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; tầng trong không import tầng ngoài): `aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml/proc/flow → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (cùng cli, index)`. Module mới phải vào `LAYERS`.
+Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; tầng trong không import tầng ngoài): `aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml/proc/flow → domain/home/users/background/checks/auth → brain/sessions/settings/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export/mailbox → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (cùng cli)`. Module mới phải vào `LAYERS`.
 
 Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id → Context · prompt tự do → Lobby · auth → Auth · chuỗi lệnh → commands.
 
-**Tech-lead = planner.** `TechLeadAgent` chỉ còn chạy trong feature: session `(fid, tech-lead)` (`run`, output `Plan`, có thể hỏi team qua subagent); phòng ban custom dùng `TechLeadAgent.chat` với persona riêng. Model plan: `/settings tech-lead` > model của feature.
+**Tech-lead = planner.** `TechLeadAgent` chỉ chạy trong feature: session `(fid, tech-lead)` (`run`, output `Plan`, có thể hỏi team qua subagent); phòng ban custom dùng `DepartmentAgent` với persona riêng. Model plan: `/settings tech-lead` > model của feature.
 
 **Tên role viết đầy đủ** (2026-11-10):
 
@@ -174,17 +175,18 @@ luxebots là bản TypeScript của hrstcrew (Python, đã đóng băng, chỉ s
 Module mới so với hrstcrew:
 
 - `src/aio.ts` (tầng 0): phần asyncio mà Promise không có: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (trả `Handle` có `signal`), `isAbort`. Huỷ = một `AbortSignal` đi xuống mọi chỗ chờ; `isAbort` phân biệt nó với lỗi thật.
-- `src/compat.ts` (tầng 0): nhà duy nhất của các hàm nhỏ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, ngày giờ (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr` (repr của một chuỗi), `pyReprJson` (repr của giá trị JSON: `None`, `True`, list, dict), `pyStr` (str của giá trị JSON: chuỗi giữ nguyên, còn lại là repr), `pyDumps`, `pyRound` (làm tròn chẵn; giữ vì dòng chi phí và `/stats` pin cách làm tròn hoà của Python), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cắt tin dài, không cắt giữa cặp surrogate), `reason`. Không file nào giữ bản chép riêng; `domain.ts` chỉ còn một hàm riêng `scalarStr` cho số vô hướng của `describe`.
+- `src/compat.ts` (tầng 0): nhà duy nhất của các hàm nhỏ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, ngày giờ (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr` (repr của một chuỗi), `pyReprJson` (repr của giá trị JSON: `None`, `True`, list, dict), `pyStr` (str của giá trị JSON: chuỗi giữ nguyên, còn lại là repr), `pyDumps`, `fixed(x, n)` (f-string `.nf` của Python: làm tròn hoà về chẵn; bên trong là `pyRound`, không export), `pyG` (`%g`), `relativeTo`, `readJson` (JSON hỏng thì lỗi nêu tên file), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cắt tin dài, không cắt giữa cặp surrogate), `reason`. Không file nào giữ bản chép riêng; `domain.ts` chỉ còn một hàm riêng `scalarStr` cho số vô hướng của `describe`.
 - `src/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk), đúng phần `difflib` mà `undo.ts` và `browser.ts` dùng.
 - `src/wire.ts` (tầng 0): chỉ kiểu, không import gì: dạng JSON mà server trả cho web UI (`StatusBody`, `FeatureSummary`, `Chat`, `BotStatus`, `AccountStatus`, `SettingsStatus`, `InboxStatus`, `RoutineStatus`, `Scorecard`, `ProposalRow`, `RateLimit`, `CommandRow`). Handler và `status()` của server trả đúng các kiểu này; `web/src` `import type` từ đây, không giữ bản chép tay. Chỉ kiểu, nên body không đổi một byte.
 - `src/toml.ts` (tầng 1): bộ đọc TOML nhỏ (`parseToml`) cho `checks.toml`: bảng, mảng bảng, khoá chấm, chuỗi, số, bool, mảng, bảng inline; không đọc ngày giờ.
 - `src/proc.ts` (tầng 1): tiến trình con: `launch` (cả `.cmd` trên Windows), `exec` chờ có hạn giờ và gom output, `stop` dừng cả cây con. Không biết gì về checks.
 - `src/flow.ts` (tầng 1): phần thuần của `checks.toml`: `Flow`, `ChangeGate`, `CheckResult` và chữ của nó; không file, không tiến trình, để state machine import được.
-- `src/graph.ts` (tầng 3): Microsoft Graph không kèm mail: đăng nhập (PKCE, token niêm bằng DPAPI) và `graphGet`; `inbox.ts` dựng nguồn thư trên nó, module này không import inbox.
+- `src/graph.ts` (tầng 3): Microsoft Graph không kèm mail: đăng nhập (PKCE, token niêm bằng DPAPI) và `graphGet`; module này không import mail.
+- `src/mailbox.ts` (tầng 4): các nguồn thư: `MailSource`, `MockSource`, `GraphSource` (dựng trên `graph.ts`), `via` (MCP), `Mail`, `Meeting`, `InboxError`; không có dịch vụ. `inbox.ts` là dịch vụ trên nó và không import ngược.
 - `src/importer.ts` (tầng ngay trong `ui`): `importHome(source, target, { force })`.
-- `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `import`).
+- `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `import`): `main(argv)` trả mã thoát, `UsageError` in cách dùng rồi thoát 2; `compose(parts)` dựng mọi thứ cả process dùng chung.
 
-**Lệnh `import`**: `node src/cli.ts import [<hrstcrew home>] [--force]` chép state của hrstcrew sang home của luxebots; nguồn chỉ được đọc. Nguồn mặc định là home hrstcrew của máy này. Từ chối nếu đích đã có (trừ `--force`) hoặc nguồn trùng đích.
+**Lệnh `import`**: `node src/cli.ts import <hrstcrew home> [--force]` chép state của hrstcrew sang home của luxebots; nguồn chỉ được đọc. Nguồn bắt buộc: đường dẫn trên dòng lệnh, hoặc `HRSTCREW_HOME` nếu không gõ; không có cả hai thì in cách dùng và thoát 2 (không còn thư mục mặc định). Từ chối nếu đích đã có (trừ `--force`) hoặc nguồn trùng đích.
 
 - Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json`, `inbox-mock/` (hộp thư giả), `inbox.db` (kho thư của inbox, bản chụp `VACUUM INTO` như `events.db`: không có nó vòng đầu tóm tắt lại cả hộp thư và digest 09:00 có thể gửi hai lần); mỗi project, cả dưới `projects/` lẫn `users/<tên>/projects/<slug>/` của server công ty: `events.db` và `memory.db` (bản chụp bằng `VACUUM INTO` trên kết nối chỉ đọc, chờ khoá tối đa 5 giây, nên an toàn khi hrstcrew đang ghi), `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`, `cwd/`; `claude/` trừ file có `credential` hoặc `token` trong tên.
 - Chép nhưng tắt: `telegram.json` (`on=false`; một bot chỉ poll từ một nơi).
@@ -199,7 +201,7 @@ Module mới so với hrstcrew:
 - `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
 - Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
 - Mọi chỗ Python `sorted(Path…)` dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch so với hrstcrew.
-- Từ chối bí mật: một hàm `refusal()` trong `ui/commands.ts` dùng cho VS Code, Telegram và Discord (hrstcrew mỗi đường một danh sách). Web UI không qua nó: bí mật vào harness bằng web là chủ ý (nơi gõ `/login api`, token bot, URL Slack). Chặn `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<app> token`; lệnh có thật không phải app chat (`/search token`, `/learn token`) vẫn chạy, `/<từ lạ> token` vẫn bị chặn. `/logout` và `/<app>` chỉ bị từ chối khi gõ trong chat của Telegram hay Discord, không phải khi gõ ở web hay VS Code. Xem [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
+- Từ chối bí mật: một hàm `refusal(said, via, apps?)` trong `ui/commands/table.ts` dùng cho VS Code, Telegram và Discord (hrstcrew mỗi đường một danh sách). Web UI không qua nó: bí mật vào harness bằng web là chủ ý (nơi gõ `/login api`, token bot, URL Slack). Chặn `sk-ant-`, `hooks.slack.com/`, `/login`, `/code` và `/<app> token`; lệnh có thật không phải app chat (`/search token`, `/learn token`) vẫn chạy, `/<từ lạ> token` vẫn bị chặn. `/logout` và `/<app>` chỉ bị từ chối khi gõ trong chat của Telegram hay Discord, không phải khi gõ ở web hay VS Code. Xem [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
 - Câu trả lời dài của Telegram cắt qua `pieces` chung với Discord: không bao giờ cắt giữa một cặp surrogate (emoji), lỗi của `telegram.py`.
 - Diff trang của QA trong browser giữ các dòng nội dung bắt đầu bằng `--` hay `++` (bản đầu lọc mất chúng; luxebots dựng dòng từ `getOpcodes`).
 - `checks.toml` thiếu trường thì báo bằng lời, nêu tên trường và file, thay vì `'run'` của KeyError.
@@ -212,7 +214,7 @@ Module mới so với hrstcrew:
 - `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây, và một lần hỏi bắt đầu trước khi đổi credential không được lưu câu trả lời cũ (bộ đếm thế hệ).
 - Tiêu chí dạng chuỗi trong log cũ bị bỏ qua ở phiếu spec và hồ sơ feature (hrstcrew in `[undefined] undefined`).
 - `tools` của request editor không phải mảng thì coi như không có tool, không ném lỗi.
-- `/help` và bảng lệnh của web (`GET /api/commands`) cùng dựng từ một bảng `COMMANDS` trong `ui/commands.ts`: mỗi dòng `/lệnh <đối số> (mô tả)`, một app chat mới tự có một dòng `chat from <nhãn>`. Chữ và thứ tự khác `HELP` viết tay của bản đầu.
+- `/help` và bảng lệnh của web (`GET /api/commands`) cùng dựng từ một bảng `COMMANDS` trong `ui/commands/table.ts`: mỗi dòng `/lệnh <đối số> (mô tả)`, một app chat mới tự có một dòng `chat from <nhãn>`. Chữ và thứ tự khác `HELP` viết tay của bản đầu.
 - Lệnh không có trên server công ty trả một câu chung `<lệnh> is not available on a company server yet` (bản đầu: "the inbox is…", "routines are…", "Telegram is…").
 - Câu "Fetch now" sau `/inbox mock` và `/inbox login` phụ thuộc nơi gõ: web có nút nên chỉ "Fetch now in Settings › Connections.", VS Code và các app chat chỉ có lệnh nên "Fetch now with /inbox.".
 - Codex: tham số mà engine không có (tool, subagent, `after_edits`, `max_turns`, ngân sách, sandbox, `cache_ttl`, `follow_ups`, hook) được nêu cuối prompt bằng "(Unavailable on this engine: …)" (bản đầu chỉ nêu tool); effort không hợp lệ thì bỏ cờ `model_reasoning_effort` (bản đầu luôn truyền cờ đó).
@@ -220,8 +222,19 @@ Module mới so với hrstcrew:
 - Body request của web không phải JSON hợp lệ hoặc không phải object thì trả 400 kèm lý do ("the body is not valid JSON", "the body must be a JSON object"); `/api/lobby` không có `text` kiểu chuỗi cũng 400.
 - Update Telegram hỏng đặt `event: <lý do>` vào `error` trong trạng thái của bot (bản đầu không ghi lại) và bot vẫn chạy tiếp.
 - Routine báo cáo giữ lý do khi git không cho kết quả: `(git is not installed)`, `(git: fatal: not a git repository…)`, `(git did not run: …)`; một bộ chạy git duy nhất (`repo.gitRun`), `repo.git` chỉ trả `Buffer | null`.
+- Một quy tắc làm tròn: mọi số tiền và số hiển thị qua `fixed` (hoà về chẵn, như f-string của Python). Chi phí trong danh sách routine trước đây dùng `toFixed` (hoà lên, `$0.063`); nay `$0.062`.
+- Tên feature qua một hàm `title(f)` (`orchestrator/state.ts`): tiêu đề của spec, không có thì yêu cầu gộp trên một dòng (quá 80 ký tự thì cắt còn 79 và `…`), yêu cầu rỗng thì id của feature. Dùng ở sidebar, báo cáo routine, tên feature trong bộ nhớ và hồ sơ feature; hrstcrew (và bản trước) hiện dòng đầu cắt 80 ký tự, hoặc rỗng.
+- `Unsupported` (Codex không có CLI, request cần tool ghi, `WithCodex` không có Codex) là một lớp lỗi riêng, không phải `BrainError`: `runAgent` dừng ngay, không thử lại (trước đây coi như lỗi thử lại được).
+- `gate` sai hay thiếu ở body quyết định trả 400 `invalid gate: …` (trước đây 500).
+- Một plan do người sửa thiếu khoá thì lỗi là `invalid plan: missing <khoá>` (trước đây `invalid plan: 'role'`).
+- `inbox.json` hay `routines.json` hỏng (JSON sai) thì lỗi nêu tên file (`<file>: <lý do>`) qua `readJson`.
+- `inbox_read` với số thư là JSON `null` trả `error: no mail #: the numbers are in the /inbox list` (trước đây `#None`).
+- `/api/scorecard`: `cache` là `null` khi chưa có số (trước đây `{}`).
+- Ảnh trong request editor hay tin Discord có loại khác `jpeg/png/gif/webp` bị bỏ qua (trước đây cứ gửi đi).
+- `Roster.copyTemplate` chỉ nhận tên có thật trong `Role`: tên rỗng, `developer` hay thư mục lạ bị từ chối với danh sách template (hrstcrew sửa cùng lỗi).
+- Chờ giữa các lần thử lại và chờ quota (`sleep`) là option của `Orchestrator`/`AgentRunner`; chỉ test truyền, chạy thật dùng `sleep` thật, chữ và độ trễ không đổi.
 
-Đã để lại có chủ ý (audit `docs/research/2026-11-22-audit-clean-code-solid.md`): `pyRound` giữ, `Msg` (union của sự kiện SSE) còn là kiểu của web vì server không có một nơi sinh có kiểu, mục 7 của audit giữ nguyên.
+Đã để lại có chủ ý (audit `docs/research/2026-11-22-audit2-clean-code-solid.md`): tên file test chưa đổi theo chủ đề (file `*.t<N>.test.ts` giữ tên theo số task của bản Python); `tests/mailbox_server.ts` giữ tên dù là MCP server giả.
 
 ## Chỉ mục chủ đề
 

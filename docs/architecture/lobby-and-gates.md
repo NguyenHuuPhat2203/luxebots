@@ -70,9 +70,9 @@ không lớp nào suy trạng thái từ câu chữ.
 
 ## Memory trên phiếu cổng
 
-Agent trong flow ghi fact và xin thôi đúng fact cũ, nhưng mọi thứ đó chờ cổng của task (xem [agents.md](agents.md)). Khi hỏi người, `execute` nối vào text của phiếu mục `Memory (kept if you approve):` (`Graph.pendingText`): dòng `+ #41 project: <text> (about <names>; <source>)` cho mỗi fact chờ, dòng `- #18 "<text>": <why>` cho mỗi lời xin thôi (`why` đã chứa `replaced by #n`). Fact và lời xin không thuộc task nào đi theo cổng kế tiếp của feature, loại nào cũng được.
+Agent trong flow ghi fact và xin thôi đúng fact cũ, nhưng mọi thứ đó chờ cổng của task (xem [agents.md](agents.md)). Khi hỏi người, `execute` nối vào text của phiếu mục `Memory (kept if you approve):` (`HarnessMemory.pendingText`): dòng `+ #41 project: <text> (about <names>; <source>)` cho mỗi fact chờ, dòng `- #18 "<text>": <why>` cho mỗi lời xin thôi (`why` đã chứa `replaced by #n`). Fact và lời xin không thuộc task nào đi theo cổng kế tiếp của feature, loại nào cũng được.
 
-Khi cổng được trả lời, `_remember` gọi `Graph.settle` cho từng quyết định mới (theo feature và task của cổng):
+Khi cổng được trả lời, `Orchestrator.remember` gọi `HarnessMemory.settle` cho từng quyết định mới (theo feature và task của cổng):
 
 - **Approve của người:** fact chờ thành `kept` và `confirmed`; lời xin thôi được thực hiện (fact cũ `retired`, fact thay thế `confirmed`).
 - **Reject:** fact chờ bị xoá (cả `about` và chỉ mục tìm); lời xin thôi bị huỷ.

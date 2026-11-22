@@ -239,7 +239,7 @@ class Store {
   }
 }
 
-export interface Config {
+interface Config {
   /** "graph" | "mock"; "" = not set up */
   source: "graph" | "mock" | "";
   client_id: string;

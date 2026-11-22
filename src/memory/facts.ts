@@ -20,7 +20,7 @@ import {
 import type { Store } from "./store.ts";
 
 /** A retirement a feature's task asked for, kept in `fact.retiring`. */
-export interface Ask {
+interface Ask {
   feature: string;
   task: string | null;
   why: string;
@@ -37,7 +37,7 @@ export interface Waiting {
 }
 
 /** A fact to write: what `add` stores of it (a column it leaves out takes its default). */
-export interface NewFact {
+interface NewFact {
   /** makes the write idempotent: a second fact with the same key is not written */
   key?: string;
   text: string;

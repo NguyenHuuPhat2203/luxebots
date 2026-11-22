@@ -11,13 +11,13 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Locator, type Page, type Browser as PwBrowser } from "playwright-core";
-import { splitLines } from "./compat.ts";
+import { errorText, splitLines } from "./compat.ts";
 import { SequenceMatcher } from "./difflib.ts";
 import { fenced, type HarnessTool, newHarnessTool } from "./domain.ts";
 
 // The installed browser Playwright drives (its "channel"): Edge ships with Windows. Elsewhere
 // set LUXEBOTS_BROWSER to `chrome`, or to `chromium` after `playwright install chromium`.
-export const CHANNEL = process.env.LUXEBOTS_BROWSER ?? "msedge";
+const CHANNEL = process.env.LUXEBOTS_BROWSER ?? "msedge";
 const LIMIT = 40; // actions per run
 const PAGE = 20_000; // characters of a page tree handed back
 const REF = /\[ref=([\p{L}\p{N}_]+)\]/gu;
@@ -63,7 +63,7 @@ function args(properties: Record<string, string>): Record<string, unknown> {
 }
 
 function firstLine(e: unknown): string {
-  return String(e instanceof Error ? e.message : e).split(/\r?\n/)[0];
+  return errorText(e).split(/\r?\n/)[0];
 }
 
 /**

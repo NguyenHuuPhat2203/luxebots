@@ -148,7 +148,7 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
   Mỗi vấn đề kèm đúng một đề xuất: `rule` (một hai dòng cho `CLAUDE.md`) hoặc `check` (một lệnh cho `checks.toml`).
 - `/steer apply <n>`: developer của chat đó làm đúng một sửa đổi ấy (`Lobby.develop`, không qua router).
   Người chọn đề xuất nào thì đề xuất đó mới được áp; agent không tự sửa luật của mình.
-  Mỗi lần dùng để lại một fact `decision` trong bộ nhớ (`Graph.steered`), về `CLAUDE.md` (rule) hoặc `checks.toml` (check), ghi trước lượt của developer.
+  Mỗi lần dùng để lại một fact `decision` trong bộ nhớ (`HarnessMemory.steered`), về `CLAUDE.md` (rule) hoặc `checks.toml` (check), ghi trước lượt của developer.
 - Đề xuất của báo cáo gần nhất chỉ giữ trong RAM: restart thì chạy lại `/steer`.
 
 ## Bảng điểm
@@ -224,11 +224,11 @@ Khi đã có 3 feature của routine còn mở thì không mở thêm; phần c�
 
 ### Routine dọn bộ nhớ
 
-(`Graph.lint`, `Graph.propose`, `Graph.apply`, `routines.PROPOSE`)
+(`MemoryCleanUp.lint`, `MemoryCleanUp.propose`, `MemoryCleanUp.apply`, `routines.PROPOSE`)
 
 `/routine memory <when> [model]` dọn bộ nhớ của project (đồ thị fact trong `src/memory.ts`), không có đề bài riêng:
 
-- Harness tự kiểm trước, không gọi model (`Graph.lint`); mỗi phát hiện là một dòng bắt đầu bằng loại của nó:
+- Harness tự kiểm trước, không gọi model (`MemoryCleanUp.lint`); mỗi phát hiện là một dòng bắt đầu bằng loại của nó:
   - `stale #n`: fact `read` hoặc `inferred` mà file nó dựa vào đã đổi hoặc mất;
   - `duplicate #a #b`: hai fact sống có chung một thực thể và cùng nội dung (hoặc từ trùng từ 80% trở lên);
   - `close topics x | y`: hai topic mà tên chứa nhau hoặc cách nhau tối đa 2 chữ (Levenshtein);
@@ -236,8 +236,8 @@ Khi đã có 3 feature của routine còn mở thì không mở thêm; phần c�
   - `waiting #n`: lời xin thôi đúng đang chờ người;
   - `crowded x: k facts`: một thực thể có hơn 15 fact sống;
   - `note f mentions ...`: note của auto memory đang giữ điều về code.
-- Không phát hiện gì thì không gọi model và không có báo cáo. Có thì một lượt model chỉ đọc (`READ_TOOLS`, thư mục repo) nhận các dòng đó cùng các fact sống mà chúng nói tới (`Graph.context`, tối đa 60 dòng): fact nêu bằng `#id`, mọi fact của hai topic trong `close topics`, của thực thể `crowded`, và của thứ mà `note` nhắc tới; hai topic của `merge` phải ghi đúng như dòng `close topics` đưa ra. Model đề xuất tối đa 10 thay đổi, mỗi cái kèm lý do: `retire` (fact sai hay đã bị thay), `merge` (hai topic cùng nghĩa, topic đầu gộp vào topic sau), `rewrite` (gộp các fact trùng thành một).
-- `Graph.propose` giữ đề xuất trong bảng `proposal` (đánh số từ 1, mỗi lần chạy xoá bảng cũ) và bỏ cái không hợp lệ: op lạ, fact không còn sống, thiếu lý do hay `text` của `rewrite`. Báo cáo gồm lời của model, các dòng `n. op ids: why`, và dòng `/memory apply <n> applies one.`; vào chat Routines và Slack như routine khác.
+- Không phát hiện gì thì không gọi model và không có báo cáo. Có thì một lượt model chỉ đọc (`READ_TOOLS`, thư mục repo) nhận các dòng đó cùng các fact sống mà chúng nói tới (`MemoryCleanUp.context`, tối đa 60 dòng): fact nêu bằng `#id`, mọi fact của hai topic trong `close topics`, của thực thể `crowded`, và của thứ mà `note` nhắc tới; hai topic của `merge` phải ghi đúng như dòng `close topics` đưa ra. Model đề xuất tối đa 10 thay đổi, mỗi cái kèm lý do: `retire` (fact sai hay đã bị thay), `merge` (hai topic cùng nghĩa, topic đầu gộp vào topic sau), `rewrite` (gộp các fact trùng thành một).
+- `MemoryCleanUp.propose` giữ đề xuất trong bảng `proposal` (đánh số từ 1, mỗi lần chạy xoá bảng cũ) và bỏ cái không hợp lệ: op lạ, fact không còn sống, thiếu lý do hay `text` của `rewrite`. Báo cáo gồm lời của model, các dòng `n. op ids: why`, và dòng `/memory apply <n> applies one.`; vào chat Routines và Slack như routine khác.
 - Không gì tự đổi: `/memory apply <n>` mới làm, với tư cách người. `retire` đóng fact ngay (như `/memory forget`); `rewrite` ghi một fact mới (kind của fact đầu, `about` là hợp, nguồn `inferred`, đã xác nhận) và đóng các fact cũ với "replaced by #mới"; `merge` chuyển mọi fact sang topic đích, tên cũ thành alias của đích nên vẫn tìm ra, rồi xoá topic nguồn. Đề xuất đã áp dụng thì bị xoá; số không có thì `no proposal #n (run the memory routine first)`.
 - Project không có bộ nhớ thì routine chỉ báo "there is no memory here".
 
@@ -297,7 +297,7 @@ Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thê
   Vì vậy developer dùng tool của harness `save_skill(name, description, body)`: chỉ ghi vào `.claude/skills/<tên>/SKILL.md`, tên phải là kebab-case.
 - Tool này chỉ có ở lượt dùng tool built-in (chat web, bản cá nhân). Trong VS Code Agent mode, file do tool của editor ghi và người thấy diff Keep/Undo.
 - Skill nằm trong repo nên mọi agent đọc được ở lượt sau (`brain.repoSkills`).
-- Mỗi lần `save_skill` ghi xong để lại một fact `reference` về `skill:<tên>` trong bộ nhớ, nối `learned_from` tới chat đã soạn nó (`Graph.skillSaved`).
+- Mỗi lần `save_skill` ghi xong để lại một fact `reference` về `skill:<tên>` trong bộ nhớ, nối `learned_from` tới chat đã soạn nó (`HarnessMemory.skillSaved`).
 
 ## QA thử trên app đang chạy
 

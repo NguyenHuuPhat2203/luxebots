@@ -6,7 +6,7 @@
  */
 import { OSError, reason, ValueError } from "./compat.ts";
 
-export const PREFIX = "https://hooks.slack.com/services/";
+const PREFIX = "https://hooks.slack.com/services/";
 
 /**
  * `url` when it is a Slack incoming webhook; ValueError otherwise (a typo, or another

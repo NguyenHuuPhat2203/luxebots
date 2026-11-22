@@ -186,10 +186,7 @@ test("test_chat_completions_streams_one_lobby_turn", async () => {
     }
     // An editor that names its workspace gets that repo: own log, agents run there.
     const other = realDir();
-    // FakeBrain keeps its script private
-    const script = (brain as unknown as { results: BrainResult[] }).results;
-    script.push(result("s-route", "", ROUTE));
-    script.push(result("s-dev2", "Chào!", undefined, 0.001));
+    brain.queue(result("s-route", "", ROUTE), result("s-dev2", "Chào!", undefined, 0.001));
     const env = `<environment_context>\n* Current working directory: ${other}\n`;
     const msgs = [
       { role: "system", content: env },

@@ -29,7 +29,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
    - Tool gọi ra -> response kết thúc bằng `tool_calls` + `finish_reason: "tool_calls"`, VS Code chạy (diff Keep/Undo, xác nhận của nó).
    - Request sau mang `role: tool` -> `Bridge.resolve` trả kết quả cho call đang chờ, cùng session Claude chạy tiếp (lượt treo trong `waiting` theo `tool_call_id`; không quay lại sau `WAIT` 10 phút -> call báo lỗi, lượt bị bỏ).
 2. `Bridge.take` gửi các call khi đã 0,5 s không có call mới: các lệnh đọc của cùng một câu trả lời (tới cách nhau ~0,3 s) và call của subagent song song đi chung một response.
-3. Tool đọc (`READS`: đọc, tìm, `get_errors`, `get_changed_files`, `test_search`) mang MCP `readOnlyHint` (`Function.read_only` -> `brain.sdkServer`) nên Claude Code chạy chúng cùng lúc.
+3. Tool đọc (`READS`: đọc, tìm, `get_errors`, `get_changed_files`, `test_search`) mang MCP `readOnlyHint` (`HarnessTool.read_only` -> `brain.sdkServer`) nên Claude Code chạy chúng cùng lúc.
    - Thiếu hint thì Claude Code chạy từng call, mỗi call một vòng Copilot (đo 2026-11-11: 6 `read_file` mất 5,3 s; xem `docs/research/2026-11-11-batch-read-write.md`).
 4. Ghi file và terminal đi từng call, theo thứ tự: `multi_replace_string_in_file` và `apply_patch` không bao giờ được cho mượn, kể cả khi Copilot đưa (quyết định 2026-11-11).
 5. Chế độ `LUXEBOTS_EDITOR_TOOLS` (CLI đọc biến một lần ở `realParts` và đưa vào `EditorEndpoint` làm option `tools`; không đọc lại mỗi request; `tests/ui.clean.test.ts` kiểm cả ba chế độ):

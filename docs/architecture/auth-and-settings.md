@@ -28,7 +28,7 @@ Quay lại [core.md](core.md).
 
 ## Login: subscription hoặc Anthropic API key, chỉ một
 
-(2026-11-10, `auth.ts`, `ui/commands.ts`, `web/src/CommandBox.tsx`):
+(2026-11-10, `auth.ts`, `ui/commands/auth.ts`, `web/src/CommandBox.tsx`):
 
 - `/login subscription` → xoá key, nếu chưa đăng nhập thì OAuth (`/code`).
 - `/login api <key>` → kiểm tra bằng 1 call `GET /v1/models` (401 → từ chối, giữ nguyên subscription) → `claude auth logout` trên `.luxebots/claude` → lưu `.luxebots/anthropic_api_key` → `ANTHROPIC_API_KEY` trong `ClaudeAuth.env` (dict `ClaudeBrain` giữ tham chiếu: lượt sau dùng luôn).
@@ -56,7 +56,7 @@ Quay lại [core.md](core.md).
 
 - `GET /api/account` → `{logged_in, method: "subscription"|"api key"|"none", email, rate_limit}`: `method` từ `ClaudeAuth.usingApiKey()` và `logged_in`, `email` từ `auth.status()` khi đã đăng nhập. Không bao giờ có key.
 - `GET /api/settings` → `{roles: [{name, subagent, codex, model, effort}], models, efforts, cache}`; `codex` = role này được dùng Codex (role chỉ đọc, không phải coder hay subagent: cùng luật `/settings` áp), không phải "đang chạy trên Codex".
-- `POST` của mỗi route nhận `{command}` là cả dòng lệnh có `/` và trả `{reply, status}`: `/api/account` nhận `/login`, `/code`, `/logout`; `/api/settings` nhận `/settings`. Từ đầu khác thì 400. Lệnh chạy qua đúng `Commands.run` như ô chat; khác ở chỗ câu trả lời được thu lại (tham số `say` của `commands()`) thay vì đăng vào chat, nên không vào log.
+- `POST` của mỗi route nhận `{command}` là cả dòng lệnh có `/` và trả `{reply, status}`: `/api/account` nhận `/login`, `/code`, `/logout`; `/api/settings` nhận `/settings`. Từ đầu khác thì 400. Lệnh chạy qua đúng `Commands.run` như ô chat; khác ở chỗ câu trả lời được thu lại (`Call.say`) thay vì đăng vào chat, nên không vào log.
 
 ## Quota
 

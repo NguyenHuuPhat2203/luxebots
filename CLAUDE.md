@@ -9,7 +9,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 
 `src/` (one line per module, from its JSDoc; `src/x.ts` ports `hrstcrew/x.py`):
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
-- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates, `splitLines`, `pyRepr`/`pyReprJson`/`pyStr`, `pyRound` (half-to-even), `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
+- `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates, `splitLines`, `pyRepr`/`pyReprJson`/`pyStr`, `fixed` (an f-string's rounding, half-to-even) and `pyG`, `relativeTo`, `readJson` (a broken file's error names it), `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`.
 - `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
@@ -20,8 +20,9 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
 - `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
 - `sessions.ts`: `SessionStore` = (feature_id, role) → provider session id, so an agent resumes its conversation.
-- `memory.ts`: the project's memory as a typed graph in SQLite (`node:sqlite`): `Graph`, its facts, links and vault view.
-- `memory_tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `Graph`'s public API.
+- `memory.ts`: the entry point of `memory/`: `Graph` wires its parts over one SQLite file (`node:sqlite`); a caller takes the part it needs (`harness`, `agents`, `human`, `cleanup`).
+- `memory/`: `model` types and constants, `store` the SQL, `entities`, `notes`, `facts` (the only writer of a fact), `harness` what the gates write, `agent` what an agent recalls, remembers and is briefed with, `human` what a human sees and changes, `cleanup` lint, propose and apply.
+- `memory_tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `AgentMemory`.
 - `memory_export.ts`: the graph written as an Obsidian vault (`exportVault`).
 - `graph.ts`: Microsoft Graph without the mail: the owner's sign-in (PKCE in the system browser) and the authenticated GET; the inbox builds its mail source on it.
 - `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
@@ -41,13 +42,14 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
 - `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`, falls back to `.hrstcrew/checks.toml`).
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
-- `inbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; its agent answers mail questions.
+- `mailbox.ts`: where mail comes from: `MailSource` (Graph, a mock one, an MCP server), `Mail`, `Meeting`, `InboxError`; no service.
+- `inbox.ts`: the service over `mailbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; its agent answers mail questions.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
 - `steer.ts`: what keeps going wrong across features, with a rule or a check proposed for each.
 - `stats.ts`: the scorecard: how a project's features went, in numbers from its event log.
 - `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
-- `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `store.ts` event log and which chat a feature answers to, `ports.ts` the human channel and its fake, `record.ts` the record a deployed feature leaves in its repo.
-- `ui/`: `server.ts` node:http app (project registry, auth, routes, lifespan), `http.ts` request/reply/SSE plumbing, `project.ts` `Project`, `buildProject` and the SSE hub channel, `lines.ts` `Lines` (a chat window's text), `editor_chat.ts` the VS Code endpoint, `commands.ts` slash commands, `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram and `discord_chat.ts` Discord (DMs) on it; `cli.ts` builds the inbox and the bots and hands them to `createApp`; `cli.ts` and `index.ts` are the entry points.
+- `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` the human channel and its fake, `record.ts` the record a deployed feature leaves in its repo.
+- `ui/`: `server.ts` node:http app (`createApp`: routes, lifespan), `projects.ts` `Projects` (the registry of projects), `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `memory`, `settings`, `static`), `http.ts` request/reply/SSE plumbing and `router`/`authed`, `project.ts` `Project`, `buildProject` and the SSE hub channel, `lines.ts` `Lines` (a chat window's text; its messages are `ChannelMsg` of `wire.ts`), `editor_chat.ts` the VS Code endpoint and `editor_messages.ts` how it reads an editor request's messages, `commands/` slash commands (`table.ts` the one table and the rules about where a command is typed, `index.ts` `Commands`, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `steer`, `memory`, `apps`), `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram and `discord_chat.ts` Discord (DMs) on it; `cli.ts` is the entry point (`main`) and `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
 Elsewhere:
@@ -57,7 +59,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml/proc/flow → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
+`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/toml/proc/flow → domain/home/users/background/checks/auth → brain/sessions/settings/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export/mailbox → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks
@@ -67,15 +69,14 @@ From the repo root:
 - `npm run lint` (Biome)
 - `npm test` (`node --test`, one file: `node --test --import ./tests/setup.ts tests/<file>.test.ts`)
 
-Web UI, in `web/`:
-- `node src/office/director.check.ts`
+Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `npm test`):
 - `npm run build` (to `web/dist`, which the server serves)
 
 ## Run
 
 - Personal install: `node src/cli.ts --port 8765` (`npm start`). A VS Code chat works in the workspace it has open; anything else works in `workspaces/` under the folder the server starts in (git-ignored).
 - Company server: `node src/cli.ts serve`; add a user with `node src/cli.ts user add <name> [--admin]`.
-- Data from hrstcrew: `node src/cli.ts import [<hrstcrew home>]` (copies, never modifies the source).
+- Data from hrstcrew: `node src/cli.ts import <hrstcrew home>` (copies, never modifies the source); the folder is required unless `HRSTCREW_HOME` is set.
 
 ## Rules
 
