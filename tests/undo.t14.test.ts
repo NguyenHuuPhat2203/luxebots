@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import * as checks from "../src/checks.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
 import { newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import {
   EventKind,
   EventStore,
@@ -127,7 +127,7 @@ test("test_a_change_to_a_held_path_waits_for_a_human_though_its_checks_pass", as
   const declared =
     `auto_approve_change = true\n[checks.tests]\nrun = ${argv}\n` +
     '[change_gate]\npaths = ["auth/"]\n';
-  writeFileSync(path.join(tmp, checks.FILE), declared, "utf-8");
+  writeFileSync(path.join(tmp, FILE), declared, "utf-8");
   const brain = new Writing(
     tmp,
     [{ "auth/login.py": "token = 1  # noqa: S105\n" }],

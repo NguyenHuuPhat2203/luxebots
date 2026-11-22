@@ -3,8 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import * as checks from "../src/checks.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import {
   EventStore,
   FakeHumanChannel,
@@ -72,7 +72,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
 
   mkdirSync(path.join(tmp, ".luxebots"));
   writeFileSync(
-    path.join(tmp, checks.FILE),
+    path.join(tmp, FILE),
     '[staging]\nrun = "no-such-program-xyz"\nurl = "http://127.0.0.1:9"\n',
     "utf-8",
   );

@@ -15,6 +15,7 @@ import {
   Toolkit,
   type Trace,
 } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
 import {
   EventKind,
@@ -176,8 +177,8 @@ test("test_a_chats_developer_hears_what_the_human_types_while_it_works", async (
   told.push(lobby.tell("web:1", "and add a test")); // never read by this run
   brain.go.set();
   await orch.waitIdle();
-  brain.atWork.clear();
-  brain.go.clear();
+  brain.atWork = new Event();
+  brain.go = new Event();
   lobby.say("rename it", { chat: "vscode:1" });
   await brain.atWork.wait();
   told.push(lobby.tell("vscode:1", "and the tests"));
@@ -201,7 +202,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     " console.log('try', n, 'took', Number(process.hrtime.bigint() % 997n), 'ms');" +
     " process.exit(n === '2' ? 0 : 1)";
   const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
-  writeFileSync(path.join(repo, checks.FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+  writeFileSync(path.join(repo, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
 
   /** Each time the hook sends the developer back, it writes its next try. */
   class Fixing extends FakeBrain {
@@ -269,7 +270,7 @@ test("a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async
   const argv = (code: string) =>
     JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
   const hang = "require('fs').writeFileSync('started.txt', '1'); setInterval(() => {}, 1000)";
-  writeFileSync(path.join(repo, checks.FILE), `[checks.hang]\nrun = ${argv(hang)}\n`, "utf-8");
+  writeFileSync(path.join(repo, FILE), `[checks.hang]\nrun = ${argv(hang)}\n`, "utf-8");
 
   class Checking extends FakeBrain {
     ended: unknown = null;

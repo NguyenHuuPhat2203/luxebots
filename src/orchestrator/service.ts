@@ -13,15 +13,7 @@ import { Background } from "../background.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
-import {
-  errorText,
-  isOSError,
-  type Json,
-  pyRepr,
-  pyRound,
-  splitLines,
-  ValueError,
-} from "../compat.ts";
+import { errorText, isOSError, type Json, pyG, pyRepr, splitLines, ValueError } from "../compat.ts";
 import {
   CODER_ROLES,
   newTask,
@@ -32,7 +24,7 @@ import {
   type Toolkit,
   type TraceEvent,
 } from "../domain.ts";
-import type { CheckResult, Flow } from "../flow.ts";
+import { type CheckResult, FILE, type Flow, OLD_FILE } from "../flow.ts";
 import { home, projectDir } from "../home.ts";
 import { type Graph, Who } from "../memory.ts";
 import { memoryTools } from "../memory_tools.ts";
@@ -78,8 +70,6 @@ const RETRY =
 const MAP =
   "\n\nThe repository's files, listed by the harness (no need to list folders yourself;" +
   " ignored files such as dependencies are left out):\n```\n{files}\n```";
-// What `checks.FILE` falls back to (see `checks.load`): a change to either gets no check run.
-const OLD_FILE = ".hrstcrew/checks.toml";
 
 /**
  * What keeps a change at its gate for a human even when it could pass on its own (the
@@ -455,8 +445,8 @@ export class Orchestrator {
       return [[{ name: "checks", ok: null, output: e.message }], false];
     }
     const edited = files.map((f) => f.replaceAll("\\", "/").toLowerCase());
-    if (edited.some((f) => f === checks.FILE || f === OLD_FILE)) {
-      const said = `this change edits ${checks.FILE}: not run, the gate stays`;
+    if (edited.some((f) => f === FILE || f === OLD_FILE)) {
+      const said = `this change edits ${FILE}: not run, the gate stays`;
       return [[{ name: "checks", ok: null, output: said }], false];
     }
     if (declared.commands.size === 0) return [[], false];
@@ -673,7 +663,7 @@ export class Orchestrator {
       if (wait > 0) {
         await this.human.notify(
           feature_id,
-          `rate limit hit (${rl.type}); waiting ${pyRound(wait / 60).toFixed(0)} min`,
+          `rate limit hit (${rl.type}); waiting ${pyG(wait / 60)} min`,
         );
         await sleep(wait * 1000, signal);
       }
@@ -771,8 +761,7 @@ export class Orchestrator {
       instruction: `${task.instruction}${NOTE}Acceptance criteria by number:\n${numbered}`,
     };
     const browsing = async (): Promise<Omit<Ran, "start">> => {
-      const browser = new Browser(stage.url, path.join(app.shots, feature_id));
-      await browser.start();
+      const browser = await Browser.open(stage.url, path.join(app.shots, feature_id));
       try {
         const a = this.agent(role, feature_id, task_id, { functions: browser.tools() });
         const [output, cost] = await a.run(asked, trace, signal);

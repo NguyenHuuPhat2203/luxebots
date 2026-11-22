@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 import * as checks from "../src/checks.ts";
+import { FILE } from "../src/flow.ts";
 import { tmpDir } from "./helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -18,6 +19,16 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** Whether something answers at `url`. */
+const answers = (url: string): Promise<boolean> =>
+  fetch(url).then(
+    async (res) => {
+      await res.body?.cancel();
+      return true;
+    },
+    () => false,
+  );
+
 test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer", async () => {
   const dir = tmpDir();
   const port = await freePort();
@@ -25,7 +36,7 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer", async () 
   const script = `require('http').createServer((q, r) => r.end('hi')).listen(${port}, '127.0.0.1')`;
   mkdirSync(path.join(dir, ".luxebots"));
   writeFileSync(
-    path.join(dir, checks.FILE),
+    path.join(dir, FILE),
     `[staging]\nrun = ${JSON.stringify([NODE, "-e", script])}\nurl = "${free}"\nenv = { MODE = "test" }\n`,
   );
   const stage = checks.load(dir).staging;
@@ -33,13 +44,13 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer", async () 
   assert.equal(stage.timeout, 60);
 
   await checks.serve(dir, stage, async () => {
-    assert.ok(await checks.answers(free));
+    assert.ok(await answers(free));
     await assert.rejects(
       checks.serve(dir, stage, async () => {}),
       (e) => e instanceof checks.StagingError && /already answers/.test(e.message),
     );
   });
-  assert.ok(!(await checks.answers(free)));
+  assert.ok(!(await answers(free)));
   const dies: checks.Staging = {
     argv: [NODE, "-e", "console.log('no such module'); process.exit(3)"],
     url: free,

@@ -67,59 +67,66 @@ function firstLine(e: unknown): string {
 }
 
 /**
- * `const b = new Browser(url, shots); await b.start();` then `b.tools()`, and `await b.stop()`
+ * `const b = await Browser.open(url, shots)`, then `b.tools()`, and `await b.stop()`
  * (Python's `async with`). `shots` = the folder its screenshots go to; `b.shots` = the file
  * names it saved, in order.
  */
 export class Browser {
-  shots: string[] = [];
+  private saved: string[] = [];
   private url: string;
   private origin: string;
   private dir: string;
   private left: number;
   private snap = ""; // the page tree the agent saw last: its refs are the valid ones
   private errors: string[] = []; // console errors and uncaught exceptions, as they come
-  private browser!: PwBrowser;
-  private page!: Page;
+  private browser: PwBrowser;
+  private page: Page;
 
-  constructor(url: string, shots: string, limit: number = LIMIT) {
+  private constructor(url: string, shots: string, limit: number, browser: PwBrowser, page: Page) {
     this.url = url.replace(/\/+$/, "");
     this.origin = origin(url);
     this.dir = shots;
     this.left = limit;
+    this.browser = browser;
+    this.page = page;
+    page.on("console", (message) => {
+      // ERR_BLOCKED_BY_CLIENT is the gate at work (a font from a CDN), not the app's fault.
+      if (message.type() === "error" && !message.text().includes("ERR_BLOCKED_BY_CLIENT")) {
+        this.errors.push(message.text());
+      }
+    });
+    page.on("pageerror", (e) => this.errors.push(String(e.message)));
   }
 
-  async start(): Promise<this> {
+  /** Launches the browser on the app at `url`; a `BrowserError` when it will not start. */
+  static async open(url: string, shots: string, limit: number = LIMIT): Promise<Browser> {
+    const only = origin(url);
     let launched: PwBrowser | undefined;
     try {
       launched = await chromium.launch({ channel: CHANNEL, headless: true });
       const context = await launched.newContext({ viewport: { width: 1280, height: 800 } });
       context.setDefaultTimeout(10_000);
       await context.route("**/*", async (route) => {
-        if (origin(route.request().url()) === this.origin) await route.continue();
+        if (origin(route.request().url()) === only) await route.continue();
         else await route.abort("blockedbyclient");
       });
       await context.routeWebSocket("**/*", async (ws) => {
-        if (new URL(ws.url()).host === new URL(this.origin).host) {
+        if (new URL(ws.url()).host === new URL(only).host) {
           ws.connectToServer(); // the app's own socket (a dev server's reload): passes
         } else {
           await ws.close();
         }
       });
-      this.page = await context.newPage();
-      this.browser = launched;
+      return new Browser(url, shots, limit, launched, await context.newPage());
     } catch (e) {
       await launched?.close().catch(() => {}); // no `stop()` will come: do not leave it running
       throw new BrowserError(`browser \`${CHANNEL}\` did not start: ${firstLine(e)}`, { cause: e });
     }
-    this.page.on("console", (message) => {
-      // ERR_BLOCKED_BY_CLIENT is the gate at work (a font from a CDN), not the app's fault.
-      if (message.type() === "error" && !message.text().includes("ERR_BLOCKED_BY_CLIENT")) {
-        this.errors.push(message.text());
-      }
-    });
-    this.page.on("pageerror", (e) => this.errors.push(String(e.message)));
-    return this;
+  }
+
+  /** The file names of the screenshots saved so far, in order. */
+  get shots(): string[] {
+    return [...this.saved];
   }
 
   async stop(): Promise<void> {
@@ -274,7 +281,7 @@ export class Browser {
           if (!NAME.test(name)) return "error: name is lowercase-kebab-case, like bell-open";
           mkdirSync(this.dir, { recursive: true });
           await page.screenshot({ path: path.join(this.dir, `${name}.png`) });
-          this.shots = [...new Set([...this.shots, `${name}.png`])];
+          this.saved = [...new Set([...this.saved, `${name}.png`])];
           return `saved ${name}.png`;
         },
       }),

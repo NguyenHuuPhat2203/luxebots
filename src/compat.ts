@@ -1,6 +1,11 @@
-/** Python's small standard-library pieces that Node lacks: errors, isoformat, round, shutil.which. */
+/**
+ * Small helpers the other modules share, in four groups: Python-shaped errors and formats
+ * (`ValueError`, `OSError`, `pyRepr`, `pyG`, `fixed`, `pyDumps`, `splitLines`), dates (`isoDate`,
+ * `isoSeconds`...), files and PATH lookups (`isFile`, `which`, `resolveReal`, `relativeTo`,
+ * `readJson`, `sha256Hex`), and chat text (`pieces`, `reason`). Nothing here does I/O at import time.
+ */
 import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 export class ValueError extends Error {
@@ -155,6 +160,45 @@ export function which(cmd: string): string | null {
     }
   }
   return null;
+}
+
+/** `f"{x:.{n}f}"`: `x` with `n` decimals, an exact binary tie going to the even digit. */
+export function fixed(x: number, n: number): string {
+  return pyRound(x, n).toFixed(n);
+}
+
+/** `child.relative_to(root)` as a posix string, or null when it is not inside `root`. */
+export function relativeTo(root: string, child: string): string | null {
+  const rel = path.relative(root, child);
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join("/") || ".";
+}
+
+/** The JSON in `file`, or `fallback` when there is no such file. A broken file is a `ValueError` naming it. */
+export function readJson<T>(file: string, fallback: T): T {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf-8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+    throw e;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch (e) {
+    throw new ValueError(`${file}: ${errorText(e)}`);
+  }
+}
+
+/** Python's `f"{x:g}"`: six significant digits, no trailing zeros, exponent past 1e-4 / 1e6. */
+export function pyG(x: number): string {
+  const [mantissa, exp] = x.toExponential(5).split("e");
+  const e = Number(exp);
+  if (e < -4 || e >= 6) {
+    const m = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
+    return `${m}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`;
+  }
+  return String(Number(x.toPrecision(6)));
 }
 
 /** Python `round(x, ndigits)`: half to even, on the exact binary value of `x`. */

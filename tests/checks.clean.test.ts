@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isAbort } from "../src/aio.ts";
 import * as checks from "../src/checks.ts";
 import { ValueError } from "../src/compat.ts";
+import { FILE } from "../src/flow.ts";
 import { tmpDir } from "./helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -70,7 +71,7 @@ test("test_serve_aborted_while_the_app_starts_rejects_before_the_boot_timeout_an
 test("test_load_names_what_is_missing_and_a_number_that_is_not_one", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, checks.FILE);
+  const file = path.join(dir, FILE);
   for (const [bad, msg] of [
     ["[checks.tests]\ntimeout = 5\n", "checks.tests: no run"],
     ['[staging]\nurl = "http://x"\n', "staging: no run"],
@@ -87,7 +88,7 @@ test("test_load_names_what_is_missing_and_a_number_that_is_not_one", () => {
     writeFileSync(file, bad);
     assert.throws(
       () => checks.load(dir),
-      (e) => e instanceof ValueError && e.message === `${checks.FILE}: ${msg}`,
+      (e) => e instanceof ValueError && e.message === `${FILE}: ${msg}`,
       bad,
     );
   }

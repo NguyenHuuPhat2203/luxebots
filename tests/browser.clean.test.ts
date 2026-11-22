@@ -21,7 +21,7 @@ test("test_a_failure_after_launch_closes_the_browser_and_raises_browser_error", 
   chromium.launch = (async () => fake) as unknown as typeof chromium.launch;
   try {
     await assert.rejects(
-      new Browser("http://127.0.0.1:1", "unused").start(),
+      Browser.open("http://127.0.0.1:1", "unused"),
       (e) => e instanceof BrowserError && /did not start: context broke$/.test(e.message),
     );
   } finally {
@@ -40,10 +40,10 @@ test("test_the_page_diff_keeps_content_lines_that_look_like_markers", async (t) 
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const browser = new Browser(url, path.join(tmpDir(), "shots"), 5);
+  let browser: Browser | undefined;
   try {
     try {
-      await browser.start();
+      browser = await Browser.open(url, path.join(tmpDir(), "shots"), 5);
     } catch (e) {
       if (e instanceof BrowserError) return t.skip(e.message);
       throw e;
@@ -55,7 +55,7 @@ test("test_the_page_diff_keeps_content_lines_that_look_like_markers", async (t) 
     assert.ok(lines.some((l) => l.startsWith("-") && l.endsWith(`"-- x"`)));
     assert.ok(lines.some((l) => l.startsWith("+") && l.endsWith("++ x")));
   } finally {
-    await browser.stop().catch(() => {});
+    await browser?.stop().catch(() => {});
     server.closeAllConnections();
     await new Promise((ok) => server.close(ok));
   }

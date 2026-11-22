@@ -3,7 +3,13 @@
  * (no `isjunk`, so only the autojunk rule marks lines as junk).
  */
 
-type Opcode = [tag: string, i1: number, i2: number, j1: number, j2: number];
+type Opcode = [
+  tag: "replace" | "delete" | "insert" | "equal",
+  i1: number,
+  i2: number,
+  j1: number,
+  j2: number,
+];
 type Block = [i: number, j: number, size: number];
 
 export class SequenceMatcher {
@@ -95,11 +101,8 @@ export class SequenceMatcher {
     const ops: Opcode[] = [];
     let [i, j] = [0, 0];
     for (const [ai, bj, size] of this.getMatchingBlocks()) {
-      let tag = "";
-      if (i < ai && j < bj) tag = "replace";
-      else if (i < ai) tag = "delete";
-      else if (j < bj) tag = "insert";
-      if (tag !== "") ops.push([tag, i, ai, j, bj]);
+      const tag = i < ai && j < bj ? "replace" : i < ai ? "delete" : j < bj ? "insert" : null;
+      if (tag !== null) ops.push([tag, i, ai, j, bj]);
       [i, j] = [ai + size, bj + size];
       if (size > 0) ops.push(["equal", ai, i, bj, j]);
     }

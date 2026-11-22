@@ -4,9 +4,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import * as checks from "../src/checks.ts";
 import { OSError, ValueError, which } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import { EventStore, FakeHumanChannel, Orchestrator, State } from "../src/orchestrator/index.ts";
 import { due, nextRun, ROUTINES_CHAT, Routines, splitWhen } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -41,7 +41,7 @@ function orchOf(brain: FakeBrain): Orchestrator {
 const declare = (repo: string) => {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "console.log('ok')"]);
-  writeFileSync(path.join(repo, checks.FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+  writeFileSync(path.join(repo, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
 };
 
 test("test_when_a_routine_is_due", () => {

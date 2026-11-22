@@ -4,9 +4,9 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ClaudeAuth } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
-import * as checks from "../src/checks.ts";
 import type { Context } from "../src/context.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import { EventStore, FakeHumanChannel, Gate, Orchestrator } from "../src/orchestrator/index.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import type { Settings } from "../src/settings.ts";
@@ -26,7 +26,7 @@ const FLOW = '[flows.docs]\nabout = "docs only"\nsteps = ["code", "plan"]\ngates
 test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   const tmp = tmpDir();
   mkdirSync(path.join(tmp, ".luxebots"));
-  writeFileSync(path.join(tmp, checks.FILE), FLOW, "utf-8");
+  writeFileSync(path.join(tmp, FILE), FLOW, "utf-8");
   const brain = new FakeBrain(
     newBrainResult({
       session_id: "s-plan",

@@ -16,6 +16,7 @@ import {
   isOSError,
   isoDate,
   pyStr,
+  relativeTo,
   resolveReal,
   splitLines,
   ValueError,
@@ -302,13 +303,6 @@ function unique<T>(xs: Iterable<T>): T[] {
 function normpath(p: string): string {
   const r = path.posix.normalize(p);
   return r.length > 1 && r.endsWith("/") ? r.slice(0, -1) : r;
-}
-
-/** `child.relative_to(root)` as a posix string, or null when it is not inside `root`. */
-export function relativeTo(root: string, child: string): string | null {
-  const rel = path.relative(root, child);
-  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  return rel.split(path.sep).join("/") || ".";
 }
 
 /** `datetime.fromtimestamp(t).strftime("%Y-%m-%d")`. */

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as checks from "../src/checks.ts";
 import { ValueError } from "../src/compat.ts";
-import { ChangeGate, Flow, text } from "../src/flow.ts";
+import { ChangeGate, FILE, Flow, text } from "../src/flow.ts";
 import { tmpDir } from "./helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -14,7 +14,7 @@ function toml(repo: string, code: string, auto = false): void {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   const argv = JSON.stringify([NODE, "-e", code]);
   const text = `auto_approve_change = ${auto}\n[checks.tests]\nrun = ${argv}\n`;
-  writeFileSync(path.join(repo, checks.FILE), text, "utf-8");
+  writeFileSync(path.join(repo, FILE), text, "utf-8");
 }
 
 test("test_declared_checks_run_from_the_repo_and_report_how_they_ended", async () => {
@@ -35,7 +35,7 @@ const FLOW = '[flows.docs]\nabout = "docs only"\nsteps = ["code", "plan"]\ngates
 test("test_flows_are_read_from_the_repos_file_and_must_keep_the_done_gate", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, checks.FILE);
+  const file = path.join(dir, FILE);
   writeFileSync(file, FLOW, "utf-8");
   const flow = checks.load(dir).flows.get("docs");
   assert.ok(flow);
@@ -79,14 +79,14 @@ test("checks_reads_the_old_hrstcrew_file_when_there_is_no_luxebots_one", () => {
   writeFileSync(path.join(dir, ".hrstcrew", "checks.toml"), '[checks.t]\nrun = "npm test"\n');
   assert.deepEqual(checks.load(dir).commands.get("t"), [["npm", "test"], 300]);
   mkdirSync(path.join(dir, ".luxebots"));
-  writeFileSync(path.join(dir, checks.FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
+  writeFileSync(path.join(dir, FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
   assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);
 });
 
 test("checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, checks.FILE);
+  const file = path.join(dir, FILE);
   writeFileSync(
     file,
     `auto_approve_change = true\n[staging]\nrun = "npm run dev"\nurl = "http://127.0.0.1:5173"\nenv = { A = 1 }\n[change_gate]\npaths = ["auth/"]\nmax_files = 2\n`,
@@ -147,7 +147,7 @@ test("checks_matches_and_text_and_flow_string", () => {
 test("checks_a_command_string_is_split_like_a_shell_without_the_shell", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, checks.FILE);
+  const file = path.join(dir, FILE);
   const argv = (run: string) => {
     writeFileSync(file, `[checks.t]\nrun = ${JSON.stringify(run)}\n`);
     return checks.load(dir).commands.get("t")?.[0];

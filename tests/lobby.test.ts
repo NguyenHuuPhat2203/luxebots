@@ -67,7 +67,7 @@ test("a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs
     [["web:1", "stopped"]],
   );
 
-  brain.began.clear();
+  brain.began = new Event();
   await lobby.say("again", { chat: "web:1" }).promise;
   assert.equal(brain.requests.at(-1)?.instruction, "again");
 

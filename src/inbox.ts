@@ -44,6 +44,7 @@ import {
   type Json,
   KeyError,
   pyRound,
+  readJson,
   ValueError,
 } from "./compat.ts";
 import {
@@ -759,9 +760,7 @@ export class Inbox {
     this.post = post;
     this.store = new Store(path.join(root, "inbox.db"));
     this.file = path.join(root, "inbox.json");
-    const saved: Partial<Config> = existsSync(this.file)
-      ? JSON.parse(readFileSync(this.file, "utf-8"))
-      : {};
+    const saved = readJson<Partial<Config>>(this.file, {});
     this.config = newConfig(saved);
   }
 

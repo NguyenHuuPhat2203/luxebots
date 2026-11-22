@@ -41,9 +41,9 @@ test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", asyn
         `<button onclick="fetch('${elsewhere.origin}/').then(() => p.textContent = 'leaked',` +
         ` () => p.textContent = 'stopped')">Call</button>`,
     );
-    const browser = new Browser(origin.origin, path.join(dir, "shots"), 5);
+    let browser: Browser;
     try {
-      await browser.start();
+      browser = await Browser.open(origin.origin, path.join(dir, "shots"), 5);
     } catch (e) {
       if (e instanceof BrowserError) return t.skip(e.message);
       throw e;

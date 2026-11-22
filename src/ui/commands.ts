@@ -11,12 +11,11 @@ import { pathToFileURL } from "node:url";
 import { CREW } from "../agents.ts";
 import { isAbort } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
-import * as checks from "../checks.ts";
 import { isCodex } from "../codex.ts";
 import { errorText, isFile, pyRepr, pyReprJson } from "../compat.ts";
 import type { Context } from "../context.ts";
 import { ASK_ONLY, CODER_ROLES, describe, Role, type Toolkit } from "../domain.ts";
-import { Flow } from "../flow.ts";
+import { FILE, Flow } from "../flow.ts";
 import { memoryFile, memoryFiles, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { exportVault } from "../memory_export.ts";
@@ -328,7 +327,7 @@ export class Commands {
       }
       const lines = [...flows].map(([n, f]) => `- ${n}: ${f}`).join("\n");
       await say(
-        `flows (declared in ${checks.FILE}; \`/flow <name> <request>\` starts a feature` +
+        `flows (declared in ${FILE}; \`/flow <name> <request>\` starts a feature` +
           ` on one):\n${lines}`,
       );
     } else if (kit?.readonly) {
@@ -452,7 +451,7 @@ export class Commands {
     if (n.length !== 1) return say(STEER_USAGE);
     const p = this.steer.proposal(n[0]);
     if (this.orch.memory) {
-      const file = p.kind === "rule" ? "CLAUDE.md" : checks.FILE;
+      const file = p.kind === "rule" ? "CLAUDE.md" : FILE;
       this.orch.memory.steered(p.kind, p.problem, p.proposal, file);
     }
     await this.develop(chat, this.steer.request(n[0]), kit);

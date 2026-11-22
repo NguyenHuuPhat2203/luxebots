@@ -3,6 +3,11 @@
  * a `Flow` (which steps a feature runs, where a human signs), the `ChangeGate` that keeps a
  * change for a human, and the result of a check with its text. Pure: no files, no processes.
  */
+import { splitLines } from "./compat.ts";
+
+export const FILE = ".luxebots/checks.toml";
+/** The file hrstcrew's repos have: read when there is no `FILE`. */
+export const OLD_FILE = ".hrstcrew/checks.toml";
 
 export const STEPS = ["spec", "plan", "code", "qa", "security"] as const; // of the gated flow, in the order they run
 export const GATES = ["spec", "plan", "change", "bugs", "done"] as const; // where a human signs
@@ -44,6 +49,7 @@ function fnmatch(name: string, pattern: string): boolean {
       } else {
         let set = pattern.slice(i + 1, j).replaceAll("\\", "\\\\");
         set = set[0] === "!" ? `^${set.slice(1)}` : set[0] === "^" ? `\\${set}` : set;
+        set = set.replace(/^(\^?)\]/, "$1\\]"); // a `]` first in the set is a letter, as in Python
         re += `[${set}]`;
         i = j;
       }
@@ -107,7 +113,7 @@ export function text(results: CheckResult[]): string {
   for (const c of results) {
     lines.push(`- ${c.name}: ${c.ok === true ? "passed" : c.ok === false ? "FAILED" : "not run"}`);
     if (c.ok !== true && c.output !== "") {
-      lines.push(...c.output.split(/\r\n|[\n\r\u0085\u2028\u2029]/).map((ln) => `  ${ln}`));
+      lines.push(...splitLines(c.output).map((ln) => `  ${ln}`));
     }
   }
   return lines.join("\n");

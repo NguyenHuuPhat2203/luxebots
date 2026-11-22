@@ -87,10 +87,6 @@ export class Lock {
       else this.held = false;
     }
   }
-
-  get locked(): boolean {
-    return this.held;
-  }
 }
 
 /** asyncio.Queue (unbounded): `get` waits for an item. */
@@ -119,7 +115,7 @@ export class Queue<T> {
   }
 }
 
-/** asyncio.Event: `set` wakes every waiter; stays set until `clear`. */
+/** asyncio.Event: `set` wakes every waiter; it stays set. */
 export class Event {
   private flag = false;
   private waiters: Array<() => void> = [];
@@ -127,14 +123,6 @@ export class Event {
   set(): void {
     this.flag = true;
     for (const wake of this.waiters.splice(0)) wake();
-  }
-
-  clear(): void {
-    this.flag = false;
-  }
-
-  isSet(): boolean {
-    return this.flag;
   }
 
   wait(signal?: AbortSignal): Promise<void> {

@@ -10,9 +10,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
 import type { Brain } from "./brain.ts";
-import * as checks from "./checks.ts";
 import { pyRound, ValueError } from "./compat.ts";
 import { type Finding, newBrainRequest } from "./domain.ts";
+import { FILE } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import type { Feature } from "./orchestrator/state.ts";
 import { ALIASES } from "./settings.ts";
@@ -47,7 +47,7 @@ const APPLY: Record<string, string> = {
     "Add it to the repo's CLAUDE.md (create the file if there is none) as one or two" +
     " lines, in the section where it belongs. Change nothing else.",
   check:
-    `Add it to ${checks.FILE} as a check (\`[checks.<name>]\`, \`run = "<command>"\`,` +
+    `Add it to ${FILE} as a check (\`[checks.<name>]\`, \`run = "<command>"\`,` +
     " `timeout = <seconds>`; create the file if there is none), after confirming the command" +
     " exists and passes in this repo as it is now. Change nothing else.",
 };

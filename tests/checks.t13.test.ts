@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as checks from "../src/checks.ts";
 import { planFromDict, Role } from "../src/domain.ts";
-import { ChangeGate } from "../src/flow.ts";
+import { ChangeGate, FILE } from "../src/flow.ts";
 import {
   type AskHuman,
   BringUpStaging,
@@ -107,7 +107,7 @@ test("test_what_a_change_touches_keeps_its_gate_for_a_human", () => {
   assert.deepEqual(rules.held(["src/auth.py", "api.py"]), []); // auth/ is a folder from the root
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
-  writeFileSync(path.join(dir, checks.FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
+  writeFileSync(path.join(dir, FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
   assert.throws(() => checks.load(dir), /change_gate\.paths/); // not each letter of a string
 
   // Green, and the repo lets green changes through: held all the same, with why.

@@ -7,7 +7,7 @@
  */
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isFile, resolveReal, sha256Hex, splitLines } from "./compat.ts";
+import { isFile, relativeTo, resolveReal, sha256Hex, splitLines } from "./compat.ts";
 import { SequenceMatcher } from "./difflib.ts";
 
 type Manifest = Record<string, { before: string | null; after: string | null }>;
@@ -47,12 +47,8 @@ export class Undo {
    * outside the repo is not kept.
    */
   keep(file: string): void {
-    const full = resolveReal(path.resolve(this.cwd, file));
-    const rel = path.relative(resolveReal(this.cwd), full);
-    if (rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-      return;
-    }
-    const posix = rel.split(path.sep).join("/");
+    const posix = relativeTo(resolveReal(this.cwd), resolveReal(path.resolve(this.cwd, file)));
+    if (posix === null || posix === ".") return;
     const files = this.load();
     if (posix in files) return;
     let before: string | null = null;

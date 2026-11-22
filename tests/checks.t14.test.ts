@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import * as checks from "../src/checks.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import {
   EventKind,
   EventStore,
@@ -39,7 +39,7 @@ function toml(repo: string, code: string, auto = false): void {
   mkdirSync(path.join(repo, ".luxebots"));
   const argv = JSON.stringify([NODE, "-e", code]);
   const text = `auto_approve_change = ${auto}\n[checks.tests]\nrun = ${argv}\n`;
-  writeFileSync(path.join(repo, checks.FILE), text, "utf-8");
+  writeFileSync(path.join(repo, FILE), text, "utf-8");
 }
 
 test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", async () => {

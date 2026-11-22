@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from "node:path";
 import { abortable, sleep } from "./aio.ts";
 import type { Brain } from "./brain.ts";
-import { KeyError, resolveReal, ValueError } from "./compat.ts";
+import { KeyError, pyG, relativeTo, resolveReal, ValueError } from "./compat.ts";
 import type {
   BrainRequest,
   BrainResult,
@@ -102,20 +102,9 @@ const NARRATE =
   " Think out loud for the humans watching: before each tool call and before your final " +
   "answer, write one or two plain sentences on what you found and what you will do next.";
 
-/** Python's `f"{x:g}"`: six significant digits, no trailing zeros, exponent past 1e-4 / 1e6. */
-function g(x: number): string {
-  const [mantissa, exp] = x.toExponential(5).split("e");
-  const e = Number(exp);
-  if (e < -4 || e >= 6) {
-    const m = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
-    return `${m}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`;
-  }
-  return String(Number(x.toPrecision(6)));
-}
-
 function span(seconds: number): string {
-  if (seconds >= 3600) return `${g(seconds / 3600)} h`;
-  return seconds >= 60 ? `${g(seconds / 60)} min` : `${g(seconds)} s`;
+  if (seconds >= 3600) return `${pyG(seconds / 3600)} h`;
+  return seconds >= 60 ? `${pyG(seconds / 60)} min` : `${pyG(seconds)} s`;
 }
 
 /** Python `int(x)` of what a model's JSON holds. */
@@ -480,13 +469,6 @@ function written(tool: string, args: Record<string, unknown>): string[] {
   return paths.filter((p): p is string => typeof p === "string" && p !== "");
 }
 
-/** Repo-relative when inside the repo (how the human reads it), else as given. */
-function rel(file: string, cwd: string): string {
-  const r = path.relative(resolveReal(cwd), resolveReal(path.resolve(cwd, file)));
-  if (r === ".." || r.startsWith(`..${path.sep}`) || path.isAbsolute(r)) return file;
-  return r.split(path.sep).join("/") || ".";
-}
-
 /** What the coder may use: Bash off for now (re-enable: WRITE_TOOLS + ("Bash",)). */
 const CODER_TOOLS = WRITE_TOOLS;
 
@@ -538,7 +520,11 @@ export class CoderAgent extends Agent<Changeset> {
     const result = await this.turn(task, tap, this.outputSchema, this.rules, signal);
     const files = [...writes]
       .filter(([c]) => !failed.has(c))
-      .flatMap(([, ps]) => ps.map((p) => rel(p, task.cwd)));
+      .flatMap(([, ps]) =>
+        ps.map(
+          (p) => relativeTo(resolveReal(task.cwd), resolveReal(path.resolve(task.cwd, p))) ?? p,
+        ),
+      );
     return [{ ...this.parse(result), files: [...new Set(files)] }, result.cost_usd];
   }
 

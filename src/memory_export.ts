@@ -4,8 +4,8 @@
  */
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { resolveReal } from "./compat.ts";
-import { day, type Graph, norm, parts, relativeTo, type VaultEntity } from "./memory.ts";
+import { relativeTo, resolveReal } from "./compat.ts";
+import { day, type Graph, norm, parts, type VaultEntity } from "./memory.ts";
 
 // not allowed in a Windows file name
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the point

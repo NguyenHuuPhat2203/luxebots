@@ -35,14 +35,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isAbort, sleep } from "./aio.ts";
 import { isFile, type Json, pyRepr, ValueError, which } from "./compat.ts";
-import { ChangeGate, type CheckResult, Flow, GATES, STEPS } from "./flow.ts";
+import { ChangeGate, type CheckResult, FILE, Flow, GATES, OLD_FILE, STEPS } from "./flow.ts";
 import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
 
-export const FILE = ".luxebots/checks.toml";
-/** The file hrstcrew's repos have: read when there is no `FILE`. */
-const OLD_FILE = ".hrstcrew/checks.toml";
 /**
  * A check that passed is not run again on the same files for this long: what it reads
  * beyond the repo's files (installed packages, a database) may still change.
@@ -69,7 +66,7 @@ export interface Checks {
   readonly change_gate: ChangeGate;
 }
 
-/** `Checks(...)` of Python: what is not given is nothing declared. */
+/** The declarations of a repo: what is not given is nothing declared. */
 export function newChecks(init: Partial<Checks> = {}): Checks {
   return {
     commands: new Map(),
@@ -304,7 +301,7 @@ export async function run(
 }
 
 /** Whether something answers at `url` (an error page is an answer), never through a proxy. */
-export async function answers(url: string, signal?: AbortSignal): Promise<boolean> {
+async function answers(url: string, signal?: AbortSignal): Promise<boolean> {
   try {
     const limit = AbortSignal.timeout(1000);
     const res = await fetch(url, { signal: signal ? AbortSignal.any([limit, signal]) : limit });

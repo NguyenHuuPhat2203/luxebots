@@ -16,7 +16,7 @@
  * <project>/routines.json   the routines, with each one's last run and last report
  */
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { COMMON, loadPersona, PERSONAS, READ_TOOLS } from "./agents.ts";
 import { Lock } from "./aio.ts";
@@ -30,6 +30,7 @@ import {
   isoDate,
   isoSeconds,
   type Json,
+  readJson,
   ValueError,
 } from "./compat.ts";
 import { newBrainRequest } from "./domain.ts";
@@ -326,13 +327,7 @@ export class Routines {
     this.notify = notify;
     this.now = now;
     this.post = post;
-    let saved: Routine[] = [];
-    try {
-      saved = JSON.parse(readFileSync(file, "utf-8"));
-    } catch (e) {
-      if (!isOSError(e)) throw e; // no file yet
-    }
-    this.items = saved.map((r) => newRoutine(r));
+    this.items = readJson<Routine[]>(file, []).map((r) => newRoutine(r));
   }
 
   private save(): void {

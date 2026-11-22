@@ -53,7 +53,6 @@ test("timeout returns the value in time and throws a TimeoutError past the limit
 test("a Lock lets one holder in at a time, in arrival order", async () => {
   const lock = new Lock();
   const order: string[] = [];
-  assert.equal(lock.locked, false);
   const run = (name: string) =>
     lock.run(async () => {
       order.push(`${name}:in`);
@@ -62,10 +61,8 @@ test("a Lock lets one holder in at a time, in arrival order", async () => {
     });
   const all = Promise.all([run("a"), run("b"), run("c")]);
   await tick();
-  assert.equal(lock.locked, true);
   await all;
   assert.deepEqual(order, ["a:in", "a:out", "b:in", "b:out", "c:in", "c:out"]);
-  assert.equal(lock.locked, false);
 });
 
 test("a Lock is released when its function throws", async () => {
@@ -76,7 +73,6 @@ test("a Lock is released when its function throws", async () => {
     }),
     /boom/,
   );
-  assert.equal(lock.locked, false);
   assert.equal(await lock.run(async () => 1), 1);
 });
 
@@ -109,19 +105,15 @@ test("a Queue get that is aborted throws an abort error and takes no item", asyn
   assert.equal(await q.get(), 7);
 });
 
-test("an Event wakes every waiter on set, stays set until cleared, and wait can be aborted", async () => {
+test("an Event wakes every waiter on set, stays set, and wait can be aborted", async () => {
   const e = new Event();
-  assert.equal(e.isSet(), false);
   const a = e.wait();
   const b = e.wait();
   e.set();
   await Promise.all([a, b]);
-  assert.equal(e.isSet(), true);
   await e.wait();
-  e.clear();
-  assert.equal(e.isSet(), false);
   const c = new AbortController();
-  const p = e.wait(c.signal);
+  const p = new Event().wait(c.signal);
   c.abort();
   await assert.rejects(p, isAbort);
 });

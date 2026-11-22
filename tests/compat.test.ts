@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import {
   comparePaths,
+  fixed,
   isOSError,
   isoSeconds,
   KeyError,
   OSError,
+  pyG,
   pyRound,
+  readJson,
+  relativeTo,
   sha256Hex,
   ValueError,
   which,
 } from "../src/compat.ts";
+import { tmpDir } from "./helpers.ts";
 
 test("isoSeconds formats local time as YYYY-MM-DDTHH:MM:SS with no zone", () => {
   assert.equal(isoSeconds(new Date(2026, 10, 20, 11, 55, 47)), "2026-11-20T11:55:47");
@@ -78,4 +84,39 @@ test("comparePaths_orders_like_sorted_paths_on_windows", () => {
   const want =
     process.platform === "win32" ? ["_x", "A", "a2", "b", "C"] : ["A", "C", "_x", "a2", "b"];
   assert.deepEqual([...names].sort(comparePaths), want);
+});
+
+test("fixed is Python's f-string: an exact binary tie goes to the even digit", () => {
+  assert.equal(fixed(0.0625, 3), "0.062");
+  assert.equal(fixed(0.125, 2), "0.12");
+  assert.equal(fixed(2.5, 0), "2");
+  assert.equal(fixed(-0.0625, 3), "-0.062");
+  assert.equal(fixed(1.5, 0), "2");
+});
+
+test("pyG is Python's :g, exponent included", () => {
+  assert.equal(pyG(2.5), "2.5");
+  assert.equal(pyG(150), "150");
+  assert.equal(pyG(1234567), "1.23457e+06");
+  assert.equal(pyG(0.00001), "1e-05");
+});
+
+test("readJson gives the fallback for no file and names the file when it is broken", () => {
+  const dir = tmpDir();
+  assert.deepEqual(readJson(path.join(dir, "none.json"), { a: 1 }), { a: 1 });
+  const file = path.join(dir, "inbox.json");
+  writeFileSync(file, '{"a": 1,}');
+  assert.throws(
+    () => readJson(file, {}),
+    (e) => e instanceof ValueError && e.message.startsWith(`${file}: `),
+  );
+  writeFileSync(file, '{"a": 2}');
+  assert.deepEqual(readJson(file, {}), { a: 2 });
+});
+
+test("relativeTo is the posix path inside the root, '.' for the root, null outside", () => {
+  const root = path.resolve("a", "repo");
+  assert.equal(relativeTo(root, path.join(root, "x", "y.ts")), "x/y.ts");
+  assert.equal(relativeTo(root, root), ".");
+  assert.equal(relativeTo(root, path.resolve("a", "other")), null);
 });
