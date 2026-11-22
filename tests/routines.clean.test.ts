@@ -8,7 +8,7 @@ import { newBrainResult } from "../src/domain.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
-import { kindOf, Routines } from "../src/routines.ts";
+import { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { lobbyDeps, tmpDir } from "./helpers.ts";
 
@@ -40,10 +40,9 @@ test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", asy
   );
   const notes: string[] = [];
   const routines = new Routines(file, tmp, brain, orch, null, new Links(), (t) => notes.push(t));
-  const r = routines.list[0];
-  assert.equal(kindOf(r), "memory");
-  assert.equal(routines.status()[0].kind, "memory");
-  await routines.run(r); // the memory kind: it looks at the memory, not the web
+  const [r] = routines.status();
+  assert.equal(r.kind, "memory");
+  await routines.command(`run ${r.id}`); // the memory kind: it looks at the memory, not the web
   assert.equal(brain.requests.length, 0);
   assert.match(notes[0], /memory clean-up\nthere is no memory here/);
 });
@@ -77,7 +76,7 @@ test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
     () => {},
   );
   await routines.command("report daily 17:30 write it");
-  await routines.run(routines.list[0]);
+  await routines.command(`run ${routines.status()[0].id}`);
   const told = brain.requests[0].instruction;
   assert.match(told, /Commits since then \(git log\):\n\(git: fatal: not a git repository/);
   assert.match(told, /Uncommitted changes \(git status\):\n\(git: fatal: not a git repository/);

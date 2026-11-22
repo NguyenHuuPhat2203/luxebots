@@ -55,7 +55,7 @@ Mỗi mail trong danh sách có số `#n` (rowid).
 
 ### Agent inbox
 
-(2026-11-16, `Lobby.mail`, `agents.DeskAgent`, `Inbox.desk`, `Inbox.server`, `personas/inbox-desk/SOUL.md`):
+(2026-11-16, `Lobby.mail`, `agents.DeskAgent`, `Desk` trong `src/inbox.ts` (do `Inbox` dựng, `Inbox.desk`), `personas/inbox-desk/SOUL.md`):
 thay các lệnh cứng `/inbox draft` và `/inbox feature`. Câu hỏi về mail được trả lời bằng lời.
 Không còn đường "mail thành feature": không phải mail nào cũng là báo lỗi hay yêu cầu tính năng (bỏ 2026-11-16 theo yêu cầu, cùng `Inbox.request`). Muốn đội làm việc từ một mail thì người dùng tự nêu yêu cầu ở chat khác.
 
@@ -64,15 +64,15 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
   - ở chat khác và trong VS Code, router có thêm phòng ban `inbox` (`DESK`, `DESK_FOR`) khi hộp thư đã được thiết lập (`Config.source`).
 - **Agent** (`DeskAgent`): `tools: []`, `claude_code: false` (không file, không shell, không đọc cấu hình repo), haiku/low nếu người dùng không chọn model, phiên riêng theo chat (`department:inbox:<chat>`).
   Lý do tách agent: nội dung mail là chữ của người ngoài; agent đọc nó không được cầm tool nào làm hại được.
-- **Ba tool, luôn như nhau** (in-process, `Inbox.desk`); agent không bao giờ thấy tool của MCP server:
+- **Ba tool, luôn như nhau** (in-process, `Desk.tools()`); agent không bao giờ thấy tool của MCP server:
   - `inbox_list(days?, needs_reply?)`: fetch rồi liệt kê mail người dùng đã thấy, theo số `#n`, từ `inbox.db`; `needs_reply` lọc theo mail mới nhất của mỗi chuỗi;
   - `inbox_read(n)`: thư đầy đủ và các thư trước trong chuỗi;
   - `inbox_calendar()`: lịch hôm nay.
-- **Hai tool sau là wrapper** (`Inbox.server`): khi `inbox.json` có `mcp`, code luxebots gọi tool `fetch` của server đó (dạng của Work IQ MCP: `entityUrls` là đường dẫn Graph tương đối, kết quả `{"results": [{"data", "statusCode"}]}`) với đường dẫn cố định trong code:
+- **Hai tool sau là wrapper** (`Desk.server`): khi `inbox.json` có `mcp`, code luxebots gọi tool `fetch` của server đó (dạng của Work IQ MCP: `entityUrls` là đường dẫn Graph tương đối, kết quả `{"results": [{"data", "statusCode"}]}`) với đường dẫn cố định trong code:
   - `inbox_read` → `/me/messages/{id}` (id lấy từ `inbox.db`), thân thư và người nhận lấy theo server;
   - `inbox_calendar` → `/me/calendarView` của ngày;
-  - cách nối: `GraphSource` vốn nhận hàm `get(url)`; `via(config)` (trong `mailbox.ts`) đưa cho nó một `get` đi qua MCP (`_fetch`, `@modelcontextprotocol/sdk`, mỗi lần gọi một kết nối, chờ tối đa 20 s), nên phần đọc và chuyển dữ liệu Graph dùng lại nguyên.
-  - ba tool là ba method private của `Inbox` (`listTool`, `readTool`, `calendarTool`); `desk()` chỉ khai báo chúng. `inbox_read` nhận `n` là JSON null thì coi như không có số (`no mail #`).
+  - cách nối: `GraphSource` chỉ nhận hàm `get(url)` (nguồn Graph thật truyền `graphGet` với token của `GraphAuth`); `via(config)` (trong `mailbox.ts`) đưa cho nó một `get` đi qua MCP (`_fetch`, `@modelcontextprotocol/sdk`, mỗi lần gọi một kết nối, chờ tối đa 20 s), nên phần đọc và chuyển dữ liệu Graph dùng lại nguyên.
+  - ba tool là ba method private của `Desk` (`listTool`, `readTool`, `calendarTool`); `tools()` chỉ khai báo chúng. `Desk` giữ cùng `config` và `store` với `Inbox` và chỉ đọc; lobby chỉ cầm `Desk` (`LobbyOptions.desk`), `classify` không cần SQLite. `inbox_read` nhận `n` là JSON null thì coi như không có số (`no mail #`).
 - **Dự phòng theo từng lần gọi**: không khai `mcp`, hoặc server lỗi (báo một lần vào chat Inbox), thì `inbox_read` lấy thư từ `inbox.db` và `inbox_calendar` gọi `MailSource.events` của nguồn đang dùng (Graph, hoặc mock). Đây là đường đang dùng: Work IQ MCP chưa được bật cho tenant.
 - Vì model không tự viết đường dẫn và không thấy tool của server, không cần danh sách tool được phép hay hook chặn: tool gửi, xoá của server không có đường nào tới model.
 - **Nháp trả lời**: agent tự viết sau khi đọc thư (luật trong persona: viết thay chủ hộp thư, chỗ thiếu dữ kiện để `[...]`, không hứa thay). Không gửi, không ghi gì vào hộp thư.
@@ -96,7 +96,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 
 ### Lệnh
 
-`/inbox [mock | setup <client-id> <tenant-id> | login | on | off | skip [<chữ>] | unskip <chữ> | keep <ngày> | slack <url>|off]` (`Inbox.command`); đổi nguồn thì xoá mail và cursor của nguồn cũ. Câu trả lời của `Inbox.command` chỉ nêu sự việc; chỉ dẫn UI (nơi bấm Fetch now) do `Commands` thêm sau `/inbox mock` và `/inbox login` tuỳ nơi gõ: web thì "Fetch now in Settings › Connections.", VS Code thì "Fetch now with /inbox.". Việc khác hỏi bằng lời (xem "Agent inbox").
+`/inbox [mock | setup <client-id> <tenant-id> | login | on | off | skip [<chữ>] | unskip <chữ> | keep <ngày> | slack <url>|off]` (`Inbox.command`); đổi nguồn (`mock`, `setup`) xoá mail và cursor của nguồn cũ, và chạy dưới khoá `busy` của fetch (2026-11-22): một lần fetch đang chạy xong vào hộp thư cũ rồi mới đổi, nên mail và delta link của hộp cũ không lọt vào hộp mới. `Inbox` giữ một `GraphAuth` và dựng lại khi đổi nguồn (mỗi lần dựng là một lần mở niêm DPAPI khi đọc token). Câu trả lời của `Inbox.command` chỉ nêu sự việc; chỉ dẫn UI (nơi bấm Fetch now) do `Commands` thêm sau `/inbox mock` và `/inbox login` tuỳ nơi gõ: web thì "Fetch now in Settings › Connections.", VS Code thì "Fetch now with /inbox.". Việc khác hỏi bằng lời (xem "Agent inbox").
 
 API (2026-11-22; personal install, 404 trên server công ty): `GET /api/inbox` → `Inbox.status()` = `{source, owner, on, digest_at, interval_s, keep_days, skip, slack: bool, cost_usd}`, không có URL Slack, URL hay header MCP. `POST /api/inbox` nhận `{command}` bắt đầu bằng `/inbox` **và có đối số** (`/inbox` trơn là một lần fetch, không phải cài đặt: 400), chạy qua `Commands.run` rồi trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat. VS Code từ chối URL Slack: xem [vscode.md](vscode.md).
 

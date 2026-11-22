@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { newRoute } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { newBrainResult } from "../src/domain.ts";
-import { DESK, Inbox } from "../src/inbox.ts";
+import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
+import { DESK } from "../src/inbox.ts";
 import { classify, Lobby } from "../src/lobby.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
@@ -20,8 +23,8 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
   assert.equal(classify(route(IT, "start"), null, false, false), "start");
   assert.equal(classify(route(IT, "decide"), null, false, false), "decide");
   assert.equal(classify(route("legal"), null, false, false), "department");
-  const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, null);
-  assert.deepEqual(classify(route(DESK), inbox, false, false), { desk: inbox });
+  const desk = "the inbox's agent"; // classify only passes it on: no mailbox is needed
+  assert.deepEqual(classify(route(DESK), desk, false, false), { desk });
   assert.equal(classify(route(DESK), null, false, false), "department"); // no inbox chosen
   // a flow named by a custom department is ignored; only a decision survives it
   assert.equal(classify(route("legal", "start"), null, false, false), "department");
@@ -69,4 +72,84 @@ test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", asy
   });
   await lobby.say("hi", { chat: "web:1" }).promise; // resolves: the turn does not reject
   assert.deepEqual(human.notices, [["web:1", "legal could not answer: persona unreadable"]]);
+});
+
+const ROUTE = {
+  department: IT,
+  model: "sonnet",
+  effort: "low",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
+
+/**
+ * Routes every message to the developer and keeps what its Stop hook (`before_stop`) was; `atStop`
+ * runs just before the hook does, as the developer's last edit would.
+ */
+class Developer extends FakeBrain {
+  stop: BrainRequest["before_stop"] = null;
+  /** what the hook said when asked: undefined = there was none */
+  said: string | null | undefined;
+  atStop: (() => void) | null = null;
+
+  override async run(request: BrainRequest, _trace?: Trace): Promise<BrainResult> {
+    if (!request.claude_code) {
+      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    }
+    this.stop = request.before_stop;
+    this.atStop?.();
+    this.said = await request.before_stop?.(true);
+    return newBrainResult({ session_id: "s-dev", text: "done" });
+  }
+}
+
+/** A lobby working in `repo` over `brain`. */
+function lobbyIn(repo: string, brain: Developer, deps = lobbyDeps()) {
+  const human = new FakeHumanChannel();
+  const sessions = new InMemorySessionStore();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, { ...deps, cwd: repo });
+  return { lobby, human, orch };
+}
+
+const declared = (repo: string, toml: string) => {
+  mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
+  writeFileSync(path.join(repo, FILE), toml, "utf-8");
+};
+
+test("test_a_developer_that_cannot_start_stops_listening_to_its_chat", async () => {
+  const deps = lobbyDeps();
+  deps.settings.cacheTtl = () => {
+    throw new Error("no ttl");
+  };
+  const { lobby } = lobbyIn(tmpDir(), new Developer(), deps);
+  await assert.rejects(lobby.say("fix it", { chat: "web:1" }).promise, /no ttl/);
+  assert.equal(lobby.tell("web:1", "anyone there?"), false); // said, not queued for nobody
+});
+
+test("test_a_broken_checks_file_leaves_the_developer_with_no_checks_to_keep_to", async () => {
+  const repo = tmpDir();
+  declared(repo, "[checks.tests\nrun = 1");
+  const brain = new Developer();
+  const { lobby, human, orch } = lobbyIn(repo, brain);
+  await lobby.say("fix it", { chat: "web:1" }).promise;
+  await orch.waitIdle();
+  assert.equal(brain.stop, null); // no hook at all: nothing to keep it to
+  assert.deepEqual(human.notices, []);
+});
+
+test("test_a_checks_file_broken_during_the_turn_is_not_the_turns_to_fix", async () => {
+  const repo = tmpDir();
+  const ok = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
+  declared(repo, `[checks.tests]\nrun = ${ok}\n`);
+  const brain = new Developer();
+  brain.atStop = () => declared(repo, "[checks.tests\nrun = 1");
+  const { lobby, human, orch } = lobbyIn(repo, brain);
+  await lobby.say("fix it", { chat: "web:1" }).promise;
+  await orch.waitIdle();
+  assert.ok(brain.stop); // the file was fine when the turn began
+  assert.equal(brain.said, null); // and the hook let it stop
+  assert.deepEqual(human.notices, []);
 });

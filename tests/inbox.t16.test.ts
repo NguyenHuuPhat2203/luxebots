@@ -56,18 +56,15 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   );
   const root = tmpDir();
   const inboxOf = (): Inbox =>
-    new Inbox(
-      root,
-      brain,
-      (t) => notes.push(t),
-      box,
-      () => new Date(2026, 10, 16, 8),
-    );
+    new Inbox(root, brain, (t) => notes.push(t), {
+      source: box,
+      now: () => new Date(2026, 10, 16, 8),
+    });
   const sessions = new InMemorySessionStore();
   const human = new FakeHumanChannel();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobbyOf = (inbox: Inbox): Lobby =>
-    new Lobby(orch, brain, sessions, human, orch.background, { ...lobbyDeps(), inbox });
+    new Lobby(orch, brain, sessions, human, orch.background, { ...lobbyDeps(), desk: inbox.desk });
   const first = inboxOf();
   let lobby = lobbyOf(first);
 

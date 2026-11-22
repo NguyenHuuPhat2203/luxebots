@@ -12,7 +12,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { timeout } from "./aio.ts";
 import { comparePaths, type Json, KeyError } from "./compat.ts";
-import { GRAPH, type GraphPage, graphGet } from "./graph.ts";
+import { GRAPH, type GraphPage } from "./graph.ts";
 
 const FIRST_DAYS = 3; // how far back the first fetch of a real mailbox goes
 const WAIT = 20; // seconds an MCP server has for one answer
@@ -275,14 +275,10 @@ export class GraphSource extends MailSource {
   private readonly getJson: (url: string) => Promise<Json>;
   private readonly now: () => Date;
 
-  /** `get(url) -> JSON` replaces the HTTP call (tests). */
-  constructor(
-    token: () => Promise<string>,
-    get?: (url: string) => Promise<Json>,
-    now: () => Date = () => new Date(),
-  ) {
+  /** `get(url)` answers one GET of Graph's: the owner's HTTP call, or an MCP server's. */
+  constructor(get: (url: string) => Promise<Json>, now: () => Date = () => new Date()) {
     super();
-    this.getJson = get ?? (async (url) => graphGet(url, await token()));
+    this.getJson = get;
     this.now = now;
   }
 
@@ -404,7 +400,7 @@ async function _fetch(config: McpServer, pathOf: string, signal: AbortSignal): P
           args: [...(config.args ?? [])],
           env: config.env,
         })
-      : new StreamableHTTPClientTransport(new URL(config.url as string), {
+      : new StreamableHTTPClientTransport(new URL(config.url ?? ""), {
           requestInit: { headers: config.headers },
         });
   const client = new Client({ name: "luxebots-inbox", version: "1.0.0" });
@@ -423,7 +419,7 @@ async function _fetch(config: McpServer, pathOf: string, signal: AbortSignal): P
   if (!("results" in data)) {
     // a server that answers in text
     const text = result.content?.find((c) => "text" in c);
-    data = JSON.parse(text?.text as string);
+    data = JSON.parse(text?.text ?? "");
   }
   const first = data.results?.[0];
   if (!first) throw new InboxError(`the MCP server answered without a result for ${pathOf}`);

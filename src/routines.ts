@@ -18,7 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { COMMON, loadPersona, PERSONAS, READ_TOOLS } from "./agents.ts";
+import { personaPrompt, READ_TOOLS } from "./agents.ts";
 import { Lock } from "./aio.ts";
 import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
@@ -27,7 +27,6 @@ import {
   errorText,
   fixed,
   hourMinute,
-  isOSError,
   isoDate,
   isoSeconds,
   type Json,
@@ -209,13 +208,14 @@ export function due(when: string, last: Date, now: Date): boolean {
 /** The first scheduled time after `last`. */
 export function nextRun(when: string, last: Date): Date {
   if (when.startsWith("every")) return new Date(last.getTime() + everyMs(when));
-  const [kind, ...rest] = when.split(" ");
-  const at = rest.pop() as string;
+  const parts = when.split(" ");
+  const kind = parts[0];
+  const at = parts[parts.length - 1];
   const slot = new Date(last);
   slot.setHours(Number(at.slice(0, 2)), Number(at.slice(3)), 0, 0);
   if (kind === "weekly") {
     const weekday = (slot.getDay() + 6) % 7; // Monday is 0
-    slot.setDate(slot.getDate() + ((DAYS.indexOf(rest[0]) - weekday + 7) % 7));
+    slot.setDate(slot.getDate() + ((DAYS.indexOf(parts[1]) - weekday + 7) % 7));
   }
   if (slot <= last) slot.setDate(slot.getDate() + (kind === "weekly" ? 7 : 1));
   return slot;
@@ -291,7 +291,7 @@ const KINDS: Record<
 };
 
 /** The one kind of a routine, from the booleans routines.json keeps: memory wins over cleanup, report, news. */
-export function kindOf(r: Routine): RoutineKind {
+function kindOf(r: Routine): RoutineKind {
   if (r.memory) return "memory";
   if (r.cleanup) return "cleanup";
   if (r.report) return "report";
@@ -308,6 +308,16 @@ function flags(kind: RoutineKind): Pick<Routine, "cleanup" | "report" | "news" |
   };
 }
 
+/** What `Routines` takes besides what it works on: its clock and its Slack post (tests replace them). */
+interface RoutinesOptions {
+  /** local time */
+  now?: () => Date;
+  post?: slack.Post;
+}
+
+/** What a run asks the model: `parts`, with the memory when it is a memory run's to propose on; or `answer`, the run's own answer when there is nothing to ask. */
+type Brief = { parts: string[]; graph?: Graph } | { answer: boolean };
+
 export class Routines {
   private items: Routine[];
   private readonly file: string;
@@ -318,10 +328,10 @@ export class Routines {
   private readonly links: Links;
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
-  private readonly post: (url: string, text: string) => Promise<void>;
+  private readonly post: slack.Post;
   private readonly busy = new Lock(); // the clock and /routine run never overlap
 
-  /** `notify(text)` posts to the routines chat; `now` is local time. */
+  /** `notify(text)` posts to the routines chat. */
   constructor(
     file: string,
     repo: string,
@@ -330,8 +340,7 @@ export class Routines {
     memory: Graph | null,
     links: Links,
     notify: (text: string) => void,
-    now: () => Date = () => new Date(),
-    post: (url: string, text: string) => Promise<void> = slack.post,
+    opts: RoutinesOptions = {},
   ) {
     this.file = file;
     this.repo = repo;
@@ -340,8 +349,8 @@ export class Routines {
     this.memory = memory;
     this.links = links;
     this.notify = notify;
-    this.now = now;
-    this.post = post;
+    this.now = opts.now ?? (() => new Date());
+    this.post = opts.post ?? slack.post;
     this.items = readJson<Routine[]>(file, []).map((r) => newRoutine(r));
   }
 
@@ -382,13 +391,8 @@ export class Routines {
     }
   }
 
-  /** The routines, in the order they were added. */
-  get list(): readonly Routine[] {
-    return this.items;
-  }
-
   /** One run -> whether it had something new to say (then it is a note). */
-  async run(r: Routine): Promise<boolean> {
+  private async run(r: Routine): Promise<boolean> {
     return this.busy.run(async () => {
       const last = r.last_run;
       const now = this.now();
@@ -396,8 +400,9 @@ export class Routines {
       this.save();
       const kind = kindOf(r);
       const k = KINDS[kind];
-      const parts = await this.brief(r, kind, last, now);
-      if (typeof parts === "boolean") return parts;
+      const brief = await this.brief(r, kind, last, now);
+      if ("answer" in brief) return brief.answer;
+      const { parts, graph } = brief;
       if (k.runsChecks) {
         const declared = checks.load(this.repo);
         if (declared.commands.size > 0) {
@@ -414,7 +419,7 @@ export class Routines {
       );
       const result = await this.brain.run(
         newBrainRequest({
-          system_prompt: `${loadPersona(path.join(PERSONAS, k.persona))}\n\n${COMMON}`,
+          system_prompt: personaPrompt(k.persona),
           instruction: parts.filter((p) => p !== "").join("\n\n"),
           cwd: this.repo,
           model: r.model,
@@ -433,9 +438,8 @@ export class Routines {
       if (!out.new) return false;
       r.last_report = out.report;
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report];
-      const memory = this.memory;
-      if (kind === "memory" && memory !== null) {
-        const shown = memory.cleanup.propose(out.proposals ?? []);
+      if (graph !== undefined) {
+        const shown = graph.cleanup.propose(out.proposals ?? []);
         if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
       }
       if (kind === "cleanup") lines.push(...(await this.openFeatures(out.requests)));
@@ -446,41 +450,43 @@ export class Routines {
   }
 
   /**
-   * What a run asks the model, by kind; a boolean when there is nothing to ask: the
+   * What a run asks the model, by kind; an `answer` when there is nothing to ask: the
    * run's answer (the memory has no lint to read, or nothing was found).
    */
-  private async brief(
-    r: Routine,
-    kind: RoutineKind,
-    last: string,
-    now: Date,
-  ): Promise<string[] | boolean> {
+  private async brief(r: Routine, kind: RoutineKind, last: string, now: Date): Promise<Brief> {
     switch (kind) {
       case "news":
         // without the repo's settings and Claude Code's prompt: the time is said
-        return [`It is now ${isoDate(now)} ${hourMinute(now)}. Look for news on: ${r.prompt}`];
+        return {
+          parts: [`It is now ${isoDate(now)} ${hourMinute(now)}. Look for news on: ${r.prompt}`],
+        };
       case "report": {
         // The first report covers a day; each next one what came after the last.
         const since =
           r.last_report !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
-        return [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, await this.work(since)];
+        return {
+          parts: [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, await this.work(since)],
+        };
       }
       case "memory": {
         const g = this.memory;
         if (g === null) {
           this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
-          return true;
+          return { answer: true };
         }
         const found = g.cleanup.lint();
-        if (found.length === 0) return false;
-        return [
-          r.prompt,
-          `What the harness's lint found:\n${found.map((f) => f.line).join("\n")}`,
-          `The live facts those lines concern:\n${g.cleanup.context(found)}`,
-        ];
+        if (found.length === 0) return { answer: false };
+        return {
+          parts: [
+            r.prompt,
+            `What the harness's lint found:\n${found.map((f) => f.line).join("\n")}`,
+            `The live facts those lines concern:\n${g.cleanup.context(found)}`,
+          ],
+          graph: g,
+        };
       }
       default:
-        return [r.prompt];
+        return { parts: [r.prompt] };
     }
   }
 
@@ -488,12 +494,9 @@ export class Routines {
   private async deliver(r: Routine, text: string): Promise<void> {
     this.notify(text);
     if (r.slack === "") return;
-    try {
-      await this.post(r.slack, text);
-    } catch (e) {
-      if (!(isOSError(e) || e instanceof ValueError)) throw e;
-      this.notify(`routine ${r.id}: the report did not reach Slack: ${errorText(e)}`);
-    }
+    await slack.deliver(this.post, r.slack, text, (why) =>
+      this.notify(`routine ${r.id}: the report did not reach Slack: ${why}`),
+    );
   }
 
   /**
@@ -558,8 +561,7 @@ export class Routines {
    * `kind`: add (`arg` names what to look at), cleanup, report (how to write it, if
    * anything) or news (the topic).
    */
-  private add(verb: string, arg: string): string {
-    const kind: RoutineKind = verb === "add" ? "custom" : (verb as RoutineKind);
+  private add(kind: RoutineKind, arg: string): string {
     const [when, rest] = splitWhen(arg);
     const cut = rest.indexOf(" ");
     const first = cut < 0 ? rest : rest.slice(0, cut);
@@ -594,8 +596,7 @@ export class Routines {
       return `routine ${r.id}: its reports go to the Routines chat only`;
     }
     const hello = `luxebots: routine ${r.id} (${this.title(r)}) posts its reports here.`;
-    await this.post(slack.check(url), hello);
-    r.slack = url;
+    r.slack = await slack.connect(this.post, url, hello);
     this.save();
     return `routine ${r.id}: its reports also go to that Slack channel (a test message is there)`;
   }
@@ -618,6 +619,7 @@ export class Routines {
           )
           .join("\n");
       case "add":
+        return this.add("custom", rest.trim());
       case "cleanup":
       case "report":
       case "news":

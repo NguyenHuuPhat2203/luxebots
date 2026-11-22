@@ -89,7 +89,7 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 **Lái khi đang làm** (2026-11-17, `Lobby.tell`, `BrainRequest.follow_ups`, `brain.prompt`), như OpenMausBot:
 
 - Mọi chat (web hoặc VS Code): tin gõ lúc developer của chat đang làm không chờ hết lượt mà vào hàng đợi của lượt đó; brain gửi nó thành user message kế tiếp trong cùng lượt. Claude Code đọc tin ngay khi tool call đang chạy xong; tin tới đúng lúc lượt vừa xong thì thành một lượt nữa trong cùng run.
-- Kết quả của run về rồi thì luồng tin đóng; tin chưa kịp đọc thành một lượt nữa của chat (qua router), chạy ngay trong lượt này (`_develop` gọi `turn`), với cùng bộ tool, nên response VS Code đang mở mang luôn nó.
+- Kết quả của run về rồi thì luồng tin đóng; tin chưa kịp đọc thành một lượt nữa của chat (qua router), chạy ngay trong lượt này (`developerTurn` gọi `turn`), với cùng bộ tool, nên response VS Code đang mở mang luôn nó. Hàng đợi tin được đăng ký trong `try` của `developerTurn`, nên một lỗi khi dựng lượt không để lại hàng đợi treo (`tell` trả false).
 - Dòng tin đó hiện nhãn `while it works` (`told` trong tin `human`).
 - VS Code: "Steer with message" của nó đi vào lượt đang chạy, xem "Lái khi đang làm" trong [vscode.md](vscode.md). Lệnh `/` không bao giờ đi vào lượt đang chạy.
 - Đã chạy thật (2026-11-17, haiku): tin "kết thúc bằng PINEAPPLE" gửi lúc tool Glob đang chạy, agent làm theo ngay trong câu trả lời đó.

@@ -94,6 +94,11 @@ export function promptFor(role: Role): string {
   return loadPersona(path.join(PERSONAS, role));
 }
 
+/** The system prompt of a one-shot call with a persona of the built-in folder: it, then `COMMON`. */
+export function personaPrompt(name: string): string {
+  return `${loadPersona(path.join(PERSONAS, name))}\n\n${COMMON}`;
+}
+
 export class AgentError extends Error {
   override name = "AgentError";
 

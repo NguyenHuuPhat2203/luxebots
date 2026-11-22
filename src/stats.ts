@@ -227,7 +227,8 @@ export function compute(features: Feature[], spans: Spans): Scorecard | null {
       count(signed, key, a.approved ? 1 : 0);
     }
   }
-  const gateIndex = (gate: string) => (GATES as readonly string[]).indexOf(gate);
+  const order: readonly string[] = GATES;
+  const gateIndex = (gate: string) => order.indexOf(gate);
   const first_answers = [...answered]
     .sort(
       ([, a], [, b]) =>
@@ -321,10 +322,7 @@ export function render(c: Scorecard | null): string {
   return out.join("\n");
 }
 
-export function scorecard(
-  features: Feature[],
-  spans: ReadonlyMap<string, [number, number]>,
-): string {
+export function scorecard(features: Feature[], spans: Spans): string {
   return render(compute(features, spans));
 }
 

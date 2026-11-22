@@ -151,8 +151,9 @@ test("test_the_memory_routine_proposes_and_apply_carries_one_out", async () => {
   const { rs, notes, cmds, said } = memoryRoutine(dir, brain, g);
 
   assert.ok((await rs.command("memory daily 08:00")).includes("added"));
-  assert.ok(rs.list[0].memory && rs.list[0].model);
-  assert.ok((await rs.command(`run ${rs.list[0].id}`)).includes("routine"));
+  const [added] = rs.status();
+  assert.ok(added.kind === "memory" && added.model);
+  assert.ok((await rs.command(`run ${added.id}`)).includes("routine"));
   await cmds.run("/memory apply 1", { ...WEB, chat: "web:1" });
 
   assert.ok(notes[0].includes("2 duplicates") && notes[0].includes("1. retire #1: duplicate"));
@@ -172,7 +173,7 @@ test("test_the_memory_routine_asks_nothing_of_a_clean_memory", async () => {
   const { rs, notes } = memoryRoutine(tmp, brain, graph(tmp));
 
   await rs.command("memory daily 08:00 haiku");
-  assert.ok((await rs.command(`run ${rs.list[0].id}`)).includes("nothing new"));
+  assert.ok((await rs.command(`run ${rs.status()[0].id}`)).includes("nothing new"));
 
   assert.deepEqual(brain.requests, []);
   assert.deepEqual(notes, []);
@@ -190,7 +191,7 @@ test("test_the_memory_routine_shows_the_model_the_facts_of_close_topics", async 
   const { rs } = memoryRoutine(tmp, brain, g);
 
   await rs.command("memory daily 08:00");
-  await rs.command(`run ${rs.list[0].id}`);
+  await rs.command(`run ${rs.status()[0].id}`);
 
   const asked = brain.requests[0].instruction;
   assert.ok(asked.includes("close topics PDF export | pdf exports"));

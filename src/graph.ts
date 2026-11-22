@@ -75,13 +75,13 @@ async function unseal(blob: Buffer): Promise<Buffer> {
 
 /** The system browser, as Python's `webbrowser.open` does it. */
 async function openBrowser(url: string): Promise<void> {
-  const [cmd, args] =
+  const [cmd, args]: [string, string[]] =
     process.platform === "win32"
       ? ["explorer.exe", [url]]
       : process.platform === "darwin"
         ? ["open", [url]]
         : ["xdg-open", [url]];
-  const child = spawn(cmd as string, args as string[], {
+  const child = spawn(cmd, args, {
     stdio: "ignore",
     windowsHide: true,
     detached: true,
@@ -131,22 +131,26 @@ export class GraphAuth {
   private readonly authority: string;
   private readonly http: typeof fetch;
   private readonly open: (url: string) => Promise<void>;
+  /** how long `login` waits for the owner in the browser */
+  private readonly waitMs: number;
   private cache: TokenCache | null = null;
   private loaded: Promise<void> | null = null;
 
-  /** `http` and `open` (the browser) are replaced in tests. */
+  /** `http` and `open` (the browser) are replaced in tests, and so is how long `login` waits. */
   constructor(
     file: string,
     clientId: string,
     tenantId: string,
     http: typeof fetch = fetch,
     open: (url: string) => Promise<void> = openBrowser,
+    waitMs = 300_000,
   ) {
     this.file = file;
     this.clientId = clientId;
     this.authority = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0`;
     this.http = http;
     this.open = open;
+    this.waitMs = waitMs;
   }
 
   private load(): Promise<void> {
@@ -223,7 +227,7 @@ export class GraphAuth {
       arrived.resolve(q);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const timer = setTimeout(() => arrived.resolve(new URLSearchParams()), 300_000);
+    const timer = setTimeout(() => arrived.resolve(new URLSearchParams()), this.waitMs);
     const onAbort = () => arrived.resolve(new URLSearchParams());
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
@@ -241,7 +245,11 @@ export class GraphAuth {
       const q = await redirect;
       if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
       const code = q.get("code");
-      if (!code) signedOut(q.get("error_description") ?? "");
+      if (!code) {
+        // an empty answer is the wait that ran out; a redirect carries our state
+        const silent = q.has("state") ? "" : "no answer from the browser in time";
+        signedOut(q.get("error_description") ?? silent);
+      }
       const result = await this.form(`${this.authority}/token`, {
         grant_type: "authorization_code",
         client_id: this.clientId,
@@ -250,9 +258,9 @@ export class GraphAuth {
         code_verifier: verifier,
         scope: this.scope(),
       });
-      const name = idClaims(result.id_token).preferred_username || "this account";
-      await this.keep(result, name === "this account" ? "" : name);
-      return name;
+      const name = idClaims(result.id_token).preferred_username || "";
+      await this.keep(result, name);
+      return name || "this account";
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);

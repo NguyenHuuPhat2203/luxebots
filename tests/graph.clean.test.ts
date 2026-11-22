@@ -74,6 +74,14 @@ test("graph_auth_login_without_a_code_says_why_microsoft_refused", async () => {
   assert.deepEqual(strays, [404]);
 });
 
+test("graph_auth_login_that_gets_no_answer_in_time_says_so_not_to_sign_in", async () => {
+  const auth = new GraphAuth(path.join(tmpDir(), "t"), "c", "t", fetch, async () => {}, 20);
+  await assert.rejects(
+    auth.login(),
+    new GraphError("not signed in to Microsoft: no answer from the browser in time"),
+  );
+});
+
 test("graph_auth_says_a_network_error_at_the_token_endpoint", async () => {
   const http = (async () => {
     throw new Error("ECONNREFUSED");

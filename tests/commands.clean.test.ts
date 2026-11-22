@@ -152,7 +152,7 @@ test("test_one_message_says_a_command_is_off_on_a_company_server", async () => {
 
 test("test_the_inbox_states_facts_and_commands_add_where_to_fetch", async () => {
   const root = tmpDir();
-  const make = () => new Inbox(root, new FakeBrain(), () => {}, null);
+  const make = () => new Inbox(root, new FakeBrain(), () => {});
   const bare = await make().command("mock");
   assert.ok(!bare.includes("Settings") && !bare.includes("VS Code") && !bare.includes("Fetch now"));
 

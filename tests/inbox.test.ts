@@ -59,13 +59,10 @@ test("test_a_fetch_sums_up_new_mail_and_links_a_reply_to_its_conversation", asyn
   const brain = new FakeBrain(
     summed(["Minh offers 3% off", true, "Answers the 285m quote"], ["Office closed", false, ""]),
   );
-  const inbox = new Inbox(
-    tmpDir(),
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => new Date(2026, 10, 16, 8),
-  );
+  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
+    source: box,
+    now: () => new Date(2026, 10, 16, 8),
+  });
 
   assert.equal(await inbox.sync(), 2);
   const asked = brain.requests[0];
@@ -101,13 +98,10 @@ test("test_a_failed_summary_is_retried_and_the_digest_comes_once_a_day", async (
   let clock = new Date(2026, 10, 16, 8, 0);
   box.inbox = [NOTICE];
   const brain = new FakeBrain();
-  const inbox = new Inbox(
-    tmpDir(),
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => clock,
-  );
+  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
+    source: box,
+    now: () => clock,
+  });
 
   await assert.rejects(inbox.tick(), BrainError);
   assert.equal(notes.length, 0);
@@ -156,14 +150,7 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   const root = tmpDir();
   const file = path.join(root, "inbox.json");
   const open = (): Inbox =>
-    new Inbox(
-      root,
-      brain,
-      (t) => notes.push(t),
-      box,
-      () => clock,
-      post,
-    );
+    new Inbox(root, brain, (t) => notes.push(t), { source: box, now: () => clock, post });
   let inbox = open();
 
   await assert.rejects(inbox.command("slack https://example.com/hook"), (e) => {
@@ -210,11 +197,11 @@ test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
   );
   const now = () => new Date(2026, 10, 16, 8);
   const root = tmpDir();
-  const inbox = new Inbox(root, brain, (t) => notes.push(t), null, now);
+  const inbox = new Inbox(root, brain, (t) => notes.push(t), { now });
   await assert.rejects(inbox.command(""), InboxError); // no mailbox yet
   assert.ok((await inbox.command("mock")).includes("mock mailbox"));
   assert.ok((await inbox.command("")).startsWith("inbox since the start: 4 mail in 3 conv"));
-  const again = new Inbox(root, brain, (t) => notes.push(t), null, now); // a restart
+  const again = new Inbox(root, brain, (t) => notes.push(t), { now }); // a restart
   const reply = {
     thread: "quote",
     subject: "RE: Báo giá",
@@ -259,11 +246,7 @@ test("test_graph_source_pages_through_the_delta_and_keeps_its_cursor", async () 
     calls.push(url);
     return pages.shift() as Record<string, unknown>;
   };
-  const src = new GraphSource(
-    async () => "token",
-    get,
-    () => new Date(Date.UTC(2026, 10, 16, 9)),
-  );
+  const src = new GraphSource(get, () => new Date(Date.UTC(2026, 10, 16, 9)));
   const [mails, cursor] = await src.changes(null);
   assert.deepEqual(
     mails.map((m) => m.id),
@@ -292,13 +275,10 @@ test("test_a_skipped_sender_is_never_kept_and_a_mail_is_forgotten_after_its_days
   box.inbox = [OFFER, NOTICE];
   box.history = { q: [QUOTE, OFFER] };
   const brain = new FakeBrain(summed(["Minh offers 3% off", true, ""]));
-  const inbox = new Inbox(
-    tmpDir(),
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => clock,
-  );
+  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
+    source: box,
+    now: () => clock,
+  });
 
   await inbox.command("skip HR <hr@");
   assert.equal(await inbox.sync(), 1);
@@ -325,13 +305,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   );
   const home = path.join(tmp, "home");
   const open = () =>
-    new Inbox(
-      home,
-      brain,
-      (t) => notes.push(t),
-      null,
-      () => new Date(2026, 10, 16, 8),
-    );
+    new Inbox(home, brain, (t) => notes.push(t), { now: () => new Date(2026, 10, 16, 8) });
   // inbox.json names the MCP server: a test edits the file and opens the inbox again
   const withMcp = (mcp: McpServer): Inbox => {
     const file = path.join(home, "inbox.json");
@@ -347,7 +321,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
 
   await inbox.command("mock");
   await inbox.sync();
-  let fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
+  let fns = Object.fromEntries(inbox.desk.tools().map((f) => [f.name, f.handler]));
   const names = Object.keys(fns);
   assert.deepEqual(names, ["inbox_list", "inbox_read", "inbox_calendar"]);
   assert.ok((await fns.inbox_read?.({ n: 4 }))?.includes("file trắng"));
@@ -365,9 +339,9 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   const day = [{ start: "11:00", end: "11:30", subject: "Server standup" }];
   writeFileSync(path.join(there, "calendar", "day.json"), JSON.stringify(day), "utf-8");
   inbox = withMcp({ command: process.execPath, args: [script, there] });
-  fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
+  fns = Object.fromEntries(inbox.desk.tools().map((f) => [f.name, f.handler]));
   assert.deepEqual(
-    inbox.desk().map((f) => f.name),
+    inbox.desk.tools().map((f) => f.name),
     names,
   ); // nothing of the server's to see
   const read = (await fns.inbox_read?.({ n: 4 })) as string;
@@ -377,7 +351,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   assert.ok(!notes.some((n) => n.includes("MCP")));
 
   inbox = withMcp({ command: process.execPath, args: ["-e", "process.exit(1)"] });
-  fns = Object.fromEntries(inbox.desk().map((f) => [f.name, f.handler]));
+  fns = Object.fromEntries(inbox.desk.tools().map((f) => [f.name, f.handler]));
   assert.ok((await fns.inbox_read?.({ n: 4 }))?.includes("file trắng"));
   assert.ok((await fns.inbox_calendar?.({}))?.includes("09:30-10:00 · Họp đầu ngày"));
   assert.equal(notes.filter((n) => n.includes("the MCP server did not answer")).length, 1);
@@ -417,13 +391,10 @@ test("test_the_digest_opens_with_the_days_meetings", async () => {
   const notes: string[] = [];
   let clock = new Date(2026, 10, 16, 9, 5);
   const brain = new FakeBrain(summed(["Office closed", false, ""]));
-  const inbox = new Inbox(
-    tmpDir(),
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => clock,
-  );
+  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
+    source: box,
+    now: () => clock,
+  });
 
   await inbox.tick();
   const standup = `${hm("2026-11-16T02:30:00Z")}-${hm("2026-11-16T03:00:00Z")} · Standup · Teams`;
@@ -459,10 +430,7 @@ test("test_graph_source_reads_the_meetings_of_a_day", async () => {
     };
   };
   const day = new Date(Date.UTC(2026, 10, 16));
-  const meetings = await new GraphSource(async () => "token", get).events(
-    day,
-    new Date(day.getTime() + 86_400_000),
-  );
+  const meetings = await new GraphSource(get).events(day, new Date(day.getTime() + 86_400_000));
   assert.deepEqual(meetings, [
     {
       start: "2026-11-16T02:30:00Z",

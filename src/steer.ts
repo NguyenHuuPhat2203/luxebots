@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { COMMON, loadPersona, PERSONAS } from "./agents.ts";
+import { personaPrompt } from "./agents.ts";
 import type { Brain } from "./brain.ts";
 import { fixed, ValueError } from "./compat.ts";
 import { ALIASES, type Finding, newBrainRequest } from "./domain.ts";
@@ -41,7 +41,7 @@ const SCHEMA = {
   required: ["patterns"],
   additionalProperties: false,
 };
-const APPLY: Record<string, string> = {
+const APPLY: Record<Proposal["kind"], string> = {
   rule:
     "Add it to the repo's CLAUDE.md (create the file if there is none) as one or two" +
     " lines, in the section where it belongs. Change nothing else.",
@@ -113,7 +113,7 @@ export class Steer {
         : "(none)";
     const result = await this.brain.run(
       newBrainRequest({
-        system_prompt: `${loadPersona(path.join(PERSONAS, "steer"))}\n\n${COMMON}`,
+        system_prompt: personaPrompt("steer"),
         instruction: `Evidence:\n${lines.join("\n")}\n\nCLAUDE.md:\n${known}`,
         cwd: this.repo,
         model: ALIASES.haiku,

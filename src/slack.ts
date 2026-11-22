@@ -4,7 +4,7 @@
  * back. The URL is the secret (whoever holds it can post to that channel): it is kept in the
  * harness's home and never echoed.
  */
-import { OSError, reason, ValueError } from "./compat.ts";
+import { errorText, isOSError, OSError, reason, ValueError } from "./compat.ts";
 
 const PREFIX = "https://hooks.slack.com/services/";
 
@@ -46,4 +46,34 @@ export async function post(
   }
   const said = (await res.text()).trim().slice(0, 200);
   if (!res.ok) throw new OSError(`Slack answered ${res.status} ${said}`.trim());
+}
+
+/** What posts to a channel: `post`, or a stand-in (tests). */
+export type Post = (url: string, text: string) => Promise<void>;
+
+/**
+ * `text` to the channel at `url`. A post that did not arrive (OSError, or a ValueError for a URL
+ * that is no webhook) is handed to `failed` with its reason, not thrown; anything else is a bug.
+ */
+export async function deliver(
+  send: Post,
+  url: string,
+  text: string,
+  failed: (why: string) => void,
+): Promise<void> {
+  try {
+    await send(url, text);
+  } catch (e) {
+    if (!(isOSError(e) || e instanceof ValueError)) throw e;
+    failed(errorText(e));
+  }
+}
+
+/**
+ * `url`, once a test message has reached it: a wrong URL is said when it is typed, not at the
+ * first report. Throws what `check` and the post throw.
+ */
+export async function connect(send: Post, url: string, hello: string): Promise<string> {
+  await send(check(url), hello);
+  return url;
 }

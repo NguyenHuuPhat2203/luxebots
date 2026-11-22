@@ -41,7 +41,7 @@ import {
   type TraceEvent,
 } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
-import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
+import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "./inbox.ts";
 import { type Graph, Who } from "./memory.ts";
 import { memoryTools } from "./memory_tools.ts";
 import type { HumanChannel } from "./orchestrator/ports.ts";
@@ -101,25 +101,25 @@ interface Turn {
   images: readonly Image[];
 }
 
-/** Where a message goes; the desk carries the inbox that answers it. */
-type Destination = "ask_only" | "decide" | { desk: Inbox } | "department" | "start" | "developer";
+/** Where a message goes; the desk carries the agent that answers it. */
+type Destination<D> = "ask_only" | "decide" | { desk: D } | "department" | "start" | "developer";
 
 /**
- * Where the router's `route` sends a message. Pure: `inbox` = the one that is ready (or null), `readonly` =
- * ask mode, `pinned` = a company server. Ask mode (or a company server's web chat) lends
- * nothing to work with: no new feature, and no answer that would move a feature onto this
- * chat's tools.
+ * Where the router's `route` sends a message. Pure: `desk` = the inbox's agent when a mailbox is
+ * chosen (or null), `readonly` = ask mode, `pinned` = a company server. Ask mode (or a company
+ * server's web chat) lends nothing to work with: no new feature, and no answer that would move
+ * a feature onto this chat's tools.
  */
-export function classify(
+export function classify<D>(
   route: Route,
-  inbox: Inbox | null,
+  desk: D | null,
   readonly: boolean,
   pinned: boolean,
-): Destination {
+): Destination<D> {
   const flow = route.department === IT || route.flow === "decide" ? route.flow : "none";
   if (flow !== "none" && readonly && (flow === "start" || !pinned)) return "ask_only";
   if (flow === "decide") return "decide";
-  if (route.department === DESK && inbox !== null) return { desk: inbox };
+  if (route.department === DESK && desk !== null) return { desk };
   if (route.department !== IT) return "department";
   return flow === "start" ? "start" : "developer";
 }
@@ -136,7 +136,7 @@ interface LobbyOptions {
   /** The human's words in a chat (a `said` fact quotes them). */
   said?: ((chat: string) => string) | null;
   /** The mailbox whose agent answers mail questions; null: none. */
-  inbox?: Inbox | null;
+  desk?: Desk | null;
 }
 
 export class Lobby {
@@ -152,7 +152,7 @@ export class Lobby {
   private readonly roster: Roster;
   private readonly memory: Graph | null;
   /** Mail questions go to the inbox's agent (null: this install has none). */
-  private readonly inbox: Inbox | null;
+  private readonly desk: Desk | null;
   /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
   private readonly turns = new Map<string, Lock>();
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
@@ -177,7 +177,7 @@ export class Lobby {
     this.settings = opts.settings;
     this.roster = opts.roster;
     this.memory = opts.memory;
-    this.inbox = opts.inbox ?? null;
+    this.desk = opts.desk ?? null;
   }
 
   /**
@@ -207,7 +207,7 @@ export class Lobby {
         model: o.model || DEFAULT_MODEL,
         effort: o.effort || DEFAULT_EFFORT,
       });
-      await this._develop(task, kit, signal);
+      await this.developerTurn(task, kit, signal);
     };
     return this.background.spawn((signal) => this.alone(chat, turn, signal));
   }
@@ -256,19 +256,19 @@ export class Lobby {
 
   private async turn(t: Turn, signal: AbortSignal): Promise<void> {
     const { text, chat, model, effort, kit } = t;
-    const inbox = this.inbox?.ready() ? this.inbox : null;
+    const desk = this.desk?.ready() ? this.desk : null;
     // the desk's task: the router's model and effort unless the human picked one
-    const desk = (base: { model: string; effort: Effort }): Task => ({
+    const deskTask = (base: { model: string; effort: Effort }): Task => ({
       ...newTask({ feature_id: chat, instruction: text, cwd: this.cwd, ...base }),
       ...picked(model, effort),
     });
-    if (inbox !== null && chat === INBOX_CHAT) {
+    if (desk !== null && chat === INBOX_CHAT) {
       // the inbox's own chat: no router in between
-      await this.mail(inbox, desk({ model: ALIASES.haiku, effort: "low" }), signal);
+      await this.mail(desk, deskTask({ model: ALIASES.haiku, effort: "low" }), signal);
       return;
     }
     const [waiting, open] = this.gates(chat);
-    const route = await this.route(text, chat, waiting, open, inbox !== null, signal);
+    const route = await this.route(text, chat, waiting, open, desk !== null, signal);
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
     const task = newTask({
       feature_id: chat,
@@ -278,9 +278,9 @@ export class Lobby {
       effort: o.effort || effort || route.effort,
       images: t.images,
     });
-    const dest = classify(route, inbox, kit?.readonly ?? false, this.orch.pinned);
+    const dest = classify(route, desk, kit?.readonly ?? false, this.orch.pinned);
     if (typeof dest === "object") {
-      await this.mail(dest.desk, desk({ model: route.model, effort: route.effort }), signal);
+      await this.mail(dest.desk, deskTask({ model: route.model, effort: route.effort }), signal);
       return;
     }
     switch (dest) {
@@ -304,7 +304,7 @@ export class Lobby {
         break;
       }
       case "developer":
-        await this._develop(task, kit, signal);
+        await this.developerTurn(task, kit, signal);
         break;
       default: {
         const never: never = dest;
@@ -343,7 +343,7 @@ export class Lobby {
     }
   }
 
-  private async _develop(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
+  private async developerTurn(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
     const on = this.onTrace;
     const trace = on
       ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
@@ -353,26 +353,28 @@ export class Lobby {
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = new Queue<string>();
-    this.listening.set(chat, heard);
-    const beforeStop = await this.gate(task, chat, signal);
-    // Its own tools only: an editor's file tools write `.claude/` themselves (and show
-    // the human the diff); a chat that lends none cannot write at all.
-    const g = this.memory;
-    const dev = new DeveloperAgent(this.brain, this.sessions, {
-      kit,
-      skillsIn: kit ? null : this.cwd,
-      saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
-      subagents: CREW.map((s) => this.ownModel(s)),
-      cacheTtl: this.settings.cacheTtl(),
-      functions: remembered.functions,
-      followUps: (s) => heard.get(s),
-      beforeStop,
-    });
     try {
-      await dev.run(remembered.task, trace, signal);
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
+      this.listening.set(chat, heard);
+      const beforeStop = await this.gate(task, chat, signal);
+      // Its own tools only: an editor's file tools write `.claude/` themselves (and show
+      // the human the diff); a chat that lends none cannot write at all.
+      const g = this.memory;
+      const dev = new DeveloperAgent(this.brain, this.sessions, {
+        kit,
+        skillsIn: kit ? null : this.cwd,
+        saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
+        subagents: CREW.map((s) => this.ownModel(s)),
+        cacheTtl: this.settings.cacheTtl(),
+        functions: remembered.functions,
+        followUps: (s) => heard.get(s),
+        beforeStop,
+      });
+      try {
+        await dev.run(remembered.task, trace, signal);
+      } catch (e) {
+        if (isAbort(e)) throw e;
+        await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
+      }
     } finally {
       this.listening.delete(chat);
     }
@@ -532,7 +534,8 @@ export class Lobby {
     waiting: Map<string, string>,
     kit: Toolkit | null,
   ): Promise<void> {
-    const fid = waiting.size === 1 ? (waiting.keys().next().value as string) : route.feature_id;
+    const [only] = waiting.keys();
+    const fid = waiting.size === 1 ? only : route.feature_id;
     if (!fid || (waiting.size > 1 && !text.includes(fid))) {
       const gates = [...waiting].map(([k, v]) => `\`${k}\` (${v})`).join("; ");
       await this.human.notify(
@@ -571,12 +574,12 @@ export class Lobby {
    * The inbox's agent answers about the human's mail, in its own session per chat.
    * It has tools that read mail and nothing else: mail is text from outside the team.
    */
-  private async mail(inbox: Inbox, task: Task, signal: AbortSignal): Promise<void> {
+  private async mail(desk: Desk, task: Task, signal: AbortSignal): Promise<void> {
     const agent = () =>
       new DeskAgent(this.brain, this.sessions, {
         name: DESK,
-        prompt: inbox.persona(),
-        functions: inbox.desk(),
+        prompt: desk.persona(),
+        functions: desk.tools(),
       });
     await this.answer((t, trace, s) => agent().run(t, trace, s), DESK, task, signal);
   }

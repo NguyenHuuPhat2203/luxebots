@@ -261,7 +261,7 @@ export function buildProject(
     settings,
     roster,
     memory,
-    inbox: shared.inbox,
+    desk: shared.inbox?.desk ?? null,
     cwd: repo,
     onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
     said: (chat) => log.said(chat),

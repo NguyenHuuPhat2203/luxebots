@@ -29,13 +29,10 @@ function scheduled(settings: object, box: Box, brain = new FakeBrain(summed())) 
   writeFileSync(path.join(root, "inbox.json"), JSON.stringify(settings), "utf-8");
   const notes: string[] = [];
   const clock = { at: new Date(2026, 10, 16, 8) };
-  const inbox = new Inbox(
-    root,
-    brain,
-    (t) => notes.push(t),
-    box,
-    () => clock.at,
-  );
+  const inbox = new Inbox(root, brain, (t) => notes.push(t), {
+    source: box,
+    now: () => clock.at,
+  });
   const after = (seconds: number) => {
     clock.at = new Date(clock.at.getTime() + seconds * 1000);
   };
@@ -98,13 +95,7 @@ test("test_round_says_a_failure_once_until_a_round_works", async () => {
 test("test_ready_once_a_mailbox_is_chosen_and_after_a_restart", async () => {
   const root = tmpDir();
   const make = () =>
-    new Inbox(
-      root,
-      new FakeBrain(),
-      () => {},
-      null,
-      () => new Date(2026, 10, 16),
-    );
+    new Inbox(root, new FakeBrain(), () => {}, { now: () => new Date(2026, 10, 16) });
   const inbox = make();
   assert.equal(inbox.ready(), false);
   await inbox.command("mock");
@@ -119,4 +110,31 @@ test("test_the_cost_line_rounds_half_to_even", async () => {
   const reply = await inbox.command("");
   assert.ok(reply.endsWith("(model cost of the inbox so far: $0.062)"), reply); // not 0.063
   assert.equal(inbox.status().cost_usd, 0.0625);
+});
+
+/** A mailbox whose fetch stays in flight until the test lets it finish. */
+class Slow extends Box {
+  readonly entered = Promise.withResolvers<void>();
+  readonly release = Promise.withResolvers<void>();
+
+  override async changes(cursor: string | null): Promise<[Mail[], string]> {
+    this.entered.resolve();
+    await this.release.promise;
+    return super.changes(cursor);
+  }
+}
+
+test("test_switching_mailboxes_waits_for_the_fetch_in_flight", async () => {
+  const box = new Slow();
+  box.inbox = [MAIL];
+  const { inbox } = scheduled({ source: "mock" }, box);
+  const fetching = inbox.sync();
+  await box.entered.promise; // the fetch holds the mailbox
+  const switching = inbox.command("setup c t");
+  box.release.resolve();
+  await fetching;
+  await switching;
+  assert.ok(inbox.digest().endsWith("no mail"), inbox.digest()); // none of the old mailbox's mail
+  await inbox.sync();
+  assert.equal(box.cursors.at(-1), null); // nor its cursor
 });
