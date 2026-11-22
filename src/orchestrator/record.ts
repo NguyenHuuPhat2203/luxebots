@@ -25,7 +25,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
     const lines = spec.user_stories.map((s) => `- ${s}`);
     lines.push("", "Acceptance criteria:");
     lines.push(...criterionLines(spec));
-    if ((spec.questions ?? []).length > 0) {
+    if (spec.questions.length > 0) {
       lines.push("", "Open questions and the answer the spec went with:");
       for (const q of spec.questions) lines.push(`- ${q.question} ${q.options[q.recommended]}`);
     }

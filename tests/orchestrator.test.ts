@@ -45,13 +45,14 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
     return (await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp }))).output;
   }
 
-  assert.equal(await run(new Slow(10), 0.1, 5), "done"); // 0.2 s of steady work is not idle
+  // a beat is 20 ms against an idle limit of 0.5 s: a busy machine cannot make steady work look idle
+  assert.equal(await run(new Slow(15), 0.5, 5), "done"); // 0.3 s of steady work is not idle
   await assert.rejects(
-    run(new Slow(2, true), 0.1, 5),
-    (e) => e instanceof AgentError && /no sign of work for 0\.1 s: stopped/.test(e.message),
+    run(new Slow(2, true), 0.5, 5),
+    (e) => e instanceof AgentError && /no sign of work for 0\.5 s: stopped/.test(e.message),
   );
   await assert.rejects(
-    run(new Slow(200), 1, 0.3),
-    (e) => e instanceof AgentError && /still running after 0\.3 s: stopped/.test(e.message),
+    run(new Slow(1000), 0.5, 0.5), // beats never stop, so only the total limit can stop it
+    (e) => e instanceof AgentError && /still running after 0\.5 s: stopped/.test(e.message),
   );
 });

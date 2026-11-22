@@ -200,7 +200,7 @@ export abstract class Agent<T> {
   /** false: our prompt alone, no repo settings (router) */
   protected readonly claudeCode: boolean = true;
   /** its own tools beyond the built-ins, the editor's stand-ins first */
-  readonly functions: readonly HarnessTool[];
+  private readonly functions: readonly HarnessTool[];
   private readonly subagents: readonly Subagent[];
   /** subagents due once it changed a file */
   private readonly afterEdits: readonly string[];
@@ -829,6 +829,8 @@ export class DeskAgent extends TextAgent {
     sessions: SessionStore,
     opts: AgentOptions & { name: string; prompt: string },
   ) {
+    // tech-lead keys only the session store (the feature id names the desk); keeping it
+    // leaves the sessions saved before this label was thought of resumable
     super(brain, sessions, Role.TECH_LEAD, {
       ...opts,
       maxTurns: 20,
@@ -848,6 +850,8 @@ export class DepartmentAgent extends TextAgent {
     sessions: SessionStore,
     opts: AgentOptions & { name: string; prompt: string },
   ) {
+    // tech-lead keys only the session store (the feature id names the department); keeping it
+    // leaves the sessions saved before this label was thought of resumable
     super(brain, sessions, Role.TECH_LEAD, {
       ...opts,
       tools: [...READ_TOOLS, "Agent"],

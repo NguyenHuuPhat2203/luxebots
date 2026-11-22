@@ -17,17 +17,9 @@ export function criterionLine(c: Criterion, bullet = "-"): string {
   return `${bullet} [${c.verify}] ${c.text}`;
 }
 
-/**
- * A spec's criteria that name a verifier. An older log's plain-string criterion has none and
- * the type does not know it: this is where it is skipped.
- */
-function verifiable(spec: Spec | null): Criterion[] {
-  return (spec?.acceptance_criteria ?? []).filter((c) => typeof c === "object" && c !== null);
-}
-
 /** A spec's criteria as lines. */
 export function criterionLines(spec: Spec): string[] {
-  return verifiable(spec).map((c) => criterionLine(c));
+  return spec.acceptance_criteria.map((c) => criterionLine(c));
 }
 
 /**
@@ -42,10 +34,9 @@ export function specText(spec: Spec): string {
     "Acceptance criteria:",
     ...criterionLines(spec),
   ];
-  const questions = spec.questions ?? []; // a spec an older log or a person made may have none
-  if (questions.length > 0) {
+  if (spec.questions.length > 0) {
     lines.push("", "Questions (approving keeps the answers marked *):");
-    questions.forEach((q, i) => {
+    spec.questions.forEach((q, i) => {
       lines.push(`${i + 1}. ${q.question}`);
       q.options.forEach((o, j) => {
         lines.push(`   ${j === q.recommended ? "*" : "-"} ${o}`);
@@ -121,7 +112,7 @@ export function leftOpen(
   }
   const seen = seenRunning(f);
   const check = new Set<string>([
-    ...verifiable(f.spec)
+    ...(f.spec?.acceptance_criteria ?? [])
       .filter((c) => c.verify !== "read" && !seen.has(c.text))
       .map((c) => c.text),
     ...f.reports.flatMap(([, r]) => r.unverified),

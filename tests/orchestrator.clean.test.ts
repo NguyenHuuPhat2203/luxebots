@@ -17,6 +17,7 @@ import { record } from "../src/orchestrator/record.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { criterionLine, doneText, dump, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
+  AskHuman,
   BringUpStaging,
   By,
   DEFAULT_LIMITS,
@@ -103,7 +104,7 @@ test("test_an_empty_edit_at_the_spec_gate_keeps_the_spec", () => {
   const f = new Feature("F9", { state: State.SPEC_DRAFTING });
   step(f, finished(Role.BUSINESS_ANALYST, SPEC));
   step(f, newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: {} }));
-  assert.equal(f.spec, SPEC);
+  assert.deepEqual(f.spec, SPEC);
   assert.equal(f.state, State.PLANNING);
 });
 
@@ -114,13 +115,23 @@ test("test_criterion_lines_are_bulleted_or_numbered_the_same_way_everywhere", ()
   assert.ok(specText({ ...SPEC, acceptance_criteria: [c] }).includes("\n- [run] it works"));
 });
 
-test("test_a_string_criterion_from_an_older_log_is_not_listed_as_undefined", () => {
-  const legacy = { ...SPEC, acceptance_criteria: ["it works", { text: "ac2", verify: "run" }] };
-  const f = new Feature("F", { state: State.DONE_REVIEW, spec: legacy as unknown as Spec });
+const RUN = { text: "ac2", verify: "run" };
+
+test("test_a_spec_of_an_older_log_enters_the_feature_clean_and_replays_into_qas_prompt", () => {
+  // plain-string criteria and no `questions`: what an older log holds
+  const legacy = { title: "T", user_stories: ["s"], acceptance_criteria: ["it works", RUN] };
+  const f = new Feature("F", { state: State.SPEC_DRAFTING });
+  const [ask] = step(f, finished(Role.BUSINESS_ANALYST, legacy));
+  const spec = f.spec as Spec;
+  assert.deepEqual(spec.acceptance_criteria, [RUN]);
+  assert.deepEqual(spec.questions, []);
+  assert.ok(ask instanceof AskHuman && !specText(spec).includes("undefined"));
+  // QA's numbered criteria, as the runner writes them
+  const numbered = spec.acceptance_criteria.map((c, i) => criterionLine(c, `${i + 1}.`));
+  assert.deepEqual(numbered, ["1. [run] ac2"]);
   const left = leftOpen(f, DEFAULT_LIMITS).parts.join("\n");
   assert.ok(left.includes("- ac2") && !left.includes("undefined"), left);
-  const open = record(f).split("## Left open")[1]; // the spec section itself prints what it has
-  assert.ok(open?.includes("- ac2") && !open.includes("undefined"), open);
+  assert.ok(!record(f).includes("undefined"));
 });
 
 test("test_deployed_and_halted_features_are_not_open", () => {
@@ -280,14 +291,12 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 });
 
-test("test_the_spec_slip_and_record_skip_a_string_criterion_of_an_older_log", () => {
-  const legacy = {
-    ...SPEC,
-    acceptance_criteria: ["it works", { text: "ac2", verify: "run" }],
-  } as unknown as Spec;
-  const slip = specText(legacy);
-  assert.ok(slip.includes("- [run] ac2") && !slip.includes("undefined"), slip);
-  const f = new Feature("F", { state: State.DONE_REVIEW, spec: legacy });
+test("test_a_spec_edited_at_the_gate_is_cleaned_the_same_way_as_a_drafted_one", () => {
+  const f = new Feature("F", { state: State.SPEC_REVIEW, spec: SPEC });
+  const edit = { title: "T2", user_stories: ["s"], acceptance_criteria: ["old", RUN] };
+  step(f, newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: edit }));
+  assert.deepEqual(f.spec?.acceptance_criteria, [RUN]);
+  assert.deepEqual(f.spec?.questions, []);
   const spec = record(f).split("## Spec")[1].split("##")[0];
   assert.ok(spec.includes("- [run] ac2") && !spec.includes("undefined"), spec);
 });

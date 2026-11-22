@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { DeveloperAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { newBrainResult, Role, type Toolkit } from "../src/domain.ts";
+import { newBrainResult, newTask, Role, type Toolkit } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
@@ -108,9 +108,11 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
   // `.claude/` is where Claude Code refuses an unattended write, so the developer saves
   // a skill through the harness; the name cannot point anywhere else.
   const tmp = tmpDir();
-  const brain = new FakeBrain();
+  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
   const sessions = new InMemorySessionStore();
-  const [save] = new DeveloperAgent(brain, sessions, { skillsIn: tmp }).functions;
+  const dev = new DeveloperAgent(brain, sessions, { skillsIn: tmp });
+  await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp }));
+  const [save] = brain.requests[0].functions;
   const skill = {
     name: "run-tests",
     description: "Use when: running tests",

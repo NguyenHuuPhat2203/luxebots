@@ -17,7 +17,7 @@ import { isAbort, Lock, sleep as realSleep } from "../aio.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
-import { errorText, fixed, pyG, ValueError } from "../compat.ts";
+import { errorText, fixed, type Json, pyG, ValueError } from "../compat.ts";
 import {
   CODER_ROLES,
   newTask,
@@ -25,6 +25,7 @@ import {
   planToDict,
   type Report,
   Role,
+  type Spec,
   type Task,
   type Toolkit,
   type TraceEvent,
@@ -48,6 +49,7 @@ import {
   type Feature,
   type Limits,
   newEvent,
+  type Review,
   RunAgent,
   type RunRecord,
   taskFiles,
@@ -121,11 +123,11 @@ interface Ran extends Done<FlowOutput> {
 }
 
 /** A review's output with only what has its screenshot counted as seen in the app. */
-function onlySeen(report: Report, seen: readonly string[]): object {
+function onlySeen(report: Report, seen: readonly string[]): Review {
   const verified = report.verified
     .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
     .filter((v) => seen.includes(v.shot));
-  return { ...report, shots: seen, verified };
+  return { ...report, shots: [...seen], verified };
 }
 
 /** `sleep` of the retry back-off and the quota wait; a test passes one that does not wait. */
@@ -487,7 +489,7 @@ export class AgentRunner {
     const { output, cost, shots } = ran;
     const run = await this.runRecord(feature_id, ran, task, brief.resumed);
     const extra: { run: RunRecord; auto?: boolean } = { run };
-    let out: object;
+    let out: Change | Review | Spec | Json;
     if (output instanceof Plan) {
       out = planToDict(output); // the plan is a class, the other outputs are plain objects
     } else if ("verified" in output) {

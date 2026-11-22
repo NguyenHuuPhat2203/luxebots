@@ -265,7 +265,7 @@ export class Orchestrator {
       this._features.set(fid, [this.store.mark(fid), feature]);
       return { feature, before, planned, actions };
     });
-    if (this.memory) this.remember(this.memory.harness, feature, before, planned);
+    if (this.memory) this.remember(this.memory.harness, feature, { before, planned });
     if (this.onState) this.onState(feature, event);
     for (const action of actions) await this.execute(feature, action);
     if (event.kind === EventKind.DEPLOYED && feature.state === State.DEPLOYED) {
@@ -281,7 +281,9 @@ export class Orchestrator {
    */
   rememberAll(): void {
     if (this.memory?.fresh) {
-      for (const f of this.features()) this.remember(this.memory.harness, f, 0, false, false);
+      for (const f of this.features()) {
+        this.remember(this.memory.harness, f, { before: 0, settle: false });
+      }
     }
   }
 
@@ -296,9 +298,11 @@ export class Orchestrator {
   private remember(
     h: HarnessMemory,
     f: Readonly<Feature>,
-    before: number,
-    planned = false,
-    settle = true,
+    {
+      before,
+      planned = false,
+      settle = true,
+    }: { before: number; planned?: boolean; settle?: boolean },
   ): void {
     h.feature(f.id, title(f), f.request);
     if (f.planned && !planned) {

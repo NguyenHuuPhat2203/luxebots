@@ -35,10 +35,6 @@ test("test_a_lent_kit_keeps_the_functions_the_agent_was_built_with", async () =>
     functions: [fn("remember")],
     subagents: [],
   });
-  assert.deepEqual(
-    dev.functions.map((f) => f.name),
-    ["read_file", "remember"],
-  );
   assert.ok(!dev.tools.includes("Read")); // the editor's stand-in replaced it
   await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: "." }));
   assert.deepEqual(

@@ -605,8 +605,22 @@ function onRequested(f: Feature, e: Event): Action[] {
   return [new RunAgent(Role.BUSINESS_ANALYST, f.request)];
 }
 
+/**
+ * A spec as the type says it is. A log from older code holds plain-string criteria (they name
+ * no verifier, so they are dropped) and no `questions`; this is the one place it is read.
+ */
+function modern(spec: Spec): Spec {
+  return {
+    ...spec,
+    acceptance_criteria: spec.acceptance_criteria.filter(
+      (c) => typeof c === "object" && c !== null,
+    ),
+    questions: spec.questions ?? [],
+  };
+}
+
 function onSpecDone(f: Feature, e: Event): Action[] {
-  const spec = outputOf<Spec>(e);
+  const spec = modern(outputOf<Spec>(e));
   f.spec = spec;
   if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
   f.state = State.SPEC_REVIEW;
@@ -615,7 +629,8 @@ function onSpecDone(f: Feature, e: Event): Action[] {
 
 function onSpecApproved(f: Feature, e: Event): Action[] {
   // a human may edit the spec before approving
-  f.spec = edited<Spec>(payloadOf(e, EventKind.APPROVED).output) ?? f.spec;
+  const changed = edited<Spec>(payloadOf(e, EventKind.APPROVED).output);
+  if (changed) f.spec = modern(changed);
   return startPlanning(f, `Plan the approved spec:\n${dump(f.spec)}`);
 }
 
