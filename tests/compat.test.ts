@@ -120,3 +120,9 @@ test("relativeTo is the posix path inside the root, '.' for the root, null outsi
   assert.equal(relativeTo(root, root), ".");
   assert.equal(relativeTo(root, path.resolve("a", "other")), null);
 });
+
+test("fixed keeps the sign of a negative that rounds to zero; pyG rounds an exact tie to even", () => {
+  assert.equal(fixed(-0.0001, 2), "-0.00");
+  assert.equal(pyG(-187.3125), "-187.312");
+  assert.equal(pyG(187.3125), "187.312");
+});

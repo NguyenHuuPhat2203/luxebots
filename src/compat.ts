@@ -162,9 +162,14 @@ export function which(cmd: string): string | null {
   return null;
 }
 
-/** `f"{x:.{n}f}"`: `x` with `n` decimals, an exact binary tie going to the even digit. */
+/**
+ * `f"{x:.{n}f}"`: `x` with `n` decimals, an exact binary tie going to the even digit, and the
+ * sign kept when a negative `x` rounds to zero (`-0.00`). |x| >= 1e21 prints in exponent form
+ * (JS), unlike Python.
+ */
 export function fixed(x: number, n: number): string {
-  return pyRound(x, n).toFixed(n);
+  const s = pyRound(x, n).toFixed(n);
+  return (x < 0 || Object.is(x, -0)) && !s.startsWith("-") ? `-${s}` : s;
 }
 
 /** `child.relative_to(root)` as a posix string, or null when it is not inside `root`. */
@@ -190,7 +195,11 @@ export function readJson<T>(file: string, fallback: T): T {
   }
 }
 
-/** Python's `f"{x:g}"`: six significant digits, no trailing zeros, exponent past 1e-4 / 1e6. */
+/**
+ * Python's `f"{x:g}"`: six significant digits, no trailing zeros, exponent past 1e-4 / 1e6.
+ * An exact binary tie goes to the even digit in plain notation (as in Python); in exponent
+ * form it rounds up.
+ */
 export function pyG(x: number): string {
   const [mantissa, exp] = x.toExponential(5).split("e");
   const e = Number(exp);
@@ -198,7 +207,7 @@ export function pyG(x: number): string {
     const m = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
     return `${m}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`;
   }
-  return String(Number(x.toPrecision(6)));
+  return String(pyRound(x, 5 - e));
 }
 
 /** Python `round(x, ndigits)`: half to even, on the exact binary value of `x`. */

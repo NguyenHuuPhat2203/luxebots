@@ -13,7 +13,16 @@ import { Background } from "../background.ts";
 import { type Brain, BrainError } from "../brain.ts";
 import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
-import { errorText, isOSError, type Json, pyG, pyRepr, splitLines, ValueError } from "../compat.ts";
+import {
+  errorText,
+  fixed,
+  isOSError,
+  type Json,
+  pyG,
+  pyRepr,
+  splitLines,
+  ValueError,
+} from "../compat.ts";
 import {
   CODER_ROLES,
   newTask,
@@ -663,7 +672,7 @@ export class Orchestrator {
       if (wait > 0) {
         await this.human.notify(
           feature_id,
-          `rate limit hit (${rl.type}); waiting ${pyG(wait / 60)} min`,
+          `rate limit hit (${rl.type}); waiting ${fixed(wait / 60, 0)} min`,
         );
         await sleep(wait * 1000, signal);
       }
@@ -840,9 +849,7 @@ export class Orchestrator {
           await this.handle(newEvent(feature_id, EventKind.AGENT_FAILED, { ...meta, reason }));
           return;
         }
-        // `:g` of a number of seconds: six significant digits, no trailing zeros
-        const wait = String(Number(delay.toPrecision(6)));
-        const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${wait}s`;
+        const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${pyG(delay)}s`;
         await this.human.notify(feature_id, note);
         await sleep(delay * 1000, signal);
         if (CODER_ROLES.has(role) && !task.instruction.includes(RETRY)) {
