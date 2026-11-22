@@ -35,8 +35,8 @@ const COMMANDS: [string, string][] = [
 
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
  *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
- *  `onOpen`, from Enter and from the palette alike. */
-export default function Composer(p: { features: string[]; waiting: Waiting[]; onSend: (text: string, pick: Pick) => void; onOpen: (ui: Opens) => void }) {
+ *  `onOpen` (with the bare line, which App sends when that UI is not on offer), from Enter and from the palette alike. */
+export default function Composer(p: { features: string[]; waiting: Waiting[]; onSend: (text: string, pick: Pick) => void; onOpen: (ui: Opens, text: string) => void }) {
   const [text, setText] = useState("");
   const [pick, setPick] = useState<Pick>(stored);
   const [cur, setCur] = useState(0);
@@ -53,7 +53,7 @@ export default function Composer(p: { features: string[]; waiting: Waiting[]; on
   const choose = (c: string) => {
     setCur(0);
     if (Object.hasOwn(OPENS, c)) {
-      p.onOpen(OPENS[c]);
+      p.onOpen(OPENS[c], c);
       setText("");
     } else if (isBox(c)) {
       setBox(c);

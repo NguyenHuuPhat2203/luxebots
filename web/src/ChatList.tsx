@@ -37,15 +37,16 @@ export default function ChatList(p: { chats: Chat[]; selected: string; onSelect:
       </select>
       <button onClick={p.onNew}>+ New chat</button>
       <div className="bell" ref={box}>
-        <button title="This chat" aria-label="Chat menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+        <button title="This chat" aria-label="Chat menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <Icon name="ellipsis" />
         </button>
         {menu && (
           <div className="bell-pop menu">
-            <ul className="bell-list">
+            <ul className="bell-list" role="menu">
               {MENU.map((m) => (
-                <li key={m.text}>
+                <li key={m.text} role="none">
                   <button
+                    role="menuitem"
                     onClick={() => {
                       setMenu(false);
                       if (!("sure" in m) || confirm(m.sure)) p.onSend(m.text);

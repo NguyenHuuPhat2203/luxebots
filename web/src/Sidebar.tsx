@@ -96,7 +96,7 @@ function Sidebar(p: {
       )}
       {p.rate && (
         <div className={"quota q-" + p.rate.status} title={p.rate.resets_at ? `Resets ${new Date(p.rate.resets_at * 1000).toLocaleTimeString()}` : ""}>
-          <span>Quota, {p.rate.type?.replace("_", " ")}</span>
+          <span>Quota, {p.rate.type?.replaceAll("_", " ")}</span>
           <span>{p.rate.utilization != null ? `${Math.round(p.rate.utilization * 100)}%` : p.rate.status}</span>
           <div className="bar"><div style={{ width: `${Math.round((p.rate.utilization ?? (p.rate.status === "rejected" ? 1 : 0)) * 100)}%` }} /></div>
         </div>

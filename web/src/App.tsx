@@ -11,7 +11,7 @@ import Sidebar, { type Me } from "./Sidebar";
 import Transcript from "./Transcript";
 import TeamStrip, { type Activity } from "./TeamStrip";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
-import { FEEDS, INBOX, type Chat, type Connections, type Feature, type Msg, type Opens, type RateLimit, type Tab, type Trace } from "./types";
+import { FEEDS, INBOX, PROBE, type Chat, type Connections, type Feature, type Msg, type Opens, type RateLimit, type Tab, type Trace } from "./types";
 
 const post = (url: string, body: unknown) =>
   fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -92,7 +92,18 @@ export default function App() {
   const [sheet, setSheet] = useState<Tab | null>(null);
   const openConns = useCallback((open: boolean) => open && setSheet("connections"), []);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
-  const open = (ui: Opens) => (ui === "search" || ui === "memory" ? setPing({ to: ui }) : setSheet(ui));
+  // Tabs the server does not offer (403: not an admin, 404: company server), asked once; Connections is `conns` null.
+  const [gone, setGone] = useState<readonly Tab[]>([]);
+  useEffect(() => {
+    for (const [tab, url] of Object.entries(PROBE) as [Tab, string][])
+      fetch(url).then((r) => (r.status === 403 || r.status === 404) && setGone((g) => [...g, tab])).catch(() => {});
+  }, []);
+  // A bare command opens its UI; where the UI is not on offer the bare line is sent, as before.
+  const open = (ui: Opens, text: string) => {
+    if (ui === "search" || ui === "memory") setPing({ to: ui });
+    else if (gone.includes(ui) || (ui === "connections" && !conns)) send(text, stored());
+    else setSheet(ui);
+  };
   const loadConns = useCallback(async () => {
     try {
       const r = await fetch("/api/connections");
@@ -283,6 +294,7 @@ export default function App() {
             setTab={setSheet}
             close={() => setSheet(null)}
             conns={conns}
+            gone={gone}
             reloadConns={loadConns}
             fetchInbox={() => {
               send("/inbox", stored(), INBOX); // as if typed in the Inbox chat

@@ -83,6 +83,8 @@ export type Connections = Record<Status["app"], Status>;
 export const TABS = ["account", "models", "connections", "routines", "scorecard"] as const;
 export type Tab = (typeof TABS)[number];
 export const TAB_NAMES: Record<Tab, string> = { account: "Account", models: "Models", connections: "Connections", routines: "Routines", scorecard: "Scorecard" };
+/** What each tab asks the server first: 403 (not an admin) or 404 (not on a company server) hides the tab. */
+export const PROBE: Partial<Record<Tab, string>> = { account: "/api/account", models: "/api/settings", routines: "/api/routines" };
 /** A bare command that opens its UI instead of being sent (Enter and the palette both read this one table).
  *  `/command arguments` is never in it: that is sent and run as before. */
 export type Opens = Tab | "search" | "memory";

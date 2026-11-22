@@ -33,7 +33,7 @@ export default function Account() {
             <dl className="facts">
               <dt>With</dt><dd>{data.method === "none" ? "nothing" : data.method}</dd>
               {data.email && <><dt>Email</dt><dd>{data.email}</dd></>}
-              {rl && <><dt>Quota</dt><dd>{rl.type?.replace("_", " ") ?? "quota"}, {rl.utilization != null ? `${Math.round(rl.utilization * 100)}%` : rl.status}{rl.resets_at ? `, resets ${new Date(rl.resets_at * 1000).toLocaleTimeString()}` : ""}</dd></>}
+              {rl && <><dt>Quota</dt><dd>{rl.type?.replaceAll("_", " ") ?? "quota"}, {rl.utilization != null ? `${Math.round(rl.utilization * 100)}%` : rl.status}{rl.resets_at ? `, resets ${new Date(rl.resets_at * 1000).toLocaleTimeString()}` : ""}</dd></>}
             </dl>
           </section>
           <section className="conn">
@@ -43,7 +43,7 @@ export default function Account() {
             {asked && !data.logged_in && (
               <form onSubmit={(e) => { e.preventDefault(); sendCode(); }}>
                 <input autoComplete="off" placeholder="Code from the sign-in link" aria-label="Sign-in code" value={code} onChange={(e) => setCode(e.target.value)} />
-                <button className="primary" type="submit" disabled={!!busy}>{label("code", "Send code")}</button>
+                <button type="submit" disabled={!!busy}>{label("code", "Send code")}</button>
               </form>
             )}
           </section>

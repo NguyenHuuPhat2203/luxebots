@@ -42,7 +42,8 @@ export function useRun(url: string, reload: () => void) {
     setBusy(key);
     try {
       const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }) });
-      setReply(r.ok ? String((await r.json()).reply ?? "") : `error ${r.status}`);
+      const body = await r.json().catch(() => ({}));
+      setReply(String(r.ok ? (body.reply ?? "") : (body.error ?? `error ${r.status}`)));
     } catch {
       setReply("The server did not answer.");
     }
