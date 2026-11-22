@@ -37,6 +37,29 @@ function search(log: UiLog, apps: readonly string[], q: string): string {
   return `${SEARCH}"${q}": ${hits.length}, newest first\n${rows.join("\n")}`;
 }
 
+/** The auto memory's files as the links an editor opens. */
+function fileLinks(files: readonly string[]): string {
+  return files.map((f) => `- [${path.basename(f)}](${asUri(f)})`).join("\n");
+}
+
+/** `/memory rm file.md`: one of the auto memory's files. */
+function removeFile(repo: string | null, name: string): string {
+  if (repo === null) return ON_SERVER;
+  return removeMemoryFile(repo, name) === "deleted"
+    ? `deleted ${name}`
+    : `no memory file ${pyRepr(name)} (/memory lists them)`;
+}
+
+/** `/memory` with no graph here: only the auto memory's files, when the repo is on this disk. */
+function filesOnly(repo: string | null): string {
+  if (repo === null) return ON_SERVER;
+  const files = memoryFiles(repo);
+  if (files.length === 0) {
+    return "no memory yet: the agents write it as they learn about this project and you";
+  }
+  return `the agents' memory of this project:\n${fileLinks(files)}\nopen one to edit it, or /memory rm it`;
+}
+
 /**
  * `/memory`: the team's facts in brief, and the auto memory's files as links the
  * editor opens (edit and save them there, every session reads them); `/memory <thing>`
@@ -50,53 +73,33 @@ function memory(g: Graph | null, repo: string | null, arg: string): string {
   const rest = restRaw.trim();
   // ponytail: ASCII digits only; Python's `\d` and int() also take other Unicode digits
   const fact = /^#?([0-9]+)$/.exec(rest);
-  if (sub === "rm" && !fact) {
-    if (repo === null) return ON_SERVER;
-    return removeMemoryFile(repo, rest) === "deleted"
-      ? `deleted ${rest}`
-      : `no memory file ${pyRepr(rest)} (/memory lists them)`;
+  if (sub === "rm") {
+    if (!fact) return removeFile(repo, rest); // a file needs no graph
+    if (g !== null) return g.human.rm(Number(fact[1])).text;
   }
-  if (g === null && arg.trim()) return "memory is not available here";
-  if (sub === "rm" && g) {
-    return fact ? g.human.rm(Number(fact[1])).text : "usage: /memory rm <id|file.md>";
+  if (g === null) return arg.trim() ? "memory is not available here" : filesOnly(repo);
+  switch (sub) {
+    case "forget": {
+      const m = /^#?([0-9]+)\s*(.*)$/s.exec(rest);
+      return m ? g.human.forget(Number(m[1]), m[2]).text : "usage: /memory forget <id> [why]";
+    }
+    case "keep":
+      return fact ? g.human.keep(Number(fact[1])) : "usage: /memory keep <id>";
+    case "apply":
+      return /^[0-9]+$/.test(rest) ? g.cleanup.apply(Number(rest)) : "usage: /memory apply <n>";
+    case "export": {
+      if (repo === null) return "the vault is not written on a company server";
+      const folder = path.join(projectDir(repo), "vault");
+      return (
+        `wrote ${exportVault(g.human, folder)} pages to ${folder}: open that folder as a vault in ` +
+        "Obsidian (Open folder as vault) to see the graph"
+      );
+    }
   }
-  if (sub === "forget" && g) {
-    const m = /^#?([0-9]+)\s*(.*)$/s.exec(rest);
-    return m ? g.human.forget(Number(m[1]), m[2]).text : "usage: /memory forget <id> [why]";
-  }
-  if (sub === "keep" && g) {
-    return fact ? g.human.keep(Number(fact[1])) : "usage: /memory keep <id>";
-  }
-  if (sub === "apply" && g) {
-    return /^[0-9]+$/.test(rest) ? g.cleanup.apply(Number(rest)) : "usage: /memory apply <n>";
-  }
-  if (sub === "export" && g) {
-    if (repo === null) return "the vault is not written on a company server";
-    const folder = path.join(projectDir(repo), "vault");
-    return (
-      `wrote ${exportVault(g.human, folder)} pages to ${folder}: open that folder as a vault in ` +
-      "Obsidian (Open folder as vault) to see the graph"
-    );
-  }
-  if (arg.trim() && g) return g.human.show(arg);
-  if (repo === null) {
-    if (g) return g.human.overview();
-    return ON_SERVER;
-  }
-  const files = memoryFiles(repo);
-  if (g === null && files.length === 0) {
-    return "no memory yet: the agents write it as they learn about this project and you";
-  }
-  const links = files.map((f) => `- [${path.basename(f)}](${asUri(f)})`).join("\n");
-  if (g === null) {
-    return `the agents' memory of this project:\n${links}\nopen one to edit it, or /memory rm it`;
-  }
-  return (
-    g.human.overview() +
-    (files.length > 0
-      ? `\nthe auto memory's files (open one to edit it, or /memory rm it):\n${links}`
-      : "")
-  );
+  if (arg.trim()) return g.human.show(arg);
+  const files = repo === null ? [] : memoryFiles(repo);
+  const links = `\nthe auto memory's files (open one to edit it, or /memory rm it):\n${fileLinks(files)}`;
+  return g.human.overview() + (files.length > 0 ? links : "");
 }
 
 /** `apps`: the names of the chat apps, which tell a chat app's chat from the web's. */

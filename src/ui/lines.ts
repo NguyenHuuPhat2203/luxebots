@@ -25,7 +25,7 @@ export class Lines {
   readonly chat: string;
   readonly box: boolean;
   readonly drawn: ReadonlySet<string>;
-  usage: TraceInput = {};
+  private last: TraceInput = {};
   private readonly followed: Set<string>;
   private readonly slips: AskMsg[] = [];
   private streamed = false;
@@ -47,6 +47,11 @@ export class Lines {
   /** The features it follows. */
   get fids(): ReadonlySet<string> {
     return this.followed;
+  }
+
+  /** The last result cost the chat's agent reported (tokens, for the editor). */
+  get usage(): TraceInput {
+    return this.last;
   }
 
   /** The slips kept for the editor's picker, not yet taken. */
@@ -80,7 +85,7 @@ export class Lines {
     const own = fid === this.chat;
     if (msg.type === "state" && msg.chat === this.chat) this.followed.add(fid);
     if (msg.type === "trace" && own && msg.kind === "result" && (msg.parent ?? null) === null) {
-      this.usage = msg.input ?? {};
+      this.last = msg.input ?? {};
     }
     if (!(own || this.followed.has(fid)) || msg.type === "human" || LIVE.includes(msg.type)) {
       return null;

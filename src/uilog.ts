@@ -4,8 +4,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";
-import type { RunCost } from "./domain.ts";
-import type { Chat, Hit } from "./wire.ts";
+import type { ChannelMsg, Chat, Hit } from "./wire.ts";
 
 /**
  * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`) or a chat
@@ -21,6 +20,12 @@ export function chatSource(channel: string, apps: Iterable<string>): string | nu
 
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
 export const SEARCH = "/search ";
+
+/** A log row's message: what `WebHumanChannel.push` wrote, given the row's `id` when it is known. */
+function row(msg: string, id?: number): ChannelMsg {
+  const m = JSON.parse(msg) as ChannelMsg; // the one cast: the log only holds what `push` wrote
+  return id === undefined ? m : { ...m, id };
+}
 
 /** What humans saw per channel (traces, asks, notes). Never replayed into state. */
 export class UiLog {
@@ -42,11 +47,11 @@ export class UiLog {
     return Number(r.lastInsertRowid || 0);
   }
 
-  load(feature_id: string): Json[] {
+  load(feature_id: string): ChannelMsg[] {
     const rows = this.db
       .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id")
       .all(feature_id) as { id: number; msg: string }[];
-    return rows.map((r) => ({ ...JSON.parse(r.msg), id: Number(r.id) }));
+    return rows.map((r) => row(r.msg, Number(r.id)));
   }
 
   /**
@@ -59,7 +64,7 @@ export class UiLog {
       .all(channel) as { msg: string }[];
     const texts: string[] = [];
     for (const { msg } of rows) {
-      const m = JSON.parse(msg);
+      const m = row(msg);
       if (m.type === "human") {
         texts.push(m.text ?? "");
         if (texts.length === limit) break;
@@ -87,18 +92,17 @@ export class UiLog {
       )
       .all() as { feature_id: string; msg: string }[];
     for (const { feature_id: chat, msg } of rows) {
-      const m = JSON.parse(msg);
+      const m = row(msg);
       let c = out.get(chat);
       if (c === undefined) {
         c = { id: chat, title: "", updated: 0, cost_usd: 0.0, source: chatSource(chat, names) };
         out.set(chat, c);
       }
-      if (Object.hasOwn(m, "at")) c.updated = m.at;
+      if ("at" in m && m.at !== undefined) c.updated = m.at;
       if (m.type === "human") {
         c.title = c.title || (m.text ?? "").slice(0, 120);
-      } else if (m.kind === "result" && m.role !== "router") {
-        const cost: Partial<RunCost> = m.input ?? {};
-        c.cost_usd += cost.cost_usd ?? 0.0;
+      } else if (m.type === "trace" && m.kind === "result" && m.role !== "router") {
+        c.cost_usd += m.input?.cost_usd ?? 0.0;
       }
     }
     return [...out.values()].sort((a, b) => b.updated - a.updated);
@@ -117,10 +121,16 @@ export class UiLog {
     const rows = this.db
       .prepare("SELECT id, feature_id, msg FROM log ORDER BY id DESC")
       .iterate() as Iterable<{ id: number; feature_id: string; msg: string }>;
-    for (const row of rows) {
-      const m = JSON.parse(row.msg);
+    for (const r of rows) {
+      const m = row(r.msg);
+      if (
+        !("text" in m) ||
+        (m.type === "trace" && (m.kind === "rate_limit" || m.kind === "delta"))
+      ) {
+        continue;
+      }
       const body = m.text;
-      if (typeof body !== "string" || m.kind === "rate_limit" || m.kind === "delta") continue;
+      if (typeof body !== "string") continue; // a line an older log or another tool wrote
       if (m.type === "notify" && body.startsWith(SEARCH)) continue;
       const hit = find.exec(body);
       if (hit === null) continue;
@@ -130,13 +140,13 @@ export class UiLog {
         body.slice(start, start + 160) +
         (start + 160 < body.length ? "…" : "");
       out.push({
-        channel: row.feature_id,
-        id: Number(row.id),
+        channel: r.feature_id,
+        id: Number(r.id),
         type: m.type ?? null,
-        role: m.role ?? null,
-        kind: m.kind ?? null,
+        role: m.type === "trace" ? m.role : null,
+        kind: m.type === "trace" ? m.kind : null,
         text: snippet,
-        at: m.at ?? null,
+        at: "at" in m ? (m.at ?? null) : null,
       });
       if (out.length === limit) break;
     }

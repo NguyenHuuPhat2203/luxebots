@@ -215,8 +215,8 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
   assert.ok(rest.posts().some((m) => m.content.includes("go in the web UI")));
   assert.ok(!JSON.stringify(rest.calls).includes("sk-ant-secret"));
   const log = p.log.load(CHAT);
-  const human = log.find((m: Json) => m.type === "human");
-  assert.equal(human?.text, "xin chào");
+  const human = log.find((m) => m.type === "human");
+  assert.equal(human?.type === "human" ? human.text : null, "xin chào");
 
   // an image: fetched from its url and sent as an Image
   await dc.event(

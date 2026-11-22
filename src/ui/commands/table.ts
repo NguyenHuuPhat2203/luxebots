@@ -97,21 +97,16 @@ export const ADMIN: readonly string[] = [
   "/agents",
 ];
 
-/** Why `/logout` and a chat app's own commands are not typed in a chat app: the one reason that is no secret. */
+/** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */
 export const ROUTE = "type it in the web UI";
 
 /**
- * Why `said` may not come in `via`, or null: every "not through this way in" rule.
- * - Never through a chat, the editor's included: a key, an OAuth code, a bot's token or a
- *   Slack webhook URL. Every way in asks this, and ends its own refusal with where it was
- *   (the editor adds why a title may already have leaked it).
- * - Never through a chat app's bridge: `/logout` and the apps' own commands, which would sign
- *   the harness out or put a token on the app's servers (the web UI types into an app's
- *   chat too, and is the owner's). Asked only when `apps`, the names of the chat apps here,
- *   is given: `Commands` has them; a bridge asks about secrets before the text is a command.
- * - The web UI is the owner's: nothing is refused.
+ * Why `said` may not come in `via`, or null: the secrets that never go through a chat, the
+ * editor's included: a key, an OAuth code, a bot's token or a Slack webhook URL. Every way in
+ * asks this, and ends its own refusal with where it was (the editor adds why a title may
+ * already have leaked it). The web UI is the owner's: nothing is refused there.
  */
-export function refusal(said: string, via: Via, apps?: Iterable<string>): string | null {
+export function secretRefusal(said: string, via: Via): string | null {
   if (via === "web") return null;
   const [word, sub] = said.split(/\s+/).filter(Boolean);
   if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
@@ -127,9 +122,15 @@ export function refusal(said: string, via: Via, apps?: Iterable<string>): string
   if (said.includes("hooks.slack.com/")) {
     return "Slack webhook URLs go in the web UI (Settings)";
   }
-  if (via === "app" && apps !== undefined) {
-    const cmd = said.trim().split(" ", 1)[0];
-    if (cmd === "/logout" || [...apps].some((name) => cmd === `/${name}`)) return ROUTE;
-  }
   return null;
+}
+
+/**
+ * Whether `cmd`, the first word of a line typed in a chat app's chat, may not run from there:
+ * `/logout` and the apps' own commands would sign the harness out or put a token on the app's
+ * servers. `apps` = the names of the chat apps here. The web UI types into an app's chat too,
+ * and is the owner's: `Commands` asks this only of a line that came through a bridge.
+ */
+export function appBarred(cmd: string, apps: Iterable<string>): boolean {
+  return cmd === "/logout" || [...apps].some((name) => cmd === `/${name}`);
 }

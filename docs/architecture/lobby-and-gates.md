@@ -28,8 +28,8 @@ Trong chat VS Code mỗi agent của feature chỉ còn `▸ role · fid` và `�
 (2026-11-11):
 
 - web: phiếu ở đầu panel là danh sách 2 mục Approve / Reject (chuột, hoặc ↑↓ + Enter; Reject mở ô "cần sửa gì", Esc lùi), giữ details và sửa spec/plan; palette có `/approve`, `/reject` mở danh sách feature đang chờ.
-- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`gateQuestion`: các câu hỏi mở của spec nếu có, rồi Approve/Reject với `allowFreeformInput: false`)
-  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.gates` → `gateAnswer`).
+- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`gateQuestion` của `ui/editor_gates.ts`: các câu hỏi mở của spec nếu có, đọc qua `SpecData` của `wire.ts`, rồi Approve/Reject với `allowFreeformInput: false`)
+  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.gates` → `gateAnswer`, đọc bằng `asPicked`/`answered` cũng của `editor_gates.ts`: câu trả lời hỏng hay thiếu `selected`/`freeText` thì phiếu còn chờ).
 - Approve duyệt ngay.
 - Reject gửi thêm một hộp chỉ có ô nhập "cần sửa gì" (`ask["rejecting"]`, giống web): có chữ thì reject kèm lý do đó, bỏ qua thì quay lại Approve/Reject như Esc trên web.
 - Chỉ một lựa chọn được bấm mới duyệt; bỏ qua (hoặc auto-reply/Autopilot, chỉ trả free text) thì cổng vẫn chờ và chat nhắc lệnh.
@@ -111,5 +111,5 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 
 - Mảng nhận null thì mọi lệnh của nó trả `unavailable(lệnh)` ("… is not available on a company server yet").
 - Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/steer apply`) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` của `buildProject`).
-- `Commands.run` giữ chính sách chung ở một chỗ: `/logout` và lệnh của app bị từ chối khi `via` là `"app"` (`refusal` của `ui/commands/table.ts`), `ADMIN` cho admin, lệnh lạ in `HELP`, và khối bắt lỗi ("`<lệnh> failed: …`"). Một lệnh chỉ có trong một mảng (trùng thì `Commands` ném lỗi lúc dựng).
-- `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `refusal`. Test `tests/commands.clean.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng.
+- `Commands.run` giữ chính sách chung ở một chỗ: `/logout` và lệnh của app bị từ chối khi `via` là `"app"` và tin gõ trong chat của một app (`appBarred(lệnh, tên các app)` của `ui/commands/table.ts`; bí mật là luật khác, `secretRefusal(tin, via)`, mỗi đường vào hỏi lấy), `ADMIN` cho admin, lệnh lạ in `HELP`, và khối bắt lỗi ("`<lệnh> failed: …`"). Một lệnh chỉ có trong một mảng (trùng thì `Commands` ném lỗi lúc dựng).
+- `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `secretRefusal`, `appBarred`. Test `tests/commands.clean.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng; nó cũng kiểm câu trả lời của `/settings` (vai lạ, effort sai, codex chỉ đọc), `/new`, `/compact`, `/delete`, `/agents copy` và `/memory` theo việc có đồ thị và repo hay không.

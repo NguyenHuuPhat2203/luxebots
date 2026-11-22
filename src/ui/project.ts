@@ -28,7 +28,7 @@ import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { UiLog } from "../uilog.ts";
-import type { ChannelMsg } from "../wire.ts";
+import type { ChannelMsg, RateLimit } from "../wire.ts";
 import type { ChatBridge } from "./chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
@@ -40,6 +40,9 @@ import { contextCommands } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { type Develop, steerCommands } from "./commands/steer.ts";
 import { LIVE } from "./lines.ts";
+
+/** Unix seconds: the `at` of a message that carries one. */
+const unixNow = (): number => Math.trunc(Date.now() / 1000);
 
 export class WebHumanChannel extends HumanChannel {
   private readonly log: UiLog | null;
@@ -73,7 +76,39 @@ export class WebHumanChannel extends HumanChannel {
 
   /** A note that the web UI's bell lists too: `at` marks a message as a notification. */
   note(feature_id: string, text: string): void {
-    this.push({ type: "notify", feature_id, text, at: Math.trunc(Date.now() / 1000) });
+    this.push({ type: "notify", feature_id, text, at: unixNow() });
+  }
+
+  /**
+   * What a human typed in `chat`, as the log keeps it (`at`: when, default now). `told`: the
+   * chat's developer was at work and read it at its next step instead of a new turn.
+   */
+  human(chat: string, text: string, told: boolean, at = unixNow()): void {
+    this.push({ type: "human", feature_id: chat, text, at, ...(told ? { told: true } : {}) });
+  }
+
+  /**
+   * What a UI needs to know happened to a feature, as fields: its state and the chat it
+   * answers to (`chat`), and a human's answer to a gate.
+   */
+  state(f: Feature, e: Event, chat: string | null): void {
+    this.push({
+      type: "state",
+      feature_id: f.id,
+      state: String(f.state),
+      cost_usd: f.cost_usd,
+      chat,
+    });
+    if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
+      const answered = payloadOf(e, e.kind);
+      this.push({
+        type: "decision",
+        feature_id: f.id,
+        gate: answered.gate,
+        task_id: answered.task_id ?? null,
+        approved: e.kind === EventKind.APPROVED,
+      });
+    }
   }
 
   override async ask(
@@ -90,18 +125,15 @@ export class WebHumanChannel extends HumanChannel {
     this.push({ type: "notify", feature_id, text });
   }
 
-  trace(feature_id: string, role: Role, event: TraceEvent): void {
-    this.push({
-      type: "trace",
-      feature_id,
-      role: String(role),
-      kind: event.kind,
-      text: event.text,
-      tool: event.tool,
-      input: event.input,
-      call: event.call,
-      parent: event.parent,
-    } as Extract<ChannelMsg, { type: "trace" }>); // a `rate_limit` event carries a RateLimit: TraceEvent does not tell it apart
+  trace(feature_id: string, role: string, event: TraceEvent): void {
+    const { text, tool, call, parent } = event;
+    const line = { type: "trace", feature_id, role, text, tool, call, parent } as const;
+    // `claude.ts` is the one source of a `rate_limit` event, and its `input` is the quota
+    if (event.kind === "rate_limit") {
+      this.push({ ...line, kind: event.kind, input: event.input as unknown as RateLimit });
+    } else {
+      this.push({ ...line, kind: event.kind, input: event.input });
+    }
   }
 }
 
@@ -212,29 +244,6 @@ export function buildProject(
   const background = new Background();
   const links = new Links(path.join(project, "links.json"));
   const memory = new Graph(path.join(project, "memory.db"), state ? null : repo, memoryDir(repo));
-  /**
-   * What a UI needs to know happened, as fields: the feature's state and the chat it
-   * answers to; a human's answer to a gate.
-   */
-  const onState = (f: Feature, e: Event): void => {
-    channel.push({
-      type: "state",
-      feature_id: f.id,
-      state: String(f.state),
-      cost_usd: f.cost_usd,
-      chat: links.chat(f.id),
-    });
-    if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
-      const answered = payloadOf(e, e.kind);
-      channel.push({
-        type: "decision",
-        feature_id: f.id,
-        gate: answered.gate,
-        task_id: answered.task_id ?? null,
-        approved: e.kind === EventKind.APPROVED,
-      });
-    }
-  };
   const settings = new Settings(path.join(home(), "settings.json"));
   const roster = new Roster();
   const orch = new Orchestrator(
@@ -246,7 +255,7 @@ export function buildProject(
     {
       shots: state ? null : path.join(project, "shots"),
       onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
-      onState,
+      onState: (f, e) => channel.state(f, e, links.chat(f.id)),
       pinned: state !== null, // a company server's project
       settings,
       roster,
@@ -263,7 +272,7 @@ export function buildProject(
     memory,
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
-    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
+    onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
     said: (chat) => log.said(chat),
   });
   const context = new Context(sessions, log, brain, channel, background, repo);

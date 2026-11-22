@@ -31,7 +31,7 @@ import { INBOX_CHAT, Inbox } from "./inbox.ts";
 import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
 import { DiscordChat } from "./ui/discord_chat.ts";
 import { EditorEndpoint } from "./ui/editor_chat.ts";
-import { NO_TOOLS } from "./ui/editor_tools.ts";
+import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
@@ -64,8 +64,8 @@ interface Parts {
   readonly users: Users | null;
   /** personal install (null: a company server, which never has a mailbox or a bot per user) */
   readonly personal: Personal | null;
-  /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`: mcp, wrap or native); default mcp */
-  readonly editorTools?: string;
+  /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`); default mcp */
+  readonly editorTools?: EditorTools;
 }
 
 /**
@@ -103,10 +103,26 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
   return { app, projects };
 }
 
+/**
+ * `LUXEBOTS_EDITOR_TOOLS` as a mode (unset: the endpoint's default, `mcp`). A word that is no
+ * mode is a usage error: it must not pass for `wrap`.
+ */
+function editorToolsOf(value: string | undefined): EditorTools | undefined {
+  if (value === undefined) return undefined;
+  const mode = EDITOR_TOOLS.find((m) => m === value);
+  if (mode === undefined) {
+    const choices = EDITOR_TOOLS.map((m) => `'${m}'`).join(", ");
+    throw new UsageError(
+      `LUXEBOTS_EDITOR_TOOLS: invalid choice: '${value}' (choose from ${choices})`,
+    );
+  }
+  return mode;
+}
+
 /** The real identity, brain, mailbox and bots of `luxebots` (`serve`: a company server). */
 function realParts(serve: boolean, users: Users): Parts {
+  const editorTools = editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS); // read once, for every request; compose defaults it
   const root = home();
-  const editorTools = process.env.LUXEBOTS_EDITOR_TOOLS; // read once, for every request; compose defaults it
   const auth = new ClaudeAuth(path.join(root, "claude"));
   const ledger = path.join(root, "session_costs.json");
   if (serve) {

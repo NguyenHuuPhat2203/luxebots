@@ -11,12 +11,13 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { abortable, isAbort, type Queue, sleep, spawn } from "../aio.ts";
-import { type Json, KeyError } from "../compat.ts";
-import { asEffort, type Effort, type Question, Toolkit } from "../domain.ts";
+import type { Json } from "../compat.ts";
+import { asEffort, Toolkit } from "../domain.ts";
 import { asGate } from "../orchestrator/state.ts";
 import type { User } from "../users.ts";
 import type { AskMsg, ChannelMsg } from "../wire.ts";
-import { refusal } from "./commands/table.ts";
+import { secretRefusal } from "./commands/table.ts";
+import { ASK_TOOL, answered, asPicked, gateQuestion } from "./editor_gates.ts";
 import {
   chatId,
   type EditorMessage,
@@ -30,6 +31,7 @@ import {
 import {
   ASK,
   Bridge,
+  type EditorTools,
   NO_TOOLS,
   type OutCall,
   remoteNote,
@@ -54,87 +56,9 @@ interface EditorHost {
   loggedIn(): Promise<boolean>;
 }
 
-/** `tools`: what an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`: mcp, wrap or native), read once by the CLI. */
+/** `tools`: what an editor lends the agents, read once by the CLI. */
 interface EditorOptions {
-  readonly tools: string;
-}
-
-/** Composer effort -> explicit pick; null (the router decides) for auto and for anything that is no effort. */
-export function effortPick(pick: unknown): Effort | null {
-  return asEffort(pick);
-}
-
-export const ASK_TOOL = "vscode_askQuestions"; // VS Code's own question picker, offered in Agent mode
-
-/** One question of VS Code's question picker. */
-interface PickerQuestion {
-  header: string;
-  question: string;
-  options?: { label: string; recommended?: boolean }[];
-  allowFreeformInput?: boolean;
-}
-
-/** The arguments of a `vscode_askQuestions` call. */
-interface PickerArgs {
-  questions: PickerQuestion[];
-}
-
-/**
- * A gate slip as the arguments of VS Code's question picker: the spec's open questions
- * first (the recommended option marked, free text allowed), then Approve or Reject (click,
- * or arrows + Enter). Only a picked option decides: free text is what the picker's
- * auto-reply/Autopilot answers with. A picked Reject comes back as one more picker
- * (`rejecting`): what should change.
- */
-function gateQuestion(ask: AskMsg): PickerArgs {
-  const fid = ask.feature_id;
-  const gate = ask.gate;
-  const task = ask.task_id ? ` of task ${ask.task_id}` : "";
-  if (ask.rejecting) {
-    const what = `Reject the ${gate}${task} of feature ${fid}: what should change?`;
-    return { questions: [{ header: `${fid} · what to change`, question: what.slice(0, 200) }] };
-  }
-  const open = gate === "spec" ? ((ask.data?.questions ?? []) as Question[]) : [];
-  return {
-    questions: [
-      ...open.map((q, i) => ({
-        header: `${fid} · Q${i + 1}`,
-        question: q.question.slice(0, 200),
-        options: q.options.map((o, j) =>
-          j === q.recommended ? { label: o, recommended: true } : { label: o },
-        ),
-        allowFreeformInput: true,
-      })),
-      {
-        header: `${fid} · ${gate}`,
-        question: `Approve the ${gate}${task} of feature ${fid}?`.slice(0, 200),
-        options: [{ label: "Approve" }, { label: "Reject" }],
-        allowFreeformInput: false,
-      },
-    ],
-  };
-}
-
-/** What the question picker returns for one question. */
-interface Picked {
-  selected?: unknown;
-  freeText?: unknown;
-}
-
-/**
- * The spec with the human's picks on its open questions (`answer`); null when the
- * picker left them all alone (the spec's recommended answers stand).
- */
-function answered(ask: AskMsg, answers: Json): Json | null {
-  const spec: Json = ask.data ?? {};
-  let hit = false;
-  const questions = ((spec.questions ?? []) as Json[]).map((q, i) => {
-    const a = (answers[`${ask.feature_id} · Q${i + 1}`] ?? {}) as Picked;
-    const got = ((a.selected ?? []) as unknown[])[0] || a.freeText;
-    hit = hit || Boolean(got);
-    return got ? { ...q, answer: got } : q;
-  });
-  return hit ? { ...spec, questions } : null;
+  readonly tools: EditorTools;
 }
 
 const WORD = /\s*\S+|\s+/g; // a word with its leading space; keeps newlines intact
@@ -146,9 +70,23 @@ const WORD = /\s*\S+|\s+/g; // a word with its leading space; keeps newlines int
  * offered, and (company server) the `Toolkit.note` that goes with them.
  */
 class EditorChat {
-  bridge = new Bridge();
-  offered: ToolDef[] = [];
-  note = "";
+  readonly bridge = new Bridge();
+  private tools: ToolDef[] = [];
+  private about = "";
+
+  get offered(): readonly ToolDef[] {
+    return this.tools;
+  }
+
+  get note(): string {
+    return this.about;
+  }
+
+  /** A request offered `tools` (with `note`): they stand until the next one that offers any. */
+  offer(tools: ToolDef[], note: string): void {
+    this.tools = tools;
+    this.about = note;
+  }
 }
 
 type Step = string | OutCall[];
@@ -183,8 +121,8 @@ const NOT_RUN =
 
 /**
  * One editor turn across requests: its lines, tool bridge, running agent task, the calls it
- * waits on the editor for (`calls`), and the gate slips it put to the editor's question
- * picker (call id -> ask).
+ * waits on the editor for, and the gate slips it put to the editor's question picker (call
+ * id -> ask).
  */
 class EditorTurn {
   readonly it: AsyncGenerator<Step, void, undefined>;
@@ -195,7 +133,7 @@ class EditorTurn {
   readonly chat: string;
   readonly gates = new Map<string, AskMsg>();
   /** The ids of the calls its last response ended with: the editor answers them in its next request. */
-  calls = new Set<string>();
+  private calls = new Set<string>();
   /** Aborted by `stop`: ends the turn's `it` at its next wait. */
   private readonly stopped = new AbortController();
   private readonly queue: Queue<ChannelMsg>;
@@ -229,6 +167,23 @@ class EditorTurn {
     this.task.abort();
     this.stopped.abort();
     this.it.return(undefined).catch(() => {});
+  }
+
+  /** The response ended with calls `ids`: the editor runs them and answers in its next request. */
+  wait(ids: string[]): void {
+    this.calls = new Set(ids);
+  }
+
+  /** Whether it waits on any of the calls `ids`. */
+  waitsOn(ids: Iterable<string>): boolean {
+    return [...ids].some((i) => this.calls.has(i));
+  }
+
+  /** It stops waiting on the editor; the call ids it waited on. */
+  release(): string[] {
+    const ids = [...this.calls];
+    this.calls = new Set();
+    return ids;
   }
 
   /** The turn's lines, and the editor calls it is waiting on (a list). */
@@ -337,15 +292,7 @@ function startJobs(
     !command &&
     imgs.length === 0 &&
     p.lobby.tell(chat, ctx ? `${said}\n\n${ctx}` : said);
-  if (!command) {
-    p.channel.push({
-      type: "human",
-      feature_id: chat,
-      text: said,
-      at: c.created,
-      ...(told ? { told: true } : {}),
-    });
-  }
+  if (!command) p.channel.human(chat, said, told, c.created);
   const queue = p.channel.subscribe();
   const jobs: Job[] = stalled.map((t) => t.task);
   if (command) {
@@ -359,7 +306,7 @@ function startJobs(
     jobs.push(
       p.lobby.say(said, {
         chat,
-        effort: effortPick(c.body.reasoning_effort),
+        effort: asEffort(c.body.reasoning_effort),
         kit,
         context: ctx,
         images: imgs,
@@ -371,7 +318,7 @@ function startJobs(
 
 export class EditorEndpoint {
   private readonly host: EditorHost;
-  private readonly mode: string;
+  private readonly mode: EditorTools;
   private readonly editors = new Map<string, EditorChat>(); // in memory: a restart drops calls in flight
   /** Turns waiting on the editor to run their calls (see editor_tools.ts). */
   private readonly waiting = new Set<EditorTurn>();
@@ -386,7 +333,7 @@ export class EditorEndpoint {
    * read-only (Ask mode, nothing offered), or null (`native` mode). A company server
    * lends the editor's tools or none at all, never a built-in.
    */
-  private lend(e: EditorChat, tools: ToolDef[]): Toolkit | null {
+  private lend(e: EditorChat, tools: readonly ToolDef[]): Toolkit | null {
     if (!this.host.projects.remote) return toolkit(e.bridge, tools, this.mode);
     const kit = toolkit(e.bridge, tools, "mcp");
     if (kit === null || kit === ASK) return NO_TOOLS;
@@ -401,18 +348,13 @@ export class EditorEndpoint {
 
   /** The turn that waits on one of these calls, if any. */
   private turnOf(ids: Iterable<string>, user: string): EditorTurn | undefined {
-    const asked = new Set(ids);
-    return [...this.waiting].find(
-      (t) => t.project.user === user && [...t.calls].some((i) => asked.has(i)),
-    );
+    return [...this.waiting].find((t) => t.project.user === user && t.waitsOn(ids));
   }
 
   /** The turn stops waiting on the editor; the call ids it waited on. */
   private release(t: EditorTurn): string[] {
     this.waiting.delete(t);
-    const ids = [...t.calls];
-    t.calls = new Set();
-    return ids;
+    return t.release();
   }
 
   /**
@@ -424,41 +366,28 @@ export class EditorEndpoint {
    */
   private async gateAnswer(t: EditorTurn, ask: AskMsg, answer: string): Promise<void> {
     const fid = ask.feature_id;
-    const gate = ask.gate ?? "";
     const rejecting = Boolean(ask.rejecting);
-    let answers: Json;
-    let pick: unknown;
-    let why: string;
-    try {
-      answers = (JSON.parse(answer) as { answers: Json }).answers;
-      const got = answers[rejecting ? `${fid} · what to change` : `${fid} · ${gate}`] as Picked;
-      if (!("selected" in got) || !("freeText" in got)) throw new KeyError("selected");
-      if (got.freeText && typeof got.freeText !== "string") throw new TypeError("freeText");
-      pick = got.selected;
-      why = ((got.freeText as string | undefined) || "").trim();
-    } catch {
-      [answers, pick, why] = [{}, [], ""];
-    }
-    const picked = (name: string) => Array.isArray(pick) && pick.length === 1 && pick[0] === name;
+    const picked = asPicked(answer, ask);
+    const { choice, why } = picked ?? { choice: null, why: "" };
     if (rejecting) {
       if (!why) {
         t.lines.requeue({ ...ask, rejecting: false });
         return;
       }
-    } else if (picked("Reject")) {
+    } else if (choice === "Reject") {
       t.lines.requeue({ ...ask, rejecting: true });
       return;
-    } else if (!picked("Approve")) {
+    } else if (choice !== "Approve") {
       const note = `gate still waiting: \`/approve ${fid}\` or \`/reject ${fid} <what to change>\``;
       await t.project.channel.notify(t.chat, note);
       return;
     }
     const decided = await t.project.orch.decide(fid, !rejecting, {
       reason: why,
-      at: [asGate(gate), ask.task_id ?? null],
+      at: [asGate(ask.gate), ask.task_id ?? null],
       chat: t.chat,
       editor: true,
-      output: rejecting ? null : answered(ask, answers),
+      output: picked && !rejecting ? answered(ask, picked) : null,
     });
     const note = `feature ${fid} ${decided || "is not waiting at that gate"}`;
     await t.project.channel.notify(t.chat, note);
@@ -490,7 +419,7 @@ export class EditorEndpoint {
 
   /** The turn's last request ended: the human never came back, so end the turn. */
   private abandon(t: EditorTurn, ids: string[]): void {
-    if (!ids.some((i) => t.calls.has(i))) return;
+    if (!t.waitsOn(ids)) return;
     this.release(t);
     t.stop();
   }
@@ -526,7 +455,7 @@ export class EditorEndpoint {
             function: { name: call.name, arguments: call.arguments },
           }));
           const ids = s.map((call) => call.id);
-          t.calls = new Set(ids);
+          t.wait(ids);
           this.waiting.add(t);
           setTimeout(() => this.abandon(t, ids), (WAIT + 60) * 1000).unref();
           finish = "tool_calls";
@@ -613,7 +542,7 @@ export class EditorEndpoint {
       sendJson(c.res, { error: "no user message" }, 400);
       return null;
     }
-    const refused = refusal(said, "editor");
+    const refused = secretRefusal(said, "editor");
     if (refused) {
       sendJson(c.res, { error: `luxebots: ${refused}, not the editor. ${LEAKED}` }, 400);
       return null;
@@ -634,10 +563,10 @@ export class EditorEndpoint {
     }
     if (c.tools.length > 0) {
       // an Ask-mode request in this chat keeps its features on the Agent tools
-      editor.offered = c.tools;
-      editor.note = this.host.projects.remote
+      const note = this.host.projects.remote
         ? remoteNote(p.workspace, environment(c.messages))
         : "";
+      editor.offer(c.tools, note);
     }
     return editor;
   }

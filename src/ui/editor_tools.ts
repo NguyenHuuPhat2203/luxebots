@@ -152,11 +152,19 @@ export interface ToolDef {
   function?: Partial<EditorFunction>;
 }
 
+/** The ways an editor's tools are lent (the modes above); `LUXEBOTS_EDITOR_TOOLS` names one. */
+export const EDITOR_TOOLS = ["mcp", "wrap", "native"] as const;
+export type EditorTools = (typeof EDITOR_TOOLS)[number];
+
 /**
  * The tools an editor request lends to every agent it sets off; null = built-ins
  * (`native` mode). No tools offered (Ask mode) = read-only.
  */
-export function toolkit(bridge: Bridge, tools: ToolDef[], mode: string): Toolkit | null {
+export function toolkit(
+  bridge: Bridge,
+  tools: readonly ToolDef[],
+  mode: EditorTools,
+): Toolkit | null {
   if (mode === "native") return null;
   const offered = new Map<string, EditorFunction>();
   for (const t of tools) {

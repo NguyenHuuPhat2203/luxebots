@@ -15,7 +15,7 @@ import {
 } from "../src/domain.ts";
 import { home } from "../src/home.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { ASK_TOOL } from "../src/ui/editor_chat.ts";
+import { ASK_TOOL } from "../src/ui/editor_gates.ts";
 import { Users } from "../src/users.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
 

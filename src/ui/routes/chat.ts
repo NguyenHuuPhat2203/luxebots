@@ -1,18 +1,16 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import type { ServerResponse } from "node:http";
 import { isDir, resolveReal } from "../../compat.ts";
+import { asEffort } from "../../domain.ts";
 import { chatSource } from "../../uilog.ts";
 import type { StatusBody } from "../../wire.ts";
-import { effortPick } from "../editor_chat.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
-/** Composer value -> explicit pick, or null when the router should decide. */
+/** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
 function auto(pick: unknown): string | null {
-  return pick === undefined || pick === null || pick === "" || pick === "auto"
-    ? null
-    : (pick as string);
+  return typeof pick === "string" && pick !== "auto" && pick !== "" ? pick : null;
 }
 
 export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothing">): Route[] {
@@ -67,18 +65,12 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     }
     // The chat's developer is at work: it reads this as soon as its current step is done.
     const told = p.lobby.tell(chat, text);
-    p.channel.push({
-      type: "human",
-      feature_id: chat,
-      text,
-      at: Math.trunc(Date.now() / 1000),
-      ...(told ? { told: true } : {}),
-    });
+    p.channel.human(chat, text, told);
     if (!told) {
       p.lobby.say(text, {
         chat,
         model: auto(body.model),
-        effort: effortPick(body.effort),
+        effort: asEffort(body.effort),
         kit: nothing,
       });
     }

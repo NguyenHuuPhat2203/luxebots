@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { home } from "../src/home.ts";
 import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
-import { refusal } from "../src/ui/commands/table.ts";
+import { secretRefusal } from "../src/ui/commands/table.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
 import { chatsOf, FakeAuth, NullBridge, personalApp, startServer, tmpDir } from "./helpers.ts";
 
@@ -181,10 +181,10 @@ test("test_a_bot_token_for_a_third_app_is_refused_in_the_editor", async () => {
 
 test("test_the_token_refusal_names_apps_not_commands", () => {
   for (const said of ["/telegram token 1:a", "/discord  token x", "/matrix token x", "/zz token"]) {
-    assert.equal(refusal(said, "app"), "bot tokens go in the web UI (Connections)", said);
+    assert.equal(secretRefusal(said, "app"), "bot tokens go in the web UI (Connections)", said);
   }
   for (const said of ["/search token", "/learn token rotation", "/memory token", "/flow token x"]) {
-    assert.equal(refusal(said, "app"), null, said);
+    assert.equal(secretRefusal(said, "app"), null, said);
   }
 });
 

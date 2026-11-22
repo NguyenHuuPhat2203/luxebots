@@ -20,7 +20,7 @@ import { INBOX_CHAT } from "../inbox.ts";
 import type { Gate } from "../orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
 import type { AskMsg, BotStatus, ChannelMsg } from "../wire.ts";
-import { APP_ARGS, refusal } from "./commands/table.ts";
+import { APP_ARGS, secretRefusal } from "./commands/table.ts";
 import { Lines } from "./lines.ts";
 import type { Project } from "./project.ts";
 
@@ -412,19 +412,13 @@ export abstract class ChatBridge<Id extends string | number> {
       return;
     }
     const told = images.length === 0 && p.lobby.tell(chat, text);
-    p.channel.push({
-      type: "human",
-      feature_id: chat,
-      text,
-      at: Math.trunc(Date.now() / 1000),
-      ...(told ? { told: true } : {}),
-    });
+    p.channel.human(chat, text, told);
     if (!told) this.out(chat).turn = p.lobby.say(text, { chat, images });
   }
 
-  /** What to tell a user whose `text` holds a secret (see `refusal`), or null when it holds none. */
+  /** What to tell a user whose `text` holds a secret (see `secretRefusal`), or null when it holds none. */
   protected refused(text: string): string | null {
-    const why = refusal(text, "app");
+    const why = secretRefusal(text, "app");
     return why && `luxebots: ${why}, not ${this.label}: it would keep it on its servers.`;
   }
 

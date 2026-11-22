@@ -20,6 +20,7 @@ import { Settings } from "../src/settings.ts";
 import { ChatBridge, type Hub } from "../src/ui/chat_bridge.ts";
 import type { Call } from "../src/ui/commands/part.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
+import type { EditorTools } from "../src/ui/editor_tools.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { Projects } from "../src/ui/projects.ts";
 import type { App } from "../src/ui/server.ts";
@@ -140,7 +141,7 @@ export function personalApp(
     auth?: ClaudeAuth;
     repo?: string;
     period?: number;
-    editorTools?: string;
+    editorTools?: EditorTools;
   } = {},
 ): PersonalApp {
   const repo = opts.repo ?? path.join(dir, "repo");

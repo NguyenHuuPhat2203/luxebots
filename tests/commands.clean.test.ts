@@ -2,58 +2,73 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { CREW } from "../src/agents.ts";
 import { sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
+import { CODER_ROLES, EFFORTS, newBrainResult, Role } from "../src/domain.ts";
+import { memoryDir } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
+import { Graph } from "../src/memory.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { appCommands } from "../src/ui/commands/apps.ts";
 import { authCommands } from "../src/ui/commands/auth.ts";
 import { inboxCommands, routineCommands } from "../src/ui/commands/inbox.ts";
 import { Commands } from "../src/ui/commands/index.ts";
+import { memoryCommands } from "../src/ui/commands/memory.ts";
 import type { AppCommand, Part } from "../src/ui/commands/part.ts";
-import { ADMIN, COMMANDS, HELP, refusal } from "../src/ui/commands/table.ts";
+import { ADMIN, appBarred, COMMANDS, HELP, secretRefusal } from "../src/ui/commands/table.ts";
+import type { Project } from "../src/ui/project.ts";
 import type { BotApi } from "../src/ui/telegram_chat.ts";
+import { UiLog } from "../src/uilog.ts";
 import { Users } from "../src/users.ts";
-import { chatsOf, companyApp, FakeAuth, personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
+import {
+  chatsOf,
+  companyApp,
+  FakeAuth,
+  personalApp,
+  startServer,
+  tmpDir,
+  WEB,
+  withEnv,
+} from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
 
-test("test_refusal_names_every_secret_and_lets_the_rest_through", () => {
+test("test_secret_refusal_names_every_secret_and_lets_the_rest_through", () => {
   const web = (what: string) => `${what} go in the web UI`;
   for (const via of ["editor", "app"] as const) {
-    assert.equal(refusal("/login api sk-ant-x", via), web("/login, /code and keys"));
-    assert.equal(refusal("/login subscription", via), web("/login, /code and keys"));
-    assert.equal(refusal("/code 123", via), web("/login, /code and keys"));
-    assert.equal(refusal("here is my key: sk-ant-x ok", via), web("/login, /code and keys"));
-    assert.equal(refusal("/telegram token 1:a", via), web("bot tokens").concat(" (Connections)"));
-    assert.equal(refusal("/discord  token abc", via), web("bot tokens").concat(" (Connections)"));
+    assert.equal(secretRefusal("/login api sk-ant-x", via), web("/login, /code and keys"));
+    assert.equal(secretRefusal("/login subscription", via), web("/login, /code and keys"));
+    assert.equal(secretRefusal("/code 123", via), web("/login, /code and keys"));
+    assert.equal(secretRefusal("here is my key: sk-ant-x ok", via), web("/login, /code and keys"));
+    const token = web("bot tokens").concat(" (Connections)");
+    assert.equal(secretRefusal("/telegram token 1:a", via), token);
+    assert.equal(secretRefusal("/discord  token abc", via), token);
     const slack = web("Slack webhook URLs").concat(" (Settings)");
-    assert.equal(refusal(`/inbox slack ${SLACK}`, via), slack);
-    assert.equal(refusal(`note ${SLACK}`, via), slack);
+    assert.equal(secretRefusal(`/inbox slack ${SLACK}`, via), slack);
+    assert.equal(secretRefusal(`note ${SLACK}`, via), slack);
     for (const fine of ["/status", "/telegram allow 7", "/discord on", "xin chào", "/logout"]) {
-      assert.equal(refusal(fine, via), null, fine);
+      assert.equal(secretRefusal(fine, via), null, fine);
     }
   }
 });
 
 test("test_the_web_ui_is_the_owners_and_is_refused_nothing", () => {
   for (const said of ["/login api sk-ant-x", "/telegram token 1:a", `/inbox slack ${SLACK}`]) {
-    assert.equal(refusal(said, "web", ["telegram"]), null, said);
+    assert.equal(secretRefusal(said, "web"), null, said);
   }
 });
 
-test("test_a_chat_app_is_refused_logout_and_the_apps_commands_when_it_names_them", () => {
+test("test_a_chat_app_is_barred_logout_and_the_apps_commands_when_it_names_them", () => {
   const apps = ["telegram", "discord"];
-  for (const said of ["/logout", "/telegram on", "/discord allow 7", "/telegram"]) {
-    assert.equal(refusal(said, "app", apps), "type it in the web UI", said);
-    assert.equal(refusal(said, "editor", apps), null, said);
+  for (const cmd of ["/logout", "/telegram", "/discord"]) {
+    assert.ok(appBarred(cmd, apps), cmd);
   }
-  for (const fine of ["/status", "/search logout", "/logoutx", "xin chào"]) {
-    assert.equal(refusal(fine, "app", apps), null, fine);
+  for (const fine of ["/status", "/search", "/logoutx", "/telegramx", "xin", "/matrix"]) {
+    assert.ok(!appBarred(fine, apps), fine);
   }
-  // a bridge asks about secrets before the text is a command: it names no apps
-  assert.equal(refusal("/logout", "app"), null);
+  assert.ok(!appBarred("/telegram", []), "no apps here, none to bar");
 });
 
 const ME = 42;
@@ -287,4 +302,158 @@ test("test_a_call_may_answer_somewhere_other_than_the_chat", async () => {
   );
   await c.run("/logout", { ...WEB, say: async (t) => void elsewhere.push(t) });
   assert.deepEqual([chat, elsewhere], [[], ["signed out"]]);
+});
+
+/** What one command line says when typed in the web composer. */
+async function typed(p: Project, text: string): Promise<string> {
+  const out: string[] = [];
+  await p.commands.run(text, { ...WEB, say: async (t) => void out.push(t) });
+  return out.join("\n");
+}
+
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
+
+test("test_settings_refuses_an_unknown_role_a_bad_effort_and_codex_on_a_writer", async () => {
+  const p = personalApp(tmpDir(), new FakeBrain()).project;
+  const readers = Object.values(Role)
+    .filter((r) => !CODER_ROLES.has(r))
+    .join(", ");
+  const crew = CREW.map((c) => c.name).join(", ");
+  assert.equal(
+    await typed(p, "/settings nobody opus"),
+    `unknown role nobody; roles: ${Object.values(Role).join(", ")}; subagents: ${crew}`,
+  );
+  assert.equal(
+    await typed(p, "/settings tech-lead opus turbo"),
+    `effort must be one of ${EFFORTS.join(", ")}`,
+  );
+  assert.equal(
+    await typed(p, "/settings cache soon"),
+    "usage: /settings cache 1h | 5m | default (Claude Code's own choice)",
+  );
+  // codex reads and never writes: not on a coder role, not on a subagent (which may edit)
+  const before = JSON.stringify(p.settings.describe());
+  for (const name of [...CODER_ROLES, CREW[0].name]) {
+    assert.equal(
+      await typed(p, `/settings ${name} codex`),
+      `codex only reads here, it never writes: one of ${readers}`,
+      name,
+    );
+  }
+  assert.equal(JSON.stringify(p.settings.describe()), before); // none of the refusals set anything
+
+  assert.match(await typed(p, "/settings tech-lead codex high"), /tech-lead/);
+  assert.deepEqual(p.settings.role("tech-lead"), { model: "codex", effort: "high" });
+  assert.equal(
+    await typed(p, "/settings tech-lead default"),
+    "tech-lead: back to the composer's model",
+  );
+  assert.deepEqual(p.settings.role("tech-lead"), { model: null, effort: null });
+});
+
+test("test_new_and_compact_act_on_the_open_sessions_and_delete_wipes_a_feature", async () => {
+  const brain = new FakeBrain(
+    newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
+    newBrainResult({ session_id: "s-dev", text: "sure" }),
+    newBrainResult({ session_id: "s-dev", text: "compacted" }),
+  );
+  const p = personalApp(tmpDir(), brain).project;
+  assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)");
+  assert.equal(await typed(p, "/compact"), "no open session");
+
+  await p.lobby.say("hi", { chat: "" }).promise;
+  await p.orch.waitIdle();
+  assert.match(await typed(p, "/compact"), /^compacting .+…$/);
+  await p.orch.waitIdle();
+  const fresh = await typed(p, "/new");
+  assert.match(fresh, /^fresh session for .+/);
+  assert.ok(!fresh.includes("nobody"), fresh);
+  assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)"); // nothing is left open
+
+  assert.equal(await typed(p, "/delete"), "usage: /delete <feature id>");
+  assert.equal(await typed(p, "/delete abc123"), "abc123: wiped");
+});
+
+test("test_agents_copy_a_template_once_and_names_the_templates_it_has", async () => {
+  await withEnv({ LUXEBOTS_HOME: tmpDir() }, async () => {
+    const p = personalApp(tmpDir(), new FakeBrain()).project;
+    assert.match(
+      await typed(p, "/agents copy nobody"),
+      /^\/agents failed: no template nobody; templates: /,
+    );
+    const copied = await typed(p, "/agents copy software-engineer");
+    assert.match(
+      copied,
+      /^copied to .*software-engineer: edit SOUL\.md \/ BEHAVIOR\.md there; it is live now$/,
+    );
+    assert.match(
+      await typed(p, "/agents copy software-engineer"),
+      /^\/agents failed: .* already exists; edit it or delete it first$/,
+    );
+    assert.match(await typed(p, "/agents"), /^templates: \/agents copy </);
+  });
+});
+
+test("test_memory_answers_by_what_it_holds_a_graph_a_repo_both_or_neither", async () => {
+  const log = new UiLog();
+  const repo = path.join(tmpDir(), "repo");
+  const graph = new Graph(path.join(tmpDir(), "memory.db"), null);
+  const ask = async (g: Graph | null, where: string | null, arg: string): Promise<string> => {
+    const out: string[] = [];
+    const run = memoryCommands(log, g, where, [])["/memory"];
+    await run(arg, { ...WEB, say: async (t) => void out.push(t) });
+    return out.join("\n");
+  };
+  const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";
+  const NOT_HERE = "memory is not available here";
+  const NO_FILE = (name: string) => `no memory file '${name}' (/memory lists them)`;
+  const NO_FILES = "no memory yet: the agents write it as they learn about this project and you";
+
+  // a graph and a repo
+  assert.equal(await ask(graph, repo, "rm nofile.md"), NO_FILE("nofile.md"));
+  assert.equal(await ask(graph, repo, "rm"), NO_FILE(""));
+  assert.equal(await ask(graph, repo, "forget"), "usage: /memory forget <id> [why]");
+  assert.equal(await ask(graph, repo, "keep"), "usage: /memory keep <id>");
+  assert.equal(await ask(graph, repo, "apply x"), "usage: /memory apply <n>");
+  assert.match(await ask(graph, repo, "export"), /^wrote \d+ pages to /);
+  assert.equal(await ask(graph, repo, "anything"), graph.human.show("anything"));
+  assert.equal(await ask(graph, repo, ""), graph.human.overview()); // no files yet
+  mkdirSync(memoryDir(repo), { recursive: true });
+  writeFileSync(path.join(memoryDir(repo), "MEMORY.md"), "# index\n");
+  const withFiles = await ask(graph, repo, "");
+  assert.ok(withFiles.startsWith(graph.human.overview()), withFiles);
+  assert.match(
+    withFiles,
+    /\nthe auto memory's files \(open one to edit it, or \/memory rm it\):\n- \[MEMORY\.md\]\(file:/,
+  );
+
+  // a graph and no repo here (a company server)
+  assert.equal(await ask(graph, null, "rm file.md"), ON_SERVER);
+  assert.equal(await ask(graph, null, "export"), "the vault is not written on a company server");
+  assert.equal(await ask(graph, null, ""), graph.human.overview());
+  assert.equal(await ask(graph, null, "anything"), graph.human.show("anything"));
+
+  // a repo and no graph
+  assert.equal(await ask(null, repo, "anything"), NOT_HERE);
+  assert.equal(await ask(null, repo, "rm 3"), NOT_HERE);
+  assert.equal(await ask(null, repo, "rm nofile.md"), NO_FILE("nofile.md"));
+  assert.match(
+    await ask(null, repo, ""),
+    /^the agents' memory of this project:\n- \[MEMORY\.md\]\(file:.*\)\nopen one to edit it, or \/memory rm it$/,
+  );
+  assert.equal(await ask(null, repo, "rm MEMORY.md"), "deleted MEMORY.md");
+  assert.equal(await ask(null, repo, ""), NO_FILES);
+
+  // neither
+  assert.equal(await ask(null, null, ""), ON_SERVER);
+  assert.equal(await ask(null, null, "rm a.md"), ON_SERVER);
+  assert.equal(await ask(null, null, "anything"), NOT_HERE);
 });

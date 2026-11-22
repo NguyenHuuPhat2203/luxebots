@@ -96,3 +96,19 @@ test("test_import_of_a_folder_that_is_not_there_exits_1_not_2", () => {
     err.mock.restore();
   }
 });
+
+test("test_an_editor_tools_mode_that_is_none_of_the_three_is_a_usage_error_naming_them", async () => {
+  await run("user", "add", "alice", "--admin");
+  for (const bad of ["warp", "MCP", ""]) {
+    const r = await withEnv({ LUXEBOTS_EDITOR_TOOLS: bad }, () => run("serve", "--port", "0"));
+    assert.equal(r.code, 2, JSON.stringify(bad));
+    assert.match(r.err, /^usage: luxebots/);
+    assert.match(
+      r.err,
+      new RegExp(
+        `LUXEBOTS_EDITOR_TOOLS: invalid choice: '${bad}' \\(choose from 'mcp', 'wrap', 'native'\\)`,
+      ),
+    );
+    assert.equal(r.out, "");
+  }
+});

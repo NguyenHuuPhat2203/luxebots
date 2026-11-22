@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { type BrainRequest, newBrainResult } from "../src/domain.ts";
+import { resolveReal } from "../src/compat.ts";
+import { ALIASES, type BrainRequest, newBrainResult } from "../src/domain.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
 import type { ChatBridge } from "../src/ui/chat_bridge.ts";
+import { answered, asPicked, gateQuestion } from "../src/ui/editor_gates.ts";
 import { images } from "../src/ui/editor_messages.ts";
-import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
+import { Bridge, type EditorTools, toolkit } from "../src/ui/editor_tools.ts";
+import type { AskMsg } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
 
 const ROUTE = {
@@ -22,8 +25,8 @@ const ROUTE = {
   reason: "",
 };
 
-/** The effort the lobby's developer runs with when the web request names `effort`. */
-async function developerEffort(effort: unknown): Promise<string> {
+/** The developer's request when the web request says `extra` besides its text (undefined: it never ran). */
+async function developerRequest(extra: Record<string, unknown>): Promise<BrainRequest | undefined> {
   const brain = new FakeBrain(
     newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
     newBrainResult({ session_id: "s-dev", text: "sure" }),
@@ -34,20 +37,33 @@ async function developerEffort(effort: unknown): Promise<string> {
     const res = await fetch(`${server.url}/api/lobby`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: "hi", effort }),
+      body: JSON.stringify({ text: "hi", ...extra }),
     });
     assert.equal(res.status, 200);
     await project.orch.waitIdle();
   } finally {
     await server.close();
   }
-  return brain.requests[1]?.effort ?? "no developer request";
+  return brain.requests[1];
+}
+
+/** The effort the lobby's developer runs with when the web request names `effort`. */
+async function developerEffort(effort: unknown): Promise<string> {
+  return (await developerRequest({ effort }))?.effort ?? "no developer request";
 }
 
 test("test_a_web_request_naming_an_effort_that_does_not_exist_leaves_it_to_the_router", async () => {
   assert.equal(await developerEffort("turbo"), "medium"); // the router's pick, not "turbo"
   assert.equal(await developerEffort("auto"), "medium");
   assert.equal(await developerEffort("high"), "high");
+});
+
+test("test_a_web_request_naming_a_model_that_is_no_string_leaves_it_to_the_router", async () => {
+  for (const model of [5, ["opus"], { id: "opus" }, true]) {
+    const dev = await developerRequest({ model });
+    assert.equal(dev?.model, ALIASES.sonnet, JSON.stringify(model)); // the router's pick
+  }
+  assert.equal((await developerRequest({ model: "opus" }))?.model, "opus");
 });
 
 async function personalServer() {
@@ -162,7 +178,7 @@ const OFFERED = ["read_file", "run_in_terminal", "replace_string_in_file", "crea
 const MEMORY = ["recall", "remember", "forget"];
 
 /** What the lobby's developer is lent (its functions, and its built-in tools) by an editor offering `OFFERED`. */
-async function lentFor(mode: string | undefined, env?: string) {
+async function lentFor(mode: EditorTools | undefined, env?: string) {
   const dir = realpathSync.native(tmpDir());
   const brain = new FakeBrain(
     newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
@@ -276,8 +292,183 @@ test("test_wrap_mode_runs_edit_and_write_as_the_editors_edit_tools", async () =>
 
 test("test_native_mode_lends_nothing_and_no_tools_offered_is_read_only", () => {
   assert.equal(toolkit(new Bridge(), OFFERED.map(fn), "native"), null);
-  for (const mode of ["mcp", "wrap"]) {
+  for (const mode of ["mcp", "wrap"] as const) {
     const ask = toolkit(new Bridge(), [], mode);
     assert.ok(ask?.readonly && ask.functions.length === 0, mode); // Ask mode
   }
+});
+
+test("test_the_default_project_is_found_whatever_the_letter_case_of_its_folder", (t) => {
+  const dir = realpathSync.native(tmpDir());
+  const spelled = path.join(path.dirname(dir), path.basename(dir).toUpperCase(), "Repo Dir");
+  mkdirSync(path.join(dir, "Repo Dir"), { recursive: true });
+  if (!existsSync(spelled) || realpathSync.native(spelled) !== path.join(dir, "Repo Dir")) {
+    return t.skip("needs a case-insensitive file system");
+  }
+  const { projects, project } = personalApp(dir, new FakeBrain(), { repo: spelled });
+  const real = resolveReal(spelled);
+  assert.equal(projects.for("", real), project); // the picker's spelling is the default project
+  assert.equal(projects.all().length, 1);
+  assert.deepEqual(projects.known(""), [real]);
+});
+
+test("test_the_screenshot_route_serves_only_a_png_of_a_hex_feature_under_the_shots_folder", async () => {
+  const { project, server } = await personalServer();
+  try {
+    const shots = project.orch.shots as string;
+    mkdirSync(path.join(shots, "abc123"), { recursive: true });
+    writeFileSync(path.join(shots, "abc123", "home-1.png"), "PNG");
+    writeFileSync(path.join(shots, "abc123", "notes.txt"), "text");
+    writeFileSync(path.join(shots, "secret.png"), "SECRET"); // a png next to the feature folders
+    const get = (id: string, name: string) =>
+      fetch(`${server.url}/api/features/${id}/shots/${name}`);
+
+    const ok = await get("abc123", "home-1.png");
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), "PNG");
+    for (const [id, name] of [
+      ["abc123", "gone.png"], // not there
+      ["abc123", "notes.txt"], // not a png
+      ["abc123", "HOME-1.png"], // a name the shots never have
+      ["abc123", "..%2Fsecret.png"], // out of the feature's folder
+      ["ABC123", "home-1.png"], // not a lowercase hex id
+      ["zz", "home-1.png"],
+      ["..%2F..", "secret.png"],
+    ]) {
+      const r = await get(id, name);
+      assert.equal(r.status, 404, `${id}/${name}`);
+      assert.ok(!(await r.text()).includes("SECRET"), `${id}/${name}`);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_the_assets_route_never_leaves_the_assets_folder", async () => {
+  const { server } = await personalServer();
+  try {
+    // each of these is a file that is there: the web UI's package.json and its built page
+    for (const out of ["..%2F..%2Fpackage.json", "..%2Findex.html", "%2e%2e%2F..%2Fpackage.json"]) {
+      const r = await fetch(`${server.url}/assets/${out}`);
+      assert.equal(r.status, 404, out);
+      assert.equal(await r.text(), "Not Found");
+    }
+    assert.equal((await fetch(`${server.url}/assets/nothing-here.js`)).status, 404);
+    assert.equal((await fetch(`${server.url}/assets`)).status, 404);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_hand_edited_plan_whose_tasks_is_null_is_a_400_not_a_crash", async () => {
+  const { server } = await personalServer();
+  try {
+    for (const output of [{ tasks: null }, { tasks: "x" }, { tasks: [null] }, {}]) {
+      const r = await fetch(`${server.url}/api/features/abc/decide`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ gate: "plan", approved: true, output }),
+      });
+      assert.equal(r.status, 400, JSON.stringify(output));
+      const error = ((await r.json()) as { error: string }).error;
+      assert.ok(error.startsWith("invalid plan: "), error);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+const SPEC_SLIP: AskMsg = {
+  type: "ask",
+  feature_id: "f1",
+  gate: "spec",
+  text: "slip",
+  task_id: null,
+  data: {
+    title: "t",
+    questions: [
+      { question: "Which db?", options: ["sqlite", "postgres"], recommended: 1 },
+      { question: "Which port?", options: ["80", "8080"], recommended: 0 },
+    ],
+  },
+};
+const picker = (answers: unknown) => JSON.stringify({ answers });
+
+test("test_the_picker_gets_the_spec_questions_with_the_recommended_option_and_then_the_gate", () => {
+  const { questions } = gateQuestion(SPEC_SLIP);
+  assert.deepEqual(
+    questions.map((q) => q.header),
+    ["f1 · Q1", "f1 · Q2", "f1 · spec"],
+  );
+  assert.deepEqual(questions[0].options, [
+    { label: "sqlite" },
+    { label: "postgres", recommended: true },
+  ]);
+  assert.deepEqual(questions[2].options, [{ label: "Approve" }, { label: "Reject" }]);
+  assert.equal(questions[2].allowFreeformInput, false);
+  // a gate that is not the spec's asks no question of the spec's; a slip with no spec asks none
+  assert.equal(gateQuestion({ ...SPEC_SLIP, gate: "plan" }).questions.length, 1);
+  assert.equal(gateQuestion({ ...SPEC_SLIP, data: null }).questions.length, 1);
+  const rejecting = gateQuestion({ ...SPEC_SLIP, rejecting: true }).questions;
+  assert.deepEqual(
+    rejecting.map((q) => q.header),
+    ["f1 · what to change"],
+  );
+});
+
+test("test_the_pickers_reply_reads_as_a_choice_a_reason_and_answers_or_as_nothing", () => {
+  const gate = (selected: unknown, freeText: unknown) =>
+    picker({ "f1 · spec": { selected, freeText } });
+  const got = asPicked(gate(["Approve"], ""), SPEC_SLIP);
+  assert.deepEqual([got?.choice, got?.why], ["Approve", ""]);
+  assert.equal(asPicked(gate(["Reject", "Approve"], ""), SPEC_SLIP)?.choice, null); // two picks decide nothing
+  assert.equal(asPicked(gate([], "go ahead"), SPEC_SLIP)?.choice, null); // free text is the auto-reply
+  assert.equal(asPicked(gate([], "  go ahead \n"), SPEC_SLIP)?.why, "go ahead");
+  const why = picker({ "f1 · what to change": { selected: [], freeText: " fewer tests " } });
+  assert.equal(asPicked(why, { ...SPEC_SLIP, rejecting: true })?.why, "fewer tests");
+  assert.equal(asPicked(why, SPEC_SLIP), null); // the rejection's reply is not the gate's
+  for (const bad of [
+    "not json",
+    "null",
+    "7",
+    '"x"',
+    "{}",
+    '{"answers":null}',
+    '{"answers":"x"}',
+    picker({}),
+    picker({ "f1 · spec": null }),
+    picker({ "f1 · spec": "Approve" }),
+    picker({ "f1 · spec": { selected: ["Approve"] } }), // no freeText: a skip
+    picker({ "f1 · spec": { freeText: "" } }), // no selected
+    gate(["Approve"], 7), // free text that is no text
+  ]) {
+    assert.equal(asPicked(bad, SPEC_SLIP), null, bad);
+  }
+});
+
+test("test_the_humans_picks_become_the_answers_of_the_specs_open_questions", () => {
+  const pick = (answers: Record<string, unknown>) => {
+    const got = asPicked(
+      picker({ "f1 · spec": { selected: ["Approve"], freeText: "" }, ...answers }),
+      SPEC_SLIP,
+    );
+    return got && answered(SPEC_SLIP, got);
+  };
+  const spec = pick({
+    "f1 · Q1": { selected: ["sqlite"], freeText: "" },
+    "f1 · Q2": { selected: [], freeText: "9090" },
+  });
+  assert.deepEqual(
+    spec?.questions?.map((q) => q.answer),
+    ["sqlite", "9090"],
+  );
+  assert.equal(spec?.title, "t"); // the rest of the spec goes through
+  // an option beats the free text; a picker's answer that is no text counts as no answer
+  assert.equal(
+    pick({ "f1 · Q1": { selected: ["sqlite"], freeText: "other" } })?.questions?.[0].answer,
+    "sqlite",
+  );
+  assert.equal(pick({ "f1 · Q1": { selected: "sqlite", freeText: 5 } }), null);
+  assert.equal(pick({}), null); // nothing picked: the recommended answers stand
+  assert.equal(pick({ "f1 · Q1": { selected: [], freeText: "" } }), null);
 });

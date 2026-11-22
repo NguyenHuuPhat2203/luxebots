@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Brain } from "../brain.ts";
-import { errorText, isDir, isFile } from "../compat.ts";
+import { errorText, isDir, isFile, resolveReal } from "../compat.ts";
 import { projectDir, projectsOf, userProjectDir } from "../home.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
 
@@ -21,13 +21,14 @@ export class Projects {
 
   /**
    * A personal install has one default project at `repo`, the one for a request that names no
-   * workspace. A company server (`repo` null): a project is one (user, workspace their editor
-   * names) with none of its files on this disk.
+   * workspace; it is kept by its real path, like every other way to name a folder (the shell
+   * spells it as typed, the picker as the file system does). A company server (`repo` null):
+   * a project is one (user, workspace their editor names) with none of its files on this disk.
    */
   constructor(brain: Brain, shared: Shared, repo: string | null) {
     this.brain = brain;
     this.shared = shared;
-    this.repo = repo;
+    this.repo = repo === null ? null : resolveReal(repo);
   }
 
   get remote(): boolean {
