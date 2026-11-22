@@ -50,7 +50,7 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 
 **Người lạ thành yêu cầu** (`receive`, chung cho cả hai app): người chưa được phép nhắn lần đầu thì thành một yêu cầu `{id, name, text, at, chat}` trong `<home>/<app>.json` (tên hiện của họ từ `Incoming.who`; `text` 200 ký tự đầu hoặc `(a photo)`; tối đa 20, bỏ cái cũ nhất). Bot trả đúng một lần: "I asked the owner of this bot to let you in…". Họ nhắn thêm khi yêu cầu còn chờ (kể cả sau khi server khởi động lại, yêu cầu vẫn nằm trong file), hay sau khi bị Ignore trong cùng lần chạy: bot im lặng, không thêm yêu cầu (`strangers` trong bộ nhớ, Ignore không lưu lâu dài).
 - `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai.
-- `ignore <id>`: yêu cầu mất, không nhắn gì. `deny <id>`: bỏ khỏi `allow` và `names`.
+- `ignore <id>`: yêu cầu mất, không nhắn gì; người đó im tới hết lần chạy server này, kể cả khi yêu cầu có từ trước khi khởi động lại. `deny <id>`: bỏ khỏi `allow` và `names`.
 - `disconnect`: quên token, tên, link và client (`drop`), tắt bot; `allow` và `names` ở lại cho token sau.
 - Người được phép mà chưa có tên trong `names` thì tên được ghi lại. `/<app>` không đối số thêm `; waiting: <name> (<id>), …`.
 - `status()` (`Status`, id luôn là chuỗi) là thứ bảng Connections hiển thị: không bao giờ có token và không có `chat` của yêu cầu. `Hub.changed()` được gọi sau mỗi lần `save` (yêu cầu, `allow`, `names` hay một lệnh đổi config) để server báo web UI. Hook của app: `who`, `connect` trả `{name, link}`, `drop`.
@@ -78,7 +78,7 @@ User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ
 
 ## API cho panel Connections
 
-- `GET /api/connections` -> `[Status(telegram), Status(discord)]` (`ChatBridge.status()`, không có token).
+- `GET /api/connections` -> `{telegram: Status, discord: Status}` (`ChatBridge.status()`, không có token).
 - `POST /api/connections/<app> {command}` -> `{reply, status}`: `command` là phần sau `/<app>` (`allow 7`, `token <t>`, `disconnect`...), cùng `ChatBridge.command` với lệnh `/telegram`, `/discord`. App lạ: 404; `command` không phải chuỗi: 400.
 - Server công ty: cả hai route trả 404 (không có bot). Cả hai dùng `authed` như các route khác.
 - Mỗi lần `Hub.changed` (request, allow, tên, lệnh đổi config) đẩy `{type: "connections", feature_id: ""}` lên kênh SSE của project hiện tại; tin này là live (không vào `UiLog`) và `Lines` không in nó, nên panel chỉ việc `GET` lại.

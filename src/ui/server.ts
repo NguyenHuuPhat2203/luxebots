@@ -1215,7 +1215,7 @@ export function createApp(
   async function connections(_req: Req, res: ServerResponse): Promise<void> {
     const a = apps();
     if (a === null) return sendJson(res, { error: "no connections here" }, 404);
-    sendJson(res, [a.telegram.status(), a.discord.status()]);
+    sendJson(res, { telegram: a.telegram.status(), discord: a.discord.status() });
   }
 
   async function connect(req: Req, res: ServerResponse): Promise<void> {

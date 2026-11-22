@@ -33,12 +33,12 @@ test("test_get_connections_lists_both_apps_without_a_token", async () => {
   try {
     const r = await fetch(`${server.url}/api/connections`);
     assert.equal(r.status, 200);
-    const list = (await r.json()) as Json[];
-    assert.deepEqual(
-      list.map((s) => s.app),
-      ["telegram", "discord"],
-    );
-    for (const s of list) assert.ok(!JSON.stringify(s).includes('token":"') && !("token" in s));
+    const got = (await r.json()) as Json;
+    assert.deepEqual(Object.keys(got), ["telegram", "discord"]);
+    for (const [app, s] of Object.entries<Json>(got)) {
+      assert.equal(s.app, app);
+      assert.ok(!("token" in s));
+    }
   } finally {
     await server.close();
   }
@@ -144,8 +144,8 @@ test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
       );
     }
     assert.equal(hit, false);
-    const list = (await (await fetch(`${server.url}/api/connections`)).json()) as Json[];
-    assert.ok(list.every((s) => !s.connected));
+    const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    assert.ok(Object.values<Json>(got).every((s) => !s.connected));
     // the other subcommands still run from the editor
     const ok = await post(server.url, "/v1/chat/completions", {
       stream: false,
