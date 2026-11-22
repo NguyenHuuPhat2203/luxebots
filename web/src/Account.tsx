@@ -4,7 +4,8 @@ import { quotaText, TabStatus, useResource, useRun } from "./shared";
 import type { AccountStatus } from "../../src/wire.ts";
 
 /** Who is signed in and how, the quota, and the same `/login`, `/code`, `/logout` lines the chat takes.
- *  The API key lives only in the field's state, and the field clears once the server took it. */
+ *  The API key lives only in the field's state, and the field clears once the server answered (it keeps the key only
+ *  when the request failed); a refusal such as "not an Anthropic API key" shows under the form. */
 export default function Account() {
   const { data, error, loading, load } = useResource<AccountStatus>("/api/account");
   const { busy, reply, run, label } = useRun("/api/account", load);

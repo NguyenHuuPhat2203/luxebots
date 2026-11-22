@@ -69,7 +69,7 @@ export default function Connections(p: {
   );
 }
 
-/** One chat app: connects a bot (the token goes only to POST /api/connections/<app> and is cleared at once). Every
+/** One chat app: connects a bot (the token goes only to POST /api/connections/<app>; the field clears once the server answered). Every
  *  button runs the same `/<app> <command>` the chat command does, one at a time (`busy` locks them until the answer),
  *  and the server's answer or its reason for refusing shows under the card. */
 function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
