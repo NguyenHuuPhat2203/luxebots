@@ -9,9 +9,9 @@ import { newBrainResult } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
-import { buildProject, type Project } from "../src/ui/project.ts";
+import type { Project } from "../src/ui/project.ts";
 import type { BotApi } from "../src/ui/telegram_chat.ts";
-import { tmpDir } from "./helpers.ts";
+import { personalApp, tmpDir } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API params and updates are JSON, read by key
@@ -96,8 +96,7 @@ async function settle(tg: TelegramProbe): Promise<void> {
 }
 
 function repoProject(dir: string, brain: FakeBrain): Project {
-  mkdirSync(path.join(dir, "repo"), { recursive: true });
-  return buildProject(path.join(dir, "repo"), brain, path.join(dir, "home"));
+  return personalApp(dir, brain).project;
 }
 
 test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () => {

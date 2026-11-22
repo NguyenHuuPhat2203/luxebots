@@ -4,7 +4,7 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:
 import path from "node:path";
 import { isAbort } from "../aio.ts";
 import type { Json } from "../compat.ts";
-import { LOCAL, type User } from "../users.ts";
+import { LOCAL, type User, type Users } from "../users.ts";
 
 export type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 
@@ -63,6 +63,70 @@ export function SameOrigin(next: Handler): Handler {
 export function field(body: Json, name: string): string {
   const v = body[name];
   return typeof v === "string" ? v : "";
+}
+
+/** The cookie that carries the web UI's personal key (company server). */
+export const COOKIE = "luxebots_key";
+
+export type RouteHandler = (req: Req, res: ServerResponse) => Promise<void>;
+
+/** One endpoint: the methods it answers, the path it matches (named groups become `req.params`), what it does. */
+export type Route = readonly [methods: string[], pattern: RegExp, handler: RouteHandler];
+
+/**
+ * Company server: every one of `routes` needs a personal key: `Authorization: Bearer`
+ * (where VS Code puts the `apiKey` of its model entry) or the web UI's cookie. A personal
+ * install (`users` null) lets them all through as the owner.
+ */
+export function authed(users: Users | null, routes: readonly Route[]): Route[] {
+  const guard =
+    (handler: RouteHandler): RouteHandler =>
+    async (req, res) => {
+      const header = req.header("authorization");
+      const sent = (header.startsWith("Bearer ") ? header.slice(7) : header).trim();
+      const key = sent || req.cookie(COOKIE);
+      const user = users ? users.who(key) : LOCAL;
+      if (user === null) return sendJson(res, { error: "luxebots: unknown key" }, 401);
+      req.user = user;
+      return handler(req, res);
+    };
+  return routes.map(([methods, pattern, handler]) => [methods, pattern, guard(handler)]);
+}
+
+/**
+ * The first of `routes` whose path and method match runs; a path with the wrong method is
+ * a 405 (with `Allow`), a path none matches a 404. A `BadRequest` anywhere is a 400; any
+ * other error is logged and answered with a 500.
+ */
+export function router(routes: readonly Route[]): Handler {
+  return async (raw, res) => {
+    try {
+      await dispatch(routes, new Req(raw), res);
+    } catch (e) {
+      if (e instanceof BadRequest) return sendJson(res, { error: e.message }, 400);
+      console.error(e);
+      if (res.headersSent) res.end();
+      else sendPlain(res, 500, "Internal Server Error");
+    }
+  };
+}
+
+async function dispatch(routes: readonly Route[], req: Req, res: ServerResponse): Promise<void> {
+  let partial: Route | null = null;
+  for (const route of routes) {
+    const m = route[1].exec(req.path);
+    if (m === null) continue;
+    if (route[0].includes(req.method) || (req.method === "HEAD" && route[0].includes("GET"))) {
+      req.params = { ...m.groups };
+      return route[2](req, res);
+    }
+    partial ??= route;
+  }
+  if (partial) {
+    const allow = partial[0].includes("GET") ? [...partial[0], "HEAD"] : partial[0];
+    return sendPlain(res, 405, "Method Not Allowed", { allow: allow.join(", ") });
+  }
+  sendPlain(res, 404, "Not Found");
 }
 
 /** The request as a handler sees it. */

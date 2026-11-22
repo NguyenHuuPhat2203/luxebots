@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { sleep } from "../src/aio.ts";
-import { type Brain, FakeBrain } from "../src/brain.ts";
+import { FakeBrain } from "../src/brain.ts";
 import { KeyError } from "../src/compat.ts";
-import { Context } from "../src/context.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -14,18 +13,11 @@ import {
   Role,
   type Trace,
 } from "../src/domain.ts";
-import { Lobby } from "../src/lobby.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { home } from "../src/home.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
-import type { Routines } from "../src/routines.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
 import { ASK_TOOL } from "../src/ui/editor_chat.ts";
-import { buildProject, newProject, type Project, WebHumanChannel } from "../src/ui/project.ts";
-import { createApp } from "../src/ui/server.ts";
-import { UiLog } from "../src/uilog.ts";
 import { Users } from "../src/users.ts";
-import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
+import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies and chunks are JSON, read by key
 type Json = Record<string, any>;
@@ -43,28 +35,6 @@ const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" }
 
 const result = (session_id: string, text: string, structured?: Json, cost_usd = 0) =>
   newBrainResult({ session_id, text, structured: structured ?? null, cost_usd });
-
-/** A project the way the tests build one by hand: its own log, sessions and lobby. */
-function build(dir: string, brain: Brain, repos: Partial<Record<Role, string>> = {}): Project {
-  const sessions = new InMemorySessionStore();
-  const log = new UiLog(path.join(dir, "e.db"));
-  const channel = new WebHumanChannel(log);
-  const deps = projectDeps();
-  const orch = new Orchestrator(
-    new EventStore(path.join(dir, "e.db")),
-    brain,
-    sessions,
-    channel,
-    repos,
-    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), ...deps },
-  );
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
-    ...deps,
-    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
-  });
-  const context = new Context(sessions, log, brain, channel, orch.background);
-  return newProject({ repo: dir, orch, lobby, context, log, channel, ...deps });
-}
 
 /** A real directory with its on-disk spelling (what `Path.resolve()` gives). */
 const realDir = (): string => realpathSync.native(tmpDir());
@@ -98,9 +68,9 @@ test("test_ui_flow", async () => {
     result("s-sec", "", PASS, 0.1),
   );
   const auth = new FakeAuth();
-  const project = build(dir, brain, { [Role.SOFTWARE_ENGINEER]: dir });
+  const { app, project } = personalApp(dir, brain, { repo: dir, auth });
   const { orch } = project;
-  const server = await startServer(createApp(project, auth, brain, dir));
+  const server = await startServer(app);
   try {
     const get = (route: string) => fetch(server.url + route);
     // The one input: plain text goes through the router to the dev.
@@ -166,10 +136,8 @@ test("test_chat_completions_streams_one_lobby_turn", async () => {
     result("s-route", "", ROUTE),
     result("s-dev", "Chào!", undefined, 0.001),
   );
-  const project = build(dir, brain);
-  const server = await startServer(
-    createApp(project, new FakeAuth(), brain, path.join(dir, "home")),
-  );
+  const { app } = personalApp(dir, brain, { repo: dir });
+  const server = await startServer(app);
   try {
     const body = {
       model: "luxebots",
@@ -276,7 +244,7 @@ test("test_agent_mode_runs_tools_in_the_editor_across_requests", async () => {
   // with tool_calls and the editor's next request, carrying the result, continues the turn.
   const dir = realDir();
   const brain = new EditorBrain();
-  const app = createApp(build(dir, brain), new FakeAuth(), brain, path.join(dir, "home"));
+  const { app } = personalApp(dir, brain, { repo: dir });
   const server = await startServer(app);
   try {
     const complete = "/v1/chat/completions";
@@ -299,7 +267,7 @@ test("test_agent_mode_runs_tools_in_the_editor_across_requests", async () => {
     const dev = brain.requests.at(-1) as BrainRequest;
     assert.deepEqual(
       dev.functions.map((f) => f.name),
-      ["read_file", "run_in_terminal"],
+      ["read_file", "run_in_terminal", "recall", "remember", "forget"], // the editor's tools, then the memory's
     );
     assert.deepEqual(dev.tools, ["Agent"]); // every built-in file tool off; the crew borrows them too
     assert.deepEqual(
@@ -350,7 +318,7 @@ test("test_a_message_typed_while_the_agent_works_in_vscode_steers_it", async () 
   // result there (VS Code cancelled it) is told so instead of waiting ten minutes.
   const dir = realDir();
   const brain = new SteeredBrain();
-  const app = createApp(build(dir, brain), new FakeAuth(), brain, path.join(dir, "home"));
+  const { app } = personalApp(dir, brain, { repo: dir });
   const server = await startServer(app);
   try {
     const tools = [fn("read_file")];
@@ -418,9 +386,8 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
     result("s-plan2", "", plan, 0.1),
   );
   const dir = realDir();
-  const home = path.join(dir, "home");
-  const p = buildProject(dir, brain, home);
-  const server = await startServer(createApp(p, new FakeAuth(), brain, home));
+  const { app, project: p } = personalApp(dir, brain, { repo: dir });
+  const server = await startServer(app);
   try {
     const ask = [{ role: "user", content: "<userRequest>build a login API</userRequest>" }];
     const body = { stream: true, tools: [fn("read_file"), fn(ASK_TOOL)], messages: ask };
@@ -518,12 +485,11 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
   // tools with a note on where the workspace is, or no file tool at all; nobody answers
   // another user's tool call; the commands that change the server for all are the admin's.
   const brain = new EditorBrain();
-  const home = path.join(tmpDir(), "home");
-  const users = new Users(path.join(home, "users.json"));
+  const users = new Users(path.join(home(), "users.json"));
   const alice = users.add("alice", true);
   const bob = users.add("bob");
-  assert.ok(!readFileSync(path.join(home, "users.json"), "utf-8").includes("hc_")); // hashes only
-  const server = await startServer(createApp(null, new FakeAuth(), brain, home, users));
+  assert.ok(!readFileSync(path.join(home(), "users.json"), "utf-8").includes("hc_")); // hashes only
+  const server = await startServer(companyApp(users, brain).app);
   try {
     const info =
       "<environment_info>\nThe user's current OS is: Windows\n</environment_info>\n" +
@@ -562,7 +528,10 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
         prompt.includes("`C:\\Users\\dev\\app`") && prompt.includes("current OS is: Windows"),
       );
     }
-    assert.equal(dev.cwd, path.join(home, "users", "alice", "projects", "C-Users-dev-app", "cwd"));
+    assert.equal(
+      dev.cwd,
+      path.join(home(), "users", "alice", "projects", "C-Users-dev-app", "cwd"),
+    );
     assert.equal(readdirSync(dev.cwd).length, 0);
 
     // Bob, same folder name and same words: his own project; Alice's call is not his.
@@ -627,18 +596,14 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
 test("test_a_job_of_the_clock_that_throws_does_not_stop_the_clock", async () => {
   // A routine that throws (an inbox round, a Telegram poll would be the same) is one
   // job of the round: the next round still runs it, and `stop` ends the clock.
-  const dir = realDir();
   const brain = new FakeBrain();
   let ticks = 0;
-  const routines = {
-    async tick() {
-      ticks++;
-      if (ticks === 1) throw new Error("the model is down");
-    },
-  } as unknown as Routines;
-  const project = { ...build(dir, brain), routines };
-  mkdirSync(path.join(dir, "home"), { recursive: true });
-  const app = createApp(project, new FakeAuth(), brain, path.join(dir, "home"), null, null, 0.02);
+  const { app, project } = personalApp(realDir(), brain, { period: 0.02 });
+  assert.ok(project.routines);
+  mock.method(project.routines, "tick", async () => {
+    ticks++;
+    if (ticks === 1) throw new Error("the model is down");
+  });
   await app.start();
   try {
     for (let i = 0; i < 100 && ticks < 3; i++) await sleep(20);

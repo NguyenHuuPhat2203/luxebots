@@ -2,12 +2,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Queue } from "../aio.ts";
+import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
 import { type Json, resolveReal } from "../compat.ts";
 import { Context } from "../context.ts";
-import { Role, type TraceEvent } from "../domain.ts";
-import { memoryDir, projectDir } from "../home.ts";
+import { Role, type Toolkit, type TraceEvent } from "../domain.ts";
+import { home, memoryDir, projectDir } from "../home.ts";
+import type { Inbox } from "../inbox.ts";
 import { Lobby } from "../lobby.ts";
 import { Graph } from "../memory.ts";
 import { HumanChannel } from "../orchestrator/ports.ts";
@@ -26,6 +28,7 @@ import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { UiLog } from "../uilog.ts";
+import type { ChatBridge } from "./chat_bridge.ts";
 import { LIVE, type Msg } from "./lines.ts";
 
 export class WebHumanChannel extends HumanChannel {
@@ -56,6 +59,11 @@ export class WebHumanChannel extends HumanChannel {
 
   unsubscribe(q: Queue<Msg>): void {
     this.subs.delete(q);
+  }
+
+  /** A note that the web UI's bell lists too: `at` marks a message as a notification. */
+  note(feature_id: string, text: string): void {
+    this.push({ type: "notify", feature_id, text, at: Math.trunc(Date.now() / 1000) });
   }
 
   override async ask(
@@ -116,41 +124,42 @@ export interface Project {
   readonly links: Links;
 }
 
-/** A `Project` with the dataclass's defaults. */
-export function newProject(
-  init: Pick<
-    Project,
-    | "repo"
-    | "orch"
-    | "lobby"
-    | "context"
-    | "log"
-    | "channel"
-    | "memory"
-    | "settings"
-    | "roster"
-    | "links"
-  > &
-    Partial<Project>,
-): Project {
-  return { user: "", workspace: "", steer: null, routines: null, ...init };
+/** A company server's project: where its log and sessions go, whose it is, and the workspace as that user's editor names it. */
+export interface State {
+  readonly dir: string;
+  readonly user: string;
+  readonly workspace: string;
 }
 
 /**
- * `state` = where its log and sessions go (default: `projectDir(repo)`); with it,
- * `user` and `workspace` describe a company server's project (see `Project`).
+ * What every project of one process shares, built once by the CLI (`compose`) and handed
+ * to each project as it is built.
+ */
+export interface Shared {
+  readonly auth: ClaudeAuth;
+  /** a personal install's mailbox; null: none (a company server never has one) */
+  readonly inbox: Inbox | null;
+  /** the chat apps by name (none on a company server) */
+  readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
+  /** chat -> the tools its editor lends, or null */
+  readonly editorKit: (chat: string) => Toolkit | null;
+  /** What agents get when no editor lends tools. */
+  readonly nothing: Toolkit | null;
+}
+
+/**
+ * `state` = a company server's project: where its log and sessions go (default:
+ * `projectDir(repo)`) and whose it is (see `Project`).
  */
 export function buildProject(
   repo: string,
   brain: Brain,
-  root: string,
-  state: string | null = null,
-  user = "",
-  workspace = "",
+  state: State | null,
+  shared: Shared,
 ): Project {
-  const project = state ?? projectDir(repo);
+  const project = state?.dir ?? projectDir(repo);
   mkdirSync(project, { recursive: true });
-  const marker = state ? workspace : resolveReal(repo);
+  const marker = state ? state.workspace : resolveReal(repo);
   writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
   const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
   const log = new UiLog(path.join(project, "events.db"));
@@ -181,8 +190,8 @@ export function buildProject(
       });
     }
   };
-  const settings = new Settings(path.join(root, "settings.json"));
-  const roster = new Roster(path.join(root, "agents"));
+  const settings = new Settings(path.join(home(), "settings.json"));
+  const roster = new Roster();
   const orch = new Orchestrator(
     new EventStore(path.join(project, "events.db")),
     brain,
@@ -193,12 +202,13 @@ export function buildProject(
       shots: state ? null : path.join(project, "shots"),
       onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
       onState,
-      pinned: Boolean(state), // a company server's project
+      pinned: state !== null, // a company server's project
       settings,
       roster,
       background,
       links,
       memory,
+      editorKit: shared.editorKit,
     },
   );
   if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
@@ -206,31 +216,16 @@ export function buildProject(
     settings,
     roster,
     memory,
+    inbox: shared.inbox,
     cwd: repo,
     onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
     said: (chat) => log.said(chat),
   });
   const context = new Context(sessions, log, brain, channel, background, repo);
-
-  const routineNote = (text: string): void => {
-    channel.push({
-      type: "notify",
-      feature_id: ROUTINES_CHAT,
-      text,
-      at: Math.trunc(Date.now() / 1000),
-    });
-  };
-
   const routines = state
     ? null
-    : new Routines(
-        path.join(project, "routines.json"),
-        repo,
-        brain,
-        orch,
-        memory,
-        links,
-        routineNote,
+    : new Routines(path.join(project, "routines.json"), repo, brain, orch, memory, links, (text) =>
+        channel.note(ROUTINES_CHAT, text),
       );
   const steer = new Steer(orch, brain, repo);
   return {
@@ -240,8 +235,8 @@ export function buildProject(
     context,
     log,
     channel,
-    user,
-    workspace,
+    user: state?.user ?? "",
+    workspace: state?.workspace ?? "",
     steer,
     routines,
     memory,

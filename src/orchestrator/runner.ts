@@ -134,6 +134,8 @@ export interface RunnerDeps {
   onTrace: ((feature_id: string, role: Role, ev: TraceEvent) => void) | null;
   /** default: the real one */
   sleep?: Sleep;
+  /** chat -> the tools its editor lends, or null; default: no editor lends any */
+  editorKit?: (chat: string) => Toolkit | null;
 }
 
 export class AgentRunner {
@@ -151,8 +153,8 @@ export class AgentRunner {
   private readonly feature: RunnerDeps["feature"];
   private readonly onTrace: RunnerDeps["onTrace"];
   private readonly sleep: Sleep;
-  /** chat -> the tools its editor lends; set once the server has its editor endpoint */
-  private editorKit: ((chat: string) => Toolkit | null) | null = null;
+  /** chat -> the tools its editor lends: a feature started from an editor chat runs its agents with them */
+  private readonly editorKit: NonNullable<RunnerDeps["editorKit"]>;
   /** last RateLimitEvent seen, any agent */
   private limit: RateLimit | null = null;
   /** one run of the repo's checks at a time */
@@ -175,11 +177,7 @@ export class AgentRunner {
     this.feature = deps.feature;
     this.onTrace = deps.onTrace;
     this.sleep = deps.sleep ?? realSleep;
-  }
-
-  /** From now on a feature started from an editor chat runs its agents with `kit(chat)`'s tools. */
-  useEditor(kit: (chat: string) => Toolkit | null): void {
-    this.editorKit = kit;
+    this.editorKit = deps.editorKit ?? (() => null);
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
@@ -290,7 +288,7 @@ export class AgentRunner {
   ): Agent<unknown> {
     const [name, prompt] = this.roster.persona(role);
     const chat = this.links.editor(feature_id);
-    const kit = chat && this.editorKit ? this.editorKit(chat) : null;
+    const kit = chat ? this.editorKit(chat) : null;
     const who = new Who(role, {
       feature: feature_id,
       task: task_id,

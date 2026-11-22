@@ -76,6 +76,8 @@ interface OrchestratorOptions {
   pinned?: boolean;
   /** Waits out an agent's retry back-off and the quota window; a test passes one that does not wait. */
   sleep?: Sleep;
+  /** chat -> the tools its editor lends, or null: the server's editor endpoint */
+  editorKit?: (chat: string) => Toolkit | null;
 }
 
 interface StartOptions {
@@ -110,7 +112,7 @@ export class Orchestrator {
   /**
    * Request origin rules the tools: a feature last started/decided from an editor chat
    * runs its agents with that editor's tools (`links.editor`: feature -> chat;
-   * `useEditor`: chat -> its Toolkit, set by the server). Else: built-ins.
+   * the `editorKit` option: chat -> its Toolkit). Else: built-ins.
    */
   private readonly links: Links;
   private readonly _pinned: boolean;
@@ -160,6 +162,7 @@ export class Orchestrator {
       feature: (fid) => this.feature(fid),
       onTrace: opts.onTrace ?? null,
       sleep: opts.sleep,
+      editorKit: opts.editorKit,
     });
   }
 
@@ -169,11 +172,6 @@ export class Orchestrator {
    */
   get pinned(): boolean {
     return this._pinned;
-  }
-
-  /** From now on a feature started from an editor chat runs its agents with `kit(chat)`'s tools. */
-  useEditor(kit: (chat: string) => Toolkit | null): void {
-    this.runner.useEditor(kit);
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */

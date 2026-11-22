@@ -13,8 +13,9 @@
  *   users.json          company server (`luxebots serve`): who may use it, keys hashed
  *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty
  */
-import { readdirSync, realpathSync } from "node:fs";
+import { readdirSync, realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import { isFile } from "./compat.ts";
 
 export function home(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", ".luxebots");
@@ -32,6 +33,16 @@ export function projectDir(repo: string): string {
     real = realpathSync.native(real);
   } catch {}
   return path.join(home(), "projects", slug(real));
+}
+
+/** Where `user`'s projects keep their state: a personal install's (user "") or a company server user's. */
+export function projectsOf(user: string): string {
+  return path.join(user === "" ? home() : path.join(home(), "users", user), "projects");
+}
+
+/** Company server: the state folder of `user`'s workspace `ws` (its `cwd/` stays empty). */
+export function userProjectDir(user: string, ws: string): string {
+  return path.join(projectsOf(user), slug(ws) || "web");
 }
 
 /**
@@ -61,4 +72,13 @@ export function memoryFiles(repo: string): string[] {
 export function memoryFile(repo: string, name: string): string | null {
   const ok = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(name);
   return ok ? path.join(memoryDir(repo), name) : null;
+}
+
+/** Deletes the memory file called `name`: "bad" for a name that is not a plain `.md` one, "missing" when there is none. */
+export function removeMemoryFile(repo: string, name: string): "bad" | "missing" | "deleted" {
+  const file = memoryFile(repo, name);
+  if (file === null) return "bad";
+  if (!isFile(file)) return "missing";
+  unlinkSync(file);
+  return "deleted";
 }

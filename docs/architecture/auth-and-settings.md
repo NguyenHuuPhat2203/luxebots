@@ -9,6 +9,8 @@ Quay lại [core.md](core.md).
 
 - Package đổi tên `harness` → `luxebots`; bản TypeScript chạy thẳng bằng Node 24, không có bước build cho server.
 - `luxebots [--port]` = `node src/cli.ts [--port]` (`npm start`); `node src/cli.ts serve`, `user`, `import` xem [core.md](core.md).
+- `main(argv)` của `cli.ts` trả mã thoát và test được: tham số sai (lệnh con lạ, cổng không phải số nguyên, `user add` thiếu tên, `serve` chưa có user, `import` thiếu nguồn) ném `UsageError`, `main` in cách dùng cùng lý do và trả 2; `runImport` trả 1 khi chép lỗi. `runUser`, `runImport`, `compose`, `listen` là các bước của nó (`compose` dựng mọi thứ dùng chung cả process rồi nối lại: `Projects`, inbox, bot, endpoint của editor).
+- `luxebots import <home của hrstcrew> [--force]`: nguồn là tham số bắt buộc; không có thì đọc biến `HRSTCREW_HOME`; thiếu cả hai → lỗi dùng sai (mã 2). Không còn đường dẫn mặc định tới thư mục của tác giả.
 - Không có cờ `--repo` (bỏ 2026-11-16): chat từ VS Code dùng workspace đang mở; còn lại (chat gõ trong web UI) dùng project mặc định `workspaces/` dưới thư mục khởi động (tự tạo nếu chưa có).
 - State tự chứa **cạnh chỗ cài**: `<checkout>/.luxebots/` (thư mục chứa `src/`; đổi bằng `LUXEBOTS_HOME`):
   - `claude/` identity (login 1 lần), `settings.json`, `agents/` dùng chung mọi repo;
@@ -80,10 +82,11 @@ Chat và lobby dùng cùng lựa chọn.
 
 (2026-11-06, `ui/project.ts` `Project`/`buildProject`):
 
-- Mỗi repo = 1 `Project` (orchestrator, lobby, context, events.db, sessions.json riêng trong `~/.luxebots/projects/<slug>/`).
-- CLI build 1 cho project mặc định `workspaces/`; `/v1/chat/completions` đọc workspace VS Code gửi:
+- Mỗi repo = 1 `Project` (orchestrator, lobby, context, events.db, sessions.json riêng trong `<home>/projects/<slug>/`). `Projects` (`ui/projects.ts`) giữ các project đã dựng và project đang xem của từng người; `Projects.for(user, workspace)` là chỗ duy nhất gọi `buildProject(repo, brain, state, shared)`, với `shared = { auth, inbox, apps, editorKit, nothing }` do `compose` dựng một lần (inbox vào option của `Lobby`, `editorKit` vào option của `Orchestrator`, không còn setter).
+- Home chỉ có một nguồn là `home()` (`LUXEBOTS_HOME`): `createApp`, `buildProject` và `Projects` không nhận `root`; `projectsOf(user)` và `userProjectDir(user, workspace)` của `home.ts` nằm cạnh `projectDir`. Lúc khởi động `Projects.openKnown()` dựng mọi project đã biết còn trên đĩa rồi chạy tiếp việc bị cắt ngang.
+- CLI dựng project mặc định `workspaces/` ngay từ đầu; `/v1/chat/completions` đọc workspace VS Code gửi:
   - Ask: `Current working directory` trong `<environment_context>` ở system prompt;
   - Agent: `the following folders:\n- <path>` trong `<workspace_info>` ở user message đầu;
   - -> build/cache Project cho workspace đó -> agent chạy đúng project người dùng đang mở.
 - Web UI có **picker repo** ở đầu panel (`GET /api/status` → `repo`, `repos` từ `projects/*/repo.txt`; `POST /api/project {repo}`), và **tự nhảy sang workspace của lượt editor gần nhất** (server đẩy `{type:"project"}` lên channel cũ → browser reload).
-- Tất cả `/api/*` + SSE trỏ vào project đang active của người gọi (`cur(request)`, `active[user]`; bản cá nhân chỉ có một người).
+- Tất cả `/api/*` + SSE trỏ vào project đang active của người gọi (`Projects.current(user)`; bản cá nhân chỉ có một người).

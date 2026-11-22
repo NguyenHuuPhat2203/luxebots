@@ -1,20 +1,25 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { abortable, sleep } from "../src/aio.ts";
 import { ClaudeAuth } from "../src/auth.ts";
-import type { Brain } from "../src/brain.ts";
+import { type Brain, FakeBrain } from "../src/brain.ts";
+import { compose, type Personal } from "../src/cli.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
 import { type Mail, MailSource } from "../src/mailbox.ts";
 import { Links } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
 import { Settings } from "../src/settings.ts";
+import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
-import type { MakeChats } from "../src/ui/server.ts";
+import type { Project } from "../src/ui/project.ts";
+import type { Projects } from "../src/ui/projects.ts";
+import type { App } from "../src/ui/server.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
+import type { Users } from "../src/users.ts";
 
 const made: string[] = [];
 
@@ -102,17 +107,52 @@ const FAKE_BOT: BotApi = {
   download: async () => new Uint8Array(),
 };
 
-/** A personal install's inbox and chat bots for `createApp`: they dial nothing out. */
-export function chatsFor(root: string, brain: Brain): MakeChats {
-  return (hub, note) => ({
-    inbox: new Inbox(root, brain, note),
-    apps: new Map(
-      [new TelegramChat(root, hub, () => FAKE_BOT), new DiscordChat(root, hub)].map((b) => [
-        b.name,
-        b,
-      ]),
-    ),
-  });
+/** A personal install's mailbox and chat bots: they dial nothing out. */
+export function chatsOf(brain: Brain): {
+  inbox: (note: (text: string) => void) => Inbox;
+  bots: (hub: Hub) => ChatBridge<string | number>[];
+} {
+  return {
+    inbox: (note) => new Inbox(home(), brain, note),
+    bots: (hub) => [new TelegramChat(home(), hub, () => FAKE_BOT), new DiscordChat(home(), hub)],
+  };
+}
+
+/** A personal install built through `compose`, the way the CLI builds one, over `repo` (default `<dir>/repo`). */
+export interface PersonalApp {
+  app: App;
+  projects: Projects;
+  /** the default project */
+  project: Project;
+  repo: string;
+}
+
+export function personalApp(
+  dir: string,
+  brain: Brain,
+  opts: Partial<Pick<Personal, "inbox" | "bots">> & {
+    auth?: ClaudeAuth;
+    repo?: string;
+    period?: number;
+  } = {},
+): PersonalApp {
+  const repo = opts.repo ?? path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const personal = { repo, inbox: opts.inbox ?? null, bots: opts.bots ?? null };
+  const { app, projects } = compose(
+    { auth: opts.auth ?? new FakeAuth(), brain, users: null, personal },
+    opts.period,
+  );
+  return { app, projects, project: projects.for("", ""), repo };
+}
+
+/** A company server for `users` built through `compose`, with no editor tools to lend and nothing on its disk. */
+export function companyApp(
+  users: Users,
+  brain: Brain = new FakeBrain(),
+  auth: ClaudeAuth = new FakeAuth(),
+): { app: App; projects: Projects } {
+  return compose({ auth, brain, users, personal: null });
 }
 
 /** What a `Lobby` is given beside its brain: this home's default `Settings` and `Roster`, no memory. */

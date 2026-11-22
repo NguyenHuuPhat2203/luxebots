@@ -5,18 +5,18 @@ Quay lại [core.md](core.md).
 
 ## Chế độ server công ty, bước 1
 
-(2026-11-12, spec `docs/plans/2026-11-12-company-server.md`; `users.ts`, `cli.ts`, `ui/server.ts`, `ui/editor_tools.ts`, `brain.ts`):
+(2026-11-12, spec `docs/plans/2026-11-12-company-server.md`; `users.ts`, `cli.ts` (`compose`), `ui/{server,projects,http}.ts`, `ui/editor_tools.ts`, `brain.ts`):
 `luxebots serve [--port]` chạy cho nhiều người, vẫn nghe `127.0.0.1` (đứng sau reverse proxy).
 Bản cá nhân `luxebots` không đổi hành vi.
 
 1. **Khoá cá nhân** (`Users`, `<home>/users.json`):
    - `luxebots user add <tên> [--admin]` in khoá `hc_…` một lần, chỉ lưu SHA-256;
    - `user add` lại = đổi khoá, `user remove` = thu hồi, có hiệu lực ngay (file đọc mỗi request).
-   - Mọi route `/api/*` và `/v1/chat/completions` cần `Authorization: Bearer <khoá>` (`authed`), sai → 401; `/` và `/assets` để mở.
-2. **Project theo (người, workspace)** (`projectFor`):
+   - Mọi route `/api/*` và `/v1/chat/completions` cần `Authorization: Bearer <khoá>` (`authed(users, routes)` của `ui/http.ts`), sai → 401; `/` và `/assets` để mở.
+2. **Project theo (người, workspace)** (`Projects.for`):
    - workspace lấy nguyên văn từ prompt của VS Code (`editorCwd(remote=True)`, không kiểm tra đĩa server);
    - state ở `<home>/users/<tên>/projects/<slug>/`, thư mục làm việc của `claude` là `…/cwd` luôn trống;
-   - biến "project đang mở" thành theo từng người (`active[user]`).
+   - biến "project đang mở" thành theo từng người (`Projects.active`, qua `Projects.current(user)` và `use(p)`).
    - Chat id băm cả đường dẫn `cwd` nên hai người cùng tên workspace, cùng câu mở đầu không chung chat; kết quả tool chỉ được nhận từ đúng chủ lượt (khác → 410).
 3. **Không tool nào chạm đĩa server**:
    - `new ClaudeBrain({ disk: false })` đưa Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash vào `disallowedTools` cho mọi lượt (chặn cuối, đã đo: main agent, subagent tự định nghĩa và `general-purpose` đều "No such tool available");
@@ -42,7 +42,7 @@ Chưa làm (bước 2-5 của spec): hạn mức chi phí, trần số lượt, 
    - `POST /api/session {key}` đặt cookie (HttpOnly, SameSite=Strict, Secure khi request là HTTPS, 30 ngày), `DELETE /api/session` xoá; cookie vì `EventSource` của trình duyệt không gửi được header.
    - `main.tsx` gọi `/api/status` một lần mỗi lần tải trang: 401 → `Login`, còn lại → `App` nhận luôn body đó (bản cá nhân không bao giờ 401); `App` và `useFeed` không gọi lại.
    - `/api/status` thêm `user`, `admin`; `Sidebar` hiện tên và nút Sign out khi `user` khác rỗng, picker ẩn khi chưa có workspace.
-2. **Project đang xem theo người** (`current(user)`):
+2. **Project đang xem theo người** (`Projects.current(user)`):
    - lần đầu sau restart là workspace có `events.db` sửa gần nhất của người đó;
    - request editor không nêu workspace cũng dùng project này (bản cá nhân: project mặc định `workspaces/` như cũ).
 3. **`Orchestrator.pinned`** (option của constructor, `buildProject` bật cho mọi project có `state`, thay cách vá riêng ở nút web của bước 1):

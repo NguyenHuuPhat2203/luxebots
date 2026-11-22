@@ -5,18 +5,18 @@
  * its flows, its log (search), the agents' memory of it, the chat apps' bots.
  */
 
-import { realpathSync, unlinkSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { CREW } from "../agents.ts";
 import { isAbort } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { isCodex } from "../codex.ts";
-import { errorText, isFile, pyRepr, pyReprJson } from "../compat.ts";
+import { errorText, pyRepr, pyReprJson } from "../compat.ts";
 import type { Context } from "../context.ts";
 import { asEffort, CODER_ROLES, describe, EFFORTS, Role, type Toolkit } from "../domain.ts";
 import { FILE, Flow } from "../flow.ts";
-import { memoryFile, memoryFiles, projectDir } from "../home.ts";
+import { memoryFiles, projectDir, removeMemoryFile } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { ASK_ONLY } from "../lobby.ts";
 import type { Graph } from "../memory.ts";
@@ -134,6 +134,9 @@ export function refusal(said: string): string | null {
 
 /** A command that needs what a company server does not hold. */
 const unavailable = (cmd: string): string => `${cmd} is not available on a company server yet`;
+
+/** What `/memory` says where the project's files are on the server's disk, not here. */
+const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";
 
 /** What `/learn` asks of the chat's developer, which has the conversation in its session. */
 const LEARN =
@@ -510,15 +513,10 @@ export class Commands {
     // ponytail: ASCII digits only; Python's `\d` and int() also take other Unicode digits
     const fact = /^#?([0-9]+)$/.exec(rest);
     if (sub === "rm" && !fact) {
-      if (this.repo === null) {
-        return "the agents' memory is on the server here: read and edit it in the web UI";
-      }
-      const file = memoryFile(this.repo, rest);
-      if (file === null || !isFile(file)) {
-        return `no memory file ${pyRepr(rest)} (/memory lists them)`;
-      }
-      unlinkSync(file);
-      return `deleted ${path.basename(file)}`;
+      if (this.repo === null) return ON_SERVER;
+      return removeMemoryFile(this.repo, rest) === "deleted"
+        ? `deleted ${rest}`
+        : `no memory file ${pyRepr(rest)} (/memory lists them)`;
     }
     if (g === null && arg.trim()) return "memory is not available here";
     if (sub === "rm" && g) {
@@ -545,7 +543,7 @@ export class Commands {
     if (arg.trim() && g) return g.human.show(arg);
     if (this.repo === null) {
       if (g) return g.human.overview();
-      return "the agents' memory is on the server here: read and edit it in the web UI";
+      return ON_SERVER;
     }
     const files = memoryFiles(this.repo);
     if (g === null && files.length === 0) {

@@ -134,12 +134,11 @@ interface LobbyOptions {
   onTrace?: Hear | null;
   /** The human's words in a chat (a `said` fact quotes them). */
   said?: ((chat: string) => string) | null;
+  /** The mailbox whose agent answers mail questions; null: none. */
+  inbox?: Inbox | null;
 }
 
 export class Lobby {
-  /** Mail questions go to the inbox's agent once the server has one (`useInbox`). */
-  private inbox: Inbox | null = null;
-
   private readonly orch: Orchestrator;
   private readonly brain: Brain;
   private readonly sessions: SessionStore;
@@ -151,6 +150,8 @@ export class Lobby {
   private readonly settings: Settings;
   private readonly roster: Roster;
   private readonly memory: Graph | null;
+  /** Mail questions go to the inbox's agent (null: this install has none). */
+  private readonly inbox: Inbox | null;
   /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
   private readonly turns = new Map<string, Lock>();
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
@@ -175,11 +176,7 @@ export class Lobby {
     this.settings = opts.settings;
     this.roster = opts.roster;
     this.memory = opts.memory;
-  }
-
-  /** The server's inbox, which exists only after the projects (null: none). */
-  useInbox(inbox: Inbox | null): void {
-    this.inbox = inbox;
+    this.inbox = opts.inbox ?? null;
   }
 
   /**

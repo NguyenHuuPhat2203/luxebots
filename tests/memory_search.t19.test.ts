@@ -1,44 +1,17 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import { Context } from "../src/context.ts";
-import { newBrainResult, Role } from "../src/domain.ts";
-import { Lobby } from "../src/lobby.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
-import { newProject, type Project, WebHumanChannel } from "../src/ui/project.ts";
-import { createApp } from "../src/ui/server.ts";
-import { UiLog } from "../src/uilog.ts";
-import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
 
 /** The server over a bare project in a temp folder. */
 async function client() {
-  const tmp = tmpDir();
   const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "" }));
-  const sessions = new InMemorySessionStore();
-  const log = new UiLog(path.join(tmp, "e.db"));
-  const channel = new WebHumanChannel(log);
-  const deps = projectDeps();
-  const orch = new Orchestrator(
-    new EventStore(path.join(tmp, "e.db")),
-    brain,
-    sessions,
-    channel,
-    { [Role.SOFTWARE_ENGINEER]: tmp },
-    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), ...deps },
-  );
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
-    ...deps,
-    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
-  });
-  const context = new Context(sessions, log, brain, channel, orch.background);
-  const project: Project = newProject({ repo: tmp, orch, lobby, context, log, channel, ...deps });
-  const server = await startServer(createApp(project, new FakeAuth(), brain, tmp));
+  const { app, project } = personalApp(tmpDir(), brain);
+  const server = await startServer(app);
   const send = (method: string, route: string, body?: unknown) =>
     fetch(server.url + route, {
       method,
@@ -115,10 +88,10 @@ test("test_search_and_memory_commands_answer_in_the_chat", async () => {
       await say(text);
     }
     const [listed, refused, deleted, empty] = (await notes()).slice(2);
-    const link = listed.split("\n")[1];
+    const link = listed.split("\n").at(-1) ?? ""; // the graph's overview, then the files
     assert.ok(link.startsWith("- [topic.md](file:///") && link.endsWith("/memory/topic.md)"));
     assert.ok(refused.startsWith("no memory file '../topic.md'") && deleted === "deleted topic.md");
-    assert.ok(empty.startsWith("no memory yet"));
+    assert.ok(empty.startsWith("memory: nothing recorded yet")); // the project's graph is there, empty
   } finally {
     await server.close();
   }

@@ -49,7 +49,7 @@ Feature nào có `waiting` (kể cả cổng change) thì phiếu duyệt (AskCa
 ## Sửa spec/plan tại cổng
 
 `AskHuman.data` mang object; card có nút `edit` (JSON).
-Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của agent (plan được validate ở server, 400 nếu sai).
+Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của agent (plan được validate ở server, 400 nếu sai). `gate` thiếu hoặc không phải tên cổng trong body của `POST /api/features/<id>/decide` cũng là 400 (`invalid gate: …`), không còn 500.
 
 ## Sự kiện có cấu trúc, không đọc chữ
 

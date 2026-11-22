@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
+import { home } from "../src/home.ts";
 import { ChatBridge, type Hub } from "../src/ui/chat_bridge.ts";
 import { refusal } from "../src/ui/commands.ts";
-import { buildProject } from "../src/ui/project.ts";
-import { createApp, type MakeChats } from "../src/ui/server.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
-import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { chatsOf, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -63,22 +62,23 @@ class LoggingOut extends FakeAuth {
 /** The two built-in apps and a third, made at the one place that builds them. */
 async function withThree() {
   const dir = tmpDir();
-  const repo = path.join(dir, "repo");
-  mkdirSync(repo, { recursive: true });
-  const home = path.join(dir, "home");
-  mkdirSync(home, { recursive: true });
   // the owner is allowed in Telegram (user 42) and Matrix (user 7)
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
-  writeFileSync(path.join(home, "matrix.json"), JSON.stringify({ token: "t", allow: ["7"] }));
+  writeFileSync(path.join(home(), "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
+  writeFileSync(path.join(home(), "matrix.json"), JSON.stringify({ token: "t", allow: ["7"] }));
   const brain = new FakeBrain();
-  const project = buildProject(repo, brain, home);
+  const two = chatsOf(brain);
   let apps: ReadonlyMap<string, ChatBridge<string | number>> = new Map();
-  const chats: MakeChats = (hub, note) => {
-    const two = chatsFor(home, brain)(hub, note);
-    apps = new Map([...two.apps, ["matrix", new Matrix(home, hub)]]);
-    return { ...two, apps };
+  const bots = (hub: Hub) => {
+    const made = [...two.bots(hub), new Matrix(home(), hub)];
+    apps = new Map(made.map((b) => [b.name, b]));
+    return made;
   };
-  const server = await startServer(createApp(project, new LoggingOut(), brain, home, null, chats));
+  const { app, project } = personalApp(dir, brain, {
+    inbox: two.inbox,
+    bots,
+    auth: new LoggingOut(),
+  });
+  const server = await startServer(app);
   const lobby = (text: string, chat = "") =>
     fetch(`${server.url}/api/lobby`, {
       method: "POST",
@@ -247,11 +247,8 @@ test("test_search_token_from_the_editor_runs_the_search", async () => {
 
 test("test_a_chat_app_chat_only_loses_the_commands_that_take_a_bot_token", async () => {
   const dir = tmpDir();
-  const home = path.join(dir, "home");
-  mkdirSync(path.join(dir, "repo"), { recursive: true });
-  mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
-  const p = buildProject(path.join(dir, "repo"), new FakeBrain(), home);
+  writeFileSync(path.join(home(), "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
+  const p = personalApp(dir, new FakeBrain()).project;
   const ran: string[] = [];
   const hub: Hub = {
     current: () => p,
@@ -266,7 +263,7 @@ test("test_a_chat_app_chat_only_loses_the_commands_that_take_a_bot_token", async
     call: async () => ({ username: "b" }),
     download: async () => new Uint8Array(),
   };
-  const tg = new TelegramChat(home, hub, () => bot);
+  const tg = new TelegramChat(home(), hub, () => bot);
   const said = (text: string) =>
     tg.handle({ message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text } });
   await said("/learn token rotation");

@@ -1,49 +1,25 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync } from "node:fs";
-import path from "node:path";
+import { realpathSync } from "node:fs";
 import { mock, test } from "node:test";
 import { sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { Context } from "../src/context.ts";
-import { newBrainResult, Role } from "../src/domain.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
-import { Lobby } from "../src/lobby.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
 import type { ChatBridge } from "../src/ui/chat_bridge.ts";
 import { images } from "../src/ui/editor_chat.ts";
-import { buildProject, newProject, WebHumanChannel } from "../src/ui/project.ts";
-import { createApp, type MakeChats } from "../src/ui/server.ts";
-import { UiLog } from "../src/uilog.ts";
-import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
+import { personalApp, startServer, tmpDir } from "./helpers.ts";
 
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
 
 /** The effort the lobby's developer runs with when the web request names `effort`. */
 async function developerEffort(effort: unknown): Promise<string> {
-  const dir = realpathSync.native(tmpDir());
-  mkdirSync(dir, { recursive: true });
   const brain = new FakeBrain(
     newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
     newBrainResult({ session_id: "s-dev", text: "sure" }),
   );
-  const sessions = new InMemorySessionStore();
-  const log = new UiLog(path.join(dir, "e.db"));
-  const channel = new WebHumanChannel(log);
-  const deps = projectDeps();
-  const orch = new Orchestrator(
-    new EventStore(path.join(dir, "e.db")),
-    brain,
-    sessions,
-    channel,
-    { [Role.SOFTWARE_ENGINEER]: dir },
-    deps,
-  );
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, deps);
-  const context = new Context(sessions, log, brain, channel, orch.background);
-  const project = newProject({ repo: dir, orch, lobby, context, log, channel, ...deps });
-  const server = await startServer(createApp(project, new FakeAuth(), brain, dir));
+  const { app, project } = personalApp(realpathSync.native(tmpDir()), brain);
+  const server = await startServer(app);
   try {
     const res = await fetch(`${server.url}/api/lobby`, {
       method: "POST",
@@ -51,7 +27,7 @@ async function developerEffort(effort: unknown): Promise<string> {
       body: JSON.stringify({ text: "hi", effort }),
     });
     assert.equal(res.status, 200);
-    await orch.waitIdle();
+    await project.orch.waitIdle();
   } finally {
     await server.close();
   }
@@ -65,13 +41,8 @@ test("test_a_web_request_naming_an_effort_that_does_not_exist_leaves_it_to_the_r
 });
 
 async function personalServer() {
-  const dir = realpathSync.native(tmpDir());
-  const repo = path.join(dir, "repo");
-  mkdirSync(repo, { recursive: true });
-  const home = path.join(dir, "home");
-  const brain = new FakeBrain();
-  const project = buildProject(repo, brain, home);
-  const server = await startServer(createApp(project, new FakeAuth(), brain, home));
+  const { app, project } = personalApp(realpathSync.native(tmpDir()), new FakeBrain());
+  const server = await startServer(app);
   return { project, server };
 }
 
@@ -122,23 +93,19 @@ test("test_a_lobby_request_without_text_is_a_400_not_the_word_undefined", async 
 });
 
 test("test_a_bot_that_dies_leaves_its_error_in_the_log", async () => {
-  const dir = realpathSync.native(tmpDir());
-  const home = path.join(dir, "home");
   const brain = new FakeBrain();
-  const project = buildProject(path.join(dir, "repo"), brain, home);
   const boom = new Error("bot died");
-  // only `run` is read here: the other bot idles
-  const dies = { run: async () => Promise.reject(boom) } as unknown as ChatBridge<number>;
-  const idles = { run: async () => {} } as unknown as ChatBridge<string>;
-  const chats: MakeChats = (_hub, note) => ({
-    inbox: new Inbox(home, brain, note),
-    apps: new Map<string, ChatBridge<string | number>>([
-      ["telegram", dies],
-      ["discord", idles],
-    ]),
-  });
+  // only `name` and `run` are read here: the other bot idles
+  const dies = {
+    name: "telegram",
+    run: async () => Promise.reject(boom),
+  } as unknown as ChatBridge<number>;
+  const idles = { name: "discord", run: async () => {} } as unknown as ChatBridge<string>;
   const logged = mock.method(console, "error", () => {});
-  const app = createApp(project, new FakeAuth(), brain, home, null, chats);
+  const { app } = personalApp(tmpDir(), brain, {
+    inbox: (note) => new Inbox(home(), brain, note),
+    bots: () => [dies, idles],
+  });
   try {
     await app.start();
     await sleep(20);

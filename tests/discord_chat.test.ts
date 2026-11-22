@@ -10,8 +10,8 @@ import { INBOX_CHAT } from "../src/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
-import { buildProject, type Project } from "../src/ui/project.ts";
-import { tmpDir } from "./helpers.ts";
+import type { Project } from "../src/ui/project.ts";
+import { personalApp, tmpDir } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Discord payloads are JSON, read by key
@@ -160,8 +160,7 @@ async function settle(dc: DiscordProbe): Promise<void> {
 }
 
 function repoProject(dir: string, brain: FakeBrain): Project {
-  mkdirSync(path.join(dir, "repo"), { recursive: true });
-  return buildProject(path.join(dir, "repo"), brain, path.join(dir, "home"));
+  return personalApp(dir, brain).project;
 }
 
 test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {

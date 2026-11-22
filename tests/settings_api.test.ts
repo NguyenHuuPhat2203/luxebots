@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { KEY_ENV } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { buildProject } from "../src/ui/project.ts";
-import { createApp } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
-import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { chatsOf, companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -24,26 +21,19 @@ const post = (url: string, route: string, body: unknown, headers: Record<string,
 const get = async (url: string, route: string) => (await (await fetch(url + route)).json()) as Json;
 
 async function personal() {
-  const dir = tmpDir();
-  const repo = path.join(dir, "repo");
-  mkdirSync(repo, { recursive: true });
-  const home = path.join(dir, "home");
   const brain = new FakeBrain();
-  const project = buildProject(repo, brain, home);
   const auth = new FakeAuth();
-  const server = await startServer(
-    createApp(project, auth, brain, home, null, chatsFor(home, brain)),
-  );
+  const { project, app } = personalApp(tmpDir(), brain, { ...chatsOf(brain), auth });
+  const server = await startServer(app);
   return { project, auth, server };
 }
 
 /** A company server with an admin and a plain user. */
 async function company() {
-  const home = path.join(tmpDir(), "home");
-  const users = new Users(path.join(home, "users.json"));
+  const users = new Users(path.join(tmpDir(), "users.json"));
   const admin = { authorization: `Bearer ${users.add("alice", true)}` };
   const plain = { authorization: `Bearer ${users.add("bob", false)}` };
-  const server = await startServer(createApp(null, new FakeAuth(), new FakeBrain(), home, users));
+  const server = await startServer(companyApp(users).app);
   return { server, admin, plain };
 }
 

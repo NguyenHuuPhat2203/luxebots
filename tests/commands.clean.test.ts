@@ -12,11 +12,9 @@ import type { Roster } from "../src/roster.ts";
 import type { Settings } from "../src/settings.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { ADMIN, COMMANDS, Commands, HELP, refusal } from "../src/ui/commands.ts";
-import { buildProject } from "../src/ui/project.ts";
-import { createApp } from "../src/ui/server.ts";
 import type { BotApi } from "../src/ui/telegram_chat.ts";
 import { Users } from "../src/users.ts";
-import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { chatsOf, companyApp, personalApp, startServer, tmpDir } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
@@ -55,9 +53,8 @@ class FakeBot implements BotApi {
 
 test("test_a_key_or_slack_url_typed_in_a_chat_app_is_refused_and_never_kept", async () => {
   const dir = tmpDir();
-  mkdirSync(path.join(dir, "repo"), { recursive: true });
   const brain = new FakeBrain();
-  const p = buildProject(path.join(dir, "repo"), brain, path.join(dir, "home"));
+  const p = personalApp(dir, brain).project;
   const home = path.join(dir, "tg");
   mkdirSync(home, { recursive: true });
   writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow: [ME] }));
@@ -95,24 +92,18 @@ test("test_help_is_built_from_the_table_and_the_table_is_served", async () => {
   assert.ok(ADMIN.every((cmd) => COMMANDS.some(([n]) => n === cmd)));
 
   const dir = tmpDir();
-  const repo = path.join(dir, "repo");
-  mkdirSync(repo, { recursive: true });
-  const home = path.join(dir, "home");
   const brain = new FakeBrain();
-  const project = buildProject(repo, brain, home);
-  const server = await startServer(
-    createApp(project, new FakeAuth(), brain, home, null, chatsFor(home, brain)),
-  );
+  const { app } = personalApp(dir, brain, chatsOf(brain));
+  const server = await startServer(app);
   try {
     assert.deepEqual(await (await fetch(`${server.url}/api/commands`)).json(), COMMANDS);
   } finally {
     await server.close();
   }
   // signed in only, like the other routes
-  const root = path.join(tmpDir(), "home");
-  const users = new Users(path.join(root, "users.json"));
+  const users = new Users(path.join(tmpDir(), "users.json"));
   users.add("alice", true);
-  const company = await startServer(createApp(null, new FakeAuth(), new FakeBrain(), root, users));
+  const company = await startServer(companyApp(users).app);
   try {
     assert.equal((await fetch(`${company.url}/api/commands`)).status, 401);
   } finally {

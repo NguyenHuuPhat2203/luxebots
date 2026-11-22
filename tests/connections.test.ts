@@ -6,9 +6,8 @@ import { FakeBrain } from "../src/brain.ts";
 import { OSError } from "../src/compat.ts";
 import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type RestApi } from "../src/ui/discord_chat.ts";
-import { buildProject } from "../src/ui/project.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
-import { tmpDir } from "./helpers.ts";
+import { personalApp, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API and Discord payloads are JSON, read by key
 type Json = Record<string, any>;
@@ -26,8 +25,7 @@ interface App {
 }
 
 function hubOf(dir: string, count: { n: number }): Hub {
-  mkdirSync(path.join(dir, "repo"), { recursive: true });
-  const p = buildProject(path.join(dir, "repo"), new FakeBrain(), path.join(dir, "home"));
+  const p = personalApp(dir, new FakeBrain()).project;
   return {
     current: () => p,
     projects: () => [p],

@@ -3,17 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import { Context } from "../src/context.ts";
-import { newBrainResult, Role } from "../src/domain.ts";
-import { Lobby } from "../src/lobby.ts";
-import { Graph, Who } from "../src/memory.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
-import { EventStore } from "../src/orchestrator/store.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
-import { newProject, WebHumanChannel } from "../src/ui/project.ts";
-import { createApp } from "../src/ui/server.ts";
-import { UiLog } from "../src/uilog.ts";
-import { FakeAuth, projectDeps, startServer, tmpDir } from "./helpers.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { type Graph, Who } from "../src/memory.ts";
+import { personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -21,15 +13,8 @@ type Json = Record<string, any>;
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
-function graph(tmp: string): Graph {
-  const repo = path.join(tmp, "repo");
-  mkdirSync(path.join(repo, "src"), { recursive: true });
-  writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  return new Graph(path.join(tmp, "memory.db"), repo, null);
-}
-
-function seeded(tmp: string): Graph {
-  const g = graph(tmp);
+/** The facts of these tests: a feature, a rejected change, two things the agents learned. */
+function seed(g: Graph): void {
   g.harness.feature(A, "Export PDF", "export the report as PDF");
   g.harness.planned(A, [["api", "software-engineer", ["src/api.py"]]]);
   g.harness.decided(
@@ -52,33 +37,19 @@ function seeded(tmp: string): Graph {
     ["vendor API"],
     "inferred",
   );
-  return g;
 }
 
-/** The server over a project whose memory graph is `seeded`. */
+/** The server over a project whose memory graph is `seed`ed. */
 async function memoryClient() {
   const tmp = tmpDir();
-  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "" }));
-  const sessions = new InMemorySessionStore();
-  const log = new UiLog(path.join(tmp, "e.db"));
-  const channel = new WebHumanChannel(log);
   const repo = path.join(tmp, "repo");
-  const deps = { ...projectDeps(), memory: seeded(tmp) };
-  const orch = new Orchestrator(
-    new EventStore(path.join(tmp, "e.db")),
-    brain,
-    sessions,
-    channel,
-    { [Role.SOFTWARE_ENGINEER]: repo },
-    { onTrace: (fid, role, ev) => channel.trace(fid, role, ev), ...deps },
-  );
-  const lobby = new Lobby(orch, brain, sessions, channel, orch.background, {
-    ...deps,
-    onTrace: (fid, role, ev) => channel.trace(fid, role as Role, ev),
-  });
-  const context = new Context(sessions, log, brain, channel, orch.background);
-  const project = newProject({ repo, orch, lobby, context, log, channel, ...deps });
-  return startServer(createApp(project, new FakeAuth(), brain, tmp));
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
+  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "" }));
+  const { app, project } = personalApp(tmp, brain);
+  assert.ok(project.memory);
+  seed(project.memory);
+  return startServer(app);
 }
 
 test("test_the_memory_command_shows_forgets_and_exports", async () => {

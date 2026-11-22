@@ -135,8 +135,14 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { pinned: true });
-  orch.useEditor((chat) => (chat === "vscode:1" ? kit : NO_TOOLS));
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    {},
+    { pinned: true, editorKit: (chat) => (chat === "vscode:1" ? kit : NO_TOOLS) },
+  );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   await lobby.say("build a login API", { chat: "vscode:1", kit }).promise;

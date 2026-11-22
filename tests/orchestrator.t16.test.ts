@@ -414,8 +414,16 @@ test("test_agents_use_the_tools_of_where_their_request_came_from", async () => {
   );
   const human = new FakeHumanChannel();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {});
-  orch.useEditor((chat) => (chat === "vscode:1" ? kit : null));
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    {},
+    {
+      editorKit: (chat) => (chat === "vscode:1" ? kit : null),
+    },
+  );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
   await lobby.say("build a login API", { chat: "vscode:1", kit }).promise;

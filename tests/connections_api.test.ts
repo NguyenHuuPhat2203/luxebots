@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { Lines } from "../src/ui/lines.ts";
-import { buildProject } from "../src/ui/project.ts";
-import { createApp } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
-import { chatsFor, FakeAuth, startServer, tmpDir } from "./helpers.ts";
+import { chatsOf, companyApp, personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -20,15 +17,9 @@ const post = (url: string, route: string, body: unknown) =>
   });
 
 async function personal() {
-  const dir = tmpDir();
-  const repo = path.join(dir, "repo");
-  mkdirSync(repo, { recursive: true });
-  const home = path.join(dir, "home");
   const brain = new FakeBrain();
-  const project = buildProject(repo, brain, home);
-  const server = await startServer(
-    createApp(project, new FakeAuth(), brain, home, null, chatsFor(home, brain)),
-  );
+  const { project, app } = personalApp(tmpDir(), brain, chatsOf(brain));
+  const server = await startServer(app);
   return { project, server };
 }
 
@@ -101,10 +92,9 @@ test("test_unknown_app_and_a_bad_body_are_refused", async () => {
 });
 
 test("test_a_company_server_has_no_connections", async () => {
-  const home = path.join(tmpDir(), "home");
-  const users = new Users(path.join(home, "users.json"));
+  const users = new Users(path.join(tmpDir(), "users.json"));
   const key = users.add("alice", true);
-  const server = await startServer(createApp(null, new FakeAuth(), new FakeBrain(), home, users));
+  const server = await startServer(companyApp(users).app);
   try {
     const h = { authorization: `Bearer ${key}` };
     assert.equal((await fetch(`${server.url}/api/connections`, { headers: h })).status, 404);
