@@ -10,7 +10,7 @@
   --fg: #17222d; --muted: #4f5e6b; --dim: #6a7783;
   --accent: #ffc531; --accent-fg: #2b1d00; --accent-ink: #8a5a00;
   --paper: #fff3c4; --paper-2: #ffe9a0; --paper-ink: #2b2206; --paper-muted: #6b5a22; --paper-line: #e8cf78;
-  --success: #15924b; --warning: #a36500; --danger: #d6363c;
+  --success: #15924b; --warning: #a36500; --danger: #d6363c; --danger-ink: #a8262c;
   --blue: #2472e0; --yellow: #a67c00; --green: #15924b; --pink: #d83a82; --cyan: #0a8fa1; --orange: #dd6410;
   --add-bg: #e3fbe9; --add-fg: #14532d; --del-bg: #ffe9e7; --del-fg: #82071e; --hunk-bg: #dff1ff; --hunk-fg: #0550ae;
   --pill-bg: #eaf1f6;
@@ -32,7 +32,7 @@
   --border: #2e3948; --border2: #435062;
   --fg: #eef2f6; --muted: #a9b4c0; --dim: #8894a2;
   --accent: #ffcb47; --accent-fg: #241800; --accent-ink: #ffcb47;
-  --success: #63d08c; --warning: #f0b445; --danger: #ff8078;
+  --success: #63d08c; --warning: #f0b445; --danger: #ff8078; --danger-ink: #a8262c; /* the slip stays yellow at dusk: its ink stays dark */
   --blue: #74b0ff; --yellow: #ecc94b; --green: #63d08c; --pink: #ff8fc0; --cyan: #4fd1dc; --orange: #ffa262;
   --add-bg: rgba(63,185,80,.16); --add-fg: #b4ecc1; --del-bg: rgba(248,81,73,.16); --del-fg: #fbc9c5; --hunk-bg: rgba(122,176,245,.14); --hunk-fg: #a9c9f5;
   --pill-bg: rgba(255,255,255,.07);
@@ -261,7 +261,7 @@ button:disabled { cursor: default; opacity: .45; }
 .ask .picks li.cur { background: var(--paper-2); }
 .ask .picks:focus-visible { outline: 1px solid var(--paper-line); outline-offset: 2px; border-radius: var(--r-sm); }
 .ask .ask-reject { width: 100%; margin-top: var(--s-2); background: var(--paper-2); color: var(--paper-ink); border-color: var(--paper-line); }
-.ask-err { color: color-mix(in srgb, var(--danger) 70%, #000); font-size: var(--t-label); margin: calc(-1 * var(--s-2)) 0 var(--s-3); } /* the slip stays yellow at dusk, so --danger is darkened to read on it */
+.ask-err { color: var(--danger-ink); font-size: var(--t-label); margin: calc(-1 * var(--s-2)) 0 var(--s-3); }
 .ask-qs { margin: var(--s-2) 0 0; padding: var(--s-2) 0 0 1.4em; border-top: 1px solid var(--paper-line); display: grid; gap: var(--s-2); font-size: var(--t-label); color: var(--paper-ink); }
 .ask-qs li > span:first-child { display: block; margin-bottom: 4px; }
 .ask-opts { display: flex; flex-wrap: wrap; gap: 6px; }

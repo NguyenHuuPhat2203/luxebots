@@ -7,7 +7,7 @@ import { GateHead, GateShots, shotsOf } from "./GateRecord";
  *  picked; a different pick goes out as the question's `answer`. The decision is a two-option
  *  picker (click, or ↑↓ + Enter when it has focus); Reject asks what to change (Enter sends,
  *  Esc goes back). The slip is stamped only once the server took the decision: when it refuses
- *  (`onDecide` says false) the editor stays open as it was, to correct and send again.
+ *  (`onDecide` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and send again.
  *  In the transcript the gate is a GateRecord. */
 type Question = { question: string; options: string[]; recommended: number; answer?: string };
 
@@ -16,7 +16,8 @@ export default function AskCard(p: {
   fid?: string; // shown when the slip is docked for a feature other than the open one
   text: string;
   data?: object | null;
-  onDecide: (approved: boolean, reason: string, output?: object) => Promise<boolean>;
+  /** Resolves null when the server took the decision, else the reason it refused. */
+  onDecide: (approved: boolean, reason: string, output?: object) => Promise<string | null>;
 }) {
   const [reason, setReason] = useState("");
   const qs: Question[] = p.gate === "spec" ? ((p.data as { questions?: Question[] } | null)?.questions ?? []) : [];
@@ -33,6 +34,7 @@ export default function AskCard(p: {
   }, []);
   const [done, setDone] = useState<null | boolean>(null);
   const [sending, setSending] = useState(false); // the decision is on its way: a second click waits
+  const [refused, setRefused] = useState(""); // why the server kept the last decision, until the next try
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null); // null = not editing
   const parsed = (() => {
@@ -48,10 +50,12 @@ export default function AskCard(p: {
     const answered = picked.some((x, i) => x !== qs[i].recommended)
       ? { ...p.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
       : undefined;
+    setRefused("");
     setSending(true);
-    const taken = await p.onDecide(a, a ? "" : reason.trim(), a ? (parsed ?? answered) : undefined);
+    const error = await p.onDecide(a, a ? "" : reason.trim(), a ? (parsed ?? answered) : undefined);
     setSending(false);
-    if (taken) setDone(a);
+    if (error === null) setDone(a);
+    else setRefused(error);
   };
   const choose = (i: number) => (i === 0 ? parsed !== null && go(true) : setRejecting(true));
   const options = [edit !== null ? "Approve edited" : "Approve", "Reject"];
@@ -70,6 +74,7 @@ export default function AskCard(p: {
         <textarea className={`ask-edit${parsed === null ? " bad" : ""}`} value={edit} onChange={(e) => setEdit(e.target.value)} aria-label="Edited JSON" />
       ))}
       {parsed === null && <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>}
+      {refused && <div className="ask-err" role="alert">{refused}</div>}
       {open && seen && <GateShots seen={seen} />}
       {open && done === null && p.data && editable && (
         <div className="ask-row">

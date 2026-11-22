@@ -126,10 +126,10 @@ export async function loadHistory(loaded: Set<string>, channel: string, get: typ
 export type Note = { id: number; feature_id: string; text: string; at: number };
 export const isNote = (m: Msg): m is Msg & Note => m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
 
-/** 12000 → `12s`, 125000 → `2m05s`, 119600 → `2m00s`: the one duration format. */
+/** 12000 → `12s`, 75000 → `1m15s`, 119600 → `2m00s`: the one duration format (whole seconds first, so `1m60s` cannot happen). */
 export const fmtSecs = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
-  return s < 100 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 };
 
 /** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line. */

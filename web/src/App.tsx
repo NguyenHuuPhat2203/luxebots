@@ -79,11 +79,12 @@ export default function App(p: { status: StatusBody | null }) {
   const { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } = useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
   const gate = asks.find((g) => g.f.id === front) ?? asks[0];
 
-  /** Whether the server took the decision; when it did not, its reason is a line in the open chat and the slip stays as it was. */
+  /** Null when the server took the decision, else its reason: the slip shows it, and so does a line in the open chat. */
   const decide = (fid: string, m: Extract<Msg, { type: "ask" }>) => async (approved: boolean, reason: string, output?: object) => {
     const r = await post(`/api/features/${fid}/decide`, { gate: m.gate, task_id: m.task_id, approved, reason: reason || undefined, output });
-    if (!r.ok) local(r.error);
-    return r.ok;
+    if (r.ok) return null;
+    local(r.error);
+    return r.error;
   };
 
   // Local-only feedback (never persisted): e.g. a 409 from the server.
@@ -153,7 +154,7 @@ export default function App(p: { status: StatusBody | null }) {
           </div>
         )}
         <p className="sr-only" role="status">{gate ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you` : ""}</p>
-        <Log items={items} steps={steps} tasks={tasks} results={results} slips={slips} jump={jump} onJumped={clearJump} />
+        <Log key={selected} items={items} steps={steps} tasks={tasks} results={results} slips={slips} jump={jump} onJumped={clearJump} />
         <Composer features={features.map((f) => f.id)} waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))} onSend={send} onOpen={open} />
       </aside>
     </div>
