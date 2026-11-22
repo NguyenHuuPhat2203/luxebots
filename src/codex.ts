@@ -17,7 +17,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { abortable } from "./aio.ts";
-import { Brain, BrainError, effortOf, resultEvent, SNIPPET } from "./brain.ts";
+import {
+  Brain,
+  BrainError,
+  effortOf,
+  resultEvent,
+  runCost,
+  SNIPPET,
+  Unsupported,
+} from "./brain.ts";
 import { errorText, which } from "./compat.ts";
 import {
   type BrainRequest,
@@ -27,7 +35,6 @@ import {
   newBrainRequest,
   newBrainResult,
   newTraceEvent,
-  type RunCost,
   type Trace,
   type Usage,
 } from "./domain.ts";
@@ -35,6 +42,14 @@ import { launch, stop } from "./proc.ts";
 
 const PREFIX = "codex:";
 const TAIL = 800;
+const NO_USAGE: Usage = {
+  input: 0,
+  cache_read: 0,
+  cache_write: 0,
+  cache_write_1h: 0,
+  output: 0,
+  context: 0,
+};
 
 /** `codex` = Codex's default model; `codex:<name>` picks the model `<name>`. */
 export function isCodex(model: string): boolean {
@@ -81,10 +96,12 @@ export class CodexBrain extends Brain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (this.command[0] === "")
-      throw new BrainError("codex: the codex CLI is not installed (not on PATH)");
+      throw new Unsupported("codex: the codex CLI is not installed (not on PATH)");
     const writing = request.tools.filter((t) => FILE_WRITERS.has(t) || t === "Bash").sort();
     if (writing.length > 0) {
-      throw new BrainError(`codex runs read-only roles here; the role needs ${writing.join(", ")}`);
+      throw new Unsupported(
+        `codex runs read-only roles here; the role needs ${writing.join(", ")}`,
+      );
     }
     const sid = request.session_id ?? "";
     const resume = sid.startsWith(PREFIX) ? sid.slice(PREFIX.length) : null;
@@ -207,7 +224,7 @@ class Run {
   private failed: string | null = null;
   private lastError = "";
   private done = false;
-  private usage: Partial<Usage> = {};
+  private usage: Usage | null = null; // null: no turn completed
   private readonly trace: Trace;
   private readonly structured: boolean;
 
@@ -314,16 +331,7 @@ class Run {
         error = `codex returned no JSON: ${this.text.slice(0, SNIPPET)}`;
       }
     }
-    const tokens =
-      (this.usage.input ?? 0) + (this.usage.cache_read ?? 0) + (this.usage.output ?? 0);
-    const cost: RunCost = {
-      cost_usd: 0.0, // a ChatGPT plan reports no price
-      tokens,
-      duration_ms: ms,
-      context_tokens: 0,
-      output_tokens: this.usage.output ?? 0,
-      is_error: error !== null,
-    };
+    const cost = runCost(this.usage ?? NO_USAGE, 0.0, ms, error !== null); // a ChatGPT plan reports no price
     let shown: string | null = null;
     if (error) shown = error;
     else if (structured !== null) shown = describe(structured);
@@ -334,7 +342,7 @@ class Run {
       structured,
       is_error: error !== null,
       error,
-      usage: this.usage,
+      usage: this.usage ?? {},
     });
   }
 }
@@ -366,7 +374,7 @@ export class WithCodex extends Brain {
       req = { ...request, session_id: null };
     }
     if (!use) return await this.main.run(req, trace, signal);
-    if (this.codex === null) throw new BrainError("Codex is not available on this server");
+    if (this.codex === null) throw new Unsupported("Codex is not available on this server");
     return await this.codex.run(req, trace, signal);
   }
 }

@@ -13,12 +13,18 @@ import {
   type RunCost,
   type Trace,
   type TraceEvent,
+  type Usage,
 } from "./domain.ts";
 import { EFFORTS } from "./settings.ts";
 
 /** Provider failed to produce any result (crash, auth, no CLI). */
 export class BrainError extends Error {
   override name = "BrainError";
+}
+
+/** A request this provider can never serve here (no CLI, a role it may not run): retrying changes nothing. */
+export class Unsupported extends Error {
+  override name = "Unsupported";
 }
 
 /** The reasoning effort a request names, if it is one both providers take; else none. */
@@ -78,6 +84,23 @@ export function costLine(c: Pick<RunCost, "cost_usd" | "tokens" | "duration_ms">
   const cost = pyRound(c.cost_usd, 3).toFixed(3);
   const tokens = pyRound(c.tokens / 1000, 1).toFixed(1);
   return `$${cost}  ${tokens}k tok  ${Math.floor(c.duration_ms / 1000)}s`;
+}
+
+/** The cost record of a run, for Claude and Codex alike, from the tokens it used. */
+export function runCost(
+  usage: Usage,
+  cost_usd: number,
+  duration_ms: number,
+  is_error: boolean,
+): RunCost {
+  return {
+    cost_usd,
+    tokens: usage.input + usage.cache_read + usage.cache_write + usage.output,
+    duration_ms,
+    context_tokens: usage.context, // the last call's prompt: what an editor shows as used
+    output_tokens: usage.output,
+    is_error,
+  };
 }
 
 /**

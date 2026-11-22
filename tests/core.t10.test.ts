@@ -118,3 +118,16 @@ test("test_plan_agent_turns_invalid_plan_into_agent_error", async () => {
     (e) => e instanceof AgentError && /invalid plan/.test(e.message),
   );
 });
+
+test("test_a_plan_with_a_missing_key_is_an_invalid_plan_agent_error", async () => {
+  const agent = new TechLeadAgent(
+    new FakeBrain(
+      newBrainResult({ session_id: "s", text: "", structured: { tasks: [{ id: "a" }] } }),
+    ),
+    new InMemorySessionStore(),
+  );
+  await assert.rejects(
+    agent.run(newTask({ feature_id: "F", instruction: "plan", cwd: "." })),
+    (e) => e instanceof AgentError && /invalid plan: missing role/.test(e.message),
+  );
+});

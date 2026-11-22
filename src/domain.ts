@@ -4,9 +4,9 @@
  * from `node:crypto`.
  */
 import { randomBytes } from "node:crypto";
-import { KeyError, pyRepr, ValueError } from "./compat.ts";
+import { pyRepr, ValueError } from "./compat.ts";
 
-/** `Enum(x)`: the member whose value is `x`, or ValueError like Python's. */
+/** The member of `values` whose value is `x`; a ValueError names `kind` when there is none. */
 function member<T extends string>(kind: string, values: Record<string, T>, x: unknown): T {
   const found = Object.values(values).find((v) => v === x);
   if (found === undefined) {
@@ -33,7 +33,7 @@ export const Role = {
 } as const;
 export type Role = (typeof Role)[keyof typeof Role];
 
-/** `Role(x)`: throws ValueError for a string that is no role. */
+/** `x` as a Role; a ValueError for a string that is no role. */
 export function asRole(x: unknown): Role {
   return member("Role", Role, x);
 }
@@ -485,7 +485,7 @@ export function newPlanTask(
 }
 
 /**
- * `PlanTask.disjoint`: safe to run alongside `other`: both name their files and none is
+ * Safe to run alongside `other`: both name their files and none is
  * shared (the same path, one inside the other, or one path written relative, one absolute).
  */
 export function disjoint(task: PlanTask, other: PlanTask): boolean {
@@ -536,10 +536,10 @@ export class Plan {
   }
 }
 
-/** `Plan.from_dict`: KeyError for a missing `tasks`/`id`/`role`/`instruction`, ValueError for a bad role. */
+/** A plan from its machine form; a ValueError for a missing `tasks`/`id`/`role`/`instruction` or a bad role. */
 export function planFromDict(d: Record<string, unknown>): Plan {
   const need = (o: Record<string, unknown>, k: string): unknown => {
-    if (!Object.hasOwn(o, k)) throw new KeyError(pyRepr(k));
+    if (!Object.hasOwn(o, k)) throw new ValueError(`missing ${k}`);
     return o[k];
   };
   const tasks = need(d, "tasks") as Record<string, unknown>[];
@@ -554,7 +554,7 @@ export function planFromDict(d: Record<string, unknown>): Plan {
   );
 }
 
-/** `asdict(plan)`: the machine form `planFromDict` reads back. */
+/** A plan in the machine form `planFromDict` reads back. */
 export function planToDict(plan: Plan): { tasks: PlanTask[] } {
   return {
     tasks: plan.tasks.map((t) => ({
@@ -579,7 +579,7 @@ const isContainer = (x: unknown): x is Record<string, unknown> | unknown[] =>
 
 /**
  * Plain-text view of an agent output (dict/list/scalars) for humans: `key: value`
- * lines, lists as bullets. Not for parsing — `asdict` output is the machine form.
+ * lines, lists as bullets. Not for parsing — `planToDict` output is the machine form.
  */
 export function describe(obj: unknown, indent = 0): string {
   const pad = "  ".repeat(indent);

@@ -51,17 +51,9 @@ export function memoryFiles(repo: string): string[] {
   } catch {
     return [];
   }
-  const key = (n: string) => [n !== "MEMORY.md", n] as const;
-  names.sort((a, b) => {
-    const [ka, kb] = [key(a), key(b)];
-    return ka[0] !== kb[0]
-      ? Number(ka[0]) - Number(kb[0])
-      : ka[1] < kb[1]
-        ? -1
-        : ka[1] > kb[1]
-          ? 1
-          : 0;
-  });
+  names.sort(
+    (a, b) => Number(a !== "MEMORY.md") - Number(b !== "MEMORY.md") || (a < b ? -1 : a > b ? 1 : 0),
+  );
   return names.map((n) => path.join(dir, n));
 }
 

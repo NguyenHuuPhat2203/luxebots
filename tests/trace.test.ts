@@ -3,7 +3,14 @@ import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookCallback,
+  HookInput,
+  Options,
+  PostToolUseHookInput,
+  SDKMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { isAbort, Queue } from "../src/aio.ts";
@@ -63,6 +70,16 @@ const assistant = (content: unknown[], id: string, parent: string | null = null)
     session_id: "s",
   });
 
+/** The API usage a result carries: every counter, as the SDK types it. */
+const usageOf = (counted: Record<string, number> = {}) => ({
+  input_tokens: 0,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 0,
+  cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+  output_tokens: 0,
+  ...counted,
+});
+
 const resultMessage = (extra: Record<string, unknown>) =>
   asMessage({
     type: "result",
@@ -73,7 +90,8 @@ const resultMessage = (extra: Record<string, unknown>) =>
     num_turns: 1,
     session_id: "s1",
     result: "ok",
-    usage: {},
+    total_cost_usd: 0,
+    usage: usageOf(),
     ...extra,
   });
 
@@ -159,39 +177,60 @@ test("test_a_failed_tool_is_flagged_on_its_result", () => {
   assert.deepEqual(ev.input, { is_error: true });
 });
 
+/** A PostToolUse event as the SDK hands it to a hook (`agent` set: a subagent's call). */
+function postToolUse(tool_name: string, tool_input: unknown = {}, agent?: string) {
+  const input: PostToolUseHookInput = {
+    session_id: "s",
+    transcript_path: "",
+    cwd: "",
+    hook_event_name: "PostToolUse",
+    tool_name,
+    tool_input,
+    tool_response: null,
+    tool_use_id: "u",
+    ...(agent === undefined ? {} : { agent_id: agent }),
+  };
+  return input;
+}
+const signal = new AbortController().signal;
+const send = (hook: HookCallback, input: HookInput) => hook(input, undefined, { signal });
+
 test("test_the_main_agent_is_told_once_to_wrap_up_past_its_request_budget", async () => {
   const b = new Budget(2);
-  const said = (data: Record<string, unknown>) => b.hook(data);
+  const said = (tool: string, agent?: string) => send(b.hook, postToolUse(tool, {}, agent));
   const call = (mid: string, parent: string | null = null) =>
     assistant([{ type: "text", text: "x" }], mid, parent);
   for (const m of [call("m1"), call("m1"), call("s1", "t1")]) b.count(m);
-  assert.deepEqual(await said({ tool_name: "Read" }), {}); // 1 call so far
+  assert.deepEqual(await said("Read"), {}); // 1 call so far
   b.count(call("m2"));
-  assert.deepEqual(await said({ tool_name: "Read", agent_id: "a1" }), {}); // a subagent's
-  assert.deepEqual(await said({ tool_name: "StructuredOutput" }), {});
-  const out = (await said({ tool_name: "Read" })) as {
+  assert.deepEqual(await said("Read", "a1"), {}); // a subagent's
+  assert.deepEqual(await said("StructuredOutput"), {});
+  const out = (await said("Read")) as {
     hookSpecificOutput: { additionalContext: string };
   };
   const notice = out.hookSpecificOutput.additionalContext;
   assert.ok(notice.includes("Wrap up now"));
-  assert.deepEqual(await said({ tool_name: "Read" }), {}); // once
+  assert.deepEqual(await said("Read"), {}); // once
 });
 
 test("test_a_changed_file_sends_the_agent_back_once_to_spawn_its_missing_crew", async () => {
   const c = new Crew(["review", "test"]);
-  const spawn = (name: string) => ({ tool_name: "Agent", tool_input: { subagent_type: name } });
-  await c.tool({ tool_name: "Write", agent_id: "a1" });
-  await c.tool({ tool_name: "Write", tool_input: { file_path: "C:\\r\\.venv\\.gitignore" } });
-  assert.deepEqual(await c.stop({}), {}); // nothing of its own changed (a venv's .gitignore is setup)
-  await c.tool(spawn("review")); // before any change: does not count
-  await c.tool({ tool_name: `${MCP_PREFIX}replace_string_in_file` });
-  await c.tool(spawn("test"));
-  const back = (await c.stop({})) as { decision: string; reason: string };
+  const tool = (input: PostToolUseHookInput) => send(c.tool, input);
+  const spawn = (name: string) => postToolUse("Agent", { subagent_type: name });
+  await tool(postToolUse("Write", {}, "a1"));
+  await tool(postToolUse("Write", { file_path: "C:\\r\\.venv\\.gitignore" }));
+  assert.deepEqual(await c.stop(), {}); // nothing of its own changed (a venv's .gitignore is setup)
+  await tool(spawn("review")); // before any change: does not count
+  await tool(postToolUse(`${MCP_PREFIX}replace_string_in_file`));
+  await tool(spawn("test"));
+  const back = (await c.stop()) as { decision: string; reason: string };
   assert.ok(back.decision === "block" && back.reason.includes("spawn review."));
-  assert.deepEqual(await c.stop({}), {}); // once
+  assert.deepEqual(await c.stop(), {}); // once
   const done = new Crew(["review", "test"]);
-  for (const data of [{ tool_name: "Edit" }, spawn("review"), spawn("test")]) await done.tool(data);
-  assert.deepEqual(await done.stop({}), {});
+  for (const input of [postToolUse("Edit"), spawn("review"), spawn("test")]) {
+    await send(done.tool, input);
+  }
+  assert.deepEqual(await done.stop(), {});
 });
 
 /** What `query(...)` of the SDK would give: a fake that records its options and prompt. */
@@ -358,7 +397,10 @@ test("a_tool_call_and_a_result_line_read_like_the_python_ones", () => {
   );
   assert.equal(odd?.text, `{'a': "it's", 'b': [1, True, None]}`); // str(dict), like Python
   const [done] = events(
-    resultMessage({ total_cost_usd: 0.04, usage: { input_tokens: 1200, output_tokens: 300 } }),
+    resultMessage({
+      total_cost_usd: 0.04,
+      usage: usageOf({ input_tokens: 1200, output_tokens: 300 }),
+    }),
   );
   assert.equal(done?.text, "$0.040  1.5k tok  0s");
   assert.equal(

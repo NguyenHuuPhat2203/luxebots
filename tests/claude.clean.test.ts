@@ -67,7 +67,14 @@ const finished: QueryFn = () =>
       result: "done",
       session_id: "s1",
       total_cost_usd: 0.5,
-      usage: {},
+      usage: {
+        input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+        output_tokens: 0,
+      },
+      duration_ms: 1,
     } as unknown as SDKMessage;
   })();
 

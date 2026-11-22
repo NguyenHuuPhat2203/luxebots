@@ -21,10 +21,10 @@ const LAYERS: Set<string>[] = [
 const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
 const SRC = path.resolve(import.meta.dirname, "..", "src");
 
-/** The module a first path segment under `src` belongs to: cli.ts and index.ts are the ui layer. */
+/** The module a first path segment under `src` belongs to: cli.ts is the ui layer. */
 function moduleOf(top: string): string {
   const name = top.replace(/\.ts$/, "");
-  return name === "cli" || name === "index" ? "ui" : name;
+  return name === "cli" ? "ui" : name;
 }
 
 const IMPORT =
@@ -75,14 +75,12 @@ test("test_an_inner_layer_never_imports_an_outer_one", () => {
   assert.ok(broken.length === 0, broken.join("\n"));
 });
 
-test("cli.ts and index.ts are in the ui layer: they may import ui and every inner layer, and inner modules may not import them", () => {
+test("cli.ts is in the ui layer: it may import ui and every inner layer, and inner modules may not import it", () => {
   assert.deepEqual(brokenImports("cli.ts", `import { s } from "./ui/server.ts";`), []);
-  assert.deepEqual(brokenImports("index.ts", `import { c } from "./cli.ts";`), []);
   assert.deepEqual(brokenImports("ui/server.ts", `import { d } from "./domain.ts";`), []);
   assert.deepEqual(brokenImports("cli.ts", `import { d } from "./domain.ts";`), []);
   assert.equal(brokenImports("domain.ts", `import { s } from "./ui/server.ts";`).length, 1);
   assert.equal(brokenImports("lobby.ts", `import { c } from "./cli.ts";`).length, 1);
-  assert.equal(brokenImports("aio.ts", `import { i } from "./index.ts";`).length, 1);
 });
 
 test("the import scan sees static, type, re-export, side-effect and dynamic imports, multi-line too", () => {

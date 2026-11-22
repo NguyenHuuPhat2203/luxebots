@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Background } from "../src/background.ts";
-import { home, projectDir, slug } from "../src/home.ts";
+import { home, memoryDir, memoryFiles, projectDir, slug } from "../src/home.ts";
 import { Settings } from "../src/settings.ts";
 import { LOCAL, Users } from "../src/users.ts";
 import { tmpDir, withEnv } from "./helpers.ts";
@@ -68,4 +69,17 @@ test("project_dir_uses_the_real_spelling_of_the_path", () => {
   const lower = real.replace(/^[A-Za-z]:/, (d) => d.toLowerCase());
   assert.equal(projectDir(lower), projectDir(real));
   assert.equal(projectDir(real), projectDir(path.join(real, ".")));
+});
+
+test("test_memory_files_list_the_index_first_then_by_name", () => {
+  const repo = tmpDir();
+  const dir = memoryDir(repo);
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["b.md", "Z.md", "MEMORY.md", "a.MD", "notes.txt"]) {
+    writeFileSync(path.join(dir, name), "");
+  }
+  assert.deepEqual(
+    memoryFiles(repo).map((f) => path.basename(f)),
+    ["MEMORY.md", "Z.md", "a.MD", "b.md"],
+  );
 });

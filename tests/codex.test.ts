@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { isAbort } from "../src/aio.ts";
-import { BrainError, FakeBrain } from "../src/brain.ts";
+import { BrainError, FakeBrain, Unsupported } from "../src/brain.ts";
 import { CodexBrain, isCodex, WithCodex } from "../src/codex.ts";
 import {
   type BrainRequest,
@@ -205,7 +205,7 @@ for (const tool of ["Edit", "Write", "Bash"]) {
   test(`test_refuses_writer_tools[${tool}]`, async () => {
     await assert.rejects(
       () => new CodexBrain([process.execPath]).run(req(tmpDir(), { tools: ["Read", tool] })),
-      (e) => e instanceof BrainError && /read-only/.test(e.message),
+      (e) => e instanceof Unsupported && /read-only/.test(e.message),
     );
   });
 }
@@ -213,7 +213,7 @@ for (const tool of ["Edit", "Write", "Bash"]) {
 test("test_missing_binary", async () => {
   await assert.rejects(
     () => new CodexBrain([""]).run(req(tmpDir())),
-    (e) => e instanceof BrainError && /not installed/.test(e.message),
+    (e) => e instanceof Unsupported && /not installed/.test(e.message),
   );
 });
 
@@ -237,7 +237,7 @@ test("test_with_codex_routes_and_keeps_sessions_apart", async () => {
   );
   await assert.rejects(
     () => new WithCodex(main, null).run(req(dir)),
-    (e) => e instanceof BrainError && /not available/.test(e.message),
+    (e) => e instanceof Unsupported && /not available/.test(e.message),
   );
 });
 

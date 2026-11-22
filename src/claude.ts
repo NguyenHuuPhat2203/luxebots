@@ -9,12 +9,16 @@ import type {
   AgentDefinition,
   HookCallback,
   HookCallbackMatcher,
+  HookJSONOutput,
   McpSdkServerConfigWithInstance,
+  NonNullableUsage,
   Options,
   SDKMessage,
+  SDKResultMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
+import type { FileEditOutput, FileWriteOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -25,13 +29,13 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
 import { Event, isAbort } from "./aio.ts";
-import { Brain, BrainError, effortOf, resultEvent, SNIPPET } from "./brain.ts";
+import { Brain, BrainError, effortOf, resultEvent, runCost, SNIPPET } from "./brain.ts";
 import { errorText, type Json, pyStr, splitLines } from "./compat.ts";
-import type { BrainRequest, BrainResult, Function as Fn, RunCost, Trace, Usage } from "./domain.ts";
+import type { BrainRequest, BrainResult, Function as Fn, Trace, Usage } from "./domain.ts";
 import { describe, FILE_WRITERS, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
 
-/** Python truthiness of a JSON value (`if x:`). */
+/** Whether a raw JSON value holds anything: not null, false, 0, "" or an empty list or object. */
 function truthy(x: unknown): boolean {
   if (x === null || x === undefined || x === false || x === 0 || x === "") return false;
   if (Array.isArray(x)) return x.length > 0;
@@ -39,22 +43,9 @@ function truthy(x: unknown): boolean {
   return true;
 }
 
-/** A number from a JSON field that may be missing (`u.get(k) or 0`). */
-function num(x: unknown): number {
-  return typeof x === "number" ? x : 0;
-}
-
-/** What the SDK hands a hook is the event's JSON, read by key; it answers `{}` for no opinion. */
-type Hook = (data: Json) => Promise<Json>;
-
-/** The SDK's own typing of a hook is a union of events; ours read the few keys they need. */
-function asHook(f: Hook): HookCallback {
-  return f as unknown as HookCallback; // any at the SDK boundary: hook input/output are JSON
-}
-
-/** The tool input of a hook event, `{}` when it has none. */
-function inputOf(data: Json): Json {
-  return (truthy(data.tool_input) ? data.tool_input : {}) as Json;
+/** An object the SDK types as `unknown` (a tool's input or result), `{}` when it is none. */
+function inputOf(raw: unknown): Json {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Json) : {};
 }
 
 /** How Claude Code names tools from our in-process MCP server. */
@@ -62,7 +53,7 @@ export const MCP_PREFIX = "mcp__luxebots__";
 
 const SERVER = "luxebots";
 
-/** `name.removeprefix(_MCP_PREFIX)`. */
+/** `name` without the prefix Claude Code gives our MCP server's tools. */
 function unprefixed(name: string): string {
   return name.startsWith(MCP_PREFIX) ? name.slice(MCP_PREFIX.length) : name;
 }
@@ -71,7 +62,7 @@ function unprefixed(name: string): string {
  * The in-process MCP server for `fns`: `tools/list` returns each `Function.schema` (JSON
  * Schema) as it is, `tools/call` validates the arguments against it and runs the handler.
  * A handler that throws, bad arguments and an unknown tool all come back as error results
- * for the model, as with Python's SDK. The TS SDK's `createSdkMcpServer` wants Zod, so the
+ * for the model. The TS SDK's `createSdkMcpServer` wants Zod, so the
  * server is built by hand; the SDK only needs `{type: "sdk", name, instance}` with an
  * `instance.connect(transport)`.
  */
@@ -181,7 +172,7 @@ export class ClaudeBrain extends Brain {
     this.env = init.env ?? {};
     this.denied = init.disk === false ? DISK : [];
     this.ledger = new Ledger(init.ledger ?? null);
-    this.query = init.query ?? (sdkQuery as QueryFn);
+    this.query = init.query ?? sdkQuery;
   }
 
   /** The environment of the `claude` process: the host's, then ours (blanks kept). */
@@ -213,12 +204,12 @@ export class ClaudeBrain extends Brain {
       };
     }
     const hooks: Partial<Record<"PostToolUse" | "PreToolUse" | "Stop", HookCallbackMatcher[]>> = {
-      PostToolUse: [{ hooks: [asHook(budget.hook), asHook(crew.tool)] }],
+      PostToolUse: [{ hooks: [budget.hook, crew.tool] }],
       // Checks a `before_stop` runs take their time: the default is 60 s.
-      Stop: [{ hooks: [asHook(stop(crew, request.before_stop))], timeout: 3600 }],
+      Stop: [{ hooks: [stop(crew, request.before_stop)], timeout: 3600 }],
     };
     if (request.before_write !== null) {
-      hooks.PreToolUse = [{ matcher: WRITES, hooks: [asHook(keep(request.before_write))] }];
+      hooks.PreToolUse = [{ matcher: WRITES, hooks: [keep(request.before_write)] }];
     }
     return {
       env: this.processEnv(request),
@@ -305,14 +296,14 @@ export class ClaudeBrain extends Brain {
         const message = next.value;
         budget.count(message);
         if (message.type === "stream_event" && !message.parent_tool_use_id) {
-          const event = message.event as unknown as StreamBody; // any at the SDK boundary
-          if (event.type === "message_start") context = promptTokens(event.message?.usage ?? {});
+          const event = message.event;
+          if (event.type === "message_start") context = promptTokens(event.message.usage);
         }
         if (trace) traceMessage(message, trace, context, hidden, spent);
         if (message.type === "result") {
           done.set();
-          result = toResult(message as unknown as ResultBody, start, context);
-          spent = message.total_cost_usd || 0;
+          result = toResult(message, start, context);
+          spent = message.total_cost_usd;
           this.ledger.set(message.session_id, spent);
         }
       }
@@ -327,19 +318,18 @@ export class ClaudeBrain extends Brain {
   }
 }
 
-function toResult(message: ResultBody, spent = 0, context = 0): BrainResult {
-  let error: string | null = null;
-  if (message.is_error) {
-    error = (message.errors ?? []).join("; ") || message.result || message.subtype;
-  }
+function toResult(message: SDKResultMessage, spent: number, context: number): BrainResult {
+  const success = message.subtype === "success" ? message : null; // only it has a text and a structured output
+  const text = success?.result ?? "";
+  const errors = message.subtype === "success" ? "" : message.errors.join("; ");
   return {
     session_id: message.session_id,
-    text: message.result || "",
-    structured: message.structured_output ?? null,
-    cost_usd: since(message.total_cost_usd || 0, spent),
+    text,
+    structured: success?.structured_output ?? null,
+    cost_usd: since(message.total_cost_usd, spent),
     is_error: message.is_error,
-    error,
-    usage: usage((message.usage ?? {}) as Json, context),
+    error: message.is_error ? errors || text || message.subtype : null,
+    usage: usage(message.usage, context),
   };
 }
 
@@ -351,23 +341,20 @@ function abortError(signal: AbortSignal): unknown {
 }
 
 /** A run's token counts from the API's usage (the run's total) -> `BrainResult.usage`. */
-export function usage(u: Json, context = 0): Usage {
-  const split = (u.cache_creation ?? {}) as Json;
+export function usage(u: NonNullableUsage, context: number): Usage {
   return {
-    input: num(u.input_tokens),
-    cache_read: num(u.cache_read_input_tokens),
-    cache_write: num(u.cache_creation_input_tokens),
-    cache_write_1h: num(split.ephemeral_1h_input_tokens),
-    output: num(u.output_tokens),
+    input: u.input_tokens,
+    cache_read: u.cache_read_input_tokens,
+    cache_write: u.cache_creation_input_tokens,
+    cache_write_1h: u.cache_creation.ephemeral_1h_input_tokens,
+    output: u.output_tokens,
     context,
   };
 }
 
-const INPUT_TOKENS = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
-
 /** The prompt of one model call: what the context holds. */
-function promptTokens(u: Json): number {
-  return INPUT_TOKENS.reduce((sum, k) => sum + num(u[k]), 0);
+function promptTokens(u: StartEvent["message"]["usage"]): number {
+  return u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
 }
 
 /** The conversation's cache lifetime, for Claude Code (2.1.242 and later). */
@@ -404,12 +391,13 @@ export class Budget {
   }
 
   /** PostToolUse. `agent_id` marks a subagent's call; StructuredOutput is the end. */
-  hook: Hook = async (data) => {
+  hook: HookCallback = async (input) => {
     if (
+      input.hook_event_name !== "PostToolUse" ||
       this.told ||
       this.calls.size < this.soft ||
-      "agent_id" in data ||
-      data.tool_name === "StructuredOutput"
+      input.agent_id !== undefined ||
+      input.tool_name === "StructuredOutput"
     ) {
       return {};
     }
@@ -443,22 +431,22 @@ export class Crew {
     return this.changed;
   }
 
-  tool: Hook = async (data) => {
-    if (!("agent_id" in data)) {
-      const name = unprefixed(String(data.tool_name ?? ""));
-      const args = inputOf(data);
+  tool: HookCallback = async (input) => {
+    if (input.hook_event_name === "PostToolUse" && input.agent_id === undefined) {
+      const name = unprefixed(input.tool_name);
+      const args = inputOf(input.tool_input);
       const file = String((args.file_path || args.filePath) ?? "");
       // The `.gitignore` it writes into a new `.venv/` is setup, not a change.
       if (FILE_WRITERS.has(name) && !file.split(/[\\/]/).includes(".venv")) {
         this.changed = true;
       } else if ((name === "Agent" || name === "Task") && this.changed) {
-        this.spawned.add(pyStr(args.subagent_type)); // str(None) is "None", as in Python
+        this.spawned.add(pyStr(args.subagent_type)); // a call without one is recorded as "None"
       }
     }
     return {};
   };
 
-  stop: Hook = async () => {
+  stop = async (): Promise<HookJSONOutput> => {
     const missing = this.names.filter((n) => !this.spawned.has(n));
     if (!(this.changed && missing.length > 0) || this.told) return {};
     this.told = true;
@@ -472,11 +460,12 @@ const WRITES = "Edit|Write|MultiEdit|NotebookEdit"; // Claude Code's own file to
  * PreToolUse on Claude Code's file tools: the file a call is about to write goes to
  * `beforeWrite` first. An editor's stand-ins are not matched: the editor has its undo.
  */
-function keep(beforeWrite: (path: string) => void): Hook {
-  return async (data) => {
-    const args = inputOf(data);
+function keep(beforeWrite: (path: string) => void): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const args = inputOf(input.tool_input);
     const file = args.file_path || args.notebook_path;
-    if (WRITES.split("|").includes(String(data.tool_name)) && file) beforeWrite(String(file));
+    if (WRITES.split("|").includes(input.tool_name) && file) beforeWrite(String(file));
     return {};
   };
 }
@@ -488,10 +477,10 @@ function keep(beforeWrite: (path: string) => void): Hook {
 function stop(
   crew: Crew,
   beforeStop: ((wroteFile: boolean) => Promise<string | null>) | null,
-): Hook {
-  return async (data) => {
-    const said = await crew.stop(data);
-    if (truthy(said)) return said;
+): HookCallback {
+  return async () => {
+    const said = await crew.stop();
+    if ("decision" in said) return said;
     if (beforeStop) {
       const reason = await beforeStop(crew.edited);
       if (reason) return { decision: "block", reason };
@@ -575,46 +564,9 @@ function since(total: number, spent: number): number {
 
 // --- The SDK's messages as trace lines ----------------------------------------------------
 
-/** The parts of the SDK's messages that a trace reads, as plain JSON (any at the boundary). */
-interface StreamBody {
-  type?: string;
-  message?: { usage?: Json };
-  content_block?: { type?: string; name?: string; id?: string };
-  delta?: { type?: string; text?: string; partial_json?: string };
-}
-interface Block {
-  type?: string;
-  text?: string;
-  name?: string;
-  id?: string;
-  input?: Json;
-  tool_use_id?: string;
-  content?: unknown;
-  is_error?: boolean;
-}
-interface ResultBody {
-  subtype: string;
-  is_error: boolean;
-  session_id: string;
-  result?: string;
-  errors?: string[];
-  total_cost_usd?: number;
-  usage?: unknown;
-  structured_output?: unknown;
-  duration_ms: number;
-}
-interface TaskBody {
-  status?: string;
-  summary?: string;
-  description?: string;
-  last_tool_name?: string;
-  usage?: Json;
-  tool_use_id?: string;
-}
-
 type Of<T extends SDKMessage["type"]> = Extract<SDKMessage, { type: T }>;
-
-const TASK_SUBTYPES = ["task_started", "task_progress", "task_notification"];
+type StreamEvent = Of<"stream_event">["event"];
+type StartEvent = Extract<StreamEvent, { type: "message_start" }>;
 
 /**
  * One SDK message as the trace lines it shows. `hidden` (kept across one run's messages)
@@ -631,7 +583,7 @@ export function traceMessage(
   const parent = "parent_tool_use_id" in message ? (message.parent_tool_use_id ?? null) : null;
   switch (message.type) {
     case "stream_event":
-      traceStream(message.event as unknown as StreamBody, trace, parent);
+      traceStream(message.event, trace, parent);
       break;
     case "assistant":
       traceAssistant(message, trace, parent, hidden);
@@ -643,7 +595,7 @@ export function traceMessage(
       traceTask(message, trace);
       break;
     case "result":
-      traceResult(message as unknown as ResultBody, trace, context, spent);
+      traceResult(message, trace, context, spent);
       break;
     case "rate_limit_event":
       traceRateLimit(message, trace);
@@ -651,27 +603,27 @@ export function traceMessage(
   }
 }
 
-function traceStream(ev: StreamBody, trace: Trace, parent: string | null): void {
+function traceStream(ev: StreamEvent, trace: Trace, parent: string | null): void {
   if (ev.type === "content_block_start") {
     // New live line: `input={"start": True}`; a tool call streams its JSON into it.
-    const cb = ev.content_block ?? {};
-    const tool = cb.type === "tool_use" ? unprefixed(cb.name ?? "") : null;
+    const cb = ev.content_block;
+    const tool = cb.type === "tool_use" ? unprefixed(cb.name) : null;
     trace(
       newTraceEvent({
         kind: "delta",
         text: "",
         tool,
         input: { start: true },
-        call: cb.id ?? null,
+        call: "id" in cb ? cb.id : null,
         parent,
       }),
     );
   } else if (ev.type === "content_block_delta") {
     // A tool call's arguments stream as JSON pieces: `input={"json": True}`.
-    const d = ev.delta as NonNullable<StreamBody["delta"]>;
+    const d = ev.delta;
     if (d.type === "text_delta" && d.text) {
       trace(newTraceEvent({ kind: "delta", text: d.text, parent }));
-    } else if (d.partial_json) {
+    } else if (d.type === "input_json_delta" && d.partial_json) {
       trace(newTraceEvent({ kind: "delta", text: d.partial_json, input: { json: true }, parent }));
     }
   }
@@ -683,20 +635,20 @@ function traceAssistant(
   parent: string | null,
   hidden: Set<string>,
 ): void {
-  for (const block of message.message.content as unknown as Block[]) {
-    if (block.type === "text" && (block.text ?? "").trim()) {
-      trace(newTraceEvent({ kind: "text", text: block.text as string, parent }));
+  for (const block of message.message.content) {
+    if (block.type === "text" && block.text.trim()) {
+      trace(newTraceEvent({ kind: "text", text: block.text, parent }));
     } else if (block.type === "tool_use" && block.name === "StructuredOutput") {
-      hidden.add(block.id as string); // the SDK's own final-answer call; "result" covers it
+      hidden.add(block.id); // the SDK's own final-answer call; "result" covers it
     } else if (block.type === "tool_use") {
-      const input = block.input ?? {};
+      const input = inputOf(block.input);
       trace(
         newTraceEvent({
           kind: "tool_use",
           text: summarize(input),
-          tool: unprefixed(block.name as string),
+          tool: unprefixed(block.name),
           input,
-          call: block.id as string,
+          call: block.id,
           parent,
         }),
       );
@@ -710,9 +662,9 @@ function traceUser(
   parent: string | null,
   hidden: Set<string>,
 ): void {
-  if (!Array.isArray(message.message.content)) return;
-  const raw = message.tool_use_result;
-  const meta = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Json) : {};
+  const blocks = message.message.content;
+  if (!Array.isArray(blocks)) return;
+  const meta = inputOf(message.tool_use_result);
   const diffText = diff(meta);
   if (diffText !== null) {
     trace(newTraceEvent({ kind: "diff", text: diffText, input: meta, parent }));
@@ -720,15 +672,13 @@ function traceUser(
   }
   // An Agent call launched in the background returns at once; its real end is a `task`.
   const launched = truthy(meta.isAsync) ? { async: true } : {};
-  for (const block of message.message.content as unknown as Block[]) {
-    if (block.type === "tool_result" && !hidden.has(block.tool_use_id as string)) {
+  for (const block of blocks) {
+    if (block.type === "tool_result" && !hidden.has(block.tool_use_id)) {
       const c = block.content;
       const text =
         typeof c === "string"
           ? c
-          : (Array.isArray(c) ? c : [])
-              .map((p: Json) => pyStr(truthy(p) && "text" in p ? p.text : p))
-              .join("\n");
+          : (c ?? []).map((p) => pyStr("text" in p ? p.text : p)).join("\n");
       const failed = block.is_error ? { is_error: true } : {};
       const input = { ...launched, ...failed };
       trace(
@@ -736,7 +686,7 @@ function traceUser(
           kind: "tool_result",
           text: text.slice(0, SNIPPET),
           input: Object.keys(input).length > 0 ? input : null,
-          call: block.tool_use_id as string,
+          call: block.tool_use_id,
           parent,
         }),
       );
@@ -746,36 +696,38 @@ function traceUser(
 
 /** Subagent lifecycle: id = the Agent tool call it belongs to. */
 function traceTask(message: Of<"system">, trace: Trace): void {
-  if (!TASK_SUBTYPES.includes(message.subtype)) return;
-  const m = message as TaskBody;
-  const status = m.status ?? "running";
-  // Python's summary is only on the notification; progress and start show `description`.
-  const text = (message.subtype === "task_notification" ? m.summary : "") || (m.description ?? "");
-  let info: Json = { status, last_tool: m.last_tool_name ?? null };
-  if (truthy(m.usage)) info = { ...info, ...m.usage }; // tokens/tool_uses/duration_ms per subagent
-  trace(newTraceEvent({ kind: "task", text, input: info, call: m.tool_use_id ?? null }));
+  if (
+    message.subtype !== "task_started" &&
+    message.subtype !== "task_progress" &&
+    message.subtype !== "task_notification"
+  ) {
+    return;
+  }
+  const notification = message.subtype === "task_notification";
+  const status = notification ? message.status : "running";
+  // Only the notification has a summary; progress and start show `description`.
+  const text = notification ? message.summary : message.description;
+  const last_tool = message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null;
+  let info: Json = { status, last_tool };
+  if ("usage" in message && message.usage) info = { ...info, ...message.usage }; // tokens/tool_uses/duration_ms per subagent
+  trace(newTraceEvent({ kind: "task", text, input: info, call: message.tool_use_id ?? null }));
 }
 
 /**
  * Free-text replies were already streamed as `text`; structured output, an error, or
  * (chat/lobby) the turn's cost is what remains.
  */
-function traceResult(m: ResultBody, trace: Trace, context: number, spent: number): void {
-  const u = (m.usage ?? {}) as Json;
-  const tokens = Object.entries(u)
-    .filter(([k, v]) => k.endsWith("_tokens") && Number.isInteger(v))
-    .reduce((sum, [, v]) => sum + (v as number), 0);
-  const cost: RunCost = {
-    cost_usd: since(m.total_cost_usd || 0, spent),
-    tokens,
-    duration_ms: m.duration_ms,
-    context_tokens: context, // last call's prompt: what an editor shows as used
-    output_tokens: num(u.output_tokens),
-    is_error: m.is_error,
-  };
+function traceResult(m: SDKResultMessage, trace: Trace, context: number, spent: number): void {
+  const cost = runCost(
+    usage(m.usage, context),
+    since(m.total_cost_usd, spent),
+    m.duration_ms,
+    m.is_error,
+  );
+  const structured = m.subtype === "success" ? m.structured_output : undefined;
   let shown: string | null = null;
-  if (truthy(m.structured_output)) shown = describe(m.structured_output);
-  else if (m.is_error) shown = m.result || m.subtype;
+  if (truthy(structured)) shown = describe(structured);
+  else if (m.is_error) shown = (m.subtype === "success" ? m.result : "") || m.subtype;
   trace(resultEvent(cost, shown));
 }
 
@@ -819,24 +771,17 @@ function summarize(toolInput: Json): string {
   return pyStr(toolInput).slice(0, SNIPPET);
 }
 
-interface Hunk {
-  oldStart: number;
-  oldLines: number;
-  newStart: number;
-  newLines: number;
-  lines: string[];
-}
-
 /**
  * Unified diff from Claude Code's Edit/Write result (`structuredPatch` hunks).
  * A fresh Write has no hunks, so show its whole content as added lines.
  */
-function diff(result: Json): string | null {
-  if (!("structuredPatch" in result)) return null;
-  const file = "filePath" in result ? pyStr(result.filePath) : "?";
-  let hunks = (result.structuredPatch ?? []) as Hunk[];
-  if (hunks.length === 0 && (result.originalFile ?? null) === null && "content" in result) {
-    const body = splitLines(String(result.content));
+function diff(meta: Json): string | null {
+  if (!("structuredPatch" in meta)) return null;
+  const result = meta as unknown as FileEditOutput | FileWriteOutput; // boundary: `tool_use_result` is unknown
+  const file = result.filePath;
+  let hunks = result.structuredPatch;
+  if (hunks.length === 0 && result.originalFile === null && "content" in result) {
+    const body = splitLines(result.content);
     hunks = [
       {
         oldStart: 0,

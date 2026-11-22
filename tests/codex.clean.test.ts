@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { CodexBrain } from "../src/codex.ts";
+import { BrainError, FakeBrain, Unsupported } from "../src/brain.ts";
+import { CodexBrain, WithCodex } from "../src/codex.ts";
 import {
   type BrainRequest,
   newBrainRequest,
@@ -75,4 +76,16 @@ test("test_an_effort_codex_does_not_take_is_not_passed_to_its_config", async () 
   assert.ok(!argv.some((a) => a.startsWith("model_reasoning_effort")));
   assert.ok(!argv.some((a) => a.includes("danger-full-access")));
   assert.ok((await sent({ effort: "low" })).argv.includes('model_reasoning_effort="low"'));
+});
+
+test("test_an_unservable_request_is_not_a_retryable_brain_error", async () => {
+  const request = newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
+  const attempts = [
+    new CodexBrain([""]).run(request),
+    new CodexBrain([process.execPath]).run({ ...request, tools: ["Edit"] }),
+    new WithCodex(new FakeBrain(), null).run({ ...request, model: "codex" }),
+  ];
+  for (const attempt of attempts) {
+    await assert.rejects(attempt, (e) => e instanceof Unsupported && !(e instanceof BrainError));
+  }
 });
