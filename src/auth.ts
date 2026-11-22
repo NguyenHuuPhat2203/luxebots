@@ -25,12 +25,17 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { timeout } from "./aio.ts";
 import { ValueError } from "./compat.ts";
+import { exec, exited } from "./proc.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stops at OSC-8 hyperlink escapes
 const URL_RE = /https:\/\/[^\s\x1b\x07]+/;
 export const KEY_ENV = "ANTHROPIC_API_KEY";
 // Host env vars that could hand the binary a second credential: blanked (empty = unset).
 const CREDENTIAL_ENV = [KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
+/** A one-shot `claude` call (status, logout) that has not ended by then is stopped. */
+const CLI_TIMEOUT_MS = 30_000;
+/** `loggedIn` keeps its answer this long: every chat message asks, and each ask runs the binary. */
+const LOGGED_IN_TTL_MS = 30_000;
 
 /** One cheap authenticated call; never echoes the key. */
 async function checkKey(key: string): Promise<void> {
@@ -55,12 +60,6 @@ function merged(child: ChildProcess): PassThrough {
   return out;
 }
 
-/** Resolves when `child` has exited (at once if it already has). */
-function exited(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  return new Promise((resolve) => child.once("close", () => resolve()));
-}
-
 export class ClaudeAuth {
   readonly configDir: string;
   readonly keyFile: string;
@@ -70,9 +69,12 @@ export class ClaudeAuth {
    */
   readonly env: Record<string, string>;
   private login: ChildProcess | null = null;
+  private readonly cliTimeoutMs: number;
+  private seen: { loggedIn: boolean; at: number } | null = null;
 
-  constructor(configDir: string) {
+  constructor(configDir: string, cliTimeoutMs = CLI_TIMEOUT_MS) {
     this.configDir = configDir;
+    this.cliTimeoutMs = cliTimeoutMs;
     this.keyFile = path.join(path.dirname(configDir), "anthropic_api_key");
     this.env = { CLAUDE_CONFIG_DIR: configDir };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
@@ -88,11 +90,18 @@ export class ClaudeAuth {
       throw new ValueError("not an Anthropic API key (expected sk-ant-…)");
     }
     await checkKey(key);
-    await this.run("auth", "logout"); // the isolated dir only, never the host's
+    const out = await this.run("auth", "logout"); // the isolated dir only, never the host's
+    if (out.code !== 0) {
+      // the subscription is still there: do not keep both credentials
+      throw new Error(
+        `claude auth logout exited with code ${out.code}: ${out.output.trim().slice(0, 300)}`,
+      );
+    }
     mkdirSync(path.dirname(this.keyFile), { recursive: true });
     writeFileSync(this.keyFile, key, "utf-8");
     chmodSync(this.keyFile, 0o600); // owner-only on POSIX; Windows keeps the profile ACL
     this.env[KEY_ENV] = key;
+    this.seen = null;
   }
 
   /** Delete the key (before a subscription login). Returns whether one was set. */
@@ -100,6 +109,7 @@ export class ClaudeAuth {
     rmSync(this.keyFile, { force: true });
     const had = Boolean(this.env[KEY_ENV]);
     this.env[KEY_ENV] = "";
+    this.seen = null;
     return had;
   }
 
@@ -109,16 +119,20 @@ export class ClaudeAuth {
 
   // biome-ignore lint/suspicious/noExplicitAny: JSON from `auth status --json`, read by key
   async status(): Promise<Record<string, any>> {
-    const out = await this.run("auth", "status", "--json");
+    const { output } = await this.run("auth", "status", "--json");
     try {
-      return JSON.parse(out);
+      return JSON.parse(output);
     } catch {
-      return { loggedIn: false, error: out.trim().slice(0, 200) };
+      return { loggedIn: false, error: output.trim().slice(0, 200) };
     }
   }
 
+  /** Whether a login exists; the answer is kept for `LOGGED_IN_TTL_MS` unless the credentials change. */
   async loggedIn(): Promise<boolean> {
-    return Boolean((await this.status()).loggedIn);
+    if (this.seen && performance.now() - this.seen.at < LOGGED_IN_TTL_MS) return this.seen.loggedIn;
+    const loggedIn = Boolean((await this.status()).loggedIn);
+    this.seen = { loggedIn, at: performance.now() };
+    return loggedIn;
   }
 
   /**
@@ -157,6 +171,7 @@ export class ClaudeAuth {
       await timeout(exited(child), 60_000);
     } finally {
       this.login = null;
+      this.seen = null;
     }
     return await this.status();
   }
@@ -173,24 +188,17 @@ export class ClaudeAuth {
   /** Sign out of whichever method is in use. */
   async logout(): Promise<string> {
     if (this.dropApiKey()) return "API key removed";
-    return (await this.run("auth", "logout")).trim() || "logged out";
+    const { output } = await this.run("auth", "logout");
+    this.seen = null;
+    return output.trim() || "logged out";
   }
 
-  private async run(...args: string[]): Promise<string> {
-    const child = spawn(ClaudeAuth.bin(), args, {
-      stdio: ["ignore", "pipe", "pipe"],
+  /** `claude <args>` to its end: its exit code and its output. Stopped after `cliTimeoutMs`. */
+  private run(...args: string[]): Promise<{ code: number | null; output: string }> {
+    return exec(ClaudeAuth.bin(), args, {
       env: { ...process.env, ...this.env },
-      windowsHide: true,
+      ms: this.cliTimeoutMs,
     });
-    const chunks: Buffer[] = [];
-    const out = merged(child);
-    out.on("data", (d: Buffer) => chunks.push(d));
-    const done = new Promise<void>((resolve, reject) => {
-      child.once("error", reject);
-      out.once("end", resolve);
-    });
-    await timeout(done, 30_000);
-    return Buffer.concat(chunks).toString("utf-8");
   }
 
   /**

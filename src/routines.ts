@@ -26,6 +26,7 @@ import type { Brain } from "./brain.ts";
 import * as checks from "./checks.ts";
 import { isOSError, isoSeconds, ValueError, which } from "./compat.ts";
 import { newBrainRequest } from "./domain.ts";
+import { text as checksText } from "./flow.ts";
 import { type Feature, State, waitingGate } from "./orchestrator/index.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { ALIASES } from "./settings.ts";
@@ -351,7 +352,7 @@ export class Routines {
         if (declared.commands.size > 0) {
           const results = await checks.run(this.repo, declared);
           parts.push(
-            `The repo's declared checks, run by the harness just now:\n${checks.text(results)}`,
+            `The repo's declared checks, run by the harness just now:\n${checksText(results)}`,
           );
         }
       }

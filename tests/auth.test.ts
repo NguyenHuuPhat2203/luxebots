@@ -12,10 +12,11 @@ test("test_api_key_replaces_the_subscription_and_masks_host_credentials", async 
   assert.ok(shared[KEY_ENV] === "" && shared.CLAUDE_CODE_OAUTH_TOKEN === ""); // host's blanked
   const cli: string[][] = [];
   // monkeypatch.setattr(a, "_run", run): the one seam that would spawn the binary
-  (a as unknown as { run: (...args: string[]) => Promise<string> }).run = async (...args) => {
-    cli.push(args);
-    return "";
-  };
+  (a as unknown as { run: (...args: string[]) => Promise<{ code: number; output: string }> }).run =
+    async (...args) => {
+      cli.push(args);
+      return { code: 0, output: "" };
+    };
 
   await assert.rejects(a.setApiKey("hello"), /not an Anthropic API key/);
 

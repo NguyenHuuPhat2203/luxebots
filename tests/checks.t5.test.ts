@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as checks from "../src/checks.ts";
 import { ValueError } from "../src/compat.ts";
+import { ChangeGate, Flow, text } from "../src/flow.ts";
 import { tmpDir } from "./helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -103,7 +104,7 @@ test("checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", ()
     "changes 3 files (more than 2)",
   ]);
   for (const [bad, msg] of [
-    ["[checks.t]\ntimeout = 1\n", ".luxebots/checks.toml: 'run'"],
+    ["[checks.t]\ntimeout = 1\n", ".luxebots/checks.toml: checks.t: no run"],
     ["a = \n", ".luxebots/checks.toml: "],
     ["[checks.t]\nrun = ''\n", ".luxebots/checks.toml: empty command"],
     ["[change_gate]\npaths = [1]\n", "change_gate.paths: a list of path patterns"],
@@ -124,13 +125,13 @@ test("checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", ()
 
 test("checks_matches_and_text_and_flow_string", () => {
   const held = (file: string, pattern: string) =>
-    new checks.ChangeGate([pattern]).held([file]).length === 1;
+    new ChangeGate([pattern]).held([file]).length === 1;
   assert.ok(held("a\\b\\.env.local", ".env*"));
   assert.ok(held("auth/deep/x.py", "auth/"));
   assert.ok(held("x.py", "**/x.py") && held("d/x.py", "**/x.py"));
   assert.ok(!held("src/auth/x.py", "auth/"));
   assert.equal(
-    checks.text([
+    text([
       { name: "tests", ok: true, output: "fine" },
       { name: "lint", ok: false, output: "a\nb" },
       { name: "x", ok: null, output: "" },
@@ -138,7 +139,7 @@ test("checks_matches_and_text_and_flow_string", () => {
     "- tests: passed\n- lint: FAILED\n  a\n  b\n- x: not run",
   );
   assert.equal(
-    String(new checks.Flow(["plan", "code"], ["done"], "docs")),
+    String(new Flow(["plan", "code"], ["done"], "docs")),
     "plan → code; a human signs at done (docs)",
   );
 });

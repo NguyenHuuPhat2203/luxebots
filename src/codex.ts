@@ -18,7 +18,6 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { abortable } from "./aio.ts";
 import { Brain, BrainError, costLine, SNIPPET } from "./brain.ts";
-import { launch, stop } from "./checks.ts";
 import { which } from "./compat.ts";
 import {
   type BrainRequest,
@@ -29,6 +28,7 @@ import {
   newTraceEvent,
   type Trace,
 } from "./domain.ts";
+import { launch, stop } from "./proc.ts";
 
 const PREFIX = "codex:";
 const TAIL = 800;

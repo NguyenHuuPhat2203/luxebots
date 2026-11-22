@@ -36,6 +36,7 @@ import {
   type Toolkit,
   type TraceEvent,
 } from "./domain.ts";
+import { text as checksText } from "./flow.ts";
 import { DESK, DESK_FOR, INBOX_CHAT, type Inbox } from "./inbox.ts";
 import { Who } from "./memory.ts";
 import { type HumanChannel, State, waitingGate } from "./orchestrator/index.ts";
@@ -353,7 +354,7 @@ export class Lobby {
         await this.human.notify(chat, said);
         return null;
       }
-      const out = checks.text(results.filter((c) => c.ok === false));
+      const out = checksText(results.filter((c) => c.ok === false));
       rounds += 1;
       const same = out.replace(NOISE, "#") === last.replace(NOISE, "#");
       if (same || rounds > CHECK_ROUNDS) {

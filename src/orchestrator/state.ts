@@ -5,7 +5,6 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { text as checksText, STEPS } from "../checks.ts";
 import { pyRound, ValueError } from "../compat.ts";
 import {
   asRole,
@@ -20,6 +19,7 @@ import {
   planFromDict,
   Role,
 } from "../domain.ts";
+import { text as checksText, STEPS } from "../flow.ts";
 
 /** Agent outputs, event payloads and reports are JSON from outside: any at this edge. */
 // biome-ignore lint/suspicious/noExplicitAny: JSON from the model and the event log

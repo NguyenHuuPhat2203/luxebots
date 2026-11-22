@@ -30,13 +30,13 @@
  * A command is run without a shell from the repo root (forward slashes; no pipes, no `&&`):
  * a program path inside the repo, or a name found on PATH.
  */
-import { type ChildProcess, execFile, type StdioOptions, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import type { ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
-import { abortable, isAbort, sleep, timeout } from "./aio.ts";
-import { ValueError, which } from "./compat.ts";
+import { isAbort, sleep } from "./aio.ts";
+import { isFile, type Json, pyRepr, ValueError, which } from "./compat.ts";
+import { ChangeGate, type CheckResult, Flow, GATES, STEPS } from "./flow.ts";
+import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
 
@@ -58,95 +58,6 @@ export interface Staging {
   readonly url: string;
   readonly env: Record<string, string>;
   readonly timeout: number;
-}
-
-export const STEPS = ["spec", "plan", "code", "qa", "security"] as const; // of the gated flow, in the order they run
-export const GATES = ["spec", "plan", "change", "bugs", "done"] as const; // where a human signs
-
-/** Which steps of the gated flow a feature runs, and at which gates a human signs. */
-export class Flow {
-  readonly steps: readonly string[];
-  readonly gates: readonly string[];
-  readonly about: string;
-
-  constructor(steps: readonly string[] = STEPS, gates: readonly string[] = GATES, about = "") {
-    this.steps = steps;
-    this.gates = gates;
-    this.about = about;
-  }
-
-  toString(): string {
-    const said = `${this.steps.join(" → ")}; a human signs at ${this.gates.join(", ")}`;
-    return this.about !== "" ? `${said} (${this.about})` : said;
-  }
-}
-
-/** Python's `fnmatch.fnmatch`: `*` crosses folders; Windows ignores case, as `normcase` does. */
-function fnmatch(name: string, pattern: string): boolean {
-  let re = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === "*") {
-      re += ".*";
-    } else if (c === "?") {
-      re += ".";
-    } else if (c === "[") {
-      let j = i + 1;
-      if (pattern[j] === "!") j++;
-      if (pattern[j] === "]") j++;
-      while (j < pattern.length && pattern[j] !== "]") j++;
-      if (j >= pattern.length) {
-        re += "\\[";
-      } else {
-        let set = pattern.slice(i + 1, j).replaceAll("\\", "\\\\");
-        set = set[0] === "!" ? `^${set.slice(1)}` : set[0] === "^" ? `\\${set}` : set;
-        re += `[${set}]`;
-        i = j;
-      }
-    } else {
-      re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-    }
-  }
-  return new RegExp(`^${re}$`, process.platform === "win32" ? "is" : "s").test(name);
-}
-
-/**
- * A pattern without a slash matches a file's name in any folder; one with a slash the
- * path from the repo root, `*` crossing folders (a trailing slash: all below it, a leading
- * `**` + `/`: also at the root).
- */
-function matches(file: string, pattern: string): boolean {
-  const norm = file.replaceAll("\\", "/");
-  if (!pattern.includes("/")) return fnmatch(norm.slice(norm.lastIndexOf("/") + 1), pattern);
-  const p = pattern.endsWith("/") ? `${pattern}**` : pattern;
-  return fnmatch(norm, p) || (p.startsWith("**/") && fnmatch(norm, p.slice(3)));
-}
-
-/**
- * What keeps a coder's change at its gate for a human, even when its checks pass and
- * the repo lets green changes through, or its flow keeps no change gate.
- */
-export class ChangeGate {
-  readonly paths: readonly string[];
-  readonly max_files: number | null;
-
-  constructor(paths: readonly string[] = [], max_files: number | null = null) {
-    this.paths = paths;
-    this.max_files = max_files;
-  }
-
-  /** Why a change of these repo-relative files waits for a human; empty: nothing. */
-  held(files: string[]): string[] {
-    const out: string[] = [];
-    for (const f of files) {
-      const hit = this.paths.find((p) => matches(f, p));
-      if (hit !== undefined) out.push(`touches ${f} (${hit})`);
-    }
-    if (this.max_files !== null && files.length > this.max_files) {
-      out.push(`changes ${files.length} files (more than ${this.max_files})`);
-    }
-    return out;
-  }
 }
 
 export interface Checks {
@@ -173,14 +84,6 @@ export function newChecks(init: Partial<Checks> = {}): Checks {
 /** The repo's app did not come up. */
 export class StagingError extends Error {
   override name = "StagingError";
-}
-
-/** One result of `run`: `ok` null = could not be run (not the change's fault). */
-export interface CheckResult {
-  name: string;
-  ok: boolean | null;
-  output: string;
-  reused?: boolean;
 }
 
 /** `shlex.split(s)` (POSIX rules): spaces split, quotes and backslashes group. */
@@ -226,34 +129,11 @@ function argvOf(runValue: unknown): string[] {
   return argv;
 }
 
-/** Python `repr` of what a flow's list held: a string in single quotes, else as it is. */
-function pyRepr(x: unknown): string {
-  if (typeof x !== "string") return String(x);
-  const quote = x.includes("'") && !x.includes('"') ? '"' : "'";
-  return quote + x.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`) + quote;
-}
-
-/** Python `float(x)`: a number, a boolean or a string that reads as one. */
-function toFloat(x: unknown): number {
-  if (typeof x === "number") return x;
-  if (typeof x === "boolean") return x ? 1 : 0;
-  if (typeof x === "string") {
-    const n = Number(x.replaceAll("_", ""));
-    if (x.trim() === "" || Number.isNaN(n)) {
-      throw new ValueError(`could not convert string to float: ${pyRepr(x)}`);
-    }
-    return n;
-  }
-  throw new ValueError(`float() argument must be a string or a real number, not ${typeof x}`);
-}
-
-type Dict = Record<string, unknown>;
-
-function dict(x: unknown, what: string): Dict {
+function dict(x: unknown, what: string): Json {
   if (typeof x !== "object" || x === null || Array.isArray(x)) {
     throw new ValueError(`${what} is not a table`);
   }
-  return x as Dict;
+  return x as Json;
 }
 
 function list(x: unknown, what: string): unknown[] {
@@ -261,7 +141,7 @@ function list(x: unknown, what: string): unknown[] {
   return x;
 }
 
-function flow(name: string, d: Dict): Flow {
+function flow(name: string, d: Json): Flow {
   const steps = list(d.steps ?? [...STEPS], `flow ${name}: steps`);
   const gates = list(d.gates ?? [...GATES], `flow ${name}: gates`);
   for (const [what, picked, known] of [
@@ -271,7 +151,7 @@ function flow(name: string, d: Dict): Flow {
     const bad = picked.find((x) => !(known as readonly unknown[]).includes(x));
     if (bad !== undefined) {
       throw new ValueError(
-        `flow ${name}: unknown ${what} ${pyRepr(bad)} (one of ${known.join(", ")})`,
+        `flow ${name}: unknown ${what} ${typeof bad === "string" ? pyRepr(bad) : String(bad)} (one of ${known.join(", ")})`,
       );
     }
   }
@@ -288,7 +168,16 @@ function flow(name: string, d: Dict): Flow {
   );
 }
 
-function changeGate(d: Dict): ChangeGate {
+/** `d[key]`, a number of seconds (TOML already gives a number); `fallback` when it is not there. */
+function seconds(d: Json, key: string, what: string, fallback: number): number {
+  const x = d[key] ?? fallback;
+  if (typeof x !== "number" || !Number.isFinite(x)) {
+    throw new ValueError(`${what}.${key}: a number of seconds, not ${JSON.stringify(x)}`);
+  }
+  return x;
+}
+
+function changeGate(d: Json): ChangeGate {
   const paths = d.paths ?? [];
   const most = d.max_files ?? null;
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string" && p !== "")) {
@@ -300,19 +189,11 @@ function changeGate(d: Dict): ChangeGate {
   return new ChangeGate(paths, most);
 }
 
-function isFile(p: string): boolean {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /** What the repo declares; none when it has no file. A broken file raises ValueError. */
 export function load(repo: string): Checks {
   const label = [FILE, OLD_FILE].find((f) => isFile(path.join(repo, f)));
   if (label === undefined) return newChecks();
-  let d: Dict;
+  let d: Json;
   const commands = new Map<string, [string[], number]>();
   const flows = new Map<string, Flow>();
   let staging: Staging | null = null;
@@ -321,17 +202,22 @@ export function load(repo: string): Checks {
     d = parseToml(readFileSync(path.join(repo, label), "utf-8"));
     for (const [name, c] of Object.entries(dict(d.checks ?? {}, "checks"))) {
       const t = dict(c, `checks.${name}`);
-      if (!Object.hasOwn(t, "run")) throw new ValueError("'run'");
-      commands.set(name, [argvOf(t.run), toFloat(t.timeout ?? 300)]);
+      if (!Object.hasOwn(t, "run")) throw new ValueError(`checks.${name}: no run`);
+      commands.set(name, [argvOf(t.run), seconds(t, "timeout", `checks.${name}`, 300)]);
     }
     const s = dict(d.staging ?? {}, "staging");
     if (Object.keys(s).length > 0) {
-      if (!Object.hasOwn(s, "run")) throw new ValueError("'run'");
-      if (!Object.hasOwn(s, "url")) throw new ValueError("'url'");
+      if (!Object.hasOwn(s, "run")) throw new ValueError("staging: no run");
+      if (!Object.hasOwn(s, "url")) throw new ValueError("staging: no url");
       const env = Object.fromEntries(
         Object.entries(dict(s.env ?? {}, "staging.env")).map(([k, v]) => [k, String(v)]),
       );
-      staging = { argv: argvOf(s.run), url: String(s.url), env, timeout: toFloat(s.timeout ?? 60) };
+      staging = {
+        argv: argvOf(s.run),
+        url: String(s.url),
+        env,
+        timeout: seconds(s, "timeout", "staging", 60),
+      };
     }
     for (const [name, f] of Object.entries(dict(d.flows ?? {}, "flows"))) {
       flows.set(name, flow(name, dict(f, `flow ${name}`)));
@@ -366,63 +252,6 @@ function program(repo: string, name: string): string | null {
 }
 
 /**
- * Start `prog`: resolves once the process exists, rejects (an OSError) when it cannot start.
- * It leads its own process group (not on Windows), for `stop`.
- */
-export function launch(
-  prog: string,
-  args: string[],
-  opts: { cwd: string; env?: NodeJS.ProcessEnv; stdio: StdioOptions },
-): Promise<ChildProcess> {
-  const options = {
-    cwd: opts.cwd,
-    env: opts.env,
-    stdio: opts.stdio,
-    windowsHide: true,
-    detached: process.platform !== "win32",
-  };
-  // Node refuses to start a .cmd or .bat directly (Windows runs those through cmd.exe).
-  // ponytail: quotes doubled for cmd.exe; arguments with % or ^ may still be read by it.
-  const batch = process.platform === "win32" && /\.(cmd|bat)$/i.test(prog);
-  const quoted = [prog, ...args].map((a) => `"${a.replaceAll('"', '""')}"`).join(" ");
-  const child = batch
-    ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${quoted}"`], {
-        ...options,
-        windowsVerbatimArguments: true,
-      })
-    : spawn(prog, args, options);
-  const { promise, resolve, reject } = Promise.withResolvers<ChildProcess>();
-  child.once("spawn", () => resolve(child));
-  child.once("error", reject);
-  return promise;
-}
-
-/** Where a child's stdout and stderr go, in the order it wrote them (a pipe a grandchild keeps open never ends). */
-function sink(): { fd: number; read: () => string; dispose: () => void } {
-  const dir = mkdtempSync(path.join(tmpdir(), "luxebots-out-"));
-  const file = path.join(dir, "out");
-  const fd = openSync(file, "w+");
-  let open = true;
-  return {
-    fd,
-    read: () => readFileSync(file).toString("utf-8"),
-    dispose: () => {
-      if (open) closeSync(fd);
-      open = false;
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
-}
-
-/** Resolves when `proc` has ended. */
-function exited(proc: ChildProcess): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  if (proc.exitCode !== null || proc.signalCode !== null) resolve();
-  else proc.once("exit", () => resolve());
-  return promise;
-}
-
-/**
  * Every declared check, one after another (a failed one does not stop the next) ->
  * [{"name", "ok", "output"}]: `ok` null = could not be run (not the change's fault),
  * `output` = the end of what it printed. A check that passed on exactly these files (same
@@ -448,38 +277,25 @@ export async function run(
       continue;
     }
     const prog = program(repo, argv[0]);
-    const output = sink();
+    let ok: boolean;
+    let said: string;
     try {
-      let proc: ChildProcess;
-      try {
-        if (prog === null) throw new Error(`not found: ${argv[0]}`);
-        proc = await launch(prog, argv.slice(1), {
-          cwd: repo,
-          stdio: ["ignore", output.fd, output.fd],
-        });
-      } catch (e) {
+      if (prog === null) throw new Error(`not found: ${argv[0]}`);
+      const done = await exec(prog, argv.slice(1), { cwd: repo, ms: limit * 1000, signal });
+      ok = done.code === 0;
+      said = done.output.trim();
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      if ((e as Error).name !== "TimeoutError") {
         out.push({ name, ok: null, output: `could not run: ${(e as Error).message}` });
         continue;
       }
-      let ok: boolean;
-      let said: string;
-      try {
-        await abortable(timeout(exited(proc), limit * 1000), signal);
-        ok = proc.exitCode === 0;
-        said = output.read().trim();
-      } catch (e) {
-        if (!isAbort(e) && (e as Error).name !== "TimeoutError") throw e;
-        await stop(proc);
-        if (isAbort(e)) throw e;
-        ok = false;
-        said = `timed out after ${limit}s`;
-      }
-      out.push({ name, ok, output: said.slice(-(ok ? OK_TAIL : TAIL)) });
-      passed.delete(key);
-      if (ok) ran.push([key, out[out.length - 1].output]);
-    } finally {
-      output.dispose();
+      ok = false;
+      said = `timed out after ${limit}s`;
     }
+    out.push({ name, ok, output: said.slice(-(ok ? OK_TAIL : TAIL)) });
+    passed.delete(key);
+    if (ok) ran.push([key, out[out.length - 1].output]);
   }
   if (before && ran.length > 0 && (await fingerprint(repo)) === before) {
     for (const [key, said] of ran) passed.set(key, [before, performance.now() / 1000, said]);
@@ -487,22 +303,11 @@ export async function run(
   return out;
 }
 
-/** `- tests: passed` / `- tests: FAILED` with its output indented, for a human or a model. */
-export function text(results: CheckResult[]): string {
-  const lines: string[] = [];
-  for (const c of results) {
-    lines.push(`- ${c.name}: ${c.ok === true ? "passed" : c.ok === false ? "FAILED" : "not run"}`);
-    if (c.ok !== true && c.output !== "") {
-      lines.push(...c.output.split(/\r\n|[\n\r\u0085\u2028\u2029]/).map((ln) => `  ${ln}`));
-    }
-  }
-  return lines.join("\n");
-}
-
 /** Whether something answers at `url` (an error page is an answer), never through a proxy. */
-export async function answers(url: string): Promise<boolean> {
+export async function answers(url: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(1000) });
+    const limit = AbortSignal.timeout(1000);
+    const res = await fetch(url, { signal: signal ? AbortSignal.any([limit, signal]) : limit });
     await res.body?.cancel();
   } catch {
     return false;
@@ -510,34 +315,21 @@ export async function answers(url: string): Promise<boolean> {
   return true;
 }
 
-/** The whole process tree: the server is usually a child of the command (npm -> node). */
-export async function stop(proc: ChildProcess): Promise<void> {
-  const ended = exited(proc);
-  if (proc.exitCode === null && proc.signalCode === null) {
-    if (process.platform === "win32") {
-      await promisify(execFile)("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
-        windowsHide: true,
-      }).catch(() => undefined);
-    } else {
-      try {
-        process.kill(-(proc.pid as number), "SIGTERM");
-      } catch {
-        // the group is gone already
-      }
-    }
-    proc.kill();
-  }
-  await ended;
-}
-
 /**
  * The repo's app, running for as long as `body` does: started with the declared
  * command, `body` entered once its url answers. Raises StagingError when it does not come up,
  * or when something else already answers there (QA would test the wrong app).
+ * `signal` aborting ends the wait for the app (and stops it) with an abort error.
  * (Python's `async with serve(...)`: the block is the function `body`.)
  */
-export async function serve<T>(repo: string, s: Staging, body: () => Promise<T>): Promise<T> {
-  if (await answers(s.url))
+export async function serve<T>(
+  repo: string,
+  s: Staging,
+  body: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  signal?.throwIfAborted();
+  if (await answers(s.url, signal))
     throw new StagingError(`something already answers at ${s.url}: stop it first`);
   const prog = program(repo, s.argv[0]);
   if (prog === null) throw new StagingError(`not found: ${s.argv[0]}`);
@@ -555,7 +347,8 @@ export async function serve<T>(repo: string, s: Staging, body: () => Promise<T>)
     }
     try {
       const deadline = performance.now() / 1000 + s.timeout;
-      while (!(await answers(s.url))) {
+      while (!(await answers(s.url, signal))) {
+        signal?.throwIfAborted();
         const gone = proc.exitCode !== null || proc.signalCode !== null;
         if (gone || performance.now() / 1000 > deadline) {
           const tail = said.read().trim().slice(-OK_TAIL);
@@ -564,7 +357,7 @@ export async function serve<T>(repo: string, s: Staging, body: () => Promise<T>)
             : `no answer at ${s.url} after ${s.timeout}s`;
           throw new StagingError(why + (tail !== "" ? `: ${tail}` : ""));
         }
-        await sleep(300);
+        await sleep(300, signal);
       }
       return await body();
     } finally {

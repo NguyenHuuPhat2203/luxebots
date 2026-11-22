@@ -33,6 +33,8 @@ Quay lại [core.md](core.md).
 - Không bao giờ có 2 credential cùng lúc; `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` của host bị để rỗng cho process `claude` (rỗng = không đặt).
 - Login Claude Code của host (`~/.claude`) không bị đọc hay sửa: mọi lệnh `claude` chạy với `CLAUDE_CONFIG_DIR` riêng.
 - `/logout` đăng xuất cách đang dùng.
+- Mỗi lệnh `claude` một lần (`auth status`, `auth logout`) chạy qua `proc.exec`: hết 30 giây thì dừng cả cây tiến trình và báo `TimeoutError`; kết quả có cả mã thoát lẫn output. `auth logout` thoát khác 0 thì `setApiKey` ném lỗi (`claude auth logout exited with code N: …`) và không ghi key, để không có hai credential cùng lúc.
+- `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây (mỗi tin chat đều hỏi, mỗi lần hỏi chạy một process `claude`). `setApiKey`, `dropApiKey`, `submitCode` và `logout` xoá phần nhớ; `status()` luôn hỏi lại.
 - Lệnh `/` không vào log, không echo key.
 - `/v1/chat/completions` từ chối tin bắt đầu bằng `/login`, `/code` hoặc chứa `sk-ant-` (400), và cho biết Copilot có thể đã gửi tin đầu lên GitHub để đặt tiêu đề (xem [vscode.md](vscode.md)); Agent mode bọc tin trong `<userRequest>`, server chỉ lấy phần đó.
 

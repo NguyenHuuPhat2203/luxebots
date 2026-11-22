@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as checks from "../src/checks.ts";
 import { planFromDict, Role } from "../src/domain.ts";
+import { ChangeGate } from "../src/flow.ts";
 import {
   type AskHuman,
   BringUpStaging,
@@ -92,7 +93,7 @@ test("test_a_change_gate_passes_on_its_own_only_with_green_checks_and_the_repos_
 });
 
 test("test_what_a_change_touches_keeps_its_gate_for_a_human", () => {
-  const rules = new checks.ChangeGate(["auth/", ".env*", "**/migrations/**"], 3);
+  const rules = new ChangeGate(["auth/", ".env*", "**/migrations/**"], 3);
   assert.deepEqual(
     rules.held(["auth/login.py", "web/.env.local", "migrations/001.sql", "api.py"]),
     [

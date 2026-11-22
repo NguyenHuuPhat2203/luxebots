@@ -24,6 +24,7 @@ import {
   type Toolkit,
   type TraceEvent,
 } from "../domain.ts";
+import type { CheckResult, Flow } from "../flow.ts";
 import { home, projectDir } from "../home.ts";
 import { type Graph, Who } from "../memory.ts";
 import { mapOf } from "../repo.ts";
@@ -236,7 +237,7 @@ export class Orchestrator {
   }
 
   /** The flows this project's repo declares; a broken file raises ValueError. */
-  flows(): Map<string, checks.Flow> {
+  flows(): Map<string, Flow> {
     const repo = this.repos[Role.TECH_LEAD];
     return repo ? checks.load(repo).flows : new Map();
   }
@@ -393,7 +394,7 @@ export class Orchestrator {
     feature_id: string,
     repo: string,
     files: string[],
-  ): Promise<[checks.CheckResult[], boolean]> {
+  ): Promise<[CheckResult[], boolean]> {
     let declared: checks.Checks;
     try {
       declared = checks.load(repo);
@@ -422,7 +423,7 @@ export class Orchestrator {
     repo: string,
     declared: checks.Checks,
     signal?: AbortSignal,
-  ): Promise<checks.CheckResult[]> {
+  ): Promise<CheckResult[]> {
     return this.checking.run(() => checks.run(repo, declared, signal), signal);
   }
 
@@ -452,7 +453,7 @@ export class Orchestrator {
   async startFeature(request: string, opts: StartOptions = {}): Promise<string> {
     const { model = null, effort = null, bypass = false, chat = "", editor = false } = opts;
     const flow = opts.flow ?? "";
-    let declared: Map<string, checks.Flow>;
+    let declared: Map<string, Flow>;
     let broken = "";
     try {
       declared = this.flows();
@@ -668,24 +669,29 @@ export class Orchestrator {
       const note = `${NOTE}Acceptance criteria by number:\n${numbered}`;
       const ran = await this.staging.run(async () => {
         try {
-          return await checks.serve(task.cwd, stage, async () => {
-            const browser = new Browser(stage.url, path.join(shots, feature_id));
-            await browser.start();
-            try {
-              const a = this.agent(role, feature_id, task_id);
-              a.functions = [...a.functions, ...browser.tools()];
-              const asked = { ...task, instruction: task.instruction + note };
-              const [output, cost] = await a.run(asked, trace, signal);
-              return [output, cost, browser.shots, a] as [
-                unknown,
-                number,
-                string[],
-                Agent<unknown>,
-              ];
-            } finally {
-              await browser.stop();
-            }
-          });
+          return await checks.serve(
+            task.cwd,
+            stage,
+            async () => {
+              const browser = new Browser(stage.url, path.join(shots, feature_id));
+              await browser.start();
+              try {
+                const a = this.agent(role, feature_id, task_id);
+                a.functions = [...a.functions, ...browser.tools()];
+                const asked = { ...task, instruction: task.instruction + note };
+                const [output, cost] = await a.run(asked, trace, signal);
+                return [output, cost, browser.shots, a] as [
+                  unknown,
+                  number,
+                  string[],
+                  Agent<unknown>,
+                ];
+              } finally {
+                await browser.stop();
+              }
+            },
+            signal,
+          );
         } catch (e) {
           if (!(e instanceof checks.StagingError || e instanceof BrowserError)) throw e;
           const said = `QA reads only, the app was not started: ${e.message}`;

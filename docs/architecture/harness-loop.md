@@ -20,6 +20,8 @@ timeout = 300                               # giây, mặc định 300
 
 - Repo của hrstcrew chỉ có `<repo>/.hrstcrew/checks.toml`: luxebots đọc file đó khi không có `.luxebots/checks.toml` (chép sang đường mới khi muốn, không cần làm ngay).
 - Dùng TOML; Node không có bộ đọc sẵn (hrstcrew dùng `tomllib`) nên `src/toml.ts` đọc đúng phần `checks.toml` dùng (xem [core.md](core.md)); kế hoạch cũ ghi `checks.yaml`.
+- Mã chia ba module: `src/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `ChangeGate`, `CheckResult`, `text`; `state.ts` chỉ import file này), `src/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
+- `checks.toml` sai thì báo bằng câu rõ, kèm tên file: `.luxebots/checks.toml: checks.tests: no run`, `staging: no run`, `staging: no url`; `timeout` của check và của staging phải là số (giây), sai thì `checks.tests.timeout: a number of seconds, not "5"` (TOML đã trả về số, không đổi chuỗi thành số).
 - Lệnh chạy **không qua shell**, từ gốc repo: chương trình là file trong repo hoặc tên có trên PATH; dùng dấu `/`, không có pipe hay `&&`.
 - Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`Orchestrator.checking`).
 - Kết quả nằm trong `output["checks"]` của event `AGENT_FINISHED`: `[{name, ok, output}]`.
@@ -310,6 +312,7 @@ env = { APP_USER = "test" }
 
 - **App sống đúng bằng một lượt QA**: `Orchestrator.run` bật app (`checks.serve`), chờ `url` trả lời, cho QA mượn trình duyệt, xong thì tắt cả cây tiến trình
   (Windows `taskkill /T`, nơi khác `killpg`). Một app mỗi lúc (`staging` lock). `Infra.bringUpStaging` vẫn là `FakeInfra`: đó là cổng cho môi trường staging thật sau này.
+- **Stop lúc app đang khởi động**: `checks.serve(repo, staging, body, signal)` kiểm signal ở mỗi vòng chờ `url` (mỗi lần hỏi `url` và mỗi quãng nghỉ 300 ms đều nghe signal), nên Stop huỷ ngay (dưới 1 giây), không chờ hết `timeout`, và dừng cả cây tiến trình của app; `Orchestrator` truyền signal của lượt QA vào.
 - **Không bật được thì nói ra và QA chỉ đọc như cũ**: lệnh không có, app thoát sớm, hết giờ, trình duyệt không chạy, hoặc đã có thứ khác trả lời ở `url` (tránh thử nhầm app).
 - **Trình duyệt** (`Browser`): Playwright lái trình duyệt đã cài (`LUXEBOTS_BROWSER`, mặc định `msedge`), chạy ẩn, context mới mỗi lượt (không cookie, không đăng nhập của người dùng).
   `context.route` và `routeWebSocket` huỷ mọi request khác origin của app, kể cả cổng khác trên cùng máy (web UI luxebots có nút Approve).

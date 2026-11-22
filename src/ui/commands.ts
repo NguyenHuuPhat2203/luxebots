@@ -15,6 +15,7 @@ import * as checks from "../checks.ts";
 import { isCodex } from "../codex.ts";
 import type { Context } from "../context.ts";
 import { ASK_ONLY, CODER_ROLES, describe, Role, type Toolkit } from "../domain.ts";
+import { Flow } from "../flow.ts";
 import { memoryFile, memoryFiles, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { type Orchestrator, type UiLog, waitingGate } from "../orchestrator/index.ts";
@@ -253,7 +254,7 @@ export class Commands {
     if (!name) {
       let flows = this.orch.flows();
       if (!flows.has("default")) {
-        flows = new Map([["default (built in)", new checks.Flow()], ...flows]);
+        flows = new Map([["default (built in)", new Flow()], ...flows]);
       }
       const lines = [...flows].map(([n, f]) => `- ${n}: ${f}`).join("\n");
       await say(

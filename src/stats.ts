@@ -6,9 +6,9 @@
  * conversations kept their prompt cache.
  */
 
-import { GATES } from "./checks.ts";
 import { pyRound } from "./compat.ts";
 import { Role } from "./domain.ts";
+import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { type Feature, type Json, State } from "./orchestrator/state.ts";
 
