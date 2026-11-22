@@ -147,7 +147,7 @@ export class Gateway {
         return;
       }
       // run only returns for good on abort or a fatal code, so a text here means "trying again"
-      this.error = code === 0 ? "unreachable, reconnecting" : `closed ${code}, reconnecting`;
+      this.error = `closed ${code}, reconnecting`; // 1006 when Discord could not be reached
       if (NOT_RESUMABLE.has(code)) this.forget();
       if (this.invalid) {
         this.invalid = false; // Discord asks for 1-5 s before identifying again
@@ -164,7 +164,7 @@ export class Gateway {
     this.seq = null;
   }
 
-  /** One connection; resolves with its close code (0 when it never opened). */
+  /** One connection; resolves with its close code. */
   private session(url: string, signal: AbortSignal): Promise<number> {
     return new Promise((resolve) => {
       const ws = this.socket(url);
