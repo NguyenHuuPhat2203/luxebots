@@ -50,10 +50,12 @@ export const HELP =
   "apply <n> | export] " +
   "(what the team remembers of this project: facts with their sources, and the auto memory's " +
   "files), " +
-  "/telegram [token <bot token> | allow <user id> | deny <user id> | on | off | " +
-  "reports on|off] (chat from Telegram: a bot you make with @BotFather), " +
-  "/discord [token <bot token> | allow <user id> | deny <user id> | on | off | " +
-  "reports on|off] (chat from Discord DMs: a bot you make in the Discord developer portal)";
+  "/telegram [token <bot token> | allow <user id> | deny <user id> | ignore <user id> | " +
+  "disconnect | on | off | reports on|off] " +
+  "(chat from Telegram: a bot you make with @BotFather), " +
+  "/discord [token <bot token> | allow <user id> | deny <user id> | ignore <user id> | " +
+  "disconnect | on | off | reports on|off] " +
+  "(chat from Discord DMs: a bot you make in the Discord developer portal)";
 
 /** What `/learn` asks of the chat's developer, which has the conversation in its session. */
 export const LEARN =

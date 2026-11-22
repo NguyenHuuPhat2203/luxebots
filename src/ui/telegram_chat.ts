@@ -44,6 +44,12 @@ function where(chat: string): [number, number | null] {
   return [Number(cid), topic ? Number(topic) : null];
 }
 
+/** The name Telegram shows for a user: `first last`, else `@username`, else the id. */
+function person(u: Json | undefined): string {
+  const full = [u?.first_name, u?.last_name].filter(Boolean).join(" ");
+  return full || (u?.username ? `@${u.username}` : String(u?.id ?? ""));
+}
+
 export class TelegramChat extends ChatBridge<number> implements TelegramCommand {
   bot: BotApi | null;
 
@@ -63,6 +69,9 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
     super(root, hub, "telegram");
     this.make = bot;
     this.bot = this.config.token ? bot(this.config.token) : null;
+    if (!this.config.link && this.config.name) {
+      this.config.link = `https://t.me/${this.config.name}`;
+    }
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: `result` is whatever the method returns
@@ -142,6 +151,7 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
     if (m.is_topic_message && m.message_thread_id) chat += `-${m.message_thread_id}`;
     await this.receive({
       user: m.from?.id,
+      who: person(m.from),
       chat,
       text: m.text || m.caption || "",
       images: async (): Promise<Image[]> => {
@@ -277,11 +287,16 @@ export class TelegramChat extends ChatBridge<number> implements TelegramCommand 
     return DIGITS.test(text) ? Number(text) : null;
   }
 
-  protected async connect(token: string): Promise<string> {
+  protected async connect(token: string): Promise<{ name: string; link: string }> {
     const bot = this.make(token);
     const me = await bot.call("getMe");
     this.bot = bot;
     this.offset = 0;
-    return me.username;
+    return { name: me.username, link: `https://t.me/${me.username}` };
+  }
+
+  protected drop(): void {
+    this.bot = null;
+    this.offset = 0;
   }
 }

@@ -72,7 +72,6 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly taken = new Set<string>(); // slip keys already answered
-  private appId = ""; // the bot's application, for its invite link
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
     super(root, hub, "discord");
@@ -166,6 +165,7 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
     if (m.author?.bot) return; // its own messages and other bots'
     await this.receive({
       user: String(m.author.id),
+      who: String(m.author.global_name || m.author.username || m.author.id),
       chat: PREFIX + String(m.channel_id),
       text: m.content ?? "",
       images: async (): Promise<Image[]> => {
@@ -372,27 +372,32 @@ export class DiscordChat extends ChatBridge<string> implements DiscordCommand {
     return DIGITS.test(text) ? text : null; // a snowflake stays a string
   }
 
-  protected async connect(token: string): Promise<string> {
+  protected async connect(token: string): Promise<{ name: string; link: string }> {
     const rest = this.makeRest(token);
     const me = await rest.call("GET", "/users/@me");
     this.rest = rest;
     this.token = token;
+    let link = ""; // the token is good: the steps come without the link when this fails
     try {
-      this.appId = String((await rest.call("GET", "/applications/@me")).id);
+      const app = String((await rest.call("GET", "/applications/@me")).id);
+      link = `https://discord.com/oauth2/authorize?client_id=${app}&scope=bot&permissions=0`;
     } catch (e) {
       if (!isOSError(e)) throw e;
-      this.appId = ""; // the token is good: the steps come without the link
     }
-    return me.username;
+    return { name: me.username, link };
+  }
+
+  protected drop(): void {
+    this.rest = null;
+    this.token = "";
   }
 
   /** A new token's reply carries the steps to reach the bot; so does the status while nobody is allowed. */
   override async command(arg: string): Promise<string> {
     const said = await super.command(arg);
     if (said.startsWith("connected as @")) {
-      const invite = this.appId
-        ? `Invite link: https://discord.com/oauth2/authorize?client_id=${this.appId}&scope=bot&permissions=0\nOpen it and add`
-        : "Add";
+      const link = this.config.link;
+      const invite = link ? `Invite link: ${link}\nOpen it and add` : "Add";
       return `connected as @${this.config.name}. ${invite}${REACH}`;
     }
     if (said.startsWith("Discord @") && this.config.allow.length === 0) {

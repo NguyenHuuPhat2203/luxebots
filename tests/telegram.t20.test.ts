@@ -79,6 +79,7 @@ function bridge(dir: string, p: Project, allow: number[]): [TelegramChat, FakeBo
     switch: () => {},
     loggedIn: async () => true,
     lines: (c) => new Lines(new Set(), c, true),
+    changed: () => {},
   };
   const bot = new FakeBot();
   return [new TelegramChat(home, hub, bot.make), bot];
@@ -108,8 +109,8 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
   await tg.handle(msg(999, "again"));
   const stranger = bot.sent();
   assert.equal(stranger.length, 1);
-  assert.ok(stranger[0].text.includes("999") && brain.requests.length === 0);
-  assert.ok(stranger[0].text.startsWith("luxebots does not know you"));
+  assert.ok(brain.requests.length === 0);
+  assert.ok(stranger[0].text.startsWith("luxebots: I asked the owner of this bot"));
 
   await tg.handle(msg(ME, "/login api sk-ant-secret"));
   await tg.handle(msg(ME, "xin chào"));
@@ -229,6 +230,7 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
     switch: () => {},
     loggedIn: async () => true,
     lines: () => new Lines(new Set()),
+    changed: () => {},
   };
   const bot = new FakeBot();
   const tg = new TelegramChat(dir, hub, bot.make);

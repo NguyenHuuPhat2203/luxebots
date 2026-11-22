@@ -12,14 +12,14 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 **Cài:**
 1. Tạo bot với @BotFather, lấy token.
 2. Ở web UI hoặc VS Code: `/telegram token <token>` (kiểm bằng `getMe`, lưu `<home>/telegram.json`, không echo).
-3. Nhắn bot từ Telegram: bot trả id của mình; `/telegram allow <id>`.
+3. Nhắn bot từ Telegram: bot báo đã hỏi chủ bot; chủ bấm Allow (hay `/telegram allow <id>`) và bot nhắn lại.
 
-`/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi hay gửi), `deny <id>`, `on`/`off`, `reports on|off`.
+`/telegram` xem trạng thái (và lỗi gần nhất: poll, theo dõi hay gửi, và `waiting:` khi có yêu cầu), `deny <id>`, `ignore <id>`, `disconnect`, `on`/`off`, `reports on|off`.
 
 **Nhận** (`TelegramChat.run`, chạy trong `lifespan` cạnh đồng hồ inbox/routine):
 - Long polling `getUpdates` (`timeout` 10 s): không cần URL công khai, không thư viện mới (`fetch` của Node, như `slack.ts`; mỗi lời gọi nhận `AbortSignal` hết hạn sau thời gian chờ). `Bot.call` nhận thời gian chờ HTTP là `wait`, để `timeout` là tham số của Telegram (bản đầu trùng tên, vòng poll chết ngay lần gọi đầu mà không báo; test `test_the_bot_polls_and_answers_while_the_server_runs` chạy chính vòng này).
 - Không lỗi nào dừng được bot: poll lỗi (mất mạng, token sai) thì thử lại sau 5 s; một update, một message hay một lần gửi lỗi thì bỏ qua cái đó và ghi vào lỗi gần nhất. Gọi thật Bot API với token giả: `poll: Telegram answered 401 Unauthorized`, vòng vẫn chạy.
-- Chỉ chat riêng của user được phép. Người lạ nhận id của họ một lần mỗi lần chạy server, không gì chạy.
+- Chỉ chat riêng của user được phép. Người lạ thành yêu cầu chờ chủ bấm Allow hay Ignore (xem "Người lạ thành yêu cầu" ở phần Discord, chung cho cả hai); tên là `first_name last_name`, hay `@username`, hay id. `link` là `https://t.me/<name>` (config cũ có `name` mà chưa có `link` được điền lúc khởi tạo).
 - Chat `telegram:<chat_id>`; topic trong chat riêng (chế độ topic của bot) là `telegram:<chat_id>-<topic_id>`. `chatSource` trả `"telegram"`, web UI liệt kê như chat thường.
 - Chữ: giống `POST /api/lobby` (dòng `human` vào log, `Lobby.tell` khi developer đang làm, không thì `Lobby.say`). Ảnh: ảnh lớn nhất qua `getFile`, caption là chữ.
 - Project = project đang active của web UI; `/repo` liệt kê repo đã mở, `/repo <n>` đổi (web UI đổi theo).
@@ -48,12 +48,19 @@ Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ b�
 
 **Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
 
+**Người lạ thành yêu cầu** (`receive`, chung cho cả hai app): người chưa được phép nhắn lần đầu thì thành một yêu cầu `{id, name, text, at, chat}` trong `<home>/<app>.json` (tên hiện của họ từ `Incoming.who`; `text` 200 ký tự đầu hoặc `(a photo)`; tối đa 20, bỏ cái cũ nhất). Bot trả đúng một lần: "I asked the owner of this bot to let you in…". Họ nhắn thêm khi yêu cầu còn chờ (kể cả sau khi server khởi động lại, yêu cầu vẫn nằm trong file), hay sau khi bị Ignore trong cùng lần chạy: bot im lặng, không thêm yêu cầu (`strangers` trong bộ nhớ, Ignore không lưu lâu dài).
+- `allow <id>`: id vào `allow`, tên vào `names`, yêu cầu mất, bot nhắn lời chào ở `chat` của yêu cầu bằng `sendText` (lỗi gửi ghi vào `error`, không ném). Allow id không có yêu cầu thì như trước, không nhắn ai.
+- `ignore <id>`: yêu cầu mất, không nhắn gì. `deny <id>`: bỏ khỏi `allow` và `names`.
+- `disconnect`: quên token, tên, link và client (`drop`), tắt bot; `allow` và `names` ở lại cho token sau.
+- Người được phép mà chưa có tên trong `names` thì tên được ghi lại. `/<app>` không đối số thêm `; waiting: <name> (<id>), …`.
+- `status()` (`Status`, id luôn là chuỗi) là thứ bảng Connections hiển thị: không bao giờ có token và không có `chat` của yêu cầu. `Hub.changed()` được gọi sau mỗi lần `save` (yêu cầu, `allow`, `names` hay một lệnh đổi config) để server báo web UI. Hook của app: `who`, `connect` trả `{name, link}`, `drop`.
+
 **Cài:**
 1. Tạo ứng dụng và bot trong Discord developer portal. Không cần intent đặc quyền nào và không cần Interactions Endpoint URL (nút và modal đến qua Gateway).
 2. `/discord token <token>` ở web UI hoặc VS Code: kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token. Rồi `GET /applications/@me` lấy id ứng dụng và trả link mời `https://discord.com/oauth2/authorize?client_id=<id>&scope=bot&permissions=0` (gọi lỗi thì vẫn lưu token, trả các bước không có link).
-3. Bot mới chưa chung server nào với người dùng nên chưa nhắn riêng được (và report DM lỗi 50007): mở link, thêm bot vào một server bạn có mặt (không cần quyền gì), mở hồ sơ bot ở đó rồi nhắn cho nó; bot trả id; `/discord allow <id>`. Các bước này cũng nằm trong câu trả lời khi chưa có bot và trong `/discord` khi chưa ai được phép.
+3. Bot mới chưa chung server nào với người dùng nên chưa nhắn riêng được (và report DM lỗi 50007): mở link, thêm bot vào một server bạn có mặt (không cần quyền gì), mở hồ sơ bot ở đó rồi nhắn cho nó; bot báo đã hỏi chủ bot, và chủ bấm Allow (hay `/discord allow <id>`). Các bước này cũng nằm trong câu trả lời khi chưa có bot và trong `/discord` khi chưa ai được phép.
 
-User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `on`/`off`, `reports on|off`.
+User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `ignore`, `disconnect`, `on`/`off`, `reports on|off`. Link mời lưu ở `link` của `discord.json` (`""` khi `GET /applications/@me` lỗi hay config cũ), `status()` đưa nó ra.
 
 **Nhận:** `serve` chạy một `Gateway` cho mỗi token (intent `DIRECT_MESSAGES`), nghe `MESSAGE_CREATE` và `INTERACTION_CREATE`. Gateway giao event từng cái một, nên `INTERACTION_CREATE` không được chờ: nó chạy ngay (lỗi ghi vào `event: …`), vì Discord chỉ cho 3 giây để trả lời mà một tin chậm phía trước (lệnh, tải ảnh, kiểm đăng nhập) có thể ăn hết. Token đổi hoặc `off` thì phiên cũ đóng, phiên mới mở trong khoảng 0,5 s. Mất kết nối thì Gateway tự nối lại và `/discord` hiện `gateway: closed <code>, reconnecting` (1006 khi không tới được Discord) cho tới khi READY/RESUMED. Chỉ khi dừng hẳn vì token sai (4004…) mới ghi `gateway: …` và không thử lại tới khi có token mới. Tắt server thì abort đóng websocket, không treo. Ảnh: attachment có `content_type` `image/*`, tải bằng `Rest.download` (CDN không cần token).
 

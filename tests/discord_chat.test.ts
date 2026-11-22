@@ -125,6 +125,7 @@ function bridge(dir: string, p: Project, allow: string[]): [DiscordChat, FakeRes
     switch: () => {},
     loggedIn: async () => true,
     lines: (c) => new Lines(new Set(), c, true),
+    changed: () => {},
   };
   const rest = new FakeRest();
   const gateway = new FakeGateway();
@@ -159,8 +160,8 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
   await dc.event("MESSAGE_CREATE", dm("999", "hi"));
   await dc.event("MESSAGE_CREATE", dm("999", "again"));
   assert.equal(rest.posts().length, 1); // told its id once
-  assert.ok(rest.posts()[0].content.includes("999") && brain.requests.length === 0);
-  assert.ok(rest.posts()[0].content.startsWith("luxebots does not know you"));
+  assert.ok(brain.requests.length === 0);
+  assert.ok(rest.posts()[0].content.startsWith("luxebots: I asked the owner of this bot"));
 
   // a bot's message and a server message are not for us
   await dc.event("MESSAGE_CREATE", dm(ME, "hi", { author: { id: ME, bot: true } }));
@@ -395,6 +396,7 @@ test("test_the_discord_command_checks_the_token_and_never_echoes_it", async () =
     switch: () => {},
     loggedIn: async () => true,
     lines: () => new Lines(new Set()),
+    changed: () => {},
   };
   const rest = new FakeRest();
   const dc = new DiscordChat(dir, hub, { rest: rest.make, gateway: new FakeGateway().make });
@@ -586,6 +588,7 @@ test("test_a_new_token_answers_with_the_invite_link_and_the_steps", async () => 
     switch: () => {},
     loggedIn: async () => true,
     lines: () => new Lines(new Set()),
+    changed: () => {},
   };
   const rest = new FakeRest();
   const dc = new DiscordChat(dir, hub, { rest: rest.make, gateway: new FakeGateway().make });

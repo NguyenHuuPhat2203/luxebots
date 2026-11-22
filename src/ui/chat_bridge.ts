@@ -30,11 +30,41 @@ export const REFUSED = ["/login", "/code", "/logout", "/telegram", "/discord"];
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
 export const DIGITS = /^[0-9]+$/;
 
+export interface Person {
+  id: string;
+  name: string;
+}
+
+/** A stranger's first message, waiting for the owner to Allow or Ignore. */
+export interface Request extends Person {
+  text: string;
+  at: number;
+  chat: string;
+}
+
+/** What the web UI shows of a bot. Never holds the token. */
+export interface Status {
+  app: string;
+  connected: boolean;
+  name: string;
+  link: string;
+  on: boolean;
+  reports: boolean;
+  error: string;
+  allow: Person[];
+  requests: { id: string; name: string; text: string; at: number }[];
+}
+
+const MAX_REQUESTS = 20;
+
 export interface Config<Id extends string | number> {
   token: string;
   name: string; // the bot's username, shown by `/<app>`
+  link: string; // how to reach the bot: t.me/<name>, or Discord's invite link; "" when unknown
   on: boolean;
   allow: Id[];
+  names: Record<string, string>; // user id -> the name last seen
+  requests: Request[]; // strangers waiting, 20 at most
   reports: boolean; // the inbox digest and the routines' reports go to the app too
 }
 
@@ -47,6 +77,7 @@ export interface Hub {
   switch: (ws: string) => void;
   loggedIn: () => Promise<boolean>;
   lines: (chat: string) => Lines; // a chat's `Lines`, gate slips kept apart (`box`)
+  changed: () => void; // requests, allow or names changed, or a command changed the config
 }
 
 /** One chat's outbox, sent once a second. */
@@ -61,6 +92,7 @@ export interface Out {
 /** What a transport hands `receive` for one message of a user. */
 export interface Incoming<Id extends string | number> {
   user: Id;
+  who: string; // the sender's name now, as the app shows it
   chat: string; // `<name>:<chat>`, the key of the chat's outbox and log
   text: string; // as typed, or the caption of an image
   images: () => Promise<Image[]>; // fetched only for an allowed user
@@ -111,6 +143,9 @@ export abstract class ChatBridge<Id extends string | number> {
       on: saved.on ?? true,
       allow: saved.allow ?? [],
       reports: saved.reports ?? true,
+      link: saved.link ?? "",
+      names: saved.names ?? {},
+      requests: saved.requests ?? [],
     };
   }
 
@@ -148,10 +183,13 @@ export abstract class ChatBridge<Id extends string | number> {
   /** `/<name> allow|deny <text>`: the user id `text` names, or null. */
   protected abstract parseUser(text: string): Id | null;
   /**
-   * `/<name> token`: check `token` and make it the client; the bot's name. An OSError says
-   * why it was refused, and the client in use stays as it was.
+   * `/<name> token`: check `token` and make it the client; the bot's name and the link to reach
+   * it ("" when unknown). An OSError says why it was refused, and the client in use stays as it
+   * was.
    */
-  protected abstract connect(token: string): Promise<string>;
+  protected abstract connect(token: string): Promise<{ name: string; link: string }>;
+  /** `/<name> disconnect`: forget the client (the config's token is cleared by the caller). */
+  protected abstract drop(): void;
 
   // -- in -------------------------------------------------------------------------------
 
@@ -176,14 +214,27 @@ export abstract class ChatBridge<Id extends string | number> {
   protected async receive(m: Incoming<Id>): Promise<void> {
     const user = m.user;
     if (!this.config.allow.includes(user)) {
-      if (!this.strangers.has(user)) {
-        this.strangers.add(user);
-        await m.reply(
-          `luxebots does not know you. Your ${this.label} id is ${user}: the owner of this` +
-            ` server can type \`/${this.name} allow ${user}\` in its web UI.`,
-        );
-      }
+      if (this.strangers.has(user)) return;
+      this.strangers.add(user);
+      const c = this.config;
+      if (c.requests.some((r) => r.id === String(user))) return; // still waiting, from before a restart
+      c.requests.push({
+        id: String(user),
+        name: m.who,
+        text: m.text.trim().slice(0, 200) || "(a photo)",
+        at: Math.trunc(Date.now() / 1000),
+        chat: m.chat,
+      });
+      if (c.requests.length > MAX_REQUESTS) c.requests.splice(0, c.requests.length - MAX_REQUESTS);
+      this.save();
+      await m.reply(
+        "luxebots: I asked the owner of this bot to let you in. You will get a message here when they do.",
+      );
       return;
+    }
+    if (!this.config.names[String(user)] && m.who) {
+      this.config.names[String(user)] = m.who;
+      this.save();
     }
     const chat = m.chat;
     const text = m.text.trim();
@@ -428,33 +479,42 @@ export abstract class ChatBridge<Id extends string | number> {
       if (!this.connected) return this.noBot;
       const who = c.allow.join(", ") || `nobody yet (/${this.name} allow <user id>)`;
       const error = this.error ? `; last error: ${this.error}` : "";
-      return `${this.label} @${c.name}: ${c.on ? "on" : "off"}, for ${who}; reports ${c.reports ? "on" : "off"}${error}`;
+      const rows = c.requests.map((r) => `${r.name} (${r.id})`).join(", ");
+      const waiting = rows ? `; waiting: ${rows}: /${this.name} allow <id> or ignore <id>` : "";
+      return `${this.label} @${c.name}: ${c.on ? "on" : "off"}, for ${who}; reports ${c.reports ? "on" : "off"}${waiting}${error}`;
     }
     if (w[0] === "token" && w.length === 2) {
-      let name: string;
+      let bot: { name: string; link: string };
       try {
-        name = await this.connect(w[1]);
+        bot = await this.connect(w[1]);
       } catch (e) {
         if (!isOSError(e)) throw e;
         return `token refused: ${errorText(e)}`;
       }
       c.token = w[1];
-      c.name = name;
+      c.name = bot.name;
+      c.link = bot.link;
       c.on = true;
+      this.error = "";
       this.save();
       return (
         `connected as @${c.name}. Message it from ${this.label}: it answers with your id,` +
         ` then /${this.name} allow <id>`
       );
     }
-    if ((w[0] === "allow" || w[0] === "deny") && w.length === 2) {
+    if (w[0] === "disconnect" && w.length === 1) {
+      this.drop();
+      c.token = "";
+      c.name = "";
+      c.link = "";
+      c.on = false;
+      this.error = "";
+      this.save();
+      return `${this.label} disconnected; its users stay for the next token`;
+    }
+    if ((w[0] === "allow" || w[0] === "deny" || w[0] === "ignore") && w.length === 2) {
       const id = this.parseUser(w[1]);
-      if (id !== null) {
-        if (w[0] === "allow" && !c.allow.includes(id)) c.allow.push(id);
-        else if (w[0] === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
-        this.save();
-        return `${this.label} is for ${c.allow.join(", ") || "nobody"}`;
-      }
+      if (id !== null) return this.person(w[0], id);
     }
     if ((w[0] === "on" || w[0] === "off") && w.length === 1) {
       c.on = w[0] === "on";
@@ -467,12 +527,58 @@ export abstract class ChatBridge<Id extends string | number> {
       return `inbox digest and routine reports in ${this.label}: ${w[1]}`;
     }
     return (
-      `usage: /${this.name} [token <bot token> | allow <user id> | deny <user id> | on | off |` +
-      " reports on|off]"
+      `usage: /${this.name} [token <bot token> | allow <user id> | deny <user id> |` +
+      " ignore <user id> | disconnect | on | off | reports on|off]"
     );
   }
 
+  /** `allow`, `deny` or `ignore` for one user id. */
+  private async person(verb: string, id: Id): Promise<string> {
+    const c = this.config;
+    const key = String(id);
+    const request = c.requests.find((r) => r.id === key);
+    c.requests = c.requests.filter((r) => r.id !== key);
+    if (verb === "ignore") {
+      this.save();
+      return request ? `ignored ${request.name} (${key})` : `no request from ${key}`;
+    }
+    if (verb === "allow" && !c.allow.includes(id)) c.allow.push(id);
+    else if (verb === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
+    if (verb === "deny") delete c.names[key];
+    else if (request) c.names[key] = request.name;
+    this.save();
+    if (verb === "allow" && request) {
+      try {
+        await this.sendText(
+          request.chat,
+          "luxebots: you're in. Write what you need; a feature's gates come here with Approve / Reject.",
+        );
+      } catch (e) {
+        this.error = `send: ${errorText(e)}`;
+      }
+    }
+    return `${this.label} is for ${c.allow.join(", ") || "nobody"}`;
+  }
+
+  /** Written to `<home>/<name>.json`; whoever watches the lists is told. */
   private save(): void {
     writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
+    this.hub.changed();
+  }
+
+  /** What the web UI shows of the bot: never the token. */
+  status(): Status {
+    const c = this.config;
+    return {
+      app: this.name,
+      connected: this.connected,
+      name: c.name,
+      link: c.link,
+      on: c.on,
+      reports: c.reports,
+      error: this.error,
+      allow: c.allow.map((id) => ({ id: String(id), name: c.names[String(id)] ?? "" })),
+      requests: c.requests.map(({ id, name, text, at }) => ({ id, name, text, at })),
+    };
   }
 }
