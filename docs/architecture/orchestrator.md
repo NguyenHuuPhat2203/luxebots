@@ -42,7 +42,7 @@ Sơ đồ trên là flow có sẵn. Repo có thể bỏ bước (spec, qa, secur
 | `orchestrator/store.ts` | Event sourcing | `EventStore` SQLite append-only; state = fold(events); `Links` (feature → chat). Log UI (`UiLog`) không ở đây: xem `src/uilog.ts`. |
 | `orchestrator/ports.ts` | Port/Adapter | `HumanChannel` (Slack) + fake. Không có cổng cho staging hay deploy: xem "Staging và deploy". |
 | `orchestrator/runner.ts` | — | `AgentRunner`: một job agent. `run(fid, action, signal)` dựng đề bài (`brief(fid, action)`: undo của change bị reject, bản đồ repo, memory), chạy agent (QA chạy trong app của repo với trình duyệt, `inApp`, khoá `staging`), thử lại khi provider lỗi (5, 20, 60 giây; ghi chú `retry n/3`), chờ quota, chạy check của repo (khoá `checking`) rồi trả **event** `AGENT_FINISHED`/`AGENT_FAILED`; không tự ghi gì vào log. Output của agent giữ kiểu của nó (`FlowOutput`: spec, change, review hoặc plan) cho tới lúc thành event. `checks.toml` của repo đọc một lần cho mỗi job change (`declaredIn`: check và `[change_gate]` dùng chung một lần đọc). Đọc feature qua hàm `feature(fid)`, báo người qua `notify(fid, text)`. `sleep` của back-off là tham số dựng (test truyền bản không chờ). Test chạy nó với một `Feature` dựng tay, không replay cả flow. |
-| `orchestrator/service.ts` | — | `Orchestrator.handle(event)`: lock per feature → append → step → thực thi Action; job agent giao cho `AgentRunner`, event nó trả về quay lại `handle`. Giữ đọc state (`feature`, `features`, trả `Readonly<Feature>`), memory feed (`remember`), file trong repo (`dropUndo`, `writeRecord`). `running(fid)` = feature còn job trong `jobs`. `settings` và `roster` bắt buộc trong options (không mặc định về `home()`); `memory`, `links` là private; `pinned` chỉ đọc; settings, roster, memory, links do `Project` (`ui/project.ts`) giữ và đưa cho `Lobby`, `Routines`, `Commands`, server. |
+| `orchestrator/service.ts` | — | `Orchestrator.handle(event)`: lock per feature → step trên bản sao → append → thực thi Action. Event mà state machine từ chối (`step` ném, ví dụ spec người sửa tay sai kiểu: `invalid spec: …`) không được ghi vào log: nếu ghi, mọi lần replay feature đó sẽ ném và feature không cứu được; lỗi đi lên cho nơi gọi (route `decide` kiểm trước và trả 400). Job agent giao cho `AgentRunner`, event nó trả về quay lại `handle`. Giữ đọc state (`feature`, `features`, trả `Readonly<Feature>`), memory feed (`remember`), file trong repo (`dropUndo`, `writeRecord`). `running(fid)` = feature còn job trong `jobs`. `settings` và `roster` bắt buộc trong options (không mặc định về `home()`); `memory`, `links` là private; `pinned` chỉ đọc; settings, roster, memory, links do `Project` (`ui/project.ts`) giữ và đưa cho `Lobby`, `Routines`, `Commands`, server. |
 
 Luồng một event:
 
@@ -54,8 +54,8 @@ sequenceDiagram
     participant M as step()
     X->>O: Event
     O->>S: load(feature) → replay
-    O->>S: append(event)
     O->>M: step(feature, event)
+    O->>S: append(event)
     M-->>O: [RunAgent | AskHuman | BringUpStaging | Deploy | Notify]
     O->>X: RunAgent → agent chạy nền → AGENT_FINISHED/FAILED
     O->>X: AskHuman → Slack message → APPROVED/REJECTED

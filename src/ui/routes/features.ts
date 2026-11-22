@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { isFile, type Json, ValueError } from "../../compat.ts";
 import { planFromDict, Role } from "../../domain.ts";
-import { asGate, Gate, title, waitingGate } from "../../orchestrator/state.ts";
+import { asGate, Gate, specFromDict, title, waitingGate } from "../../orchestrator/state.ts";
 import type { FeatureSummary, TaskSummary } from "../../wire.ts";
 import { BadRequest, field, type Req, type Route, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
@@ -85,6 +85,14 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
         if (e instanceof ValueError) {
           return sendJson(res, { error: `invalid plan: ${e.message}` }, 400);
         }
+        throw e;
+      }
+    }
+    if (out !== null && gate === Gate.SPEC) {
+      try {
+        specFromDict(out);
+      } catch (e) {
+        if (e instanceof ValueError) return sendJson(res, { error: e.message }, 400);
         throw e;
       }
     }

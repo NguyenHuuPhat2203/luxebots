@@ -258,10 +258,12 @@ export class Orchestrator {
     const { feature, before, planned, actions } = await lock.run(async () => {
       // A copy: the cached state may be in the hands of a reader right now.
       const feature = deepcopy(this.feature(fid));
-      this.store.append(event);
       const before = feature.decisions.length;
       const planned = feature.planned !== null;
+      // Step first: an event the state machine refuses (a hand-edited spec of the wrong
+      // type) is thrown to the caller and never written, or no replay of the log could pass it.
       const actions = step(feature, event, this.limits);
+      this.store.append(event);
       this._features.set(fid, [this.store.mark(fid), feature]);
       return { feature, before, planned, actions };
     });

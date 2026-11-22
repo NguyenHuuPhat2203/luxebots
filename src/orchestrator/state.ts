@@ -5,11 +5,12 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { fixed, type Json } from "../compat.ts";
+import { fixed, type Json, ValueError } from "../compat.ts";
 import {
   asEffort,
   BugKind,
   type Changeset,
+  type Criterion,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   describe,
@@ -21,6 +22,7 @@ import {
   Plan,
   type PlanTask,
   planFromDict,
+  type Question,
   type Report,
   Role,
   type Spec,
@@ -606,23 +608,49 @@ function onRequested(f: Feature, e: Event): Action[] {
 }
 
 /**
- * A spec as the type says it is. A log from older code holds plain-string criteria (they name
- * no verifier, so they are dropped) and no `questions`; a spec a human edited at the gate may
- * lack any field. This is the one place it is read.
+ * A spec as the type says it is, from what a log or a human's edit holds (`ValueError`,
+ * `invalid spec: …`, when a field has the wrong type). A log from older code holds plain-string
+ * criteria (they name no verifier, so they are dropped) and no `questions`; an edit may lack
+ * any field. This is the one place a spec is read.
  */
-function modern(spec: Partial<Spec>): Spec {
+export function specFromDict(d: Record<string, unknown>): Spec {
+  const title = d.title ?? "";
+  if (typeof title !== "string") throw new ValueError("invalid spec: title must be a string");
+  const list = (key: string): unknown[] => {
+    const v = d[key] ?? [];
+    if (!Array.isArray(v)) throw new ValueError(`invalid spec: ${key} must be a list`);
+    return v;
+  };
+  const questions = list("questions");
+  if (!questions.every(isQuestion)) {
+    throw new ValueError("invalid spec: each question needs a question, options and recommended");
+  }
   return {
-    title: spec.title ?? "",
-    user_stories: spec.user_stories ?? [],
-    acceptance_criteria: (spec.acceptance_criteria ?? []).filter(
-      (c) => typeof c === "object" && c !== null,
-    ),
-    questions: spec.questions ?? [],
+    title,
+    user_stories: list("user_stories").map(String),
+    acceptance_criteria: list("acceptance_criteria").filter(isCriterion),
+    questions,
   };
 }
 
+function isCriterion(c: unknown): c is Criterion {
+  return typeof c === "object" && c !== null;
+}
+
+function isQuestion(q: unknown): q is Question {
+  return (
+    isCriterion(q) &&
+    "question" in q &&
+    typeof q.question === "string" &&
+    "options" in q &&
+    Array.isArray(q.options) &&
+    "recommended" in q &&
+    typeof q.recommended === "number"
+  );
+}
+
 function onSpecDone(f: Feature, e: Event): Action[] {
-  const spec = modern(outputOf<Spec>(e));
+  const spec = specFromDict(outputOf<Spec>(e));
   f.spec = spec;
   if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
   f.state = State.SPEC_REVIEW;
@@ -631,8 +659,8 @@ function onSpecDone(f: Feature, e: Event): Action[] {
 
 function onSpecApproved(f: Feature, e: Event): Action[] {
   // a human may edit the spec before approving
-  const changed = edited<Spec>(payloadOf(e, EventKind.APPROVED).output);
-  if (changed) f.spec = modern(changed);
+  const changed = edited<Record<string, unknown>>(payloadOf(e, EventKind.APPROVED).output);
+  if (changed) f.spec = specFromDict(changed);
   return startPlanning(f, `Plan the approved spec:\n${dump(f.spec)}`);
 }
 

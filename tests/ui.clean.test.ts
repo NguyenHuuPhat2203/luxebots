@@ -378,6 +378,24 @@ test("test_a_hand_edited_plan_whose_tasks_is_null_is_a_400_not_a_crash", async (
   }
 });
 
+test("test_a_hand_edited_spec_of_the_wrong_type_is_a_400_not_a_poisoned_log", async () => {
+  const { server } = await personalServer();
+  try {
+    for (const output of [{ acceptance_criteria: "abc" }, { user_stories: 3 }, { questions: {} }]) {
+      const r = await fetch(`${server.url}/api/features/abc/decide`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ gate: "spec", approved: true, output }),
+      });
+      assert.equal(r.status, 400, JSON.stringify(output));
+      const error = ((await r.json()) as { error: string }).error;
+      assert.ok(error.startsWith("invalid spec: "), error);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 const SPEC_SLIP: AskMsg = {
   type: "ask",
   feature_id: "f1",

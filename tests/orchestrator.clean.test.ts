@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
+import { ValueError } from "../src/compat.ts";
 import {
   type BrainResult,
   BugKind,
@@ -292,8 +293,32 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 });
 
+test("test_a_spec_edit_of_the_wrong_type_is_refused_and_never_written_to_the_log", async () => {
+  const store = new EventStore();
+  store.append(newEvent("F", EventKind.REQUESTED, { request: "r" }));
+  store.append(finished(Role.BUSINESS_ANALYST, SPEC));
+  const orch = new Orchestrator(
+    store,
+    new FakeBrain(),
+    new InMemorySessionStore(),
+    new FakeHumanChannel(),
+    {},
+    lobbyDeps(),
+  );
+  assert.equal(orch.feature("F").state, State.SPEC_REVIEW);
+  for (const output of [{ acceptance_criteria: "abc" }, { user_stories: 3 }, { title: 3 }]) {
+    await assert.rejects(
+      orch.decide("F", true, { output }),
+      (e) => e instanceof ValueError && e.message.startsWith("invalid spec: "),
+    );
+  }
+  assert.equal(store.load("F").length, 2); // nothing was appended
+  assert.equal(orch.feature("F").state, State.SPEC_REVIEW);
+  assert.equal(Feature.replay("F", store.load("F")).state, State.SPEC_REVIEW); // and it still replays
+});
+
 test("test_a_spec_edited_at_the_gate_with_no_criteria_or_questions_replays_and_reads_as_empty", () => {
-  // the web route does not check a spec edit: `{"title": "x"}` reaches the log as it is
+  // a spec edit with fields missing is accepted: `{"title": "x"}` reaches the log as it is
   const log = [
     newEvent("F", EventKind.REQUESTED, { request: "r" }),
     finished(Role.BUSINESS_ANALYST, SPEC),
