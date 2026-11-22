@@ -30,6 +30,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and what the change's diff shows a reviewer.
 - `slack.ts`: a note posted to a Slack channel through an incoming webhook (send only).
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
+- `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
 - `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`, falls back to `.hrstcrew/checks.toml`).
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `inbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; its agent answers mail questions.
@@ -38,7 +39,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `stats.ts`: the scorecard: how a project's features went, in numbers from its event log.
 - `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
 - `orchestrator/`: the gated flow only: `state.ts` pure state machine, `service.ts` event in → persist → step → actions, `store.ts` event log + UI log, `ports.ts` ports and fakes, `record.ts` the record a deployed feature leaves in its repo.
-- `ui/`: `server.ts` node:http app + SSE hub, `commands.ts` slash commands, `editor_tools.ts` VS Code runs the tools, `telegram_chat.ts` Telegram as a chat window; `cli.ts` and `index.ts` are the entry points.
+- `ui/`: `server.ts` node:http app + SSE hub, `commands.ts` slash commands, `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram and `discord_chat.ts` Discord (DMs) on it; `cli.ts` and `index.ts` are the entry points.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
 Elsewhere:
@@ -48,7 +49,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib → repo/undo/slack/telegram/toml → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
+`aio/compat/difflib → repo/undo/slack/telegram/discord/toml → domain/home/settings/users/background/checks/auth → brain/sessions/browser/memory → codex → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli, index)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks

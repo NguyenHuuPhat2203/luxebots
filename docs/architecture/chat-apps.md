@@ -1,6 +1,6 @@
 # Ứng dụng chat
 
-Telegram làm ô chat; Discord làm sau.
+Telegram và Discord làm ô chat, dựng chung trên `ChatBridge`.
 Quay lại [core.md](core.md).
 
 ## Telegram
@@ -42,4 +42,24 @@ Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nh
 
 ## Discord
 
-Làm sau Telegram. Nhận tin chat riêng cần giữ kết nối Gateway (websocket); phần chung (bơm message, hộp gửi, phiếu cổng) tách khỏi `telegram_chat.ts` lúc đó.
+(2026-11-22, `src/discord.ts`, `src/ui/chat_bridge.ts`, `src/ui/discord_chat.ts`, spec `docs/plans/2026-11-22-luxebots-discord.md`):
+
+Chat riêng (DM) với bot là một chat lobby `discord:<channel_id>`. Chỉ bản cá nhân, chỉ DM: tin từ server Discord (có `guild_id`) và tin của bot khác bị bỏ qua; không đăng ký lệnh slash với Discord (lệnh `/` gõ như chữ). `chatSource` trả `"discord"`.
+
+**Phần chung:** `ChatBridge` (`chat_bridge.ts`, tách từ `telegram_chat.ts`) giữ mọi thứ không phụ thuộc app: định tuyến message của project tới chat, hộp gửi xả mỗi giây, `Lines`, phiếu cổng (`slip`/`takeSlip`), `/repo`, `/stop`, người lạ, lệnh bị từ chối (`/login`, `/code`, `/logout`, `/telegram`, `/discord`), lệnh cấu hình `/<app>`. `follow()` chạy ở đầu mỗi vòng xả. `DiscordChat` chỉ mang phần của Discord.
+
+**Cài:** tạo bot trong Discord developer portal; `/discord token <token>` ở web UI hoặc VS Code (kiểm bằng `GET /users/@me`, lưu `<home>/discord.json`, không echo; token sai thì trả đúng lời Discord, không có token); nhắn bot, bot trả id; `/discord allow <id>`. User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ đổi sang số. `/discord` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `on`/`off`, `reports on|off`.
+
+**Nhận:** `serve` chạy một `Gateway` cho mỗi token (intent `DIRECT_MESSAGES`), nghe `MESSAGE_CREATE` và `INTERACTION_CREATE`. Token đổi hoặc `off` thì phiên cũ đóng, phiên mới mở trong khoảng 0,5 s. Gateway dừng vì token sai (4004…) thì ghi `gateway: …`, không thử lại tới khi có token mới. Tắt server thì abort đóng websocket, không treo. Ảnh: attachment có `content_type` `image/*`, tải bằng `Rest.download` (CDN không cần token).
+
+**Gửi:** mọi tin gửi với `allowed_mentions: {parse: []}`, cắt 2000 ký tự.
+- Tin đang viết: phần cuối chưa xong nằm trong một tin thật có nút **Stop**, sửa (PATCH) tối đa mỗi 1,5 s. Tin chữ kế tiếp của chat (`sendText`) tiếp quản tin đó: sửa nó thành chữ ấy, bỏ nút, quên nó, nên phần đã xong hay câu trả lời cuối không hiện hai lần. Hết lượt mà không còn gì để gửi thì `writing` tự sửa tin thành nội dung cuối, bỏ nút. Sửa/mở tin lỗi mạng thì bỏ qua (ghi `send:`), tin thật vẫn đến.
+- Stop: interaction type 6 rồi huỷ lượt như `/stop`.
+- Report (digest inbox, routine): `POST /users/@me/channels` mở DM một lần, nhớ trong bộ nhớ.
+
+**Phiếu cổng:** tin có nút Approve (xanh, `a<key>`) và Reject (đỏ, `r<key>`).
+- Approve: lấy phiếu (`takeSlip`), trả type 7 bỏ nút, rồi `orch.decide`. Bấm lại thì chỉ bỏ nút.
+- Reject: chỉ đọc phiếu (`slip`) và mở modal `why<key>` ("What should change?", ô nhập dài). Đóng modal thì nút vẫn dùng được; gửi modal mới lấy phiếu, trả type 7 và từ chối với lý do đó.
+- User không được phép bấm: type 4 ephemeral "not allowed", không gì chạy. Phiếu từ trước khi khởi động lại (khoá nằm trong bộ nhớ): type 4 ephemeral "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>." và bỏ nút của tin đó.
+
+**Chưa làm:** chạy thật với bot thật (cần token của người dùng).

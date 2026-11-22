@@ -30,6 +30,7 @@ const COMMANDS: [string, string][] = [
   ["/search", "every chat and feature of this project: <text>"],
   ["/memory", "facts the team recorded (with sources) and the auto memory; forget <id>, keep <id>, rm <id|file>, apply <n>, export for Obsidian"],
   ["/telegram", "chat from Telegram: token <bot token> (from @BotFather), allow <user id>, deny <user id>, on, off, reports on|off"],
+  ["/discord", "chat from Discord DMs: token <bot token> (from the Discord developer portal), allow <user id>, deny <user id>, on, off, reports on|off"],
 ];
 
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose

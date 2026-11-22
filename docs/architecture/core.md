@@ -198,7 +198,7 @@ Các bullet cũ của mục "Đã có (2026-11-06)" đã tách theo chủ đề,
 | [harness-loop.md](harness-loop.md) | Lệnh kiểm và flow do repo khai báo, cổng change theo rủi ro và thứ luôn để người xem, Reject là hoàn tác thật, developer ở lobby sửa tới khi xanh, QA thử trên app đang chạy, hồ sơ feature, vòng lái, bảng điểm, routine, `/learn` |
 | [lobby-and-gates.md](lobby-and-gates.md) | Flow có cổng từ chat, hộp chọn cổng, gate popup, sửa spec/plan, sự kiện có cấu trúc, vòng đời |
 | [vscode.md](vscode.md) | Copilot Chat làm ô chat, Agent mode, tool theo nơi gửi request, ngữ cảnh/ảnh/Stop, lệnh `/` |
-| [chat-apps.md](chat-apps.md) | Telegram làm ô chat: cài bot, long polling, draft đang viết, phiếu cổng có nút, digest và báo cáo; Discord làm sau |
+| [chat-apps.md](chat-apps.md) | Telegram và Discord làm ô chat: cài bot, nhận tin (long polling, Gateway), tin đang viết, phiếu cổng có nút, digest và báo cáo |
 | [web-ui.md](web-ui.md) | Design, bố cục, đầu panel, icon, composer, menu lệnh, stream và subagent, lịch sử, chuông |
 | [office.md](office.md) | Văn phòng 3D: cảnh và ngoại cảnh, director, trạng thái từng role, khách và cổng |
 | [auth-and-settings.md](auth-and-settings.md) | CLI + home, identity, login, `/settings`, quota, model/effort, chi phí theo lượt, project theo workspace |

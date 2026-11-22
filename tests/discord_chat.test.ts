@@ -1,0 +1,457 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { sleep } from "../src/aio.ts";
+import { FakeBrain } from "../src/brain.ts";
+import { OSError } from "../src/compat.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { INBOX_CHAT } from "../src/inbox.ts";
+import { State } from "../src/orchestrator/index.ts";
+import type { Hub, Out } from "../src/ui/chat_bridge.ts";
+import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
+import { buildProject, Lines, type Project } from "../src/ui/server.ts";
+import { tmpDir } from "./helpers.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: Discord payloads are JSON, read by key
+type Json = Record<string, any>;
+
+const ME = "1234567890123456789"; // a snowflake: beyond a JS safe integer
+const CHANNEL = "555";
+const CHAT = `discord:${CHANNEL}`;
+const ROUTE = { department: "it-department", model: "sonnet", effort: "medium" };
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+const PLAN = {
+  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+};
+
+const result = (session_id: string, text: string, structured?: Json) =>
+  newBrainResult({ session_id, text, structured: structured ?? null });
+
+/** Discord's REST in memory: every call recorded; `GET /users/@me` refuses the token "bad". */
+class FakeRest implements RestApi {
+  calls: [string, string, Json][] = [];
+  downloads: string[] = [];
+  token = "";
+  n = 0;
+
+  /** A client for `token`: a new object over the same record, as `new Rest(token)` is. */
+  make = (token: string): FakeRest => {
+    this.token = token;
+    return Object.create(this);
+  };
+
+  async call(method: string, path: string, body: Json = {}): Promise<Json> {
+    if (path === "/users/@me" && this.token === "bad") {
+      throw new OSError("Discord answered 401 401: Unauthorized");
+    }
+    this.calls.push([method, path, body]);
+    if (path === "/users/@me") return { username: "crewbot" };
+    if (path === "/users/@me/channels") return { id: "dm9" };
+    return { id: `m${++this.n}` };
+  }
+
+  async download(url: string): Promise<Uint8Array> {
+    this.downloads.push(url);
+    return new Uint8Array([1, 2, 3]);
+  }
+
+  /** The calls to `method path-prefix`, bodies only. */
+  to(method: string, prefix: string): Json[] {
+    return this.calls.filter(([m, p]) => m === method && p.startsWith(prefix)).map(([, , b]) => b);
+  }
+
+  posts(): Json[] {
+    return this.calls
+      .filter(([m, p]) => m === "POST" && p.includes("/messages"))
+      .map(([, , b]) => b);
+  }
+
+  /** The `type` of every interaction callback, in order. */
+  answers(): Json[] {
+    return this.calls.filter(([, p]) => p.includes("/callback")).map(([, , b]) => b);
+  }
+}
+
+/** A Gateway that opens nothing: `feed` plays events as Discord would, `run` ends on abort. */
+class FakeGateway {
+  made = 0;
+  closed = 0;
+  feed: ((type: string, data: Json) => Promise<void>) | null = null;
+  failWith = "";
+
+  make = (_token: string, onEvent: (type: string, data: Json) => Promise<void>): GatewayApi => {
+    this.made++;
+    this.feed = onEvent;
+    const g: GatewayApi = {
+      error: "",
+      run: async (signal) => {
+        if (this.failWith) {
+          g.error = this.failWith;
+          return;
+        }
+        const { promise, resolve } = Promise.withResolvers<void>();
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", () => resolve());
+        await promise;
+        this.closed++;
+      },
+    };
+    return g;
+  };
+}
+
+function bridge(dir: string, p: Project, allow: string[]): [DiscordChat, FakeRest, FakeGateway] {
+  const home = path.join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(path.join(home, "discord.json"), JSON.stringify({ token: "t0k3n", allow }));
+  const hub: Hub = {
+    current: () => p,
+    projects: () => [p],
+    command: async (p_, text, chat) => p_.channel.notify(chat, `ran ${text}`),
+    known: () => [p.repo],
+    switch: () => {},
+    loggedIn: async () => true,
+    lines: (c) => new Lines(new Set(), c, true),
+  };
+  const rest = new FakeRest();
+  const gateway = new FakeGateway();
+  return [new DiscordChat(home, hub, { rest: rest.make, gateway: gateway.make }), rest, gateway];
+}
+
+const dm = (user: string, content: string, extra: Json = {}): Json => ({
+  id: "msg",
+  channel_id: CHANNEL,
+  author: { id: user },
+  content,
+  ...extra,
+});
+
+/** Let the followers take what was pushed, then send it. */
+async function settle(dc: DiscordChat): Promise<void> {
+  await sleep(50);
+  for (const [chat, out] of [...dc.outs]) await dc.flush(chat, out);
+}
+
+function repoProject(dir: string, brain: FakeBrain): Project {
+  mkdirSync(path.join(dir, "repo"), { recursive: true });
+  return buildProject(path.join(dir, "repo"), brain, path.join(dir, "home"));
+}
+
+test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "**Chào** @everyone"));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+
+  await dc.event("MESSAGE_CREATE", dm("999", "hi"));
+  await dc.event("MESSAGE_CREATE", dm("999", "again"));
+  assert.equal(rest.posts().length, 1); // told its id once
+  assert.ok(rest.posts()[0].content.includes("999") && brain.requests.length === 0);
+  assert.ok(rest.posts()[0].content.startsWith("luxebots does not know you"));
+
+  // a bot's message and a server message are not for us
+  await dc.event("MESSAGE_CREATE", dm(ME, "hi", { author: { id: ME, bot: true } }));
+  await dc.event("MESSAGE_CREATE", dm(ME, "hi", { guild_id: "1" }));
+  assert.equal(dc.outs.size, 0);
+
+  await dc.event("MESSAGE_CREATE", dm(ME, "/login api sk-ant-secret"));
+  await dc.event("MESSAGE_CREATE", dm(ME, "/discord token abc"));
+  await dc.event("MESSAGE_CREATE", dm(ME, "xin chào"));
+  const out = dc.outs.get(CHAT);
+  assert.ok(out?.turn);
+  await dc.flush(CHAT, out); // the turn has only just started: a live message with a Stop button
+  const live = rest.posts().at(-1) as Json;
+  assert.equal(live.components[0].components[0].custom_id, "stop");
+  assert.deepEqual(live.allowed_mentions, { parse: [] });
+  assert.ok(!live.content.includes("sk-ant-secret"));
+  await out.turn?.promise;
+  await settle(dc);
+
+  // the final reply edits the live message into itself: it shows once, with no button
+  const edit = rest.to("PATCH", `/channels/${CHANNEL}/messages/m2`).at(-1) as Json;
+  assert.ok(edit.content.includes("**Chào** @everyone"), JSON.stringify(rest.calls));
+  assert.deepEqual(edit.components, []);
+  assert.equal(rest.posts().filter((m) => m.content.includes("Chào")).length, 0);
+  assert.ok(rest.posts().some((m) => m.content.includes("type it in the web UI")));
+  assert.ok(!JSON.stringify(rest.calls).includes("sk-ant-secret"));
+  const log = p.log.load(CHAT);
+  const human = log.find((m: Json) => m.type === "human");
+  assert.equal(human?.text, "xin chào");
+
+  // an image: fetched from its url and sent as an Image
+  await dc.event(
+    "MESSAGE_CREATE",
+    dm(ME, "", {
+      attachments: [
+        { url: "https://cdn/a.png", content_type: "image/png" },
+        { url: "https://cdn/b.txt", content_type: "text/plain" },
+      ],
+    }),
+  );
+  assert.deepEqual(rest.downloads, ["https://cdn/a.png"]);
+});
+
+test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_and_closed", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  let now = 0;
+  dc.clock = () => now;
+  const out = {
+    lines: new Lines(new Set(), CHAT, true),
+    text: "a",
+    turn: null,
+    live: true,
+    slips: [],
+  };
+  dc.outs.set(CHAT, out);
+  const edits = () => rest.to("PATCH", "/channels");
+
+  await dc.flush(CHAT, out); // opens it
+  assert.equal(rest.posts().length, 1);
+  out.text = "ab";
+  now = 1000;
+  await dc.flush(CHAT, out);
+  assert.equal(edits().length, 0); // too soon
+  now = 1600;
+  await dc.flush(CHAT, out);
+  assert.equal(edits().length, 1);
+  assert.equal(edits()[0].content, "ab");
+  assert.equal(edits()[0].components[0].components[0].custom_id, "stop");
+  out.text = "abc";
+  now = 2000;
+  await dc.flush(CHAT, out);
+  assert.equal(edits().length, 1);
+
+  // the turn ends with nothing left to send: the message as it stands, no button
+  out.live = false;
+  out.text = "";
+  await dc.flush(CHAT, out);
+  assert.equal(edits().length, 2);
+  assert.equal(edits()[1].content, "ab");
+  assert.deepEqual(edits()[1].components, []);
+  await dc.flush(CHAT, out);
+  assert.equal(edits().length, 2); // forgotten
+  assert.equal(rest.posts().length, 1);
+});
+
+test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    result("s-ba", "", SPEC),
+    result("s-plan", "", PLAN),
+    result("s-plan2", "", PLAN),
+  );
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+
+  const slip = (): Json[] => {
+    const m = [...rest.posts()]
+      .reverse()
+      .find((b) => b.components?.[0]?.components?.[0]?.custom_id?.startsWith("a"));
+    return (m as Json).components[0].components;
+  };
+  const press = (custom_id: string, extra: Json = {}): Json => ({
+    id: "i1",
+    token: "tok",
+    type: 3,
+    channel_id: CHANNEL,
+    user: { id: ME },
+    message: { id: "7", content: "slip" },
+    data: { custom_id },
+    ...extra,
+  });
+  const said = () =>
+    rest
+      .posts()
+      .map((m) => m.content as string)
+      .join("\n");
+
+  assert.ok(rest.posts().at(-1)?.content.includes(`Gate \`spec\` · ${fid}`));
+  const [approve, reject] = slip();
+  assert.equal(approve.style, 3);
+  assert.equal(reject.style, 4);
+
+  // a stranger's press does nothing
+  await dc.event("INTERACTION_CREATE", press(approve.custom_id, { user: { id: "999" } }));
+  assert.deepEqual(rest.answers().at(-1), {
+    type: 4,
+    data: { content: "not allowed", flags: 64 },
+  });
+  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+
+  await dc.event("INTERACTION_CREATE", press(approve.custom_id));
+  assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
+  await dc.event("INTERACTION_CREATE", press(approve.custom_id)); // again: nothing more happens
+  assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
+  await p.orch.waitIdle();
+  await settle(dc);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.ok(said().includes("spec approved"));
+  assert.ok(rest.posts().at(-1)?.content.includes(`Gate \`plan\` · ${fid}`));
+
+  // Reject opens a modal; a closed modal leaves the buttons working
+  const [, reject2] = slip();
+  const key = reject2.custom_id.slice(1);
+  await dc.event("INTERACTION_CREATE", press(reject2.custom_id));
+  const modal = rest.answers().at(-1) as Json;
+  assert.equal(modal.type, 9);
+  assert.equal(modal.data.custom_id, `why${key}`);
+  const input = modal.data.components[0].components[0];
+  assert.equal(input.style, 2);
+  assert.equal(input.label, "What should change?");
+  await dc.event("INTERACTION_CREATE", press(reject2.custom_id));
+  assert.equal(rest.answers().at(-1)?.type, 9);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+
+  const submit = press(`why${key}`, {
+    type: 5,
+    data: { custom_id: `why${key}`, components: [{ components: [{ value: "add logout" }] }] },
+  });
+  await dc.event("INTERACTION_CREATE", submit);
+  assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
+  await p.orch.waitIdle();
+  await settle(dc);
+  assert.ok(brain.requests.at(-1)?.instruction.includes("add logout")); // the tech-lead replans with it
+  assert.ok(said().includes("plan rejected: add logout"));
+
+  // a slip from before a restart: told so, only to the user, and its buttons go
+  await dc.event("INTERACTION_CREATE", press(`a${"0".repeat(8)}`));
+  const old = rest.answers().at(-1) as Json;
+  assert.equal(old.type, 4);
+  assert.equal(old.data.flags, 64);
+  assert.ok(old.data.content.startsWith("This slip is from before a restart"));
+  assert.deepEqual(rest.to("PATCH", `/channels/${CHANNEL}/messages/7`).at(-1)?.components, []);
+});
+
+test("test_the_stop_button_cancels_the_running_turn", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  let aborted = 0;
+  // a turn handle with only what `stop` touches
+  const turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  dc.outs.set(CHAT, {
+    lines: new Lines(new Set(), CHAT, true),
+    text: "",
+    turn,
+    live: false,
+    slips: [],
+  });
+  const stop = {
+    id: "i2",
+    token: "tok",
+    type: 3,
+    channel_id: CHANNEL,
+    user: { id: ME },
+    data: { custom_id: "stop" },
+  };
+  await dc.event("INTERACTION_CREATE", stop);
+  assert.equal(aborted, 1);
+  assert.equal(rest.answers().at(-1)?.type, 6);
+});
+
+test("test_a_report_goes_to_the_dm_of_an_allowed_user", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  await p.channel.notify(INBOX_CHAT, "daily digest · 3 mails");
+  await settle(dc);
+  assert.deepEqual(rest.to("POST", "/users/@me/channels"), [{ recipient_id: ME }]);
+  const call = rest.calls.find(([, path]) => path === "/channels/dm9/messages");
+  assert.ok(call?.[2].content.endsWith("daily digest · 3 mails\n"));
+  await p.channel.notify(INBOX_CHAT, "again");
+  await settle(dc);
+  assert.equal(rest.to("POST", "/users/@me/channels").length, 1); // the DM is remembered
+});
+
+test("test_the_discord_command_checks_the_token_and_never_echoes_it", async () => {
+  const dir = tmpDir();
+  const hub: Hub = {
+    current: () => {
+      throw new Error("unused");
+    },
+    projects: () => [],
+    command: async () => {},
+    known: () => [],
+    switch: () => {},
+    loggedIn: async () => true,
+    lines: () => new Lines(new Set()),
+  };
+  const rest = new FakeRest();
+  const dc = new DiscordChat(dir, hub, { rest: rest.make, gateway: new FakeGateway().make });
+  assert.ok((await dc.command("")).includes("developer portal"));
+  const refused = await dc.command("token bad");
+  assert.ok(refused.includes("refused") && refused.includes("Unauthorized"));
+  assert.ok(!refused.includes("token bad") && dc.rest === null);
+  const said = await dc.command("token 123.good");
+  assert.ok(said.includes("@crewbot") && !said.includes("123.good"));
+  await dc.command(`allow ${ME}`);
+  await dc.command("allow 7");
+  await dc.command("deny 7");
+  await dc.command("allow 12abc"); // not an id
+  const saved = JSON.parse(readFileSync(path.join(dir, "discord.json"), "utf-8"));
+  assert.equal(saved.token, "123.good");
+  assert.deepEqual(saved.allow, [ME]); // a string, whole
+  assert.ok(!(await dc.command("")).includes("123.good"));
+});
+
+test("test_the_gateway_feeds_the_bot_and_stopping_the_server_closes_it_without_hanging", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));
+  const p = repoProject(dir, brain);
+  const [dc, rest, gateway] = bridge(dir, p, [ME]);
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(20);
+  assert.equal(gateway.made, 1);
+  await gateway.feed?.("MESSAGE_CREATE", dm(ME, "sửa lỗi đăng nhập"));
+  for (let i = 0; i < 100; i++) {
+    // the outbox is sent once a second
+    await sleep(50);
+    if (JSON.stringify(rest.calls).includes("xong")) break;
+  }
+  assert.ok(JSON.stringify(rest.calls).includes("xong"), dc.error);
+
+  // a new token: the old session ends and a new one opens
+  await dc.command("token 123.good");
+  for (let i = 0; i < 40 && gateway.made < 2; i++) await sleep(50);
+  assert.equal(gateway.made, 2);
+  assert.equal(gateway.closed, 1);
+
+  const t = Date.now();
+  stop.abort();
+  await server;
+  assert.ok(Date.now() - t < 1000);
+  assert.equal(gateway.closed, 2);
+});
+
+test("test_a_wrong_token_is_reported_and_the_gateway_is_not_retried", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, , gateway] = bridge(dir, p, [ME]);
+  gateway.failWith = "Discord closed the connection with 4004";
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(100);
+  assert.equal(gateway.made, 1);
+  assert.ok(dc.error.startsWith("gateway: Discord closed"));
+  assert.ok((await dc.command("")).includes("last error: gateway:"));
+  await sleep(2300);
+  assert.equal(gateway.made, 1); // no endless retries
+  const t = Date.now();
+  stop.abort();
+  await server;
+  assert.ok(Date.now() - t < 1000);
+});

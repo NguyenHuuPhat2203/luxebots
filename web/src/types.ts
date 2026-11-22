@@ -55,8 +55,8 @@ export type Msg =
       id?: number;
     };
 export type Trace = Extract<Msg, { type: "trace" }>;
-/** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `telegram:<chat>[-<topic>]` Telegram chats, `FEEDS` the notes the harness posts on its own. */
-export type Chat = { id: string; title: string; updated: number; cost_usd: number; source: "web" | "vscode" | "telegram" };
+/** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `telegram:<chat>[-<topic>]` Telegram chats, `discord:<channel>` Discord DMs, `FEEDS` the notes the harness posts on its own. */
+export type Chat = { id: string; title: string; updated: number; cost_usd: number; source: "web" | "vscode" | "telegram" | "discord" };
 /** The chat the inbox posts to (= src/inbox.ts INBOX_CHAT). */
 export const INBOX = "web:inbox";
 /** The chat the routines post to (= src/routines.ts ROUTINES_CHAT). */

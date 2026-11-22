@@ -2,7 +2,7 @@
  * Slash commands typed in the chat box: harness-level, never sent to an agent as typed.
  * Each command touches exactly one thing: auth, settings, the lobby's context window,
  * a feature's events, the inbox, the project's routines, its steering report, its scorecard,
- * its flows, its log (search), the agents' memory of it or the Telegram bot.
+ * its flows, its log (search), the agents' memory of it, the Telegram bot or the Discord bot.
  */
 
 import { realpathSync, statSync, unlinkSync } from "node:fs";
@@ -51,7 +51,9 @@ export const HELP =
   "(what the team remembers of this project: facts with their sources, and the auto memory's " +
   "files), " +
   "/telegram [token <bot token> | allow <user id> | deny <user id> | on | off | " +
-  "reports on|off] (chat from Telegram: a bot you make with @BotFather)";
+  "reports on|off] (chat from Telegram: a bot you make with @BotFather), " +
+  "/discord [token <bot token> | allow <user id> | deny <user id> | on | off | " +
+  "reports on|off] (chat from Discord DMs: a bot you make in the Discord developer portal)";
 
 /** What `/learn` asks of the chat's developer, which has the conversation in its session. */
 export const LEARN =
@@ -86,6 +88,11 @@ export interface TelegramCommand {
   command(arg: string): Promise<string>;
 }
 
+/** What `Commands` needs of the Discord bot (`DiscordChat`). */
+export interface DiscordCommand {
+  command(arg: string): Promise<string>;
+}
+
 /** `str.partition(" ")`. */
 function partition(text: string): [string, string] {
   const i = text.indexOf(" ");
@@ -111,6 +118,7 @@ export class Commands {
   private readonly log: UiLog | null;
   private readonly repo: string | null;
   private readonly telegram: TelegramCommand | null;
+  private readonly discord: DiscordCommand | null;
 
   /**
    * `say(chat, text)` answers in that chat; `reset(channel)` drops its transcript;
@@ -135,6 +143,7 @@ export class Commands {
       log?: UiLog | null;
       repo?: string | null;
       telegram?: TelegramCommand | null;
+      discord?: DiscordCommand | null;
     } = {},
   ) {
     this.auth = auth;
@@ -150,6 +159,7 @@ export class Commands {
     this.log = opts.log ?? null;
     this.repo = opts.repo ?? null;
     this.telegram = opts.telegram ?? null;
+    this.discord = opts.discord ?? null;
   }
 
   /**
@@ -343,6 +353,11 @@ export class Commands {
           return say("Telegram is not available on a company server yet");
         }
         return say(await this.telegram.command(arg));
+      case "/discord":
+        if (this.discord === null) {
+          return say("Discord is not available on a company server yet");
+        }
+        return say(await this.discord.command(arg));
       default:
         return say(HELP);
     }

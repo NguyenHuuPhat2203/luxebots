@@ -49,7 +49,9 @@ import { JsonSessionStore } from "../sessions.ts";
 import { EFFORTS, Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { LOCAL, type User, type Users } from "../users.ts";
+import type { Hub } from "./chat_bridge.ts";
 import { Commands } from "./commands.ts";
+import { DiscordChat } from "./discord_chat.ts";
 import { ASK, Bridge, NO_TOOLS, type OutCall, remoteNote, toolkit, WAIT } from "./editor_tools.ts";
 import { TelegramChat } from "./telegram_chat.ts";
 
@@ -1041,17 +1043,17 @@ export function createApp(
   const inbox = remote ? null : new Inbox(root, brain, mailNote);
   if (defaultProject) defaultProject.lobby.inbox = inbox;
   // Personal install only, like the inbox: a company server would need a bot per user.
-  const tg = remote
-    ? null
-    : new TelegramChat(root, {
-        current: () => current(""),
-        projects: () => new Set(projects.values()),
-        command: (p, text, chat) => commands(p).run(text, chat, nothing),
-        known: () => known(""),
-        switch: (ws) => use(projectFor("", ws)),
-        loggedIn: () => auth.loggedIn(),
-        lines: (chat) => new Lines(new Set(), chat, true),
-      });
+  const chatHub: Hub = {
+    current: () => current(""),
+    projects: () => new Set(projects.values()),
+    command: (p, text, chat) => commands(p).run(text, chat, nothing),
+    known: () => known(""),
+    switch: (ws) => use(projectFor("", ws)),
+    loggedIn: () => auth.loggedIn(),
+    lines: (chat) => new Lines(new Set(), chat, true),
+  };
+  const tg = remote ? null : new TelegramChat(root, chatHub);
+  const dc = remote ? null : new DiscordChat(root, chatHub);
 
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
@@ -1059,7 +1061,7 @@ export function createApp(
   /**
    * What runs unasked, as long as the server does. At the start: the work of every
    * known project that the last run was stopped in the middle of. Then one clock for
-   * the inbox's fetch and the routines of every project, and the Telegram bot.
+   * the inbox's fetch and the routines of every project, and the Telegram and Discord bots.
    */
   async function start(): Promise<void> {
     if (!remote) {
@@ -1099,6 +1101,7 @@ export function createApp(
 
     tasks = [clock(lifespan.signal)];
     if (tg) tasks.push(tg.run(lifespan.signal));
+    if (dc) tasks.push(dc.run(lifespan.signal));
     for (const t of tasks) t.catch(() => {});
   }
 
@@ -1140,6 +1143,7 @@ export function createApp(
         log: p.log,
         repo: remote ? null : p.repo, // a company server's memory is on its disk
         telegram: tg,
+        discord: dc,
       },
     );
   }

@@ -8,14 +8,15 @@ import { DatabaseSync } from "node:sqlite";
 import { asEventKind, type Event, type EventKind, type Json, pyDumps } from "./state.ts";
 
 /**
- * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`) or
- * "telegram" (`telegram:<chat>[-<topic>]`); null for a feature's channel (a bare id).
+ * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`),
+ * "telegram" (`telegram:<chat>[-<topic>]`) or "discord" (`discord:<channel>`); null for a
+ * feature's channel (a bare id).
  */
 export function chatSource(channel: string): string | null {
   if (channel === "") return "web";
   const i = channel.indexOf(":");
   const head = channel.slice(0, i);
-  return i >= 0 && ["web", "vscode", "telegram"].includes(head) ? head : null;
+  return i >= 0 && ["web", "vscode", "telegram", "discord"].includes(head) ? head : null;
 }
 
 interface Link {
