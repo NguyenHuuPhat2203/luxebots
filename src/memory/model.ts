@@ -17,13 +17,16 @@ export const NOTHING = "nothing recorded about that";
 export const ABOUT_ERROR =
   "about names 1 to 6 things: file paths (with :line), feature ids, topic names";
 
+export type Kind = (typeof KINDS)[number];
+export type Source = (typeof SOURCES)[number];
+
 /** Whether a string is one of the kinds a fact may have. */
-export function isKind(s: string): boolean {
+export function isKind(s: string): s is Kind {
   return KINDS.some((k) => k === s);
 }
 
 /** Whether a string is one of the sources a fact may have. */
-export function isSource(s: string): boolean {
+export function isSource(s: string): s is Source {
   return SOURCES.some((k) => k === s);
 }
 
@@ -73,8 +76,8 @@ export interface FactRec {
   id: number;
   key: string | null;
   text: string;
-  kind: string;
-  source: string;
+  kind: Kind;
+  source: Source;
   quote: string | null;
   role: string;
   feature: string;

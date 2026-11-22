@@ -31,7 +31,7 @@ export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
   async function memory(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
     const body: MemoryBody = {
-      facts: p.memory ? p.memory.human.facts() : [],
+      facts: p.memory ? p.memory.human.list() : [],
       files: memoryFiles(p.repo).map((f) => ({
         name: path.basename(f),
         text: readText(f),

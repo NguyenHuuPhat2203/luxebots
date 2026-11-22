@@ -193,17 +193,23 @@ test("test_a_planned_file_that_is_not_on_disk_cannot_be_remembered_about", () =>
 test("test_remember_checks_what_it_is_given", () => {
   const g = graph(tmpDir());
   assert.ok(
-    g.agents.remember(DEV, "x", "user", ["topic"], "inferred").text.startsWith("error: kind"),
+    g.agents
+      .remember(DEV, { text: "x", kind: "user", about: ["topic"], source: "inferred" })
+      .text.startsWith("error: kind"),
   );
   assert.ok(
     g.agents
-      .remember(DEV, "x", "project", ["src/nope.py"], "read")
+      .remember(DEV, { text: "x", kind: "project", about: ["src/nope.py"], source: "read" })
       .text.includes("no such file in the repo: src/nope.py"),
   );
-  assert.ok(g.agents.remember(DEV, "x", "project", [], "inferred").text.startsWith("error: about"));
   assert.ok(
     g.agents
-      .remember(DEV, "x", "project", ["vendor API"], "read")
+      .remember(DEV, { text: "x", kind: "project", about: [], source: "inferred" })
+      .text.startsWith("error: about"),
+  );
+  assert.ok(
+    g.agents
+      .remember(DEV, { text: "x", kind: "project", about: ["vendor API"], source: "read" })
       .text.includes("read needs a file"),
   );
   const said = new Who("developer", {
@@ -212,33 +218,41 @@ test("test_remember_checks_what_it_is_given", () => {
   });
   assert.ok(
     g.agents
-      .remember(said, "limit 10/s", "project", ["vendor API"], "said")
+      .remember(said, {
+        text: "limit 10/s",
+        kind: "project",
+        about: ["vendor API"],
+        source: "said",
+      })
       .text.includes("said needs quote"),
   );
-  const wrong = g.agents.remember(
-    said,
-    "limit 10/s",
-    "project",
-    ["vendor API"],
-    "said",
-    "20 request",
-  ).text;
+  const wrong = g.agents.remember(said, {
+    text: "limit 10/s",
+    kind: "project",
+    about: ["vendor API"],
+    source: "said",
+    quote: "20 request",
+  }).text;
   assert.ok(wrong.includes("not in what the human wrote"));
-  const ok = g.agents.remember(
-    said,
-    "limit 10/s",
-    "project",
-    ["vendor API"],
-    "said",
-    "API chỉ cho  10 request",
-  ).text;
+  const ok = g.agents.remember(said, {
+    text: "limit 10/s",
+    kind: "project",
+    about: ["vendor API"],
+    source: "said",
+    quote: "API chỉ cho  10 request",
+  }).text;
   assert.ok(ok.startsWith("remembered #"));
 });
 
 test("test_a_fact_read_in_the_code_is_flagged_once_the_code_changes", () => {
   const tmp = tmpDir();
   const g = graph(tmp);
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read");
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
   assert.ok(!g.agents.recall(DEV, "", ["src/api.py"]).includes("changed since"));
   writeFileSync(path.join(tmp, "repo", "src", "api.py"), "LIMIT = 20\n", "utf-8");
   assert.ok(
@@ -254,7 +268,13 @@ test("test_what_the_human_said_is_never_flagged_stale", () => {
   const tmp = tmpDir();
   const g = graph(tmp);
   const said = new Who("developer", { chat: "web:1", heard: () => "keep LIMIT at 10" });
-  g.agents.remember(said, "LIMIT stays 10", "decision", ["src/api.py"], "said", "keep LIMIT at 10");
+  g.agents.remember(said, {
+    text: "LIMIT stays 10",
+    kind: "decision",
+    about: ["src/api.py"],
+    source: "said",
+    quote: "keep LIMIT at 10",
+  });
   writeFileSync(path.join(tmp, "repo", "src", "api.py"), "LIMIT = 20\n", "utf-8");
   assert.ok(!g.agents.recall(DEV, "", ["src/api.py"]).includes("changed since"));
 });
@@ -263,37 +283,44 @@ test("test_a_replaced_fact_stays_in_the_history", () => {
   const g = graph(tmpDir());
   const old = Number(
     g.agents
-      .remember(DEV, "the vendor allows 10 requests/s", "project", ["vendor API"], "inferred")
+      .remember(DEV, {
+        text: "the vendor allows 10 requests/s",
+        kind: "project",
+        about: ["vendor API"],
+        source: "inferred",
+      })
       .text.split("#")[1]
       .split(/\s+/)
       .filter(Boolean)[0],
   );
-  const created = g.agents.remember(
-    DEV,
-    "the vendor allows 20 requests/s",
-    "project",
-    ["vendor API"],
-    "inferred",
-    null,
-    [old],
-  ).text;
+  const created = g.agents.remember(DEV, {
+    text: "the vendor allows 20 requests/s",
+    kind: "project",
+    about: ["vendor API"],
+    source: "inferred",
+    replaces: [old],
+  }).text;
   assert.ok(created.startsWith("remembered #"));
   const live = g.agents.recall(DEV, "", ["vendor API"]);
   assert.ok(live.includes("20 requests/s") && !live.includes("10 requests/s"));
-  const history = g.agents.recall(DEV, "", ["vendor API"], true);
+  const history = g.agents.recall(DEV, "", ["vendor API"], { retired: true });
   assert.ok(history.includes("10 requests/s") && history.includes(`replaced by #${old + 1}`));
 });
 
 test("test_remember_points_at_facts_it_may_repeat", () => {
   const g = graph(tmpDir());
-  g.agents.remember(DEV, "PDF export uses wkhtmltopdf", "project", ["PDF export"], "inferred");
-  const again = g.agents.remember(
-    DEV,
-    "PDF export runs wkhtmltopdf",
-    "project",
-    ["pdf  EXPORT"],
-    "inferred",
-  ).text;
+  g.agents.remember(DEV, {
+    text: "PDF export uses wkhtmltopdf",
+    kind: "project",
+    about: ["PDF export"],
+    source: "inferred",
+  });
+  const again = g.agents.remember(DEV, {
+    text: "PDF export runs wkhtmltopdf",
+    kind: "project",
+    about: ["pdf  EXPORT"],
+    source: "inferred",
+  }).text;
   assert.ok(
     again.includes("Similar facts already recorded") &&
       again.includes("#1 project: PDF export uses wkhtmltopdf"),
@@ -333,7 +360,12 @@ test("test_forget_closes_a_fact_and_says_so_in_the_chat", async () => {
 test("test_a_coders_brief_leads_with_rejections_on_its_files", () => {
   const g = graph(tmpDir());
   rejected(g, A);
-  g.agents.remember(DEV, "LIMIT is the vendor's cap", "project", ["src/api.py:1"], "read");
+  g.agents.remember(DEV, {
+    text: "LIMIT is the vendor's cap",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
   g.harness.feature(B, "Faster export");
   g.harness.decided(
     B,
@@ -375,20 +407,29 @@ test("test_a_brief_for_a_request_names_close_features_and_their_decisions", () =
 
 test("test_replaces_listing_a_fact_twice_is_one_replacement", () => {
   const g = graph(tmpDir());
-  g.agents.remember(DEV, "the vendor allows 10 requests/s", "project", ["vendor API"], "inferred");
-  const out = g.agents.remember(
-    DEV,
-    "the vendor allows 20 requests/s",
-    "project",
-    ["vendor API"],
-    "inferred",
-    null,
-    [1, 1],
-  ).text;
+  g.agents.remember(DEV, {
+    text: "the vendor allows 10 requests/s",
+    kind: "project",
+    about: ["vendor API"],
+    source: "inferred",
+  });
+  const out = g.agents.remember(DEV, {
+    text: "the vendor allows 20 requests/s",
+    kind: "project",
+    about: ["vendor API"],
+    source: "inferred",
+    replaces: [1, 1],
+  }).text;
   assert.ok(out.startsWith("remembered #2"));
   assert.ok(
     g.agents
-      .remember(DEV, "x", "project", ["vendor API"], "inferred", null, [1])
+      .remember(DEV, {
+        text: "x",
+        kind: "project",
+        about: ["vendor API"],
+        source: "inferred",
+        replaces: [1],
+      })
       .text.startsWith("error: #1 is already"),
   );
 });
@@ -404,21 +445,30 @@ test("test_a_request_brief_hides_the_readers_own_decisions", () => {
 
 test("test_a_topic_named_like_a_file_is_no_file_in_a_coders_brief", () => {
   const g = graph(tmpDir());
-  g.agents.remember(DEV, "the Makefile idea", "project", ["Makefile"], "inferred");
+  g.agents.remember(DEV, {
+    text: "the Makefile idea",
+    kind: "project",
+    about: ["Makefile"],
+    source: "inferred",
+  });
   assert.equal(g.agents.briefFiles(new Who("software-engineer", { feature: B }), ["Makefile"]), "");
 });
 
 function seeded(tmp: string): Graph {
   const g = graph(tmp);
   rejected(g);
-  g.agents.remember(DEV, "LIMIT is 10 per minute", "project", ["src/api.py:1"], "read");
-  g.agents.remember(
-    DEV,
-    "the vendor allows 10 requests/s",
-    "reference",
-    ["vendor API"],
-    "inferred",
-  );
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10 per minute",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
+  g.agents.remember(DEV, {
+    text: "the vendor allows 10 requests/s",
+    kind: "reference",
+    about: ["vendor API"],
+    source: "inferred",
+  });
   return g;
 }
 
@@ -437,10 +487,10 @@ test("test_overview_counts_by_kind_and_what_changed", () => {
   writeFileSync(path.join(tmp, "repo", "src", "api.py"), "LIMIT = 20\n", "utf-8");
   assert.ok(g.human.overview().includes("1 changed since written"));
   assert.deepEqual(
-    g.human.facts().map((f) => f.id),
+    g.human.list().map((f) => f.id),
     [3, 2, 1],
   );
-  assert.deepEqual(g.human.facts()[1].stale, [
+  assert.deepEqual(g.human.list()[1].stale, [
     "src/api.py changed since: check it before relying on it",
   ]);
 });
@@ -465,7 +515,13 @@ test("test_show_lists_facts_history_and_links", () => {
 test("test_a_human_forgetting_carries_out_a_waiting_retirement", () => {
   const g = seeded(tmpDir());
   const pending = new Who("developer", { feature: A, pending: true });
-  g.agents.remember(pending, "LIMIT is now 20", "project", ["src/api.py"], "read", null, [2]);
+  g.agents.remember(pending, {
+    text: "LIMIT is now 20",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+    replaces: [2],
+  });
   assert.ok(line(g, 2).includes("waiting to be retired"));
   assert.equal(g.human.forget(2, "").text, "forgot #2");
   assert.ok(!line(g, 2).includes("waiting to be retired") && line(g, 2).includes("replaced by #4"));
@@ -508,9 +564,19 @@ test("test_the_vault_links_point_at_pages_that_exist", () => {
 test("test_a_crafted_skill_name_is_refused_and_never_leaves_the_vault", () => {
   const tmp = tmpDir();
   const g = seeded(tmp);
-  const out = g.agents.remember(DEV, "x", "reference", ["skill:../../evil"], "inferred").text;
+  const out = g.agents.remember(DEV, {
+    text: "x",
+    kind: "reference",
+    about: ["skill:../../evil"],
+    source: "inferred",
+  }).text;
   assert.equal(out, "error: skill names are lowercase-kebab-case");
-  g.agents.remember(DEV, "uses it", "reference", ["skill:deploy-app"], "inferred");
+  g.agents.remember(DEV, {
+    text: "uses it",
+    kind: "reference",
+    about: ["skill:deploy-app"],
+    source: "inferred",
+  });
   for (const eid of ["skill:../../evil", 'skill:a<b>:"c"']) {
     second(g, (db) =>
       db.prepare("INSERT INTO entity(id, kind, name) VALUES (?, 'skill', 'x')").run(eid),
@@ -538,15 +604,13 @@ test("test_a_crafted_skill_name_is_refused_and_never_leaves_the_vault", () => {
 
 test("test_erasing_a_replacing_fact_clears_the_retirement_that_named_it", () => {
   const g = seeded(tmpDir());
-  g.agents.remember(
-    new Who("developer", { feature: A, pending: true }),
-    "LIMIT is 20",
-    "project",
-    ["src/api.py"],
-    "read",
-    null,
-    [2],
-  );
+  g.agents.remember(new Who("developer", { feature: A, pending: true }), {
+    text: "LIMIT is 20",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+    replaces: [2],
+  });
   assert.equal(g.human.rm(4).text, "deleted #4");
   assert.ok(!line(g, 2).includes("waiting to be retired"));
 });
@@ -561,14 +625,19 @@ test("test_show_groups_outgoing_and_incoming_links", () => {
 
 function pending(g: Graph, task: string, text = "LIMIT is 10", fid = A): Who {
   const who = new Who("software-engineer", { feature: fid, task, pending: true });
-  g.agents.remember(who, text, "project", ["src/api.py"], "inferred");
+  g.agents.remember(who, { text, kind: "project", about: ["src/api.py"], source: "inferred" });
   return who;
 }
 
 test("test_a_features_pending_fact_is_its_own_until_the_gate", () => {
   const g = graph(tmpDir());
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  const out = g.agents.remember(who, "LIMIT is 10", "project", ["src/api.py"], "inferred").text;
+  const out = g.agents.remember(who, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "inferred",
+  }).text;
   assert.ok(out.includes("waiting for the human at the next gate"));
   assert.equal(g.agents.recall(DEV, "", ["src/api.py"]), NOTHING);
   assert.ok(g.agents.recall(who, "", ["src/api.py"]).includes("LIMIT is 10"));
@@ -590,7 +659,12 @@ test("test_approving_keeps_and_rejecting_drops", () => {
 });
 
 function asked(g: Graph): Who {
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "inferred");
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "inferred",
+  });
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
   assert.ok(g.agents.forget(who, 1, "gone").text.includes("will be retired"));
   return who;
@@ -644,13 +718,12 @@ test("test_two_features_cannot_both_retire_a_fact", () => {
 test("test_a_decision_about_another_feature_stays_with_that_feature", () => {
   const g = graph(tmpDir());
   g.harness.feature(A, "Export PDF", "export the report as PDF");
-  const out = g.agents.remember(
-    new Who("software-engineer", { feature: B }),
-    "PDF export was dropped for the API loop",
-    "decision",
-    [A],
-    "decided",
-  ).text;
+  const out = g.agents.remember(new Who("software-engineer", { feature: B }), {
+    text: "PDF export was dropped for the API loop",
+    kind: "decision",
+    about: [A],
+    source: "decided",
+  }).text;
   assert.ok(out.startsWith("remembered #1"));
   assert.ok(
     g.agents
@@ -667,15 +740,13 @@ test("test_a_decision_about_another_feature_stays_with_that_feature", () => {
 test("test_a_pending_writer_may_name_a_fact_twice_in_replaces", () => {
   const g = graph(tmpDir());
   const who = pending(g, "api");
-  const out = g.agents.remember(
-    who,
-    "LIMIT is 20",
-    "project",
-    ["src/api.py"],
-    "inferred",
-    null,
-    [1, 1],
-  ).text;
+  const out = g.agents.remember(who, {
+    text: "LIMIT is 20",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "inferred",
+    replaces: [1, 1],
+  }).text;
   assert.ok(out.startsWith("remembered #2") && !out.includes("error:"));
   assert.equal(g.agents.recall(who, "", ["src/api.py"]).split("LIMIT is").length - 1, 1);
   assert.deepEqual(q(g, "SELECT COUNT(*) FROM fact WHERE id = 1"), [[0]]);
@@ -685,12 +756,22 @@ test("test_a_task_less_item_goes_with_the_next_gate_of_any_kind", () => {
   const tmp = tmpDir();
   const g = graph(tmp);
   const ba = new Who("business-analyst", { feature: A, pending: true });
-  g.agents.remember(ba, "reports are monthly", "project", ["topic-x"], "inferred");
+  g.agents.remember(ba, {
+    text: "reports are monthly",
+    kind: "project",
+    about: ["topic-x"],
+    source: "inferred",
+  });
   assert.ok(g.harness.pendingText(A, "api").includes("+ #1"));
   g.harness.settle(A, "api", { approved: true, human: true });
   assert.deepEqual(q(g, "SELECT state, confirmed FROM fact")[0], ["kept", 1]);
   const g2 = graph(path.join(tmp, "two"));
-  g2.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "inferred");
+  g2.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "inferred",
+  });
   g2.agents.forget(ba, 1, "gone");
   assert.ok(g2.harness.pendingText(A, "api").includes("- #1"));
 });
@@ -725,27 +806,25 @@ test("test_saving_a_skill_again_retires_its_earlier_fact", () => {
   g.harness.skillSaved("release-notes", "new way", "web:1");
   const live = g.agents.recall(DEV, "", ["skill:release-notes"]);
   assert.ok(live.includes("new way") && !live.includes("old way"));
-  const old = g.agents.recall(DEV, "", ["skill:release-notes"], true);
+  const old = g.agents.recall(DEV, "", ["skill:release-notes"], { retired: true });
   assert.ok(old.includes("old way") && old.includes("skill saved again, replaced by #2"));
 });
 
 test("test_saving_a_skill_again_leaves_other_facts_about_it", () => {
   const g = graph(tmpDir());
   g.harness.skillSaved("release-notes", "old way", "web:1");
-  g.agents.remember(
-    new Who("developer", { chat: "web:1" }),
-    "used by the release script",
-    "reference",
-    ["skill:release-notes"],
-    "inferred",
-  );
-  g.agents.remember(
-    new Who("software-engineer", { feature: A, pending: true }),
-    "needs a changelog",
-    "reference",
-    ["skill:release-notes"],
-    "inferred",
-  );
+  g.agents.remember(new Who("developer", { chat: "web:1" }), {
+    text: "used by the release script",
+    kind: "reference",
+    about: ["skill:release-notes"],
+    source: "inferred",
+  });
+  g.agents.remember(new Who("software-engineer", { feature: A, pending: true }), {
+    text: "needs a changelog",
+    kind: "reference",
+    about: ["skill:release-notes"],
+    source: "inferred",
+  });
   g.harness.skillSaved("release-notes", "new way", "web:1");
   const mine = g.agents.recall(new Who("software-engineer", { feature: A, pending: true }), "", [
     "skill:release-notes",
@@ -757,19 +836,31 @@ test("test_saving_a_skill_again_leaves_other_facts_about_it", () => {
 function linted(tmp: string): Graph {
   const g = graph(tmp, true);
   const h = new Who("human", { chat: "web:1" });
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "read"); // 1: goes stale
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+  }); // 1: goes stale
   writeFileSync(path.join(tmp, "repo", "src", "api.py"), "LIMIT = 20\n", "utf-8");
-  g.agents.remember(h, "Billing runs nightly", "project", ["billing"], "inferred"); // 2
-  g.agents.remember(h, "billing runs nightly!", "project", ["billing"], "inferred"); // 3: duplicate of 2
-  g.agents.remember(h, "PDF is built in a queue", "project", ["pdf export"], "inferred"); // 4
-  g.agents.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred"); // 5
-  g.agents.remember(h, "Vendor allows ten calls a second", "reference", ["vendor"], "inferred"); // 6
+  const say = (text: string, kind: string, about: string) =>
+    g.agents.remember(h, { text, kind, about: [about], source: "inferred" });
+  say("Billing runs nightly", "project", "billing"); // 2
+  say("billing runs nightly!", "project", "billing"); // 3: duplicate of 2
+  say("PDF is built in a queue", "project", "pdf export"); // 4
+  say("PDF fonts are embedded", "project", "pdf exports"); // 5
+  say("Vendor allows ten calls a second", "reference", "vendor"); // 6
   second(g, (db) =>
     db.prepare("UPDATE fact SET used_at = ? WHERE id = 6").run(Date.now() / 1000 - 31 * 86400),
   );
-  g.agents.remember(h, "Staging is slow on Mondays", "project", ["staging"], "inferred"); // 7
+  say("Staging is slow on Mondays", "project", "staging"); // 7
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  g.agents.remember(DEV, "Cache lives in Redis", "project", ["cache"], "inferred"); // 8
+  g.agents.remember(DEV, {
+    text: "Cache lives in Redis",
+    kind: "project",
+    about: ["cache"],
+    source: "inferred",
+  }); // 8
   g.agents.forget(who, 8, "gone");
   g.harness.settle(A, "api", { approved: true, human: false }); // the gate passed on its own: waits for a human
   mkdirSync(path.join(tmp, "notes"), { recursive: true });
@@ -779,7 +870,10 @@ function linted(tmp: string): Graph {
 
 test("test_lint_finds_one_of_each_kind", () => {
   const g = linted(tmpDir());
-  const found = g.cleanup.lint().join("\n");
+  const found = g.cleanup
+    .lint()
+    .map((f) => f.line)
+    .join("\n");
   assert.ok(found.includes("stale #1: src/api.py changed since"));
   assert.ok(found.includes("duplicate #2 #3"));
   assert.ok(found.includes("close topics pdf export | pdf exports"));
@@ -792,9 +886,14 @@ test("test_lint_finds_one_of_each_kind", () => {
 test("test_lint_says_when_an_entity_is_crowded", () => {
   const g = graph(tmpDir());
   for (let i = 0; i < 16; i++) {
-    g.agents.remember(DEV, `item${i} ${"xyz".repeat(i)}`, "project", ["big"], "inferred");
+    g.agents.remember(DEV, {
+      text: `item${i} ${"xyz".repeat(i)}`,
+      kind: "project",
+      about: ["big"],
+      source: "inferred",
+    });
   }
-  assert.ok(g.cleanup.lint().includes("crowded big: 16 facts"));
+  assert.ok(g.cleanup.lint().some((f) => f.line === "crowded big: 16 facts"));
 });
 
 test("test_a_clean_graph_has_nothing_to_lint", () => {
@@ -804,9 +903,10 @@ test("test_a_clean_graph_has_nothing_to_lint", () => {
 test("test_a_retired_fact_is_not_linted_and_context_shows_live_lines", () => {
   const g = linted(tmpDir());
   g.human.forget(3, "same");
-  assert.ok(!g.cleanup.lint().some((x) => x.includes("#3")));
-  assert.ok(g.cleanup.context(["duplicate #2 #3"]).startsWith("#2 project: Billing runs nightly"));
-  assert.ok(!g.cleanup.context(["duplicate #2 #3"]).includes("#3"));
+  assert.ok(!g.cleanup.lint().some((f) => f.line.includes("#3")));
+  const duplicate = { line: "duplicate #2 #3", facts: [2, 3], entities: [] };
+  assert.ok(g.cleanup.context([duplicate]).startsWith("#2 project: Billing runs nightly"));
+  assert.ok(!g.cleanup.context([duplicate]).includes("#3"));
 });
 
 test("test_proposals_retire_rewrite_and_merge_when_applied", () => {
@@ -837,7 +937,7 @@ test("test_proposals_retire_rewrite_and_merge_when_applied", () => {
   assert.ok(g.agents.recall(DEV, "", ["pdf exports"]).includes("#5 project: PDF fonts"));
   assert.ok(g.agents.recall(DEV, "", ["pdf exports"]).includes("#4 project: PDF is built"));
   assert.ok(g.agents.recall(DEV, "", ["pdf export"]).includes("#4 project: PDF is built"));
-  assert.ok(!g.cleanup.lint().join("\n").includes("close topics"));
+  assert.ok(!g.cleanup.lint().some((f) => f.line.includes("close topics")));
   assert.equal(g.cleanup.apply(3), "no proposal #3 (run the memory routine first)");
   assert.equal(g.cleanup.apply(9), "no proposal #9 (run the memory routine first)");
 });
@@ -872,17 +972,22 @@ test("test_names_and_reasons_keep_to_their_caps", () => {
   const g = graph(tmpDir());
   const long = "x".repeat(81);
   assert.equal(
-    g.agents.remember(DEV, "t", "project", [long], "inferred").text,
+    g.agents.remember(DEV, { text: "t", kind: "project", about: [long], source: "inferred" }).text,
     "error: names in about are at most 80 characters",
   );
   assert.ok(
     g.agents
-      .remember(DEV, "t", "project", [`skill:${long}`], "inferred")
+      .remember(DEV, { text: "t", kind: "project", about: [`skill:${long}`], source: "inferred" })
       .text.startsWith("error: names"),
   );
   assert.ok(
     g.agents
-      .remember(DEV, "t", "project", ["x".repeat(80)], "inferred")
+      .remember(DEV, {
+        text: "t",
+        kind: "project",
+        about: ["x".repeat(80)],
+        source: "inferred",
+      })
       .text.startsWith("remembered"),
   );
   assert.equal(
@@ -918,12 +1023,17 @@ test("test_a_file_path_keeps_to_its_cap_even_without_a_repo", () => {
   const g = new Graph(path.join(tmpDir(), "server.db"), null);
   const long = `docs/${"x".repeat(256)}.md`;
   assert.equal(
-    g.agents.remember(DEV, "t", "project", [long], "inferred").text,
+    g.agents.remember(DEV, { text: "t", kind: "project", about: [long], source: "inferred" }).text,
     "error: file paths in about are at most 260 characters",
   );
   assert.ok(
     g.agents
-      .remember(DEV, "t", "project", [`docs/${"x".repeat(200)}.md`], "inferred")
+      .remember(DEV, {
+        text: "t",
+        kind: "project",
+        about: [`docs/${"x".repeat(200)}.md`],
+        source: "inferred",
+      })
       .text.startsWith("remembered"),
   );
 });
@@ -935,13 +1045,28 @@ test("test_context_holds_the_facts_every_lint_line_concerns", () => {
     assert.ok(context.includes(`#${fact} `), `#${fact}`); // ids, close topics, waiting
   }
   assert.ok(!context.includes("#7 "));
-  assert.ok(g.cleanup.context(["crowded pdf export: 16 facts"]).startsWith("#4 "));
-  assert.ok(g.cleanup.context(["note api.md mentions src/api.py"]).startsWith("#1 "));
+  const crowded = {
+    line: "crowded pdf export: 16 facts",
+    facts: [],
+    entities: ["topic:pdf export"],
+  };
+  assert.ok(g.cleanup.context([crowded]).startsWith("#4 "));
+  const mention = {
+    line: "note api.md mentions src/api.py",
+    facts: [],
+    entities: ["file:src/api.py"],
+  };
+  assert.ok(g.cleanup.context([mention]).startsWith("#1 "));
   assert.equal(g.cleanup.context([]), "");
 });
 
 test("test_search_finds_a_vietnamese_fact_by_its_words_without_accents", () => {
   const g = graph(tmpDir());
-  g.agents.remember(DEV, "Phí làm tròn lên tới nghìn đồng", "project", ["billing"], "inferred");
+  g.agents.remember(DEV, {
+    text: "Phí làm tròn lên tới nghìn đồng",
+    kind: "project",
+    about: ["billing"],
+    source: "inferred",
+  });
   assert.ok(g.agents.recall(DEV, "phi lam tron").includes("Phí làm tròn lên tới nghìn đồng"));
 });

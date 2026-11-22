@@ -53,17 +53,23 @@ interface Vault {
   notes: string | null;
 }
 
+/** A link of an entity: how it is called and the entity at its other end. */
+interface Edge {
+  rel: string;
+  other: string;
+}
+
 export class HumanMemory {
   private readonly store: Store;
   private readonly entities: Entities;
   private readonly notes: Notes;
-  private readonly ledger: Facts;
+  private readonly facts: Facts;
 
-  constructor(store: Store, entities: Entities, notes: Notes, ledger: Facts) {
+  constructor(store: Store, entities: Entities, notes: Notes, facts: Facts) {
     this.store = store;
     this.entities = entities;
     this.notes = notes;
-    this.ledger = ledger;
+    this.facts = facts;
   }
 
   /** The memory in three lines: how many facts, which things have most, how to look. */
@@ -113,15 +119,11 @@ export class HumanMemory {
     const m = /^#?(\d+)$/.exec(text);
     if (m && (text.startsWith("#") || found === null)) {
       const fact = Number(m[1]);
-      if (!this.ledger.has(fact)) return `no fact #${fact}`;
-      const about = this.store
-        .all<Pick<AboutRec, "entity" | "line"> & Pick<EntityRec, "name">>(
-          "SELECT a.entity, a.line, e.name FROM about a " +
-            "LEFT JOIN entity e ON e.id = a.entity WHERE a.fact = ? ORDER BY a.rowid",
-          fact,
-        )
+      if (!this.facts.has(fact)) return `no fact #${fact}`;
+      const about = this.entities
+        .aboutOf(fact)
         .map((a) => `- ${parts(a.entity).kind} ${this.entities.label(a.entity, a.line, a.name)}`);
-      return [this.ledger.line(fact), "about:", ...about].join("\n");
+      return [this.facts.line(fact), "about:", ...about].join("\n");
     }
     if (found === null) return `nothing called ${text} in the memory`;
     const target = found[0];
@@ -132,16 +134,12 @@ export class HumanMemory {
     const live: string[] = [];
     const gone: string[] = [];
     for (const fact of this.entities.about([target])) {
-      (this.ledger.state(fact) !== "retired" ? live : gone).push(this.ledger.line(fact));
+      (this.facts.state(fact) !== "retired" ? live : gone).push(this.facts.line(fact));
     }
     const out = [`${entity.name} (${entity.kind})`, ...live.map((ln) => `- ${ln}`)];
     if (gone.length > 0) out.push("retired:", ...gone.map((ln) => `- ${ln}`));
-    const outLinks = this.store
-      .all<{ rel: string; dst: string }>("SELECT rel, dst FROM edge WHERE src = ?", target)
-      .map((e) => `${e.rel} -> ${this.entities.name(e.dst)}`);
-    const inLinks = this.store
-      .all<{ src: string; rel: string }>("SELECT src, rel FROM edge WHERE dst = ?", target)
-      .map((e) => `${e.rel} <- ${this.entities.name(e.src)}`);
+    const outLinks = this.outEdges(target).map((e) => `${e.rel} -> ${this.entities.name(e.other)}`);
+    const inLinks = this.inEdges(target).map((e) => `${e.rel} <- ${this.entities.name(e.other)}`);
     if (outLinks.length > 0 || inLinks.length > 0) {
       const groups = [outLinks, inLinks].filter((g) => g.length > 0).map((g) => g.join("; "));
       out.push(`links: ${groups.join(" · ")}`);
@@ -150,7 +148,7 @@ export class HumanMemory {
   }
 
   /** The facts that are not retired, newest first, as the web UI lists it. */
-  facts(): FactRow[] {
+  list(): FactRow[] {
     return this.store
       .all<
         Pick<
@@ -186,29 +184,27 @@ export class HumanMemory {
 
   /** The retirements no feature owns any more, which only a human can settle. */
   waiting(): string[] {
-    return this.ledger
-      .asks("", null, true)
+    return this.facts
+      .unowned()
       .map(({ fact, text, ask }) => `retire #${fact} "${text}": ${ask.why} (asked by ${ask.by})`);
   }
 
   /** Close a fact now, whatever its state: the human's word needs no gate. A feature's request to retire it is carried out, and the fact that replaces it is confirmed. */
   forget(fact: number, why: string): Outcome {
-    return this.store.tx(() => this.ledger.humanClose(fact, why));
+    return this.store.tx(() => this.facts.humanClose(fact, why));
   }
 
   /** The human declines a waiting retirement: the fact stays. */
   keep(fact: number): string {
-    const cur = this.store.tx(() =>
-      this.store.run("UPDATE fact SET retiring = NULL WHERE id = ? AND retiring IS NOT NULL", fact),
-    );
-    return cur.changes > 0 ? `#${fact} stays` : `#${fact} is not waiting to be retired`;
+    const kept = this.store.tx(() => this.facts.keep(fact));
+    return kept ? `#${fact} stays` : `#${fact} is not waiting to be retired`;
   }
 
   /** Delete a fact for good, with what it is about and its search entry. */
   rm(fact: number): Outcome {
     return this.store.tx(() => {
-      if (!this.ledger.has(fact)) return { id: null, done: false, text: `no fact #${fact}` };
-      this.ledger.erase(fact);
+      if (!this.facts.has(fact)) return { id: null, done: false, text: `no fact #${fact}` };
+      this.facts.erase(fact);
       return { id: fact, done: true, text: `deleted #${fact}` };
     });
   }
@@ -238,12 +234,8 @@ export class HumanMemory {
   /** What an entity links to, what links to it, and what shares a fact with it. */
   private links(entity: string): VaultLink[] {
     const links = [
-      ...this.store
-        .all<{ rel: string; dst: string }>("SELECT rel, dst FROM edge WHERE src = ?", entity)
-        .map((e) => ({ rel: e.rel, to: e.dst })),
-      ...this.store
-        .all<{ src: string; rel: string }>("SELECT src, rel FROM edge WHERE dst = ?", entity)
-        .map((e) => ({ rel: `<- ${e.rel}`, to: e.src })),
+      ...this.outEdges(entity).map((e) => ({ rel: e.rel, to: e.other })),
+      ...this.inEdges(entity).map((e) => ({ rel: `<- ${e.rel}`, to: e.other })),
       ...this.store
         .all<Pick<AboutRec, "entity">>(
           "SELECT DISTINCT b.entity FROM about a JOIN about b ON a.fact = b.fact " +
@@ -254,5 +246,15 @@ export class HumanMemory {
         .map((e) => ({ rel: "shares a fact with", to: e.entity })),
     ];
     return links.map((l) => ({ ...l, label: this.entities.name(l.to) }));
+  }
+
+  /** The links from an entity, with the entity each leads to. */
+  private outEdges(entity: string): Edge[] {
+    return this.store.all<Edge>("SELECT rel, dst AS other FROM edge WHERE src = ?", entity);
+  }
+
+  /** The links to an entity, with the entity each comes from. */
+  private inEdges(entity: string): Edge[] {
+    return this.store.all<Edge>("SELECT rel, src AS other FROM edge WHERE dst = ?", entity);
   }
 }

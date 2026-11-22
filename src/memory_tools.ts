@@ -5,7 +5,7 @@
  */
 import { type Json, pyInt, pyStr, pyType, ValueError } from "./compat.ts";
 import { type HarnessTool, newHarnessTool } from "./domain.ts";
-import { type AgentMemory, KINDS, MAX_ABOUT, type Outcome, SOURCES, type Who } from "./memory.ts";
+import { type AgentMemory, KINDS, MAX_ABOUT, SOURCES, type Who } from "./memory.ts";
 
 /** What `for x in v` walks over, or a TypeError like Python's. */
 function items(v: unknown): unknown[] {
@@ -13,6 +13,12 @@ function items(v: unknown): unknown[] {
   if (Array.isArray(v)) return v;
   if (typeof v === "string") return [...v];
   throw new TypeError(`'${pyType(v)}' object is not iterable`);
+}
+
+/** The `error: ...` a model's bad argument comes back as; anything else thrown is a bug. */
+function argError(e: unknown): string {
+  if (e instanceof TypeError || e instanceof ValueError) return `error: ${e.message}`;
+  throw e;
 }
 
 /**
@@ -27,12 +33,9 @@ export function memoryTools(
   told: ((line: string) => Promise<void>) | null,
 ): readonly HarnessTool[] {
   const recall = async (a: Json): Promise<string> =>
-    agents.recall(
-      who,
-      pyStr(a.query ?? ""),
-      items(a.about ?? []).map(pyStr),
-      Boolean(a.retired ?? false),
-    );
+    agents.recall(who, pyStr(a.query ?? ""), items(a.about ?? []).map(pyStr), {
+      retired: Boolean(a.retired ?? false),
+    });
 
   const remember = async (a: Json): Promise<string> => {
     const text = pyStr(a.text ?? "").trim();
@@ -40,36 +43,31 @@ export function memoryTools(
     try {
       replaces = items(a.replaces ?? []).map(pyInt);
     } catch (e) {
-      if (e instanceof TypeError || e instanceof ValueError) return `error: ${e.message}`;
-      throw e;
+      return argError(e);
     }
-    const out = agents.remember(
-      who,
+    const out = agents.remember(who, {
       text,
-      pyStr(a.kind ?? ""),
-      items(a.about ?? []).map(pyStr),
-      pyStr(a.source ?? ""),
-      a.quote == null ? null : pyStr(a.quote),
+      kind: pyStr(a.kind ?? ""),
+      about: items(a.about ?? []).map(pyStr),
+      source: pyStr(a.source ?? ""),
+      quote: a.quote == null ? null : pyStr(a.quote),
       replaces,
-    );
+    });
     if (out.done && !who.pending && told) await told(`remembered #${out.id}: ${text}`);
     return out.text;
   };
 
   const forget = async (a: Json): Promise<string> => {
     const why = pyStr(a.why ?? "").trim();
-    let out: Outcome;
+    let id: number;
+    let replacedBy: number | null;
     try {
-      out = agents.forget(
-        who,
-        pyInt(a.id ?? 0),
-        why,
-        a.replaced_by == null ? null : pyInt(a.replaced_by),
-      );
+      id = pyInt(a.id ?? 0);
+      replacedBy = a.replaced_by == null ? null : pyInt(a.replaced_by);
     } catch (e) {
-      if (e instanceof TypeError || e instanceof ValueError) return `error: ${e.message}`;
-      throw e;
+      return argError(e);
     }
+    const out = agents.forget(who, id, why, replacedBy);
     if (out.done && !who.pending && told) await told(`${out.text}: ${why}`);
     return out.text;
   };

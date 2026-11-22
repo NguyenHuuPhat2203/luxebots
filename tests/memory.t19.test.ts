@@ -29,14 +29,18 @@ function seed(g: Graph): void {
     },
     ["src/api.py"],
   );
-  g.agents.remember(DEV, "LIMIT is 10 per minute", "project", ["src/api.py:1"], "read");
-  g.agents.remember(
-    DEV,
-    "the vendor allows 10 requests/s",
-    "reference",
-    ["vendor API"],
-    "inferred",
-  );
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10 per minute",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
+  g.agents.remember(DEV, {
+    text: "the vendor allows 10 requests/s",
+    kind: "reference",
+    about: ["vendor API"],
+    source: "inferred",
+  });
 }
 
 /** The server over a project whose memory graph is `seed`ed. */

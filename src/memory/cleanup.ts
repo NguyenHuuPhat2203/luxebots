@@ -125,6 +125,13 @@ function orEmpty(v: unknown): string {
 /** What lint reads of a live fact. */
 type Live = Pick<FactRec, "id" | "text" | "source" | "confirmed"> & { touched: number };
 
+/** What lint found: the line a model reads, and the facts and entities (ids) the line is about. */
+export interface Finding {
+  line: string;
+  facts: number[];
+  entities: string[];
+}
+
 export class MemoryCleanUp {
   private readonly store: Store;
   private readonly entities: Entities;
@@ -142,9 +149,9 @@ export class MemoryCleanUp {
    * What looks wrong in the memory, found without a model: stale and duplicate facts, topics
    * that may be one, facts nobody read, retirements waiting for a human, things with too many
    * facts, and auto-memory notes that hold something about code. Each line starts with its
-   * kind, so a model (or a human) can act on it.
+   * kind, so a model (or a human) can act on it; with it go the facts and entities it is about.
    */
-  lint(): string[] {
+  lint(): Finding[] {
     this.notes.sync();
     const live = this.store.all<Live>(
       "SELECT id, text, source, confirmed, COALESCE(used_at, at) AS touched FROM fact " +
@@ -177,18 +184,20 @@ export class MemoryCleanUp {
     return byEntity;
   }
 
-  private staleLines(live: readonly Live[]): string[] {
-    const out: string[] = [];
+  private staleLines(live: readonly Live[]): Finding[] {
+    const out: Finding[] = [];
     for (const f of live) {
       if (STALE.includes(f.source)) {
         const stale = this.entities.stale(f.id);
-        if (stale.length > 0) out.push(`stale #${f.id}: ${stale.join("; ")}`);
+        if (stale.length > 0) {
+          out.push({ line: `stale #${f.id}: ${stale.join("; ")}`, facts: [f.id], entities: [] });
+        }
       }
     }
     return out;
   }
 
-  private duplicates(live: readonly Live[], byEntity: ReadonlyMap<string, number[]>): string[] {
+  private duplicates(live: readonly Live[], byEntity: ReadonlyMap<string, number[]>): Finding[] {
     const gists = new Map<number, Gist>(live.map((f) => [f.id, gistOf(f.text)]));
     const pairs = new Map<string, [number, number]>();
     // ponytail: pairwise per entity, O(k²) of its k facts
@@ -202,45 +211,59 @@ export class MemoryCleanUp {
       });
     }
     const sorted = [...pairs.values()].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-    return sorted.map(([a, b]) => `duplicate #${a} #${b}`);
+    return sorted.map(([a, b]) => ({ line: `duplicate #${a} #${b}`, facts: [a, b], entities: [] }));
   }
 
-  private closeTopics(): string[] {
-    const out: string[] = [];
+  private closeTopics(): Finding[] {
+    const out: Finding[] = [];
     const topics = this.store.all<Pick<EntityRec, "id" | "name">>(
       "SELECT id, name FROM entity WHERE kind = 'topic' ORDER BY id",
     );
     topics.forEach((x, i) => {
       for (const y of topics.slice(i + 1)) {
         if (isClose(parts(x.id).rest, parts(y.id).rest)) {
-          out.push(`close topics ${x.name} | ${y.name}`);
+          out.push({
+            line: `close topics ${x.name} | ${y.name}`,
+            facts: [],
+            entities: [x.id, y.id],
+          });
         }
       }
     });
     return out;
   }
 
-  private unused(live: readonly Live[]): string[] {
+  private unused(live: readonly Live[]): Finding[] {
     const cutoff = now() - UNUSED_DAYS * 86400;
-    return live.filter((f) => !f.confirmed && f.touched < cutoff).map((f) => `unused #${f.id}`);
+    return live
+      .filter((f) => !f.confirmed && f.touched < cutoff)
+      .map((f) => ({ line: `unused #${f.id}`, facts: [f.id], entities: [] }));
   }
 
-  private waitingLines(): string[] {
-    return this.facts.asks("", null, true).map(({ fact, ask }) => `waiting #${fact}: ${ask.why}`);
+  private waitingLines(): Finding[] {
+    return this.facts.unowned().map(({ fact, ask }) => ({
+      line: `waiting #${fact}: ${ask.why}`,
+      facts: [fact],
+      entities: [],
+    }));
   }
 
-  private crowded(byEntity: ReadonlyMap<string, number[]>): string[] {
-    const out: string[] = [];
+  private crowded(byEntity: ReadonlyMap<string, number[]>): Finding[] {
+    const out: Finding[] = [];
     for (const [entity, facts] of byEntity) {
       if (facts.length > CROWDED) {
-        out.push(`crowded ${this.entities.name(entity)}: ${facts.length} facts`);
+        out.push({
+          line: `crowded ${this.entities.name(entity)}: ${facts.length} facts`,
+          facts: [],
+          entities: [entity],
+        });
       }
     }
     return out;
   }
 
-  private noteMentions(): string[] {
-    const out: string[] = [];
+  private noteMentions(): Finding[] {
+    const out: Finding[] = [];
     for (const note of this.store.all<Pick<EntityRec, "id">>(
       "SELECT id FROM entity WHERE kind = 'note' ORDER BY id",
     )) {
@@ -249,37 +272,30 @@ export class MemoryCleanUp {
           "SELECT dst FROM edge WHERE src = ? AND rel = 'mentions' ORDER BY dst",
           note.id,
         )
-        .map((e) => this.entities.name(e.dst));
+        .map((e) => e.dst);
       if (targets.length > 0) {
-        out.push(`note ${parts(note.id).rest} mentions ${targets.join(", ")}`);
+        const names = targets.map((t) => this.entities.name(t));
+        out.push({
+          line: `note ${parts(note.id).rest} mentions ${names.join(", ")}`,
+          facts: [],
+          entities: targets,
+        });
       }
     }
     return out;
   }
 
   /**
-   * The lines of the live facts that lint lines concern, for the model to judge: the facts they
-   * name by `#id` and every fact about the topics of `close topics`, the thing that is `crowded`,
+   * The lines of the live facts that lint findings concern, for the model to judge: the facts
+   * they name and every fact about the topics of `close topics`, the thing that is `crowded`,
    * and what a `note` mentions (a line that names no fact is of no use to a model that must
    * decide whether two topics are one). At most `CONTEXT_LINES`.
    */
-  context(found: readonly string[]): string {
-    const ids = [...found.join("\n").matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-    const names: string[] = [];
-    for (const line of found) {
-      if (line.startsWith("close topics ")) {
-        names.push(...line.slice(13).split(" | "));
-        continue;
-      }
-      const crowded = /^crowded (.*): \d+ facts$/.exec(line);
-      const note = /^note \S+ mentions (.*)$/.exec(line);
-      if (crowded) names.push(crowded[1]);
-      else if (note) names.push(...note[1].split(", "));
-    }
-    for (const name of names) {
-      const entity = this.entities.find(name);
-      if (entity) ids.push(...this.entities.about([entity[0]]));
-    }
+  context(found: readonly Finding[]): string {
+    const ids = [
+      ...found.flatMap((f) => f.facts),
+      ...this.entities.about(found.flatMap((f) => f.entities)),
+    ];
     const live = unique(ids)
       .filter((f) => this.facts.alive(f))
       .map((f) => this.facts.line(f));

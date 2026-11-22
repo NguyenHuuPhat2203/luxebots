@@ -279,6 +279,16 @@ test("test_a_feature_with_an_empty_request_is_called_by_its_id", () => {
   assert.equal(title(new Feature("F9", { request: "add  a\nbutton" })), "add a button");
 });
 
+test("test_a_feature_is_called_by_its_spec_title_on_one_line", () => {
+  const f = new Feature("F9", { spec: { ...SPEC, title: " Export  PDF\n\nreports " } });
+  assert.equal(title(f), "Export PDF reports");
+  assert.equal(title(new Feature("F9", { spec: { ...SPEC, title: "x".repeat(90) } })).length, 80);
+  assert.equal(
+    title(new Feature("F9", { request: "add it", spec: { ...SPEC, title: " " } })),
+    "add it",
+  );
+});
+
 /** A feature at its change gate with the one task `api` dispatched and no change made yet. */
 function executing(): Feature {
   const f = new Feature("F8", { bypass: true, state: State.PLANNING });

@@ -34,13 +34,12 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
     ...lobbyDeps(),
     memory: g,
   });
-  g.agents.remember(
-    new Who("developer", { chat: "web:0" }),
-    "PDF export uses wkhtmltopdf",
-    "project",
-    ["PDF export"],
-    "inferred",
-  );
+  g.agents.remember(new Who("developer", { chat: "web:0" }), {
+    text: "PDF export uses wkhtmltopdf",
+    kind: "project",
+    about: ["PDF export"],
+    source: "inferred",
+  });
 
   lobby.say("why does the PDF export look wrong", { chat: "web:1" });
   await orch.waitIdle();

@@ -4,10 +4,18 @@
  * and what a gate does to the facts its run wrote. Plain values only: this part never sees a
  * Feature.
  */
-import { splitLines } from "../compat.ts";
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
-import { type EntityKind, eid, type FactRec, MAX_TEXT, now, PENDING_HEAD, parts } from "./model.ts";
+import {
+  type EntityKind,
+  eid,
+  type FactRec,
+  type Kind,
+  MAX_TEXT,
+  now,
+  PENDING_HEAD,
+  parts,
+} from "./model.ts";
 import type { Store } from "./store.ts";
 
 /** A human's call at a gate. */
@@ -32,7 +40,6 @@ export class HarnessMemory {
 
   /** Record a feature; its request is searchable, and is only overwritten by a new one. */
   feature(fid: string, name: string, request = ""): void {
-    const title = (splitLines(name.trim())[0] ?? fid).trim().slice(0, 80) || fid;
     const feature = eid("feature", fid);
     this.store.tx(() => {
       this.store.run(
@@ -40,7 +47,7 @@ export class HarnessMemory {
           "ON CONFLICT(id) DO UPDATE SET name = excluded.name, " +
           "body = CASE WHEN excluded.body <> '' THEN excluded.body ELSE body END",
         feature,
-        title,
+        name,
         request,
       );
       this.entities.indexEntity(feature);
@@ -138,7 +145,7 @@ export class HarnessMemory {
   /** A kept, confirmed fact the human already stood behind, about one entity; a chat it came from becomes that entity's `learned_from`. */
   private decisionFact(
     text: string,
-    kind: string,
+    kind: Kind,
     role: string,
     entity: string,
     entityKind: EntityKind,
@@ -171,7 +178,7 @@ export class HarnessMemory {
         },
         new Map([[entity, null]]),
       );
-      for (const { id } of older) this.facts.retire(id, "skill saved again", fact, false);
+      for (const { id } of older) this.facts.retire(id, "skill saved again", fact);
       if (chat) {
         this.entities.ensure(eid("chat", chat), "chat", chat);
         this.entities.link(entity, "learned_from", eid("chat", chat));
@@ -188,10 +195,7 @@ export class HarnessMemory {
         fid,
       );
       for (const { id } of gone) this.facts.erase(id);
-      this.store.run(
-        "UPDATE fact SET retiring = NULL WHERE json_extract(retiring, '$.feature') = ?",
-        fid,
-      );
+      this.facts.clearAsks(fid);
       this.store.run(
         "DELETE FROM edge WHERE src = ? OR src LIKE ?",
         eid("feature", fid),
@@ -209,12 +213,7 @@ export class HarnessMemory {
   /** What a gate slip shows besides the work: the facts this feature's task wrote and the retirements it asked for, which Approve keeps and Reject drops. */
   pendingText(fid: string, task: string | null): string {
     const lines: string[] = [];
-    for (const f of this.store.all<Pick<FactRec, "id" | "text" | "kind" | "source">>(
-      "SELECT id, text, kind, source FROM fact WHERE state = 'pending' AND feature = ? " +
-        "AND (task IS ? OR task IS NULL) ORDER BY id",
-      fid,
-      task,
-    )) {
+    for (const f of this.facts.pending(fid, task)) {
       const names = this.entities.names(f.id).join(", ");
       lines.push(`+ #${f.id} ${f.kind}: ${f.text} (about ${names}; ${f.source})`);
     }
@@ -232,30 +231,15 @@ export class HarnessMemory {
   settle(fid: string, task: string | null, answer: { approved: boolean; human: boolean }): void {
     const { approved, human } = answer;
     this.store.tx(() => {
-      for (const { id } of this.store.all<Pick<FactRec, "id">>(
-        "SELECT id FROM fact WHERE state = 'pending' AND feature = ? " +
-          "AND (task IS ? OR task IS NULL)",
-        fid,
-        task,
-      )) {
-        if (approved) {
-          this.store.run(
-            "UPDATE fact SET state = 'kept', confirmed = confirmed OR ? WHERE id = ?",
-            human ? 1 : 0,
-            id,
-          );
-        } else {
-          this.facts.erase(id);
-        }
-      }
-      for (const { fact, ask } of this.facts.asks(fid, task)) {
+      if (approved) this.facts.keepPending(fid, task, { confirmed: human });
+      else this.facts.dropPending(fid, task);
+      for (const waiting of this.facts.asks(fid, task)) {
         if (approved && human) {
-          this.facts.retire(fact, ask.why, ask.replaced_by, true);
+          this.facts.retireByHuman(waiting.fact, waiting.ask.why, waiting.ask.replaced_by);
         } else if (approved) {
-          ask.feature = "";
-          this.store.run("UPDATE fact SET retiring = ? WHERE id = ?", JSON.stringify(ask), fact);
+          this.facts.releaseAsk(waiting);
         } else {
-          this.store.run("UPDATE fact SET retiring = NULL WHERE id = ?", fact);
+          this.facts.keep(waiting.fact);
         }
       }
     });

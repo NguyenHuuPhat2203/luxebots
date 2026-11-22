@@ -11,18 +11,19 @@ import {
   BRIEF_HEAD,
   casefold,
   type EntityKind,
-  type EntityRec,
   eid,
   type FactRec,
   featureOf,
   isKind,
   isSource,
+  type Kind,
   MAX_ABOUT,
   MAX_TEXT,
   NOTHING,
   now,
   type Outcome,
   parts,
+  type Source,
   unique,
   type Who,
 } from "./model.ts";
@@ -32,7 +33,24 @@ import type { Store } from "./store.ts";
 const RECALL_LINES = 20;
 const BRIEF_LINES = 30;
 const MAX_NOTES = 5; // note lines a search adds after the facts
-const NOT_MINE = "(? = '' OR f.feature != ?)"; // a brief never shows the reader's own feature (bound twice: who.feature)
+const NOT_MINE = "f.feature IS NOT NULLIF(?, '')"; // a brief never shows the reader's own feature (bound once: who.feature; a chat's "" excludes nothing)
+
+/** A fact an agent states: `kind` and `source` are its claim, checked before anything is written. */
+export interface Memo {
+  text: string;
+  kind: string;
+  about: readonly string[];
+  source: string;
+  quote?: string | null;
+  replaces?: readonly number[];
+}
+
+/** A checked `Memo`: its kind and source, and the entities it is about, by entity and line. */
+interface Checked {
+  kind: Kind;
+  source: Source;
+  targets: Map<string, number | null>;
+}
 
 /** A line of a brief and the facts it counts as read. */
 interface Entry {
@@ -59,8 +77,13 @@ export class AgentMemory {
     this.facts = facts;
   }
 
-  /** Facts about things (and the neighbours one link away) and what a search finds, as lines; notes of the auto memory come last. */
-  recall(who: Who, query = "", about: readonly string[] = [], retired = false): string {
+  /** Facts about things (and the neighbours one link away) and what a search finds, as lines; notes of the auto memory come last; `retired` also shows the closed ones. */
+  recall(
+    who: Who,
+    query = "",
+    about: readonly string[] = [],
+    { retired = false }: { retired?: boolean } = {},
+  ): string {
     this.notes.sync();
     if (about.length === 0 && query.trim() === "") return "error: give about or query";
     const roots: string[] = [];
@@ -82,11 +105,8 @@ export class AgentMemory {
         if (kind === "fact") {
           ids.push(Number(rest));
         } else if (kind === "note") {
-          const row = this.store.get<Pick<EntityRec, "name">>(
-            "SELECT name FROM entity WHERE id = ?",
-            ref,
-          );
-          if (row && notes.length < MAX_NOTES) notes.push(`note ${rest}: ${row.name}`);
+          const title = this.entities.title(ref);
+          if (title !== null && notes.length < MAX_NOTES) notes.push(`note ${rest}: ${title}`);
         } else {
           ids.push(...this.entities.about([ref]));
         }
@@ -101,34 +121,18 @@ export class AgentMemory {
   }
 
   /** Record one fact; what is wrong with it comes back as `error: ...` and nothing is written, not even the entities its `about` would have created. */
-  remember(
-    who: Who,
-    text: string,
-    kind: string,
-    about: readonly string[],
-    source: string,
-    quote: string | null = null,
-    replaces: readonly number[] = [],
-  ): Outcome {
+  remember(who: Who, memo: Memo): Outcome {
     try {
-      return this.store.tx(() =>
-        this.write(who, text.trim(), kind, about, source, quote, replaces),
-      );
+      return this.store.tx(() => this.write(who, memo));
     } catch (e) {
       return failed(e, null);
     }
   }
 
-  private write(
-    who: Who,
-    text: string,
-    kind: string,
-    about: readonly string[],
-    source: string,
-    quote: string | null,
-    replaces: readonly number[],
-  ): Outcome {
-    const targets = this.checked(who, text, kind, about, source, quote);
+  private write(who: Who, memo: Memo): Outcome {
+    const text = memo.text.trim();
+    const { kind, source, targets } = this.checked(who, text, memo);
+    const replaces = memo.replaces ?? [];
     const old = unique(replaces);
     for (const fact of old) this.facts.open(who, fact);
     const at = now();
@@ -137,7 +141,7 @@ export class AgentMemory {
         text,
         kind,
         source,
-        quote,
+        quote: memo.quote ?? null,
         role: who.role,
         feature: who.feature,
         task: who.task,
@@ -165,14 +169,9 @@ export class AgentMemory {
    * What a new fact says and is about must hold before anything is written: the entities it is
    * about (made as they are named, undone with the transaction if this throws), by entity and line.
    */
-  private checked(
-    who: Who,
-    text: string,
-    kind: string,
-    about: readonly string[],
-    source: string,
-    quote: string | null,
-  ): Map<string, number | null> {
+  private checked(who: Who, text: string, memo: Memo): Checked {
+    const { kind, source, about } = memo;
+    const quote = memo.quote ?? "";
     if (!(text.length >= 1 && text.length <= MAX_TEXT)) {
       throw new ValueError(`text is 1 to ${MAX_TEXT} characters`);
     }
@@ -195,19 +194,17 @@ export class AgentMemory {
       throw new ValueError("decided needs a feature id in about");
     }
     if (source === "said") {
-      if ((quote ?? "").trim() === "") {
-        throw new ValueError("said needs quote: the human's exact words");
-      }
+      if (quote.trim() === "") throw new ValueError("said needs quote: the human's exact words");
       const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(" ");
       const heard = casefold(squash(who.heard ? who.heard() : ""));
-      if (!heard.includes(casefold(squash(quote ?? "")))) {
+      if (!heard.includes(casefold(squash(quote)))) {
         throw new ValueError(
           "that quote is not in what the human wrote here; " +
             "use source inferred, or quote them exactly",
         );
       }
     }
-    return targets;
+    return { kind, source, targets };
   }
 
   /** The live facts that share a thing with the new one and read like it (at most 3). */
@@ -229,11 +226,7 @@ export class AgentMemory {
       const fact = Number(parts(ref).rest);
       if (fact === created || skip.has(fact) || out.length === 3) continue;
       if (!this.facts.visible(who, fact, false)) continue;
-      const entities = this.store.all<{ entity: string }>(
-        "SELECT entity FROM about WHERE fact = ?",
-        fact,
-      );
-      if (entities.some((a) => targets.has(a.entity))) out.push(fact);
+      if (this.entities.aboutOf(fact).some((a) => targets.has(a.entity))) out.push(fact);
     }
     return out.map((f) => this.facts.line(f));
   }
@@ -289,7 +282,6 @@ export class AgentMemory {
           "AND e.rel IN ('touches', 'changed') AND e.dst = ?))) " +
           "ORDER BY instr(f.text, ': rejected') > 0 DESC, f.at DESC, f.id DESC",
         who.feature,
-        who.feature,
         target,
         target,
       )
@@ -304,7 +296,6 @@ export class AgentMemory {
           `AND f.state = 'kept' AND ${NOT_MINE} ` +
           "ORDER BY f.confirmed DESC, f.used DESC, f.at DESC",
         target,
-        who.feature,
         who.feature,
       )
       .map((f) => f.id);
@@ -323,16 +314,10 @@ export class AgentMemory {
     );
     return features
       .filter((fid) => fid !== who.feature)
-      .map((fid) => {
-        const row = this.store.get<Pick<EntityRec, "name">>(
-          "SELECT name FROM entity WHERE id = ?",
-          eid("feature", fid),
-        );
-        return {
-          line: `- ${file} · feature ${fid} "${row ? row.name : fid}" changed it`,
-          facts: [],
-        };
-      });
+      .map((fid) => ({
+        line: `- ${file} · feature ${fid} "${this.entities.title(eid("feature", fid)) ?? fid}" changed it`,
+        facts: [],
+      }));
   }
 
   /**
@@ -355,16 +340,12 @@ export class AgentMemory {
       .filter((r) => r.kind === "feature" && r.rest !== who.feature)
       .map((r) => r.rest);
     for (const fid of features.slice(0, 5)) {
-      const name = this.store.get<Pick<EntityRec, "name">>(
-        "SELECT name FROM entity WHERE id = ?",
-        eid("feature", fid),
-      )?.name;
+      const name = this.entities.title(eid("feature", fid)) ?? fid;
       const decisions = this.store.all<Pick<FactRec, "id" | "text">>(
         "SELECT f.id, f.text FROM fact f JOIN about a ON a.fact = f.id " +
           `WHERE a.entity = ? AND f.kind = 'decision' AND f.state = 'kept' AND ${NOT_MINE} ` +
           "ORDER BY f.at DESC, f.id DESC LIMIT 2",
         eid("feature", fid),
-        who.feature,
         who.feature,
       );
       for (const d of decisions) seen.add(d.id);
@@ -382,7 +363,6 @@ export class AgentMemory {
       const ok = this.store.get(
         `SELECT 1 FROM fact f WHERE f.id = ? AND f.state = 'kept' AND ${NOT_MINE}`,
         fact,
-        who.feature,
         who.feature,
       );
       if (ok && !seen.has(fact)) {

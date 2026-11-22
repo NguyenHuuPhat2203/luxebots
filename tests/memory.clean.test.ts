@@ -43,9 +43,19 @@ test("test_dropping_a_feature_clears_retirements_that_pointed_at_its_pending_fac
   const g = graph(tmp);
   g.harness.feature(A, "Export PDF");
   g.harness.feature(B, "Faster export");
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read"); // #1, kept
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  }); // #1, kept
   const writer = new Who("software-engineer", { feature: A, task: "t1", pending: true });
-  g.agents.remember(writer, "limit is raised", "project", ["src/api.py"], "read"); // #2, A's, pending
+  g.agents.remember(writer, {
+    text: "limit is raised",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+  }); // #2, A's, pending
   const asker = new Who("software-engineer", { feature: B, task: "t1", pending: true });
   g.agents.forget(asker, 1, "the limit moved", 2); // B asks to retire #1 in favour of #2
   assert.deepEqual(retiring(tmp), [1]);
@@ -96,9 +106,19 @@ test("test_topic_names_are_close_when_one_holds_the_other_or_a_slip_apart", () =
 
 test("test_remember_and_forget_answer_with_the_fact_and_whether_it_was_done", () => {
   const g = graph(tmpDir());
-  const first = g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read");
+  const first = g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
   assert.deepEqual(first, { id: 1, done: true, text: "remembered #1" });
-  const wrong = g.agents.remember(DEV, "x", "user", ["topic"], "inferred");
+  const wrong = g.agents.remember(DEV, {
+    text: "x",
+    kind: "user",
+    about: ["topic"],
+    source: "inferred",
+  });
   assert.equal(wrong.id, null);
   assert.equal(wrong.done, false);
   assert.ok(wrong.text.startsWith("error: kind"));
@@ -123,12 +143,32 @@ test("test_a_human_forget_confirms_the_replacement_and_an_agents_does_not", () =
   const confirmed = (fact: number): unknown =>
     query(tmp, "SELECT confirmed FROM fact WHERE id = ?", fact)[0][0];
   const g = graph(tmp);
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read"); // #1
-  g.agents.remember(DEV, "LIMIT is 20", "project", ["src/api.py:1"], "inferred"); // #2, not confirmed
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  }); // #1
+  g.agents.remember(DEV, {
+    text: "LIMIT is 20",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "inferred",
+  }); // #2, not confirmed
   g.agents.forget(DEV, 1, "moved", 2); // an agent retires #1 for #2
   assert.equal(confirmed(2), 0);
-  g.agents.remember(DEV, "LIMIT is 30", "project", ["src/api.py:1"], "inferred"); // #3
-  g.agents.remember(DEV, "LIMIT is 40", "project", ["src/api.py:1"], "inferred"); // #4
+  g.agents.remember(DEV, {
+    text: "LIMIT is 30",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "inferred",
+  }); // #3
+  g.agents.remember(DEV, {
+    text: "LIMIT is 40",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "inferred",
+  }); // #4
   const asker = new Who("software-engineer", { feature: A, task: "t1", pending: true });
   g.agents.forget(asker, 3, "moved", 4);
   g.harness.settle(A, "t1", { approved: true, human: true }); // the human approves: #3 retires, #4 is confirmed
@@ -165,7 +205,12 @@ test("test_the_vault_is_written_from_the_graphs_reading_api", () => {
   const g = graph(tmp);
   g.harness.feature(A, "Export PDF", "export the report");
   g.harness.planned(A, [["api", "software-engineer", ["src/api.py"]]]);
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read");
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
   const { entities } = g.human.vault();
   const file = entities.find((e) => e.id === "file:src/api.py");
   assert.equal(file?.facts[0].text, "LIMIT is 10");
@@ -392,7 +437,12 @@ const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
 test("test_a_tool_called_with_bad_arguments_answers_the_exact_error_text", async () => {
   const tmp = tmpDir();
   const g = graph(tmp);
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "read"); // #1, so forget has one to name
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+  }); // #1, so forget has one to name
   const tools = toolsOf(g, new Who("developer", { chat: "web:1", heard: () => "the human spoke" }));
   for (const [label, name, args, text] of BAD_ARGUMENTS) {
     const tool = tools.get(name);
@@ -426,8 +476,18 @@ test("test_the_replaces_of_a_tool_is_read_as_python_reads_numbers", async () => 
 
 test("test_the_recall_tool_reads_its_arguments_and_answers_as_recall_does", async () => {
   const g = graph(tmpDir());
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read");
-  g.agents.remember(DEV, "x is a topic", "project", ["x"], "inferred");
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py:1"],
+    source: "read",
+  });
+  g.agents.remember(DEV, {
+    text: "x is a topic",
+    kind: "project",
+    about: ["x"],
+    source: "inferred",
+  });
   g.agents.forget(DEV, 2, "gone");
   const recall = toolsOf(g, DEV).get("recall");
   assert.ok(recall);
@@ -436,13 +496,13 @@ test("test_the_recall_tool_reads_its_arguments_and_answers_as_recall_does", asyn
   assert.equal(await recall.handler({ query: "limit" }), g.agents.recall(DEV, "limit"));
   assert.equal(
     await recall.handler({ about: ["src/api.py"], retired: true }),
-    g.agents.recall(DEV, "", ["src/api.py"], true),
+    g.agents.recall(DEV, "", ["src/api.py"], { retired: true }),
   );
   // a string is walked letter by letter, as Python walks it: "xy" names x and y
   assert.equal(await recall.handler({ about: "xy" }), NOTHING);
   assert.equal(
     await recall.handler({ about: "xy", retired: true }),
-    g.agents.recall(DEV, "", ["x"], true),
+    g.agents.recall(DEV, "", ["x"], { retired: true }),
   );
   await assert.rejects(recall.handler({ about: 5 }), new TypeError("'int' object is not iterable"));
   await assert.rejects(
@@ -461,8 +521,18 @@ test("test_the_recall_tool_reads_its_arguments_and_answers_as_recall_does", asyn
 
 test("test_a_forget_tool_with_a_replacement_closes_the_fact_and_keeps_the_history", async () => {
   const g = graph(tmpDir());
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "read");
-  g.agents.remember(DEV, "LIMIT is 20", "project", ["src/api.py"], "inferred");
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+  });
+  g.agents.remember(DEV, {
+    text: "LIMIT is 20",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "inferred",
+  });
   const forget = toolsOf(g, DEV).get("forget");
   assert.equal(await forget?.handler({ id: "1", why: "moved", replaced_by: "2" }), "forgot #1");
   assert.ok(g.human.show("#1").includes("retired"));
@@ -492,13 +562,12 @@ test("test_a_brief_longer_than_its_cap_ends_in_a_more_line_and_counts_only_what_
   const tmp = tmpDir();
   const g = graph(tmp);
   for (let i = 0; i < 40; i++) {
-    g.agents.remember(
-      DEV,
-      `fact number ${i} ${"q".repeat(i)}`,
-      "project",
-      ["src/api.py"],
-      "inferred",
-    );
+    g.agents.remember(DEV, {
+      text: `fact number ${i} ${"q".repeat(i)}`,
+      kind: "project",
+      about: ["src/api.py"],
+      source: "inferred",
+    });
   }
   const coder = new Who("software-engineer", { feature: B, task: "t1" });
   const lines = g.agents.briefFiles(coder, ["src/api.py"]).split("\n");
@@ -515,7 +584,12 @@ test("test_a_request_brief_counts_the_reads_of_the_decisions_and_facts_it_shows"
   const tmp = tmpDir();
   const g = graph(tmp);
   rejected(g);
-  g.agents.remember(DEV, "the monthly report is slow", "project", ["reports"], "inferred");
+  g.agents.remember(DEV, {
+    text: "the monthly report is slow",
+    kind: "project",
+    about: ["reports"],
+    source: "inferred",
+  });
   const out = g.agents.briefRequest(
     new Who("business-analyst", { feature: B }),
     "monthly report PDF",
@@ -537,7 +611,12 @@ test("test_a_human_forgetting_a_pending_fact_deletes_it_for_good", () => {
   const tmp = tmpDir();
   const g = graph(tmp);
   const writer = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  g.agents.remember(writer, "the client retries twice", "project", ["src/api.py"], "inferred");
+  g.agents.remember(writer, {
+    text: "the client retries twice",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "inferred",
+  });
   assert.equal(g.human.forget(1, "no").text, "forgot #1");
   const db = new DatabaseSync(path.join(tmp, "memory.db"));
   assert.deepEqual(rows(db, "SELECT COUNT(*) FROM fact"), [[0]]);
@@ -550,10 +629,12 @@ test("test_a_human_forgetting_a_pending_fact_deletes_it_for_good", () => {
 test("test_a_proposal_that_no_longer_holds_says_it_is_out_of_date", () => {
   const g = graph(tmpDir());
   const h = new Who("human", { chat: "web:1" });
-  g.agents.remember(h, "Billing runs nightly", "project", ["billing"], "inferred"); // 1
-  g.agents.remember(h, "billing runs nightly!", "project", ["billing"], "inferred"); // 2
-  g.agents.remember(h, "PDF is built in a queue", "project", ["pdf export"], "inferred"); // 3
-  g.agents.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred"); // 4
+  const say = (text: string, topic: string) =>
+    g.agents.remember(h, { text, kind: "project", about: [topic], source: "inferred" });
+  say("Billing runs nightly", "billing"); // 1
+  say("billing runs nightly!", "billing"); // 2
+  say("PDF is built in a queue", "pdf export"); // 3
+  say("PDF fonts are embedded", "pdf exports"); // 4
   const shown = g.cleanup.propose([
     { op: "rewrite", ids: ["#1", "#2"], text: "Billing runs nightly", why: "dup" },
     { op: "merge", ids: ["pdf export", "pdf exports"], why: "same thing" },
@@ -580,7 +661,10 @@ test("test_a_note_that_cites_a_feature_id_mentions_it_in_lint", () => {
     `Decided in ${A}, and not in cccccccc, which is no feature.\n`,
     "utf-8",
   );
-  assert.deepEqual(g.cleanup.lint(), [`note pdf.md mentions ${A}`]);
+  assert.deepEqual(
+    g.cleanup.lint().map((f) => f.line),
+    [`note pdf.md mentions ${A}`],
+  );
 });
 
 test("test_the_vault_copies_the_auto_memory_notes_as_they_are", () => {
@@ -664,59 +748,61 @@ async function transcript(tmp: string): Promise<string> {
     [],
   );
   g.harness.changed(A, "api", ["src/api.py", "../outside.py"]);
-  say("read", g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py:1"], "read").text);
+  say(
+    "read",
+    g.agents.remember(DEV, {
+      text: "LIMIT is 10",
+      kind: "project",
+      about: ["src/api.py:1"],
+      source: "read",
+    }).text,
+  );
   say(
     "said",
-    g.agents.remember(
-      said,
-      "LIMIT stays 10",
-      "decision",
-      ["src/api.py"],
-      "said",
-      "keep  LIMIT at 10",
-    ).text,
+    g.agents.remember(said, {
+      text: "LIMIT stays 10",
+      kind: "decision",
+      about: ["src/api.py"],
+      source: "said",
+      quote: "keep  LIMIT at 10",
+    }).text,
   );
   say(
     "inferred",
-    g.agents.remember(
-      DEV,
-      "the vendor allows 10 requests/s",
-      "reference",
-      ["vendor API", "pdf export"],
-      "inferred",
-    ).text,
+    g.agents.remember(DEV, {
+      text: "the vendor allows 10 requests/s",
+      kind: "reference",
+      about: ["vendor API", "pdf export"],
+      source: "inferred",
+    }).text,
   );
   say(
     "similar",
-    g.agents.remember(
-      DEV,
-      "the vendor allows 20 requests/s",
-      "reference",
-      ["vendor-api"],
-      "inferred",
-      null,
-      [3],
-    ).text,
+    g.agents.remember(DEV, {
+      text: "the vendor allows 20 requests/s",
+      kind: "reference",
+      about: ["vendor-api"],
+      source: "inferred",
+      replaces: [3],
+    }).text,
   );
   say(
     "decided",
-    g.agents.remember(
-      writer,
-      "PDF export was dropped for the loop",
-      "decision",
-      [A, "src/api.py"],
-      "decided",
-    ).text,
+    g.agents.remember(writer, {
+      text: "PDF export was dropped for the loop",
+      kind: "decision",
+      about: [A, "src/api.py"],
+      source: "decided",
+    }).text,
   );
   say(
     "pending",
-    g.agents.remember(
-      writer,
-      "the client retries twice",
-      "project",
-      ["src/api.py:7", "Retries"],
-      "inferred",
-    ).text,
+    g.agents.remember(writer, {
+      text: "the client retries twice",
+      kind: "project",
+      about: ["src/api.py:7", "Retries"],
+      source: "inferred",
+    }).text,
   );
   say("ask", g.agents.forget(writer, 1, "LIMIT moved", 4).text);
   say("ask again", g.agents.forget(other, 1, "no").text);
@@ -726,7 +812,7 @@ async function transcript(tmp: string): Promise<string> {
   g.harness.skillSaved("release-notes", "when releasing, newer", "web:1");
   g.harness.steered("rule", "tests skipped", "never skip tests", "CLAUDE.md");
   say("recall file", g.agents.recall(DEV, "", ["src/api.py"]));
-  say("recall history", g.agents.recall(DEV, "vendor", ["vendor API"], true));
+  say("recall history", g.agents.recall(DEV, "vendor", ["vendor API"], { retired: true }));
   say("recall writer", g.agents.recall(writer, "retries"));
   say("recall none", g.agents.recall(DEV, "unheard of words"));
   say("brief files", g.agents.briefFiles(other, ["src/api.py", "CLAUDE.md", "src/other.py"]));
@@ -760,11 +846,13 @@ async function transcript(tmp: string): Promise<string> {
   say("recall stale", g.agents.recall(DEV, "", ["src/api.py"]));
   g.harness.settle(A, "api", { approved: true, human: false });
   say("waiting", g.human.waiting().join("\n"));
-  g.agents.remember(DEV, "Billing runs nightly", "project", ["billing"], "inferred");
-  g.agents.remember(DEV, "billing runs nightly!", "project", ["billing"], "inferred");
-  g.agents.remember(DEV, "PDF is built in a queue", "project", ["pdf exports"], "inferred");
+  const about = (text: string, topic: string) =>
+    g.agents.remember(DEV, { text, kind: "project", about: [topic], source: "inferred" });
+  about("Billing runs nightly", "billing");
+  about("billing runs nightly!", "billing");
+  about("PDF is built in a queue", "pdf exports");
   const found = g.cleanup.lint();
-  say("lint", found.join("\n"));
+  say("lint", found.map((f) => f.line).join("\n"));
   say("context", g.cleanup.context(found));
   const shown = g.cleanup.propose([
     { op: "retire", ids: ["#8"], why: "code changed" },
@@ -864,7 +952,7 @@ test("test_facts_add_hashes_the_files_of_what_was_read_or_inferred_and_nothing_e
   ]);
   const rec = {
     text: "t",
-    kind: "project",
+    kind: "project" as const,
     role: "r",
     at: 1,
     state: "kept" as const,
@@ -885,7 +973,7 @@ test("test_facts_add_hashes_the_files_of_what_was_read_or_inferred_and_nothing_e
   );
   const inferred = hashed(facts.add({ ...rec, source: "inferred" }, about))[0].sha;
   assert.equal(inferred, read[0].sha);
-  for (const source of ["said", "decided"]) {
+  for (const source of ["said", "decided"] as const) {
     assert.equal(hashed(facts.add({ ...rec, source }, about))[0].sha, null);
   }
   const found = store.all<{ ref: string }>("SELECT ref FROM search WHERE search MATCH 'billing'");
@@ -898,8 +986,8 @@ test("test_facts_add_with_a_key_writes_it_once", () => {
   const rec = {
     key: "decision:x:0",
     text: "t",
-    kind: "decision",
-    source: "decided",
+    kind: "decision" as const,
+    source: "decided" as const,
     role: "human",
     at: 1,
     state: "kept" as const,
@@ -921,4 +1009,101 @@ test("test_a_skill_saved_again_retires_the_older_fact_and_not_the_new_one", () =
   assert.ok(shown.includes("#1 reference: skill deploy-app: first"));
   assert.ok(shown.includes("skill saved again, replaced by #2"));
   assert.ok(shown.includes("skill saved again, replaced by #3"));
+});
+
+test("test_context_holds_the_facts_of_a_crowded_task", () => {
+  const g = graph(tmpDir());
+  g.harness.feature(A, "Export PDF");
+  g.harness.planned(A, [["api", "software-engineer", []]]);
+  for (let i = 0; i < 16; i++) {
+    g.agents.remember(DEV, {
+      text: `item${i} ${"xyz".repeat(i)}`,
+      kind: "project",
+      about: [`task:${A}/api`],
+      source: "inferred",
+    });
+  }
+  const context = g.cleanup.context(g.cleanup.lint());
+  assert.equal(context.split("\n").length, 16);
+  assert.ok(context.startsWith("#1 project: item0 "));
+});
+
+test("test_context_holds_the_fact_of_a_topic_whose_name_has_a_bar", () => {
+  const g = graph(tmpDir());
+  g.agents.remember(DEV, {
+    text: "burst is five",
+    kind: "project",
+    about: ["rate | limit"],
+    source: "inferred",
+  });
+  g.agents.remember(DEV, {
+    text: "window is a minute",
+    kind: "project",
+    about: ["rate limits"],
+    source: "inferred",
+  });
+  const context = g.cleanup.context(g.cleanup.lint());
+  assert.ok(context.includes("burst is five"));
+  assert.ok(context.includes("window is a minute"));
+});
+
+test("test_lint_findings_keep_the_ids_of_what_each_line_is_about", () => {
+  const g = graph(tmpDir());
+  g.agents.remember(DEV, {
+    text: "burst is five",
+    kind: "project",
+    about: ["rate | limit"],
+    source: "inferred",
+  });
+  g.agents.remember(DEV, {
+    text: "window is a minute",
+    kind: "project",
+    about: ["rate limits"],
+    source: "inferred",
+  });
+  assert.deepEqual(g.cleanup.lint(), [
+    {
+      line: "close topics rate | limit | rate limits",
+      facts: [],
+      entities: ["topic:rate limit", "topic:rate limits"],
+    },
+  ]);
+});
+
+test("test_facts_hand_a_retirement_to_the_human_clear_it_or_keep_the_fact", () => {
+  const { store, entities, facts } = core(tmpDir());
+  const about = new Map<string, number | null>([[entities.resolve("billing")[0], null]]);
+  const rec = {
+    text: "t",
+    kind: "project" as const,
+    source: "inferred" as const,
+    role: "r",
+    at: 1,
+    state: "kept" as const,
+    confirmed: false,
+  };
+  const id = facts.add(rec, about);
+  const who = new Who("software-engineer", { feature: A, task: "t1", pending: true });
+  const asked = () => store.one<{ r: string | null }>("SELECT retiring AS r FROM fact").r;
+  facts.close(who, id, "moved", null, 5);
+  const [waiting] = facts.asks(A, "t1");
+  assert.deepEqual(facts.unowned(), []);
+  facts.releaseAsk(waiting);
+  assert.equal(waiting.ask.feature, A); // the ask it was handed is not changed
+  assert.equal(
+    asked(),
+    '{"feature":"","task":"t1","why":"moved","by":"software-engineer","replaced_by":null,"at":5}',
+  );
+  assert.deepEqual(facts.asks(A, "t1"), []);
+  assert.deepEqual(
+    facts.unowned().map((w) => w.fact),
+    [id],
+  );
+  assert.equal(facts.keep(id), true);
+  assert.equal(facts.keep(id), false);
+  facts.close(who, id, "moved", null, 5);
+  facts.clearAsks(B); // another feature's: nothing changes
+  assert.notEqual(asked(), null);
+  facts.clearAsks(A);
+  assert.equal(asked(), null);
 });

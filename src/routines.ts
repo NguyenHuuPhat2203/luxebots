@@ -475,7 +475,7 @@ export class Routines {
         if (found.length === 0) return false;
         return [
           r.prompt,
-          `What the harness's lint found:\n${found.join("\n")}`,
+          `What the harness's lint found:\n${found.map((f) => f.line).join("\n")}`,
           `The live facts those lines concern:\n${g.cleanup.context(found)}`,
         ];
       }

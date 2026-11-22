@@ -22,6 +22,9 @@ import {
 } from "./model.ts";
 import type { Store } from "./store.ts";
 
+/** One thing a fact is about: the entity, the line (for a file) and its own name. */
+type AboutName = Pick<AboutRec, "entity" | "line"> & { name: string | null };
+
 /** An entity and, for a file named with `:line`, the line. */
 type Found = [string, number | null];
 
@@ -254,21 +257,31 @@ export class Entities {
     return name || rest;
   }
 
+  /** What a fact is about, oldest link first, with each entity's own name (null for one that is gone). */
+  aboutOf(fact: number): AboutName[] {
+    return this.store.all<AboutName>(
+      "SELECT a.entity, a.line, e.name FROM about a " +
+        "LEFT JOIN entity e ON e.id = a.entity WHERE a.fact = ? ORDER BY a.rowid",
+      fact,
+    );
+  }
+
   /** What a fact is about, as shown (a file with its line). */
   names(fact: number): string[] {
-    return this.store
-      .all<Pick<AboutRec, "entity" | "line"> & Pick<EntityRec, "name">>(
-        "SELECT a.entity, a.line, e.name FROM about a " +
-          "LEFT JOIN entity e ON e.id = a.entity WHERE a.fact = ? ORDER BY a.rowid",
-        fact,
-      )
-      .map((a) => this.label(a.entity, a.line, a.name));
+    return this.aboutOf(fact).map((a) => this.label(a.entity, a.line, a.name));
+  }
+
+  /** An entity's own name as stored, or null when there is no such entity. */
+  title(id: string): string | null {
+    return (
+      this.store.get<Pick<EntityRec, "name">>("SELECT name FROM entity WHERE id = ?", id)?.name ??
+      null
+    );
   }
 
   /** An entity's shown name, as `names` gives it (no line). */
   name(id: string): string {
-    const row = this.store.get<Pick<EntityRec, "name">>("SELECT name FROM entity WHERE id = ?", id);
-    return this.label(id, null, row ? row.name : null);
+    return this.label(id, null, this.title(id));
   }
 
   // ---- staleness

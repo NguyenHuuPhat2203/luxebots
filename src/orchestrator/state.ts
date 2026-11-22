@@ -440,9 +440,9 @@ export function oneLine(text: string, limit = 200): string {
   return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
 }
 
-/** What a feature is called: its spec's title, else its request on one line, else its id. */
+/** What a feature is called, on one line: its spec's title, else its request, else its id. */
 export function title(f: Feature, limit = 80): string {
-  return f.spec?.title || oneLine(f.request, limit) || f.id;
+  return oneLine(f.spec?.title ?? "", limit) || oneLine(f.request, limit) || f.id;
 }
 
 export function waitingGate(f: Feature): [Gate, string | null] | null {

@@ -149,10 +149,12 @@ test("test_the_gate_slip_lists_what_the_run_asks_to_remember", async () => {
   writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
   memory.agents.remember(
     new Who("software-engineer", { feature: "F7", task: "api", pending: true }),
-    "the client retries twice",
-    "project",
-    ["api.py"],
-    "inferred",
+    {
+      text: "the client retries twice",
+      kind: "project",
+      about: ["api.py"],
+      source: "inferred",
+    },
   );
 
   await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
@@ -180,7 +182,12 @@ test("test_a_restart_does_not_settle_old_gates_again", async () => {
   const who = new Who("software-engineer", { feature: "F8", task: "api", pending: true });
   assert.equal(
     g.agents
-      .remember(who, "the client retries twice", "project", ["api.py"], "inferred")
+      .remember(who, {
+        text: "the client retries twice",
+        kind: "project",
+        about: ["api.py"],
+        source: "inferred",
+      })
       .text.slice(0, 2),
     "re",
   );

@@ -32,19 +32,31 @@ function graph(tmp: string, notes = false): Graph {
 function linted(tmp: string): Graph {
   const g = graph(tmp, true);
   const h = new Who("human", { chat: "web:1" });
-  g.agents.remember(DEV, "LIMIT is 10", "project", ["src/api.py"], "read"); // 1: goes stale
+  g.agents.remember(DEV, {
+    text: "LIMIT is 10",
+    kind: "project",
+    about: ["src/api.py"],
+    source: "read",
+  }); // 1: goes stale
   writeFileSync(path.join(tmp, "repo", "src", "api.py"), "LIMIT = 20\n", "utf-8");
-  g.agents.remember(h, "Billing runs nightly", "project", ["billing"], "inferred"); // 2
-  g.agents.remember(h, "billing runs nightly!", "project", ["billing"], "inferred"); // 3: duplicate of 2
-  g.agents.remember(h, "PDF is built in a queue", "project", ["pdf export"], "inferred"); // 4
-  g.agents.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred"); // 5
-  g.agents.remember(h, "Vendor allows ten calls a second", "reference", ["vendor"], "inferred"); // 6
+  const say = (text: string, kind: string, about: string) =>
+    g.agents.remember(h, { text, kind, about: [about], source: "inferred" });
+  say("Billing runs nightly", "project", "billing"); // 2
+  say("billing runs nightly!", "project", "billing"); // 3: duplicate of 2
+  say("PDF is built in a queue", "project", "pdf export"); // 4
+  say("PDF fonts are embedded", "project", "pdf exports"); // 5
+  say("Vendor allows ten calls a second", "reference", "vendor"); // 6
   const db = new DatabaseSync(path.join(tmp, "memory.db"));
   db.prepare("UPDATE fact SET used_at = ? WHERE id = 6").run(Date.now() / 1000 - 31 * 86400);
   db.close();
-  g.agents.remember(h, "Staging is slow on Mondays", "project", ["staging"], "inferred"); // 7
+  say("Staging is slow on Mondays", "project", "staging"); // 7
   const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
-  g.agents.remember(DEV, "Cache lives in Redis", "project", ["cache"], "inferred"); // 8
+  g.agents.remember(DEV, {
+    text: "Cache lives in Redis",
+    kind: "project",
+    about: ["cache"],
+    source: "inferred",
+  }); // 8
   g.agents.forget(who, 8, "gone");
   g.harness.settle(A, "api", { approved: true, human: false }); // the gate passed on its own: waits for a human
   mkdirSync(path.join(tmp, "notes"), { recursive: true });
@@ -170,8 +182,10 @@ test("test_the_memory_routine_shows_the_model_the_facts_of_close_topics", async 
   const tmp = tmpDir();
   const g = graph(tmp);
   const h = new Who("human", { chat: "web:1" });
-  g.agents.remember(h, "PDF is built in a queue", "project", ["PDF export"], "inferred");
-  g.agents.remember(h, "PDF fonts are embedded", "project", ["pdf exports"], "inferred");
+  const say = (text: string, topic: string) =>
+    g.agents.remember(h, { text, kind: "project", about: [topic], source: "inferred" });
+  say("PDF is built in a queue", "PDF export");
+  say("PDF fonts are embedded", "pdf exports");
   const brain = new FakeBrain(done({ new: false, report: "", proposals: [] }));
   const { rs } = memoryRoutine(tmp, brain, g);
 
