@@ -256,6 +256,7 @@ Module mới so với hrstcrew:
   - Web vẽ khối kiểu TUI của omp (khung ASCII, mỗi lệnh gọi tool một khối, khối Task cho subagent, suy nghĩ gập) thay cho một dòng gập các bước của lượt; chi tiết ở [web-ui.md](web-ui.md).
   - Kết quả tool lưu dài hơn (40 dòng hay 8 KB, kèm `total_lines`, `clip`, số liệu của Read, Grep, web, subagent, diff gọn, suy nghĩ) để khối vẽ đủ; chat app vẫn 400 ký tự và không thấy suy nghĩ ([agents.md](agents.md)).
   - Lệnh kiểm báo tiến độ sống: tin `job` và `GET /api/jobs`, bộ đọc CLI dựng sẵn `src/widgets.ts` ([harness-loop.md](harness-loop.md)); web có bảng job trên composer và bảng Agents.
+  - Web mở vào view Chat: chỉ có chat, một khối ở giữa rộng tối đa 960px; văn phòng 3D chuyển sang view Office (công tắc `Chat | Office` ở đầu panel), bố cục cũ của hrstcrew: office bên trái, chat bên phải ([web-ui.md](web-ui.md)).
 
 Đã để lại có chủ ý (cùng danh sách với dòng "Trạng thái" của audit `docs/research/2026-11-22-audit2-clean-code-solid.md`): tên file test chưa đổi theo chủ đề (`*.t<N>.test.ts`); màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu (`ai-engineer` đã rời dải vàng sang xanh chanh, link dùng màu chữ, và `colorFor` bỏ dải vàng nên không agent nào khác mặc vàng); `toFixed` của web.
 

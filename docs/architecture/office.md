@@ -5,7 +5,7 @@ Quay lại [core.md](core.md).
 
 ## Văn phòng 3D
 
-(`web/src/office/`, sân khấu bên trái của trang; `three` lazy-load thành chunk riêng ~150 KB gzip.)
+(`web/src/office/`, sân khấu bên trái của view Office, cạnh chat; view mặc định là Chat, không có office (xem "Bố cục" trong [web-ui.md](web-ui.md)). `three` lazy-load thành chunk riêng ~150 KB gzip khi view Office mở lần đầu; rời view thì `Stage.dispose()` giải phóng cảnh, mở lại thì dựng lại, các figure ngồi vào bàn như lúc tải trang.)
 
 Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D dựng thủ tục (2026-11-17). Bản này không có file asset nào: mọi thứ ghép từ hình khối bo tròn trong code.
 

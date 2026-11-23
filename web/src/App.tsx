@@ -82,7 +82,13 @@ export default function App(p: { status: StatusBody | null }) {
     setJump({ id });
   }, []);
   const clearJump = useCallback(() => setJump(null), []);
-  // The Settings sheet over the stage: its tab, `null` = shut. A bare /search or /memory pings its popover.
+  // The main view: the chat alone (the default), or the office with the chat beside it. Survives reloads.
+  const [view, setView] = useState<"chat" | "office">(() =>
+    localStorage.getItem("view") === "office" ? "office" : "chat",
+  );
+  useEffect(() => localStorage.setItem("view", view), [view]);
+  // The Settings sheet over the office (over the chat when the office is not shown): its tab, `null` = shut.
+  // A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
   const gear = useRef<HTMLButtonElement>(null);
@@ -90,7 +96,7 @@ export default function App(p: { status: StatusBody | null }) {
     setSheet(null);
     gear.current?.focus(); // the sheet took the focus when it opened: it goes back to the button
   }, []);
-  // The Agents table over the stage, opened from the jobs panel. The Settings sheet and another chat close it.
+  // The Agents table, where the Settings sheet goes, opened from the jobs panel. The Settings sheet and another chat close it.
   const [agentsOpen, setAgentsOpen] = useState(false);
   const closeAgents = useCallback(() => setAgentsOpen(false), []);
   useEffect(() => {
@@ -126,7 +132,7 @@ export default function App(p: { status: StatusBody | null }) {
 
   useEffect(() => load(selected), [selected, load]);
 
-  // Gates: any feature waiting on a human pops its slip over the stage, whichever channel is open.
+  // Gates: any feature waiting on a human pins its slip at the top of the chat, whichever channel is open.
   const waiting = useMemo(() => features.filter((f) => f.waiting), [features]);
   useEffect(() => {
     for (const f of waiting) load(f.id);
@@ -236,47 +242,68 @@ export default function App(p: { status: StatusBody | null }) {
   };
 
   const connsWaiting = Object.values(conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
+  // The sheets sit over the office, or over the chat when the office is not shown.
+  const sheets = (
+    <>
+      {sheet && (
+        <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
+          {panel}
+        </Settings>
+      )}
+      {agentsOpen && (
+        <Agents
+          rows={agentsOf(rows)}
+          onPick={(id) => {
+            setJump({ id });
+            closeAgents();
+          }}
+          close={closeAgents}
+        />
+      )}
+    </>
+  );
 
   return (
     <RepoRoot value={me?.repo ?? ""}>
-      <div className="app">
-        <section className="stage">
-          <Suspense fallback={null}>
-            <Office subscribe={subscribe} rate={rate} />
-          </Suspense>
-          <div className="hud">
-            <TeamStrip activity={activity} leadBusy={leadBusy} />
-            {turnCalls.length > 0 && (
-              <LeadDag
-                calls={turnCalls}
-                tasks={tasks}
-                results={results}
-                turn={turnResult}
-                busy={leadBusy}
-              />
-            )}
-            {rate?.status === "rejected" && (
-              <span className="chip failed">Quota hit, waiting for the reset</span>
-            )}
-          </div>
-          {sheet && (
-            <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
-              {panel}
-            </Settings>
-          )}
-          {agentsOpen && (
-            <Agents
-              rows={agentsOf(rows)}
-              onPick={(id) => {
-                setJump({ id });
-                closeAgents();
-              }}
-              close={closeAgents}
-            />
-          )}
-        </section>
+      <div className="app" data-view={view}>
+        {view === "office" && (
+          <section className="stage">
+            <Suspense fallback={null}>
+              <Office subscribe={subscribe} rate={rate} />
+            </Suspense>
+            <div className="hud">
+              <TeamStrip activity={activity} leadBusy={leadBusy} />
+              {turnCalls.length > 0 && (
+                <LeadDag
+                  calls={turnCalls}
+                  tasks={tasks}
+                  results={results}
+                  turn={turnResult}
+                  busy={leadBusy}
+                />
+              )}
+              {rate?.status === "rejected" && (
+                <span className="chip failed">Quota hit, waiting for the reset</span>
+              )}
+            </div>
+            {sheets}
+          </section>
+        )}
         <aside className="panel">
           <Sidebar me={me}>
+            <fieldset className="views" aria-label="View">
+              <button type="button" aria-pressed={view === "chat"} onClick={() => setView("chat")}>
+                Chat
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === "office"}
+                title="The 3D office beside the chat"
+                onClick={() => setView("office")}
+              >
+                Office
+              </button>
+            </fieldset>
             <Search
               chats={chats}
               features={features}
@@ -395,6 +422,7 @@ export default function App(p: { status: StatusBody | null }) {
             agents={agentCount}
             onAgents={openAgents}
           />
+          {view === "chat" && sheets}
         </aside>
       </div>
     </RepoRoot>

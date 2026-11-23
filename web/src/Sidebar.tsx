@@ -3,8 +3,9 @@ import { call, post } from "./api";
 import ThemeToggle from "./ThemeToggle";
 import type { Me } from "./types";
 
-/** Head of the chat panel: the wordmark, the `children` (the popovers and buttons App puts in the top row: search, the
- *  agents' memory, the chat apps, the settings, the bell), the theme switch, who is signed in and the repo picker.
+/** Head of the chat panel: the wordmark, the `children` (what App puts in the top row: the view switch, then the
+ *  popovers and buttons: search, the agents' memory, the chat apps, the settings, the bell), the theme switch, who is
+ *  signed in and the repo picker.
  *  The quota is in the status line under the composer. */
 export default function Sidebar(p: { me: Me | null; children: ReactNode }) {
   const [refused, setRefused] = useState(""); // why the server kept the repo (an unknown workspace)
