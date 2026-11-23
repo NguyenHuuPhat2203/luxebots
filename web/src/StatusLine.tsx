@@ -6,13 +6,16 @@ import type { RateLimit } from "../../src/wire.ts";
 
 const RING = 2 * Math.PI * 5; // the circle's length, r = 5
 
-/** Under the composer, 11px and muted: the repo, how full the context is, what the chat cost, the quota, and the
- *  `?` that lists the keys. Each part shows only when there is something to say. */
+/** Under the composer, 11px and muted: the repo, how full the context is, what the chat cost, the quota, `AG N` (the
+ *  agents of the chat; it opens their table) and the `?` that lists the keys. Each part shows only when there is
+ *  something to say. */
 export default function StatusLine(p: {
   repo: string;
   context: Context | null;
   cost: number;
   rate: RateLimit | null;
+  agents: number;
+  onAgents: () => void;
 }) {
   const pct = p.context ? contextPct(p.context) : undefined;
   const quota =
@@ -67,6 +70,13 @@ export default function StatusLine(p: {
             .join(", ")}
         >
           {quota}
+        </span>
+      )}
+      {p.agents > 0 && (
+        <span className="status-agents">
+          <button type="button" title="Agents of this chat" onClick={p.onAgents}>
+            AG {p.agents}
+          </button>
         </span>
       )}
       <Shortcuts />

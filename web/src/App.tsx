@@ -97,6 +97,10 @@ export default function App(p: { status: StatusBody | null }) {
   }, [sheet]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the chat changes, whatever it reads
   useEffect(() => setAgentsOpen(false), [selected]);
+  const openAgents = useCallback(() => {
+    setSheet(null);
+    setAgentsOpen(true);
+  }, []);
   // Tabs the server does not offer: the admin's and Routines (`admin`, `routines` of the one /api/status); Connections is `conns` null.
   const gone = useMemo(
     () => hiddenTabs(p.status?.admin ?? true, p.status?.routines ?? true),
@@ -149,6 +153,7 @@ export default function App(p: { status: StatusBody | null }) {
       }),
     [items, steps, tasks, results, turnResult, features, checkJobs, selected, busy],
   );
+  const agentCount = useMemo(() => agentsOf(rows).filter((r) => r.kind !== "lead").length, [rows]);
   const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
   const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
 
@@ -350,14 +355,7 @@ export default function App(p: { status: StatusBody | null }) {
           running={busy}
         />
         <div className="dock">
-          <Jobs
-            rows={rows}
-            onJump={(id) => setJump({ id })}
-            onAgents={() => {
-              setSheet(null);
-              setAgentsOpen(true);
-            }}
-          />
+          <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />
           {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
           <Queue
             queue={queue.queues[selected] ?? EMPTY_QUEUE}
@@ -390,6 +388,8 @@ export default function App(p: { status: StatusBody | null }) {
           context={contextOf(msgs, selected)}
           cost={chats.find((c) => c.id === selected)?.cost_usd ?? 0}
           rate={rate}
+          agents={agentCount}
+          onAgents={openAgents}
         />
       </aside>
     </div>

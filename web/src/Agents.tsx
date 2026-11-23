@@ -15,12 +15,16 @@ export default function Agents(p: {
   const { close } = p;
   const from = useRef(document.activeElement);
   const button = useRef<HTMLButtonElement>(null);
-  // on open: into the sheet, and back to the opener when it shuts
+  // on open: into the sheet; on close back to the opener, or to the composer when the opener is gone
   useEffect(() => {
     button.current?.focus();
     const opener = from.current;
     return () => {
-      if (opener instanceof HTMLElement) opener.focus();
+      const to =
+        opener instanceof HTMLElement && opener.isConnected
+          ? opener
+          : document.querySelector<HTMLElement>("textarea[aria-label=Message]");
+      to?.focus();
     };
   }, []);
   useEffect(() => {

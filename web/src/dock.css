@@ -44,7 +44,7 @@
 .agents .num { text-align: right; }
 .agents td.doing { min-width: 16ch; max-width: 48ch; white-space: normal; overflow-wrap: anywhere; }
 .agents td.name, .agents td.name button { color: var(--fg); }
-.agents td.name button { height: auto; padding: 0; border: 0; font: inherit; text-align: left; }
+.agents td.name button { height: auto; padding: 0; border: 0; font: inherit; font-weight: 400; text-align: left; }
 .agents tr.go { cursor: pointer; }
 @media (hover: hover) { .agents tr.go:hover td { background: var(--pill-bg); } }
 @media (max-width: 640px) { .agents .opt { display: none; } }
@@ -74,6 +74,7 @@
 .status-quota.rejected { color: var(--danger); }
 .status .shortcuts { margin-left: auto; position: relative; }
 .status .shortcuts > button { width: 24px; height: 24px; padding: 0; justify-content: center; font-size: 14px; }
+.status .status-agents > button { height: 20px; padding: 0 var(--s-1); border-color: transparent; color: var(--muted); font: 400 var(--t-meta)/1 var(--mono); }
 .shortcuts .pop-panel { left: auto; right: 0; top: auto; bottom: calc(100% + var(--s-1)); width: min(340px, calc(100vw - 2 * var(--s-3))); padding: var(--s-2); outline: none; }
 .keys dl { margin: 0; display: grid; gap: 2px; }
 .keys dl > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--s-3); align-items: baseline; padding: 3px var(--s-2); font: var(--t-label)/1.4 var(--sans); }
