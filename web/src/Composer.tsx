@@ -162,7 +162,7 @@ export default function Composer(p: {
     setNote("");
     setClosedAt(null);
     if (!slash) {
-      held.current = 0;
+      held.current -= images.length; // images still being read stay counted
       setImages([]);
     }
   };
