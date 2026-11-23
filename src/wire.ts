@@ -171,6 +171,27 @@ export interface CacheNumbers {
   hour_net?: number;
 }
 
+/** The numbers behind the "Changes" part of /stats: what the chat's developer left in the repo. */
+export interface ChangeNumbers {
+  total: number;
+  open: number;
+  /** passed on its own, on green checks */
+  by_checks: number;
+  by_human: number;
+  sent_back: number;
+  cost_usd: number;
+  /** All the changes' cost over those approved; null while none is. */
+  cost_per_approved: number | null;
+  failed_checks: { name: string; count: number }[];
+  weeks: {
+    week: string;
+    changes: number;
+    approved: number;
+    sent_back: number;
+    cost_per_approved: number | null;
+  }[];
+}
+
 /** The numbers behind /stats. */
 export interface Scorecard {
   features: number;
@@ -193,6 +214,8 @@ export interface Scorecard {
     signed_first_pct: number | null;
     avg_cost_usd: number;
   }[];
+  /** The chat developer's changes; null without one. */
+  changes: ChangeNumbers | null;
   /** Null without usage. */
   cache: CacheNumbers | null;
 }
@@ -204,7 +227,7 @@ export interface Proposal {
   kind: "rule" | "check";
   proposal: string;
 }
-/** A proposal as the last `/steer` report numbers it (`/steer apply <n>`). */
+/** A proposal as the last `/retro` report numbers it (`/retro apply <n>`). */
 export interface ProposalRow extends Proposal {
   n: number;
 }
@@ -212,7 +235,7 @@ export interface ProposalRow extends Proposal {
 /** GET /api/scorecard. */
 export interface ScorecardBody {
   stats: Scorecard | null;
-  steer: ProposalRow[];
+  retro: ProposalRow[];
 }
 
 /**

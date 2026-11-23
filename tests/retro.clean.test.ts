@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
+import { Changes } from "../src/changes.ts";
 import { BugKind, type Finding, Role } from "../src/domain.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { Feature } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import { evidence, Retro } from "../src/retro.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { evidence, Steer } from "../src/steer.ts";
 import { lobbyDeps, tmpDir } from "./helpers.ts";
 
 const finding = (title: string, priority: number): Finding => ({
@@ -54,10 +55,12 @@ test("test_a_report_with_too_little_to_compare_says_so_without_asking_the_model"
     {},
     lobbyDeps(),
   );
-  const said = await new Steer(orch, brain, tmpDir()).report();
+  const tmp = tmpDir();
+  const changes = new Changes(":memory:", tmp, tmp, new FakeHumanChannel());
+  const said = await new Retro(orch, brain, tmp, changes).report();
   assert.equal(
     said,
-    "steer: nothing to compare yet (0 event in 0 features). It reads reject reasons," +
+    "retro: nothing to compare yet (0 event in 0 features and 0 changes). It reads reject reasons," +
       " review findings, failed checks and halts.",
   );
   assert.equal(brain.requests.length, 0);

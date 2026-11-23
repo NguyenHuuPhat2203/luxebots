@@ -30,39 +30,41 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
   const c = s.cache;
   return (
     <>
-      <section className="card">
-        <h3>Features</h3>
-        <dl className="facts">
-          <dt>Total</dt>
-          <dd>{s.features}</dd>
-          <dt>Deployed</dt>
-          <dd>{s.deployed}</dd>
-          <dt>Halted</dt>
-          <dd>{s.halted}</dd>
-          <dt>Open</dt>
-          <dd>{s.open}</dd>
-          <dt>Cost</dt>
-          <dd>{usd(s.cost_usd)}</dd>
-          {s.cost_per_change !== null && (
-            <>
-              <dt>Per approved change</dt>
-              <dd>
-                {usd(s.cost_per_change)}, {s.changes_approved} approved, {s.changes_sent_back} sent
-                back
-              </dd>
-            </>
-          )}
-          {d && (
-            <>
-              <dt>A deployed one</dt>
-              <dd>
-                {usd(d.cost_usd)}, {d.fix_rounds.toFixed(1)} fix rounds,{" "}
-                {(d.median_s / 3600).toFixed(1)} h to deploy (median)
-              </dd>
-            </>
-          )}
-        </dl>
-      </section>
+      {s.features > 0 && (
+        <section className="card">
+          <h3>Features</h3>
+          <dl className="facts">
+            <dt>Total</dt>
+            <dd>{s.features}</dd>
+            <dt>Deployed</dt>
+            <dd>{s.deployed}</dd>
+            <dt>Halted</dt>
+            <dd>{s.halted}</dd>
+            <dt>Open</dt>
+            <dd>{s.open}</dd>
+            <dt>Cost</dt>
+            <dd>{usd(s.cost_usd)}</dd>
+            {s.cost_per_change !== null && (
+              <>
+                <dt>Per approved change</dt>
+                <dd>
+                  {usd(s.cost_per_change)}, {s.changes_approved} approved, {s.changes_sent_back}{" "}
+                  sent back
+                </dd>
+              </>
+            )}
+            {d && (
+              <>
+                <dt>A deployed one</dt>
+                <dd>
+                  {usd(d.cost_usd)}, {d.fix_rounds.toFixed(1)} fix rounds,{" "}
+                  {(d.median_s / 3600).toFixed(1)} h to deploy (median)
+                </dd>
+              </>
+            )}
+          </dl>
+        </section>
+      )}
       {s.weeks.length > 0 && (
         <section className="card">
           <h3>By the week a feature started</h3>
@@ -126,6 +128,49 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
           </dl>
         </section>
       )}
+      {s.changes !== null && (
+        <section className="card">
+          <h3>Changes</h3>
+          <dl className="facts">
+            <Row k="Made" v={s.changes.total} />
+            <Row k="Approved by the checks" v={s.changes.by_checks} />
+            <Row k="Approved by a human" v={s.changes.by_human} />
+            <Row k="Sent back" v={s.changes.sent_back} />
+            <Row k="Open" v={s.changes.open} />
+            <Row k="Cost" v={usd(s.changes.cost_usd)} />
+            {s.changes.cost_per_approved !== null && (
+              <Row k="Per approved change" v={usd(s.changes.cost_per_approved)} />
+            )}
+            {s.changes.failed_checks.map((f) => (
+              <Row key={f.name} k={`Check ${f.name} failed`} v={`${f.count} times`} />
+            ))}
+          </dl>
+          {s.changes.weeks.length > 0 && (
+            <table className="grid">
+              <thead>
+                <tr>
+                  <th>Week</th>
+                  <th>Made</th>
+                  <th>Approved</th>
+                  <th>Sent back</th>
+                  <th>Per approved</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.changes.weeks.map((w) => (
+                  <tr key={w.week}>
+                    <td>{w.week}</td>
+                    <td>{w.changes}</td>
+                    <td>{w.approved}</td>
+                    <td>{w.sent_back}</td>
+                    <td>{w.cost_per_approved !== null ? usd(w.cost_per_approved) : "none"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
       {c !== null && (
         <section className="card">
           <h3>Prompt cache</h3>
@@ -141,7 +186,7 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
   );
 }
 
-/** How the features went in numbers (/stats), and what /steer proposes. Refresh sends `/steer` through this
+/** How the changes and features went in numbers (/stats), and what /retro proposes. Refresh sends `/retro` through this
  *  tab's route (one small model call, it costs); Apply n goes to the open chat like typed text, so the
  *  chat's developer does it (`apply`). */
 export default function Scorecard(p: { apply: (n: number) => void }) {
@@ -150,16 +195,16 @@ export default function Scorecard(p: { apply: (n: number) => void }) {
   const [locked, lock] = useLock();
   return (
     <div className="tab">
-      {data && (data.stats ? <Numbers s={data.stats} /> : <p className="note">No feature yet.</p>)}
+      {data && (data.stats ? <Numbers s={data.stats} /> : <p className="note">Nothing yet.</p>)}
       {data && (
         <section className="card">
           <h3>What keeps going wrong</h3>
           <p className="note">
             The last report's proposals. Refresh asks the model again, which costs a little.
           </p>
-          {data.steer.length === 0 && <p className="note">No proposals yet.</p>}
+          {data.retro.length === 0 && <p className="note">No proposals yet.</p>}
           <ul className="card-list">
-            {data.steer.map((x) => (
+            {data.retro.map((x) => (
               <li key={x.n}>
                 <span>
                   {x.n}. {x.kind}: {x.problem}
@@ -183,8 +228,8 @@ export default function Scorecard(p: { apply: (n: number) => void }) {
               </li>
             ))}
           </ul>
-          <button type="button" disabled={!!busy} onClick={() => run("/steer", "steer")}>
-            {label("steer", "Refresh")}
+          <button type="button" disabled={!!busy} onClick={() => run("/retro", "retro")}>
+            {label("retro", "Refresh")}
           </button>
         </section>
       )}

@@ -248,7 +248,7 @@ export default function App(p: { status: StatusBody | null }) {
       case "routines":
         return <Routines />;
       case "scorecard":
-        return <Scorecard apply={(n) => send(`/steer apply ${n}`)} />; // the open chat's developer does it
+        return <Scorecard apply={(n) => send(`/retro apply ${n}`)} />; // the open chat's developer does it
     }
   };
 

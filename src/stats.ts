@@ -6,12 +6,13 @@
  * conversations kept their prompt cache.
  */
 
+import type { Changes, ChatChange } from "./changes.ts";
 import { byCodePoint, fixed, isoDate } from "./compat.ts";
 import type { Usage } from "./domain.ts";
 import { GATES } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { By, type Feature, isOpen, type Run, State } from "./orchestrator/state.ts";
-import type { CacheNumbers, Scorecard } from "./wire.ts";
+import type { CacheNumbers, ChangeNumbers, Scorecard } from "./wire.ts";
 
 const AUTHOR: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" }; // whose work the gate judges
 const WEEKS = 6; // how many of the latest weeks are listed
@@ -184,13 +185,7 @@ function deployedMeans(deployed: Feature[], spans: Spans): Scorecard["deployed_m
 function byWeek(features: Feature[], spans: Spans, deployed: Feature[]): Scorecard["weeks"] {
   const weeks = new Map<string, Feature[]>();
   for (const f of features) {
-    const day = new Date((spans.get(f.id) ?? [0, 0])[0] * 1000);
-    const monday = new Date(
-      day.getFullYear(),
-      day.getMonth(),
-      day.getDate() - ((day.getDay() + 6) % 7),
-    );
-    const key = isoDate(monday);
+    const key = mondayOf((spans.get(f.id) ?? [0, 0])[0]);
     weeks.set(key, [...(weeks.get(key) ?? []), f]);
   }
   if (weeks.size <= 1) return [];
@@ -211,8 +206,100 @@ function byWeek(features: Feature[], spans: Spans, deployed: Feature[]): Scoreca
     });
 }
 
-export function compute(features: Feature[], spans: Spans): Scorecard | null {
-  if (features.length === 0) return null;
+/** The Monday of the week `seconds` (epoch) falls in, as a date. */
+function mondayOf(seconds: number): string {
+  const day = new Date(seconds * 1000);
+  return isoDate(
+    new Date(day.getFullYear(), day.getMonth(), day.getDate() - ((day.getDay() + 6) % 7)),
+  );
+}
+
+/**
+ * What the chat's developer left in the repo as changes (`changes.ts`): who closed them,
+ * which checks failed on them, and what an approved one cost (everything the changes cost, the
+ * sent-back ones included, over those that got through). Null without a change.
+ */
+function changeNumbers(made: readonly ChatChange[]): ChangeNumbers | null {
+  if (made.length === 0) return null;
+  const passed = (c: ChatChange): boolean => c.state === "approved" || c.state === "auto";
+  const per = (cs: readonly ChatChange[]): number | null => {
+    const ok = cs.filter(passed).length;
+    return ok > 0 ? sum(cs.map((c) => c.cost_usd)) / ok : null;
+  };
+  const failed = new Map<string, number>();
+  for (const c of made) {
+    for (const round of c.rounds) {
+      for (const r of round.results) if (r.ok === false) count(failed, r.name);
+    }
+  }
+  const weeks = new Map<string, ChatChange[]>();
+  for (const c of made) {
+    const key = mondayOf(c.opened_at);
+    weeks.set(key, [...(weeks.get(key) ?? []), c]);
+  }
+  return {
+    total: made.length,
+    open: made.filter((c) => c.state === "open").length,
+    by_checks: made.filter((c) => c.state === "auto").length,
+    by_human: made.filter((c) => c.state === "approved").length,
+    sent_back: made.filter((c) => c.state === "rejected").length,
+    cost_usd: sum(made.map((c) => c.cost_usd)),
+    cost_per_approved: per(made),
+    failed_checks: mostCommon(failed).map(([name, n]) => ({ name, count: n })),
+    weeks:
+      weeks.size <= 1
+        ? []
+        : [...weeks.keys()]
+            .sort()
+            .slice(-WEEKS)
+            .map((week) => {
+              const cs = weeks.get(week) ?? [];
+              return {
+                week,
+                changes: cs.length,
+                approved: cs.filter(passed).length,
+                sent_back: cs.filter((c) => c.state === "rejected").length,
+                cost_per_approved: per(cs),
+              };
+            }),
+  };
+}
+
+function changeLines(c: ChangeNumbers | null): string[] {
+  if (c === null) return [];
+  const approved = c.by_checks + c.by_human;
+  const closed = approved + c.sent_back;
+  const out = [
+    `Changes: ${c.total}: ${c.by_checks} approved by the checks, ${c.by_human} by a human,` +
+      ` ${c.sent_back} sent back, ${c.open} open · $${fixed(c.cost_usd, 2)}`,
+  ];
+  if (closed > 0) out.push(`Approved the first time: ${rate(approved, closed)}`);
+  if (c.cost_per_approved !== null) {
+    out.push(`Cost per approved change: $${fixed(c.cost_per_approved, 2)}`);
+  }
+  if (c.failed_checks.length > 0) {
+    const said = c.failed_checks.map((f) => `${f.name} ${f.count}x`).join(", ");
+    out.push(`Checks that failed on a change: ${said}`);
+  }
+  if (c.weeks.length > 0) {
+    out.push("Changes by the week they were made:");
+    for (const w of c.weeks) {
+      const each = w.cost_per_approved !== null ? `$${fixed(w.cost_per_approved, 2)}` : "-";
+      out.push(
+        `- ${w.week}: ${w.changes} made, ${w.approved} approved, ${w.sent_back} sent back,` +
+          ` ${each} per approved`,
+      );
+    }
+  }
+  return out;
+}
+
+export function compute(
+  features: Feature[],
+  spans: Spans,
+  made: readonly ChatChange[] = [],
+): Scorecard | null {
+  if (features.length === 0 && made.length === 0) return null;
   const deployed = features.filter((f) => f.state === State.DEPLOYED);
   const halted = features.filter((f) => f.state === State.HALTED).length;
   const spent = sum(features.map((f) => f.cost_usd));
@@ -267,6 +354,7 @@ export function compute(features: Feature[], spans: Spans): Scorecard | null {
     deployed_means: deployedMeans(deployed, spans),
     failed_checks: mostCommon(failed).map(([name, n]) => ({ name, count: n })),
     weeks: byWeek(features, spans, deployed),
+    changes: changeNumbers(made),
     cache: cacheNumbers(features),
   };
 }
@@ -274,10 +362,13 @@ export function compute(features: Feature[], spans: Spans): Scorecard | null {
 /** The `/stats` text, from the numbers of `compute`. */
 export function render(c: Scorecard | null): string {
   if (!c) return "stats: no feature yet";
-  const out = [
-    `stats: ${c.features} features: ${c.deployed} deployed, ${c.halted} halted,` +
-      ` ${c.open} open · $${fixed(c.cost_usd, 2)}`,
-  ];
+  const out =
+    c.features > 0
+      ? [
+          `stats: ${c.features} features: ${c.deployed} deployed, ${c.halted} halted,` +
+            ` ${c.open} open · $${fixed(c.cost_usd, 2)}`,
+        ]
+      : ["stats: no feature yet"];
   if (c.first_answers.length > 0) {
     out.push("Signed the first time a human was asked:");
     for (const a of c.first_answers) {
@@ -318,18 +409,23 @@ export function render(c: Scorecard | null): string {
       );
     }
   }
+  out.push(...changeLines(c.changes));
   out.push(...cacheLines(c.cache));
   return out.join("\n");
 }
 
-export function scorecard(features: Feature[], spans: Spans): string {
-  return render(compute(features, spans));
+export function scorecard(
+  features: Feature[],
+  spans: Spans,
+  made: readonly ChatChange[] = [],
+): string {
+  return render(compute(features, spans, made));
 }
 
-export function card(orch: Orchestrator): Scorecard | null {
-  return compute(orch.features(), orch.spans());
+export function card(orch: Orchestrator, changes: Changes): Scorecard | null {
+  return compute(orch.features(), orch.spans(), changes.all());
 }
 
-export function report(orch: Orchestrator): string {
-  return scorecard(orch.features(), orch.spans());
+export function report(orch: Orchestrator, changes: Changes): string {
+  return scorecard(orch.features(), orch.spans(), changes.all());
 }

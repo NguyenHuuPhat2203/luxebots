@@ -25,7 +25,7 @@ const LAYERS: Set<string>[] = [
   new Set(["agents"]),
   new Set(["roster", "inbox"]),
   new Set(["orchestrator"]),
-  new Set(["lobby", "context", "routines", "steer", "stats"]),
+  new Set(["lobby", "context", "routines", "retro", "stats"]),
   new Set(["importer"]),
   new Set(["ui"]),
 ];

@@ -35,7 +35,8 @@ export const COMMANDS: readonly CommandRow[] = [
   ["/logout", "", "sign out of whichever is in use"],
   [
     "/settings",
-    "[<role> <model> [effort] | <role> default | cache 1h|5m|default]",
+    "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
+      " approval yolo|write|always-ask]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> codex" +
       " or codex:<name> puts a role that only reads on Codex); cache: how long conversations" +
       " stay cached",
@@ -61,14 +62,14 @@ export const COMMANDS: readonly CommandRow[] = [
     "scheduled read-only runs; <when>: daily HH:MM | weekly mon..sun HH:MM | every <N>m|h",
   ],
   [
-    "/steer",
+    "/retro",
     "[apply <n>]",
-    "what keeps going wrong across features, with a rule or check for each",
+    "what keeps going wrong across the developer's changes and features, with a rule or check for each",
   ],
   [
     "/stats",
     "",
-    "how the features went in numbers: gates signed first time, fix rounds, cost, by week",
+    "how the changes and features went in numbers: signed first time, fix rounds, cost, by week",
   ],
   ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
   ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],

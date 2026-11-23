@@ -4,11 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { KEY_ENV } from "../src/auth.ts";
 import { FakeBrain } from "../src/brain.ts";
+import { Changes } from "../src/changes.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Inbox } from "../src/inbox.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
+import { Retro } from "../src/retro.ts";
 import { compute, render, scorecard } from "../src/stats.ts";
-import { Steer } from "../src/steer.ts";
 import { fakeCli } from "./fake_cli.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -58,7 +60,7 @@ test("test_card_numbers_match_the_stats_text", () => {
   assert.equal(render(null), "stats: no feature yet");
 });
 
-test("test_steer_status_lists_the_last_proposals_by_number", async () => {
+test("test_retro_status_lists_the_last_proposals_by_number", async () => {
   const pattern = { problem: "p", seen: 2, kind: "rule", proposal: "do x" };
   const brain = new FakeBrain(
     newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
@@ -66,10 +68,16 @@ test("test_steer_status_lists_the_last_proposals_by_number", async () => {
   const f = (id: string) =>
     new Feature(id, { decisions: [{ ...dec("spec", false), reason: `why ${id}` }] });
   const orch = { features: () => [f("f1"), f("f2")] };
-  const steer = new Steer(orch as never, brain, tmpDir());
-  assert.deepEqual(steer.status(), []);
-  await steer.report();
-  assert.deepEqual(steer.status(), [{ n: 1, ...pattern }]);
+  const tmp = tmpDir();
+  const retro = new Retro(
+    orch as never,
+    brain,
+    tmp,
+    new Changes(":memory:", tmp, tmp, new FakeHumanChannel()),
+  );
+  assert.deepEqual(retro.status(), []);
+  await retro.report();
+  assert.deepEqual(retro.status(), [{ n: 1, ...pattern }]);
 });
 
 test("test_inbox_status_has_no_slack_url_or_mcp_headers", () => {

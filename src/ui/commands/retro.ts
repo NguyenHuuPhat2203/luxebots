@@ -1,11 +1,12 @@
-/** /steer /stats /learn: what keeps going wrong, the scorecard, and what a chat taught. */
+/** /retro /stats /learn: what keeps going wrong, the scorecard, and what a chat taught. */
+import type { Changes } from "../../changes.ts";
 import type { Toolkit } from "../../domain.ts";
 import { FILE } from "../../flow.ts";
 import { ASK_ONLY } from "../../lobby.ts";
 import type { Graph } from "../../memory.ts";
 import type { Orchestrator } from "../../orchestrator/service.ts";
+import { USAGE as RETRO_USAGE, type Retro } from "../../retro.ts";
 import * as stats from "../../stats.ts";
-import { USAGE as STEER_USAGE, type Steer } from "../../steer.ts";
 import { type Asked, type Part, words } from "./part.ts";
 
 /**
@@ -33,32 +34,33 @@ const LEARN =
   " refused under `.claude/`), else with your file tools. If a skill for this already" +
   " exists, show the change instead.";
 
-export function steerCommands(
+export function retroCommands(
   orch: Orchestrator,
-  steer: Steer,
+  retro: Retro,
+  changes: Changes,
   memory: Graph | null,
   develop: Develop,
 ): Part {
   /**
-   * `/steer`: the report; `/steer apply <n>` has the developer put one proposal into the
+   * `/retro`: the report; `/retro apply <n>` has the developer put one proposal into the
    * repo (the memory notes it first).
    */
-  const steering = async (arg: string, { chat, kit, signal, say }: Asked): Promise<void> => {
+  const retrospect = async (arg: string, { chat, kit, signal, say }: Asked): Promise<void> => {
     const [sub, ...n] = words(arg);
-    if (!arg) return say(await steer.report());
-    if (sub !== "apply") return say(STEER_USAGE);
+    if (!arg) return say(await retro.report());
+    if (sub !== "apply") return say(RETRO_USAGE);
     if (kit?.readonly) return say(ASK_ONLY);
-    if (n.length !== 1) return say(STEER_USAGE);
-    const p = steer.proposal(n[0]);
+    if (n.length !== 1) return say(RETRO_USAGE);
+    const p = retro.proposal(n[0]);
     if (memory) {
       const file = p.kind === "rule" ? "CLAUDE.md" : FILE;
       memory.harness.steered(p.kind, p.problem, p.proposal, file);
     }
-    await develop(chat, steer.request(n[0]), kit, signal);
+    await develop(chat, retro.request(n[0]), kit, signal);
   };
   return {
-    "/steer": steering,
-    "/stats": async (_arg, { say }) => say(stats.report(orch)),
+    "/retro": retrospect,
+    "/stats": async (_arg, { say }) => say(stats.report(orch, changes)),
     "/learn": async (arg, { chat, kit, signal }) => {
       const topic = arg !== "" ? `: ${arg}` : "";
       await develop(

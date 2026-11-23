@@ -172,22 +172,22 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 
 ## Báo cáo vòng lái
 
-(2026-11-16, `src/steer.ts`, `personas/steer/SOUL.md`, lệnh `/steer`)
+(2026-11-16, `src/retro.ts`, `personas/retro/SOUL.md`, lệnh `/retro`)
 
-- `/steer`: gom "bằng chứng" từ mọi feature của project, mỗi dòng một sự kiện:
-  lý do Reject ở cổng, finding của reviewer, lệnh kiểm đỏ, lý do dừng (`Feature.halted`).
+- `/retro` (trước là `/steer`; 2026-11-23 đổi tên, `src/retro.ts`, `Retro`): gom "bằng chứng" từ mọi feature và mọi thay đổi của chat (`Changes.all()`), mỗi dòng một sự kiện:
+  lý do Reject ở cổng, finding của reviewer, lệnh kiểm đỏ, lý do dừng (`Feature.halted`); và của thay đổi trong chat: `change #n · a human sent it back: <lý do>` (`ChatChange.reason` của thay đổi bị trả lại), `change #n · check `<tên>` failed Nx` (check đỏ trong các vòng của thay đổi). Không có feature thì báo cáo vẫn đọc được thay đổi.
 - Một lượt haiku không tool, không session, nhận thêm `CLAUDE.md` của repo, trả tối đa 5 vấn đề lặp lại (từ 2 sự kiện trở lên).
   Mỗi vấn đề kèm đúng một đề xuất: `rule` (một hai dòng cho `CLAUDE.md`) hoặc `check` (một lệnh cho `checks.toml`).
-- `/steer apply <n>`: developer của chat đó làm đúng một sửa đổi ấy (`Lobby.develop`, không qua router).
+- `/retro apply <n>`: developer của chat đó làm đúng một sửa đổi ấy (`Lobby.develop`, không qua router).
   Người chọn đề xuất nào thì đề xuất đó mới được áp; agent không tự sửa luật của mình.
   Mỗi lần dùng để lại một fact `decision` trong bộ nhớ (`HarnessMemory.steered`), về `CLAUDE.md` (rule) hoặc `checks.toml` (check), ghi trước lượt của developer.
-- Đề xuất của báo cáo gần nhất chỉ giữ trong RAM: restart thì chạy lại `/steer`.
+- Đề xuất của báo cáo gần nhất chỉ giữ trong RAM: restart thì chạy lại `/retro`.
 
 ## Bảng điểm
 
 (2026-11-17, `src/stats.ts`, lệnh `/stats`)
 
-`/steer` nói bằng lời cái gì lặp lại; `/stats` đếm, chỉ từ event log, không gọi model:
+`/retro` nói bằng lời cái gì lặp lại; `/stats` đếm, chỉ từ event log và bảng `changes`, không gọi model:
 
 - số feature theo trạng thái và tổng chi phí;
 - tỉ lệ người ký ngay lần đầu được hỏi, theo từng cổng và người làm ra thứ được duyệt (`spec · business-analyst`, `plan · tech-lead`, `change · <role của task>`, `bugs`, `done`). Role của task được `step` ghi vào quyết định (`Decision.role`) lúc replay, kể cả task sửa lỗi `fix<n>-<role>`; `/stats` không đọc ngược id của task. Câu trả lời cho cùng một cổng được hỏi lại sau khi Reject không tính;
@@ -195,12 +195,17 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 - chi phí mỗi thay đổi được duyệt: mọi thứ đã chi (của mọi feature, gồm spec, plan, review, bản làm lại) chia cho số lần cổng change được duyệt (người, `checks` hay `flow`), kèm số lần bị gửi lại (2026-11-18; chỉ số "cost per accepted change" của Macedo);
 - mỗi feature đã deploy: chi phí trung bình, số vòng sửa trung bình, trung vị thời gian từ yêu cầu tới deploy (gồm cả lúc chờ người);
 - lệnh kiểm nào đỏ bao nhiêu lần;
-- khi có từ hai tuần trở lên: mỗi tuần (theo ngày feature bắt đầu, 6 tuần gần nhất) có bao nhiêu feature, bao nhiêu đã deploy, tỉ lệ ký lần đầu, chi phí mỗi feature. Đây là chỗ xem một luật mới từ `/steer apply` có giúp không.
+- khi có từ hai tuần trở lên: mỗi tuần (theo ngày feature bắt đầu, 6 tuần gần nhất) có bao nhiêu feature, bao nhiêu đã deploy, tỉ lệ ký lần đầu, chi phí mỗi feature. Đây là chỗ xem một luật mới từ `/retro apply` có giúp không;
+- phần "Changes" (2026-11-23; `Scorecard.changes: ChangeNumbers | null`, null khi chat chưa có thay đổi nào): đọc các `ChatChange` của `src/changes.ts` (không cần feature, nên chat chỉ có developer vẫn có số):
+  - số thay đổi, và đóng bởi ai: `by_checks` (`auto`, check xanh tự qua), `by_human` (Approve), `sent_back` (Reject), `open`;
+  - tỉ lệ duyệt ngay lần đầu: (duyệt bởi check + bởi người) / (đã đóng); một thay đổi bị trả lại và làm lại là thay đổi mới, nên lần làm lại không che lần trượt;
+  - check nào hỏng bao nhiêu lần (đếm theo từng vòng check của thay đổi);
+  - chi phí mỗi thay đổi được duyệt: tổng chi phí mọi thay đổi (cả bị trả lại) chia cho số được duyệt; chia theo tuần (ngày mở thay đổi, 6 tuần gần nhất, khi có từ hai tuần). Phần feature giữ nguyên; không có feature thì dòng đầu là `stats: no feature yet` rồi tới phần Changes.
 
 Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`). `Scorecard.deployed_means.median_s` là trung vị bằng giây; `/stats` và web tự đổi ra phút hoặc giờ.
-`Scorecard.cache` là `CacheNumbers | null` (`src/wire.ts`; null khi chưa có số token nào), web đọc theo khoá của kiểu đó. `compute` chia ra `deployedMeans` và `byWeek`; `firstAnswers` trả `{gate, who, approved}`. `Steer.proposals` chỉ đọc; test đi qua `Steer.report()` với `FakeBrain`.
+`Scorecard.cache` là `CacheNumbers | null` (`src/wire.ts`; null khi chưa có số token nào), web đọc theo khoá của kiểu đó. `compute(features, spans, made)` chia ra `deployedMeans`, `byWeek` và `changeNumbers`; `firstAnswers` trả `{gate, who, approved}`. `Retro.proposals` chỉ đọc; test đi qua `Retro.report()` với `FakeBrain`.
 
-API (2026-11-22): `GET /api/scorecard` → `{stats: card(orch) | null, steer: Steer.status()}`: số liệu có cấu trúc của `/stats` (cùng `compute`, nên khớp chữ của lệnh) và đề xuất của báo cáo `/steer` gần nhất. `POST /api/scorecard` chỉ nhận `/steer` trơn (báo cáo, gọi model); `/steer apply <n>` bắt đầu một lượt của developer trong một chat nên bị 400. Trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat.
+API (2026-11-22; đổi tên 2026-11-23): `GET /api/scorecard` → `{stats: card(orch, changes) | null, retro: Retro.status()}`: số liệu có cấu trúc của `/stats` (cùng `compute`, nên khớp chữ của lệnh) và đề xuất của báo cáo `/retro` gần nhất. `POST /api/scorecard` chỉ nhận `/retro` trơn (báo cáo, gọi model); `/retro apply <n>` bắt đầu một lượt của developer trong một chat nên bị 400. Trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat.
 
 ## Cache
 

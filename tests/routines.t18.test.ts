@@ -4,17 +4,18 @@ import path from "node:path";
 import { test } from "node:test";
 import { DeveloperAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
+import { Changes } from "../src/changes.ts";
 import { newBrainResult, newTask, Role, type Toolkit } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import { evidence, Retro } from "../src/retro.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
-import { evidence, Steer } from "../src/steer.ts";
 import { Commands } from "../src/ui/commands/index.ts";
-import { steerCommands } from "../src/ui/commands/steer.ts";
+import { retroCommands } from "../src/ui/commands/retro.ts";
 import { ASK } from "../src/ui/editor_tools.ts";
 import { lobbyDeps, tmpDir, WEB } from "./helpers.ts";
 
@@ -25,7 +26,7 @@ const SPEC = {
   questions: [],
 };
 
-test("test_steer_groups_what_went_wrong_and_the_pick_goes_to_the_developer", async () => {
+test("test_retro_groups_what_went_wrong_and_the_pick_goes_to_the_developer", async () => {
   const tmp = tmpDir();
   const pattern = {
     problem: "Criteria cannot be tested",
@@ -70,14 +71,15 @@ test("test_steer_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
   const develop = async (chat: string, text: string, kit: Toolkit | null) => {
     await lobby.develop(text, { chat, kit }).promise;
   };
-  const steer = new Steer(orch, brain, tmp);
-  const cmds = new Commands([steerCommands(orch, steer, null, develop)], say);
+  const changes = new Changes(":memory:", tmp, tmp, new FakeHumanChannel());
+  const retro = new Retro(orch, brain, tmp, changes);
+  const cmds = new Commands([retroCommands(orch, retro, changes, null, develop)], say);
   const web = { ...WEB, chat: "web:1" };
 
-  await cmds.run("/steer apply 1", web);
-  assert.ok((out.at(-1) as string).includes("run /steer first"));
-  await cmds.run("/steer", web);
-  await cmds.run("/steer apply 1", web);
+  await cmds.run("/retro apply 1", web);
+  assert.ok((out.at(-1) as string).includes("run /retro first"));
+  await cmds.run("/retro", web);
+  await cmds.run("/retro apply 1", web);
   await cmds.run("/learn how we run the tests", web);
 
   assert.deepEqual(evidence(orch.features()), [

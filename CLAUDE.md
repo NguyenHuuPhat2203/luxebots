@@ -47,8 +47,8 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `mailbox.ts`: where mail comes from: `MailSource` (Graph, a mock one, an MCP server), `Mail`, `Meeting`, `InboxError`; no service.
 - `inbox.ts`: the service over `mailbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; `Desk` is its agent's side (desk tools, persona, MCP fallback) and answers mail questions.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
-- `steer.ts`: what keeps going wrong across features, with a rule or a check proposed for each.
-- `stats.ts`: the scorecard: how a project's features went, in numbers from its event log.
+- `retro.ts`: what keeps going wrong across the developer's changes and the features, with a rule or a check proposed for each (`/retro`).
+- `stats.ts`: the scorecard: how the chat developer's changes and a project's features went, in numbers from its event logs.
 - `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
 - `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` the human channel and its fake, `record.ts` the record a deployed feature leaves in its repo.
 - `ui/`: `server.ts` node:http app (`createApp`: routes, lifespan), `projects.ts` `Projects` (the registry of projects), `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `memory`, `settings`, `static`), `http.ts` request/reply/SSE plumbing and `router`/`authed`, `project.ts` `Project`, `buildProject` and `WebHumanChannel` (the SSE hub channel: `human`, `state`, `trace`, `turn`, `job`; `jobs()` answers `GET /api/jobs`), `lines.ts` `Lines` (a chat window's text; its messages are `ChannelMsg` of `wire.ts`; `turn` and `job` are live and never logged), `editor_chat.ts` the VS Code endpoint, `editor_messages.ts` how it reads an editor request's messages and `editor_gates.ts` a gate slip as VS Code's question picker and back, `commands/` slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `steer`, `memory`, `apps`), `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`) on it; `cli.ts` is the entry point (`main`) and `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`.
@@ -61,7 +61,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets → domain/home/users/background/checks/auth → brain/sessions/settings/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export/mailbox → agents → roster/inbox → orchestrator → lobby/context/routines/steer/stats → importer → ui (with cli)`.
+`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets → domain/home/users/background/checks/auth → brain/sessions/settings/browser/memory/graph/uilog → codex/claude/memory_tools/memory_export/mailbox → agents → roster/inbox → orchestrator → lobby/context/routines/retro/stats → importer → ui (with cli)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks

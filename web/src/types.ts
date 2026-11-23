@@ -97,7 +97,7 @@ export const OPENS: Readonly<Record<string, Opens>> = {
   "/inbox": "connections",
   "/routine": "routines",
   "/stats": "scorecard",
-  "/steer": "scorecard",
+  "/retro": "scorecard",
   "/search": "search",
   "/memory": "memory",
 };

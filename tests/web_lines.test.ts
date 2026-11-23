@@ -34,7 +34,7 @@ test("bare commands open their UI; only bare ones", () => {
       "/inbox",
       "/routine",
       "/stats",
-      "/steer",
+      "/retro",
       "/search",
       "/memory",
     ].map((c) => OPENS[c]),

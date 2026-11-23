@@ -77,9 +77,9 @@ test("test_get_of_each_area_has_its_shape", async () => {
     ]);
     assert.deepEqual(await get(server.url, "/api/routines"), []);
     const card = await get(server.url, "/api/scorecard");
-    assert.deepEqual(Object.keys(card), ["stats", "steer"]);
+    assert.deepEqual(Object.keys(card), ["stats", "retro"]);
     assert.equal(card.stats, null);
-    assert.deepEqual(card.steer, []);
+    assert.deepEqual(card.retro, []);
   } finally {
     await server.close();
   }
@@ -121,8 +121,8 @@ test("test_post_runs_the_line_and_answers_with_reply_and_new_status", async () =
     ).json()) as Json;
     assert.equal(body.status[0].paused, true);
 
-    body = (await (await post(server.url, "/api/scorecard", { command: "/steer" })).json()) as Json;
-    assert.ok(body.reply.startsWith("steer:"));
+    body = (await (await post(server.url, "/api/scorecard", { command: "/retro" })).json()) as Json;
+    assert.ok(body.reply.startsWith("retro:"));
 
     body = (await (
       await post(server.url, "/api/account", { command: "/login subscription" })
@@ -150,7 +150,7 @@ test("test_a_line_outside_the_area_is_a_400_and_runs_nothing", async () => {
       ["inbox", "/routine"],
       ["inbox", "/inbox"], // a bare /inbox is a fetch
       ["routines", "/inbox keep 3"],
-      ["scorecard", "/steer apply 1"],
+      ["scorecard", "/retro apply 1"],
       ["scorecard", "/stats"],
       ["scorecard", "/routine"],
     ];

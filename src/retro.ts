@@ -1,8 +1,8 @@
 /**
- * The steering loop: what keeps going wrong across a project's features, and the rule or
- * check that would stop it. It reads what humans rejected at the gates and why, what
- * reviewers found, which checks failed and what halted; a model groups the repeats and
- * proposes, for each, one line for the repo's CLAUDE.md or one check for its checks file.
+ * The retro: what keeps going wrong across a project's work, and the rule or check that
+ * would stop it. It reads what humans rejected (at a feature's gates, or a chat's change) and
+ * why, what reviewers found, which checks failed and what halted; a model groups the repeats
+ * and proposes, for each, one line for the repo's CLAUDE.md or one check for its checks file.
  * Nothing is applied until the human picks a proposal: then the chat's developer makes
  * that one edit.
  */
@@ -10,6 +10,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { personaPrompt } from "./agents.ts";
 import type { Brain } from "./brain.ts";
+import type { Changes, ChatChange } from "./changes.ts";
 import { fixed, ValueError } from "./compat.ts";
 import { ALIASES, type Finding, newBrainRequest } from "./domain.ts";
 import { FILE } from "./flow.ts";
@@ -17,7 +18,7 @@ import type { Orchestrator } from "./orchestrator/service.ts";
 import type { Feature } from "./orchestrator/state.ts";
 import type { Proposal, ProposalRow } from "./wire.ts";
 
-export const USAGE = "usage: /steer (what keeps repeating, with a fix for each) | /steer apply <n>";
+export const USAGE = "usage: /retro (what keeps repeating, with a fix for each) | /retro apply <n>";
 const RULES = 6000; // characters of the repo's CLAUDE.md shown to the model
 const SCHEMA = {
   type: "object",
@@ -51,8 +52,17 @@ const APPLY: Record<Proposal["kind"], string> = {
     " exists and passes in this repo as it is now. Change nothing else.",
 };
 
-/** One line per thing that went wrong, the feature's id first. */
-export function evidence(features: Feature[]): string[] {
+/** What each failed check of the rounds a change ran is called, once per round it failed in. */
+export function failedChecks(rec: ChatChange): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const round of rec.rounds) {
+    for (const r of round.results) if (r.ok === false) out.set(r.name, (out.get(r.name) ?? 0) + 1);
+  }
+  return out;
+}
+
+/** One line per thing that went wrong, the feature's id (or `change #n`) first. */
+export function evidence(features: Feature[], changes: readonly ChatChange[] = []): string[] {
   const out: string[] = [];
   for (const f of features) {
     for (const d of f.decisions) {
@@ -72,13 +82,21 @@ export function evidence(features: Feature[]): string[] {
     }
     if (f.halted) out.push(`${f.id} · halted: ${f.halted}`);
   }
+  for (const c of changes) {
+    const id = `change #${c.id}`;
+    if (c.state === "rejected" && c.reason) out.push(`${id} · a human sent it back: ${c.reason}`);
+    for (const [name, n] of failedChecks(c)) {
+      out.push(`${id} · check \`${name}\` failed ${n}x on the developer's change`);
+    }
+  }
   return out;
 }
 
-export class Steer {
+export class Retro {
   private readonly orch: Orchestrator;
   private readonly brain: Brain;
   private readonly repo: string;
+  private readonly changes: Changes;
   /** of the last report, in this process only */
   private kept: Proposal[] = [];
 
@@ -87,22 +105,25 @@ export class Steer {
     return this.kept;
   }
 
-  constructor(orch: Orchestrator, brain: Brain, repo: string) {
+  constructor(orch: Orchestrator, brain: Brain, repo: string, changes: Changes) {
     this.orch = orch;
     this.brain = brain;
     this.repo = repo;
+    this.changes = changes;
   }
 
   /**
    * Ask the model what repeats -> the report for the chat; its proposals are kept
-   * for `/steer apply <n>`.
+   * for `/retro apply <n>`.
    */
   async report(): Promise<string> {
     const features = this.orch.features();
-    const lines = evidence(features);
+    const changes = this.changes.all();
+    const lines = evidence(features, changes);
+    const of = `${features.length} features and ${changes.length} changes`;
     if (lines.length < 2) {
       return (
-        `steer: nothing to compare yet (${lines.length} event in ${features.length} features).` +
+        `retro: nothing to compare yet (${lines.length} event in ${of}).` +
         " It reads reject reasons, review findings, failed checks and halts."
       );
     }
@@ -113,7 +134,7 @@ export class Steer {
         : "(none)";
     const result = await this.brain.run(
       newBrainRequest({
-        system_prompt: personaPrompt("steer"),
+        system_prompt: personaPrompt("retro"),
         instruction: `Evidence:\n${lines.join("\n")}\n\nCLAUDE.md:\n${known}`,
         cwd: this.repo,
         model: ALIASES.haiku,
@@ -126,18 +147,18 @@ export class Steer {
     );
     if (result.is_error) throw new Error(result.error || result.text);
     this.kept = (result.structured as { patterns: Proposal[] } | null)?.patterns ?? [];
-    const head = `steer: ${lines.length} events in ${features.length} features ($${fixed(result.cost_usd, 3)})`;
+    const head = `retro: ${lines.length} events in ${of} ($${fixed(result.cost_usd, 3)})`;
     if (this.proposals.length === 0) return `${head}: nothing repeats`;
     const out = [`${head}, ${this.proposals.length} repeat:`];
     this.proposals.forEach((p, i) => {
       out.push(`${i + 1}. [${p.kind} · seen ${p.seen}x] ${p.problem}`);
       out.push(`   → ${p.proposal}`);
     });
-    out.push("/steer apply <n>: the developer of this chat makes that one edit.");
+    out.push("/retro apply <n>: the developer of this chat makes that one edit.");
     return out.join("\n");
   }
 
-  /** The last report's proposals, numbered as `/steer apply <n>`. */
+  /** The last report's proposals, numbered as `/retro apply <n>`. */
   status(): ProposalRow[] {
     return this.proposals.map((p, i) => ({
       n: i + 1,
@@ -152,7 +173,7 @@ export class Steer {
   proposal(n: string): Proposal {
     // ponytail: ASCII digits only; Python's str.isdigit also takes other Unicode digits
     if (!(/^[0-9]+$/.test(n) && Number(n) > 0 && Number(n) <= this.proposals.length)) {
-      throw new ValueError(`no proposal #${n}: run /steer first, then pick one of its numbers`);
+      throw new ValueError(`no proposal #${n}: run /retro first, then pick one of its numbers`);
     }
     return this.proposals[Number(n) - 1];
   }
@@ -161,8 +182,8 @@ export class Steer {
   request(n: string): string {
     const p = this.proposal(n);
     return (
-      "The human picked this proposal from the steering report (problems that kept" +
-      ` repeating in review and at the gates): ${p.problem}\n\n${APPLY[p.kind]}\n\n` +
+      "The human picked this proposal from the retro (problems that kept" +
+      ` repeating in review, at the gates and in changes): ${p.problem}\n\n${APPLY[p.kind]}\n\n` +
       `Proposal: ${p.proposal}`
     );
   }

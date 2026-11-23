@@ -126,7 +126,7 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 | `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `lobby` (phễu của phiếu), `context`, `reset` |
 | `inboxCommands` | `/inbox` | `inbox` (null: server công ty), tên các app |
 | `routineCommands` | `/routine` | `routines` (null: server công ty) |
-| `steerCommands` | `/steer` `/stats` `/learn` | `orch`, `steer`, `memory`, `develop` |
+| `retroCommands` | `/retro` `/stats` `/learn` | `orch`, `retro`, `changes`, `memory`, `develop` |
 | `memoryCommands` | `/search` `/memory` | `log`, `memory`, `repo` (null: server công ty), tên các app |
 | `appCommands` | `/<tên app>` | map `apps` |
 

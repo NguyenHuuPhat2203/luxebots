@@ -25,11 +25,11 @@ import {
   payloadOf,
 } from "../orchestrator/state.ts";
 import { EventStore, Links } from "../orchestrator/store.ts";
+import { Retro } from "../retro.ts";
 import { Roster } from "../roster.ts";
 import { ROUTINES_CHAT, Routines } from "../routines.ts";
 import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
-import { Steer } from "../steer.ts";
 import { UiLog } from "../uilog.ts";
 import type { ChannelMsg, JobMsg } from "../wire.ts";
 import type { ChatBridge } from "./chat_bridge.ts";
@@ -39,9 +39,9 @@ import { featureCommands } from "./commands/features.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { memoryCommands } from "./commands/memory.ts";
+import { type Develop, retroCommands } from "./commands/retro.ts";
 import { contextCommands } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
-import { type Develop, steerCommands } from "./commands/steer.ts";
 import { LIVE } from "./lines.ts";
 
 /** How long a job that ended stays in the list of jobs. */
@@ -62,12 +62,13 @@ export class WebHumanChannel extends HumanChannel {
     this.log = log;
   }
 
-  push(msg: ChannelMsg): void {
+  /** `keep`: also write it to the UI log (unless it is a live message by nature). */
+  push(msg: ChannelMsg, keep = true): void {
     const live =
       LIVE.includes(msg.type) ||
       (msg.type === "trace" && msg.kind === "delta") ||
       (msg.type === "ask" && msg.kind === "tool"); // a tool call waits only in this run
-    if (this.log && !live) msg.id = this.log.append(msg.feature_id, msg);
+    if (this.log && keep && !live) msg.id = this.log.append(msg.feature_id, msg);
     for (const q of this.subs) q.put(msg);
   }
 
@@ -150,7 +151,18 @@ export class WebHumanChannel extends HumanChannel {
 
   /** A change or a tool call waits in `chat` (the editor's picker, a card, a slip in a chat app). */
   override slip(chat: string, kind: SlipKind, key: string, text: string, data: Json | null): void {
-    this.push({ type: "ask", kind, key, feature_id: chat, gate: kind, text, task_id: null, data });
+    // The log keeps one copy of a slip's content: the same slip put up again (a turn that left
+    // the change as it was, a restart) reaches the live surfaces, which replace it by `key`, but
+    // is not logged twice. ponytail: `lastAsk` scans the chat's log; index asks if logs get big.
+    const last = kind === "tool" ? null : (this.log?.lastAsk(chat, key) ?? null);
+    const again =
+      last !== null &&
+      last.text === text &&
+      JSON.stringify(last.data ?? null) === JSON.stringify(data);
+    this.push(
+      { type: "ask", kind, key, feature_id: chat, gate: kind, text, task_id: null, data },
+      !again,
+    );
   }
 
   /** The slip `key` of `chat` is over; null: it went away unanswered. */
@@ -221,7 +233,7 @@ export interface Project {
   readonly channel: WebHumanChannel;
   readonly user: string;
   readonly workspace: string;
-  readonly steer: Steer;
+  readonly retro: Retro;
   readonly routines: Routines | null;
   /** What the project's agents remember; null: nothing. */
   readonly memory: Graph | null;
@@ -288,7 +300,7 @@ function commandsOf(
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       routineCommands(p.routines),
-      steerCommands(p.orch, p.steer, p.memory, develop),
+      retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
       appCommands(shared.apps),
     ],
@@ -359,7 +371,7 @@ export function buildProject(
         links,
         notify: (text) => channel.note(ROUTINES_CHAT, text),
       });
-  const steer = new Steer(orch, brain, repo);
+  const retro = new Retro(orch, brain, repo, changes);
   const built = {
     repo,
     orch,
@@ -369,7 +381,7 @@ export function buildProject(
     channel,
     user: state?.user ?? "",
     workspace: state?.workspace ?? "",
-    steer,
+    retro,
     changes,
     routines,
     memory,

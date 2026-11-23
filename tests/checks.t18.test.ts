@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
+import { Changes } from "../src/changes.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
@@ -10,11 +11,11 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { Gate } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { Retro } from "../src/retro.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { Steer } from "../src/steer.ts";
 import { featureCommands } from "../src/ui/commands/features.ts";
 import { Commands } from "../src/ui/commands/index.ts";
-import { steerCommands } from "../src/ui/commands/steer.ts";
+import { retroCommands } from "../src/ui/commands/retro.ts";
 import { contextFor, lobbyDeps, tmpDir, WEB } from "./helpers.ts";
 
 const TASK = {
@@ -58,7 +59,13 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   const cmds = new Commands(
     [
       featureCommands({ orch, lobby }, contextFor(brain, human, orch), reset),
-      steerCommands(orch, new Steer(orch, brain, tmp), null, develop),
+      retroCommands(
+        orch,
+        new Retro(orch, brain, tmp, new Changes(":memory:", tmp, tmp, new FakeHumanChannel())),
+        new Changes(":memory:", tmp, tmp, new FakeHumanChannel()),
+        null,
+        develop,
+      ),
     ],
     say,
   );

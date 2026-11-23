@@ -4,18 +4,19 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
+import { Changes } from "../src/changes.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { Graph, Who } from "../src/memory.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { Retro } from "../src/retro.ts";
 import { Routines } from "../src/routines.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
-import { Steer } from "../src/steer.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { memoryCommands } from "../src/ui/commands/memory.ts";
-import { steerCommands } from "../src/ui/commands/steer.ts";
+import { retroCommands } from "../src/ui/commands/retro.ts";
 import { UiLog } from "../src/uilog.ts";
 import { lobbyDeps, tmpDir, WEB } from "./helpers.ts";
 
@@ -64,7 +65,7 @@ function linted(tmp: string): Graph {
   return g;
 }
 
-test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async () => {
+test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async () => {
   const tmp = tmpDir();
   const g = graph(tmp);
   const store = new EventStore();
@@ -89,21 +90,23 @@ test("test_steer_apply_records_the_fact_even_when_develop_does_nothing", async (
     { ...lobbyDeps(), memory: g },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
-  const steer = new Steer(
+  const changes = new Changes(":memory:", tmp, tmp, new FakeHumanChannel());
+  const retro = new Retro(
     orch,
     new FakeBrain(
       newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
     ),
     tmp,
+    changes,
   );
-  await steer.report();
+  await retro.report();
   const asked: string[] = [];
   const develop = async (_chat: string, text: string): Promise<void> => {
     asked.push(text);
   };
   const say = async (): Promise<void> => {};
-  const cmds = new Commands([steerCommands(orch, steer, g, develop)], say);
-  await cmds.run("/steer apply 1", { ...WEB, chat: "web:1" });
+  const cmds = new Commands([retroCommands(orch, retro, changes, g, develop)], say);
+  await cmds.run("/retro apply 1", { ...WEB, chat: "web:1" });
   assert.ok(asked.length > 0);
   const out = g.agents.recall(DEV, "run ruff");
   assert.ok(out.includes("the human chose to add this check: run ruff (problem: lint drift)"));

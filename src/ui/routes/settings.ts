@@ -126,9 +126,9 @@ export function settingsRoutes(
       status: (p) => p.routines?.status(),
     }),
     ...area("scorecard", {
-      commands: ["/steer"],
-      accepts: (c) => c === "/steer", // only the report; `/steer apply` starts a developer turn
-      status: (p): ScorecardBody => ({ stats: card(p.orch), steer: p.steer.status() }),
+      commands: ["/retro"],
+      accepts: (c) => c === "/retro", // only the report; `/retro apply` starts a developer turn
+      status: (p): ScorecardBody => ({ stats: card(p.orch, p.changes), retro: p.retro.status() }),
     }),
     [["GET"], /^\/api\/connections$/, connections],
     [["POST"], /^\/api\/connections\/(?<app>[^/]+)$/, connect],
