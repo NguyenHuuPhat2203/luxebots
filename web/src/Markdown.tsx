@@ -39,17 +39,20 @@ function CodeBlock(p: { lang: string; v: string }) {
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = () => {
-    navigator.clipboard?.writeText(p.v).then(() => {
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 1500);
-    });
+    navigator.clipboard
+      ?.writeText(p.v)
+      .then(() => {
+        setCopied(true);
+        clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {}); // the browser refused (no permission, insecure page): the label stays "Copy"
   };
   return (
     <div className="md-code">
       <div className="md-code-bar">
         <span>{p.lang}</span>
-        <button type="button" className="ghost" onClick={copy} aria-label="Copy code">
+        <button type="button" className="ghost" onClick={copy}>
           <Icon name="copy" />
           {copied ? "Copied" : "Copy"}
         </button>

@@ -266,13 +266,18 @@ export function inline(s: string): Inline[] {
       if (SAFE_HREF.test(m[1])) out.push({ t: "link", href: m[1], c: c2 });
       else out.push(...c2);
       i = close + 1 + m[0].length;
+    } else if (c === "<" && /^<https?:\/\/[^\s<>]+>/i.test(s.slice(i))) {
+      const url = (/^<([^>]+)>/.exec(s.slice(i)) as RegExpExecArray)[1];
+      flush();
+      out.push({ t: "link", href: url, c: [{ t: "text", v: url }] });
+      i += url.length + 2;
     } else if (
       (c === "h" || c === "H") &&
       /^https?:\/\//i.test(s.slice(i, i + 8)) &&
       !isWord(s[i - 1])
     ) {
       let url = /^\S+/.exec(s.slice(i))?.[0] as string;
-      url = url.replace(/[<*_~]+$|[.,;:!?'"]+$/g, "");
+      url = url.replace(/[<>*_~]+$|[.,;:!?'"]+$/g, "");
       for (; url.endsWith(")") && count(url, ")") > count(url, "("); ) url = url.slice(0, -1);
       flush();
       out.push({ t: "link", href: url, c: [{ t: "text", v: url }] });

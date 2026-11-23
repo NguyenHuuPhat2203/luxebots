@@ -92,6 +92,14 @@ test("test_bare_urls_become_links_without_trailing_punctuation", () => {
   assert.deepEqual(inl("ftp://x.dev and xhttps://y"), [text("ftp://x.dev and xhttps://y")]);
 });
 
+test("test_angle_bracket_autolinks_drop_both_brackets", () => {
+  assert.deepEqual(inl("see <https://x.dev/a> and <b>"), [
+    text("see "),
+    { t: "link", href: "https://x.dev/a", c: [text("https://x.dev/a")] },
+    text(" and <b>"),
+  ]);
+});
+
 test("test_html_is_text", () => {
   assert.deepEqual(inl("<b>x</b> <script>1</script>"), [text("<b>x</b> <script>1</script>")]);
 });

@@ -53,15 +53,14 @@ export default function ChatList(p: {
           aria-label="Chat"
         >
           {rows.map((c) => (
-            <option key={c.id} value={c.id}>
-              {[
-                NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28),
-                c.source,
-                c.updated ? ago(c.updated) : "",
-                `$${c.cost_usd.toFixed(2)}`,
-              ]
+            <option
+              key={c.id}
+              value={c.id}
+              title={[c.source, c.updated ? ago(c.updated) : "", `$${c.cost_usd.toFixed(2)}`]
                 .filter(Boolean)
                 .join(", ")}
+            >
+              {NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28)}
             </option>
           ))}
         </select>

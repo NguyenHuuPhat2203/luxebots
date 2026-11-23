@@ -7,9 +7,8 @@
 }
 .composer .req { flex: 1 1 100%; order: -1; height: auto; min-height: 36px; padding: 8px; border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-prose)/20px var(--sans); }
 .composer .req:focus { box-shadow: none; }
-.composer .role-pick { flex: 1; height: 28px; padding: 0 var(--s-2); border-color: transparent; background: transparent; cursor: pointer; font: var(--t-label) var(--sans); color: #acacac; }
+.composer .role-pick { flex: 1; height: 28px; padding: 0 var(--s-2); border-color: transparent; background: transparent; cursor: pointer; font: var(--t-label) var(--sans); color: var(--muted); }
 .composer .role-pick:hover { background: var(--pill-bg); }
-[data-theme=light] .composer .role-pick { color: var(--muted); }
 .palette { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-1)); margin: 0; padding: var(--s-1); list-style: none; background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); max-height: 50vh; overflow-y: auto; font-size: var(--t-label); }
 .palette li, .picks li { display: flex; gap: var(--s-3); align-items: baseline; padding: 6px var(--s-2); border-radius: var(--r-sm); cursor: pointer; }
 .palette li b, .picks li b { font: 500 var(--t-label) var(--mono); color: var(--fg); white-space: nowrap; }
