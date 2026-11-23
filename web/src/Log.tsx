@@ -7,6 +7,7 @@ import { linkify, type Subscribe } from "./shared";
 import Transcript from "./Transcript";
 import type { ChannelMsg } from "../../src/wire.ts";
 import { FEEDS } from "./types";
+import "./transcript.css";
 
 /** What a screen reader is told of a new message: the developer's finished words and results, and notes. */
 const spoken = (m: ChannelMsg) =>

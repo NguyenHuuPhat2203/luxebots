@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { drawIcon } from "./badge";
 import type { Icon } from "./director";
-import { hash } from "./colors";
+import { lookFor } from "./colors";
 import type { Kit, P } from "./world";
 
 export type Pose =
@@ -16,37 +16,10 @@ export type Pose =
   | "nod"
   | "shrug";
 type C = CanvasRenderingContext2D;
-type Look = {
-  skin: string;
-  hair: string;
-  style: "short" | "long" | "bun" | "curly" | "hardhat" | "robot";
-  glasses?: boolean;
-  phones?: boolean;
-};
-
-/** Who is who at a glance: each role keeps one face. Custom agents get theirs from the name hash. */
-const LOOK: Record<string, Look> = {
-  "tech-lead": { skin: "#f6d0ae", hair: "#5a4033", style: "short", glasses: true },
-  "business-analyst": { skin: "#eebd99", hair: "#2c2e3a", style: "bun" },
-  "ai-engineer": { skin: "#f1f4f7", hair: "#b9c3ce", style: "robot" },
-  "software-engineer": { skin: "#cf966c", hair: "#2a2320", style: "curly", phones: true },
-  "ui-engineer": { skin: "#f9d7bd", hair: "#f07a3c", style: "long" },
-  "quality-assurance": { skin: "#e8b083", hair: "#3c2b22", style: "short" },
-  "devops-engineer": { skin: "#dea878", hair: "#ffcf33", style: "hardhat" },
-};
-const SKIN = ["#f8d5b9", "#eebd99", "#d49b6d", "#b07850"],
-  HAIR = ["#2c2e3a", "#5a4033", "#b5562b", "#e2b04a", "#8a8f99"];
-const STYLE = ["short", "long", "bun", "curly"] as const;
-function lookFor(name: string): Look {
-  const h = hash(name);
-  return (
-    LOOK[name] ?? { skin: SKIN[h % 4], hair: HAIR[(h >>> 3) % 5], style: STYLE[(h >>> 6) % 4] }
-  );
-}
 
 const INK = "#27323f",
   PANTS = "#3f4d62",
-  FONT = '"Instrument Sans", system-ui, sans-serif';
+  FONT = "Inter, system-ui, sans-serif";
 const SIT = 0.2; // a seated figure's hips rest this much higher than a standing one's
 const TALL = 1.95; // where the labels start, above the feet
 const NECK = 0.95,

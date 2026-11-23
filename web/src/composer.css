@@ -1,0 +1,26 @@
+/* composer: Orca's box (radius 14, a faint fill, a hairline border), the input above, the pickers and Send below it */
+.composer { position: relative; display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; margin: 0 var(--s-3) var(--s-3); padding: 6px; border: 1px solid var(--border); border-radius: var(--r-lg); background: color-mix(in srgb, var(--fg) 4%, transparent); transition: border-color var(--m-in) var(--m-ease); }
+.composer:focus-within { border-color: var(--accent-ink); }
+.composer > button { flex: none; height: 28px; padding: 0 var(--s-3); border-radius: 999px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+@media (hover: hover) {
+  .composer > button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 12%, var(--accent)); border-color: transparent; }
+}
+.composer .req { flex: 1 1 100%; order: -1; height: auto; min-height: 36px; padding: 8px; border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-prose)/20px var(--sans); }
+.composer .req:focus { box-shadow: none; }
+.composer .role-pick { flex: 1; height: 28px; padding: 0 var(--s-2); border-color: transparent; background: transparent; cursor: pointer; font: var(--t-label) var(--sans); color: #acacac; }
+.composer .role-pick:hover { background: var(--pill-bg); }
+[data-theme=light] .composer .role-pick { color: var(--muted); }
+.palette { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-1)); margin: 0; padding: var(--s-1); list-style: none; background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); max-height: 50vh; overflow-y: auto; font-size: var(--t-label); }
+.palette li, .picks li { display: flex; gap: var(--s-3); align-items: baseline; padding: 6px var(--s-2); border-radius: var(--r-sm); cursor: pointer; }
+.palette li b, .picks li b { font: 500 var(--t-label) var(--mono); color: var(--fg); white-space: nowrap; }
+.palette li span, .picks li span { color: var(--muted); }
+.palette li.cur, .palette li:hover, .picks li.cur { background: var(--pill-bg); }
+.cmdbox { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-1)); z-index: 2; padding: var(--s-2); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); font-size: var(--t-label); outline: none; }
+.cmdbox .head { display: flex; flex-direction: column; gap: 2px; padding: 2px var(--s-2) var(--s-2); }
+.cmdbox .head b { font: 500 var(--t-label) var(--mono); }
+.cmdbox .head span, .cmdbox p, .cmdbox .keys { color: var(--muted); }
+.cmdbox p { margin: 0; padding: 6px var(--s-2); }
+.picks { margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow-y: auto; }
+.picks li i { margin-left: auto; font-style: normal; color: var(--muted); }
+.cmdbox input { width: 100%; }
+.cmdbox .keys { padding: var(--s-2) var(--s-2) 0; font: var(--t-meta) var(--mono); }

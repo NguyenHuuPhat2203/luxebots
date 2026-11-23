@@ -43,10 +43,10 @@ export const ago = (t: number) => {
 };
 
 export type Theme = "dark" | "light";
-/** Bright unless the human picked dark with the toggle (the older "theme" key was written on every
- *  load, so it never recorded a choice). */
+/** Dark unless the human picked light with the toggle (the older "theme" key was written on every
+ *  load, so it never recorded a choice). Always "dark" or "light": anything else stored falls back. */
 export const initialTheme = (): Theme =>
-  (localStorage.getItem("theme-pick") as Theme | null) ?? "light";
+  localStorage.getItem("theme-pick") === "light" ? "light" : "dark";
 
 /** A popover's dismissal: while `open`, a click outside `box` or Escape calls `close` (the latest one, so it may
  *  read fresh state). Escape is the innermost layer's: the listener runs first (capture) and marks the key handled

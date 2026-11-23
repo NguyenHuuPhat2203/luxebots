@@ -45,27 +45,30 @@ export default function ChatList(p: {
       ];
   return (
     <div className="chats">
-      <select
-        value={p.selected}
-        onChange={(e) => p.onSelect(e.target.value)}
-        title="Chat"
-        aria-label="Chat"
-      >
-        {rows.map((c) => (
-          <option key={c.id} value={c.id}>
-            {[
-              NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28),
-              c.source,
-              c.updated ? ago(c.updated) : "",
-              `$${c.cost_usd.toFixed(2)}`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </option>
-        ))}
-      </select>
-      <button type="button" onClick={p.onNew}>
-        + New chat
+      <div className="chat-pick">
+        <select
+          value={p.selected}
+          onChange={(e) => p.onSelect(e.target.value)}
+          title="Chat"
+          aria-label="Chat"
+        >
+          {rows.map((c) => (
+            <option key={c.id} value={c.id}>
+              {[
+                NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28),
+                c.source,
+                c.updated ? ago(c.updated) : "",
+                `$${c.cost_usd.toFixed(2)}`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </option>
+          ))}
+        </select>
+        <Icon name="chevron-down" />
+      </div>
+      <button type="button" title="New chat" aria-label="New chat" onClick={p.onNew}>
+        <Icon name="plus" />
       </button>
       <div className="pop" ref={box}>
         <button

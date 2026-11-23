@@ -3,6 +3,7 @@ import { call } from "./api";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
 import type { CommandRow } from "../../src/wire.ts";
 import { EFFORTS, MODELS, type ModelPick, OPENS, type Opens } from "./types";
+import "./composer.css";
 
 /** The table, or nothing when the server does not answer (the next `/` asks again). */
 const loadCommands = async (set: (rows: CommandRow[]) => void) => {
