@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import { FakeBrain } from "../src/brain.ts";
+import { ValueError } from "../src/compat.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/service.ts";
+import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
+import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { Routines } from "../src/routines.ts";
+import { InMemorySessionStore } from "../src/sessions.ts";
+import { Settings } from "../src/settings.ts";
+import type { Project } from "../src/ui/project.ts";
+import { lobbyDeps, personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
+
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+const spec = () => newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "low",
+  flow: "start",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
+
+async function typed(p: Project, text: string): Promise<string> {
+  const out: string[] = [];
+  await p.commands.run(text, { ...WEB, say: async (t) => void out.push(t) });
+  return out.join("\n");
+}
+
+/** An orchestrator over `store` whose flow switch is the returned settings (on, as the helpers leave it). */
+function orchOn(brain: FakeBrain, store = new EventStore()): [Orchestrator, Settings] {
+  const deps = lobbyDeps();
+  const orch = new Orchestrator(
+    store,
+    brain,
+    new InMemorySessionStore(),
+    new FakeHumanChannel(),
+    {},
+    { ...deps, links: new Links() },
+  );
+  return [orch, deps.settings];
+}
+
+test("test_the_flow_switch_is_off_by_default_and_round_trips", () => {
+  const s = new Settings(path.join(tmpDir(), "s", "settings.json"));
+  assert.equal(s.flows(), false);
+  s.setFlows(true);
+  assert.equal(s.flows(), true);
+  assert.equal(new Settings(path.join(tmpDir(), "s", "settings.json")).flows(), false);
+  assert.ok(s.describe().endsWith("flows: feature flow on"));
+  s.set("coder", "sonnet"); // a role override does not turn it off
+  assert.equal(s.flows(), true);
+  s.setFlows(false);
+  assert.equal(s.flows(), false);
+  assert.equal(s.role("flows").model, null); // the key is no role's
+});
+
+test("test_settings_flows_takes_on_or_off_and_the_status_carries_it", async () => {
+  const p = personalApp(tmpDir(), new FakeBrain()).project;
+  assert.match(await typed(p, "/settings flows off"), /flows: feature flow off$/);
+  assert.equal(p.settings.flows(), false);
+  assert.match(await typed(p, "/settings flows on"), /flows: feature flow on$/);
+  assert.equal(p.settings.flows(), true);
+  assert.match(await typed(p, "/settings flows maybe"), /^usage: \/settings flows on \| off/);
+  assert.equal(p.settings.flows(), true);
+});
+
+test("test_the_router_cannot_start_a_feature_while_the_flow_is_off", async () => {
+  const brain = new FakeBrain(
+    newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
+    newBrainResult({ session_id: "s-dev", text: "done" }),
+    newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
+    spec(),
+  );
+  const p = personalApp(tmpDir(), brain).project;
+  p.settings.setFlows(false);
+  await p.lobby.say("build a login API", { chat: "web:1" }).promise;
+  await p.orch.waitIdle();
+  assert.equal(p.orch.featureIds().length, 0);
+  assert.ok(brain.requests[1].claude_code); // the developer answered
+  p.settings.setFlows(true);
+  await p.lobby.say("build a login API", { chat: "web:1" }).promise;
+  await p.orch.waitIdle();
+  assert.equal(p.orch.featureIds().length, 1); // back on: the router starts one again
+});
+
+test("test_start_feature_is_refused_while_the_flow_is_off", async () => {
+  const [orch, settings] = orchOn(new FakeBrain(spec()));
+  settings.setFlows(false);
+  await assert.rejects(
+    orch.startFeature("r"),
+    (e) => e instanceof ValueError && e.message.includes("/settings flows on"),
+  );
+  assert.equal(orch.featureIds().length, 0);
+  settings.setFlows(true);
+  await orch.startFeature("r");
+  await orch.waitIdle();
+  assert.equal(orch.featureIds().length, 1);
+});
+
+test("test_resume_leaves_old_features_alone_while_the_flow_is_off", async () => {
+  const brain = new FakeBrain(spec());
+  const store = new EventStore();
+  store.append(newEvent("F1", EventKind.REQUESTED, { request: "r" }));
+  const [orch, settings] = orchOn(brain, store);
+  settings.setFlows(false);
+  assert.equal(await orch.resume(), 0);
+  await orch.waitIdle();
+  assert.equal(brain.requests.length, 0);
+  settings.setFlows(true);
+  assert.equal(await orch.resume(), 1); // its log stayed: it is picked up
+  await orch.waitIdle();
+  assert.equal(brain.requests.length, 1);
+});
+
+test("test_decide_answers_that_the_flow_is_off_and_decides_nothing", async () => {
+  const [orch, settings] = orchOn(new FakeBrain(spec(), spec()));
+  const fid = await orch.startFeature("r");
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).state, State.SPEC_REVIEW);
+  settings.setFlows(false);
+  assert.equal(await orch.decide(fid, true), FLOWS_OFF);
+  assert.equal(orch.feature(fid).state, State.SPEC_REVIEW);
+  settings.setFlows(true);
+  const note = await orch.decide(fid, false, { reason: "shorter" });
+  assert.ok(note && note !== FLOWS_OFF);
+});
+
+test("test_flow_and_delete_answer_that_the_flow_is_off", async () => {
+  const p = personalApp(tmpDir(), new FakeBrain()).project;
+  p.settings.setFlows(false);
+  for (const line of ["/flow", "/flow default build it", "/delete", "/delete abc123"]) {
+    assert.equal(await typed(p, line), FLOWS_OFF, line);
+  }
+  assert.match(await typed(p, "/approve abc123"), /flow is off/); // the general tools stay
+  p.settings.setFlows(true);
+  assert.match(await typed(p, "/flow"), /^flows \(declared in /);
+  assert.equal(await typed(p, "/delete"), "usage: /delete <feature id>");
+});
+
+test("test_a_cleanup_routine_is_refused_and_skipped_while_the_flow_is_off", async () => {
+  const tmp = tmpDir();
+  const brain = new FakeBrain();
+  const notes: string[] = [];
+  const [orch, settings] = orchOn(brain);
+  const rs = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
+    memory: null,
+    links: new Links(),
+    notify: (t) => notes.push(t),
+  });
+  settings.setFlows(false);
+  await assert.rejects(rs.command("cleanup weekly fri 17:00"), /flow is off/);
+  assert.match(await rs.command("report weekly fri 17:00"), /added/); // other kinds are unchanged
+  settings.setFlows(true);
+  await rs.command("cleanup weekly fri 17:00");
+  const rid = rs.status().find((r) => r.kind === "cleanup")?.id as string;
+  settings.setFlows(false);
+  await rs.command(`run ${rid}`); // what the clock would run
+  assert.equal(brain.requests.length, 0);
+  assert.ok(notes.some((n) => n.includes("skipped") && n.includes("flow is off")));
+});
+
+test("test_the_features_route_hides_old_features_while_the_flow_is_off", async () => {
+  const brain = new FakeBrain(spec());
+  const { app, project } = personalApp(tmpDir(), brain);
+  const server = await startServer(app);
+  try {
+    await project.orch.startFeature("r");
+    await project.orch.waitIdle();
+    const list = async () =>
+      (await (await fetch(`${server.url}/api/features`)).json()) as unknown[];
+    assert.equal((await list()).length, 1);
+    project.settings.setFlows(false);
+    assert.deepEqual(await list(), []);
+    project.settings.setFlows(true);
+    assert.equal((await list()).length, 1);
+  } finally {
+    await server.close();
+  }
+});

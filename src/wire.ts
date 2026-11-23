@@ -123,6 +123,8 @@ export interface SettingsStatus {
   efforts: string[];
   /** The prompt cache's time to live, null = the default. */
   cache: string | null;
+  /** Whether the gated feature flow is on (`/settings flows on|off`). */
+  flows: boolean;
 }
 
 /** GET /api/inbox (personal install). `source`: "graph" (Microsoft), "mock" or "" (not set up). `slack`: whether a webhook is set, never its URL. */

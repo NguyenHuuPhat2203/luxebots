@@ -19,23 +19,30 @@ const route = (department: string, flow = "none") =>
   newRoute({ department, flow, model: "sonnet", effort: "low" });
 
 test("test_classify_says_where_a_message_goes_without_a_brain", () => {
-  assert.equal(classify(route(IT), null, false, false), "developer");
-  assert.equal(classify(route(IT, "start"), null, false, false), "start");
-  assert.equal(classify(route(IT, "decide"), null, false, false), "decide");
-  assert.equal(classify(route("legal"), null, false, false), "department");
+  assert.equal(classify(route(IT), null, false, false, true), "developer");
+  assert.equal(classify(route(IT, "start"), null, false, false, true), "start");
+  assert.equal(classify(route(IT, "decide"), null, false, false, true), "decide");
+  assert.equal(classify(route("legal"), null, false, false, true), "department");
   const desk = "the inbox's agent"; // classify only passes it on: no mailbox is needed
-  assert.deepEqual(classify(route(DESK), desk, false, false), { desk });
-  assert.equal(classify(route(DESK), null, false, false), "department"); // no inbox chosen
+  assert.deepEqual(classify(route(DESK), desk, false, false, true), { desk });
+  assert.equal(classify(route(DESK), null, false, false, true), "department"); // no inbox chosen
   // a flow named by a custom department is ignored; only a decision survives it
-  assert.equal(classify(route("legal", "start"), null, false, false), "department");
-  assert.equal(classify(route("legal", "decide"), null, false, false), "decide");
+  assert.equal(classify(route("legal", "start"), null, false, false, true), "department");
+  assert.equal(classify(route("legal", "decide"), null, false, false, true), "decide");
+});
+
+test("test_classify_sends_start_and_decide_to_the_developer_while_the_flow_is_off", () => {
+  assert.equal(classify(route(IT, "start"), null, false, false, false), "developer");
+  assert.equal(classify(route(IT, "decide"), null, false, false, false), "developer");
+  assert.equal(classify(route("legal", "decide"), null, false, false, false), "department");
+  assert.equal(classify(route(IT, "start"), null, true, true, false), "developer"); // not even ask-only
 });
 
 test("test_classify_keeps_ask_mode_from_starting_or_deciding", () => {
-  assert.equal(classify(route(IT, "start"), null, true, true), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, true, false), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, true, true), "decide"); // a company server's pinned feature
-  assert.equal(classify(route(IT), null, true, false), "developer"); // a question is still answered
+  assert.equal(classify(route(IT, "start"), null, true, true, true), "ask_only");
+  assert.equal(classify(route(IT, "decide"), null, true, false, true), "ask_only");
+  assert.equal(classify(route(IT, "decide"), null, true, true, true), "decide"); // a company server's pinned feature
+  assert.equal(classify(route(IT), null, true, false, true), "developer"); // a question is still answered
 });
 
 test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", async () => {

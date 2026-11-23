@@ -89,6 +89,8 @@ QA và security (`ReviewAgent`, rubric review của Codex) trả `{findings: [{t
 
 Server dừng giữa lúc agent đang chạy thì event `AGENT_FINISHED` không bao giờ tới. Trước đây feature đứng yên tới khi `/delete` chạy lại từ đầu.
 
+Flow tắt (`/settings flows off`): `resume()` không làm gì, nên feature dở dang đứng yên (log vẫn còn); bật lại rồi `resume()` (lúc server khởi động) thì được chạy tiếp. `startFeature` bị từ chối và `decide()` chỉ trả ghi chú `FLOWS_OFF`; `Orchestrator.flowsOn` cho nơi ngoài (lệnh, route, routine) hỏi trạng thái.
+
 - `inFlight(feature_id, events)` (thuần): replay log, ghi lại mỗi việc được giao (`RunAgent` theo `(role, task_id)`, `BringUpStaging`, `Deploy`) và gạch đi khi event trả lời nó tới. Phần còn lại là việc bị cắt. Feature đang chờ cổng, `HALTED` hoặc `DEPLOYED` thì không có gì.
 - `Orchestrator.resume()` giao lại đúng các việc đó, kèm ghi chú `picking up after a restart: <role>` (việc dựng staging hoặc deploy thì ghi `staging`, `deploy`). Hai coder đang chạy song song mà một người đã xong thì chỉ người bị cắt chạy lại.
 - Agent được báo trong đề bài là nó bị cắt giữa chừng: session của nó dừng ở lượt hoàn tất gần nhất, còn file nó đã viết vẫn nằm trên đĩa, nên phải đọc lại trước khi làm.

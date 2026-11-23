@@ -3,6 +3,7 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { isFile, type Json, ValueError } from "../../compat.ts";
 import { planFromDict, Role } from "../../domain.ts";
+import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { asGate, Gate, specFromDict, title, waitingGate } from "../../orchestrator/state.ts";
 import type { FeatureSummary, TaskSummary } from "../../wire.ts";
 import { BadRequest, field, type Req, type Route, sendFile, sendJson } from "../http.ts";
@@ -65,10 +66,8 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
 
   async function features(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
-    sendJson(
-      res,
-      p.orch.featureIds().map((i) => summary(p, i)),
-    );
+    // Old features are hidden while the flow is off: no gate dock, bell rows, DAG or office figures.
+    sendJson(res, p.orch.flowsOn ? p.orch.featureIds().map((i) => summary(p, i)) : []);
   }
 
   /** Why an edited plan or spec cannot be taken (the text of the 400); null when it can. */
@@ -102,6 +101,7 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
       at: [gate, task],
       output: out,
     });
+    if (note === FLOWS_OFF) return sendJson(res, { error: note }, 409);
     if (note === null) {
       return sendJson(res, { error: `feature ${fid} is not waiting at that gate` }, 409);
     }

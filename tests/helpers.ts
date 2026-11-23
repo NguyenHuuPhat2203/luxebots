@@ -144,6 +144,7 @@ export function personalApp(
     editorTools?: EditorTools;
   } = {},
 ): PersonalApp {
+  flowsOn();
   const repo = opts.repo ?? path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const personal = { repo, inbox: opts.inbox ?? null, bots: opts.bots ?? null };
@@ -174,6 +175,7 @@ export function companyApp(
   brain: Brain = new FakeBrain(),
   auth: ClaudeAuth = new FakeAuth(),
 ): { app: App; projects: Projects } {
+  flowsOn();
   return compose({ auth, brain, users, personal: null });
 }
 
@@ -184,9 +186,17 @@ interface LobbyDeps {
   memory: null;
 }
 
+/** Turns the gated feature flow on (it is off by default) in `settings`: a test that runs a feature starts here. */
+export function flowsOn(
+  settings: Settings = new Settings(path.join(home(), "settings.json")),
+): Settings {
+  settings.setFlows(true);
+  return settings;
+}
+
 export function lobbyDeps(): LobbyDeps {
   return {
-    settings: new Settings(path.join(home(), "settings.json")),
+    settings: flowsOn(),
     roster: new Roster(),
     memory: null,
   };

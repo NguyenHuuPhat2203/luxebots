@@ -21,6 +21,14 @@ async function settingsCmd(s: Settings, parts: string[], say: Say): Promise<void
       s.setCacheTtl(ttl);
       await say(s.describe());
     }
+  } else if (parts[0] === "flows") {
+    const arg = parts[1] ?? "";
+    if (arg !== "on" && arg !== "off") {
+      await say("usage: /settings flows on | off (the gated feature flow; off by default)");
+    } else {
+      s.setFlows(arg === "on");
+      await say(s.describe());
+    }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
     const crew = CREW.map((c) => c.name).join(", ");
     await say(`unknown role ${parts[0]}; roles: ${roles.join(", ")}; subagents: ${crew}`);
@@ -69,5 +77,6 @@ export function settingsStatus(s: Settings): SettingsStatus {
     models: Object.values(ALIASES),
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),
+    flows: s.flows(),
   };
 }

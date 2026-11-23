@@ -26,13 +26,14 @@ test("home_is_luxebots_home_or_dot_luxebots_next_to_src", async () => {
 test("settings_keep_aliases_and_the_cache_ttl", () => {
   const s = new Settings(path.join(tmpDir(), "s", "settings.json"));
   assert.match(s.describe(), /^no overrides/);
+  assert.ok(s.describe().endsWith("flows: feature flow off"));
   s.set("coder", "sonnet", "high");
   s.setCacheTtl("1h");
   assert.deepEqual(s.role("coder"), { model: "claude-sonnet-5-5", effort: "high" });
   assert.equal(s.cacheTtl(), "1h");
   assert.equal(
     s.describe(),
-    "coder: claude-sonnet-5-5 / high\ncache: conversations stay cached for 1h",
+    "coder: claude-sonnet-5-5 / high\ncache: conversations stay cached for 1h\nflows: feature flow off",
   );
   s.set("coder", null);
   assert.deepEqual(s.role("coder"), { model: null, effort: null });

@@ -50,7 +50,8 @@ test("test_get_of_each_area_has_its_shape", async () => {
     assert.ok(!JSON.stringify(keyed).includes("SECRETKEY"));
 
     const s = await get(server.url, "/api/settings");
-    assert.deepEqual(Object.keys(s), ["roles", "models", "efforts", "cache"]);
+    assert.deepEqual(Object.keys(s), ["roles", "models", "efforts", "cache", "flows"]);
+    assert.equal(s.flows, true); // the helper turns it on: the real default is off
     assert.ok(s.roles.some((r: Json) => r.name === "tech-lead" && !r.subagent));
     assert.ok(s.roles.some((r: Json) => r.name === "review" && r.subagent));
     // `codex` = may use Codex (the /settings rule), not "is on Codex now"
@@ -161,7 +162,7 @@ test("test_a_line_outside_the_area_is_a_400_and_runs_nothing", async () => {
     assert.equal((await post(server.url, "/api/settings", {})).status, 400);
     assert.deepEqual(
       project.settings.describe(),
-      "no overrides: every role uses the model picked in the composer",
+      "no overrides: every role uses the model picked in the composer\nflows: feature flow on",
     );
     assert.deepEqual(project.routines?.status(), []);
   } finally {

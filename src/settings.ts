@@ -9,7 +9,8 @@ import path from "node:path";
 import { readJson } from "./compat.ts";
 import { asEffort, asTtl, type Effort, modelOf, type Ttl } from "./domain.ts";
 
-const CACHE = "cache"; // the key holding {"ttl": ...}; every other key is a role
+const CACHE = "cache"; // the key holding {"ttl": ...}
+const FLOWS = "flows"; // the key holding {"on": "true"}; every other key is a role
 
 interface RoleModel {
   readonly model: string | null;
@@ -55,19 +56,32 @@ export class Settings {
     this.save(data);
   }
 
+  /** Whether the gated feature flow is on: only when saved so, off when the file says nothing. */
+  flows(): boolean {
+    return this.load()[FLOWS]?.on === "true";
+  }
+
+  setFlows(on: boolean): void {
+    const data = this.load();
+    if (on) data[FLOWS] = { on: "true" };
+    else delete data[FLOWS];
+    this.save(data);
+  }
+
   describe(): string {
     const data = this.load();
-    const entries = Object.entries(data);
-    if (entries.length === 0) {
-      return "no overrides: every role uses the model picked in the composer";
-    }
-    return entries
+    const lines = Object.entries(data)
+      .filter(([r]) => r !== FLOWS)
       .map(([r, v]) =>
         r === CACHE
           ? `cache: conversations stay cached for ${v.ttl ?? "None"}`
           : `${r}: ${v.model || "-"} / ${v.effort || "-"}`,
-      )
-      .join("\n");
+      );
+    const flow = `flows: feature flow ${this.flows() ? "on" : "off"}`;
+    if (lines.length === 0) {
+      return `no overrides: every role uses the model picked in the composer\n${flow}`;
+    }
+    return [...lines, flow].join("\n");
   }
 
   private save(data: Data): void {

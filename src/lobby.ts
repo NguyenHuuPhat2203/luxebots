@@ -108,7 +108,8 @@ type Destination<D> = "ask_only" | "decide" | { desk: D } | "department" | "star
 
 /**
  * Where the router's `route` sends a message. Pure: `desk` = the inbox's agent when a mailbox is
- * chosen (or null), `readonly` = ask mode, `pinned` = a company server. Ask mode (or a company
+ * chosen (or null), `readonly` = ask mode, `pinned` = a company server, `flows` = the feature
+ * flow is on (off: `start` and `decide` go to the developer). Ask mode (or a company
  * server's web chat) lends nothing to work with: no new feature, and no answer that would move
  * a feature onto this chat's tools.
  */
@@ -117,8 +118,9 @@ export function classify<D>(
   desk: D | null,
   readonly: boolean,
   pinned: boolean,
+  flows: boolean,
 ): Destination<D> {
-  const flow = route.department === IT || route.flow === "decide" ? route.flow : "none";
+  const flow = flows && (route.department === IT || route.flow === "decide") ? route.flow : "none";
   if (flow !== "none" && readonly && (flow === "start" || !pinned)) return "ask_only";
   if (flow === "decide") return "decide";
   if (route.department === DESK && desk !== null) return { desk };
@@ -355,7 +357,8 @@ export class Lobby {
       await this.mail(desk, deskTask({ model: ALIASES.haiku, effort: "low" }), signal);
       return;
     }
-    const [waiting, open] = this.gates(chat);
+    const flows = this.settings.flows();
+    const [waiting, open] = this.gates(chat, flows);
     const route = await this.route(text, chat, waiting, open, desk !== null, signal);
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
     const task = newTask({
@@ -366,7 +369,7 @@ export class Lobby {
       effort: o.effort || effort || route.effort,
       images: t.images,
     });
-    const dest = classify(route, desk, kit?.readonly ?? false, this.orch.pinned);
+    const dest = classify(route, desk, kit?.readonly ?? false, this.orch.pinned, flows);
     if (typeof dest === "object") {
       await this.mail(dest.desk, deskTask({ model: route.model, effort: route.effort }), signal);
       return;
@@ -542,11 +545,12 @@ export class Lobby {
   /**
    * For the router: (waiting at a gate, still open), id -> 'gate <g>: <request>' /
    * '<state>: <request>', latest first. Maps, not objects: a feature id can be all digits.
+   * Both empty while the feature flow is off (`flows`): the router hears of no feature.
    */
-  private gates(chat: string): [Map<string, string>, Map<string, string>] {
+  private gates(chat: string, flows: boolean): [Map<string, string>, Map<string, string>] {
     const waiting = new Map<string, string>();
     const open = new Map<string, string>();
-    for (const f of this.orch.chatFeatures(chat)) {
+    for (const f of flows ? this.orch.chatFeatures(chat) : []) {
       const w = waitingGate(f);
       if (w) {
         const task = w[1] ? ` (task ${w[1]})` : "";

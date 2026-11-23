@@ -8,6 +8,8 @@ Quay lại [core.md](core.md).
 (2026-11-11, `lobby._say/decide`, `orchestrator.waitingGates`, `Orchestrator.decide`):
 router đặt `flow`.
 
+> Flow tắt (`/settings flows off`, mặc định): `classify` nhận thêm `flows`; tắt thì `start` và `decide` đều về developer, và router không được đưa danh sách feature (`waiting`/`open` rỗng), nhưng vẫn chọn model, effort và phòng ban. `/flow` và `/delete` trả lời rằng flow đang tắt và cách bật; `/approve`, `/reject`, `/steer`, `/stats` không bị ẩn (`/approve` `/reject` đi qua `decide`, nên nhận ghi chú flow tắt). Mọi đường trả lời cổng (lobby, lệnh, nút chat app, hộp chọn VS Code, `POST /api/features/<id>/decide` → 409) đều qua `Orchestrator.decide`, nên đó là chốt duy nhất.
+
 - `start` = việc IT lớn cần spec + plan (tính năng mới, nhiều thành phần/file, API hay màn hình mới) → `orch.start_feature` với model/effort của lượt, chat nhận `feature <fid> started: …`.
 - `decide` = tin trả lời một cổng: router thấy danh sách `fid (gate <g>[ (task t)]: <request>)` của chat và chỉ **đề xuất** (`feature_id`, `approved`, `reason`).
 - Lobby chỉ thực thi khi chat có **đúng một** cổng đang chờ, hoặc tin nêu rõ id feature; còn lại hỏi "Which gate?" kèm danh sách, không bao giờ duyệt theo đoán.

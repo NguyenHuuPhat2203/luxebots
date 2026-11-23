@@ -62,6 +62,8 @@ const WHEN = new RegExp(
 const SHORTEST = 5; // minutes between two runs of an `every` routine: each run is a model call
 const REMEMBER = 2000; // characters of the last report a run is shown
 const OPEN = 3; // features of clean-up routines open at a time
+const CLEANUP_OFF =
+  "a clean-up opens gated features and the feature flow is off: /settings flows on turns it on";
 const CLEANUP =
   "Look for leftovers in this repo: code nothing uses any more (functions, files, exports," +
   " dependencies) and documentation that describes behaviour the code no longer has. Put" +
@@ -394,6 +396,10 @@ export class Routines {
       r.last_run = isoSeconds(now);
       this.save();
       const kind = kindOf(r);
+      if (kind === "cleanup" && !this.orch.flowsOn) {
+        this.notify(`routine ${r.id} skipped: ${CLEANUP_OFF}`);
+        return false;
+      }
       const k = KINDS[kind];
       const brief = await this.brief(r, kind, last, now);
       if ("answer" in brief) return brief.answer;
@@ -557,6 +563,7 @@ export class Routines {
    * anything) or news (the topic).
    */
   private add(kind: RoutineKind, arg: string): string {
+    if (kind === "cleanup" && !this.orch.flowsOn) throw new ValueError(CLEANUP_OFF);
     const [when, rest] = splitWhen(arg);
     const cut = rest.indexOf(" ");
     const first = cut < 0 ? rest : rest.slice(0, cut);

@@ -232,6 +232,8 @@ Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt cachin
 Mỗi phát hiện (tối đa 3 mỗi lần) thành một feature có cổng, bắt đầu từ chat `web:routines`, nên người vẫn duyệt từng thay đổi.
 Khi đã có 3 feature của routine còn mở thì không mở thêm; phần còn lại để lần chạy sau.
 
+Flow tắt: thêm routine cleanup bị từ chối (`ValueError`), routine cleanup đã có thì bị bỏ qua mỗi lần tới lượt, kèm ghi chú lý do (nó mở feature có cổng); `last_run` vẫn được cập nhật nên không lặp mỗi nhịp. Các kind khác không đổi.
+
 ### Routine dọn bộ nhớ
 
 (`MemoryCleanUp.lint`, `MemoryCleanUp.propose`, `MemoryCleanUp.apply`, `routines.PROPOSE`)

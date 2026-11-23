@@ -20,7 +20,7 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
-import { lobbyDeps, noWait, tmpDir } from "./helpers.ts";
+import { flowsOn, lobbyDeps, noWait, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -229,7 +229,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   const brain = new FakeBrain(
     ...[0, 1].map(() => result(SPEC, { session_id: "s-ba", usage: used })),
   );
-  const settings = new Settings(path.join(tmp, "settings.json"));
+  const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
   settings.setCacheTtl("1h");
   const human = new FakeHumanChannel();
   const store = new EventStore();

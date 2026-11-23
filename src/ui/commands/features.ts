@@ -3,7 +3,7 @@ import type { Context } from "../../context.ts";
 import type { Toolkit } from "../../domain.ts";
 import { FILE, Flow } from "../../flow.ts";
 import { ASK_ONLY } from "../../lobby.ts";
-import type { Orchestrator } from "../../orchestrator/service.ts";
+import { FLOWS_OFF, type Orchestrator } from "../../orchestrator/service.ts";
 import { waitingGate } from "../../orchestrator/state.ts";
 import { type Part, partition, type Say } from "./part.ts";
 
@@ -20,8 +20,7 @@ async function gate(
   say: Say,
 ): Promise<void> {
   const [first, reason] = partition(arg);
-  const waiting = orch
-    .chatFeatures(chat)
+  const waiting = (orch.flowsOn ? orch.chatFeatures(chat) : [])
     .filter((f) => waitingGate(f))
     .map((f) => f.id);
   const fid = first || (waiting.length === 1 ? waiting[0] : "");
@@ -38,7 +37,8 @@ async function gate(
       chat,
       editor: kit !== null,
     });
-    await say(note ? `feature ${fid} ${note}` : `feature ${fid} is not waiting at a gate`);
+    if (note === FLOWS_OFF) await say(note);
+    else await say(note ? `feature ${fid} ${note}` : `feature ${fid} is not waiting at a gate`);
   }
 }
 
@@ -50,6 +50,7 @@ async function flow(
   kit: Toolkit | null,
   say: Say,
 ): Promise<void> {
+  if (!orch.flowsOn) return say(FLOWS_OFF);
   const [name, rest] = partition(arg);
   const request = rest.trim();
   if (!name) {
@@ -82,6 +83,7 @@ export function featureCommands(
     "/reject": (arg, { chat, kit, say }) => gate(orch, false, arg, chat, kit, say),
     "/flow": (arg, { chat, kit, say }) => flow(orch, arg, chat, kit, say),
     "/delete": async (arg, { say }) => {
+      if (!orch.flowsOn) return say(FLOWS_OFF);
       if (!arg) return say("usage: /delete <feature id>");
       context.clear(arg);
       const restarted = await orch.delete(arg);

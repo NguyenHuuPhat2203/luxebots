@@ -94,6 +94,19 @@ export default function Models() {
             </select>
             <small>how long conversations stay cached</small>
           </label>
+          <label className="inline">
+            Feature flow
+            <select
+              aria-label="Feature flow"
+              value={data.flows ? "on" : "off"}
+              disabled={!!busy}
+              onChange={(e) => run(`/settings flows ${e.target.value}`, "flows")}
+            >
+              <option value="off">off</option>
+              <option value="on">on</option>
+            </select>
+            <small>spec, plan, code, review, gates; old features wait while it is off</small>
+          </label>
         </>
       )}
       <TabStatus error={error} loading={loading} reply={busy ? "working…" : reply} />

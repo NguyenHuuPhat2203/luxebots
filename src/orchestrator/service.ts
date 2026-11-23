@@ -97,11 +97,15 @@ interface DecideOptions {
   output?: Json | null;
 }
 
+/** What a way into the gated flow answers while `/settings flows` is off. */
+export const FLOWS_OFF = "the feature flow is off: turn it on with /settings flows on";
+
 export class Orchestrator {
   readonly background: Background;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   readonly shots: string | null;
 
+  private readonly settings: Settings;
   private readonly store: EventStore;
   private readonly sessions: SessionStore;
   private readonly human: HumanChannel;
@@ -134,6 +138,7 @@ export class Orchestrator {
     repos: Partial<Record<Role, string>>,
     opts: OrchestratorOptions,
   ) {
+    this.settings = opts.settings;
     this.store = store;
     this.memory = opts.memory ?? null;
     this.sessions = sessions;
@@ -163,6 +168,11 @@ export class Orchestrator {
       sleep: opts.sleep,
       editorKit: opts.editorKit,
     });
+  }
+
+  /** Whether the gated flow is on (`/settings flows`), read live. */
+  get flowsOn(): boolean {
+    return this.settings.flows();
   }
 
   /**
@@ -240,6 +250,7 @@ export class Orchestrator {
    * company server: its agents work with an editor's tools, gone with the connection.
    */
   async resume(): Promise<number> {
+    if (!this.settings.flows()) return 0; // frozen while the flow is off
     this.rememberAll();
     let started = 0;
     for (const fid of this._pinned ? [] : this.store.featureIds()) {
@@ -395,6 +406,7 @@ export class Orchestrator {
    * not move a feature that is already running.
    */
   async startFeature(request: string, opts: StartOptions = {}): Promise<string> {
+    if (!this.settings.flows()) throw new ValueError(FLOWS_OFF);
     const { model = null, effort = null, bypass = false, chat = "", editor = false } = opts;
     const flow = opts.flow ?? "";
     let declared: Map<string, Flow>;
@@ -440,6 +452,7 @@ export class Orchestrator {
     approved: boolean,
     opts: DecideOptions = {},
   ): Promise<string | null> {
+    if (!this.settings.flows()) return FLOWS_OFF;
     const { reason = "", at = null, chat = null, editor = false, output = null } = opts;
     const waiting = waitingGates(this.feature(feature_id));
     if (waiting.length === 0 || (at && !waiting.some((w) => w[0] === at[0] && w[1] === at[1]))) {
