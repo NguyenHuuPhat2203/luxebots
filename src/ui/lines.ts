@@ -1,7 +1,143 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
-import { SNIPPET } from "../brain.ts";
-import { fixed } from "../compat.ts";
+import { fixed, relativeTo } from "../compat.ts";
 import type { AskMsg, ChannelMsg, TraceInput } from "../wire.ts";
+
+type Trace = Extract<ChannelMsg, { type: "trace" }>;
+
+/** 184 -> `184ms`, 1200 -> `1.2s`, 88000 -> `1m28s`. The same as `fmtDur` of `web/src/blocks.ts` (a test pins them equal). */
+export function fmtDur(ms: number): string {
+  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+}
+
+/** 950 -> `950`, 32100 -> `32.1K`, 1200000 -> `1.2M`. The same as `fmtTok` of the web. */
+export function fmtTok(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 999_950) return `${(n / 1000).toFixed(1)}K`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** 512 -> `512 B`, 2048 -> `2.0 KB`. The same as `fmtBytes` of the web. */
+export const fmtBytes = (n: number) =>
+  n < 1024
+    ? `${n} B`
+    : n < 1024 ** 2
+      ? `${(n / 1024).toFixed(1)} KB`
+      : `${(n / 1024 ** 2).toFixed(1)} MB`;
+
+/** The thing a call is about; the same rules as `target` of the web. */
+function targetOf(tool: string, input: TraceInput): string {
+  const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
+  switch (tool) {
+    case "Read":
+    case "Edit":
+    case "Write":
+    case "MultiEdit":
+      return s("file_path");
+    case "NotebookEdit":
+      return s("notebook_path") || s("file_path");
+    case "Grep":
+    case "Glob":
+      return s("pattern");
+    case "WebFetch":
+      return s("url");
+    case "WebSearch":
+      return s("query");
+    case "Bash":
+      return s("description") || (s("command").split("\n")[0] ?? "").slice(0, 80);
+    default:
+      return s("file_path") || s("path") || s("url") || s("query") || s("pattern");
+  }
+}
+
+/** The tools whose target is not a path: it stays as it is. */
+const NOT_A_PATH: Record<string, true> = {
+  Grep: true,
+  Glob: true,
+  WebFetch: true,
+  WebSearch: true,
+  Bash: true,
+};
+
+const oneLine = (s: string) => (s.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 80);
+
+/** What a finished call adds to its line, from the fields its result carries. */
+function glanceOf(tool: string, kind: string, r: TraceInput, args: TraceInput): string {
+  if (kind === "diff")
+    return r.create ? `new, ${r.add ?? 0} lines` : `+${r.add ?? 0} -${r.del ?? 0}`;
+  const plus = r.truncated ? "+" : "";
+  switch (tool) {
+    case "Read": {
+      if (r.image) return "image";
+      if (r.lines === undefined) return "";
+      const from = r.from_line ?? 1;
+      const total = r.total ?? r.lines;
+      return from > 1 || total > r.lines
+        ? `lines ${from}-${from + r.lines - 1} of ${total}`
+        : `${r.lines} lines`;
+    }
+    case "Grep":
+      if (r.matches !== undefined) {
+        return `${r.matches}${plus} matches${r.files === undefined ? "" : ` in ${r.files} files`}`;
+      }
+      return r.files === undefined ? "" : `${r.files}${plus} files`;
+    case "Glob":
+      return r.files === undefined ? "" : `${r.files}${plus} files`;
+    case "Bash":
+      if (r.background_id) return "in background";
+      if (typeof r.timed_out_ms === "number") return "timed out";
+      if (r.is_error) {
+        return r.exit_code !== undefined ? `exit ${r.exit_code}` : (r.exit_note ?? "failed");
+      }
+      return r.view?.glance ?? "";
+    case "WebFetch":
+      return [r.http_status, r.bytes === undefined ? undefined : fmtBytes(r.bytes)]
+        .filter((x) => x !== undefined)
+        .join(" ");
+    case "WebSearch":
+      return r.sources ? `${r.sources.length} results` : "";
+    case "TodoWrite": {
+      const todos = Array.isArray(args.todos) ? (args.todos as { status?: string }[]) : [];
+      return `${todos.filter((t) => t?.status === "completed").length}/${todos.length} done`;
+    }
+    default:
+      return "";
+  }
+}
+
+/** The marks of a line: done, failed, stopped, started. */
+const MARK = { done: "+", failed: "-", stopped: "#", running: "/" } as const;
+type State = keyof typeof MARK;
+
+/** A line of text for a chat window: one inline-code paragraph, its parts joined with ` - `. */
+const para = (mark: State, head: string, ...rest: (string | undefined)[]) =>
+  `\n\`[${MARK[mark]}] ${[head, ...rest].filter(Boolean).join(" - ").replaceAll("`", "'")}\`\n`;
+
+/** A subagent's name and what it is for, as a row of the web's Task block. */
+function agentHead(args: TraceInput): string {
+  const name = typeof args.subagent_type === "string" ? args.subagent_type : "agent";
+  return typeof args.description === "string" && args.description
+    ? `${name}: ${args.description}`
+    : name;
+}
+
+const TERMINAL: Record<string, true> = {
+  completed: true,
+  failed: true,
+  killed: true,
+  stopped: true,
+};
+
+/** How a subagent ended: by its last `task` line's status, else by its call's result. */
+function agentState(status: string | undefined, r: TraceInput): State {
+  if (status === "killed" || status === "stopped" || r.interrupted) return "stopped";
+  return r.is_error ||
+    (status !== undefined && Object.hasOwn(TERMINAL, status) && status !== "completed")
+    ? "failed"
+    : "done";
+}
 
 /** The messages of the channel that no log keeps: the UI only needs to see them go by. */
 export const LIVE = ["state", "decision", "reset", "connections", "turn", "job"];
@@ -13,36 +149,46 @@ export const LIVE = ["state", "decision", "reset", "connections", "turn", "job"]
  *
  * The chat's own agent (the developer) shows in full: `delta` streams its words; the
  * `text` block that follows them is the same words again, shown only when nothing
- * streamed (one-liners, FakeBrain); a tool call's JSON deltas are skipped, the
- * `tool_use` marker says it better. A feature agent shows like an omp subagent: one line
+ * streamed (one-liners, FakeBrain); a tool call's JSON deltas are skipped. A tool call is
+ * one line when it ends, like the head of the web's tool block (`[+] Read src/a.ts - 58
+ * lines - 0.4s`; `[-]` failed, `[#]` stopped, also a call the turn ended on); a subagent is
+ * a row of the Task block, a background one two lines (`[/]` at launch, its end later).
+ * A feature agent shows like an omp subagent: one line
  * when it starts, one when it ends (tools, cost, time), then its gate slip once; its
  * words, tools and diffs live in the web UI's run cards. Subagent steps (`parent`) are
  * skipped. With `box` the slips are also kept for the caller to `takeAsks` and put to the
  * editor's question picker. `usage` = the chat's last result cost dict (tokens for the
- * editor). Tools in `drawn` (the editor's, lent this turn) get no marker: the editor
- * runs and draws those calls itself, a marker would show each one twice.
+ * editor). Tools in `drawn` (the editor's, lent this turn) get no line: the editor
+ * runs and draws those calls itself, a line would show each one twice. `root` = the
+ * repo: a path inside it is written from there.
  */
 export class Lines {
   readonly chat: string;
   readonly box: boolean;
   readonly drawn: ReadonlySet<string>;
+  private readonly root: string;
   private last: TraceInput = {};
   private readonly followed: Set<string>;
   private readonly slips: AskMsg[] = [];
   private streamed = false;
   private open = false; // the last emitted text left its line unterminated
   private runs = new Map<string, number>(); // running feature agent -> tool calls
+  private pending = new Map<string, { tool: string; args: TraceInput }>(); // call -> started, no result yet
+  private tasks = new Map<string, TraceInput>(); // call of a pending Agent -> its latest `task` line
+  private background = new Map<string, { args: TraceInput; r: TraceInput }>(); // Agent call -> launched, not ended
 
   constructor(
     fids: Iterable<string>,
     chat = "",
     box = false,
     drawn: ReadonlySet<string> = new Set(),
+    root = "",
   ) {
     this.followed = new Set(fids);
     this.chat = chat;
     this.box = box;
     this.drawn = drawn;
+    this.root = root;
   }
 
   /** The features it follows. */
@@ -109,6 +255,7 @@ export class Lines {
     if (!own) return this.featureAgent(fid, msg);
     const kind = msg.kind;
     if (kind === "rate_limit") return null; // sidebar quota only; never ends a streamed block
+    if (kind === "task") return this.task(msg);
     if (kind === "delta") {
       const flags = msg.input ?? {};
       if (flags.json) return null; // a tool call's arguments
@@ -122,31 +269,110 @@ export class Lines {
     this.streamed = false;
     if (kind === "text") return streamed ? null : `\n${msg.text}\n`;
     if (kind === "tool_use") {
-      // the log keeps a call's text whole; a chat app gets a line of it
-      const text = (msg.text ?? "").slice(0, SNIPPET);
-      return this.drawn.has(msg.tool ?? "") ? null : `\n\`⌁ ${msg.tool} ${text}\`\n`;
+      if (msg.call && !this.drawn.has(msg.tool ?? "")) {
+        this.pending.set(msg.call, { tool: msg.tool ?? "", args: msg.input ?? {} });
+      }
+      return null;
     }
-    if (kind === "result") return `\n\n_${msg.role} · ${msg.text}_\n`;
+    if ((kind === "tool_result" || kind === "diff") && msg.call)
+      return this.finished(msg, msg.call);
+    if (kind === "result") return `${this.stopped()}\n\n_${msg.role} · ${msg.text}_\n`;
     return null;
   }
 
-  private featureAgent(fid: string, msg: Extract<ChannelMsg, { type: "trace" }>): string | null {
+  /** A call's line, now it has its result (or its diff). */
+  private finished(msg: Trace, call: string): string | null {
+    const started = this.pending.get(call);
+    if (!started) return null;
+    this.pending.delete(call);
+    const { tool, args } = started;
+    const r = (msg.input ?? {}) as TraceInput; // a `rate_limit` line is not a call's
+    if (tool === "Agent") return this.agentResult(call, args, r);
+    const mark: State = r.is_error ? "failed" : r.interrupted ? "stopped" : "done";
+    return para(
+      mark,
+      `${tool} ${this.target(tool, args)}`.trim(),
+      glanceOf(tool, msg.kind, r, args),
+      r.is_error ? oneLine(msg.text ?? "") : undefined,
+      typeof r.duration_ms === "number" ? fmtDur(r.duration_ms) : undefined,
+    );
+  }
+
+  /** An `Agent` call returned: a row of the Task block, or the start of a background one. */
+  private agentResult(call: string, args: TraceInput, r: TraceInput): string {
+    const status = this.tasks.get(call);
+    this.tasks.delete(call);
+    if (r.async === true) {
+      this.background.set(call, { args, r });
+      return para("running", agentHead(args), "in background");
+    }
+    return this.agentRow(agentHead(args), agentState(status?.status, r), { ...r, ...status });
+  }
+
+  private agentRow(head: string, state: State, stats: TraceInput): string {
+    return para(
+      state,
+      head,
+      stats.tool_uses === undefined ? undefined : `${stats.tool_uses} tools`,
+      stats.total_tokens === undefined ? undefined : `${fmtTok(stats.total_tokens)} tok`,
+      typeof stats.duration_ms === "number" ? fmtDur(stats.duration_ms) : undefined,
+    );
+  }
+
+  /** A `task` line: the end of a background subagent is a line; the rest only keeps the latest word of a running call. */
+  private task(msg: Trace): string | null {
+    const call = msg.call ?? "";
+    const t = (msg.input ?? {}) as TraceInput;
+    const bg = this.background.get(call);
+    if (bg) {
+      if (!Object.hasOwn(TERMINAL, t.status ?? "")) return null;
+      this.background.delete(call);
+      return this.agentRow(agentHead(bg.args), agentState(t.status, {}), { ...bg.r, ...t });
+    }
+    if (this.pending.has(call)) this.tasks.set(call, t);
+    return null;
+  }
+
+  /** The calls the turn ended on without a result: stopped. */
+  private stopped(): string {
+    let out = "";
+    for (const { tool, args } of this.pending.values()) {
+      out += para(
+        "stopped",
+        tool === "Agent" ? agentHead(args) : `${tool} ${this.target(tool, args)}`.trim(),
+      );
+    }
+    this.pending.clear();
+    this.tasks.clear();
+    return out;
+  }
+
+  /** A call's target: a path inside the repo is written from its root. */
+  private target(tool: string, args: TraceInput): string {
+    const t = targetOf(tool, args);
+    return this.root && !Object.hasOwn(NOT_A_PATH, tool) ? (relativeTo(this.root, t) ?? t) : t;
+  }
+
+  private featureAgent(fid: string, msg: Trace): string | null {
     const kind = msg.kind;
     const run = `${fid}\u0000${msg.role}`;
     if (kind === "rate_limit" || kind === "task") return null;
     let start: string | null = null;
     if (!this.runs.has(run)) {
       this.runs.set(run, 0);
-      start = `\n▸ **${msg.role}** · ${fid}\n`;
+      start = para("running", `${msg.role} ${fid}`);
     }
     if (kind === "tool_use") this.runs.set(run, (this.runs.get(run) ?? 0) + 1);
     if (kind !== "result") return start;
     const tools = this.runs.get(run) ?? 0;
     this.runs.delete(run);
     const c = msg.input ?? {};
-    const bits = [`${tools} tools`, `$${fixed(c.cost_usd ?? 0, 3)}`];
-    if (c.duration_ms) bits.push(`${fixed(c.duration_ms / 1000, 0)}s`);
-    const mark = c.is_error ? "✗" : "✓";
-    return `${start ?? ""}${mark} ${msg.role} · ${fid} · ${bits.join(" · ")}\n`;
+    return `${start ?? ""}${para(
+      c.is_error ? "failed" : "done",
+      `${msg.role} ${fid}`,
+      `${tools} tools`,
+      `$${fixed(c.cost_usd ?? 0, 3)}`,
+      c.duration_ms ? fmtDur(c.duration_ms) : undefined,
+    )}`;
   }
 }

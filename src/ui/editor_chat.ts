@@ -607,7 +607,7 @@ export class EditorEndpoint {
     const stalled = await this.settleStalled(chat, p, c.messages);
     const { queue, jobs } = startJobs(c, p, chat, said, kit, stalled);
     const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);
-    const lines = new Lines(follow(p, chat, c.tools, stalled), chat, box, drawn);
+    const lines = new Lines(follow(p, chat, c.tools, stalled), chat, box, drawn, p.repo);
     for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
     const t = new EditorTurn(
       editor.bridge,

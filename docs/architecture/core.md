@@ -212,6 +212,7 @@ Module mới so với hrstcrew:
 - `effort` từ body web được chuẩn hoá ngay ở rìa (`/api/lobby`, endpoint editor): giá trị không có thật thành `null` (router quyết), như "auto".
 - Dòng chặn chi phí ghi `limit 10.00` (hrstcrew: `10.0`).
 - Routine một loại duy nhất theo thứ tự `memory > cleanup > report > news` ở mọi chỗ (lobby, `routines.ts`, `/routine`); hrstcrew suy loại ở nhiều nơi theo thứ tự khác nhau.
+- Dòng tool của VS Code và app chat in khi tool xong, dạng đầu khối của web (`[+] Read a.ts - 58 lines - 0.4s`); hrstcrew in `⌁ Read <tóm tắt>` lúc tool bắt đầu và không bao giờ in kết quả; agent của feature in `[/] role fid` và `[+] role fid - …` thay `▸`/`✓`.
 - Prompt của tech-lead nêu role coder bằng tên thường (`ai-engineer, software-engineer, ui-engineer`), không phải repr của list enum như bản Python.
 - Trạng thái Discord ghi "To reach it: Add the bot …" kèm link mời.
 - `ClaudeBrain`: chỉ lỗi của luồng SDK mới thành `BrainError` (thử lại được); lỗi ghi `Ledger` hay lỗi callback trace sau khi lượt chạy đã xong không bị bọc, nên lượt đã trả tiền không bị chạy lại.

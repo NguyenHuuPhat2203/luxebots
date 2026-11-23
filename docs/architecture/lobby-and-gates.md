@@ -21,7 +21,7 @@ Mọi cách duyệt (web card, lời, lệnh, hộp chọn VS Code) đi qua `Orc
 - ghi chat + nơi gửi vào `Links`,
 - trả câu "spec approved"/"plan rejected: …".
 
-Trong chat VS Code mỗi agent của feature chỉ còn `▸ role · fid` và `✓ role · fid · N tools · $ · thời gian` (`Lines.featureAgent`), rồi phiếu cổng.
+Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và `` `[+] role fid - N tools - $ - thời gian` `` (`[-]` khi lỗi; `Lines.featureAgent`), rồi phiếu cổng.
 
 ## Hộp chọn cổng
 

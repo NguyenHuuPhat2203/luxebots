@@ -16,7 +16,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 - Stream = mọi message của chat trong lúc `Lobby.say()` chạy (`Background.spawn` trả task), cắt thành chunk từng từ (10 ms/chunk, Copilot vẽ cả cục nếu delta lớn), SSE tách dòng bằng `\n`:
   - `delta` nguyên văn,
   - `text` chỉ khi không có delta trước đó,
-  - `tool_use` -> `` `⌁ Read x` `` (trừ tool VS Code cho mượn trong lượt, `_Lines.drawn`: VS Code tự vẽ lời gọi của nó, thêm marker thì mỗi lời gọi hiện hai lần, 2026-11-11),
+  - `tool_use` chỉ ghi nhớ lời gọi; khi tool xong (`tool_result` hay `diff` cùng `call`) in một dòng như đầu khối tool của web: `` `[+] Read web/src/a.tsx - 58 lines - 0.4s` `` (`[+]` xong, `[-]` lỗi thêm dòng lỗi đầu, `[#]` bị dừng hay lượt hết khi chưa có kết quả). Target theo `target()` của web, đường dẫn trong repo viết từ gốc repo (`Lines` nhận `root`); glance theo tool (số dòng, số khớp, `+add -del`, `38 passed`, `2/3 done`...); thời gian theo `fmtDur` của web (`fmtDur`, `fmtTok`, `fmtBytes` của server có test so với web). Agent con là một hàng như khối Task (`` `[+] scout: Map - 5 tools - 32.1K tok - 1.2s` ``), agent chạy nền in `[/] … - in background` rồi dòng xong khi `task` kết thúc. Trừ tool VS Code cho mượn trong lượt (`_Lines.drawn`): VS Code tự vẽ lời gọi của nó, thêm dòng thì mỗi lời gọi hiện hai lần (2026-11-11),
   - `result` -> dòng cost,
   - `notify` -> *in nghiêng* nếu một dòng; note nhiều dòng (danh sách của `/stats`, `/search`, `/memory`...) để nguyên markdown, vì dấu `*` bọc quanh danh sách thành ký tự lạc (2026-11-17).
 - Phiếu cổng duyệt được ngay trong chat bằng lời (xem "Flow có cổng từ chat" trong [lobby-and-gates.md](lobby-and-gates.md)) hoặc trên web UI.

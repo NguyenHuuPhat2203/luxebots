@@ -9,8 +9,9 @@ import {
   images,
   lastUserText,
 } from "../src/ui/editor_messages.ts";
-import { Lines } from "../src/ui/lines.ts";
+import { fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
 import type { ChannelMsg as Channel } from "../src/wire.ts";
+import { fmtBytes as webBytes, fmtDur as webDur, fmtTok as webTok } from "../web/src/blocks.ts";
 import { tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: messages are JSON, as the editor sends them
@@ -41,14 +42,15 @@ test("test_lines_hide_tool_json_and_repeated_text", () => {
     tr("delta", { text: "", tool: "Read", input: { start: true }, call: "t1" }),
     tr("delta", { text: '{"file_path": "calc.py"}', input: { json: true } }),
     tr("text", { text: "Tôi sẽ đọc." }),
-    tr("tool_use", { tool: "Read", text: "calc.py" }),
+    tr("tool_use", { tool: "Read", text: "calc.py", call: "t1", input: { file_path: "calc.py" } }),
+    tr("tool_result", { call: "t1", text: "x", input: { lines: 12, duration_ms: 400 } }),
     tr("result", { text: "$0.01" }),
     tr("text", { text: "elsewhere" }, "business-analyst", "f1"),
   ];
   const lines = new Lines(new Set());
   assert.equal(
     show(lines, seq),
-    "Tôi sẽ đọc.\n`⌁ Read calc.py`\n\n\n_software-engineer · $0.01_\n",
+    "Tôi sẽ đọc.\n`[+] Read calc.py - 12 lines - 400ms`\n\n\n_software-engineer · $0.01_\n",
   );
 });
 
@@ -61,12 +63,12 @@ test("test_a_chat_app_gets_a_short_tool_line_and_none_of_the_blocks_long_text_or
     tr("delta", { text: "", input: { start: true, thinking: true } }),
     tr("delta", { text: "secret thoughts", input: { thinking: true } }),
     tr("text", { text: "secret thoughts, kept", input: { thinking: true, duration_ms: 900 } }),
-    tr("tool_use", { tool: "Bash", text: long, call: "c1" }),
+    tr("tool_use", { tool: "Bash", text: long, call: "c1", input: { command: long } }),
     tr("tool_result", { text: long, call: "c1", input: { total_lines: 900, clip: "tail" } }),
     tr("diff", { text: long, call: "c2", input: { file: "a.ts", add: 1, del: 0 } }),
   ];
   const out = show(new Lines(new Set()), seq);
-  assert.equal(out, `\n\`⌁ Bash ${"x".repeat(400)}\`\n`);
+  assert.equal(out, `\n\`[+] Bash ${"x".repeat(80)}\`\n`);
 });
 
 test("test_a_thinking_block_starting_after_open_text_sends_a_chat_app_nothing", () => {
@@ -119,8 +121,8 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
   const out = show(lines, seq);
   assert.ok(
     out.startsWith(
-      "\n▸ **business-analyst** · e7b1dd97\n" +
-        "✓ business-analyst · e7b1dd97 · 2 tools · $0.012 · 9s\n" +
+      "\n`[/] business-analyst e7b1dd97`\n" +
+        "\n`[+] business-analyst e7b1dd97 - 2 tools - $0.012 - 9.4s`\n" +
         "\n\n**Gate `spec` · e7b1dd97**\ntitle: T",
     ),
   );
@@ -218,11 +220,28 @@ test("test_a_late_tool_use_does_not_leak_the_next_calls_json", () => {
     tr({ kind: "delta", text: '{"file_path": "app.py"}', input: { json: true } }),
     tr({ kind: "delta", text: "", tool: "Grep", input: { start: true } }),
     tr({ kind: "delta", text: '{"pattern": "drop_down', input: { json: true } }),
-    tr({ kind: "tool_use", tool: "Read", text: "app.py" }),
+    tr({
+      kind: "tool_use",
+      tool: "Read",
+      text: "app.py",
+      call: "a1",
+      input: { file_path: "app.py" },
+    }),
     tr({ kind: "delta", text: '", "path": "d:\\\\Work"}', input: { json: true } }),
-    tr({ kind: "tool_use", tool: "Grep", text: "drop_down" }),
+    tr({
+      kind: "tool_use",
+      tool: "Grep",
+      text: "drop_down",
+      call: "a2",
+      input: { pattern: "drop_down" },
+    }),
+    tr({ kind: "tool_result", text: "x", call: "a1", input: { lines: 3 } }),
+    tr({ kind: "tool_result", text: "x", call: "a2", input: { matches: 2, files: 1 } }),
   ];
-  assert.equal(show(lines, seq), "\n`⌁ Read app.py`\n\n`⌁ Grep drop_down`\n");
+  assert.equal(
+    show(lines, seq),
+    "\n`[+] Read app.py - 3 lines`\n\n`[+] Grep drop_down - 2 matches in 1 files`\n",
+  );
 });
 
 test("test_calls_the_editor_draws_itself_get_no_marker", () => {
@@ -232,11 +251,34 @@ test("test_calls_the_editor_draws_itself_get_no_marker", () => {
   const tr = (k: Msg): Channel =>
     loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
   const seq = [
-    tr({ kind: "tool_use", tool: "read_file", text: "app.py" }),
-    tr({ kind: "tool_use", tool: "replace_string_in_file", text: "app.py" }),
-    tr({ kind: "tool_use", tool: "Agent", text: "review: Review the change" }),
+    tr({
+      kind: "tool_use",
+      tool: "read_file",
+      text: "app.py",
+      call: "d1",
+      input: { file_path: "app.py" },
+    }),
+    tr({ kind: "tool_result", text: "x", call: "d1", input: { lines: 3 } }),
+    tr({ kind: "tool_use", tool: "replace_string_in_file", text: "app.py", call: "d2" }),
+    tr({ kind: "diff", text: "x", call: "d2", input: { file: "app.py", add: 1, del: 1 } }),
+    tr({
+      kind: "tool_use",
+      tool: "Agent",
+      text: "review: Review the change",
+      call: "d3",
+      input: { subagent_type: "review", description: "Review the change" },
+    }),
+    tr({
+      kind: "tool_result",
+      text: "ok",
+      call: "d3",
+      input: { tool_uses: 3, total_tokens: 32100, duration_ms: 88000 },
+    }),
   ];
-  assert.equal(show(lines, seq), "\n`⌁ Agent review: Review the change`\n");
+  assert.equal(
+    show(lines, seq),
+    "\n`[+] review: Review the change - 3 tools - 32.1K tok - 1m28s`\n",
+  );
 });
 
 test("test_ask_mode_words_and_workspace", () => {
@@ -255,4 +297,283 @@ test("test_ask_mode_words_and_workspace", () => {
   assert.equal(lastUserText(msgs), "xoá hàm này");
   assert.equal(editorCwd(msgs, [other, repo]), repo);
   assert.equal(editorCwd(msgs, [other]), null); // unknown: the default project
+});
+
+/** The lines `Lines` prints for one developer call: its `tool_use`, then its result (a `diff` line when `kind` says so). */
+function call(
+  tool: string,
+  args: Msg,
+  result: Msg = {},
+  { text = "", kind = "tool_result", root = "" } = {},
+): string {
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+  return show(new Lines(new Set(), "", false, new Set(), root), [
+    tr({ kind: "tool_use", tool, call: "c", input: args }),
+    tr({ kind, call: "c", text, input: result }),
+  ]);
+}
+
+test("test_every_tool_line_has_its_glance_like_the_head_of_the_web_block", () => {
+  const rows: [string, Msg, Msg, { text?: string; kind?: string }, string][] = [
+    [
+      "Read",
+      { file_path: "a.ts" },
+      { lines: 58, duration_ms: 400 },
+      {},
+      "[+] Read a.ts - 58 lines - 400ms",
+    ],
+    [
+      "Read",
+      { file_path: "a.ts" },
+      { lines: 20, from_line: 11, total: 90 },
+      {},
+      "[+] Read a.ts - lines 11-30 of 90",
+    ],
+    [
+      "Read",
+      { file_path: "a.ts" },
+      { lines: 20, total: 90 },
+      {},
+      "[+] Read a.ts - lines 1-20 of 90",
+    ],
+    ["Read", { file_path: "a.png" }, { image: true }, {}, "[+] Read a.png - image"],
+    [
+      "Grep",
+      { pattern: "foo" },
+      { matches: 7, files: 3 },
+      {},
+      "[+] Grep foo - 7 matches in 3 files",
+    ],
+    [
+      "Grep",
+      { pattern: "foo" },
+      { matches: 7, files: 3, truncated: true },
+      {},
+      "[+] Grep foo - 7+ matches in 3 files",
+    ],
+    ["Grep", { pattern: "foo" }, { files: 3 }, {}, "[+] Grep foo - 3 files"],
+    ["Glob", { pattern: "*.ts" }, { files: 12, truncated: true }, {}, "[+] Glob *.ts - 12+ files"],
+    [
+      "Edit",
+      { file_path: "a.ts" },
+      { add: 4, del: 1, duration_ms: 1200 },
+      { kind: "diff" },
+      "[+] Edit a.ts - +4 -1 - 1.2s",
+    ],
+    [
+      "MultiEdit",
+      { file_path: "a.ts" },
+      { add: 2, del: 0 },
+      { kind: "diff" },
+      "[+] MultiEdit a.ts - +2 -0",
+    ],
+    [
+      "Write",
+      { file_path: "b.ts" },
+      { add: 30, del: 0, create: true },
+      { kind: "diff" },
+      "[+] Write b.ts - new, 30 lines",
+    ],
+    [
+      "NotebookEdit",
+      { notebook_path: "n.ipynb" },
+      { add: 1, del: 1 },
+      { kind: "diff" },
+      "[+] NotebookEdit n.ipynb - +1 -1",
+    ],
+    [
+      "Bash",
+      { description: "Run tests", command: "npm test" },
+      { view: { glance: "38 passed" }, duration_ms: 88000 },
+      {},
+      "[+] Bash Run tests - 38 passed - 1m28s",
+    ],
+    ["Bash", { command: "npm test\nmore" }, {}, {}, "[+] Bash npm test"],
+    [
+      "Bash",
+      { command: "sleep 99" },
+      { background_id: "b1" },
+      {},
+      "[+] Bash sleep 99 - in background",
+    ],
+    ["Bash", { command: "sleep 99" }, { timed_out_ms: 5000 }, {}, "[+] Bash sleep 99 - timed out"],
+    [
+      "WebFetch",
+      { url: "https://a.com/x" },
+      { http_status: 200, bytes: 2048 },
+      {},
+      "[+] WebFetch https://a.com/x - 200 2.0 KB",
+    ],
+    [
+      "WebSearch",
+      { query: "node 24" },
+      {
+        sources: [
+          { title: "a", url: "u" },
+          { title: "b", url: "v" },
+        ],
+      },
+      {},
+      "[+] WebSearch node 24 - 2 results",
+    ],
+    [
+      "TodoWrite",
+      { todos: [{ status: "completed" }, { status: "pending" }, { status: "completed" }] },
+      {},
+      {},
+      "[+] TodoWrite - 2/3 done",
+    ],
+    ["mcp__x__find", { query: "q" }, { duration_ms: 184 }, {}, "[+] mcp__x__find q - 184ms"],
+  ];
+  for (const [tool, args, result, opt, want] of rows) {
+    assert.equal(call(tool, args, result, opt), `\n\`${want}\`\n`, tool);
+  }
+});
+
+test("test_a_failed_call_adds_the_first_line_of_its_error", () => {
+  assert.equal(
+    call(
+      "Bash",
+      { description: "Build" },
+      { is_error: true, exit_code: 2, duration_ms: 400 },
+      { text: "\nmake: *** failed\nmore" },
+    ),
+    "\n`[-] Bash Build - exit 2 - make: *** failed - 400ms`\n",
+  );
+  assert.equal(
+    call("Bash", { description: "Build" }, { is_error: true, exit_note: "killed" }, { text: "x" }),
+    "\n`[-] Bash Build - killed - x`\n",
+  );
+  assert.equal(
+    call("Bash", { description: "Build" }, { is_error: true }, { text: "y".repeat(200) }),
+    `\n\`[-] Bash Build - failed - ${"y".repeat(80)}\`\n`,
+  );
+  assert.equal(
+    call("Read", { file_path: "gone.ts" }, { is_error: true }, { text: "File not found" }),
+    "\n`[-] Read gone.ts - File not found`\n",
+  );
+});
+
+test("test_a_stopped_call_and_a_call_the_turn_ended_on_are_marked_stopped", () => {
+  assert.equal(
+    call("Bash", { description: "Serve" }, { interrupted: true, duration_ms: 3000 }),
+    "\n`[#] Bash Serve - 3.0s`\n",
+  );
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+  const out = show(new Lines(new Set()), [
+    tr({ kind: "tool_use", tool: "Read", call: "p1", input: { file_path: "a.ts" } }),
+    tr({
+      kind: "tool_use",
+      tool: "Agent",
+      call: "p2",
+      input: { subagent_type: "scout", description: "Look" },
+    }),
+    tr({ kind: "result", text: "$0.01" }),
+  ]);
+  assert.equal(out, "\n`[#] Read a.ts`\n\n`[#] scout: Look`\n\n\n_software-engineer · $0.01_\n");
+});
+
+test("test_a_subagent_is_a_task_row_and_a_background_one_has_a_second_line_when_it_ends", () => {
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+  const use = (call: string, desc: string) =>
+    tr({
+      kind: "tool_use",
+      tool: "Agent",
+      call,
+      input: { subagent_type: "scout", description: desc },
+    });
+  const lines = new Lines(new Set());
+  assert.equal(
+    show(lines, [
+      use("s1", "Map the repo"),
+      tr({
+        kind: "tool_result",
+        call: "s1",
+        text: "ok",
+        input: { tool_uses: 5, total_tokens: 950, duration_ms: 1200 },
+      }),
+    ]),
+    "\n`[+] scout: Map the repo - 5 tools - 950 tok - 1.2s`\n",
+  );
+  // a subagent whose last task line says it was killed
+  assert.equal(
+    show(lines, [
+      use("s2", "Kill me"),
+      tr({ kind: "task", call: "s2", text: "", input: { status: "killed", tool_uses: 1 } }),
+      tr({ kind: "tool_result", call: "s2", text: "", input: { duration_ms: 90 } }),
+    ]),
+    "\n`[#] scout: Kill me - 1 tools - 90ms`\n",
+  );
+  // background: a line at launch, the row when its terminal task line comes
+  assert.equal(
+    show(lines, [
+      use("s3", "Long job"),
+      tr({ kind: "task", call: "s3", text: "", input: { status: "running" } }),
+      tr({ kind: "tool_result", call: "s3", text: "launched", input: { async: true } }),
+      tr({ kind: "task", call: "s3", text: "", input: { status: "running", tool_uses: 2 } }),
+    ]),
+    "\n`[/] scout: Long job - in background`\n",
+  );
+  assert.equal(
+    show(lines, [
+      tr({
+        kind: "task",
+        call: "s3",
+        text: "done",
+        input: { status: "completed", tool_uses: 9, total_tokens: 32100, duration_ms: 61000 },
+      }),
+    ]),
+    "\n`[+] scout: Long job - 9 tools - 32.1K tok - 1m01s`\n",
+  );
+  assert.equal(
+    show(lines, [tr({ kind: "task", call: "s3", text: "", input: { status: "completed" } })]),
+    "",
+  );
+  // a failed background one
+  show(lines, [
+    use("s4", "Bad"),
+    tr({ kind: "tool_result", call: "s4", text: "", input: { async: true } }),
+  ]);
+  assert.equal(
+    show(lines, [tr({ kind: "task", call: "s4", text: "", input: { status: "failed" } })]),
+    "\n`[-] scout: Bad`\n",
+  );
+});
+
+test("test_a_path_inside_the_repo_is_written_from_its_root_and_one_outside_is_kept", () => {
+  const root = path.resolve("repo-x");
+  const inside = path.join(root, "web", "a.tsx");
+  const outside = path.resolve("other-y", "b.ts");
+  assert.equal(
+    call("Read", { file_path: inside }, { lines: 1 }, { root }),
+    "\n`[+] Read web/a.tsx - 1 lines`\n",
+  );
+  assert.equal(
+    call("Read", { file_path: outside }, { lines: 1 }, { root }),
+    `\n\`[+] Read ${outside} - 1 lines\`\n`,
+  );
+  assert.equal(
+    call("Glob", { pattern: "/web/*.tsx" }, { files: 1 }, { root }),
+    "\n`[+] Glob /web/*.tsx - 1 files`\n",
+  );
+  assert.equal(
+    call("Read", { file_path: inside }, { lines: 1 }),
+    `\n\`[+] Read ${inside} - 1 lines\`\n`,
+  );
+});
+
+test("test_the_server_formatters_equal_the_webs", () => {
+  const durs = [
+    -5, 0, 1, 183.6, 184, 999, 999.4, 1000, 1200, 59_949, 59_950, 59_999, 60_000, 88_000, 119_999,
+    120_000, 3_600_000,
+  ];
+  for (let ms = 0; ms < 400_000; ms += 37) durs.push(ms);
+  for (const ms of durs) assert.equal(fmtDur(ms), webDur(ms), String(ms));
+  const toks = [0, 1, 950, 999, 999.5, 1000, 32_100, 999_949, 999_950, 1_200_000, 12_345_678];
+  for (const n of toks) assert.equal(fmtTok(n), webTok(n), String(n));
+  const bytes = [0, 1, 1023, 1024, 1536, 1_048_575, 1_048_576, 5_000_000];
+  for (const n of bytes) assert.equal(fmtBytes(n), webBytes(n), String(n));
 });

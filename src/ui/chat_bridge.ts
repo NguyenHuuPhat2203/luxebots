@@ -418,7 +418,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     const told = images.length === 0 && p.lobby.tell(chat, text);
     p.channel.human(chat, text, told);
-    if (!told) this.out(chat).turn = p.lobby.say(text, { chat, images });
+    if (!told) this.out(chat, p.repo).turn = p.lobby.say(text, { chat, images });
   }
 
   /** What to tell a user whose `text` holds a secret (see `secretRefusal`), or null when it holds none. */
@@ -521,11 +521,11 @@ export abstract class ChatBridge<Id extends string | number> {
   // -- out ------------------------------------------------------------------------------
 
   /** The chat's outbox, made when it has none. */
-  protected out(chat: string): Out {
+  protected out(chat: string, root = ""): Out {
     let out = this.outs.get(chat);
     if (out === undefined) {
       out = {
-        lines: new Lines(new Set(), chat, true),
+        lines: new Lines(new Set(), chat, true, new Set(), root),
         text: "",
         turn: null,
         live: false,
@@ -579,7 +579,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     const chat = fid.startsWith(this.prefix) ? fid : fid ? p.links.chat(fid) : null;
     if (!chat?.startsWith(this.prefix)) return;
-    const out = this.out(chat);
+    const out = this.out(chat, p.repo);
     const own = msg.type === "trace" && (msg.parent ?? null) === null ? msg.kind : null;
     if (fid !== chat) {
       out.lines.follow(fid);
