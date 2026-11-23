@@ -95,7 +95,8 @@ Tool của VS Code cũng có cue (2026-11-11, `director.ts`):
 
 Cổng (2026-11-11):
 
-- `ask` → figure cầm giấy ra bàn họp, mỗi người một chỗ (`world.meeting`, không đứng chồng nhau);
-- cổng được quyết (`decision` khớp feature + gate + task, từ bất kỳ đâu) thì về bàn, `approved` chọn gật hay nhún vai;
-- `state=halted` hoặc `reset` đóng mọi cổng của feature.
-- Role còn cổng khác đang chờ (2 feature, 2 task change) thì ở lại bàn tới cổng cuối; giữ quá 10 phút thì tự về bàn.
+- `ask` → figure cầm giấy ra bàn họp, mỗi người một chỗ (`world.meeting`, không đứng chồng nhau). Phiếu gate đi tới bàn của role theo `GATE_ROLE`; phiếu `change` và `tool` của một chat (2026-11-23) đi tới bàn `software-engineer`, vì đó là developer của chat (`kind` quyết định, không phải `gate`);
+- phiếu được quyết (`decision` khớp `slipId` = kênh + `key`, từ bất kỳ đâu; một `decision` cho phiếu không mở thì không đóng gì) thì về bàn, `approved` chọn gật hay nhún vai. Một phiếu đưa lên lại cùng `key` (thay đổi của chat sau một lượt) vẫn là một tờ giấy;
+- `state=halted` hoặc `reset` đóng mọi phiếu của kênh đó.
+- Role còn phiếu khác đang chờ (2 feature, 2 task change, 2 lệnh tool) thì ở lại bàn tới phiếu cuối; giữ quá 10 phút thì tự về bàn.
+- Sau khi tải lại trang `open` rỗng: director chỉ nghe tin live, nên phiếu đang chờ lúc đó không có người cầm giấy (như cổng trước đây); phiếu thật vẫn ở `gate-dock` và chuông, lấy từ `GET /api/asks`.

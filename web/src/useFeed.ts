@@ -3,7 +3,9 @@ import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
 import { abort, applyTurns, begin, NO_TURNS, resync, seed, type Turns } from "./dock";
 import { applyJob, type Checks, seedJobs } from "./jobrows";
 import { call } from "./api";
+import { applyAsks, fetchAsks, touchesAsks } from "./asks";
 import type {
+  AskMsg,
   ChannelMsg,
   Chat,
   Connections,
@@ -33,6 +35,8 @@ export function useFeed(status: StatusBody | null) {
     status && { repo: status.repo, repos: status.repos, user: status.user },
   );
   const [chats, setChats] = useState<Chat[]>([]);
+  const [asks, setAsks] = useState<AskMsg[]>([]);
+  const asking = useRef(0); // the number of the newest request for the list
   const [checks, setChecks] = useState<Checks>({});
   const turnsRef = useRef<Turns>(NO_TURNS);
   const [turns, setTurnsState] = useState<Turns>(NO_TURNS);
@@ -48,6 +52,13 @@ export function useFeed(status: StatusBody | null) {
   const refresh = useCallback(async () => {
     const r = await call<FeatureSummary[]>("/api/features");
     if (r.ok) setFeatures(r.body);
+  }, []);
+  // The slips waiting for the human: the server's list, asked at the start, after the stream came back and whenever a
+  // message may have changed it; the stream's `ask` and `decision` move it meanwhile. An older answer never replaces a newer.
+  const refreshAsks = useCallback(async () => {
+    const n = ++asking.current;
+    const list = await fetchAsks();
+    if (list && n === asking.current) setAsks(list);
   }, []);
   const refreshChats = useCallback(async () => {
     const r = await call<Chat[]>("/api/chats");
@@ -98,6 +109,7 @@ export function useFeed(status: StatusBody | null) {
     refresh();
     refreshChats();
     refreshJobs(false);
+    refreshAsks();
     loadConns();
     let chatTimer = 0;
     const es = new EventSource("/api/stream"); // auto-reconnects natively
@@ -109,6 +121,7 @@ export function useFeed(status: StatusBody | null) {
         return;
       }
       refreshJobs(true);
+      refreshAsks();
       const r = await call<Chat[]>("/api/chats");
       if (!r.ok) return;
       setChats(r.body);
@@ -126,6 +139,10 @@ export function useFeed(status: StatusBody | null) {
       // `reset` (/clear, /delete): forget that channel's lines; history reloads on next select.
       for (const id of resets(batch)) loaded.current.delete(id);
       setMsgs((p) => applyBatch(p, batch));
+      if (touchesAsks(batch)) {
+        setAsks((p) => applyAsks(p, batch));
+        refreshAsks();
+      }
       const rl = batch.findLast(
         (m): m is Extract<ChannelMsg, { kind: "rate_limit" }> =>
           m.type === "trace" && m.kind === "rate_limit",
@@ -163,7 +180,7 @@ export function useFeed(status: StatusBody | null) {
       cancelAnimationFrame(raf);
       clearTimeout(chatTimer);
     };
-  }, [refresh, refreshChats, refreshJobs, loadConns, setTurns]);
+  }, [refresh, refreshChats, refreshJobs, refreshAsks, loadConns, setTurns]);
 
   return {
     features,
@@ -181,5 +198,7 @@ export function useFeed(status: StatusBody | null) {
     load,
     notify,
     loadConns,
+    asks,
+    refreshAsks,
   };
 }

@@ -29,6 +29,12 @@ export const MODELS = [
 export const EFFORTS = ["auto", "low", "medium", "high"];
 /** The prompt cache lifetimes: `default`, then TTLS of src/domain.ts. */
 export const CACHES = ["default", "5m", "1h"];
+/** What `/settings approval` takes (= APPROVALS in src/domain.ts), each with what the developer asks the human before. */
+export const APPROVALS = [
+  { mode: "yolo", asks: "nothing, every tool runs" },
+  { mode: "write", asks: "shell commands and subagents" },
+  { mode: "always-ask", asks: "edits, shell commands and subagents" },
+] as const;
 /** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
 export type ModelPick = { model: string; effort: string };
 /** A trace line of the channel. */

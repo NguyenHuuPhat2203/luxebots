@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CREW } from "../src/agents.ts";
-import { ALIASES, Role, EFFORTS as SERVER_EFFORTS, TTLS } from "../src/domain.ts";
+import {
+  ALIASES,
+  Role,
+  APPROVALS as SERVER_APPROVALS,
+  EFFORTS as SERVER_EFFORTS,
+  TTLS,
+} from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
 import { PENDING_HEAD as SERVER_PENDING_HEAD } from "../src/memory/model.ts";
 import { Gate } from "../src/orchestrator/state.ts";
@@ -10,6 +16,7 @@ import { PENDING_HEAD } from "../web/src/feed.ts";
 import { colorFor, ROLE_COLOR } from "../web/src/office/colors.ts";
 import { GATE_ROLE } from "../web/src/office/director.ts";
 import {
+  APPROVALS,
   CACHES,
   EFFORTS,
   hiddenTabs,
@@ -39,6 +46,10 @@ test("test_the_values_the_page_copies_from_the_server_match_the_servers", () => 
   assert.deepEqual(MODELS.map((m) => [m.alias, m.id]).sort(), Object.entries(ALIASES).sort());
   assert.deepEqual(EFFORTS, ["auto", ...SERVER_EFFORTS]);
   assert.deepEqual(CACHES, ["default", ...TTLS]);
+  assert.deepEqual(
+    APPROVALS.map((a) => a.mode),
+    [...SERVER_APPROVALS],
+  );
   assert.equal(INBOX, INBOX_CHAT);
   assert.equal(ROUTINES, ROUTINES_CHAT);
   assert.deepEqual(

@@ -1,4 +1,5 @@
 import { fmtDur } from "../blocks.ts";
+import { slipId } from "../asks.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
 import type { ChannelMsg } from "../../../src/wire.ts";
 import type { Trace } from "../types.ts";
@@ -81,8 +82,8 @@ export const GATE_ROLE: Record<string, string> = {
   bugs: "quality-assurance",
   done: "devops-engineer",
 };
-/** A gate waiting for the human; `task` tells the per-task change gates of one feature apart. */
-type Open = { fid: string; gate: string; task: string | null; role: string };
+/** A slip waiting for the human: its channel, its `slipId` (a gate's tasks and a chat's changes are told apart by key) and the desk it sits at. */
+type Open = { fid: string; slip: string; role: string };
 /** What the director knows about one figure (role, or `sub:<call>`). */
 type Fig = {
   role: string;
@@ -104,7 +105,7 @@ type Fig = {
 export class Director {
   private calls = new Map<string, string>(); // Agent call id → subagent role
   private owners = new Map<string, string>(); // Agent call id → figure that called it
-  private open: Open[] = []; // gates waiting for the human, oldest first
+  private open: Open[] = []; // slips waiting for the human, oldest first
   private figs = new Map<string, Fig>();
 
   /** Turn a batch of new messages into cues, in order. Pure apart from this object's memory. */
@@ -113,16 +114,19 @@ export class Director {
     for (const m of batch) {
       if (m.type === "trace") this.trace(m, out, now);
       else if (m.type === "ask") {
-        const role = GATE_ROLE[m.gate] ?? "business-analyst";
-        // one figure holds one paper: a second gate for the same role waits behind it
+        // a gate goes to its gate's desk; a change or a tool call is the chat's developer's
+        const role =
+          m.kind === "gate" ? (GATE_ROLE[m.gate] ?? "business-analyst") : "software-engineer";
+        const slip = slipId(m);
+        // one slip, one paper: the same slip put up again (a change, after a turn) is the one already open
+        if (this.open.some((g) => g.slip === slip)) continue;
+        // one figure holds one paper: a second slip for the same role waits behind it
         if (!this.open.some((g) => g.role === role))
           out.push({ fig: role, role, sub: false, action: { kind: "gate" } });
-        this.open.push({ fid: m.feature_id, gate: m.gate, task: m.task_id, role });
+        this.open.push({ fid: m.feature_id, slip, role });
         this.settle(role, now, out);
       } else if (m.type === "decision") {
-        const g = this.open.find(
-          (o) => o.fid === m.feature_id && o.gate === m.gate && o.task === m.task_id,
-        );
+        const g = this.open.find((o) => o.slip === slipId(m));
         if (g) this.close(g, m.approved, out, now);
       } else if (m.type === "state") {
         if (m.state === "halted") this.closeAll(m.feature_id, out, now); // nobody can decide its gates now

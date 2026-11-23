@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BotStatus, FeatureSummary } from "../src/wire.ts";
+import type { AskMsg, BotStatus, FeatureSummary } from "../src/wire.ts";
 import {
   ack,
   type BellRow,
@@ -54,6 +54,16 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   sessions: {},
   ...extra,
 });
+/** The slip of a feature waiting at a gate, as the server lists it. */
+const waiting = (feature_id: string, gate: string, task_id: string | null): AskMsg => ({
+  type: "ask",
+  kind: "gate",
+  key: `${gate}:${task_id ?? ""}`,
+  feature_id,
+  gate,
+  text: "",
+  task_id,
+});
 const note = (id: number, at: number, text = `note ${id}`): Note => ({
   id,
   feature_id: "web:inbox",
@@ -85,10 +95,11 @@ test("test_bell_rows_sort_gates_requests_stopped_features_and_notes_into_tabs", 
   ];
   const notes = [note(1, 100), note(2, 200, "Digest\n • 3 mails"), note(3, 300)];
   const conns = { telegram: bot([{ id: "7", name: "Eve", text: "hi", at: 50 }]) };
-  const rows = bellRows({ features, notes, conns, seen: 150, acked: ["h2"] });
+  const asks = [waiting("g1", "plan", null)];
+  const rows = bellRows({ features, asks, notes, conns, seen: 150, acked: ["h2"] });
   // needs you: the gate, the stranger, the stopped feature not opened yet
   assert.deepEqual(keys(rows, "need"), [
-    ["g1", true],
+    ["g1|plan:", true],
     ["r:telegram:7", true],
     ["h1", true],
   ]);
@@ -111,7 +122,7 @@ test("test_bell_rows_sort_gates_requests_stopped_features_and_notes_into_tabs", 
       "Waiting for you: the plan gate",
       "A plan · g1",
       "gate",
-      { kind: "gate", feature: features[0] },
+      { kind: "ask", id: "g1|plan:", chat: "web:c1" },
     ],
   );
   assert.deepEqual(
@@ -137,13 +148,21 @@ test("test_bell_rows_sort_gates_requests_stopped_features_and_notes_into_tabs", 
 test("test_bell_rows_show_a_gate_name_with_its_task_and_nothing_when_all_is_quiet", () => {
   const rows = bellRows({
     features: [feature("f", { title: "T", waiting: { gate: "change", task_id: "t1" } })],
+    asks: [waiting("f", "change", "t1")],
     notes: [],
     conns: null,
     seen: 0,
     acked: [],
   });
   assert.equal(rows.need[0].sub, "T · f · t1");
-  const quiet = bellRows({ features: [], notes: [], conns: null, seen: 0, acked: [] });
+  const quiet = bellRows({
+    features: [],
+    asks: [],
+    notes: [],
+    conns: null,
+    seen: 0,
+    acked: [],
+  });
   assert.deepEqual(quiet, { need: [], info: [], done: [] });
 });
 
@@ -152,7 +171,7 @@ test("test_bell_done_tab_keeps_the_eight_newest_read_notes_and_deployed_features
   const features = Array.from({ length: 12 }, (_, i) =>
     feature(`d${i + 1}`, { state: "deployed", title: `T${i + 1}` }),
   );
-  const done = bellRows({ features, notes, conns: null, seen: 100, acked: [] }).done;
+  const done = bellRows({ features, asks: [], notes, conns: null, seen: 100, acked: [] }).done;
   assert.deepEqual(
     done.map((r) => r.key),
     [

@@ -258,6 +258,18 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .ask-opts button { height: auto; padding: 2px 8px; font: inherit; color: var(--paper-muted); background: transparent; border: 1px solid var(--paper-line); border-radius: var(--r-sm); }
 .ask-opts button.rec { border-style: dashed; }
 .ask-opts button[aria-checked=true] { color: var(--paper-ink); border: 1px solid var(--paper-ink); font-weight: 500; }
+/* change and tool slips: the same paper and weights as a gate; the body is plain text on it */
+.ask-body { display: grid; gap: var(--s-2); margin: var(--s-2) 0; padding-top: var(--s-2); border-top: 1px solid var(--paper-line); font-size: var(--t-label); min-height: 0; overflow-y: auto; }
+.ask-files, .ask-held { margin: 0; padding: 0; list-style: none; font: var(--t-label)/1.5 var(--mono); }
+.ask-files li { display: flex; justify-content: space-between; gap: var(--s-3); }
+.ask-files li span:first-child { overflow-wrap: anywhere; }
+.ask-files li span:last-child { color: var(--paper-muted); white-space: nowrap; }
+.ask-held li::before { content: "- "; color: var(--paper-muted); }
+.ask-sub { color: var(--paper-muted); }
+.ask-checks { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.ask-checks span { border: 1px solid var(--paper-line); border-radius: var(--r-sm); padding: 0 6px; font: var(--t-label)/18px var(--mono); }
+.ask-checks span[data-ok=false] { color: var(--danger-ink); border-color: var(--danger-ink); }
+.ask-call { font: var(--t-label)/1.5 var(--mono); overflow-wrap: anywhere; }
 
 /* fields */
 input:not([type=checkbox]), textarea, select { background: var(--surface-2); color: inherit; border: 1px solid var(--border); border-radius: var(--r-sm); font: inherit; font-size: var(--t-ui); padding: 0 var(--s-3); height: var(--btn-h);

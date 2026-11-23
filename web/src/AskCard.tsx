@@ -1,43 +1,107 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { SpecData } from "../../src/wire.ts";
+import type { AskMsg, SpecData } from "../../src/wire.ts";
+import {
+  type Answer,
+  changeOf,
+  checkLine,
+  checksNote,
+  choices,
+  oneLine,
+  reasonHint,
+  reasonRequired,
+  toolOf,
+} from "./asks";
 import { GateHead, GateShots, shotsOf } from "./GateRecord";
 
-/** Gate slip: where the human signs off. It is one line (what + Approve/Reject); "details"
- *  opens the agent's output and - for spec/plan - an editor whose JSON is sent as `output` and
- *  replaces the agent's version. A spec's open questions show as choices, the recommended one
- *  picked; a different pick goes out as the question's `answer`. The decision is a two-option
- *  picker (click, or ↑↓ + Enter when it has focus); Reject asks what to change (Enter sends,
- *  Esc goes back). The slip is stamped only once the server took the decision: when it refuses
- *  (`onDecide` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and send again.
- *  In the transcript the gate is a GateRecord. */
+/** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
+ *  state of the checks. */
+function ChangeBody({ ask }: { ask: AskMsg }) {
+  const d = changeOf(ask);
+  if (!d) return null;
+  return (
+    <div className="ask-body">
+      <ul className="ask-files">
+        {d.files.map((f) => (
+          <li key={f.file}>
+            <span>{f.file}</span>
+            <span>
+              +{f.added} −{f.removed}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="ask-sub">{checksNote(d)}</div>
+      {d.checks.length > 0 && (
+        <div className="ask-checks">
+          {d.checks.map((c) => (
+            <span key={c.name} data-ok={String(c.ok)}>
+              {checkLine(c)}
+            </span>
+          ))}
+        </div>
+      )}
+      {d.held.length > 0 && (
+        <>
+          <div className="ask-sub">Held for you:</div>
+          <ul className="ask-held">
+            {d.held.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The call a chat's developer waits to make: the tool and the first line of what it would do. */
+function ToolBody({ ask }: { ask: AskMsg }) {
+  const d = toolOf(ask);
+  if (!d) return null;
+  return (
+    <div className="ask-body">
+      <div className="ask-call" title={d.detail}>
+        <span className="ask-sub">{d.tool}</span> {oneLine(d.detail).line}
+      </div>
+    </div>
+  );
+}
+
+/** A slip waiting for the human: a feature's gate, what a chat's developer changed, or a tool call waiting to run. It is
+ *  one line (what + the choices); "details" opens the whole text and - for a spec or plan gate - an editor whose JSON is
+ *  sent as `output` and replaces the agent's version. A spec's open questions show as choices, the recommended one picked;
+ *  a different pick goes out as the question's `answer`. A change shows its files, what is held and its checks; a tool
+ *  call its tool and what it would do, with "approve this tool for this chat" beside Approve. The decision is a picker
+ *  (click, or ↑↓ + Enter when it has focus); the no (Reject, or Deny for a call) asks what to change (Enter sends, Esc
+ *  goes back; a Deny may say nothing). The slip is stamped only once the server took the answer: when it refuses
+ *  (`onAnswer` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and
+ *  send again. In the transcript a gate is a GateRecord. */
 export default function AskCard(p: {
-  gate: string;
-  fid?: string; // shown when the slip is docked for a feature other than the open one
-  text: string;
-  data?: object | null;
+  ask: AskMsg;
   composerBusy: boolean; // the human has text in the composer
-  /** Resolves null when the server took the decision, else the reason it refused. */
-  onDecide: (approved: boolean, reason: string, output?: object) => Promise<string | null>;
+  /** Resolves null when the server took the answer, else the reason it refused. */
+  onAnswer: (a: Answer) => Promise<string | null>;
 }) {
+  const { ask } = p;
   const [reason, setReason] = useState("");
-  const qs = p.gate === "spec" ? ((p.data as SpecData | null)?.questions ?? []) : [];
-  const seen = shotsOf(p.gate, p.data);
-  const editable = p.gate === "spec" || p.gate === "plan";
+  const qs = ask.gate === "spec" ? ((ask.data as SpecData | null)?.questions ?? []) : [];
+  const seen = shotsOf(ask.gate, ask.data);
+  const editable = ask.kind === "gate" && (ask.gate === "spec" || ask.gate === "plan");
   const [picked, setPicked] = useState(() =>
     qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)),
   );
-  const [cur, setCur] = useState(0); // 0 Approve, 1 Reject
+  const [cur, setCur] = useState(0); // the choice the picker is on
   const [rejecting, setRejecting] = useState(false);
   const picks = useRef<HTMLUListElement>(null);
   const id = useId();
-  // a new gate takes focus unless the human is mid-sentence in the composer (read once, as the slip opens)
+  // a new slip takes focus unless the human is mid-sentence in the composer (read once, as the slip opens)
   // biome-ignore lint/correctness/useExhaustiveDependencies: on purpose: a slip that is open never steals the focus later
   useEffect(() => {
     if (!p.composerBusy) picks.current?.focus();
   }, []);
   const [done, setDone] = useState<null | boolean>(null);
-  const [sending, setSending] = useState(false); // the decision is on its way: a second click waits
-  const [refused, setRefused] = useState(""); // why the server kept the last decision, until the next try
+  const [sending, setSending] = useState(false); // the answer is on its way: a second click waits
+  const [refused, setRefused] = useState(""); // why the server kept the last answer, until the next try
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null); // null = not editing
   const parsed = (() => {
@@ -48,34 +112,53 @@ export default function AskCard(p: {
       return null; // invalid JSON
     }
   })();
-  const go = async (a: boolean) => {
+  const tool = toolOf(ask);
+  const long = tool ? oneLine(tool.detail).more : false;
+  const options = choices(ask, edit !== null);
+  const go = async (approved: boolean, scope?: "chat") => {
     if (sending) return;
     const answered = picked.some((x, i) => x !== qs[i].recommended)
-      ? { ...p.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
+      ? { ...ask.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
       : undefined;
     setRefused("");
     setSending(true);
-    const error = await p.onDecide(a, a ? "" : reason.trim(), a ? (parsed ?? answered) : undefined);
+    const error = await p.onAnswer({
+      approved,
+      reason: approved ? "" : reason.trim(),
+      output: approved ? (parsed ?? answered) : undefined,
+      scope,
+    });
     setSending(false);
-    if (error === null) setDone(a);
+    if (error === null) setDone(approved);
     else setRefused(error);
   };
-  const choose = (i: number) => (i === 0 ? parsed !== null && go(true) : setRejecting(true));
-  const options = [edit !== null ? "Approve edited" : "Approve", "Reject"];
+  const choose = (i: number) => {
+    const c = options[i];
+    if (!c.approve) setRejecting(true);
+    else if (parsed !== null) go(true, c.scope);
+  };
   return (
     <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
-      <GateHead gate={p.gate} fid={p.fid}>
+      <GateHead
+        kind={ask.kind}
+        gate={ask.gate}
+        fid={ask.kind === "gate" ? ask.feature_id : undefined}
+      >
         {done !== null ? (
-          <span className="ask-stamp">{done ? "Approved" : "Rejected"}</span>
+          <span className="ask-stamp">{done ? "Approved" : tool ? "Denied" : "Rejected"}</span>
         ) : (
-          <button type="button" className="edit" onClick={() => setOpen(!open)}>
-            {open ? "less" : "details"}
-          </button>
+          (ask.kind !== "tool" || long) && (
+            <button type="button" className="edit" onClick={() => setOpen(!open)}>
+              {open ? "less" : "details"}
+            </button>
+          )
         )}
       </GateHead>
+      {ask.kind === "change" && <ChangeBody ask={ask} />}
+      {tool && <ToolBody ask={ask} />}
       {open &&
         (edit === null ? (
-          <pre className="ask-text">{p.text}</pre>
+          <pre className="ask-text">{tool ? tool.detail : ask.text}</pre>
         ) : (
           <textarea
             className={`ask-edit${parsed === null ? " bad" : ""}`}
@@ -93,12 +176,12 @@ export default function AskCard(p: {
         </div>
       )}
       {open && seen && <GateShots seen={seen} />}
-      {open && done === null && p.data && editable && (
+      {open && done === null && ask.data && editable && (
         <div className="ask-row">
           <button
             type="button"
             className="edit"
-            onClick={() => setEdit(edit === null ? JSON.stringify(p.data, null, 2) : null)}
+            onClick={() => setEdit(edit === null ? JSON.stringify(ask.data, null, 2) : null)}
           >
             {edit === null ? "Edit" : "Discard edits"}
           </button>
@@ -134,15 +217,15 @@ export default function AskCard(p: {
       {done === null &&
         (rejecting ? (
           <input
-            // biome-ignore lint/a11y/noAutofocus: the box opens on the human's Reject and its one field takes focus
+            // biome-ignore lint/a11y/noAutofocus: the box opens on the human's no and its one field takes focus
             autoFocus
             className="ask-reject"
-            placeholder="What should change? (Enter sends, Esc back)"
-            aria-label="What should change"
+            placeholder={reasonHint(ask)}
+            aria-label={tool ? "Why deny it" : "What should change"}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && reason.trim()) go(false);
+              if (e.key === "Enter" && (reason.trim() || !reasonRequired(ask))) go(false);
               if (e.key === "Escape") {
                 e.preventDefault();
                 setRejecting(false);
@@ -160,9 +243,13 @@ export default function AskCard(p: {
             aria-label="Decision"
             aria-activedescendant={`${id}-${cur}`}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setCur(1 - cur);
+                setCur((cur + 1) % options.length);
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setCur((cur + options.length - 1) % options.length);
               }
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -173,7 +260,7 @@ export default function AskCard(p: {
             {options.map((o, i) => (
               // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
               <li
-                key={o}
+                key={o.label}
                 id={`${id}-${i}`}
                 // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
                 role="option"
@@ -185,7 +272,7 @@ export default function AskCard(p: {
                   choose(i);
                 }}
               >
-                <b>{o}</b>
+                <b>{o.label}</b>
               </li>
             ))}
           </ul>

@@ -183,6 +183,77 @@ test("test_a_halted_or_wiped_feature_frees_whoever_waits_on_it", () => {
   ]);
 });
 
+const slip = (chat: string, kind: "change" | "tool", key: string): ChannelMsg => ({
+  type: "ask",
+  kind,
+  key,
+  feature_id: chat,
+  gate: kind,
+  text: "",
+  task_id: null,
+});
+const answered = (chat: string, key: string, approved = true): ChannelMsg => ({
+  type: "decision",
+  key,
+  feature_id: chat,
+  gate: "tool",
+  task_id: null,
+  approved,
+});
+
+test("test_a_tool_call_or_a_change_of_a_chat_goes_to_the_developers_desk_not_the_analysts", () => {
+  assert.deepEqual(flow(slip("web:a", "tool", "tool:1"), answered("web:a", "tool:1")), [
+    [SE, "gate"],
+    [SE, true],
+  ]);
+  assert.deepEqual(
+    flow(slip("web:a", "change", "change:1"), answered("web:a", "change:1", false)),
+    [
+      [SE, "gate"],
+      [SE, false],
+    ],
+  );
+});
+
+test("test_a_decision_closes_the_slip_of_its_key_and_a_decision_for_a_slip_that_is_not_open_closes_nothing", () => {
+  // two calls wait on one figure; the same decision twice must not free it while the other still waits
+  assert.deepEqual(
+    flow(
+      slip("web:a", "tool", "tool:1"),
+      slip("web:a", "tool", "tool:2"),
+      answered("web:a", "tool:1"),
+      answered("web:a", "tool:1"),
+    ),
+    [[SE, "gate"]],
+  );
+  assert.deepEqual(
+    flow(
+      slip("web:a", "tool", "tool:1"),
+      slip("web:a", "tool", "tool:2"),
+      answered("web:a", "tool:1"),
+      answered("web:a", "tool:2", false),
+    ),
+    [
+      [SE, "gate"],
+      [SE, false],
+    ],
+  );
+});
+
+test("test_a_slip_put_up_again_with_the_same_key_is_still_one_paper", () => {
+  assert.deepEqual(
+    flow(
+      slip("web:a", "change", "change:1"),
+      slip("web:a", "change", "change:1"),
+      answered("web:a", "change:1"),
+    ),
+    [
+      [SE, "gate"],
+      [SE, true],
+    ],
+  );
+});
+
 test("test_markers_and_labels_are_cues_on_change_only", () => {
   const x = new Director();
   const at = (ms: number, ...m: ChannelMsg[]) => marks(x.direct(m, 1_000_000 + ms));

@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from "./feed";
 import Icon from "./Icon";
 import { ago, useDismiss, useTablist } from "./shared";
-import type { Connections, FeatureSummary } from "../../src/wire.ts";
+import type { AskMsg, Connections, FeatureSummary } from "../../src/wire.ts";
 import { FEEDS, type Tab as SheetTab } from "./types";
 
 const TABS = [
@@ -18,7 +18,7 @@ const EMPTY: Record<BellTab, string> = {
 };
 
 /** The bell: one place for what wants the human, whichever chat is open. What each tab lists is `bellRows`:
- *  - Needs you: gates waiting for an answer (until answered), features that stopped on
+ *  - Needs you: slips waiting for an answer (a gate, the changes of a chat, a tool call; one row each, until answered), features that stopped on
  *    their own (until opened once) and strangers waiting for Allow on a chat app (`conns`;
  *    a click opens the Connections tab of Settings through `setSheet`).
  *  - For your info: what the inbox and the routines posted (`notes`, dated, oldest first), unread until this tab has
@@ -29,9 +29,10 @@ const EMPTY: Record<BellTab, string> = {
 function Bell(p: {
   notes: Note[];
   features: FeatureSummary[];
+  asks: AskMsg[];
   selected: string;
   onChat: (chat: string) => void;
-  onGate: (f: FeatureSummary) => void;
+  onAsk: (id: string, chat: string | null) => void;
   conns: Connections | null;
   setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
 }) {
@@ -61,7 +62,7 @@ function Bell(p: {
   useDismiss(open, box, close);
 
   const go = (to: BellOpen) => {
-    if (to.kind === "gate") return p.onGate(to.feature);
+    if (to.kind === "ask") return p.onAsk(to.id, to.chat);
     if (to.kind === "connections") return p.setSheet("connections");
     if (to.ack) {
       const next = ack(acked, to.ack);
@@ -70,7 +71,7 @@ function Bell(p: {
     }
     if (to.chat !== null) p.onChat(to.chat);
   };
-  const rows = bellRows({ features: p.features, notes, conns: p.conns, seen, acked });
+  const rows = bellRows({ features: p.features, asks: p.asks, notes, conns: p.conns, seen, acked });
   const unread = rows.need.length + rows.info.length;
   const tabId = (id: BellTab) => `${ids}-tab-${id}`;
   const tabs = useTablist(TAB_IDS, tab, setTab, tabId);

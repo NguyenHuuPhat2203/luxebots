@@ -160,7 +160,14 @@ function LogBody(p: Props) {
             speaker = "";
             if (m.type === "ask") {
               return (
-                <GateRecord key={m.id ?? i} id={m.id} gate={m.gate} text={m.text} data={m.data} />
+                <GateRecord
+                  key={m.id ?? i}
+                  id={m.id}
+                  kind={m.kind}
+                  gate={m.gate}
+                  text={m.text}
+                  data={m.data}
+                />
               );
             }
             if (m.type === "human") {

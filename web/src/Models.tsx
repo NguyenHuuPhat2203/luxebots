@@ -1,7 +1,7 @@
 import { settingsLine } from "./lines";
 import { TabStatus, useResource, useRun } from "./shared";
 import type { RoleSetting, SettingsStatus } from "../../src/wire.ts";
-import { CACHES } from "./types";
+import { APPROVALS, CACHES } from "./types";
 
 const pick = (v: string | null | undefined) => v || "default";
 /** The stored value is always a choice, even one the list no longer offers. */
@@ -106,6 +106,25 @@ export default function Models() {
               <option value="on">on</option>
             </select>
             <small>spec, plan, code, review, gates; old features wait while it is off</small>
+          </label>
+          <label className="inline">
+            Tool approval
+            <select
+              aria-label="Tool approval"
+              value={data.approval}
+              disabled={!!busy}
+              onChange={(e) => run(`/settings approval ${e.target.value}`, "approval")}
+            >
+              {APPROVALS.map((a) => (
+                <option key={a.mode} value={a.mode}>
+                  {a.mode}
+                </option>
+              ))}
+            </select>
+            <small>
+              the chat's developer asks you before:{" "}
+              {APPROVALS.find((a) => a.mode === data.approval)?.asks}
+            </small>
           </label>
         </>
       )}

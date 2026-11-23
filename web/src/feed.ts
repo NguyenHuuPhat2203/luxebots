@@ -7,6 +7,7 @@ import type {
   TraceInput,
 } from "../../src/wire.ts";
 import { call } from "./api.ts";
+import { oneLine, slipId, toolOf } from "./asks.ts";
 import { type AgentInput, FEEDS, type ResultInput, type TaskInput, type Trace } from "./types.ts";
 
 /** Which subagents are lit in the team strip. */
@@ -101,12 +102,23 @@ export const resets = (batch: readonly ChannelMsg[]): Set<string> =>
   new Set(batch.filter((m) => m.type === "reset").map((m) => m.feature_id));
 
 /** The transcript after a batch of live messages: a `reset` forgets that channel's lines;
- *  `state` and `decision` only drive the feature list and the office, they are no lines. */
+ *  `state` and `decision` only drive the feature list and the office, they are no lines. A tool slip is no line either
+ *  (it lives only while its call waits, and the log never has it), and a change slip put up again as it was (a turn
+ *  ended) is not a second line, as the log keeps it once. */
 export function applyBatch(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   const gone = resets(batch);
+  const again = (m: AskMsg) =>
+    m.kind === "change" &&
+    prev.some((p) => p.type === "ask" && slipId(p) === slipId(m) && p.text === m.text);
   return merge(
     gone.size ? prev.filter((m) => !gone.has(m.feature_id)) : prev,
-    batch.filter((m) => m.type !== "reset" && m.type !== "state" && m.type !== "decision"),
+    batch.filter(
+      (m) =>
+        m.type !== "reset" &&
+        m.type !== "state" &&
+        m.type !== "decision" &&
+        !(m.type === "ask" && (m.kind === "tool" || again(m))),
+    ),
   );
 }
 
@@ -248,14 +260,12 @@ export const PENDING_HEAD = "Memory (kept if you approve):";
 
 export type Item = ChannelMsg | Run;
 /** What the open chat shows, read off the transcript (`chatView`):
- *  - `asks`: the live slip of every feature waiting at a gate, whichever chat is open;
  *  - `items`: the chat's lines in order, with each feature run of this chat slotted in by row id;
  *  - `slips`: the texts of this chat's gate slips (a run's result equal to one is shown by the slip);
  *  - `steps`, `results`, `tasks`, `activity`: the subagents (see `subagents`);
  *  - `turnCalls`, `turnResult`: the developer's current turn (after the last human line), whose Agent calls fan out in parallel;
  *  - `leadBusy`: the developer is streaming or a subagent runs. */
 export interface ChatView {
-  asks: { f: FeatureSummary; ask: AskMsg }[];
   items: Item[];
   slips: Set<string>;
   steps: Map<string, Trace[]>;
@@ -272,16 +282,6 @@ export function chatView(
   features: readonly FeatureSummary[],
   selected: string,
 ): ChatView {
-  const asks = features.flatMap((f) => {
-    const w = f.waiting;
-    const ask =
-      w &&
-      msgs.findLast(
-        (m): m is AskMsg =>
-          m.type === "ask" && m.feature_id === f.id && m.gate === w.gate && m.task_id === w.task_id,
-      );
-    return ask ? [{ f, ask }] : [];
-  });
   const shown = msgs.filter((m) => m.feature_id === selected);
   const { steps, results, tasks, top, activity } = subagents(shown);
   const fids = ownedFeatures(features, selected);
@@ -313,7 +313,7 @@ export function chatView(
   const leadBusy =
     (last?.type === "trace" && last.role === "software-engineer" && last.kind === "delta") ||
     Object.values(activity).includes("running");
-  return { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy };
+  return { items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy };
 }
 
 /** The bell's tabs: what needs the human, what is for their information, what is done. */
@@ -321,7 +321,7 @@ export type BellTab = "need" | "info" | "done";
 /** What a bell row opens, as data (Bell does it): a gate's slip, a chat (`ack`: a stopped feature, remembered as opened),
  *  the Connections tab of Settings. */
 export type BellOpen =
-  | { kind: "gate"; feature: FeatureSummary }
+  | { kind: "ask"; id: string; chat: string | null }
   | { kind: "chat"; chat: string | null; ack?: string }
   | { kind: "connections" };
 /** One line of the bell. `when` is a unix time (shown as how long ago) or a fixed word. */
@@ -356,21 +356,44 @@ export const ack = (acked: readonly string[], id: string) =>
  *  stopped features opened once. Pure: Bell keeps the state and draws the rows. */
 export function bellRows(p: {
   features: readonly FeatureSummary[];
+  asks: readonly AskMsg[];
   notes: readonly Note[];
   conns: Connections | null;
   seen: number;
   acked: readonly string[];
 }): Record<BellTab, BellRow[]> {
-  const name = (f: FeatureSummary) =>
-    [f.title, f.id, f.waiting?.task_id].filter(Boolean).join(" · ");
-  const gate = (f: FeatureSummary): BellRow => ({
-    key: f.id,
-    head: `Waiting for you: the ${f.waiting?.gate} gate`,
-    sub: name(f),
-    when: "gate",
-    fresh: true,
-    open: { kind: "gate", feature: f },
-  });
+  const name = (f: FeatureSummary) => [f.title, f.id].filter(Boolean).join(" · ");
+  const slip = (a: AskMsg): BellRow => {
+    const f = p.features.find((x) => x.id === a.feature_id);
+    const tool = toolOf(a);
+    const id = slipId(a);
+    if (tool)
+      return {
+        key: id,
+        head: `Waiting for you: allow ${tool.tool}?`,
+        sub: oneLine(tool.detail).line,
+        when: "tool",
+        fresh: true,
+        open: { kind: "ask", id, chat: a.feature_id },
+      };
+    if (a.kind === "change")
+      return {
+        key: id,
+        head: "Waiting for you: changes to keep",
+        sub: a.text.split("\n")[0],
+        when: "change",
+        fresh: true,
+        open: { kind: "ask", id, chat: a.feature_id },
+      };
+    return {
+      key: id,
+      head: `Waiting for you: the ${a.gate} gate`,
+      sub: [f?.title, a.feature_id, a.task_id].filter(Boolean).join(" · "),
+      when: "gate",
+      fresh: true,
+      open: { kind: "ask", id, chat: f?.chat ?? null },
+    };
+  };
   const stopped = (f: FeatureSummary, fresh: boolean): BellRow => ({
     key: f.id,
     head: `Stopped: ${f.halted}`,
@@ -405,7 +428,7 @@ export function bellRows(p: {
   const halted = p.features.filter((f) => f.state === "halted");
   return {
     need: [
-      ...p.features.filter((f) => f.waiting).map(gate),
+      ...p.asks.map(slip),
       ...requests,
       ...halted.filter((f) => !p.acked.includes(f.id)).map((f) => stopped(f, true)),
     ],

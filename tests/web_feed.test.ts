@@ -306,29 +306,6 @@ test("test_a_run_without_a_result_is_done_when_its_feature_waits_or_deployed_and
   assert.deepEqual(ends([H]), { H: false }); // a feature the chat does not own has no run drawn
 });
 
-test("test_chat_view_pairs_a_waiting_feature_with_its_newest_matching_ask", () => {
-  const msgs: ChannelMsg[] = [
-    asking(1, "F", "plan", "old plan"),
-    asking(2, "F", "plan", "new plan"),
-    asking(3, "F", "change", "a change", "T1"),
-  ];
-  const waiting = (gate: string, task_id: string | null) =>
-    feature("F", { waiting: { gate, task_id } });
-  const plan = chatView(msgs, [waiting("plan", null)], "");
-  assert.deepEqual(
-    plan.asks.map((a) => a.ask.text),
-    ["new plan"],
-  );
-  const change = chatView(msgs, [waiting("change", "T1")], "");
-  assert.deepEqual(
-    change.asks.map((a) => a.ask.text),
-    ["a change"],
-  );
-  // a gate whose ask was never seen has no slip
-  assert.deepEqual(chatView(msgs, [waiting("spec", null)], "").asks, []);
-  assert.deepEqual(chatView(msgs, [feature("F")], "").asks, []);
-});
-
 test("test_chat_view_slips_are_the_gate_texts_without_the_memory_tail", () => {
   const msgs: ChannelMsg[] = [
     asking(1, "F", "plan", "the plan\n\nMemory (kept if you approve):\n- a fact"),

@@ -1,0 +1,146 @@
+// The slips waiting for the human, as data: pure, no React and no DOM, so node checks it (tests/web_asks.test.ts).
+// A slip is an `ask` message of kind `gate` (a feature's gate), `change` (what a chat's developer left) or `tool` (a call
+// waiting to run); the server's list of them is `GET /api/asks`, and the stream says when it changed.
+import type {
+  AskKind,
+  AskMsg,
+  AsksBody,
+  ChangeData,
+  ChannelMsg,
+  ToolData,
+} from "../../src/wire.ts";
+import { call } from "./api.ts";
+
+/** What names one slip: its channel and its key (a key is unique only inside its channel). */
+export const slipId = (a: Pick<AskMsg, "feature_id" | "key">) => `${a.feature_id}|${a.key}`;
+
+/** The list after a batch of live messages: an `ask` puts its slip up (one of the same key is replaced where it stood), a
+ *  `decision` takes it down, a `reset` takes down every slip of that channel. The server's list is the truth
+ *  (`fetchAsks`, asked again when `touchesAsks` says so); this only makes the page quick. */
+export function applyAsks(prev: readonly AskMsg[], batch: readonly ChannelMsg[]): AskMsg[] {
+  let out = [...prev];
+  for (const m of batch) {
+    if (m.type === "ask") {
+      const at = out.findIndex((a) => slipId(a) === slipId(m));
+      if (at < 0) out.push(m);
+      else out[at] = m;
+    } else if (m.type === "decision") out = out.filter((a) => slipId(a) !== slipId(m));
+    else if (m.type === "reset") out = out.filter((a) => a.feature_id !== m.feature_id);
+  }
+  return out;
+}
+
+/** Whether a batch may have changed the list in a way `applyAsks` cannot see (a feature that halts loses its gates
+ *  without a `decision`): the page asks the server again. */
+export const touchesAsks = (batch: readonly ChannelMsg[]) =>
+  batch.some(
+    (m) => m.type === "ask" || m.type === "decision" || m.type === "reset" || m.type === "state",
+  );
+
+/** `GET /api/asks`, or null when the server did not give a list (the page keeps what it had). */
+export async function fetchAsks(get: typeof fetch = fetch): Promise<AskMsg[] | null> {
+  const r = await call<AsksBody>("/api/asks", undefined, get);
+  return r.ok && Array.isArray(r.body.asks) ? r.body.asks : null;
+}
+
+const FIRST: Record<AskKind, number> = { tool: 0, change: 1, gate: 2 };
+
+/** The slips the open chat puts in front of the human, the one to answer first before the rest (the order `/approve`
+ *  answers in): its own tool calls, its change, then every feature's gate, whichever chat is open. A change or a tool
+ *  call of another chat waits there (the bell lists it). */
+export const shown = (asks: readonly AskMsg[], chat: string): AskMsg[] =>
+  asks
+    .filter((a) => a.kind === "gate" || a.feature_id === chat)
+    .sort((a, b) => FIRST[a.kind] - FIRST[b.kind]);
+
+/** The slip in front: the one the bell opened (`front`, a `slipId`), else the first. */
+export const frontOf = (list: readonly AskMsg[], front: string): AskMsg | undefined =>
+  list.find((a) => slipId(a) === front) ?? list[0];
+
+/** What a slip asks, as the title of its card. */
+const TITLE: Record<string, string> = {
+  spec: "Spec ready",
+  plan: "Plan ready",
+  change: "Change ready to merge",
+  bugs: "Bugs found: confirm classification",
+  done: "All passed: deploy?",
+};
+export const slipTitle = (kind: AskKind, gate: string) =>
+  kind === "tool"
+    ? "Allow this tool call?"
+    : kind === "change"
+      ? "Keep these changes?"
+      : (TITLE[gate] ?? "Your decision is needed");
+
+/** The `data` of a change slip (null when the slip is not one or carries none). */
+export const changeOf = (a: AskMsg) =>
+  a.kind === "change" ? ((a.data ?? null) as ChangeData | null) : null;
+/** The `data` of a tool slip. */
+export const toolOf = (a: AskMsg) =>
+  a.kind === "tool" ? ((a.data ?? null) as ToolData | null) : null;
+
+/** A call's detail as one line: its first non-empty line, cut at `max`; `more` when there is more of it. */
+export function oneLine(detail: string, max = 120): { line: string; more: boolean } {
+  const lines = detail.split("\n").filter((l) => l.trim());
+  const first = (lines[0] ?? "").trim();
+  const cut = first.length > max;
+  return { line: cut ? `${first.slice(0, max - 1)}…` : first, more: cut || lines.length > 1 };
+}
+
+/** How a check of the last round stands, in words (never colour alone). */
+export const checkLine = (c: ChangeData["checks"][number]) =>
+  `${c.name}: ${c.ok === true ? "passed" : c.ok === false ? "failed" : "not run"}`;
+
+/** The checks line of a change slip. */
+export const checksNote = (d: ChangeData) =>
+  d.rounds === 0 || d.checks.length === 0 ? "No checks ran on it." : `Checks, round ${d.rounds}:`;
+
+/** One way to answer a slip: `scope` "chat" approves every call of that tool in this chat from now on. */
+export type Choice = { label: string; approve: boolean; scope?: "chat" };
+
+/** The choices of a card, in the order of its list (the Reject or Deny is the last). `edited`: a spec or plan the
+ *  human changed. */
+export function choices(a: AskMsg, edited = false): Choice[] {
+  if (a.kind === "tool") {
+    const tool = toolOf(a)?.tool ?? "this tool";
+    return [
+      { label: "Approve", approve: true },
+      { label: `Approve ${tool} for this chat`, approve: true, scope: "chat" },
+      { label: "Deny", approve: false },
+    ];
+  }
+  return [
+    { label: edited ? "Approve edited" : "Approve", approve: true },
+    { label: "Reject", approve: false },
+  ];
+}
+
+/** Whether a no needs words: a rejected gate or change says what to change; a denied call may say nothing. */
+export const reasonRequired = (a: AskMsg) => a.kind !== "tool";
+
+/** What the screen reader says when a slip comes to the front (`title`: the feature's, for a gate). */
+export const slipSays = (a: AskMsg, title?: string) =>
+  a.kind === "tool"
+    ? `A ${toolOf(a)?.tool ?? "tool"} call is waiting for your approval`
+    : a.kind === "change"
+      ? "Changes are waiting for you to keep or send back"
+      : `${title || a.feature_id}: the ${a.gate} gate is waiting for you`;
+
+/** The placeholder of the box a no opens. */
+export const reasonHint = (a: AskMsg) =>
+  a.kind === "tool"
+    ? "Tell the agent why, or what to do instead (optional; Enter sends, Esc back)"
+    : "What should change? (Enter sends, Esc back)";
+
+/** One answer of the human: `output` = the spec or plan as edited. */
+export type Answer = { approved: boolean; reason: string; output?: object; scope?: "chat" };
+
+/** The body of `POST /api/asks/answer` for an answer to a slip. */
+export const answerBody = (a: AskMsg, r: Answer) => ({
+  channel: a.feature_id,
+  key: a.key,
+  approved: r.approved,
+  reason: r.reason || undefined,
+  output: r.output,
+  scope: r.scope,
+});

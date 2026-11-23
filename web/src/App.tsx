@@ -26,6 +26,7 @@ import Scorecard from "./Scorecard";
 import Search from "./Search";
 import Settings from "./Settings";
 import { lobbyBody, post } from "./api";
+import { type Answer, answerBody, frontOf, shown, slipId, slipSays } from "./asks";
 import Queue, { useQueues } from "./Queue";
 import Jobs from "./Jobs";
 import { agentsOf, jobRows } from "./jobrows";
@@ -34,7 +35,7 @@ import Agents from "./Agents";
 import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
 import TodoPanel from "./TodoPanel";
-import type { AskMsg, FeatureSummary, StatusBody } from "../../src/wire.ts";
+import type { AskMsg, StatusBody } from "../../src/wire.ts";
 import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
 import "./dock.css";
@@ -61,6 +62,8 @@ export default function App(p: { status: StatusBody | null }) {
     load,
     notify,
     loadConns,
+    asks,
+    refreshAsks,
   } = useFeed(p.status);
   // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads.
   const [selected, setSelected] = useState(() => localStorage.getItem("chat") ?? "");
@@ -69,11 +72,11 @@ export default function App(p: { status: StatusBody | null }) {
     setSelected(
       `web:${Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("")}`,
     );
-  // The gate picked in the bell: its slip comes to the front, in the chat that owns it.
+  // The slip picked in the bell (a `slipId`): it comes to the front, in the chat that owns it.
   const [front, setFront] = useState("");
-  const openGate = useCallback((f: FeatureSummary) => {
-    setFront(f.id);
-    if (f.chat !== null) setSelected(f.chat);
+  const openAsk = useCallback((id: string, chat: string | null) => {
+    setFront(id);
+    if (chat !== null) setSelected(chat);
   }, []);
   // A search hit: its chat opens; once its line is on screen (collapsed cards have none) it scrolls into view and flashes.
   const [jump, setJump] = useState<{ id: number } | null>(null);
@@ -142,22 +145,24 @@ export default function App(p: { status: StatusBody | null }) {
   };
 
   useEffect(() => load(selected), [selected, load]);
+  // The slips come from the server's list, asked again when the chat changes (the stream may have missed one).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the chat changes, whatever it reads
+  useEffect(() => void refreshAsks(), [selected, refreshAsks]);
 
-  // Gates: any feature waiting on a human pins its slip at the top of the chat, whichever channel is open.
+  // Slips: whatever waits on the human is pinned at the top of the chat (a feature's gate whichever chat is open, a
+  // change or a tool call in its own chat); the bell lists them all. Features waiting at a gate still tell the composer.
   const waiting = useMemo(() => features.filter((f) => f.waiting), [features]);
   useEffect(() => {
-    for (const f of waiting) load(f.id);
-  }, [waiting, load]);
-  useEffect(() => {
-    document.title = waiting.length ? `(${waiting.length}) luxebots` : "luxebots";
-  }, [waiting.length]);
+    document.title = asks.length ? `(${asks.length}) luxebots` : "luxebots";
+  }, [asks.length]);
   // Feature runs: features this chat owns load once; their agent traces become cards placed chronologically among the chat lines.
   const fids = useMemo(() => ownedFeatures(features, selected), [features, selected]);
   useEffect(() => fids.forEach(load), [fids, load]);
 
-  const { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
+  const { items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
     useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
-  const gate = asks.find((g) => g.f.id === front) ?? asks[0];
+  const docked = useMemo(() => shown(asks, selected), [asks, selected]);
+  const slip = frontOf(docked, front);
   // The dock: what runs now, the agent's checklist, the lines sent (Up and Down in the composer).
   const busy = turns.running.has(selected);
   const rows = useMemo(
@@ -175,20 +180,13 @@ export default function App(p: { status: StatusBody | null }) {
   const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
   const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
 
-  /** Null when the server took the decision, else its reason: the slip shows it, and so does a line in the open chat. */
-  const decide =
-    (fid: string, m: AskMsg) => async (approved: boolean, reason: string, output?: object) => {
-      const r = await post(`/api/features/${fid}/decide`, {
-        gate: m.gate,
-        task_id: m.task_id,
-        approved,
-        reason: reason || undefined,
-        output,
-      });
-      if (r.ok) return null;
-      local(r.error);
-      return r.error;
-    };
+  /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. */
+  const answer = (m: AskMsg) => async (a: Answer) => {
+    const r = await post("/api/asks/answer", answerBody(m, a));
+    if (r.ok) return null;
+    local(r.error);
+    return r.error;
+  };
 
   // Local-only feedback (never persisted): e.g. a 409 from the server.
   const local = (text: string) => notify(selected, text);
@@ -356,9 +354,10 @@ export default function App(p: { status: StatusBody | null }) {
             <Bell
               notes={notes}
               features={features}
+              asks={asks}
               selected={selected}
               onChat={setSelected}
-              onGate={openGate}
+              onAsk={openAsk}
               conns={conns}
               setSheet={setSheet}
             />
@@ -370,23 +369,18 @@ export default function App(p: { status: StatusBody | null }) {
             onNew={newChat}
             onSend={send}
           />
-          {gate && (
+          {slip && (
             <div className="gate-dock">
               <AskCard
-                key={gate.ask.id}
-                fid={gate.f.id}
-                gate={gate.ask.gate}
-                text={gate.ask.text}
-                data={gate.ask.data}
+                key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
+                ask={slip}
                 composerBusy={composerBusy}
-                onDecide={decide(gate.f.id, gate.ask)}
+                onAnswer={answer(slip)}
               />
             </div>
           )}
           <p className="sr-only" role="status">
-            {gate
-              ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you`
-              : ""}
+            {slip ? slipSays(slip, features.find((f) => f.id === slip.feature_id)?.title) : ""}
           </p>
           <Log
             key={selected}
