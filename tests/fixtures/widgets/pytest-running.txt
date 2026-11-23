@@ -1,0 +1,10 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.4, pytest-8.2.0, pluggy-1.5.0
+rootdir: D:\Work\hrst-ai-multi-agent-coding
+collected 125 items
+
+tests/test_domain.py::test_role_names PASSED                             [  0%]
+tests/test_domain.py::test_gate_order PASSED                             [  1%]
+tests/test_brain.py::test_fake_brain_replies FAILED                      [  2%]
+tests/test_brain.py::test_retry SKIPPED (needs network)                  [  3%]
+tests/test_brain.py::test_stream PASSED                                  [ 45%]

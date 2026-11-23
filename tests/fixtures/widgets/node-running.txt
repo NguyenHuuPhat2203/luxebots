@@ -1,0 +1,7 @@
+✔ isAbort is true for an aborted signal's default reason and for a named AbortError, false otherwise (2.8933ms)
+✔ isAbort is true for a wait aborted with a custom reason (the error is still an AbortError) (2.1395ms)
+✔ sleep waits then resolves, and rejects with an abort error when its signal aborts (7.3978ms)
+✔ abortable passes the value through and rejects with an abort error once the signal aborts (1.6378ms)
+✔ timeout returns the value in time and throws a TimeoutError past the limit (13.3099ms)
+✔ a Lock lets one holder in at a time, in arrival order (42.8315ms)
+✔ a Lock is released when its function throws (1.3985ms)

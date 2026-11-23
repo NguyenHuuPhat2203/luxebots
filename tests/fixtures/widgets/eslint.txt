@@ -1,0 +1,10 @@
+
+D:\app\src\index.js
+  3:7   error    'unused' is assigned a value but never used  no-unused-vars
+  9:1   warning  Unexpected console statement                 no-console
+
+D:\app\src\util.js
+  1:10  error    'x' is defined but never used                no-unused-vars
+
+✖ 3 problems (2 errors, 1 warning)
+  1 error and 0 warnings potentially fixable with the `--fix` option.

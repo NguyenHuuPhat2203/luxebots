@@ -1,0 +1,14 @@
+============================= test session starts =============================
+collected 125 items
+
+tests/test_domain.py::test_role_names PASSED                             [  0%]
+tests/test_brain.py::test_fake_brain_replies FAILED                      [  2%]
+tests/test_brain.py::test_retry SKIPPED (needs network)                  [  3%]
+tests/test_brain.py::test_stream PASSED                                  [100%]
+
+=================================== FAILURES ===================================
+___________________________ test_fake_brain_replies ____________________________
+E   assert 1 == 2
+=========================== short test summary info ============================
+FAILED tests/test_brain.py::test_fake_brain_replies - assert 1 == 2
+================== 3 failed, 120 passed, 2 skipped in 4.20s ===================

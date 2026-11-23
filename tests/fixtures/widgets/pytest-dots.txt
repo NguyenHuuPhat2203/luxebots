@@ -1,0 +1,7 @@
+============================= test session starts =============================
+collected 10 items
+
+tests/test_domain.py ....                                                [ 40%]
+tests/test_brain.py .F..s.                                               [100%]
+
+============= 1 failed, 8 passed, 1 skipped in 0.52s =============

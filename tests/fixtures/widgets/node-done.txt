@@ -1,0 +1,23 @@
+✔ isAbort is true for an aborted signal's default reason and for a named AbortError, false otherwise (2.8933ms)
+✔ isAbort is true for a wait aborted with a custom reason (the error is still an AbortError) (2.1395ms)
+✔ sleep waits then resolves, and rejects with an abort error when its signal aborts (7.3978ms)
+✔ abortable passes the value through and rejects with an abort error once the signal aborts (1.6378ms)
+✔ timeout returns the value in time and throws a TimeoutError past the limit (13.3099ms)
+✔ a Lock lets one holder in at a time, in arrival order (42.8315ms)
+✔ a Lock is released when its function throws (1.3985ms)
+✔ a Queue hands items out in order, and get waits for a later put (0.9785ms)
+✔ a Queue get that is aborted throws an abort error and takes no item (0.9482ms)
+✔ an Event wakes every waiter on set, stays set, and wait can be aborted (1.0855ms)
+✔ spawn runs fn with a signal; abort makes a fn that honours it reject with an abort error (1.1366ms)
+✔ spawn resolves with fn's value and reports done (0.8908ms)
+✔ test_an_inner_layer_never_imports_an_outer_one (23.5604ms)
+✔ cli.ts is in the ui layer: it may import ui and every inner layer, and inner modules may not import it (2.4524ms)
+✔ the import scan sees static, type, re-export, side-effect and dynamic imports, multi-line too (1.2623ms)
+ℹ tests 15
+ℹ suites 0
+ℹ pass 15
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1452.7905

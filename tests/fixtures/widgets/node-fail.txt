@@ -1,0 +1,20 @@
+▶ Lock
+  ✔ lets one holder in at a time (36.1625ms)
+  ✖ is released when its function throws (1.4905ms)
+  ﹣ waits for a slow holder (0.3ms) # SKIP
+✖ Lock (40.2ms)
+✔ a Queue hands items out in order (0.9866ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 2
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 61.2
+
+✖ failing tests:
+
+test at tests/aio.test.ts:20:3
+✖ is released when its function throws (1.4905ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal

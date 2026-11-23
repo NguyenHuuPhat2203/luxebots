@@ -1,0 +1,4 @@
+npm notice run npx
+npm notice run tsc --noEmit --strict --ignoreConfig --pretty false D:/tmp/w2/bad.ts
+../../tmp/w2/bad.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.
+../../tmp/w2/bad.ts(2,19): error TS7006: Parameter 'b' implicitly has an 'any' type.

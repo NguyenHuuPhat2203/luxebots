@@ -1,0 +1,13 @@
+
+> luxebots-web@0.0.0 build
+> vite build
+
+vite v7.1.4 building for production...
+transforming...
+✓ 342 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.46 kB │ gzip:   0.30 kB
+dist/assets/index-DiwrgTda.css   18.20 kB │ gzip:   4.10 kB
+dist/assets/index-BmOfoG4t.js   612.45 kB │ gzip: 190.88 kB
+✓ built in 3.41s
