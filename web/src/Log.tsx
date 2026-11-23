@@ -1,59 +1,60 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import Activity from "./Activity";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AgentCard from "./AgentCard";
-import { type ChatView, groupEntries, isGroup, turnRunning } from "./feed";
+import { entries as toEntries, rowIndex, spoken } from "./blocks";
+import BlockView from "./blocks/BlockView";
+import { ExpandProvider, useExpandApi } from "./blocks/Frame";
+import { ReadGroupView } from "./blocks/read";
+import ThoughtView from "./blocks/Thought";
+import { type ChatView, turnRunning } from "./feed";
 import FeatureRun from "./FeatureRun";
 import GateRecord from "./GateRecord";
 import Icon from "./Icon";
 import Rail from "./Rail";
 import { linkify, type Subscribe } from "./shared";
 import Transcript, { Prose } from "./Transcript";
-import type { ChannelMsg } from "../../src/wire.ts";
 import { FEEDS } from "./types";
 import "./transcript.css";
-
-/** What a screen reader is told of a new message: the developer's finished words and results, and notes. */
-const spoken = (m: ChannelMsg) =>
-  m.type === "notify"
-    ? m.text
-    : m.type === "trace" && !m.parent && (m.kind === "text" || m.kind === "result")
-      ? `${m.role}: ${m.text}`
-      : undefined;
 
 /** A note that reports a failure is drawn in the danger colour. */
 const FAILURE = /\b(error|failed|failure|could not|cannot|denied|unauthori[sz]ed)\b/i;
 
+type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & {
+  chat: string;
+  subscribe: Subscribe;
+  jump: { id: number } | null;
+  onJumped: () => void;
+  running: boolean;
+};
+
 /** The open chat's transcript, one element per entry (App keys it by chat, so a chat switch starts it afresh): prose, the
- *  human's bubbles, groups of steps (`groupEntries`), cards. It keeps to the bottom while new lines arrive, unless the human
- *  scrolled up; a line the human just sent brings it back to the bottom. `jump` (a row id from a search hit or the running
- *  strip) scrolls to that line and flashes it once the line is on screen, then calls `onJumped`: a row inside a group lands
- *  on the group, which opens; a row inside a collapsed card has no element. The live group is the last one while `running`
- *  (the chat's turn runs, as the server says) and the turn has no top-level `result`; a turn that ended without one
- *  (stopped, failed) shows its last group as finished. The live region says the messages of `chat` that `subscribe` brings
- *  (the stream, and this page's own notes): history never goes through it, so it is never read out. */
-export default function Log(
-  p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & {
-    chat: string;
-    subscribe: Subscribe;
-    jump: { id: number } | null;
-    onJumped: () => void;
-    running: boolean;
-  },
-) {
+ *  human's bubbles, one block per tool call (`entries`), cards. Ctrl+O opens every block or folds them again (`ExpandProvider`,
+ *  there only while this is on screen). It keeps to the bottom while new lines arrive, unless the human scrolled up; a
+ *  line the human just sent brings it back to the bottom. `jump` (a row id from a search hit or the running strip)
+ *  scrolls to that line and flashes it once the line is on screen, then calls `onJumped`: a row inside a block lands on
+ *  the block, which opens; a row inside a collapsed card has no element. A call is running while `running` (the chat's
+ *  turn runs, as the server says) and the turn has no top-level `result`; a turn that ended without one (stopped,
+ *  failed) shows its open calls as cancelled. The live region says the messages of `chat` that `subscribe` brings (the
+ *  stream, and this page's own notes): history never goes through it, so it is never read out. */
+export default function Log(p: Props) {
+  return (
+    <ExpandProvider>
+      <LogBody {...p} />
+    </ExpandProvider>
+  );
+}
+
+function LogBody(p: Props) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const { items, jump, onJumped } = p;
-  const entries = useMemo(() => groupEntries(items), [items]);
-  const groupOf = useMemo(
-    () =>
-      new Map(
-        entries.flatMap((e) =>
-          isGroup(e) ? e.rows.map((r) => [r.id, e.rows[0].id] as const) : [],
-        ),
-      ),
-    [entries],
+  const { open } = useExpandApi();
+  const live = p.running && turnRunning(items); // a turn the server ended without a `result` (stopped, failed) has no live call
+  const { tasks, results } = p;
+  const entries = useMemo(
+    () => toEntries(items, live, { tasks, results }),
+    [items, live, tasks, results],
   );
-  const live = p.running && turnRunning(items); // a turn the server ended without a `result` (stopped, failed) has no live group
+  const index = useMemo(() => rowIndex(entries), [entries]);
   const last = items[items.length - 1];
   // biome-ignore lint/correctness/useExhaustiveDependencies: the transcript growing, or its last line changing, is the trigger; the effect reads neither
   useLayoutEffect(() => {
@@ -61,12 +62,14 @@ export default function Log(
     const el = log.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [items.length, last]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump` and the groups
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump` and the index
   useEffect(() => {
-    const row = jump && (groupOf.get(jump.id) ?? jump.id);
+    const hit = jump && index.get(jump.id);
+    const row = jump && (hit?.at ?? jump.id);
     const el =
       row !== undefined && log.current?.querySelector<HTMLElement>(`:scope > [data-row="${row}"]`);
     if (!el) return;
+    if (hit) open(...hit.keys);
     stick.current = false;
     el.scrollIntoView({ block: "center" });
     el.classList.add("flash");
@@ -116,36 +119,40 @@ export default function Log(
           }}
         >
           {entries.map((m, i) => {
-            if (isGroup(m)) {
-              return (
-                <Activity
-                  key={m.key}
-                  group={m}
-                  live={live && i === entries.length - 1}
-                  reveal={
-                    jump && m.rows[0].id !== undefined && groupOf.get(jump.id) === m.rows[0].id
-                      ? jump.id
-                      : undefined
-                  }
-                />
-              );
-            }
             if ("rows" in m) {
               speaker = "";
               return <FeatureRun key={m.key} run={m} slips={p.slips} />;
             }
+            if (m.type === "block") return <BlockView key={m.key} b={m} />;
+            if (m.type === "reads") {
+              return (
+                <div key={m.key} className="blk-wrap" data-row={m.blocks[0].row.id}>
+                  <ReadGroupView blocks={m.blocks} />
+                </div>
+              );
+            }
+            if (m.type === "tasks") {
+              // each call is a card until the Task block replaces it
+              return (
+                <Fragment key={m.key}>
+                  {m.blocks.map((b) =>
+                    b.use ? (
+                      <AgentCard
+                        key={b.key}
+                        call={b.use}
+                        steps={p.steps.get(b.call) ?? []}
+                        task={p.tasks.get(b.call)}
+                        result={p.results.get(b.call)}
+                      />
+                    ) : (
+                      <BlockView key={b.key} b={b} />
+                    ),
+                  )}
+                </Fragment>
+              );
+            }
+            if (m.type === "thought") return <ThoughtView key={m.key} t={m} />;
             if (m.type === "trace") {
-              if (m.kind === "tool_use" && m.tool === "Agent" && m.call) {
-                return (
-                  <AgentCard
-                    key={m.id ?? m.call}
-                    call={m}
-                    steps={p.steps.get(m.call) ?? []}
-                    task={p.tasks.get(m.call)}
-                    result={p.results.get(m.call)}
-                  />
-                );
-              }
               if (m.kind === "text" || (m.kind === "delta" && !m.tool)) {
                 const head = speaker !== m.role;
                 speaker = m.role;

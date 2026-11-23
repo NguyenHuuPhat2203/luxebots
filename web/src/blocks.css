@@ -1,0 +1,81 @@
+/* tool blocks: TUI frames drawn in text (ASCII), one block per call; the border takes the call's state. No gold (that is the
+   human side), no bold: the gate slip is the one bold element. */
+.blk-wrap { margin: var(--s-2) 0; min-width: 0; }
+.blk { --bc: var(--border2); min-width: 0; color: var(--muted); background: var(--wash, transparent); font: var(--t-mono)/1.45 var(--mono); }
+.blk.st-pending, .blk.st-running { --bc: var(--muted); }
+.blk.st-running { --wash: color-mix(in srgb, var(--fg) 3%, transparent); }
+.blk.st-failed { --bc: var(--danger); --wash: color-mix(in srgb, var(--danger) 6%, transparent); }
+.blk.st-warning { --bc: var(--warning); }
+.blk.st-cancelled { --bc: var(--dim); }
+.blk .fg { color: var(--fg); }
+.blk .muted { color: var(--muted); }
+.blk .dim { padding-left: 0; color: var(--dim); font: inherit; } /* the page's own `.dim` is a padded line of its own */
+
+/* bars: `+--- label -----+`, the dashes run to the edge and are cut there; the sides are 1px lines under the `+` */
+.bar { display: flex; overflow: hidden; white-space: pre; color: var(--bc); }
+.bar-label { flex: 0 1 auto; min-width: 0; overflow: hidden; padding-right: 1ch; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.bar-fill { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.bar-body { margin: 0 .5ch; padding: 0 1ch; border-left: 1px solid var(--bc); border-right: 1px solid var(--bc); }
+
+/* marks: state, or the tool's own once done */
+.gl { white-space: nowrap; color: var(--muted); }
+.gl.done { color: var(--success); }
+.gl.failed { color: var(--danger); }
+.gl.warning { color: var(--warning); }
+.gl.pending, .gl.cancelled { color: var(--dim); }
+.gl.tool { color: var(--muted); }
+
+/* rows */
+.ln { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ln.cmd { color: var(--fg); }
+.ln.cmd .sym { color: var(--muted); }
+.ln.dim { color: var(--dim); }
+.ln.err, .err .ln { color: var(--danger); }
+.err.indent { padding-left: 2ch; }
+.blk .add { color: var(--success); }
+.blk .del { color: var(--danger); }
+.d-add { color: var(--success); }
+.d-del { color: var(--danger); }
+.d-ctx { color: var(--muted); }
+.d-hunk { color: var(--dim); }
+.code-row { display: flex; gap: 1ch; }
+.gut { flex: none; text-align: right; color: var(--dim); user-select: none; }
+.code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
+
+/* no frame: a status line, then a tree */
+.plain-head { color: var(--fg); overflow-wrap: anywhere; }
+.tree { display: flex; }
+.tree .lead { flex: none; white-space: pre; color: var(--dim); }
+.tree-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.tree.dim { color: var(--dim); }
+.group .tree { padding-left: 3ch; }
+.group-code { margin: 0 0 var(--s-1) 3ch; padding-left: 1ch; border-left: 1px solid var(--border); }
+
+/* the cut mark and the buttons that look like text */
+.blk .more, .blk .more:hover:not(:disabled), .blk .more:active:not(:disabled),
+.blk .row-toggle, .blk .row-toggle:hover:not(:disabled), .blk .row-toggle:active:not(:disabled) { height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.blk .more { display: block; color: var(--dim); }
+.blk .more:hover:not(:disabled) { color: var(--muted); }
+.blk .row-toggle { display: inline; max-width: 100%; overflow-wrap: anywhere; }
+.blk .row-toggle:hover:not(:disabled) { color: var(--fg); }
+.blk .row-toggle.params { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.blk .params.open { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* what a known CLI's output says */
+.job-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-label { color: var(--dim); }
+.job-bar .on { color: var(--muted); }
+.job-bar .off { color: var(--dim); }
+.job-stage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+
+/* the model's thinking: grey italics while it streams, one folded line after */
+.thought { margin: var(--s-2) 0; color: var(--muted); font: var(--t-label)/1.5 var(--sans); }
+.th-text { padding-left: var(--s-3); border-left: 1px solid var(--border2); color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thought.live .th-text { color: var(--dim); }
+.thought button.th-head, .thought button.th-head:hover:not(:disabled), .thought button.th-head:active:not(:disabled) { display: inline-flex; gap: 4px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: var(--muted); cursor: pointer; }
+.thought button.th-head:hover:not(:disabled) { color: var(--fg); }
+span.th-head { color: var(--dim); }
+.th-arrow { display: inline-block; transition: transform var(--m-out) var(--m-ease); }
+.th-head[aria-expanded=true] .th-arrow { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .th-arrow { transition: none; } }
+.bar-label.meta { color: var(--dim); }

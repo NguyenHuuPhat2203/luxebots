@@ -1,4 +1,4 @@
-/* transcript: the agents' prose has no box; steps fold into one muted "Worked for" row; the human's words are a gold-tinted bubble */
+/* transcript: the agents' prose has no box; tool calls are blocks (blocks.css); the human's words are a gold-tinted bubble */
 .log-wrap { flex: 1; min-height: 0; display: flex; }
 .log { position: relative; flex: 1; min-width: 0; overflow-y: auto; padding: var(--s-3) var(--s-4) var(--s-5); font: var(--t-prose)/1.625 var(--sans); }
 .line { white-space: pre-wrap; word-break: break-word; margin: 2px 0; }
@@ -34,42 +34,6 @@
 .turn-end { margin: var(--s-1) 0 var(--s-3); color: var(--muted); font: var(--t-meta)/1.4 var(--sans); }
 .turn-end.err { color: var(--danger); font-size: var(--t-label); white-space: pre-wrap; }
 .turn-end .icon { margin-right: 4px; }
-
-/* a group of steps: one row, "Worked for 48s >" with chips; a running one has a spinner and the step in progress */
-.act { margin: var(--s-2) 0; }
-.act-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; width: 100%; height: auto; min-height: 24px; padding: 2px 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); font: var(--t-ui)/20px var(--sans); text-align: left; }
-.act-head:hover:not(:disabled) { background: transparent; color: var(--fg); }
-.act-head:active:not(:disabled) { transform: none; }
-.act-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.act-head > .icon { flex: none; transition: transform var(--m-out) var(--m-ease); }
-.act-head[aria-expanded=true] > .act-label + .icon { transform: rotate(90deg); }
-.act-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip-bg); color: var(--prose); font: var(--t-label)/20px var(--sans); white-space: nowrap; }
-.act-more { color: var(--dim); font: var(--t-label)/20px var(--sans); }
-.act-steps { margin: 2px 0 var(--s-2) 7px; padding-left: var(--s-3); border-left: 1px solid var(--border); font: var(--t-label)/1.6 var(--mono); max-height: 360px; overflow-y: auto; }
-.tool { color: var(--muted); margin: 2px 0; font: var(--t-label)/1.5 var(--mono); transition: color var(--m-out) var(--m-ease); }
-@media (hover: hover) { .tool:hover { color: var(--fg); transition-duration: var(--m-in); } }
-.tool b { color: var(--fg); font-weight: 500; }
-/* a line that opens on click is a button that looks like its line */
-.line-toggle, .line-toggle:hover:not(:disabled), .line-toggle:active:not(:disabled) { display: inline; max-width: 100%; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: inherit; text-align: left; white-space: inherit; cursor: pointer; }
-.tool .line-toggle:not(.open) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool pre { margin: var(--s-2) 0 var(--s-2) 20px; padding: var(--s-2) var(--s-3); background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--muted); overflow-x: auto; font: var(--t-label)/1.5 var(--mono); }
-.tool.live { color: var(--dim); }
-
-/* diff: a head row `file +N -M` that opens the lines */
-.diff { margin: var(--s-1) 0; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); overflow: hidden; font: var(--t-label)/1.6 var(--mono); }
-.diff-head { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: 0; background: transparent; color: var(--muted); font: inherit; text-align: left; }
-.diff-head:hover:not(:disabled) { background: var(--pill-bg); color: var(--fg); }
-.diff-head:active:not(:disabled) { transform: none; }
-.diff-file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.diff-add { color: var(--add-fg); }
-.diff-del { color: var(--del-fg); }
-.diff-body { max-height: 320px; overflow: auto; border-top: 1px solid var(--border); }
-.diff-body > div { white-space: pre; padding: 0 var(--s-3); min-width: max-content; }
-.diff-body .add { background: var(--add-bg); color: var(--add-fg); }
-.diff-body .del { background: var(--del-bg); color: var(--del-fg); }
-.diff-body .hunk { background: var(--hunk-bg); color: var(--hunk-fg); }
-.diff-body .meta { color: var(--muted); font-weight: 500; background: var(--surface-2); }
-.diff-body .ctx { color: var(--muted); }
 
 /* subagent card and feature run: a compact row, neutral while running */
 .agent { margin: var(--s-2) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); overflow: hidden; font: var(--t-ui)/1.5 var(--sans); }
@@ -110,7 +74,7 @@
 
 .log > .flash { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: color-mix(in srgb, var(--accent) 35%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .log > .flash, .cursor, .dot::after, .spin, .msg.live .md > :last-child::after { animation: none; } .act-head > .icon { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .log > .flash, .cursor, .dot::after, .spin, .msg.live .md > :last-child::after { animation: none; } }
 
 /* Markdown: the agents' prose */
 .md { white-space: normal; overflow-wrap: anywhere; color: var(--prose); font: var(--t-prose)/1.625 var(--sans); }

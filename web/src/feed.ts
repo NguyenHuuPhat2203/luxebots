@@ -1,5 +1,11 @@
 // What the transcript is made of: pure, no React and no DOM, so node checks it (tests/web_feed.test.ts).
-import type { AskMsg, ChannelMsg, Connections, FeatureSummary } from "../../src/wire.ts";
+import type {
+  AskMsg,
+  ChannelMsg,
+  Connections,
+  FeatureSummary,
+  TraceInput,
+} from "../../src/wire.ts";
 import { call } from "./api.ts";
 import { type AgentInput, FEEDS, type ResultInput, type TaskInput, type Trace } from "./types.ts";
 
@@ -62,11 +68,17 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   for (const m of batch) {
     if (m.type === "trace") {
       const flag = m.kind === "delta" ? m.input : null;
+      const think = (o: Trace) =>
+        !!(o.input as TraceInput | null)?.thinking === !!(m.input as TraceInput | null)?.thinking;
       let i = -1;
-      // a tool call's JSON pieces (input.json) extend its block (which has `tool`); text pieces extend a text block
+      // a tool call's JSON pieces (input.json) extend its block (which has `tool`); text pieces extend a text block of
+      // the same kind (the model's thinking and its words are two streams)
       if (m.kind === "delta" && !flag?.start)
-        i = findLast((o) => o.kind === "delta" && !!o.tool === !!flag?.json && same(o, m));
-      else if (m.kind === "text") i = findLast((o) => o.kind === "delta" && !o.tool && same(o, m));
+        i = findLast(
+          (o) => o.kind === "delta" && !!o.tool === !!flag?.json && think(o) && same(o, m),
+        );
+      else if (m.kind === "text")
+        i = findLast((o) => o.kind === "delta" && !o.tool && think(o) && same(o, m));
       else if (m.kind === "tool_use")
         i = findLast((o) => o.kind === "delta" && o.call === m.call && same(o, m));
       else if (m.kind === "task") i = findLast((o) => o.kind === "task" && o.call === m.call);
@@ -414,53 +426,6 @@ export function bellRows(p: {
   };
 }
 
-/** A stretch of tool steps between two pieces of prose, drawn as one "Worked for…" row. */
-export type Group = { type: "group"; key: string; rows: Trace[] };
-/** What the transcript draws, in order: an item, or a group of steps. */
-export type Entry = Item | Group;
-export const isGroup = (e: Entry): e is Group => "type" in e && e.type === "group";
-
-/** A top-level step that belongs to a group: a tool call (not an `Agent` call, which is a card), its result or diff, a
- *  progress line, or a tool call still streaming in. */
-const STEP: Record<string, true> = { tool_use: true, tool_result: true, diff: true, task: true };
-const isStep = (m: Trace) =>
-  !m.parent &&
-  (m.kind === "delta" ? !!m.tool : STEP[m.kind] === true) &&
-  !(m.kind === "tool_use" && m.tool === "Agent" && m.call);
-
-/** The items the transcript shows, with each run of consecutive steps made one `Group`; what no row shows (`state`,
- *  `turn`, quota lines…) is left out, so it never splits a group. */
-export function groupEntries(items: readonly Item[]): Entry[] {
-  const out: Entry[] = [];
-  for (const m of items) {
-    if (!("rows" in m)) {
-      const shows =
-        m.type === "human" || m.type === "notify" || m.type === "ask" || m.type === "trace";
-      if (!shows || (m.type === "trace" && m.kind === "rate_limit")) continue;
-      if (m.type === "trace" && isStep(m)) {
-        const g = out.at(-1);
-        if (g && isGroup(g)) g.rows.push(m);
-        else {
-          // keyed by the nearest earlier entry that has an identity, not by its own first row or an index: those
-          // stream in without an id, then get one, and an open group must not remount
-          const anchor = out.findLast((e) => isGroup(e) || "rows" in e || e.id !== undefined);
-          const prev = !anchor
-            ? "start"
-            : isGroup(anchor)
-              ? `grp-${anchor.key}`
-              : "rows" in anchor
-                ? `run-${anchor.key}`
-                : `id-${anchor.id}`;
-          out.push({ type: "group", key: `g-after-${prev}`, rows: [m] });
-        }
-        continue;
-      }
-    }
-    out.push(m);
-  }
-  return out;
-}
-
 /** Whether the chat's turn is still running as its lines tell: after the last `human` line there are traces and no
  *  top-level `result` (a stopped turn leaves none, so the live `turn` message may overrule this). */
 export function turnRunning(items: readonly Item[]): boolean {
@@ -475,35 +440,6 @@ export function turnRunning(items: readonly Item[]): boolean {
   return seen;
 }
 
-const EDITS: Record<string, true> = {
-  Edit: true,
-  Write: true,
-  MultiEdit: true,
-  NotebookEdit: true,
-  FileChange: true,
-};
-const VERB: Record<string, string> = {
-  Bash: "Running",
-  Read: "Reading",
-  Edit: "Editing",
-  Write: "Writing",
-  MultiEdit: "Editing",
-  NotebookEdit: "Editing",
-  FileChange: "Editing",
-  Grep: "Searching",
-  Glob: "Searching",
-  WebSearch: "Searching",
-  WebFetch: "Fetching",
-  Agent: "Delegating",
-};
-
-/** What a step is doing, as the live row says it: `Running npm test`, `Reading src/a.ts`, `Updating the checklist`. */
-export function stepLabel(tool: string | null | undefined, text: string): string {
-  if (tool === "TodoWrite") return "Updating the checklist";
-  const what = text.split("\n")[0].trim();
-  return `${VERB[tool ?? ""] ?? `Running ${tool ?? "a tool"}`} ${what}`.trim();
-}
-
 /** `file +N −M` of a diff: its file (the `+++` line, `b/` dropped) and the lines it adds and removes. */
 export function diffStat(text: string): { file: string; add: number; del: number } {
   let file = "";
@@ -516,54 +452,4 @@ export function diffStat(text: string): { file: string; add: number; del: number
     else if (l.startsWith("-")) del++;
   }
   return { file: file === "/dev/null" ? "" : file, add, del };
-}
-
-/** A chip of a group's summary: a file edited or a command run. */
-export type Chip = { icon: "file-pen" | "terminal"; label: string; title: string };
-const CHIP_MAX = 3;
-const tail = (path: string) => path.split(/[\\/]/).at(-1) || path;
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-
-/** What a group did, for its collapsed row: its step count, its length in seconds (`at` of the last row minus the first;
- *  unknown for a log without `at`), up to three chips (files edited, then commands run) and how many chips did not fit. */
-export function groupSummary(rows: readonly Trace[]) {
-  const files = new Map<string, Chip>();
-  const cmds = new Map<string, Chip>();
-  let calls = 0;
-  for (const m of rows) {
-    if (m.kind === "tool_use") {
-      calls++;
-      const input = (m.input ?? {}) as Record<string, unknown>;
-      if (EDITS[m.tool ?? ""]) {
-        const path = String(input.file_path ?? input.notebook_path ?? m.text).split("\n")[0];
-        if (path)
-          files.set(tail(path), { icon: "file-pen", label: clip(tail(path), 28), title: path });
-      } else if (m.tool === "Bash") {
-        const cmd = String(input.command ?? m.text)
-          .split("\n")[0]
-          .trim();
-        if (cmd) cmds.set(cmd, { icon: "terminal", label: clip(cmd, 28), title: cmd });
-      }
-    } else if (m.kind === "diff") {
-      const { file } = diffStat(m.text);
-      if (file && !files.has(tail(file)))
-        files.set(tail(file), { icon: "file-pen", label: clip(tail(file), 28), title: file });
-    }
-  }
-  const chips = [...files.values(), ...cmds.values()];
-  const first = rows[0]?.at;
-  const last = rows.at(-1)?.at;
-  return {
-    steps: calls || rows.length,
-    secs: first !== undefined && last !== undefined ? last - first : undefined,
-    chips: chips.slice(0, CHIP_MAX),
-    more: Math.max(0, chips.length - CHIP_MAX),
-  };
-}
-
-/** The collapsed row's words: `Worked for 48s`, or `7 steps` when the group has no length (an old log, or one second). */
-export function workedLabel(s: { steps: number; secs?: number }): string {
-  return s.secs !== undefined && s.secs >= 1
-    ? `Worked for ${fmtSecs(s.secs * 1000)}`
-    : `${s.steps} ${s.steps === 1 ? "step" : "steps"}`;
 }
