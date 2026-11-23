@@ -34,7 +34,12 @@ export async function call<T = Record<string, unknown>>(
 }
 
 /** POST `body` as JSON. */
-export const post = (url: string, body: unknown) => call(url, jsonInit("POST", body));
+export const post = <T = Record<string, unknown>>(url: string, body: unknown) =>
+  call<T>(url, jsonInit("POST", body));
+
+/** How a line reaches a chat whose developer works: `steer` goes into the running turn (it starts one when none runs),
+ *  `follow_up` waits for the turn to end. `id` is the client's own: `delivered` and the transcript's line name it. */
+export type Sending = { kind?: "steer" | "follow_up"; id?: string };
 
 /** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, and its images (`name` stays in the browser). */
 export const lobbyBody = (
@@ -42,9 +47,12 @@ export const lobbyBody = (
   chat: string,
   pick: { model: string; effort: string },
   images: readonly { media_type: string; data: string }[] = [],
+  sending: Sending = {},
 ) => ({
   text,
   chat,
   ...pick,
   ...(images.length && { images: images.map((i) => ({ media_type: i.media_type, data: i.data })) }),
+  ...(sending.kind && { kind: sending.kind }),
+  ...(sending.id && { id: sending.id }),
 });

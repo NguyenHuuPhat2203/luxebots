@@ -22,6 +22,7 @@ import {
   hiddenTabs,
   INBOX,
   MODELS,
+  OPENS,
   ROLES,
   ROUTINES,
   CREW as WEB_CREW,
@@ -101,4 +102,9 @@ test("test_a_custom_agent_never_gets_a_gold_violet_or_status_hue", () => {
       `agent-${i} hue ${h}`,
     );
   }
+});
+
+test("test_steer_is_a_command_that_is_sent_and_never_opens_the_scorecard_while_retro_does", () => {
+  assert.equal(Object.hasOwn(OPENS, "/steer"), false); // `/steer <text>` steers the running turn
+  assert.equal(OPENS["/retro"], "scorecard");
 });

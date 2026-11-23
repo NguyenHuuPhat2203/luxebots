@@ -10,6 +10,7 @@ import {
   choices,
   fetchAsks,
   frontOf,
+  headFeature,
   oneLine,
   reasonRequired,
   shown,
@@ -236,6 +237,21 @@ test("test_the_checks_of_a_change_read_in_words", () => {
   assert.equal(d && checksNote(d), "Checks, round 2:");
   const none = changeOf(change("web:a", 1, { rounds: 0, checks: [] }));
   assert.equal(none && checksNote(none), "No checks ran on it.");
+});
+
+test("test_no_checks_ran_is_said_only_when_no_round_ran", () => {
+  const ran = changeOf(change("web:a", 1, { rounds: 1, checks: [] }));
+  assert.equal(ran && checksNote(ran), "Checks, round 1: none declared.");
+  const none = changeOf(change("web:a", 1, { rounds: 0, checks: [] }));
+  assert.equal(none && checksNote(none), "No checks ran on it.");
+});
+
+test("test_a_slips_head_names_the_feature_only_for_a_gate_of_another_chats_feature", () => {
+  const own = ["F1"];
+  assert.equal(headFeature(gate("F1", "plan"), own), undefined); // this chat's feature
+  assert.equal(headFeature(gate("F2", "plan"), own), "F2"); // docked from another chat
+  assert.equal(headFeature(change("web:a", 1), own), undefined);
+  assert.equal(headFeature(change("web:a", 1), []), undefined);
 });
 
 test("test_the_bell_has_one_row_for_each_slip_waiting_and_opens_the_chat_that_holds_it", () => {

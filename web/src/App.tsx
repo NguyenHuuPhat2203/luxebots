@@ -10,8 +10,11 @@ import { LeadDag } from "./Dag";
 import {
   contextOf,
   EMPTY_QUEUE,
+  gather,
+  lastQueued,
   latestTodos,
   type Pic,
+  type Queued,
   repoName,
   sentLines,
   showProgress,
@@ -25,8 +28,17 @@ import Routines from "./Routines";
 import Scorecard from "./Scorecard";
 import Search from "./Search";
 import Settings from "./Settings";
-import { lobbyBody, post } from "./api";
-import { type Answer, answerBody, frontOf, shown, slipId, slipSays } from "./asks";
+import { lobbyBody, post, type Sending } from "./api";
+import {
+  type Answer,
+  answerBody,
+  frontOf,
+  headFeature,
+  shown,
+  slipId,
+  slipSays,
+  toolOf,
+} from "./asks";
 import Queue, { useQueues } from "./Queue";
 import Jobs from "./Jobs";
 import { agentsOf, jobRows } from "./jobrows";
@@ -35,7 +47,7 @@ import Agents from "./Agents";
 import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
 import TodoPanel from "./TodoPanel";
-import type { AskMsg, StatusBody } from "../../src/wire.ts";
+import type { AskMsg, StatusBody, StopBody, WithdrawBody } from "../../src/wire.ts";
 import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
 import "./dock.css";
@@ -64,6 +76,8 @@ export default function App(p: { status: StatusBody | null }) {
     loadConns,
     asks,
     refreshAsks,
+    marks,
+    markBack,
   } = useFeed(p.status);
   // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads.
   const [selected, setSelected] = useState(() => localStorage.getItem("chat") ?? "");
@@ -180,10 +194,12 @@ export default function App(p: { status: StatusBody | null }) {
   const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
   const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
 
-  /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. */
+  /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. A 409
+   *  says the slip is not there any more (answered elsewhere): the list is asked again. */
   const answer = (m: AskMsg) => async (a: Answer) => {
     const r = await post("/api/asks/answer", answerBody(m, a));
     if (r.ok) return null;
+    if (r.status === 409) refreshAsks();
     local(r.error);
     return r.error;
   };
@@ -193,9 +209,10 @@ export default function App(p: { status: StatusBody | null }) {
 
   // The one door: everything typed goes to the lobby (or, with "/", to the harness). A line that is no command starts a
   // turn when none runs, so the chat is busy from now on, before the server says so (`startTurn`); a refusal takes it back.
-  const deliver = async (text: string, images: Pic[], chat: string) => {
+  // `sending` says how a line reaches a chat whose developer works (a steer, a follow-up) and the id it is known by.
+  const deliver = async (text: string, images: Pic[], chat: string, sending: Sending = {}) => {
     const began = !text.startsWith("/") && startTurn(chat);
-    const r = await post("/api/lobby", lobbyBody(text, chat, pick, images));
+    const r = await post("/api/lobby", lobbyBody(text, chat, pick, images, sending));
     if (!r.ok) {
       if (began) abortTurn(chat);
       notify(chat, r.error);
@@ -204,24 +221,87 @@ export default function App(p: { status: StatusBody | null }) {
   };
   const send = (text: string, chat = selected) => deliver(text, [], chat);
 
-  // The open chat's turn runs: Enter queues the line (a `/` command still goes at once), Ctrl+Enter steers it into the
-  // turn, Stop cancels the chat's turns. A queue sends one card per turn that ends (`useQueues`).
-  const queue = useQueues(deliver, turns.ended);
-  const [refill, setRefill] = useState<{ text: string; n: number } | null>(null);
+  // The open chat's turn runs: Enter steers it (a `/` command still goes at once), Ctrl+Enter or Ctrl+Q queues a
+  // follow-up that is sent when the turn ends (one per turn, `useQueues`), Alt+Up or Shift+Up takes the last queued
+  // message back, Esc stops the chat's turns and brings every queued message back. What comes back lands in the
+  // composer, before whatever is typed there.
+  const queue = useQueues(
+    (o) => deliver(o.text, o.images, o.chat, { kind: o.kind, id: o.id }),
+    turns.ended,
+    marks,
+  );
+  const [refill, setRefill] = useState<{ text: string; images: Pic[]; n: number } | null>(null);
+  const give = (drafts: readonly Queued[]) => {
+    if (drafts.length) setRefill((r) => ({ ...gather(drafts), n: (r?.n ?? 0) + 1 }));
+  };
+  // A steer's request, by its id: taking it back waits for it to land (a withdraw that runs first would find nothing).
+  const inflight = useRef(new Map<string, Promise<boolean>>());
+  const postSteer = (chat: string, m: Queued) => {
+    const sent = deliver(m.text, m.images, chat, { kind: "steer", id: m.id });
+    inflight.current.set(m.id, sent);
+    void sent.then((ok) => {
+      inflight.current.delete(m.id);
+      if (ok) return;
+      queue.dropSteer(chat, m.id); // refused: the page has said why, and the text goes back to the composer
+      give([m]);
+    });
+  };
+  const steer = (chat: string, m: Queued) => {
+    queue.steer(chat, m);
+    postSteer(chat, m);
+  };
   const onSend = (d: Draft) => {
     if (!d.text.trim() && d.images.length === 0) return;
-    if (d.text.startsWith("/") || !busy) {
-      if (!d.text.startsWith("/")) queue.resume(selected); // a new line of the human's own runs a paused queue again
-      deliver(d.text, d.images, selected);
-    } else queue.add(selected, d.text, d.images);
+    if (d.text.startsWith("/")) void deliver(d.text, d.images, selected);
+    else if (!busy) {
+      queue.resume(selected); // a new line of the human's own runs a paused queue again
+      void deliver(d.text, d.images, selected);
+    } else steer(selected, { id: crypto.randomUUID(), text: d.text, images: d.images });
   };
-  const onSteer = (d: Draft) => {
-    if (d.text.trim() || d.images.length > 0) deliver(d.text, d.images, selected);
+  const onFollowUp = (d: Draft) => {
+    if (busy && !d.text.startsWith("/")) queue.add(selected, d.text, d.images);
+    else onSend(d);
   };
-  const onStop = () =>
-    post("/api/lobby/stop", { chat: selected }).then((r) => {
-      if (!r.ok) local(r.error);
-    });
+  /** A steer back into the composer, if the developer has not got it (a withdraw wins only then). */
+  const takeBack = async (chat: string, m: Queued) => {
+    if ((await inflight.current.get(m.id)) === false) return; // refused: it came back already
+    const r = await post<WithdrawBody>("/api/lobby/withdraw", { chat, id: m.id });
+    if (!r.ok) return notify(chat, r.error);
+    if (r.body.removed) {
+      queue.dropSteer(chat, m.id);
+      markBack([m.id]);
+      give([m]);
+    } else {
+      queue.reached(chat, m.id);
+      notify(chat, "That message is already with the developer: it can no longer be taken back.");
+    }
+  };
+  const onDequeue = () => {
+    const last = lastQueued(queue.now(selected));
+    if (!last) return;
+    if (last.kind === "steer") return void takeBack(selected, last.item);
+    queue.take(selected, last.item.id);
+    give([last.item]);
+  };
+  const onStop = async () => {
+    const chat = selected;
+    const snap = queue.now(chat); // before the server answers: a turn end may empty the queue meanwhile
+    const r = await post<StopBody>("/api/lobby/stop", { chat });
+    if (!r.ok) return local(r.error);
+    markBack(r.body.back.map((b) => b.id));
+    give(queue.giveBack(chat, snap, r.body.back));
+  };
+  // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it. Once per slip, until the server answers.
+  const toolSlip = slip?.kind === "tool" ? slip : undefined;
+  const toolId = toolSlip ? slipId(toolSlip) : "";
+  const appeared = useRef({ id: "", at: 0 }); // when the slip in front came up: the keys wait half a second (`ARM_MS`)
+  if (appeared.current.id !== toolId) appeared.current = { id: toolId, at: Date.now() };
+  const keyed = useRef("");
+  const approve = async (approved: boolean) => {
+    if (!toolSlip || keyed.current === toolId) return;
+    keyed.current = toolId;
+    if ((await answer(toolSlip)({ approved, reason: "" })) !== null) keyed.current = "";
+  };
 
   /** The open tab of the Settings sheet, with what only App can give it. */
   const panel = (tab: Tab) => {
@@ -373,6 +453,7 @@ export default function App(p: { status: StatusBody | null }) {
             <div className="gate-dock">
               <AskCard
                 key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
+                fid={headFeature(slip, fids)}
                 ask={slip}
                 composerBusy={composerBusy}
                 onAnswer={answer(slip)}
@@ -394,16 +475,24 @@ export default function App(p: { status: StatusBody | null }) {
             jump={jump}
             onJumped={clearJump}
             running={busy}
+            marks={marks}
           />
           <div className="dock">
             <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />
             {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
             <Queue
               queue={queue.queues[selected] ?? EMPTY_QUEUE}
-              onSteer={(id) => queue.steer(selected, id)}
+              onPromote={(id) => {
+                const m = queue.promote(selected, id);
+                if (m) postSteer(selected, m);
+              }}
               onEdit={(id) => {
-                const text = queue.edit(selected, id);
-                setRefill((r) => ({ text, n: (r?.n ?? 0) + 1 }));
+                const m = queue.take(selected, id);
+                if (m) give([m]);
+              }}
+              onTakeBack={(id) => {
+                const m = queue.now(selected).steer.find((s) => s.id === id);
+                if (m) void takeBack(selected, m);
               }}
               onDelete={(id) => queue.drop(selected, id)}
               onNext={() => queue.next(selected, busy)}
@@ -418,8 +507,16 @@ export default function App(p: { status: StatusBody | null }) {
             busy={busy}
             history={history}
             refill={refill}
+            queued={lastQueued(queue.queues[selected] ?? EMPTY_QUEUE) !== null}
+            slip={
+              toolSlip
+                ? { tool: toolOf(toolSlip)?.tool ?? "tool", since: appeared.current.at }
+                : null
+            }
             onSend={onSend}
-            onSteer={onSteer}
+            onFollowUp={onFollowUp}
+            onDequeue={onDequeue}
+            onApprove={(ok) => void approve(ok)}
             onStop={onStop}
             onOpen={open}
             onTyping={setComposerBusy}

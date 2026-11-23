@@ -76,13 +76,19 @@ export function resync(t: Turns, chats: readonly Chat[]): Turns {
 
 /** An image of a queued message (the composer's `Shot`, as far as the queue cares). */
 export type Pic = { media_type: string; data: string; name: string };
-/** A message typed while the chat's agent worked, waiting for its turn to end. `id` is unique across tabs. */
+/** A message typed while the chat's agent worked. `id` is unique across tabs and is the `client` id the server and
+ *  the transcript know it by. */
 export type Queued = { id: string; text: string; images: Pic[] };
+/** A steer: sent to the server already, shown until the developer has read it (`delivered`). `reached`: a withdraw
+ *  found it already with the developer, so it can no longer be taken back. */
+export type Sent = Queued & { reached: boolean };
 /** Why a queue waits for the human: the turn stopped or failed, the server refused a card, or the page loaded a queue
  *  it did not see ending. */
 export type Pause = "stopped" | "failed" | "refused" | "reload";
-export type Queue = { items: Queued[]; paused: Pause | null };
-export const EMPTY_QUEUE: Queue = { items: [], paused: null };
+/** `follow`: the follow-ups kept here, one sent for each turn that ends. `steer`: the steers on their way into the
+ *  running turn. Only `follow` can be paused, stored, or sent. */
+export type Queue = { follow: Queued[]; steer: Sent[]; paused: Pause | null };
+export const EMPTY_QUEUE: Queue = { follow: [], steer: [], paused: null };
 
 export const PAUSE_TEXT: Record<Pause, string> = {
   stopped: "Queue paused: the turn stopped.",
@@ -91,51 +97,123 @@ export const PAUSE_TEXT: Record<Pause, string> = {
   reload: "Queue paused: the page was reloaded.",
 };
 
-/** An empty queue waits for nothing. */
-const settle = (items: Queued[], paused: Pause | null): Queue => ({
-  items,
-  paused: items.length ? paused : null,
+/** An empty follow-up queue waits for nothing. */
+const settle = (q: Queue, follow: Queued[], paused: Pause | null): Queue => ({
+  ...q,
+  follow,
+  paused: follow.length ? paused : null,
 });
 
-/** `item` goes last. A paused queue stays paused. */
-export const enqueue = (q: Queue, item: Queued): Queue => ({ ...q, items: [...q.items, item] });
+/** `item` goes last among the follow-ups. A paused queue stays paused. */
+export const enqueue = (q: Queue, item: Queued): Queue => ({ ...q, follow: [...q.follow, item] });
 
 export const remove = (q: Queue, id: string): Queue =>
   settle(
-    q.items.filter((i) => i.id !== id),
+    q,
+    q.follow.filter((i) => i.id !== id),
     q.paused,
   );
 
-/** The card `id`, taken out of the queue (to send it now, or to edit it); undefined when there is none. */
+/** The follow-up `id`, taken out of the queue (to send it now, or to edit it); undefined when there is none. */
 export const pull = (q: Queue, id: string): [Queued | undefined, Queue] => [
-  q.items.find((i) => i.id === id),
+  q.follow.find((i) => i.id === id),
   remove(q, id),
 ];
 
 /** The human acted on the queue (sent a card, or a new line): it runs again. */
 export const resume = (q: Queue): Queue => ({ ...q, paused: null });
 
-/** A turn of the chat ended. `done`: the first card is sent (once; the next one waits for that turn), unless the queue
- *  is paused. `stopped` or `failed`: the queue pauses. */
+/** A turn of the chat ended. `done`: the first follow-up is sent (once; the next one waits for that turn), unless the
+ *  queue is paused; a steer still waiting stays, the server runs it as the next turn and says `delivered`. `stopped` or
+ *  `failed`: the queue pauses, and the steers go (nobody will read them; the transcript has the lines). */
 export function afterEnd(q: Queue, ended: Ended): { queue: Queue; send: Queued | null } {
-  if (ended !== "done") return { queue: settle(q.items, ended), send: null };
-  if (q.paused || q.items.length === 0) return { queue: q, send: null };
-  return { queue: settle(q.items.slice(1), null), send: q.items[0] };
+  if (ended !== "done") return { queue: settle({ ...q, steer: [] }, q.follow, ended), send: null };
+  if (q.paused || q.follow.length === 0) return { queue: q, send: null };
+  return { queue: settle(q, q.follow.slice(1), null), send: q.follow[0] };
 }
 
-/** The server refused a card that had left the queue: it goes back first and the queue waits for the human. */
+/** The server refused a follow-up that had left the queue: it goes back first and the queue waits for the human. */
 export const restore = (q: Queue, item: Queued): Queue => ({
-  items: [item, ...q.items],
+  ...q,
+  follow: [item, ...q.follow],
   paused: "refused",
 });
 
 /** `Send next`. While the chat's turn runs the card is not told into it: the queue only runs again, and sends the
  *  card when that turn ends. Otherwise the first card is taken out to be sent now. */
 export function sendNext(q: Queue, busy: boolean): { queue: Queue; send: Queued | null } {
-  const first = q.items[0];
+  const first = q.follow[0];
   if (busy || !first) return { queue: resume(q), send: null };
   return { queue: resume(remove(q, first.id)), send: first };
 }
+
+// A steer is shown from the moment it is sent. The developer reading it (`delivered`) ends that; so does taking it
+// back (a withdraw that won, or Esc) and the server refusing it.
+
+/** `item` was sent as a steer. */
+export const sendSteer = (q: Queue, item: Queued): Queue => ({
+  ...q,
+  steer: [...q.steer, { ...item, reached: false }],
+});
+
+/** The steers `read` says the developer has read are no longer waiting. */
+export const dropRead = (q: Queue, read: (id: string) => boolean): Queue =>
+  q.steer.some((s) => read(s.id)) ? { ...q, steer: q.steer.filter((s) => !read(s.id)) } : q;
+
+export const dropSteer = (q: Queue, id: string): Queue => ({
+  ...q,
+  steer: q.steer.filter((s) => s.id !== id),
+});
+
+/** A withdraw found the steer `id` already with the developer. */
+export const reached = (q: Queue, id: string): Queue => ({
+  ...q,
+  steer: q.steer.map((s) => (s.id === id ? { ...s, reached: true } : s)),
+});
+
+/** What Alt+Up takes back: the last follow-up, else the last steer that can still be withdrawn. */
+export function lastQueued(q: Queue): { kind: "follow" | "steer"; item: Queued } | null {
+  const follow = q.follow.at(-1);
+  if (follow) return { kind: "follow", item: follow };
+  const steer = q.steer.findLast((s) => !s.reached);
+  return steer ? { kind: "steer", item: steer } : null;
+}
+
+/** Esc stopped the turn: `snap` is the queue as it stood when Stop was pressed (a turn end may have emptied the live
+ *  one meanwhile), `back` what the server gave back. The messages for the composer are the steers of `back` (their
+ *  images from `snap`, which the server never has), then every follow-up; `queue` is `q` without them. */
+export function giveBack(
+  q: Queue,
+  snap: Queue,
+  back: readonly { id: string; text: string }[],
+): { queue: Queue; drafts: Queued[] } {
+  const drafts: Queued[] = [
+    ...back.map((b) => ({
+      id: b.id,
+      text: b.text,
+      images: snap.steer.find((s) => s.id === b.id)?.images ?? [],
+    })),
+    ...snap.follow,
+  ];
+  const gone = new Set(drafts.map((d) => d.id));
+  return {
+    queue: settle(
+      { ...q, steer: q.steer.filter((s) => !gone.has(s.id)) },
+      q.follow.filter((f) => !gone.has(f.id)),
+      q.paused,
+    ),
+    drafts,
+  };
+}
+
+/** Messages as one composer draft: texts joined by a blank line, images together. */
+export const gather = (drafts: readonly Queued[]) => ({
+  text: drafts
+    .map((d) => d.text)
+    .filter(Boolean)
+    .join("\n\n"),
+  images: drafts.flatMap((d) => d.images),
+});
 
 const queueKey = (chat: string) => `queue:${chat}`;
 
@@ -165,23 +243,25 @@ export function readItems(raw: string | null): Queued[] {
 type Reading = Pick<Storage, "length" | "key" | "getItem">;
 type Writing = Pick<Storage, "setItem" | "removeItem">;
 
-/** Every chat's stored queue. The page did not see how the last turn ended, so each waits for the human. */
+/** Every chat's stored follow-ups. The page did not see how the last turn ended, so each waits for the human. What
+ *  `queue:<chat>` held before steering existed is the same list of cards waiting for their turn: it loads as follow-ups. */
 export function loadQueues(store: Reading): Record<string, Queue> {
   const out: Record<string, Queue> = {};
   const head = queueKey("");
   for (let i = 0; i < store.length; i++) {
     const key = store.key(i);
     if (!key?.startsWith(head)) continue;
-    const items = readItems(store.getItem(key));
-    if (items.length) out[key.slice(head.length)] = { items, paused: "reload" };
+    const follow = readItems(store.getItem(key));
+    if (follow.length) out[key.slice(head.length)] = { follow, steer: [], paused: "reload" };
   }
   return out;
 }
 
-/** The queue's cards kept for the next load. A full store is no error: the queue lives on in memory. */
+/** The follow-ups kept for the next load (a steer is sent already: the transcript has it). A full store is no error:
+ *  the queue lives on in memory. */
 export function saveQueue(store: Writing, chat: string, q: Queue): void {
   try {
-    if (q.items.length) store.setItem(queueKey(chat), JSON.stringify(q.items));
+    if (q.follow.length) store.setItem(queueKey(chat), JSON.stringify(q.follow));
     else store.removeItem(queueKey(chat));
   } catch {
     // ponytail: quota exceeded keeps the queue in memory only; images make this the usual cause

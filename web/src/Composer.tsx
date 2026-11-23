@@ -5,12 +5,15 @@ import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
 import {
   atWord,
   checkImage,
+  composerKey,
   IMAGE_LIMITS,
   IMAGE_TYPES,
+  joinDraft,
   keepClosed,
   replaceAt,
   stepHistory,
 } from "./compose";
+import type { Pic } from "./dock";
 import FilePicker from "./FilePicker";
 import Icon from "./Icon";
 import ModelPill from "./ModelPill";
@@ -47,17 +50,24 @@ const readShot = (f: File) =>
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
  *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
  *  `onOpen` (with the bare line, which App sends when that UI is not on offer), from Enter and from the palette alike.
- *  `@` opens the workspace's files; images come in by paste, drop or `+`. */
+ *  `@` opens the workspace's files; images come in by paste, drop or `+`. While the agent works Enter steers and
+ *  Ctrl+Enter or Ctrl+Q queues a follow-up; Alt+Up or Shift+Up takes the last queued message back. While a tool call
+ *  waits (`slip`) an empty input approves with Ctrl+Enter and denies with Esc, and Enter sends the text as a deny;
+ *  `composerKey` decides what each key does. */
 export default function Composer(p: {
   features: string[];
   waiting: Waiting[];
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
-  busy: boolean; // the open chat's turn runs: Stop shows, Enter queues (App decides)
+  busy: boolean; // the open chat's turn runs: Stop shows, Enter steers (App decides)
   history: readonly string[]; // this chat's sent lines, oldest first (Up/Down in an empty input)
-  refill: { text: string; n: number } | null; // App puts a queued card's text back (Edit); a new `n` each time
+  refill: { text: string; images: readonly Pic[]; n: number } | null; // App puts messages back (Edit, Esc, Alt+Up) before the typed text; a new `n` each time
+  queued: boolean; // a queued message can be taken back (Alt+Up)
+  slip: { tool: string; since: number } | null; // a tool call waits in this chat, and since when (ms, `Date.now()`)
   onSend: (d: Draft) => void; // Enter (Ctrl/Cmd+Enter when not busy); `/` lines too, always with images []
-  onSteer: (d: Draft) => void; // Ctrl/Cmd+Enter while busy: into the running turn now
+  onFollowUp: (d: Draft) => void; // Ctrl/Cmd+Enter or Ctrl+Q while busy: after the turn
+  onDequeue: () => void; // Alt+Up or Shift+Up
+  onApprove: (approved: boolean) => void; // the waiting tool call: Ctrl+Enter, Esc
   onStop: () => void; // Esc (nothing open) or the Stop button, while busy
   onOpen: (ui: Opens, text: string) => void;
   onTyping: (typing: boolean) => void; // there is text in the input (was onBusy)
@@ -86,13 +96,18 @@ export default function Composer(p: {
   useEffect(() => {
     if (!refill) return;
     const el = input.current;
-    setText(refill.text);
+    const next = joinDraft(refill.text, el?.value ?? "");
+    setText(next);
     setWalk(null);
-    if (el && el.value === refill.text) {
+    if (refill.images.length > 0) {
+      held.current += refill.images.length;
+      setImages((cur) => [...cur, ...(refill.images as Shot[])]); // they were attached here
+    }
+    if (el && el.value === next) {
       // Same text: no render follows, so the caret moves here.
-      el.setSelectionRange(refill.text.length, refill.text.length);
-      setCaret(refill.text.length);
-    } else place.current = refill.text.length;
+      el.setSelectionRange(next.length, next.length);
+      setCaret(next.length);
+    } else place.current = next.length;
     el?.focus();
   }, [refill]);
   // Grow with the text up to the CSS max-height, then scroll; put the caret where a pick or refill asked.
@@ -149,13 +164,13 @@ export default function Composer(p: {
     place.current = r.caret;
     input.current?.focus();
   };
-  const send = (steer: boolean) => {
+  const send = (followUp: boolean) => {
     const t = text.trim();
     if (!t) return;
     if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
     const slash = t.startsWith("/");
     const d = { text: t, images: slash ? [] : images };
-    if (steer && p.busy && !slash && d.images.length === 0) p.onSteer(d);
+    if (followUp && p.busy && !slash) p.onFollowUp(d);
     else p.onSend(d);
     setText("");
     setWalk(null);
@@ -187,17 +202,29 @@ export default function Composer(p: {
   const imagesOf = (l: FileList | null) =>
     Array.from(l ?? []).filter((f) => f.type.startsWith("image/"));
   const stop = !!p.busy && text === "";
+  const denying = !!p.slip && text.trim() !== "";
+  const keyState = () => ({
+    busy: p.busy,
+    empty: text.trim() === "" && images.length === 0,
+    queued: p.queued,
+    walking: text === "" || walk !== null,
+    slipFor: p.slip ? Date.now() - p.slip.since : null,
+  });
   const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // A popover's Escape (useDismiss) already handled this key: it closed that and nothing else.
     if (e.key === "Escape") {
-      // The input owns its Escape: it closes the picker or palette, else stops the turn, and never the Settings sheet,
+      // The input owns its Escape: it closes the picker or palette, else denies the waiting call or stops the turn, and never the Settings sheet,
       // which leaves a handled key alone. It is handled during IME composition too (which only ends the composition).
       const handled = e.defaultPrevented || e.nativeEvent.isComposing;
       e.preventDefault();
       if (handled) return;
       if (fileHits.length > 0 && at) setClosedAt(at.start);
       else if (hits.length > 0) setText("");
-      else if (p.busy) p.onStop();
+      else {
+        const act = composerKey(e, keyState());
+        if (act === "deny") p.onApprove(false);
+        else if (act === "stop") p.onStop();
+      }
       return;
     }
     if (e.defaultPrevented || e.nativeEvent.isComposing) return;
@@ -236,19 +263,16 @@ export default function Composer(p: {
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      send(e.ctrlKey || e.metaKey);
-      return;
-    }
-    if (
-      (e.key === "ArrowUp" || e.key === "ArrowDown") &&
-      !e.shiftKey &&
-      (text === "" || walk !== null)
-    ) {
+    const act = composerKey(e, keyState());
+    if (act === null) return;
+    e.preventDefault();
+    if (act === "send") send(false);
+    else if (act === "followUp") send(true);
+    else if (act === "dequeue") p.onDequeue();
+    else if (act === "approve") p.onApprove(true);
+    else if (act === "history") {
       const s = stepHistory(p.history, walk ?? p.history.length, e.key === "ArrowUp" ? -1 : 1);
       if (!s) return;
-      e.preventDefault();
       setText(s.text);
       setWalk(s.at === p.history.length ? null : s.at);
       place.current = s.text.length;
@@ -351,7 +375,11 @@ export default function Composer(p: {
           }
           ref={input}
           value={text}
-          placeholder="Ask the team, @ for files, / for commands"
+          placeholder={
+            p.slip
+              ? "A tool call waits: Ctrl+Enter approves, Esc denies, or type to deny it"
+              : "Ask the team, @ for files, / for commands"
+          }
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart);
@@ -393,7 +421,8 @@ export default function Composer(p: {
           <button
             type="button"
             className={stop ? "round stop" : "round"}
-            aria-label={stop ? "Stop" : "Send"}
+            aria-label={stop ? "Stop" : denying ? "Deny and send message" : "Send"}
+            title={denying ? "Deny and send message (Enter)" : undefined}
             disabled={!stop && text.trim() === ""}
             onClick={() => (stop ? p.onStop() : send(false))}
           >
@@ -404,6 +433,13 @@ export default function Composer(p: {
       {(note || images.length > 0) && (
         <p className="note" role={note ? "alert" : undefined}>
           {note || IMAGE_LIMITS}
+        </p>
+      )}
+      {p.slip && (
+        <p className="note">
+          {denying
+            ? "Enter: Deny and send message"
+            : `Waiting for your approval of ${p.slip.tool}: Ctrl+Enter approves, Esc denies`}
         </p>
       )}
     </div>

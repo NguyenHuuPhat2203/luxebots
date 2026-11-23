@@ -1,21 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { KEYS } from "./compose";
 import Icon from "./Icon";
 import { useDismiss } from "./shared";
-
-/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `App.tsx`). */
-const KEYS: readonly (readonly [keys: string[], does: string])[] = [
-  [["Enter"], "Send; while the agent works, queue the message"],
-  [["Shift", "Enter"], "New line"],
-  [["Ctrl", "Enter"], "Steer: the message goes into the running turn now"],
-  [["Up", "Down"], "Earlier and later lines you sent (empty input)"],
-  [["Esc"], "Close the open menu; with none open, stop the turn"],
-  [["/"], "Commands"],
-  [["@"], "Insert a file path"],
-  [["Ctrl", "V"], "Paste an image"],
-  [["Ctrl", "O"], "Open every tool block, or fold them again"],
-  [["Ctrl", "\\"], "Switch between the chat and the office"],
-  [["?"], "This list"],
-];
 
 /** Whether a key press landed where text is typed (the `?` key is then a character, not a shortcut). */
 const typing = (t: EventTarget | null) =>
@@ -67,11 +53,16 @@ export default function Shortcuts() {
           ref={sheet}
         >
           <dl>
-            {KEYS.map(([keys, does]) => (
+            {KEYS.map(({ keys, does }) => (
               <div key={does}>
                 <dt>
-                  {keys.map((k) => (
-                    <kbd key={k}>{k}</kbd>
+                  {keys.map((chord, i) => (
+                    <span key={chord.join("+")} className="chord">
+                      {i > 0 && <span className="sr-only">or</span>}
+                      {chord.map((k) => (
+                        <kbd key={k}>{k}</kbd>
+                      ))}
+                    </span>
                   ))}
                 </dt>
                 <dd>{does}</dd>

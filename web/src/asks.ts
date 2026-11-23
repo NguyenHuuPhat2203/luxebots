@@ -91,9 +91,18 @@ export function oneLine(detail: string, max = 120): { line: string; more: boolea
 export const checkLine = (c: ChangeData["checks"][number]) =>
   `${c.name}: ${c.ok === true ? "passed" : c.ok === false ? "failed" : "not run"}`;
 
-/** The checks line of a change slip. */
+/** The feature a slip's head names: a gate whose feature another chat owns (`own`: the features of the open chat), since
+ *  it is docked here whichever chat is open; a gate of this chat's own feature and every other slip name none. */
+export const headFeature = (a: AskMsg, own: readonly string[]) =>
+  a.kind === "gate" && !own.includes(a.feature_id) ? a.feature_id : undefined;
+
+/** The checks line of a change slip: no round ran, or a round ran with nothing declared to run, or the round's checks follow. */
 export const checksNote = (d: ChangeData) =>
-  d.rounds === 0 || d.checks.length === 0 ? "No checks ran on it." : `Checks, round ${d.rounds}:`;
+  d.rounds === 0
+    ? "No checks ran on it."
+    : d.checks.length === 0
+      ? `Checks, round ${d.rounds}: none declared.`
+      : `Checks, round ${d.rounds}:`;
 
 /** One way to answer a slip: `scope` "chat" approves every call of that tool in this chat from now on. */
 export type Choice = { label: string; approve: boolean; scope?: "chat" };

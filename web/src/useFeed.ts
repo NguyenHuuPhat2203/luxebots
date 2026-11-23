@@ -14,6 +14,7 @@ import type {
   RateLimit,
   StatusBody,
 } from "../../src/wire.ts";
+import { markBack as withBack, markRead, type Marks, NO_MARKS } from "./steer";
 import { FEEDS, type Me } from "./types";
 
 /** What the server says, kept current: the features, the chats, the chat apps, the quota, who asks (`me`) and the
@@ -37,6 +38,10 @@ export function useFeed(status: StatusBody | null) {
   const [chats, setChats] = useState<Chat[]>([]);
   const [asks, setAsks] = useState<AskMsg[]>([]);
   const asking = useRef(0); // the number of the newest request for the list
+  // Which steers the developer read (the stream's `delivered`) and which came back to the composer. ponytail: kept for the
+  // life of the page, an id each; a long session may hold thousands, trim if one ever weighs.
+  const [marks, setMarks] = useState<Marks>(NO_MARKS);
+  const markBack = useCallback((ids: readonly string[]) => setMarks((p) => withBack(p, ids)), []);
   const [checks, setChecks] = useState<Checks>({});
   const turnsRef = useRef<Turns>(NO_TURNS);
   const [turns, setTurnsState] = useState<Turns>(NO_TURNS);
@@ -156,6 +161,8 @@ export function useFeed(status: StatusBody | null) {
       if (m.type === "connections") return void loadConns();
       // `job`: a check's progress; it is no line of any transcript, the jobs panel reads it
       if (m.type === "job") return void setChecks((p) => applyJob(p, m, Date.now() / 1000));
+      // `delivered`: the developer read a steer; it is no line of any transcript, the card and the line's note read it
+      if (m.type === "delivered") return void setMarks((p) => markRead(p, m.client));
       // `turn`: which chats run; it is no line of any transcript, but the office hears it (a Stop sends no tool_result)
       if (m.type === "turn") {
         setTurns((t) => applyTurns(t, [m]));
@@ -200,5 +207,7 @@ export function useFeed(status: StatusBody | null) {
     loadConns,
     asks,
     refreshAsks,
+    marks,
+    markBack,
   };
 }

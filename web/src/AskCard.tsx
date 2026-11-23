@@ -79,6 +79,7 @@ function ToolBody({ ask }: { ask: AskMsg }) {
 export default function AskCard(p: {
   ask: AskMsg;
   composerBusy: boolean; // the human has text in the composer
+  fid?: string; // the feature the head names (`headFeature`): a gate docked from another chat's feature
   /** Resolves null when the server took the answer, else the reason it refused. */
   onAnswer: (a: Answer) => Promise<string | null>;
 }) {
@@ -139,11 +140,7 @@ export default function AskCard(p: {
   };
   return (
     <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
-      <GateHead
-        kind={ask.kind}
-        gate={ask.gate}
-        fid={ask.kind === "gate" ? ask.feature_id : undefined}
-      >
+      <GateHead kind={ask.kind} gate={ask.gate} fid={p.fid}>
         {done !== null ? (
           <span className="ask-stamp">{done ? "Approved" : tool ? "Denied" : "Rejected"}</span>
         ) : (

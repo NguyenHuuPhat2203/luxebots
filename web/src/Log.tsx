@@ -12,6 +12,7 @@ import Icon from "./Icon";
 import Rail from "./Rail";
 import { linkify, type Subscribe } from "./shared";
 import Transcript, { Prose } from "./Transcript";
+import { type Marks, steerNote } from "./steer";
 import { FEEDS } from "./types";
 import "./transcript.css";
 
@@ -24,6 +25,7 @@ type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> &
   jump: { id: number } | null;
   onJumped: () => void;
   running: boolean;
+  marks: Marks; // which steers the developer read, which came back to the composer
 };
 
 /** The open chat's transcript, one element per entry (App keys it by chat, so a chat switch starts it afresh): prose, the
@@ -117,6 +119,8 @@ function LogBody(p: Props) {
       : [],
   );
   let speaker = ""; // the role whose prose heads the stretch being drawn: only the first prose of a stretch shows the avatar
+  // A steer is waiting only while its own turn runs: from the last line that started a turn (one not steered in).
+  const turnFrom = entries.findLastIndex((e) => !("rows" in e) && e.type === "human" && !e.told);
   return (
     <>
       <div className="log-wrap">
@@ -179,7 +183,9 @@ function LogBody(p: Props) {
                       <Icon name="image" /> {m.images === 1 ? "1 image" : `${m.images} images`}
                     </div>
                   )}
-                  {m.told && <div className="told">steered into the running turn</div>}
+                  {m.told && (
+                    <div className="told">{steerNote(m, p.marks, p.running && i > turnFrom)}</div>
+                  )}
                 </div>
               );
             }

@@ -50,3 +50,97 @@ export function replaceAt(text: string, w: AtWord, path: string): { text: string
  *  once it moves to another `@` or leaves it, the list may open again. */
 export const keepClosed = (closed: number | null, start: number | null) =>
   closed !== null && closed === start ? closed : null;
+
+/** The key events the composer decides on (a `KeyboardEvent` has these). */
+export type KeyEvent = {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+};
+
+/** What a press of a key means once the menus (`@` files, the palette) have declined it. `send`: Enter (the page steers
+ *  while the agent works, else it starts a turn); `followUp`: Ctrl+Enter, Ctrl+Q (kept for after the turn; sends at once
+ *  when none runs); `dequeue`: the last queued message back into the composer; `approve`, `deny`: the call that waits;
+ *  `stop`: the turn; `history`: Up or Down through the lines sent; `ignore`: swallow the key and do nothing. */
+export type KeyAct =
+  | "send"
+  | "followUp"
+  | "dequeue"
+  | "approve"
+  | "deny"
+  | "stop"
+  | "history"
+  | "ignore";
+
+/** The half second after a tool slip appears in which Enter and the approve key do nothing, so a key pressed for
+ *  something else does not answer it. */
+export const ARM_MS = 500;
+
+export type KeyState = {
+  busy: boolean; // the chat's turn runs
+  empty: boolean; // nothing typed, no image
+  queued: boolean; // there is a queued message to take back
+  walking: boolean; // Up and Down may walk the lines sent: the text is empty or already one of them
+  slipFor: number | null; // ms since a tool call began to wait in this chat; null when none waits
+};
+
+/** What `k` does in the composer, or null when it is plain typing. */
+export function composerKey(k: KeyEvent, s: KeyState): KeyAct | null {
+  if (k.key === "Escape") return s.slipFor !== null ? "deny" : s.busy ? "stop" : null;
+  if (k.key === "Enter" && !k.shiftKey) {
+    if (s.slipFor !== null && s.slipFor < ARM_MS) return "ignore";
+    if (k.ctrlKey || k.metaKey) return s.slipFor !== null && s.empty ? "approve" : "followUp";
+    return "send";
+  }
+  if ((k.key === "q" || k.key === "Q") && k.ctrlKey && !k.metaKey && !k.altKey && !k.shiftKey)
+    return "followUp";
+  if (k.key === "ArrowUp" || k.key === "ArrowDown") {
+    if (k.altKey || k.shiftKey) return k.key === "ArrowUp" && s.queued ? "dequeue" : null;
+    return s.walking ? "history" : null;
+  }
+  return null;
+}
+
+/** Two drafts as one: what came back, then what is typed (a blank line between, none when either is empty). */
+export const joinDraft = (restored: string, typed: string) =>
+  restored && typed ? `${restored}\n\n${typed}` : restored || typed;
+
+/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `App.tsx`).
+ *  `keys` are alternatives; each is a chord of keys pressed together. */
+export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string }[] = [
+  {
+    keys: [["Enter"]],
+    does: "Send; while the agent works, steer: the message goes into the running turn",
+  },
+  { keys: [["Shift", "Enter"]], does: "New line" },
+  {
+    keys: [
+      ["Ctrl", "Enter"],
+      ["Ctrl", "Q"],
+    ],
+    does: "While the agent works, queue a follow-up: it is sent when the turn ends",
+  },
+  {
+    keys: [
+      ["Alt", "Up"],
+      ["Shift", "Up"],
+    ],
+    does: "Take the last queued message back into the input",
+  },
+  { keys: [["Up"], ["Down"]], does: "Earlier and later lines you sent (empty input)" },
+  {
+    keys: [["Esc"]],
+    does: "Close the open menu; with none open, stop the turn and take every queued message back",
+  },
+  { keys: [["Ctrl", "Enter"]], does: "A tool call waits and the input is empty: approve it" },
+  { keys: [["Esc"]], does: "A tool call waits: deny it" },
+  { keys: [["Enter"]], does: "A tool call waits and there is text: deny it and send the message" },
+  { keys: [["/"]], does: "Commands" },
+  { keys: [["@"]], does: "Insert a file path" },
+  { keys: [["Ctrl", "V"]], does: "Paste an image" },
+  { keys: [["Ctrl", "O"]], does: "Open every tool block, or fold them again" },
+  { keys: [["Ctrl", "\\"]], does: "Switch between the chat and the office" },
+  { keys: [["?"]], does: "This list" },
+];

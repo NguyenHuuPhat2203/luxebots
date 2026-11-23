@@ -59,6 +59,8 @@
 .queue-images { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip-bg); color: var(--muted); font: var(--t-label)/20px var(--sans); }
 .queue li button { flex: none; height: 28px; padding: 0 var(--s-2); font-size: var(--t-label); }
 .queue li button:has(.icon:only-child) { width: 28px; padding: 0; justify-content: center; }
+.queue-tag { flex: none; color: var(--muted); font: var(--t-label)/20px var(--sans); }
+.queue li.steer { border-style: dashed; }
 
 /* status line: 11px, muted, parts apart by a middle dot */
 .status { flex: none; display: flex; align-items: center; gap: var(--s-2); min-height: 24px; margin: calc(-1 * var(--s-1)) var(--s-3) var(--s-2) var(--s-4); color: var(--muted); font: var(--t-meta)/1 var(--sans); }
@@ -75,10 +77,11 @@
 .status .shortcuts { margin-left: auto; position: relative; }
 .status .shortcuts > button { width: 24px; height: 24px; padding: 0; justify-content: center; font-size: 14px; }
 .status .status-agents > button { height: 20px; padding: 0 var(--s-1); border-color: transparent; color: var(--muted); font: 400 var(--t-meta)/1 var(--mono); }
-.shortcuts .pop-panel { left: auto; right: 0; top: auto; bottom: calc(100% + var(--s-1)); width: min(340px, calc(100vw - 2 * var(--s-3))); padding: var(--s-2); outline: none; }
+.shortcuts .pop-panel { left: auto; right: 0; top: auto; bottom: calc(100% + var(--s-1)); width: min(440px, calc(100vw - 2 * var(--s-3))); padding: var(--s-2); outline: none; }
 .keys dl { margin: 0; display: grid; gap: 2px; }
-.keys dl > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--s-3); align-items: baseline; padding: 3px var(--s-2); font: var(--t-label)/1.4 var(--sans); }
-.keys dt { display: flex; flex-wrap: wrap; gap: 4px; }
+.keys dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--s-3); align-items: baseline; padding: 3px var(--s-2); font: var(--t-label)/1.4 var(--sans); }
+.keys dt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.keys .chord { display: inline-flex; align-items: baseline; gap: 4px; }
 .keys dd { margin: 0; color: var(--muted); }
 .keys kbd { padding: 0 6px; border: 1px solid var(--border2); border-radius: var(--r-xs); background: var(--code-bg); color: var(--fg); font: var(--t-meta)/18px var(--mono); }
 
