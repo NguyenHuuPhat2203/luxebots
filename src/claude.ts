@@ -697,7 +697,7 @@ function blocks(text: string, images: readonly Image[]): UserContent {
       type: "image" as const,
       source: { type: "base64" as const, media_type: i.media_type, data: i.data },
     })),
-    { type: "text", text },
+    ...(text === "" ? [] : [{ type: "text" as const, text }]), // the API refuses an empty text block
   ];
 }
 

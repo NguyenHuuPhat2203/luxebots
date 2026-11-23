@@ -103,9 +103,17 @@ export function composerKey(k: KeyEvent, s: KeyState): KeyAct | null {
   return null;
 }
 
-/** Whether Enter on `text` while a tool call waits denies it and sends the text: a `/` line is a command that goes
- *  straight to the harness and denies nothing. */
-export const deniesOnSend = (text: string) => text.trim() !== "" && !text.trim().startsWith("/");
+/** Whether Enter on `text` (with `images` attached) while a tool call waits denies it and sends the message: a `/` line is
+ *  a command that goes straight to the harness and denies nothing; images alone are a message. */
+export const deniesOnSend = (text: string, images = 0) =>
+  text.trim() === "" ? images > 0 : !text.trim().startsWith("/");
+
+/** Whether there is something to send: words or an image. */
+export const canSend = (text: string, images: number) => text.trim() !== "" || images > 0;
+
+/** Whether the round button is Stop: the turn runs and the input holds nothing (no text, no image). */
+export const isStop = (busy: boolean, text: string, images: number) =>
+  busy && text === "" && images === 0;
 
 /** Two drafts as one: what came back, then what is typed (a blank line between, none when either is empty). */
 export const joinDraft = (restored: string, typed: string) =>
@@ -147,7 +155,10 @@ export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string
     does: "A tool call waits and the input is empty: approve it",
   },
   { keys: [["Esc"]], does: "A tool call waits: deny it" },
-  { keys: [["Enter"]], does: "A tool call waits and there is text: deny it and send the message" },
+  {
+    keys: [["Enter"]],
+    does: "A tool call waits and there is text or an image: deny it and send the message",
+  },
   {
     keys: [["Enter"]],
     does: "First half second after a tool call appears: Enter and Ctrl/Cmd+Enter (also with text) do nothing; Esc works",

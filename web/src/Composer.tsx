@@ -4,11 +4,13 @@ import { call } from "./api";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
 import {
   atWord,
+  canSend,
   checkImage,
   composerKey,
   deniesOnSend,
   IMAGE_LIMITS,
   IMAGE_TYPES,
+  isStop,
   joinDraft,
   keepClosed,
   replaceAt,
@@ -167,7 +169,7 @@ export default function Composer(p: {
   };
   const send = (followUp: boolean) => {
     const t = text.trim();
-    if (!t) return;
+    if (!canSend(t, images.length)) return;
     if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
     const slash = t.startsWith("/");
     const d = { text: t, images: slash ? [] : images };
@@ -202,8 +204,8 @@ export default function Composer(p: {
   };
   const imagesOf = (l: FileList | null) =>
     Array.from(l ?? []).filter((f) => f.type.startsWith("image/"));
-  const stop = !!p.busy && text === "";
-  const denying = !!p.slip && deniesOnSend(text);
+  const stop = isStop(!!p.busy, text, images.length);
+  const denying = !!p.slip && deniesOnSend(text, images.length);
   const keyState = () => ({
     busy: p.busy,
     empty: text.trim() === "" && images.length === 0,
@@ -424,7 +426,7 @@ export default function Composer(p: {
             className={stop ? "round stop" : "round"}
             aria-label={stop ? "Stop" : denying ? "Deny and send message" : "Send"}
             title={denying ? "Deny and send message (Enter)" : undefined}
-            disabled={!stop && text.trim() === ""}
+            disabled={!stop && !canSend(text, images.length)}
             onClick={() => (stop ? p.onStop() : send(false))}
           >
             <Icon name={stop ? "square" : "arrow-up"} />

@@ -357,7 +357,10 @@ export class Lobby {
 
   /** The human typed `text` in `chat`: the tool calls that wait are denied with it, so the model learns why. */
   private denyWaiting(chat: string, text: string): void {
-    this.approvals.denyAll(chat, `the human sent a message instead: ${text}`);
+    this.approvals.denyAll(
+      chat,
+      text === "" ? "the human sent an image instead" : `the human sent a message instead: ${text}`,
+    );
   }
 
   /** The slips waiting in the lobby's chats: the developer's changes and the tool calls it waits to make. */
@@ -427,7 +430,13 @@ export class Lobby {
     const desk = this.desk?.ready() ? this.desk : null;
     // the desk's task: the router's model and effort unless the human picked one
     const deskTask = (base: { model: string; effort: Effort }): Task => ({
-      ...newTask({ feature_id: chat, instruction: text, cwd: this.cwd, ...base }),
+      ...newTask({
+        feature_id: chat,
+        instruction: text,
+        cwd: this.cwd,
+        images: t.images,
+        ...base,
+      }),
       ...picked(model, effort),
     });
     if (desk !== null && chat === INBOX_CHAT) {
@@ -707,6 +716,8 @@ export class Lobby {
     mail: boolean,
     signal: AbortSignal,
   ): Promise<Route> {
+    if (text === "")
+      return newRoute({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT }); // images only: nothing to route
     const o = this.settings.role(String(Role.ROUTER));
     const task = newTask({
       feature_id: "",

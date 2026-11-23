@@ -114,6 +114,12 @@ test("test_the_lines_sent_in_a_chat_oldest_first_without_a_line_twice_in_a_row",
   ];
   assert.deepEqual(sentLines(msgs, "a"), ["one", "two", "one"]);
   assert.deepEqual(sentLines(msgs, "a", 2), ["two", "one"]);
+  const pics: ChannelMsg[] = [
+    h("a", "one"),
+    { type: "human", feature_id: "a", text: "", images: 2 },
+    h("a", "two"),
+  ];
+  assert.deepEqual(sentLines(pics, "a"), ["one", "two"]); // a line of images only has no words to bring back
 });
 
 test("test_the_latest_top_level_todo_list_and_when_the_panel_shows", () => {

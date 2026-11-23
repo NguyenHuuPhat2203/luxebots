@@ -343,6 +343,27 @@ test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_ot
   }
 });
 
+test("test_a_message_needs_text_or_an_image_and_one_of_images_only_goes_on", async () => {
+  const brain = new Hanging();
+  const { server, project, post } = await served(brain);
+  try {
+    const empty = await post("/api/lobby", { text: "  ", chat: "web:1" });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(await empty.json(), { error: "a message needs text or an image" });
+    assert.equal(brain.requests.length, 0);
+    assert.equal(
+      (await post("/api/lobby", { text: "", chat: "web:1", images: [PNG] })).status,
+      200,
+    );
+    await project.orch.waitIdle();
+    const dev = brain.requests.find((r) => r.claude_code);
+    assert.deepEqual(dev?.images, [PNG]);
+    assert.ok(!brain.requests.some((r) => !r.claude_code)); // no router for it
+  } finally {
+    await server.close();
+  }
+});
+
 test("the_files_route_lists_the_project_repo", async () => {
   const brain = new Hanging();
   const { server, project, get } = await served(brain);

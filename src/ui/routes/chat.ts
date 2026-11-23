@@ -103,6 +103,9 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     const images = attached(body.images);
     if (typeof images === "string") return sendJson(res, { error: images }, 400);
     if (images === null) return sendJson(res, { error: "an image is over 5 MB" }, 413);
+    if (text === "" && images.length === 0) {
+      return sendJson(res, { error: "a message needs text or an image" }, 400);
+    }
     if (text.startsWith("/")) {
       if (images.length > 0) return sendJson(res, { error: "a command takes no image" }, 400);
       await p.commands.run(text, { chat, kit: nothing, admin: req.user.admin, via: "web" });

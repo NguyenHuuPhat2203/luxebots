@@ -156,6 +156,24 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
   assert.ok(said.some((t) => t.includes("luxebots reads text and photos only")));
 });
 
+test("test_a_photo_with_no_caption_reaches_the_developer_as_images_only", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-dev", "nice"));
+  const p = repoProject(dir, brain);
+  const [tg] = bridge(dir, p, [ME]);
+  await tg.handle({
+    message: {
+      chat: { id: ME, type: "private" },
+      from: { id: ME },
+      photo: [{ file_id: "F1" }],
+    },
+  });
+  await tg.peek(CHAT)?.turn?.promise;
+  assert.equal(brain.requests.length, 1); // the developer: no router read an empty text
+  assert.equal(brain.requests[0].instruction, "");
+  assert.equal(brain.requests[0].images.length, 1);
+});
+
 test("test_the_bot_polls_and_answers_while_the_server_runs", async () => {
   const dir = tmpDir();
   const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));

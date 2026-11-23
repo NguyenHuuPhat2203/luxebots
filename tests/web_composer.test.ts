@@ -3,9 +3,11 @@ import { test } from "node:test";
 import {
   ARM_MS,
   atWord,
+  canSend,
   checkImage,
   composerKey,
   deniesOnSend,
+  isStop,
   joinDraft,
   KEYS,
   type KeyEvent,
@@ -170,6 +172,23 @@ test("test_deny_and_send_message_is_for_text_a_slash_line_is_a_command_that_deni
   assert.equal(deniesOnSend("/steer apply 2"), false);
   assert.equal(deniesOnSend("   "), false);
   assert.equal(deniesOnSend(""), false);
+  assert.equal(deniesOnSend("", 1), true); // images alone are a message
+  assert.equal(deniesOnSend("   ", 2), true);
+  assert.equal(deniesOnSend("/status", 1), false); // a command takes no image, and denies nothing
+});
+
+test("test_images_alone_can_be_sent_and_the_button_is_stop_only_when_the_input_is_empty", () => {
+  assert.equal(canSend("", 0), false);
+  assert.equal(canSend("  ", 0), false);
+  assert.equal(canSend("", 1), true);
+  assert.equal(canSend("hi", 0), true);
+  assert.equal(isStop(true, "", 0), true);
+  assert.equal(isStop(true, "", 1), false); // an image to send: not Stop
+  assert.equal(isStop(true, "hi", 0), false);
+  assert.equal(isStop(false, "", 0), false);
+  // a tool call waits: Enter with only images sends (the deny); Ctrl+Enter with nothing at all approves
+  assert.equal(composerKey(press("Enter"), waits(ARM_MS, { empty: false })), "send");
+  assert.equal(composerKey(press("Enter", { ctrlKey: true }), waits(ARM_MS)), "approve");
 });
 
 test("test_the_sheet_says_cmd_enter_works_like_ctrl_enter_and_that_the_first_half_second_holds_enter_and_ctrl_enter_with_text", () => {
