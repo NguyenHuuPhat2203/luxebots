@@ -250,11 +250,11 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>Công tắc <strong>Chat | Office</strong> (<kbd>Ctrl</kbd>+<kbd>\</kbd>).</li>
   <li>Từ trái sang: tìm kiếm, bộ nhớ của agent, Connections (chỉ có khi dùng app chat), Settings, chuông, đổi theme.</li>
   <li>Ô <strong>Workspace</strong>: repo đang làm. Mục cuối <strong>Open a folder…</strong> để gõ đường dẫn một repo khác.</li>
-  <li>Ô <strong>Chat</strong>: tên chat là dòng đầu bạn gõ. Bên cạnh là nút <strong>New chat</strong> và menu ⋯ (New session, Compact, Clear history, Save as skill).</li>
+  <li>Ô <strong>Chat</strong>: tên chat là dòng đầu có chữ bạn gõ (chat chỉ có ảnh thì tên là <code>1 image</code> hay <code>N images</code>). Bên cạnh là nút <strong>New chat</strong> và menu ⋯ (New session, Compact, Clear history, Save as skill).</li>
   <li>Phiếu vàng: việc đang chờ bạn quyết.</li>
   <li>Transcript: lời agent, các khối tool, tin của bạn.</li>
   <li>Bảng job, tiến độ (Progress N/M) và hàng chờ tin.</li>
-  <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm).</li>
+  <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm và ô soạn không có chữ lẫn ảnh).</li>
   <li>Dòng trạng thái: repo, phần context đã dùng, chi phí của chat, quota, nút <code>AG N</code> và <code>?</code>.</li>
 </ol>
 <ul>
@@ -287,7 +287,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>Dán (<kbd>Ctrl</kbd>+<kbd>V</kbd>), kéo thả hoặc bấm <code>+</code> để đính ảnh:
     <ul>
       <li>Tối đa 4 ảnh, mỗi ảnh không quá 5 MB, dạng png, jpeg, gif hoặc webp.</li>
-      <li>Tin phải có chữ; chỉ ảnh thì không gửi được.</li>
+      <li>Tin cần có chữ hoặc ảnh. Gửi chỉ ảnh, không kèm chữ, được: developer đọc ảnh mà không có lời dặn, và tin đó không qua router (tới developer với model và effort mặc định, hoặc cái bạn đã chọn).</li>
     </ul>
   </li>
   <li><kbd>/</kbd> mở danh sách lệnh. Khi ô soạn trống, <kbd>↑</kbd> và <kbd>↓</kbd> gọi lại các dòng đã gửi.</li>
@@ -310,15 +310,16 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <thead><tr><th>Bạn làm</th><th>Điều xảy ra</th></tr></thead>
   <tbody>
     <tr><td><kbd>Enter</kbd></td><td class="wrap"><strong>Steer</strong>: tin đi thẳng vào lượt đang chạy. Thẻ của nó ghi "waiting for the developer" cho tới khi developer đọc. Nút <strong>Take back</strong> lấy lại khi tin chưa tới.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap"><strong>Follow-up</strong>: thẻ "after this turn", tự gửi khi lượt xong. Thẻ có nút <strong>Steer now</strong>, <strong>Edit</strong> và <strong>Delete</strong>.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap"><strong>Follow-up</strong>: thẻ "after this turn", nằm trong hàng chờ của server và tự gửi khi lượt xong, kể cả khi bạn đã đóng trang. Thẻ có nút <strong>Steer now</strong>, <strong>Edit</strong> và <strong>Delete</strong>.</td></tr>
     <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd></td><td class="wrap">Lấy tin xếp hàng gần nhất về ô soạn.</td></tr>
-    <tr><td><kbd>Esc</kbd> hoặc nút <strong>Stop</strong></td><td class="wrap">Dừng lượt và trả mọi tin đang chờ về ô soạn.</td></tr>
+    <tr><td><kbd>Esc</kbd> hoặc nút <strong>Stop</strong></td><td class="wrap">Dừng lượt và trả mọi tin đang chờ, kể cả các follow-up trong hàng chờ, về ô soạn.</td></tr>
     <tr><td><code>/steer &lt;text&gt;</code></td><td class="wrap">Như <kbd>Enter</kbd>, gõ được ở mọi nơi (VS Code, app chat).</td></tr>
   </tbody>
 </table>
 <ul>
-  <li>Hàng chờ <strong>tạm dừng</strong> khi lượt bị dừng hay lỗi, khi server từ chối một tin, hoặc khi trang tải lại. Bấm <strong>Send next</strong> để gửi tiếp (nút ghi <strong>Resume</strong> nếu agent đang làm).</li>
-  <li>Follow-up được lưu trong trình duyệt nên còn sau khi tải lại trang. Steer thì không được lưu.</li>
+  <li>Hàng chờ follow-up nằm trên server, nên mọi tab và mọi trình duyệt mở cùng project thấy cùng một hàng chờ. Mỗi lần một lượt của chat xong tốt, server gửi đúng một thẻ, không cần trang nào đang mở.</li>
+  <li>Hàng chờ <strong>tạm dừng</strong> khi lượt bị dừng hay lỗi, và sau khi server khởi động lại (thẻ còn đó, chờ bạn). Bấm <strong>Send next</strong> để gửi tiếp (nút ghi <strong>Resume</strong> nếu agent đang làm). Một tin bình thường bạn gõ lúc agent rảnh cũng cho hàng chờ chạy lại.</li>
+  <li>Thẻ steer (<kbd>Enter</kbd>) thì chỉ hiện ở tab đã gửi nó và không được lưu.</li>
 </ul>
 </section>
 
@@ -358,12 +359,12 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
 
 <section id="duyet">
 <h2>Duyệt: phiếu vàng</h2>
-<p>Việc chờ bạn quyết hiện thành phiếu vàng ghim ở đầu chat. Chuông và tiêu đề tab (<code>(N) luxebots</code>) đếm số phiếu đang chờ.</p>
+<p>Việc chờ bạn quyết hiện thành phiếu vàng ghim ở đầu chat. Chuông và tiêu đề tab (<code>(N) luxebots</code>) đếm số phiếu đang chờ. Trong popover của chuông, nút <strong>Desktop alerts</strong> (mặc định tắt) cho trình duyệt báo bằng thông báo của hệ điều hành khi có phiếu mới, hay khi một lượt xong hoặc lỗi, lúc bạn không nhìn trang. Bấm vào thông báo thì mở đúng chỗ.</p>
 <p>Chọn câu trả lời bằng <kbd>↑</kbd> <kbd>↓</kbd> rồi <kbd>Enter</kbd>, hoặc bấm. Nút <strong>details</strong> cho xem đầy đủ. Server trả lời bằng một dòng trong chat, ví dụ những file mà Reject đã trả về.</p>
 
 <div class="slip">
   <h3>Phiếu thay đổi (change)</h3>
-  <p>Hiện khi lượt của developer xong mà nó đã ghi file bằng tool ghi file (của Claude Code, hay của VS Code khi bạn chat từ VS Code). File do lệnh shell đổi thì không tạo phiếu, và cũng không được trả lại khi Reject. Phiếu cho biết:</p>
+  <p>Hiện khi lượt của developer xong mà nó đã ghi file bằng tool ghi file (của Claude Code, hay của VS Code khi bạn chat từ VS Code), hoặc đã chạy một lệnh shell làm đổi file (trong repo git). File do lệnh shell đổi cũng nằm trong phiếu và được trả lại khi Reject, với vài giới hạn ở mục <a href="#luu-y">Lưu ý và giới hạn</a>. Phiếu cho biết:</p>
   <ul>
     <li>từng file với số dòng thêm và bớt (<code>+N −N</code>);</li>
     <li>dòng đầu: số file, số dòng thêm và bớt, và số lượt đã gom vào (ví dụ <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
@@ -373,7 +374,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <p>Hai câu trả lời:</p>
   <ul>
     <li><strong>Approve</strong>: giữ thay đổi.</li>
-    <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
+    <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File developer tạo ra bị xoá, cùng thư mục mà nó tạo ra để chứa chúng nếu thư mục đó trống. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
   </ul>
   <p>Một thay đổi tính từ lần duyệt trước. Developer làm nhiều lượt mà bạn chưa duyệt thì các lượt gom vào cùng một phiếu.</p>
   <p>Thay đổi tự qua, không cần bạn, khi đủ cả ba điều:</p>
@@ -402,7 +403,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <p>Phím trong ô soạn:</p>
   <ul>
     <li>Ô trống: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> duyệt, <kbd>Esc</kbd> từ chối.</li>
-    <li>Có chữ: <kbd>Enter</kbd> từ chối và gửi tin, nút đổi thành "Deny and send message". Riêng dòng bắt đầu bằng <code>/</code> thì chạy như lệnh, còn lệnh tool vẫn chờ.</li>
+    <li>Có chữ hoặc ảnh: <kbd>Enter</kbd> từ chối và gửi tin, nút đổi thành "Deny and send message". Riêng dòng bắt đầu bằng <code>/</code> thì chạy như lệnh, còn lệnh tool vẫn chờ.</li>
     <li>Nửa giây đầu sau khi phiếu hiện, <kbd>Enter</kbd> và <kbd>Ctrl</kbd>+<kbd>Enter</kbd> không làm gì, để khỏi bấm nhầm.</li>
   </ul>
 </div>
@@ -464,7 +465,7 @@ max_files = 10</code></pre>
       <li>Một tên trần như <code>.env*</code> khớp ở bất kỳ đâu trong repo.</li>
     </ul>
   </li>
-  <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt, và không check nào chạy cho tới khi bạn duyệt nó. Chat ghi <code>checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them</code>: các lệnh mới chạy lần đầu ở lượt sau có sửa repo. Nếu developer sửa file này bằng lệnh shell thì phiếu không thấy; ở chế độ duyệt <code>write</code> và <code>always-ask</code>, lệnh shell đó đã phải hỏi bạn.</li>
+  <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt, và không check nào chạy cho tới khi bạn duyệt nó. Chat ghi <code>checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them</code>: các lệnh mới chạy lần đầu ở lượt sau có sửa repo. Nếu developer sửa file này bằng lệnh shell thì phiếu cũng thấy (trong repo git), nên thay đổi đó cũng chờ bạn duyệt; ở chế độ duyệt <code>write</code> và <code>always-ask</code>, lệnh shell đó còn phải hỏi bạn trước.</li>
   <li>File hỏng thì không check nào chạy, và chat báo lý do, ví dụ <code>checks not run: .luxebots/checks.toml: checks.tests: no run</code>.</li>
 </ul>
 </section>
@@ -575,7 +576,7 @@ max_files = 10</code></pre>
     <tr><td><kbd>Esc</kbd></td><td class="wrap">Đóng menu đang mở. Không có menu nào: dừng lượt và lấy lại mọi tin đang chờ.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn trống: duyệt.</td></tr>
     <tr><td><kbd>Esc</kbd></td><td class="wrap">Có lệnh tool chờ: từ chối.</td></tr>
-    <tr><td><kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn có chữ: từ chối và gửi tin.</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn có chữ hoặc ảnh: từ chối và gửi tin.</td></tr>
     <tr><td><kbd>/</kbd></td><td class="wrap">Lệnh.</td></tr>
     <tr><td><kbd>@</kbd></td><td class="wrap">Chèn đường dẫn file.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Dán ảnh.</td></tr>
@@ -720,13 +721,17 @@ npm run import -- &lt;thư mục&gt; --force                          <span clas
 
 <section id="luu-y">
 <h2>Lưu ý và giới hạn</h2>
-<h3>Ảnh</h3>
-<ul>
-  <li>Tin chỉ có ảnh không gửi được; hãy thêm một dòng chữ.</li>
-</ul>
 <h3>Duyệt</h3>
 <ul>
-  <li>Reject chỉ trả lại file mà developer ghi bằng tool ghi file. Thay đổi do lệnh shell tạo ra, hay nằm ngoài repo, không được trả.</li>
+  <li>Reject trả lại file mà developer ghi bằng tool ghi file, và file mà lệnh shell của developer đổi. Phần shell có những giới hạn sau:
+    <ul>
+      <li>Chỉ trong repo là một git work tree, và git phải từ 2.40 trở lên. Ngoài đó, lệnh shell chạy bình thường nhưng không giữ gì.</li>
+      <li>Không giữ: file mà <code>.gitignore</code> bỏ qua, file nằm ngoài repo, symlink và submodule.</li>
+      <li>File bạn tự sửa tay trong lúc một lệnh shell của developer đang chạy bị tính vào thay đổi (lệnh chạy nền thì tính tới hết lượt).</li>
+      <li>File mà lệnh của một chat khác ghi trong lúc lệnh của chat này chạy cũng có thể lọt vào thay đổi của chat này.</li>
+      <li>Mỗi lệnh shell chậm thêm khoảng 0,35 giây (hai ảnh chụp repo).</li>
+    </ul>
+  </li>
   <li><code>Esc</code> làm nhiều việc tuỳ lúc:
     <ul>
       <li>Có menu đang mở: đóng menu.</li>
@@ -737,14 +742,16 @@ npm run import -- &lt;thư mục&gt; --force                          <span clas
 </ul>
 <h3>Hàng chờ và thông báo</h3>
 <ul>
-  <li>Hàng chờ follow-up nằm trong trình duyệt. Mở hai tab cùng một chat thì tab ghi sau thắng.</li>
-  <li>Chuông chỉ báo trong trang, không có thông báo của hệ điều hành.</li>
+  <li>Hàng chờ follow-up nằm trên server. Thẻ xếp hàng trong trình duyệt từ trước bản này bị bỏ một lần, không được gửi. Sau khi server khởi động lại, hàng chờ đợi bạn bấm <strong>Send next</strong>. Thẻ steer chỉ hiện ở tab đã gửi nó.</li>
+  <li>Thông báo trên máy (<strong>Desktop alerts</strong> ở chuông) cần trang chạy trên https hoặc <code>localhost</code>: server công ty qua http thường thì không bật được. Chỉ báo khi trang bị ẩn hay không có focus, và một chat có thể báo hai lần (ví dụ feature dừng rồi lượt kết thúc).</li>
 </ul>
 <h3>Chưa chạy thử thật</h3>
 <ul>
   <li>Telegram, Discord và Slack chưa chạy thử với bot thật.</li>
   <li>Đăng nhập Outlook thật chưa chạy thử; bản thư giả (<code>/inbox mock</code>) thì đã thử.</li>
   <li>Phiếu thay đổi cho file sửa qua tool của VS Code chưa chạy thử với VS Code thật.</li>
+  <li>Việc theo dõi lệnh shell mới chạy qua hook của Claude Code trong test (SDK giả lập), chưa chạy với một phiên Claude Code thật.</li>
+  <li>Thông báo trên máy mới thấy trong trình duyệt không giao diện, qua một <code>Notification</code> được ghi lại, chưa thấy trên màn hình thật.</li>
 </ul>
 </section>
 

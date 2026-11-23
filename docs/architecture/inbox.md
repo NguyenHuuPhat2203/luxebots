@@ -92,7 +92,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 - số chưa đọc = ghi chú có `at` lớn hơn mốc đã đọc (`localStorage.bell`), mốc dời khi đóng danh sách hoặc khi chat Inbox đang mở;
 - bấm một dòng thì mở chat Inbox;
 - `/clear` chat Inbox thì chuông rỗng.
-- Không dùng `Notification` của trình duyệt và không có thông báo Windows (đã gỡ 2026-11-15 theo yêu cầu).
+- Thư và báo cáo routine không tự báo ra ngoài trang. Từ 2026-11-24 chuông có nút **Desktop alerts** (mặc định tắt) báo bằng `Notification` của trình duyệt, nhưng chỉ cho phiếu mới và lượt của developer kết thúc, không cho các ghi chú ở tab For your info (xem "Thông báo trên máy" trong [web-ui.md](web-ui.md)). Không có thông báo Windows của server (đã gỡ 2026-11-15 theo yêu cầu).
 
 ### Lệnh
 

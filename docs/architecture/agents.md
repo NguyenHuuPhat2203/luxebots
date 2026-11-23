@@ -32,6 +32,12 @@ OS đến từ khối môi trường trong prompt preset của Claude Code (xem 
 
 Trong VS Code, Bash là terminal của VS Code (xem Agent mode trong [vscode.md](vscode.md)).
 
+Lệnh shell của developer ở lobby được theo dõi từ 2026-11-24, để Reject trả lại file nó đổi (chi tiết ở "Lệnh shell trong thay đổi" trong [harness-loop.md](harness-loop.md)):
+
+- `BrainRequest.watch_shell` (`ShellWatch {before(id, background), after(id)}`, mặc định `null`): `ClaudeBrain` gọi nó quanh `Bash` bằng hook (PreToolUse mở; PostToolUse, PostToolUseFailure, PermissionDenied và `canUseTool` từ chối đóng), cả lệnh của subagent.
+- `HarnessTool.shell` (`(input) => boolean | null`): tool cho mượn của editor chạy lệnh shell (`run_in_terminal`); `true` là lệnh chạy nền (`isBackground`). `claude.sdkServer` bọc nó bằng `before`/`after`.
+- `Lobby.work` chỉ đưa `watch_shell` cho developer của chat (`Changes.shellWatch`). Coder/QA của flow không có Bash, crew chỉ đọc; Codex luôn nhận `null` và không nêu nó trong dòng "Unavailable on this engine", vì Codex chỉ đọc.
+
 Đã chạy thật 2026-11-11 (haiku, repo nháp không có venv): tạo `.venv` 3.12 + `.gitignore`, cài pytest, chạy test qua `.venv`, $0.003; lần hai dùng lại `.venv`.
 
 Plan prompt liệt kê tool từng role để không giao việc role không làm được.
@@ -94,7 +100,7 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 - VS Code: "Steer with message" của nó đi vào lượt đang chạy, xem "Lái khi đang làm" trong [vscode.md](vscode.md). Lệnh `/` không bao giờ đi vào lượt đang chạy.
 - Web (2026-11-23, steering như omp): `POST /api/lobby` nhận `kind: "steer" | "follow_up"` (mặc định `steer`) và `id` do client đặt (đi vào `human.client` và `delivered.client`):
   - `steer` (Enter lúc đang làm) vào lượt đang chạy qua `Lobby.tell`, **kể cả tin có ảnh** (`FollowUp.images` thành các block ảnh của user message), và `tell` từ chối các tool call đang chờ như trên; chat không có lượt chạy thì tin là một lượt mới (`say`). Hàm dùng chung là `steer(project, chat, text, opts)` của `ui/project.ts`, route và lệnh `/steer` cùng gọi nó;
-  - `follow_up` (Ctrl/Cmd+Enter, Ctrl+Q) luôn là một lượt mới của chat (`say` với `follow: true`): lượt đang chạy giữ khoá của chat nên nó chạy sau, và các tool call đang chờ người **không** bị từ chối (tin chưa tới lượt đó). Tin đó không vào hàng đợi của lượt, nên lượt đang chạy không bao giờ đọc nó;
+  - `follow_up` (Ctrl/Cmd+Enter, Ctrl+Q) không đi vào lượt đang chạy mà vào hàng đợi follow-up của **server** (`FollowUpQueue`, `src/queue.ts`; `<project>/queue.json`): khi chat đang chạy, thẻ nằm trong hàng đợi và các tool call đang chờ người **không** bị từ chối (tin chưa tới lượt đó); mỗi lần một lượt của chat kết thúc `done`, server gửi đúng một thẻ thành lượt mới (`say` với `follow: true`, dòng `human` ghi lúc đó), không cần tab nào mở; chat không chạy thì thẻ chạy ngay. Lượt kết thúc `stopped` hay `failed` thì hàng đợi dừng, và sau khi khởi động lại server nó chờ **Send next** (`paused: "restart"`). Lượt đang chạy không bao giờ đọc thẻ. Xem "Queue và steering" trong [web-ui.md](web-ui.md);
   - `kind` khác hai giá trị trên thì 400.
 - `/steer <text>` (`ui/commands/session.ts`, hàng trong `ui/commands/table.ts`): như một `steer` gõ tay, đi vào `Commands.run`; `/steer` trơn in cách dùng. Khi không lượt nào nhận tin, lệnh trả handle của lượt mới (`steer()` của `ui/project.ts`) và nếu có `signal` thì đợi lượt đó, như `/learn`: từ VS Code, `/steer` mở lượt mới cũng với bộ tool của editor (`kit`) và response mở tới khi lượt xong, để tool call của editor có chỗ đi ra. Chat app gửi `/steer <text>` như tin gõ thường (`ChatBridge.speak`), nên `/stop` và nút Stop thấy lượt đó.
 - **Tín hiệu "agent đã đọc"** (`BrainRequest.follow_ups` trả `FollowUp {id, text, images}`; `BrainRequest.on_delivered(id)`; kiểm trong `sdk.d.ts` của bản đang cài: `SDKUserMessage.uuid?: UUID` và `SDKAssistantMessage.user_message_uuids?: string[]`, "client uuids of every user message whose prompt this turn has consumed so far"):
@@ -213,7 +219,8 @@ input đi vào router trước, router không phải thành viên đội và kh�
 - 1 call haiku 5.5 low, không tool, **stateless** (`Agent.stateless`: không resume, không lưu session), persona `personas/router/` hoặc bản copy trong roster (`Roster.persona(Role.ROUTER)`, lobby truyền vào `RouterAgent` qua `name`/`prompt`; luật định tuyến và schema do harness nối sau persona, bản copy không đổi được) → JSON `{department, model, effort, flow, feature_id, approved, reason}`.
 - Tên phòng ban lạ → IT.
 - Router lỗi → vẫn chuyển đi, IT + `DEFAULT_MODEL`/`DEFAULT_EFFORT`.
-- Router chạy với mọi tin (2026-11-11: bỏ đường tắt "không có gì để quyết", vì router còn quyết flow).
+- Router chạy với mọi tin có chữ (2026-11-11: bỏ đường tắt "không có gì để quyết", vì router còn quyết flow).
+- Tin chỉ có ảnh (không chữ) không qua router: đi thẳng tới IT, model và effort mặc định (hoặc cái người đã chọn), vì không có gì để route; model không bao giờ nhận khối text rỗng (2026-11-24).
 - Transcript chỉ thấy `▶ you <tin>` rồi tới agent đích; UI chỉ nhận `rate_limit` của router (thanh quota).
 - Model: `/settings software-engineer` > composer chọn tay > router > default; model của router: `/settings router` > haiku/low.
 - Test chạy với `LUXEBOTS_HOME` tạm (`tests/setup.ts`), không đọc `.luxebots/agents` thật.

@@ -71,6 +71,23 @@ không lớp nào suy trạng thái từ câu chữ.
 - Một endpoint log cho mọi kênh: `GET /api/log?channel=`.
 - Văn phòng 3D đóng cổng theo `decision`, đóng hết theo `state=halted`/`reset`.
 
+## Tin gõ từ chat web: gửi, follow-up, Stop
+
+(2026-11-24; `src/ui/routes/chat.ts`, `src/queue.ts`, `wire.ts` `QueueView`/`QueuedMsg`/`StopBody`; test `tests/chat_ui.server.test.ts`, `tests/queue.test.ts`.)
+
+| Route | Làm gì |
+|---|---|
+| `POST /api/lobby` | một tin gõ: lệnh `/` đi tới harness, còn lại tới lobby. Cần chữ hoặc ảnh (cả hai rỗng thì 400 `a message needs text or an image`); lệnh `/` kèm ảnh thì 400. `kind: "steer"` (mặc định) vào lượt đang chạy hay thành lượt mới và cho hàng đợi của chat chạy lại; `kind: "follow_up"` vào hàng đợi của server (trả `{ok: true}`: chạy ngay khi chat rảnh) |
+| `POST /api/lobby/stop {chat}` | dừng chat, trả `{stopped, back, follow}`: `back` là steer chưa được đọc, `follow` là cả hàng đợi follow-up (rút trước, để tin `stopped` thấy hàng đợi trống), kèm ảnh |
+| `GET /api/queues` | `Record<chat, QueueView>`: hàng đợi của mọi chat có thẻ (`follow`: id, chữ, số ảnh; `paused`: `stopped` · `failed` · `restart` · null) |
+| `POST /api/queue/next {chat}` | Send next: hàng đợi chạy lại; chat rảnh thì thẻ đầu đi ngay, không thì sau lượt đang chạy |
+| `POST /api/queue/take {chat, id}` | lấy nguyên một thẻ ra khỏi hàng đợi (Edit, Delete, Alt+Up, Steer now): `{item}` hoặc `{item: null}` khi thẻ đã được gửi hay lấy rồi |
+
+- Hàng đợi là của server, một phần của project (`<project>/queue.json`, lưu sau mỗi thay đổi), nên mọi tab thấy cùng thẻ (tin SSE `queue`, live, không ghi log; `GET /api/queues` lúc tải).
+- Mỗi lượt của chat kết thúc `done` thì gửi đúng một thẻ, kể cả khi không có tab nào mở. Dòng `human` của thẻ ghi lúc server gửi nó, không lúc xếp hàng.
+- Lượt kết thúc `stopped` hay `failed` thì hàng đợi dừng; sau khi khởi động lại server thẻ còn trong `queue.json` chờ Send next (`restart`: lượt đang chạy trước đó không còn).
+- Tin chỉ có ảnh không qua router (xem "Router" trong [agents.md](agents.md)); tiêu đề chat là dòng đầu có chữ, không có thì `N image(s)`.
+
 ## Phiếu chung (ask)
 
 (2026-11-23; `wire.ts` `AskKind`, `HumanChannel.slip/settle`, `ui/asks.ts`, `ui/routes/asks.ts`, `Lobby.asks/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/asks.test.ts`.)

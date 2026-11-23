@@ -66,6 +66,10 @@ classDiagram
   - Phụ thuộc: agents.
 - `src/uilog.ts` (tầng 3): `UiLog` (log của những gì con người đã thấy theo kênh: chat, tìm kiếm; `load` trả `ChannelMsg[]`), `chatSource`, `SEARCH`. Không thuộc flow nên nằm ngoài `orchestrator/`. Tính tổng chi phí chat từ dòng `result` bằng kiểu `RunCost` của domain, không giữ bản chép kiểu.
   - Phụ thuộc: compat, domain, wire. Dưới tầng 3 không ai import nó.
+- `src/shadow.ts` (tầng 2): ảnh chụp git của thư mục làm việc quanh một lệnh shell (`Shadow.open/close`), trong git dir riêng, không đụng git của repo; `Changes.shellWatch` dùng nó. Xem "Lệnh shell trong thay đổi" trong [harness-loop.md](harness-loop.md).
+  - Phụ thuộc: aio, compat.
+- `src/queue.ts` (tầng 3): `FollowUpQueue`, các follow-up người xếp hàng theo chat khi developer đang làm; mỗi lượt kết thúc `done` thì gửi đúng một thẻ, lưu ở `<project>/queue.json`. Xem "Tin gõ từ chat web" trong [lobby-and-gates.md](lobby-and-gates.md).
+  - Phụ thuộc: compat, domain, wire.
 - `src/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
   - Mỗi tin qua router (im lặng) → phòng ban: IT → `DeveloperAgent` (writer duy nhất, crew `review`/`test` là subagent), phòng ban custom → session riêng.
   - Mỗi chat một lượt một lúc (`turns`: lượt sau chờ vì dùng chung session của chat; chat khác chạy song song); tin gõ lúc developer của chat đang làm đi vào lượt đó (`Lobby.tell`, từ web hoặc "Steer with message" của VS Code, xem "Lái khi đang làm" trong [agents.md](agents.md)). Hàng đợi lái, tin chưa đọc và tin mang sang lượt sau nằm trong `Steering` (`src/steering.ts`, cùng tầng với `changes` và `approvals`); `Lobby` giữ một cái và chỉ gọi nó.
@@ -208,6 +212,11 @@ Module mới so với hrstcrew:
 - Lái như omp: tin người gõ khi developer đang làm là `steer` (đi vào lượt đang chạy) hoặc `follow_up` (lượt kế tiếp); tin `delivered` báo agent đã đọc, lấy từ `user_message_uuids` của SDK, nếu frame không có danh sách thì dự phòng bằng frame `assistant` kế tiếp của agent chính. Tin chưa tới agent rút lại được, và Stop trả chúng về ô soạn. hrstcrew chỉ có steer không báo nhận. Chi tiết ở [agents.md](agents.md).
 - `/retro` thay báo cáo lái cũ: gom cái hay sai lặp lại qua mọi change của developer và mọi feature, mỗi chỗ một luật hay một check đề xuất; `/retro apply <n>` cho developer đưa đề xuất vào file. Chi tiết ở [harness-loop.md](harness-loop.md).
 - `/stats` đếm cả change của developer ở chat cạnh các feature: số change, đã duyệt, tự qua, bị trả lại, check đỏ nhiều nhất, tiền mỗi change qua được, theo tuần. Chi tiết ở [harness-loop.md](harness-loop.md).
+- Bốn thay đổi cố ý so với hrstcrew (2026-11-24); hrstcrew đã đóng băng và không có cái nào:
+  - lệnh shell của developer ở chat được giữ trong change (`shadow.ts`, `BrainRequest.watch_shell`, `HarnessTool.shell`), nên Reject trả cả file mà `Bash` hay terminal của editor đổi; hrstcrew không thấy file do shell đổi. Xem [harness-loop.md](harness-loop.md) và [agents.md](agents.md);
+  - hàng đợi follow-up là của server (`queue.ts`): một thẻ cho mỗi lượt kết thúc `done`, mọi tab thấy cùng hàng đợi, dừng khi lượt `stopped`/`failed` và sau khi khởi động lại; hrstcrew giữ hàng đợi trong trình duyệt. Xem [lobby-and-gates.md](lobby-and-gates.md) và [web-ui.md](web-ui.md);
+  - tin chỉ có ảnh gửi được: route nhận khi có chữ hoặc ảnh, lobby bỏ qua router, model không nhận khối text rỗng, tiêu đề chat là `N image(s)` (cả app chat, xem [chat-apps.md](chat-apps.md));
+  - thông báo của hệ điều hành: chuông có nút "Desktop alerts" (mặc định tắt) báo phiếu mới và lượt xong hay lỗi khi trang không được nhìn (`web/src/alerts.ts`). Xem [web-ui.md](web-ui.md).
 - `checks.toml` của repo đọc ở `<repo>/.luxebots/checks.toml`; repo chỉ có `<repo>/.hrstcrew/checks.toml` thì đọc file đó (và cổng change coi cả hai file là file cấu hình của lệnh kiểm). Chi tiết ở [harness-loop.md](harness-loop.md).
 - `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
 - Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
