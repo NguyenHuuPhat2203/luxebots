@@ -277,8 +277,7 @@ export class Shadow {
   /**
    * The objects are deleted (with the index) when they have grown past the limit, once no window
    * is open: `force`, or every `TRIM_EVERY` snapshots. The lock is held. The size is read from
-   * the folder without blocking the server (`count-objects` reports 0 for loose objects on
-   * Windows).
+   * the folder with async calls: no git process, and the server thread is never blocked.
    */
   private async trim(force: boolean): Promise<void> {
     if (this.windows.length > 0 || (!force && this.snapshots < TRIM_EVERY)) return;

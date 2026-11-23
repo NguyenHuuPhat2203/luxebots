@@ -17,6 +17,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { sleep } from "../src/aio.ts";
 import { Changes, changeKey } from "../src/changes.ts";
 import { sdkServer } from "../src/claude.ts";
+import { newHarnessTool } from "../src/domain.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Shadow } from "../src/shadow.ts";
 import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
@@ -353,6 +354,38 @@ test("test_a_command_the_editors_terminal_runs_in_the_background_is_watched_unti
   const { changes } = await terminal(true);
   const [c] = changes.all();
   assert.deepEqual(c.files.map((f) => f.file).sort(), ["a.txt", "late.txt", "made/new.txt"]);
+});
+
+test("test_a_background_terminal_call_that_throws_stops_watching_at_once", async () => {
+  const dir = realpathSync.native(tmpDir());
+  const repo = path.join(dir, "repo");
+  initRepo(repo, FILES);
+  const changes = new Changes(
+    path.join(dir, "events.db"),
+    path.join(dir, "state"),
+    repo,
+    new FakeHumanChannel(),
+  );
+  const term = newHarnessTool({
+    name: "run_in_terminal",
+    description: "d",
+    schema: { type: "object", properties: {} },
+    shell: () => true, // in the background
+    handler: async () => {
+      throw new Error("the editor is gone"); // no command ran
+    },
+  });
+  const server = sdkServer([term], null, changes.shellWatch("vscode:1"));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" });
+  await Promise.all([server.instance.connect(b), client.connect(a)]);
+  changes.begin("vscode:1");
+  const res = await client.callTool({ name: "run_in_terminal", arguments: {} });
+  assert.equal(res.isError, true);
+  put(repo, "a.txt", "a hand edit after the failed call\r\n"); // nothing of the developer's
+  await changes.end("vscode:1", "done");
+  await client.close();
+  assert.deepEqual(changes.all(), []); // the window closed with the call: no change
 });
 
 test("test_the_repos_own_git_config_and_attributes_are_not_read_or_written", async () => {

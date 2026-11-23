@@ -117,10 +117,13 @@ export function sdkServer(
       const background = watch !== null ? f.shell?.(args) : undefined; // undefined: no shell command
       const id = randomUUID();
       if (watch !== null && background !== undefined) await watch.before(id, background);
+      let ran = false; // a call that throws ran no command: its window closes now, even a background one's
       try {
-        return { content: [{ type: "text" as const, text: await f.handler(args) }] };
+        const text = await f.handler(args);
+        ran = true;
+        return { content: [{ type: "text" as const, text }] };
       } finally {
-        if (watch !== null && background !== undefined) await watch.after(id);
+        if (watch !== null && background !== undefined) await watch.after(id, !ran);
       }
     } catch (e) {
       return failed(errorText(e));
