@@ -31,7 +31,7 @@ classDiagram
     Agent o-- SessionStore
 
     class Orchestrator { +handle(Event) +startFeature() +delete(fid) }
-    class Lobby { +say(text) }
+    class Lobby { +say(text) +stop(chat) +running(chat) }
     class Context { +new/clear/compact(channel) }
     Lobby --> DeveloperAgent : every message
 ```
@@ -69,6 +69,7 @@ classDiagram
 - `src/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
   - Mỗi tin qua router (im lặng) → phòng ban: IT → `DeveloperAgent` (writer duy nhất, crew `review`/`test` là subagent), phòng ban custom → session riêng.
   - Mỗi chat một lượt một lúc (`turns`: lượt sau chờ vì dùng chung session của chat; chat khác chạy song song); tin gõ lúc developer của chat đang làm đi vào lượt đó (`Lobby.tell`, từ web hoặc "Steer with message" của VS Code, xem "Lái khi đang làm" trong [agents.md](agents.md)).
+  - Mỗi lượt có một handle theo chat (`handles`): `stop(chat)` hủy hết lượt đang chạy và đang chờ, `running(chat)` cho biết chat còn lượt không, option `onTurn(chat, running, ended?)` báo lúc lượt đầu bắt đầu và lượt cuối xong (`ended` = `done`, `stopped` hoặc `failed`, cái tệ nhất thắng); `WebHumanChannel.turn` đẩy nó ra SSE thành tin `turn`.
   - Phụ thuộc: orchestrator, agents.
 - `src/context.ts`: `Context.new/clear/compact(channel)`: thao tác lên context window (session Claude), không chạm state/cost.
   - Phụ thuộc: sessions, brain.
@@ -242,6 +243,15 @@ Module mới so với hrstcrew:
 - Một TTL cache do người sửa tay trong file settings mà không phải `5m` hay `1h` thì coi như chưa đặt (mặc định); hrstcrew trả nguyên chuỗi.
 - Hết giờ chờ đăng nhập Microsoft báo `not signed in to Microsoft: no answer from the browser in time` (hrstcrew: `… sign in with /inbox login`); redirect có state mà không có code và không có mô tả lỗi vẫn giữ câu cũ.
 - `LUXEBOTS_EDITOR_TOOLS` mang giá trị không phải `mcp`, `wrap`, `native` thì dừng lúc khởi động với lỗi cách dùng (hrstcrew coi mọi từ lạ là `wrap`); giá trị rỗng coi như chưa đặt (mặc định `mcp`). Dòng `repo …` lúc khởi động in đường dẫn thật, cái khoá project được lưu theo.
+- Giao diện web (2026-11-23), các chỗ luxebots đi xa hrstcrew: chi tiết ở [web-ui.md](web-ui.md), [agents.md](agents.md) và [office.md](office.md).
+  - Enter xếp tin vào hàng đợi khi agent đang làm, Ctrl/Cmd+Enter lái tin vào lượt đang chạy.
+  - Stop của web: `POST /api/lobby/stop` gọi `Lobby.stop(chat)`; Esc trong composer hoặc nút tròn dừng lượt.
+  - Ảnh trong web: `POST /api/lobby` nhận `images` (tối đa 4, mỗi ảnh tối đa 5 MB, png, jpeg, gif, webp; 400 và 413 khi sai; không kèm lệnh `/`; không bao giờ được lái).
+  - `@` file: `GET /api/files?q=` (`searchFiles` trong `repo.ts`, tối đa 30 đường dẫn) cho ô nhập của composer.
+  - Tin kênh `turn` (`{type: "turn", feature_id, running, ended?}`): sống, `Lines` bỏ qua nên không vào log; `GET /api/chats` có thêm `running` cho mỗi chat.
+  - Mọi `trace` mang `at` (giây unix lúc kênh đẩy tin), để transcript tính thời gian của một nhóm bước; `result` có thêm `context_window` (chỉ Claude) cho vòng ngữ cảnh ở dòng trạng thái.
+  - Theme tối là mặc định (theme sáng chỉ khi người dùng đã chọn `light`).
+  - Cảnh thành phố trên sân thượng thay cho khu vườn của văn phòng 3D.
 
 Đã để lại có chủ ý (cùng danh sách với dòng "Trạng thái" của audit `docs/research/2026-11-22-audit2-clean-code-solid.md`): tên file test chưa đổi theo chủ đề (`*.t<N>.test.ts`); màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu (`ai-engineer` đã rời dải vàng sang xanh chanh, link dùng màu chữ, và `colorFor` bỏ dải vàng nên không agent nào khác mặc vàng); `toFixed` của web.
 
@@ -256,8 +266,8 @@ Các bullet cũ của mục "Đã có (2026-11-06)" đã tách theo chủ đề,
 | [lobby-and-gates.md](lobby-and-gates.md) | Flow có cổng từ chat, hộp chọn cổng, gate popup, sửa spec/plan, sự kiện có cấu trúc, vòng đời |
 | [vscode.md](vscode.md) | Copilot Chat làm ô chat, Agent mode, tool theo nơi gửi request, ngữ cảnh/ảnh/Stop, lệnh `/` |
 | [chat-apps.md](chat-apps.md) | Telegram và Discord làm ô chat: cài bot, nhận tin (long polling, Gateway), tin đang viết, phiếu cổng có nút, digest và báo cáo |
-| [web-ui.md](web-ui.md) | Design, bố cục, đầu panel, tấm Settings (Account, Models, Connections, Routines, Scorecard), menu ⋯ của chat, icon, composer, menu lệnh, stream và subagent, lịch sử, chuông |
-| [office.md](office.md) | Văn phòng 3D: cảnh và ngoại cảnh, director, trạng thái từng role, khách và cổng |
+| [web-ui.md](web-ui.md) | Design (tối mặc định), bố cục, đầu panel, tấm Settings (Account, Models, Connections, Routines, Scorecard), menu ⋯ của chat, icon, composer, menu lệnh, stream và subagent, transcript, dock (hàng đợi, tiến độ, dải đang chạy, dòng trạng thái), API của chat, CSS, lịch sử, chuông |
+| [office.md](office.md) | Văn phòng 3D: cảnh và thành phố ngoài sân thượng, director, trạng thái từng role, khách và cổng |
 | [auth-and-settings.md](auth-and-settings.md) | CLI + home, identity, login, `/settings`, quota, model/effort, chi phí theo lượt, project theo workspace |
 | [company-server.md](company-server.md) | Chế độ server công ty: khoá cá nhân, project theo (người, workspace), web UI theo người dùng |
 | [inbox.md](inbox.md) | Inbox Outlook: sync, tóm tắt, agent inbox và ba tool đọc mail (qua MCP server hoặc đường Graph), thông báo |

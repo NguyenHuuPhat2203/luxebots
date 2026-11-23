@@ -79,7 +79,7 @@ export class Chibi {
   pose: Pose = "idle";
   private readonly speed = 2.4;
   tagged = true; // false: a neighbour in the same row already carries this name
-  grow = 1; // the stage shrinks a visitor where the garden path ends
+  grow = 1; // the stage shrinks a visitor where the lift-hut walk ends
   yaw = 0; // the heading it turns toward
   private t = 0;
   private path: P[] = [];

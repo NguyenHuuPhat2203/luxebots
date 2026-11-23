@@ -1,34 +1,36 @@
 # Web UI
 
-Thiết kế, bố cục, composer, stream và subagent, lịch sử, icon, chuông.
+Thiết kế, bố cục, composer, hàng đợi và dock, transcript, stream và subagent, API, lịch sử, icon, chuông.
 Quay lại [core.md](core.md).
 
 ## Design
 
-(2026-11-16, thay bản graphite tối 2026-11-06; `app.css`):
+(2026-11-23, thay bản sáng 2026-11-16; `app.css`):
 
-- Chủ đề = một văn phòng sáng nhìn từ ngoài vườn, bên cạnh là bàn của người ký duyệt việc của team AI.
-- Mặc định sáng (`:root`): nền xanh trời nhạt `--bg`, khối trắng bo tròn. Theme tối (`[data-theme=dark]`) là cùng văn phòng lúc chạng vạng; chỉ bật khi người dùng bấm nút (`localStorage["theme-pick"]`).
-- Bo góc theo cấp: khối càng lớn góc càng tròn (`--r-sm` 10px ô nhập/nút, `--r-md` 14px card/popover, `--r-lg` 18px phiếu cổng, `--r-xl` 24px sân khấu và panel); chip và nút Send là viên thuốc.
-- Dữ liệu (id, cost, tool call, DAG, team strip) bằng Azeret Mono, văn xuôi agent bằng Instrument Sans 15px (`.line.prose`).
-- Điểm nhấn duy nhất: **gate slip** = tờ giấy nhớ vàng (`--paper`), tiêu đề đọc được ("The plan is ready for your review"), Approve = nút mực đen, sau khi quyết có dấu Approved/Rejected; chỉ nó trượt vào.
-- Vàng hướng dương (`--accent`) chỉ cho phía con người (lead, Send, cursor, bong bóng tin của người); chỗ vàng là chữ hoặc viền focus thì dùng `--accent-ink` cho đủ tương phản. Không tím. Màu vai trò của agent không dùng vàng đó: ai-engineer là xanh chanh (`--lime`, `#84cc16` trong office), agent custom bỏ dải hue vàng và tím (`colorFor`); riêng tech-lead còn vàng, chờ chủ repo quyết. Link trong Settings dùng `--fg` kèm gạch chân, không phải `--accent-ink`.
-- Không `·` nối meta, không uppercase, không emoji.
-- Fonts từ Google Fonts, fallback system.
+- Chủ đề = chat kiểu Orca Bot màu xám trung tính, bên cạnh là văn phòng trên sân thượng một thành phố (xem [office.md](office.md)), và là bàn của người ký duyệt việc của team AI.
+- Mặc định tối (`:root`). Theme sáng là `[data-theme=light]`, chỉ khi người dùng đã bấm nút và `localStorage["theme-pick"]` là `light` (`initialTheme()` trong `shared.tsx` trả `dark` cho mọi giá trị khác).
+- Token: nền `--bg`, `--surface`, `--surface-2`, `--raised`; chữ `--fg`, `--prose`, `--muted`, `--dim`; viền `--border`, `--border2`; cỡ chữ `--t-prose` 14px, `--t-ui` 13px, `--t-label` 12px, `--t-meta` 11px, `--t-mono` 12.5px; khoảng cách `--s-1` đến `--s-6` (4 đến 32px).
+- Bo góc theo cấp: `--r-xs` 5px, `--r-sm` 8px (ô nhập, nút), `--r-md` 12px (card, popover), `--r-lg` 14px, `--r-xl` 18px (sân khấu và panel); chip là viên thuốc, nút Send và Stop tròn. Nút cao 32px (`--btn-h`); nút icon là ghost 28px (không viền, chỉ hiện nền khi trỏ hay mở).
+- Chữ: Inter cho giao diện, JetBrains Mono cho dữ liệu (id, cost, tool call, code); văn xuôi agent không có khung, màu `--prose`.
+- Điểm nhấn duy nhất: **gate slip** = tờ giấy nhớ vàng (`--paper`, giữ vàng cả trong theme tối, mực vẫn đen), tiêu đề đọc được ("The plan is ready for your review"), Approve = nút mực đen, sau khi quyết có dấu Approved/Rejected; chỉ nó trượt vào.
+- Vàng hướng dương (`--accent`) chỉ cho phía con người (lead, Send, cursor, bong bóng tin của người, "needs you"); chỗ vàng là chữ hoặc viền focus thì dùng `--accent-ink` cho đủ tương phản. "Đang chạy" là trung tính (màu chữ): chấm, chip, node DAG, card, con trỏ. Không tím. Màu vai trò của agent không dùng vàng đó: ai-engineer là xanh chanh (`--lime`, `#84cc16` trong office), agent custom bỏ dải hue vàng và tím (`colorFor`); riêng tech-lead còn vàng, chờ chủ repo quyết. Link trong Settings dùng `--fg` kèm gạch chân, không phải `--accent-ink`.
+- Không `·` nối meta, không uppercase, không emoji. Chỗ duy nhất dùng `·`: dòng trạng thái, dải đang chạy, pill model, và hai chuỗi `$0.042 · 31s` (hết lượt) và `Running npm test · 12s` (nhóm đang chạy).
+- Fonts từ Google Fonts (Inter 400/500/600, JetBrains Mono 400/500), fallback system.
 
 ## Bố cục
 
-(2026-11-06, bo khối 2026-11-16):
+(2026-11-06, bo khối 2026-11-16, tối 2026-11-23):
 
-- Hai khối bo tròn trên nền, cách nhau 12px: văn phòng 3D là sân khấu chính (3/4, `.stage`, xem [office.md](office.md)), chat là panel phải (`minmax(380px, 25vw)`): đầu panel = wordmark + tìm + bộ nhớ + kết nối + Settings + chuông + picker repo + quota; giữa = transcript + gate slip; cuối = composer.
+- Hai khối bo tròn trên nền, cách nhau 10px: văn phòng 3D là sân khấu chính (`.stage`, xem [office.md](office.md)), chat là panel phải (`minmax(400px, 30vw)`).
+- Panel, từ trên xuống: đầu panel (wordmark + nút icon ghost: tìm, bộ nhớ, kết nối, Settings, chuông, theme; ô chọn repo; hàng chat = ô chọn "tiêu đề ⌄", nút New chat, menu ⋯); khung chat (transcript + gate slip); `.dock` (dải đang chạy, bảng tiến độ, hàng đợi); composer; dòng trạng thái. Thanh quota không còn ở đầu panel: nó là một phần của dòng trạng thái.
 - DAG/team strip nhỏ (node 150×34, 11px) nổi như HUD mờ ở góc trên-trái sân khấu.
 - Không còn `#office` riêng.
 
 ## Đầu panel
 
-Picker repo + thanh quota (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG pipeline của feature), dưới đó **danh sách chat** (2026-11-11, `ChatList.tsx`):
+Picker repo (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG pipeline của feature; 2026-11-23: thanh quota chuyển xuống dòng trạng thái), dưới đó **danh sách chat** (2026-11-11, `ChatList.tsx`):
 
-- một `<select>` các chat (`GET /api/chats`: tiêu đề = câu đầu, nguồn web/vscode, thời gian, chi phí) + nút New chat (`web:<8hex>` tạo phía client).
+- một `<select>` các chat trong khung `.chat-pick` có mũi tên (`GET /api/chats`: chữ của mục là tiêu đề = câu đầu; nguồn web/vscode, thời gian và chi phí nằm ở `title` của mục) + nút icon New chat (`web:<8hex>` tạo phía client, có `aria-label`).
 - Chọn chat → transcript của chat đó (`GET /api/log?channel=`), gửi tin/lệnh kèm `chat` để chat tiếp đúng session đó, kể cả chat bắt đầu từ VS Code.
 - TeamStrip hiện thêm tên agent custom khi nó chạy.
 
@@ -76,8 +78,8 @@ Các popover (tìm, bộ nhớ, ⋯, chuông, và nút phích cắm, bánh răng
 - **Quyết định bị từ chối**: `onDecide` của `AskCard` trả `Promise<string | null>` (`null` khi server nhận, không thì lý do bị từ chối). Phiếu chỉ đóng dấu Approved/Rejected khi server nhận; khi server từ chối (vd. `400 invalid plan: …` cho kế hoạch sửa tay) lý do hiện ngay trên phiếu (dòng `.ask-err`, `role=alert`, xoá ở lần thử kế tiếp) và thành một dòng trong chat đang mở; phiếu và ô sửa giữ nguyên để sửa rồi gửi lại. Trong lúc chờ, bấm lần hai bị bỏ qua.
 - **Phiếu sống và bản ghi**: `AskCard` chỉ là phiếu sống (ở `gate-dock`); gate trong transcript là `GateRecord` (tiêu đề, nội dung, ảnh chụp), cùng dùng `GateHead` và `GateShots`. Câu hỏi của spec đọc từ `SpecData` (`wire.ts`).
 - **Memory**: lỗi của server hiện trong popover (`.pop-note`, `role=alert`); sửa file lỗi thì ô sửa và chữ đang gõ còn nguyên, chỉ đóng khi server nhận. Mọi form một-hai ô của Settings (`FieldForm.tsx`: Account, thẻ Telegram/Discord, Outlook inbox, Slack của routine) cắt khoảng trắng, không gửi khi ô trống, và xoá ô khi server đã trả lời; chữ gõ chỉ còn nguyên khi request hỏng (không có trả lời, hoặc 4xx/5xx như 403, 404). Lệnh mà server từ chối bằng chữ trong câu trả lời (vd. "not an Anthropic API key") vẫn trả HTTP 200 nên ô vẫn xoá; lý do hiện dưới form. Form Add của Routines thì chỉ xoá ô "what" khi `run` báo ok, cùng quy tắc.
-- **`App` / `Log`**: `App` giữ điều hướng (chat đang mở, cổng ở phía trước, Settings), hành động (`send`, `decide`) và bố cục; phần thuần của transcript là `chatView(msgs, features, selected)` trong `feed.ts` (`asks`, `items` với các lượt chạy của feature xen theo `id` dòng, `slips`, `steps`/`results`/`tasks`/`activity`, `turnCalls`, `turnResult`, `leadBusy`; test `tests/web_feed.test.ts`). `Log.tsx` giữ cuộn: dính đáy khi có dòng mới trừ khi người dùng cuộn lên, dính lại khi dòng cuối là của người, và nhảy tới dòng của kết quả tìm rồi nháy.
-- **`Sidebar({me, rate, children})`** chỉ dựng đầu panel; `App` đưa vào Search, Memory, nút phích cắm, nút bánh răng và chuông làm children. `ThemeToggle.tsx` tự giữ theme. `Settings` chỉ giữ khung (các tab, Close, Escape) và để `App` vẽ tab đang mở (`children(tab)`), nên không chuyền prop chỉ để chuyền tiếp.
+- **`App` / `Log`**: `App` giữ điều hướng (chat đang mở, cổng ở phía trước, Settings), hành động (`deliver`, `onSend`, `onSteer`, `onStop`, `decide`), hàng đợi (`useQueues`) và bố cục; phần thuần của transcript là `chatView(msgs, features, selected)` trong `feed.ts` (`asks`, `items` với các lượt chạy của feature xen theo `id` dòng, `slips`, `steps`/`results`/`tasks`/`activity`, `turnCalls`, `turnResult`, `leadBusy`; test `tests/web_feed.test.ts`). `Log.tsx` giữ cuộn: dính đáy khi có dòng mới trừ khi người dùng cuộn lên, dính lại khi dòng cuối là của người, và nhảy tới dòng của kết quả tìm rồi nháy. Prop `running` của `Log` bắt buộc và là `busy` của `App`, tức trạng thái lượt do server nói (xem "Stream và subagent").
+- **`Sidebar({me, children})`** chỉ dựng đầu panel; `App` đưa vào Search, Memory, nút phích cắm, nút bánh răng và chuông làm children. `ThemeToggle.tsx` tự giữ theme. `Settings` chỉ giữ khung (các tab, Close, Escape) và để `App` vẽ tab đang mở (`children(tab)`), nên không chuyền prop chỉ để chuyền tiếp.
 - **Dạng của `input` một trace** (`TaskInput`, `ResultInput`, `AgentInput` trong `types.ts`) được đọc ở một chỗ: `agentName`, `agentInput`, `taskInput`, `resultInput` trong `feed.ts`; `subagentDone`, `subagentState` và `fmtSecs` (một cách ghi thời lượng, làm tròn giây trước: `12s`, `59s`, `1m00s`, `1m15s`, `2m05s`) cũng ở đó, và office (`director.ts`) dùng lại chúng. `subagentState(task, result)` là `running`, `done` hay `failed`, một cách đọc cho card, DAG và office: `failed` khi dòng `task` kết thúc bằng bất cứ gì khác `completed` (failed, killed, stopped); agent chạy nền mà dòng `task` cuối là `running` rồi `tool_result` về bình thường là `done`.
 - **Trợ năng**: tablist của chuông và của Settings dùng chung hook `useTablist` (`shared.tsx`): mũi tên trái phải, Home, End, đi vòng, tab chọn nhận focus; chuông còn có tabpanel; palette lệnh là combobox (`aria-controls`, `aria-activedescendant`); danh sách quyết định của phiếu và hộp lệnh có `aria-activedescendant`; ô chọn chat và ô chọn workspace có `aria-label`; vùng `role=status` của `Log` đọc tin của chat đang mở mà `subscribe` của `useFeed` đưa tới (câu của developer, kết quả, ghi chú; luồng SSE và các dòng riêng của trang như lỗi 409, do `notify` báo cho cùng người nghe), còn lịch sử nạp bằng `load` không đi qua đó nên không bao giờ bị đọc lên; vùng khác đọc cổng vừa tới; đóng Settings thì focus về nút bánh răng.
 
@@ -89,13 +91,32 @@ Các popover (tìm, bộ nhớ, ⋯, chuông, và nút phích cắm, bánh răng
 - SVG Lucide (ISC, `LICENSE` kèm theo) lưu trong repo ở `web/public/assets/icons/`, Vite chép vào `dist/assets/icons/`, server serve qua mount `/assets`.
 - `Icon.tsx` vẽ bằng CSS `mask` + `background: currentColor` nên icon ăn theo màu chữ và theme.
 - Thêm icon: tải file SVG vào thư mục đó, thêm tên vào `IconName`.
+- Bộ hiện có (2026-11-23, 40 icon): `sun`, `moon`, `check`, `x`, `chevron-right`, `chevron-down`, `wrench`, `hourglass`, `corner-down-right`, `bell`, `search`, `book-open`, `plug`, `settings`, `ellipsis`, `arrow-up`, `square`, `plus`, `image`, `copy`, `list-checks`, `list-tree`, `at-sign`, `keyboard`, `pencil`, `trash-2`, `terminal`, `file-pen`, `file-search`, `globe`, `bot`, `circle`, `circle-check`, `circle-x`, `circle-dot`, `loader-circle`, `clock`, `triangle-alert`, `git-branch`, `eye`.
+- **Avatar** (`Avatar.tsx`): đầu chibi bằng SVG nhỏ, mặt lấy từ `lookFor(name)` của `office/colors.ts` (cùng gương mặt với figure 3D), cổ áo màu role (`colorFor`); agent custom lấy mặt từ hash tên.
 
 ## Composer
 
-Model sonnet/opus/haiku + effort.
-Gõ `/` mở bảng lệnh (Composer lấy bảng `[tên, đối số, mô tả]` từ `GET /api/commands`, cần đăng nhập; đó là `COMMANDS` của `ui/commands/table.ts`, chính bảng dựng ra chữ `HELP`; mỗi dòng hiện tên, đối số và mô tả): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi. Nếu `GET /api/commands` lỗi thì palette trống cho tới lần gõ `/` kế tiếp (gõ lại thì hỏi lại, không có vòng lặp thử lại). Chữ `/help` cũng dựng từng dòng từ bảng này (`tên đối số (mô tả)`). Với lệnh trơn có giao diện (bên dưới), Tab chỉ điền `/lệnh ` để gõ đối số; Enter hay bấm mới mở giao diện. Hai ô chọn model và effort (`pick`) do `App` giữ (và lưu `localStorage["model"]`, `["effort"]`), vì mọi dòng `App` gửi đều mang chúng (chat, Fetch now, `/steer apply`); Composer chỉ hiện và đổi chúng, và báo `App` khi ô nhập có chữ (`composerBusy`, để phiếu cổng mới mở không giành focus).
+(2026-11-23; `Composer.tsx`, `compose.ts` phần thuần, `ModelPill.tsx`, `FilePicker.tsx`, `composer.css`; test `tests/web_composer.test.ts`.)
+
+- Ô nhập là `textarea`, tự cao tới `max-height: 40vh` rồi cuộn. Kiểu `Draft = {text, images: Shot[]}`, `Shot = {media_type, data, name}` (`data` là base64 không có tiền tố `data:`); props `onSend(draft)`, `onSteer(draft)`, `onStop()`.
+
+| Phím | Làm gì |
+|---|---|
+| Enter | gửi; `App` xếp hàng đợi khi agent đang làm |
+| Shift+Enter | xuống dòng |
+| Ctrl/Cmd+Enter | đang làm: lái tin vào lượt đang chạy (`onSteer`); không thì gửi. Dòng `/` luôn qua `onSend`, không ảnh |
+| ↑ ↓ | ô trống: duyệt các dòng đã gửi (`history`), và còn duyệt tiếp khi một dòng gọi lại đang hiện |
+| Esc | đóng danh sách `@`, rồi palette `/`, rồi dừng lượt nếu đang làm; luôn `preventDefault`, bỏ qua phím popover đã xử lý hay lúc gõ IME |
+
+- **Ảnh**: dán, thả, hoặc nút `+`. Tối đa 4 ảnh, mỗi ảnh tối đa 5 MB, png, jpeg, gif hay webp (`IMAGE_TYPES`, `IMAGE_LIMITS`); ảnh hiện thumbnail 48px có nút ×; lỗi hiện dưới composer, còn khi đã đính ảnh thì chỗ đó hiện dòng giới hạn. Số ảnh đang đọc cũng được đếm nên hai lần thêm nhanh không vượt 4. Tin có ảnh không bao giờ được lái: nó vào hàng đợi (Ctrl/Cmd+Enter cũng vậy).
+- **`@` file**: gõ `@từ` mở danh sách file của repo (`GET /api/files?q=` qua `call`, trễ 120 ms, câu trả lời cũ bị bỏ); ↑↓ chọn, Enter hay Tab chèn `đường-dẫn ` tại con trỏ, Esc đóng cho tới khi từ `@` đổi (`keepClosed`); `aria-activedescendant` ở `textarea`.
+- **Pill model** (`ModelPill`): một nút `sonnet 5.5 · high` (hoặc `auto` khi cả hai là mặc định) mở popover có hai nhóm radio Model và Effort; ↑↓ đổi, Esc đóng và trả focus về pill. Thay hai ô chọn cũ.
+- **Nút tròn**: Send (vàng, mũi tên; khoá khi chưa có chữ) hoặc Stop (vuông, trung tính) khi agent đang làm và ô trống; Stop gọi `onStop`.
+- `refill` (từ `Edit` của hàng đợi): đặt chữ vào ô, focus, con trỏ về cuối.
+
+Gõ `/` mở bảng lệnh (Composer lấy bảng `[tên, đối số, mô tả]` từ `GET /api/commands`, cần đăng nhập; đó là `COMMANDS` của `ui/commands/table.ts`, chính bảng dựng ra chữ `HELP`; mỗi dòng hiện tên, đối số và mô tả): ↑↓ chọn, Tab/Enter điền, Enter lần nữa gửi. Nếu `GET /api/commands` lỗi thì palette trống cho tới lần gõ `/` kế tiếp (gõ lại thì hỏi lại, không có vòng lặp thử lại). Chữ `/help` cũng dựng từng dòng từ bảng này (`tên đối số (mô tả)`). Với lệnh trơn có giao diện (bên dưới), Tab chỉ điền `/lệnh ` để gõ đối số; Enter hay bấm mới mở giao diện. Model và effort (`pick`) do `App` giữ (và lưu `localStorage["model"]`, `["effort"]`), vì mọi dòng `App` gửi đều mang chúng (chat, Fetch now, `/steer apply`); Composer chỉ hiện và đổi chúng qua pill, và báo `App` khi ô nhập có chữ (`onTyping` → `composerBusy`, để phiếu cổng mới mở không giành focus).
 **Lệnh trơn mở giao diện** (2026-11-22): bảng `OPENS` trong `types.ts`, Enter và palette cùng đọc: gõ hoặc chọn `/status`, `/login` → Settings › Account; `/settings` → Models; `/telegram`, `/discord`, `/inbox` → Connections; `/routine` → Routines; `/stats`, `/steer` → Scorecard; `/search` → ô tìm; `/memory` → bảng Memory. `/lệnh đối số` vẫn gửi và chạy như cũ; `/logout`, `/clear`, `/new`, `/compact`, `/learn`, `/flow` trơn vẫn chạy.
-Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặc chat VS Code đang mở trên web) đi thẳng vào lượt của developer và hiện nhãn `while it works` (xem "Lái khi đang làm" trong [agents.md](agents.md)).
+Composer không khoá khi agent đang làm: Enter xếp tin vào hàng đợi, Ctrl/Cmd+Enter lái nó thẳng vào lượt (dòng hiện nhãn `steered into the running turn`; xem "Lái khi đang làm" trong [agents.md](agents.md)). Lệnh `/` đi ngay.
 
 ## Lệnh có lựa chọn → menu từng bước
 
@@ -114,11 +135,49 @@ Composer không khoá khi agent đang làm: tin gửi lúc đó (chat web, hoặ
 - Stream: `content_block_start` → delta `{start:true}` mở dòng live (mảnh JSON tham số tool mang `{json:true}`, thấy prompt đang được gõ); `text` thay dòng live text, `tool_use` thay dòng live cùng `call`.
 - Subagent native của Claude Code không stream token (chỉ AssistantMessage có `parent_tool_use_id`), nhưng CLI phát `Task*` → `TraceEvent(kind=task)` với tiến độ ("Reading test_calc.ts") và `summary` khi xong.
 - Agent chạy nền trả `tool_result` ngay (`input.async`, từ `isAsync` của SDK) nên card chỉ "done" khi task về trạng thái terminal.
-- UI:
-  - `AgentCard` (avatar, mô tả, dot nhấp nháy + bước đang làm, 2 bước gần nhất, kết quả),
+- UI (2026-11-23; `Log.tsx`, `Transcript.tsx`, `Activity.tsx`, `AgentCard.tsx`, `FeatureRun.tsx`, `feed.ts`):
+  - Bước của một lượt gập thành một dòng **"Worked for"**: `groupEntries` (`feed.ts`, thuần, test `tests/web_groups.test.ts`) gộp các dòng `tool_use`, `tool_result`, `diff`, `task` cấp cao liền nhau (và `delta` của tool đang stream) thành một `Group`. Card `Agent` có `call`, văn xuôi, dòng của người, hay một lượt chạy của feature thì cắt nhóm; dòng quota và tin không phải dòng (`state`, `turn`...) bị bỏ và không cắt. Dòng nhóm đọc `Worked for 4s` (thời gian = `at` cuối trừ `at` đầu), hoặc `N steps` khi log không có `at` hay nhóm dưới 1 giây; kèm chip (file đã sửa trước, rồi lệnh đã chạy, tối đa 3 rồi `+N`). Bấm mở ra từng bước có icon, kết quả dưới bước, và đầu `diff` (`path +2 −0`) mở các dòng diff. Khoá của nhóm là mục đứng trước nó có danh tính (`id-…`, `run-…`, `grp-…` hay `start`), nên một `delta` nhận id không làm nhóm mount lại và đóng.
+  - **Nhóm đang chạy**: mục cuối của một lượt đang chạy có spinner và `Running npm test · 12s` (đồng hồ mỗi giây, `useNow.ts`, giờ lấy từ `at` của server), bấm để mở. Lượt đang chạy nghĩa là `running && turnRunning(items)`: `running` là prop của `Log` = `busy` của `App` = trạng thái lượt do server nói (tin `turn`, hoặc `running` của `GET /api/chats` lúc tải trang); vậy lượt đã bị Stop hay chết mà không có `result` thì nhóm cuối hiện như đã xong (`Worked for …` hay `N steps`), không còn spinner.
+  - `AgentCard` và `FeatureRun` là dòng gọn: avatar, tên role đúng màu, dấu trạng thái (spinner, xanh, đỏ), thời gian chạy và bước hiện tại; mở ra thấy các bước. Cả hai mang `data-row`. `FeatureRun` không còn nối `·`.
   - `TeamStrip` ở lobby (lead + team, sáng khi đang chạy, ✓ khi xong),
-  - dòng mới trượt vào (`rise`), card đang chạy "thở" (`breathe`); tắt khi `prefers-reduced-motion`.
-  - dòng bấm được để mở (đầu card `AgentCard` và `FeatureRun`, dòng `tool_use` và `tool_result` dài của `Transcript`) là `<button>` có `aria-expanded`, dùng được bằng bàn phím; hai ô chọn model và effort của composer có `aria-label`.
+  - dòng mới trượt vào (`rise`); tắt khi `prefers-reduced-motion`.
+  - `jump` (từ kết quả tìm hay dải đang chạy) tới một dòng nằm trong một nhóm thì mở nhóm đó (`reveal`) rồi cuộn tới; nhóm mang `data-row` của dòng đầu nó.
+  - dòng bấm được để mở (đầu card `AgentCard` và `FeatureRun`, dòng nhóm, dòng `tool_use` và `tool_result` dài của `Transcript`) là `<button>` có `aria-expanded`, dùng được bằng bàn phím; pill model và ô nhập của composer có `aria-label`.
+
+## Transcript
+
+(2026-11-23; `Transcript.tsx`, `Log.tsx`, `Markdown.tsx`, `md.ts`, `Rail.tsx`, `GateRecord.tsx`, `transcript.css`.)
+
+- Văn xuôi của agent là markdown (và chỉ nó; dòng của người, ghi chú, kết quả tool vẫn là chữ): `md.ts` đọc (thuần, test `tests/web_markdown.test.ts`) ra cây, `Markdown.tsx` dựng thành phần tử React, không bao giờ `innerHTML`. Có tiêu đề, đoạn, đậm, nghiêng, gạch, code inline, khối code (nút Copy), danh sách lồng và đánh số, ô checkbox, trích dẫn, bảng có căn lề, đường kẻ; HTML thô hiện như chữ. Link chỉ nhận `http`, `https`, `mailto` (kể cả URL trần và `<https://…>`); `javascript:`, `data:`, đường dẫn tương đối và `#anchor` hiện nhãn thuần, không có `<a>`.
+- Đoạn văn xuôi đầu của một chặng có đầu dòng avatar + tên role (`Avatar`); chặng mới bắt đầu sau dòng của người, ghi chú, cổng hay một lượt chạy (không phải sau nhóm hay card, nên "chữ, bước, chữ" chỉ có một đầu dòng). Rê chuột hiện nút copy (chép markdown thô; không có nút này khi dòng đang stream). Con trỏ đang stream là khối mờ.
+- Dòng của người là bong bóng căn phải; khi được lái vào lượt đang chạy (`told`) có chữ `steered into the running turn` dưới nó.
+- Ghi chú là dòng mờ có icon; ghi chú lỗi (chữ khớp error, failed, ...) màu `--danger` kèm `triangle-alert`.
+- Hết lượt (`result`) là dòng meta `$0.042 · 31s`; lượt lỗi hiện chữ lỗi màu `--danger`.
+- `GateRecord` là biên nhận mờ của cổng đã hỏi (tiêu đề, nội dung cắt khoảng 8 dòng với nút `Show all`/`Show less`, ảnh chụp), có `data-row`. Xem giới hạn bên dưới.
+- **Thanh dẫn tin** (`Rail.tsx`): vạch 6px bên phải khung (`.log-wrap` > `.rail`), mỗi tin của người là một vạch bấm nhảy tới; chỉ hiện khi có từ 3 tin của người trở lên và transcript dài hơn khung.
+
+## Dock: hàng đợi, tiến độ, dải đang chạy, dòng trạng thái
+
+(2026-11-23; phần thuần ở `dock.ts`, test `tests/web_dock.test.ts`; `Queue.tsx`, `TodoPanel.tsx`, `RunningStrip.tsx`, `StatusLine.tsx`, `Shortcuts.tsx`, `dock.css`.)
+
+**Queue và steering.** Enter khi chat đang chạy xếp tin thành một thẻ trên composer (`useQueues` trong `Queue.tsx`, mỗi chat một hàng đợi):
+
+- Thẻ có ba nút: `Steer now` (lái thẳng vào lượt đang chạy; khoá khi thẻ có ảnh), `Edit` (đưa chữ về composer qua `refill`; khoá khi thẻ có ảnh vì `refill` chỉ mang chữ) và `Delete`.
+- Mỗi lần một lượt của chat kết thúc `done` thì gửi đúng một thẻ (chat nào cũng vậy, đang mở hay không); mỗi lần kết thúc xử lý một lần.
+- Hàng đợi **dừng** khi lượt kết thúc `stopped` hay `failed`, khi server từ chối một thẻ (`refused`: thẻ về đầu hàng, chat nghe lỗi), và khi hàng đợi nạp từ bộ nhớ (`reload`: trang không thấy lượt trước kết thúc ra sao). Dòng báo "Queue paused: the turn stopped." (hay `failed`, `refused`, "the page was reloaded") kèm nút `Send next`; khi lượt của chat vẫn đang chạy nút đó thành `Resume` và chỉ cho hàng đợi chạy lại (thẻ chờ lượt xong, không bao giờ bị lái vào lượt). Một dòng không phải `/` gửi lúc rảnh cũng cho hàng đợi chạy lại.
+- Lưu ở `localStorage["queue:<chat>"]`, nạp cho mọi chat lúc bắt đầu; kho đầy hay không ghi được thì hàng đợi ở RAM.
+- `claim()` (khoá ngắn `queue-sent:<id>`, quá một phút thì quét) ngăn tab thứ hai của cùng server gửi trùng một thẻ.
+- `deliver` đánh dấu chat đang chạy trước khi POST, nên Enter ngay sau một lần gửi xếp hàng chứ không gửi đôi; server từ chối thì gỡ dấu.
+
+**Stop.** Nút tròn hay Esc (khi không có menu nào mở) gọi `POST /api/lobby/stop {chat}`; xem "Lái khi đang làm" trong [agents.md](agents.md).
+
+**Dải đang chạy** (`RunningStrip`): subagent chưa có dòng kết thúc của lượt hiện tại (sau dòng không-lái cuối của người, và chỉ khi lượt của chat còn chạy, nên Stop không để lại bóng ma) cộng các lượt chạy của feature đang có agent làm; dạng `1 running · review 0:44`, hiện tối đa 3 rồi `+N`, `m:ss` tính từ `at`. Bấm một dòng thì `jump` tới `data-row` của card nó và nháy.
+
+**Bảng tiến độ** (`TodoPanel`): checklist `TodoWrite` cấp cao mới nhất của chat, `Progress 2/4`, mặc định đóng. Hiện khi lượt đang chạy hoặc còn mục chưa xong (`showProgress`), không hiện khi mọi mục xong và lượt đã hết; theo đúng đặc tả, checklist còn mục mở vẫn hiện sau một lần Stop hay lượt bị bỏ.
+
+**Dòng trạng thái** (`StatusLine`, dưới composer, chữ 11px mờ): tên repo, vòng ngữ cảnh và `38%` (tooltip `84k of 200k tokens`; không có cửa sổ thì chỉ `84k`; cửa sổ lấy từ `context_window` của `result`), chi phí chat, `quota 42%` (đỏ `status-quota rejected` khi bị chặn; tooltip nói loại quota và giờ reset), và nút `?`. Đây là nơi thanh quota của đầu panel đã chuyển tới.
+
+**Bảng phím tắt** (`Shortcuts`): nút `?` hay phím `?` ngoài ô nhập mở một popover liệt kê phím của chat; Esc (`useDismiss`) đóng và focus về nút.
 
 ## Delta song song
 
@@ -126,9 +185,10 @@ UI gộp delta theo (feature, role), tìm ngược dòng live gần nhất.
 
 ## Lịch sử
 
-Mọi message UI (trừ `delta`, `state`, `decision`) ghi bảng `log` trong `events.db` kèm `id`; `GET /api/log?channel=<chat hoặc fid>`.
+Mọi message UI (trừ `delta`, `state`, `decision`, `turn`) ghi bảng `log` trong `events.db` kèm `id`; `GET /api/log?channel=<chat hoặc fid>`. Mọi `trace` mang `at` (giây unix).
 UI nạp một lần/kênh, dedupe theo `id` với SSE; lịch sử đứng trước tin live. Nạp lỗi (server khởi động lại, không phải 200, thân không phải JSON) thì gỡ dấu "đã nạp" của kênh, lần chọn kế tiếp hỏi lại. SSE, lịch sử và `refresh` nằm trong hook `useFeed()` (`useFeed.ts`), nạp luôn lịch sử của mọi kênh trong `FEEDS` lúc bắt đầu và trả `notes` (các dòng có `at` của chúng, cũ trước) cho chuông; phần thuần (`merge`, `withHistory`, `loadHistory` đi qua `call`, `subagents`, `subagentDone`, `subagentState`, `chatView`, `bellRows`, `isNote`, `fmtSecs`, quy tắc "subagent đã xong hay hỏng" dùng chung cho `AgentCard`, `Dag`, `director.ts`) nằm ở `feed.ts`, không React, kiểm bằng node (`tests/web_feed.test.ts`, `tests/web_feed.clean.test.ts`).
 Restart server không mất transcript.
+`useFeed` còn giữ trạng thái lượt (`turns` = `{running, known, ended}`, kiểu ở `dock.ts`): tin `turn` không vào `msgs` hay người nghe; `GET /api/chats` chỉ gieo `running` cho chat mà stream chưa nói tới (nên một lần poll muộn không đè được stream); sau khi SSE nối lại, danh sách chat là nguồn đúng, và chat từng chạy mà nay không chạy bị coi là kết thúc `failed` (hàng đợi của nó dừng). `startTurn(chat)` đánh dấu chạy ngay (đúng khi chưa chạy), `abortTurn(chat)` gỡ.
 
 ## Chuông: hộp "cần anh"
 
@@ -148,3 +208,27 @@ Một chỗ cho mọi thứ đang muốn con người, dù đang mở chat nào.
 - `GET /api/features` có thêm `title` (tiêu đề spec, chưa có thì đầu request) và `halted`.
 - Đã thử trên trình duyệt (2026-11-16): 2 cổng spec + 1 feature dừng + 1 báo cáo routine → số 4;
   mở feature dừng thì còn 3 và nó sang Done; nhìn tab For your info rồi đóng thì báo cáo sang Done.
+
+## API phía server cho chat
+
+(2026-11-23; `src/ui/routes/chat.ts`, kiểu ở `src/wire.ts`; test `tests/chat_ui.server.test.ts`.)
+
+- `POST /api/lobby/stop {chat}` → `{stopped}`: `Lobby.stop(chat)`; chat lạ rơi về `""` như `POST /api/lobby`.
+- `GET /api/chats`: mỗi dòng có thêm `running` (một lượt của chat chạy hay đang xếp hàng; route điền từ `Lobby.running`).
+- `POST /api/lobby` nhận thêm `images: [{media_type, data, name}]`: tối đa 4 ảnh, mỗi ảnh tối đa 5 MB sau khi giải base64, png, jpeg, gif hay webp; sai thì 400, quá 5 MB thì 413; kèm lệnh `/` thì 400 ("a command takes no image"). Tin có ảnh không bao giờ `tell` (chỉ chữ được lái): nó là lượt kế tiếp.
+- `GET /api/files?q=` → tối đa 30 đường dẫn file của repo (`searchFiles` trong `repo.ts`): các chữ của `q` theo thứ tự, không phân biệt hoa thường; tên file chứa `q` đứng trước, rồi theo thứ tự đường dẫn; `[]` khi repo không phải git.
+- Tin kênh `turn` `{type: "turn", feature_id, running, ended?}` (live, không ghi log, `Lines` bỏ qua); mọi `trace` có `at`; `result` có `context_window` (chỉ Claude).
+
+## CSS
+
+(2026-11-23.) Chia theo vùng, mỗi file một việc: `app.css` (token, theme tối và sáng, nút, popover, đầu panel, phiếu cổng, ô nhập, mọi thứ các view dùng chung; `main.tsx` import), `composer.css` (composer, pill model, danh sách `@`, thumbnail ảnh, hộp lệnh; `Composer.tsx` import), `dock.css` (hàng đợi, tiến độ, dải đang chạy, dòng trạng thái, bảng phím tắt; `App.tsx` import), `transcript.css` (dòng chat, markdown `.md`, nhóm "Worked for", card, biên nhận cổng, thanh dẫn tin; `Log.tsx` import).
+
+## Giới hạn đã biết
+
+- Tin chỉ có ảnh (không chữ) không gửi được: Send cần chữ.
+- File không phải ảnh dán hay thả vào composer bị bỏ qua, không báo gì.
+- `GateRecord` không cho thấy quyết định đã chọn: tin `decision` không nằm trong các dòng của chat (`applyBatch` bỏ chúng), nên biên nhận chỉ là cái đã hỏi.
+- Hai tab của cùng server ghi chung `localStorage["queue:<chat>"]` và không đọc thay đổi của nhau: lần ghi cuối thắng (chỉ việc gửi một thẻ được bảo vệ, bằng `claim`).
+- Sau khi SSE nối lại mà mất một tin kết thúc, hàng đợi dừng như `failed` dù lượt thật đã `done`.
+- Một hàng đợi nạp từ bộ nhớ chờ `Send next`, không tự chạy tiếp.
+- Đồng hồ nhóm đang chạy tính từ `at` của server; đồng hồ trình duyệt lệch thì giờ lệch (không âm: cắt ở 0).

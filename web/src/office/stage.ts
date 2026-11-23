@@ -386,7 +386,7 @@ export class Stage {
         at = see(d.x + 1.65, 0.9, d.z + SUB_DZ);
       if (!at) continue;
       const text = `+${[...this.extra.values()].filter((r) => r === role).length}`;
-      c.font = '500 12px "Azeret Mono", ui-monospace, monospace';
+      c.font = '500 12px "JetBrains Mono", ui-monospace, monospace';
       const bw = c.measureText(text).width + 14;
       plate(c, at[0] - bw / 2, at[1] - 11, bw, 22, 11, "rgba(39,50,63,.82)");
       c.fillStyle = "#fff";

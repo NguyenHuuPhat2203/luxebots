@@ -1,7 +1,7 @@
 // The composer's pure parts: no React, no DOM, so node's tests use them too.
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
-export const MAX_IMAGES = 4;
+const MAX_IMAGES = 4;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const IMAGE_LIMITS = "Up to 4 images, 5 MB each: png, jpeg, gif or webp.";
 

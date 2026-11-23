@@ -137,7 +137,7 @@ export function sendNext(q: Queue, busy: boolean): { queue: Queue; send: Queued 
   return { queue: resume(remove(q, first.id)), send: first };
 }
 
-export const queueKey = (chat: string) => `queue:${chat}`;
+const queueKey = (chat: string) => `queue:${chat}`;
 
 const isPic = (p: unknown): p is Pic =>
   !!p &&
@@ -284,8 +284,7 @@ const WORKING: Record<string, true> = {
 
 const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** A step as one short line: its tool and what it works on. */
-export const stepText = (t: Trace) =>
-  clip([t.tool, t.text.split("\n")[0]].filter(Boolean).join(" "));
+const stepText = (t: Trace) => clip([t.tool, t.text.split("\n")[0]].filter(Boolean).join(" "));
 
 /** The chat's subagents that run, and the runs of its features that have an agent at work, in transcript order. A
  *  subagent belongs to the chat's turn (it started after the last line the human typed, not one steered in): once the

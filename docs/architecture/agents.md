@@ -90,8 +90,11 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 
 - Mọi chat (web hoặc VS Code): tin gõ lúc developer của chat đang làm không chờ hết lượt mà vào hàng đợi của lượt đó; brain gửi nó thành user message kế tiếp trong cùng lượt. Claude Code đọc tin ngay khi tool call đang chạy xong; tin tới đúng lúc lượt vừa xong thì thành một lượt nữa trong cùng run.
 - Kết quả của run về rồi thì luồng tin đóng; tin chưa kịp đọc thành một lượt nữa của chat (qua router), chạy ngay trong lượt này (`developerTurn` gọi `turn`), với cùng bộ tool, nên response VS Code đang mở mang luôn nó. Hàng đợi tin được đăng ký trong `try` của `developerTurn`, nên một lỗi khi dựng lượt không để lại hàng đợi treo (`tell` trả false).
-- Dòng tin đó hiện nhãn `while it works` (`told` trong tin `human`).
+- Dòng tin đó là `told` trong tin `human`; web hiện nhãn `steered into the running turn` dưới nó.
 - VS Code: "Steer with message" của nó đi vào lượt đang chạy, xem "Lái khi đang làm" trong [vscode.md](vscode.md). Lệnh `/` không bao giờ đi vào lượt đang chạy.
+- Web (2026-11-23): Enter lúc developer của chat đang làm xếp tin vào hàng đợi của trang, mỗi lần một tin khi lượt kết thúc (xem "Queue và steering" trong [web-ui.md](web-ui.md)); Ctrl/Cmd+Enter lái tin vào lượt đang chạy (`Lobby.tell`); lệnh `/` đi ngay. Tin có ảnh không bao giờ được lái: `POST /api/lobby` bỏ qua `tell` khi có `images`, nên nó thành lượt kế tiếp (`say`).
+- Stop của web là `Lobby.stop(chat)` (`POST /api/lobby/stop`): hủy lượt đang chạy và các lượt đang xếp hàng của chat đó, và chat nghe đúng một lần `stopped` (lượt đã chạy báo to, lượt bị bỏ khi còn chờ thì im). Trả `true` khi có lượt để hủy. Telegram, Discord và VS Code giữ Stop riêng của chúng.
+- Lượt kết thúc bằng `done`, `stopped` hoặc `failed`, và cái tệ nhất thắng khi một chat có nhiều lượt cùng xong (`failed` > `stopped` > `done`). `failed` là lượt mà brain báo lỗi (developer, phòng ban, thư), kể cả khi handle bị hủy trước lúc nó xong. `Lobby` báo `onTurn(chat, running, ended?)` khi lượt đầu của chat bắt đầu và khi lượt cuối xong; web nhận nó qua tin `turn` (live, không vào log) để biết lượt nào còn chạy và hàng đợi có được gửi tiếp không.
 - Đã chạy thật (2026-11-17, haiku): tin "kết thúc bằng PINEAPPLE" gửi lúc tool Glob đang chạy, agent làm theo ngay trong câu trả lời đó.
 
 ## Codex: não thứ hai
