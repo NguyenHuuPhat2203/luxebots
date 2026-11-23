@@ -18,7 +18,7 @@ import { InMemorySessionStore } from "../src/sessions.ts";
 import { featureCommands } from "../src/ui/commands/features.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { ASK, NO_TOOLS } from "../src/ui/editor_tools.ts";
-import { contextFor, lobbyDeps, WEB } from "./helpers.ts";
+import { contextFor, lobbyDeps, noWait, WEB } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -68,7 +68,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
     sessions,
     human,
     {},
-    { ...lobbyDeps(), links },
+    { ...lobbyDeps(), links, sleep: noWait }, // the plan sent back at the end has no scripted result: its retries do not wait
   );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   const said: string[] = [];
@@ -107,6 +107,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   assert.equal(orch.feature(b).state, State.PLANNING); // plan sent back, by the command
   assert.equal(said[0], `feature ${b} spec approved`);
   assert.ok(said[1].includes("plan rejected"));
+  await orch.waitIdle(); // leave no job behind
 });
 
 test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_gates", async () => {

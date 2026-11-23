@@ -232,10 +232,19 @@ test("test_nothing_starts_while_the_flow_is_off_and_resume_picks_it_up_when_on",
 const reply = (structured: unknown): BrainResult =>
   newBrainResult({ session_id: "s", text: "", structured });
 
-/** Runs a plan of two parallel tasks; `api` and `model` finish when their gates open. */
+/**
+ * Runs a plan of two parallel tasks; `api` and `model` finish when their gates open. A test
+ * that fails must `release` both: a run left waiting keeps its agent's watchdog (and so the
+ * test process) alive for its idle limit.
+ */
 class Parallel extends FakeBrain {
   readonly api = Promise.withResolvers<void>();
   readonly model = Promise.withResolvers<void>();
+
+  release(): void {
+    this.api.resolve();
+    this.model.resolve();
+  }
 
   override async run(request: BrainRequest): Promise<BrainResult> {
     this.requests.push(request);
@@ -266,8 +275,10 @@ const PARALLEL = {
   ],
 };
 
+/** Waits for `ok` up to 20 s of wall time (a loaded machine runs the agents slowly), then asserts it. */
 async function until(what: string, ok: () => boolean): Promise<void> {
-  for (let i = 0; i < 200 && !ok(); i++) await sleep(10);
+  const end = Date.now() + 20_000;
+  while (!ok() && Date.now() < end) await sleep(10);
   assert.ok(ok(), what);
 }
 
@@ -293,14 +304,18 @@ async function frozenWhileRunning(brain: Parallel, red: boolean) {
     { ...deps, links: new Links() },
   );
   const req = { request: "r", bypass: true, model: null, effort: null };
-  await orch.handle(newEvent("F1", EventKind.REQUESTED, req));
   const seen = (mark: string) => brain.requests.some((r) => r.instruction.includes(mark));
-  await until("both tasks run", () => seen("DO-API") && seen("DO-MODEL"));
-  deps.settings.setFlows(false);
-  brain.api.resolve();
-  const api = () => orch.feature("F1").touched.has("api");
-  await until("api handled", api);
-  await sleep(30); // its follow-up reached execute
+  try {
+    await orch.handle(newEvent("F1", EventKind.REQUESTED, req));
+    await until("both tasks run", () => seen("DO-API") && seen("DO-MODEL"));
+    deps.settings.setFlows(false);
+    brain.api.resolve();
+    await until("api handled", () => orch.feature("F1").touched.has("api"));
+    await sleep(30); // its follow-up reached execute
+  } catch (e) {
+    brain.release();
+    throw e;
+  }
   return { orch, human, settings: deps.settings, seen };
 }
 
@@ -313,7 +328,7 @@ test("test_work_dropped_while_off_runs_when_on_even_if_another_task_still_runs",
     assert.ok((await orch.resume()) >= 1); // model still runs, yet the dropped rework goes on
     await until("api rerun", () => seen("The repo's checks failed"));
   } finally {
-    brain.model.resolve();
+    brain.release();
   }
   await orch.waitIdle();
 });
@@ -327,7 +342,7 @@ test("test_a_slip_dropped_while_off_is_raised_when_on_even_if_another_task_still
     await orch.resume();
     assert.deepEqual(human.asked, [["F1", "change", "api"]]);
   } finally {
-    brain.model.resolve();
+    brain.release();
   }
   await orch.waitIdle();
 });
