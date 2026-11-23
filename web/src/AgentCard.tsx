@@ -60,7 +60,7 @@ function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trac
               <span className="agent-now">
                 {p.task?.text && p.task.input && status.last_tool ? p.task.text : "thinking…"}
               </span>
-              <span>{fmtSecs(now - from)}</span>
+              <span>{fmtSecs(Math.max(0, now - from))}</span>
             </>
           )}
         </span>

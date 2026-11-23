@@ -118,3 +118,13 @@ test("stepLabel and diffStat", () => {
   });
   assert.equal(diffStat("+++ /dev/null\n-x").file, "");
 });
+
+test("a group keeps its key when its first row, streaming without an id, gets one", () => {
+  const before = human();
+  const streaming = trace("delta", { tool: "Bash", text: "{", id: undefined });
+  const settled = use("Bash", "npm test");
+  const a = groupEntries([before, streaming]).at(-1);
+  const b = groupEntries([before, settled]).at(-1);
+  assert.ok(a && b && isGroup(a) && isGroup(b));
+  assert.equal(a.key, b.key);
+});

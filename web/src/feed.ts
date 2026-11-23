@@ -416,7 +416,11 @@ export function groupEntries(items: readonly Item[]): Entry[] {
       if (m.type === "trace" && isStep(m)) {
         const g = out.at(-1);
         if (g && isGroup(g)) g.rows.push(m);
-        else out.push({ type: "group", key: `g${m.id ?? "live"}`, rows: [m] });
+        else {
+          // keyed by what precedes it, not by its own first row: that row streams in without an id, then gets one
+          const prev = g ? ("rows" in g ? g.key : (g.id ?? out.length)) : "start";
+          out.push({ type: "group", key: `g-after-${prev}`, rows: [m] });
+        }
         continue;
       }
     }

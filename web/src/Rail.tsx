@@ -31,7 +31,8 @@ export default function Rail(p: {
         : next,
     );
   }, [log]);
-  useLayoutEffect(measure); // every render: a line may have arrived
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new human line is the trigger; the observers below cover resizes and groups opening
+  useLayoutEffect(measure, [p.humans.length, measure]);
   useEffect(() => {
     const el = log.current;
     if (!el) return;

@@ -27,9 +27,9 @@ const FAILURE = /\b(error|failed|failure|could not|cannot|denied|unauthori[sz]ed
  *  human's bubbles, groups of steps (`groupEntries`), cards. It keeps to the bottom while new lines arrive, unless the human
  *  scrolled up; a line the human just sent brings it back to the bottom. `jump` (a row id from a search hit or the running
  *  strip) scrolls to that line and flashes it once the line is on screen, then calls `onJumped`: a row inside a group lands
- *  on the group, which opens; a row inside a collapsed card has no element. The live group is the last one of a running turn:
- *  `running` says it, else the lines do (no top-level `result` after the last human line) unless a live `turn` message
- *  ended the turn (a stopped turn leaves no `result`). The live region says the messages of `chat` that `subscribe` brings
+ *  on the group, which opens; a row inside a collapsed card has no element. The live group is the last one while `running`
+ *  (the chat's turn runs, as the server says) and the turn has no top-level `result`; a turn that ended without one
+ *  (stopped, failed) shows its last group as finished. The live region says the messages of `chat` that `subscribe` brings
  *  (the stream, and this page's own notes): history never goes through it, so it is never read out. */
 export default function Log(
   p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & {
@@ -37,7 +37,7 @@ export default function Log(
     subscribe: Subscribe;
     jump: { id: number } | null;
     onJumped: () => void;
-    running?: boolean;
+    running: boolean;
   },
 ) {
   const log = useRef<HTMLDivElement>(null);
@@ -53,8 +53,7 @@ export default function Log(
       ),
     [entries],
   );
-  const [ended, setEnded] = useState(false); // a live `turn` message said the turn is over
-  const running = p.running ?? (turnRunning(items) && !ended);
+  const live = p.running && turnRunning(items); // a turn the server ended without a `result` (stopped, failed) has no live group
   const last = items[items.length - 1];
   // biome-ignore lint/correctness/useExhaustiveDependencies: the transcript growing, or its last line changing, is the trigger; the effect reads neither
   useLayoutEffect(() => {
@@ -86,7 +85,6 @@ export default function Log(
     () =>
       subscribe((m) => {
         if (m.feature_id !== chat) return;
-        if (m.type === "turn") setEnded(!m.running);
         const text = spoken(m);
         if (text) setSaid((s) => ({ text: text.slice(0, 300), n: s.n + 1 }));
       }),
@@ -123,7 +121,7 @@ export default function Log(
                 <Activity
                   key={m.key}
                   group={m}
-                  live={running && i === entries.length - 1}
+                  live={live && i === entries.length - 1}
                   reveal={
                     jump && m.rows[0].id !== undefined && groupOf.get(jump.id) === m.rows[0].id
                       ? jump.id
