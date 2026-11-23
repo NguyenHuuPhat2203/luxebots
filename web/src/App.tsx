@@ -205,6 +205,7 @@ export default function App(p: { status: StatusBody | null }) {
   const agentCount = useMemo(() => agentsOf(rows).filter((r) => r.kind !== "lead").length, [rows]);
   const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
   const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
+  const titles = useMemo(() => Object.fromEntries(chats.map((c) => [c.id, c.title])), [chats]);
 
   /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. A 409
    *  says the slip is not there any more (answered elsewhere): the list is asked again. A taken answer's note (what a
@@ -481,6 +482,8 @@ export default function App(p: { status: StatusBody | null }) {
               onAsk={openAsk}
               conns={conns}
               setSheet={setSheet}
+              ended={turns.ended}
+              titles={titles}
             />
           </Sidebar>
           <ChatList

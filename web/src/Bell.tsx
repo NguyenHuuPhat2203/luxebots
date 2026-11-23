@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type EndedTurns, newAlerts, type Seen } from "./alerts";
 import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from "./feed";
 import Icon from "./Icon";
 import { ago, useDismiss, useTablist } from "./shared";
@@ -17,6 +18,14 @@ const EMPTY: Record<BellTab, string> = {
   done: "Nothing yet.",
 };
 
+/** Why desktop alerts cannot be turned on here, or null when they can. */
+function noAlerts(): string | null {
+  if (typeof Notification === "undefined") return "This browser has no notifications.";
+  if (!window.isSecureContext) return "Needs https or localhost.";
+  if (Notification.permission === "denied") return "Blocked in the browser's site settings.";
+  return null;
+}
+
 /** The bell: one place for what wants the human, whichever chat is open. What each tab lists is `bellRows`:
  *  - Needs you: slips waiting for an answer (a gate, the changes of a chat, a tool call; one row each, until answered), features that stopped on
  *    their own (until opened once) and strangers waiting for Allow on a chat app (`conns`;
@@ -24,7 +33,8 @@ const EMPTY: Record<BellTab, string> = {
  *  - For your info: what the inbox and the routines posted (`notes`, dated, oldest first), unread until this tab has
  *    been looked at or their chat is the one on screen.
  *  - Done: the same things afterwards, and the features that were deployed.
- *  The number counts the first two. In the page only: nothing is raised on the host.
+ *  The number counts the first two. Desktop alerts (off until turned on, see `newAlerts`) raise a new "Needs you" row or
+ *  a finished turn as a browser notification, only while the page is hidden or unfocused.
  *  Bell keeps what was read (`seen`, `acked`, in `localStorage`) and draws the rows. */
 function Bell(p: {
   notes: Note[];
@@ -35,6 +45,8 @@ function Bell(p: {
   onAsk: (id: string, chat: string | null) => void;
   conns: Connections | null;
   setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
+  ended: EndedTurns; // how each chat's last turns ended
+  titles: Record<string, string>; // chat id → title (stable between changes, so memo holds)
 }) {
   const { notes } = p;
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
@@ -74,6 +86,41 @@ function Bell(p: {
   const rows = bellRows({ features: p.features, asks: p.asks, notes, conns: p.conns, seen, acked });
   const unread = rows.need.length + rows.info.length;
   const tabId = (id: BellTab) => `${ids}-tab-${id}`;
+
+  // Desktop alerts: off until the human turns them on (and the browser lets them); only raised when the page is not looked at.
+  const [alerts, setAlerts] = useState(() => localStorage.getItem("alerts") === "on");
+  const [, setPerm] = useState(0); // redraw when the permission changes
+  const why = noAlerts();
+  const memory = useRef<Seen>(null);
+  const goNow = useRef(go);
+  goNow.current = go;
+  useEffect(() => {
+    const r = newAlerts(rows.need, p.ended, p.titles, memory.current);
+    memory.current = r.seen;
+    if (!alerts || why || (document.visibilityState === "visible" && document.hasFocus())) return;
+    for (const a of r.raise) {
+      const n = new Notification(a.head, { body: a.body, tag: a.tag });
+      n.onclick = () => {
+        window.focus();
+        goNow.current(a.open);
+        n.close();
+      };
+    }
+  });
+  const toggle = async () => {
+    if (alerts) {
+      localStorage.setItem("alerts", "off");
+      return setAlerts(false);
+    }
+    const perm =
+      Notification.permission === "default"
+        ? await Notification.requestPermission()
+        : Notification.permission;
+    setPerm((n) => n + 1);
+    if (perm !== "granted") return;
+    localStorage.setItem("alerts", "on");
+    setAlerts(true);
+  };
   const tabs = useTablist(TAB_IDS, tab, setTab, tabId);
 
   return (
@@ -130,6 +177,18 @@ function Bell(p: {
                 </li>
               ))}
             </ul>
+          </div>
+          <div className="pop-foot">
+            <button
+              type="button"
+              aria-pressed={alerts && !why}
+              disabled={why !== null}
+              title={why ?? undefined}
+              onClick={toggle}
+            >
+              Desktop alerts: {alerts && !why ? "on" : "off"}
+            </button>
+            {why && <small>{why}</small>}
           </div>
         </div>
       )}

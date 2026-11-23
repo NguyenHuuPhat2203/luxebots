@@ -111,6 +111,11 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .pop-list span, .pop-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop-list small { grid-column: 1; color: var(--muted); font-size: var(--t-label); }
 .pop-list time { grid-column: 2; grid-row: 1; color: var(--muted); font: var(--t-meta) var(--mono); }
+.pop-foot { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-1) var(--s-2); border-top: 1px solid var(--border); }
+.pop-foot button { height: 26px; padding: 0 var(--s-2); border: 1px solid var(--border2); border-radius: var(--r-sm); background: transparent; font: var(--t-label) var(--sans); color: var(--muted); }
+.pop-foot button[aria-pressed=true] { color: var(--fg); border-color: var(--accent); }
+.pop-foot button:disabled { opacity: 0.6; }
+.pop-foot small { color: var(--muted); font-size: var(--t-label); }
 @media (prefers-reduced-motion: reduce) { .pop-panel { animation: none; } }
 .pop-panel .pop-note { margin: 0; padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--t-label); }
 .pop-panel.search > input { display: block; width: calc(100% - 2 * var(--s-2)); margin: var(--s-2); }
