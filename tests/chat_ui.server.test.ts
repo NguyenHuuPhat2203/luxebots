@@ -95,7 +95,8 @@ test("onTurn_tells_a_start_and_an_end_and_two_turns_in_line_make_one_pair", asyn
 
 test("stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
   const brain = new Hanging();
-  const { lobby, turns } = lobbyOf(brain);
+  const human = new FakeHumanChannel();
+  const { lobby, turns } = lobbyOf(brain, human);
   assert.equal(lobby.stop("c:1"), false); // nothing to stop
   const first = lobby.say("hang", { chat: "c:1" });
   await brain.began.wait();
@@ -107,6 +108,10 @@ test("stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
     ["c:1", true, undefined],
     ["c:1", false, "stopped"],
   ]);
+  assert.deepEqual(
+    human.notices.filter(([c, t]) => c === "c:1" && t === "stopped"),
+    [["c:1", "stopped"]], // one Stop, one line
+  );
   assert.ok(!brain.requests.some((r) => r.instruction === "never"));
   assert.equal(lobby.stop("c:1"), false);
 
@@ -124,15 +129,29 @@ test("stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
   assert.deepEqual(two.turns.at(-1), ["c:2", false, "stopped"]);
 });
 
-test("a_turn_that_throws_ends_failed", async () => {
-  class Mute extends FakeHumanChannel {
-    override async notify(): Promise<void> {
-      throw new Error("channel down"); // the developer's failure cannot even be said
-    }
-  }
-  const { lobby, turns } = lobbyOf(new Hanging(), new Mute());
-  await assert.rejects(lobby.say("boom", { chat: "c:1" }).promise, /channel down/);
+test("a_turn_whose_provider_fails_ends_failed_and_the_chat_hears_the_error", async () => {
+  const human = new FakeHumanChannel();
+  const { lobby, turns } = lobbyOf(new Hanging(), human);
+  await lobby.say("boom", { chat: "c:1" }).promise; // the handle still resolves
   assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
+  assert.ok(human.notices.some(([c, t]) => c === "c:1" && t.includes("provider down")));
+  await lobby.say("fine", { chat: "c:1" }).promise;
+  assert.deepEqual(turns.at(-1), ["c:1", false, "done"]); // the failure does not leak on
+});
+
+test("the_worst_end_of_the_turns_in_line_is_what_the_chat_is_told", async () => {
+  const brain = new Hanging();
+  const { lobby, turns } = lobbyOf(brain);
+  const bad = lobby.say("boom", { chat: "c:1" });
+  const hung = lobby.say("hang", { chat: "c:1" });
+  await brain.began.wait();
+  await bad.promise;
+  hung.abort();
+  await assert.rejects(hung.promise, { name: "AbortError" });
+  assert.deepEqual(turns, [
+    ["c:1", true, undefined],
+    ["c:1", false, "failed"], // failed, not the stopped that came last
+  ]);
 });
 
 test("a_turn_message_is_live_so_no_log_keeps_it_and_a_trace_carries_at", () => {

@@ -65,6 +65,8 @@ type BeforeStop = BrainRequest["before_stop"];
  */
 const CHECK_ROUNDS = 3;
 
+const RANK = { done: 0, stopped: 1, failed: 2 } as const;
+
 const red = (n: number): string =>
   `The repo's checks fail after your change (round ${n} of ${CHECK_ROUNDS}). Fix the code so they` +
   " pass; do not weaken, skip or delete a check.\n";
@@ -161,6 +163,14 @@ export class Lobby {
   private readonly listening = new Map<string, Queue<string>>();
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
   private readonly handles = new Map<string, Set<Handle<void>>>();
+  /** Turns whose lock body began (not dropped while they waited). */
+  private readonly begun = new WeakSet<AbortSignal>();
+  /** Turns a `stop` dropped while they waited: the chat hears `stopped` once, from another. */
+  private readonly quiet = new WeakSet<AbortSignal>();
+  /** Chats whose running turn hit an error it said in the chat (the turn still resolves). */
+  private readonly failures = new Set<string>();
+  /** The worst way a settled turn ended, while the chat's other turns go on. */
+  private readonly worst = new Map<string, "done" | "stopped" | "failed">();
   private readonly onTurn: LobbyOptions["onTurn"];
 
   constructor(
@@ -210,14 +220,17 @@ export class Lobby {
     this.handles.set(chat, mine);
     mine.add(h);
     if (mine.size === 1) this.onTurn?.(chat, true);
-    const set = mine;
     h.promise.then(
-      () => this.settled(chat, set, h, "done"),
-      (e) => this.settled(chat, set, h, isAbort(e) ? "stopped" : "failed"),
+      () => this.settled(chat, mine, h, this.failures.delete(chat) ? "failed" : "done"),
+      (e) => {
+        this.failures.delete(chat);
+        this.settled(chat, mine, h, isAbort(e) ? "stopped" : "failed");
+      },
     );
     return h;
   }
 
+  /** A turn is over; when it was the chat's last, the worst way any of them ended is told. */
   private settled(
     chat: string,
     set: Set<Handle<void>>,
@@ -225,16 +238,34 @@ export class Lobby {
     ended: "done" | "stopped" | "failed",
   ): void {
     set.delete(h);
-    if (set.size > 0) return;
+    const before = this.worst.get(chat) ?? "done";
+    const worst = RANK[ended] > RANK[before] ? ended : before;
+    if (set.size > 0) {
+      this.worst.set(chat, worst);
+      return;
+    }
+    this.worst.delete(chat);
     this.handles.delete(chat);
-    this.onTurn?.(chat, false, ended);
+    this.onTurn?.(chat, false, worst);
   }
 
-  /** Stop every turn of `chat`, the running one and those waiting in line; false: there was none. */
+  /**
+   * Stop every turn of `chat`, the running one and those waiting in line; false: there was
+   * none. The chat hears `stopped` once: the turn that had begun says it, those dropped while
+   * they waited stay quiet (when none had begun, the first of them says it).
+   */
   stop(chat: string): boolean {
     const mine = this.handles.get(chat);
     if (mine === undefined) return false;
-    for (const h of [...mine]) h.abort();
+    const all = [...mine];
+    let loud = all.some((h) => this.begun.has(h.signal));
+    for (const h of all) {
+      if (!this.begun.has(h.signal)) {
+        if (loud) this.quiet.add(h.signal);
+        loud = true;
+      }
+      h.abort();
+    }
     return true;
   }
 
@@ -278,7 +309,7 @@ export class Lobby {
   /**
    * One turn of a chat at a time. Stop (abort) ends what was running or queued: a queued
    * turn is dropped at once, a running one is waited for until it has stopped and let go
-   * of the chat's lock; either way the chat is told `stopped`.
+   * of the chat's lock; the chat is told `stopped` (once per `stop`: see `quiet`).
    */
   private async alone(
     chat: string,
@@ -294,6 +325,7 @@ export class Lobby {
     const run = lock.run(async () => {
       started.resolve();
       signal.throwIfAborted(); // dropped while it waited: it never begins
+      this.begun.add(signal);
       await turn(signal);
     });
     run.catch(() => {}); // a dropped turn rejects later, when the lock reaches it
@@ -302,7 +334,7 @@ export class Lobby {
       await run;
       signal.throwIfAborted(); // Stop came during a step that cannot be interrupted
     } catch (e) {
-      if (isAbort(e)) await this.human.notify(chat, "stopped");
+      if (isAbort(e) && !this.quiet.has(signal)) await this.human.notify(chat, "stopped");
       throw e;
     }
   }
@@ -421,6 +453,7 @@ export class Lobby {
         await dev.run(remembered.task, trace, signal);
       } catch (e) {
         if (isAbort(e)) throw e;
+        this.failures.add(chat);
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
     } finally {
@@ -652,6 +685,7 @@ export class Lobby {
       );
     } catch (e) {
       if (isAbort(e)) throw e;
+      this.failures.add(chat);
       await this.human.notify(chat, `${name} could not answer: ${errorText(e)}`);
     }
   }
