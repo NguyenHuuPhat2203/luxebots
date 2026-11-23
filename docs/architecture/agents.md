@@ -117,12 +117,13 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 - **`tool_result`** giữ tối đa 40 dòng hay 8 KB (`KEEP_LINES`, `KEEP_BYTES`): Bash, BashOutput, TaskOutput giữ đuôi, tool khác giữ đầu; `total_lines` và `clip` (`head` hay `tail`) nói cái nguyên bản dài bao nhiêu và đầu nào còn. Ký tự đếm như byte (tiếng Việt, CJK có thể tới khoảng 24 KB UTF-8).
 - **`Read`**: nội dung không có số dòng, kèm `from_line`, `lines`, `total` (và `image` khi đọc ảnh). Grep và Glob có `files`, `matches`; WebFetch có `http_status`, `bytes`, `url`; WebSearch có `sources` (tối đa 8 `{title, url}`); `truncated` khi tool tự cắt câu trả lời.
 - **Bash**: `interrupted`, `timed_out_ms`, `background_id`, `exit_note` (Claude) hay `exit_code` (Codex).
+- **Codex**: `tool_use` của `command_execution`, `web_search`, `file_change` và lời gọi MCP mang `input` (lệnh, câu tìm, đường dẫn, đối số) như của Claude; `web_search` và `file_change` xong cũng có một dòng `tool_result` kèm `duration_ms`, để `Lines` in dòng của chúng thay vì coi là bị dừng.
 - **Kết quả của `Agent`** mang số liệu của subagent: `tool_uses`, `total_tokens`, `duration_ms`, `model`, và `requests` (số lần gọi model riêng biệt) cùng `context_tokens` (prompt của lần gọi cuối) do server đếm.
 - **`diff`** gọn: `file`, `add`, `del`, `create` và `call` của lệnh sửa; không còn `originalFile` hay `content`; tối đa 200 dòng hay 16 KB. Mỗi chuỗi trong `input` của `tool_use` tối đa 8 KB.
 - **Suy nghĩ**: delta sống (`input.thinking`) rồi một dòng `text` giữ lại (tối đa 8 KB, kèm thời gian `duration_ms`), `redacted` khi nhà cung cấp giấu. Chat app (`Lines`) không bao giờ thấy suy nghĩ; `/search` và `uilog.search()` bỏ nó.
 - **Dòng `task`** (tiến độ subagent hay shell chạy nền): `summary` của model nếu có (hơn `description`), `status`, `last_tool`, số liệu như trên; `task_type` có trên mọi dòng của một task (server nhớ chúng từ `task_started`, nên web nhận ra shell nền `local_bash` ở dòng nào cũng được); `task_updated` (killed, paused) cũng thành một dòng `task`, vì nó chỉ nêu task.
 - **`input.view`**: kết quả Bash của Claude và `command_execution` của Codex mang `view` do `viewOf` (`src/widgets.ts`) đọc từ **cả** đầu ra trước khi cắt, để khối Bash ghi `312 tests passed` kể cả khi chỉ giữ 40 dòng.
-- **Chat app giữ 400 ký tự** (`SNIPPET` ở `brain.ts`, dùng bởi `Lines` và `summarize`): tăng giới hạn ở trên không đổi gì với chúng.
+- **Chat app không nhận khối:** `Lines` in mỗi lệnh gọi tool thành một dòng khi nó xong (dấu, đích, con số chính, thời gian; xem [chat-apps.md](chat-apps.md)), không bao giờ in nội dung `tool_result`; chỉ `summarize` (chữ của `tool_use` khi input không có trường nào quen) còn cắt ở `SNIPPET` (400 ký tự, `brain.ts`).
 
 ## Bộ nhớ của agent
 
