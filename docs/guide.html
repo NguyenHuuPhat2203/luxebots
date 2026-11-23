@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hướng dẫn dùng luxebots</title>
+<style>
+:root {
+  color-scheme: dark light;
+  --bg: #0b0c0d; --surface: #151515; --raised: #1f1f1f; --code: #1a1a1a;
+  --border: rgba(240, 240, 240, .09); --border2: rgba(240, 240, 240, .17);
+  --fg: #f0f0f0; --prose: #cdcdcd; --muted: #9a9a9a;
+  --accent: #ffcb47; --accent-fg: #241800;
+  --paper: #fff3c4; --paper-ink: #2b2206; --paper-line: #e8cf78;
+  --sans: Inter, "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #eef3f7; --surface: #ffffff; --raised: #f3f6f9; --code: #f1f5f8;
+    --border: #dbe5ec; --border2: #c2d0da;
+    --fg: #17222d; --prose: #2b3844; --muted: #5a6976;
+    --accent: #ffc531; --accent-fg: #2b1d00;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.65 var(--sans); }
+.page { display: grid; grid-template-columns: 220px minmax(0, 800px); gap: 44px; max-width: 1120px; margin: 0 auto; padding: 36px 24px 96px; }
+.toc { position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow: auto; font-size: 13px; }
+.toc p { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.toc a { display: block; padding: 3px 10px; border-left: 2px solid var(--border); color: var(--muted); text-decoration: none; }
+.toc a:hover, .toc a:focus-visible { color: var(--fg); border-left-color: var(--fg); }
+@media (max-width: 900px) {
+  .page { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .toc { position: static; max-height: none; columns: 2; }
+}
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.01em; font-weight: 600; }
+h2 { font-size: 20px; font-weight: 600; margin: 52px 0 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+h3 { font-size: 15px; font-weight: 600; margin: 26px 0 8px; }
+p, li, td { color: var(--prose); }
+p { margin: 8px 0; }
+ul, ol { padding-left: 22px; margin: 8px 0; }
+li { margin: 4px 0; }
+strong { color: var(--fg); font-weight: 600; }
+a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--fg); }
+:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.lead { color: var(--muted); margin: 0 0 8px; }
+code { font: 13px/1.5 var(--mono); background: var(--code); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; color: var(--fg); overflow-wrap: anywhere; }
+pre { font: 13px/1.6 var(--mono); background: var(--code); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; overflow: auto; color: var(--fg); margin: 12px 0; }
+pre code { border: 0; padding: 0; background: none; overflow-wrap: normal; }
+pre .c { color: var(--muted); }
+kbd { font: 12px/1 var(--mono); padding: 3px 6px; border: 1px solid var(--border2); border-bottom-width: 2px; border-radius: 5px; background: var(--raised); color: var(--fg); white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 12px 0; }
+th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+th { font-size: 12px; font-weight: 600; color: var(--muted); }
+td:first-child { white-space: nowrap; }
+@media (max-width: 640px) {
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  td { border: 0; padding: 2px 0; }
+  td:first-child { white-space: normal; }
+}
+td.wrap { white-space: normal; }
+.box { border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; background: var(--surface); margin: 14px 0; }
+.box > :first-child { margin-top: 0; } .box > :last-child { margin-bottom: 0; }
+.slip { background: var(--paper); border: 1px solid var(--paper-line); border-radius: 12px; padding: 12px 16px; margin: 14px 0; }
+.slip, .slip p, .slip li, .slip strong { color: var(--paper-ink); }
+.slip code { background: rgba(0, 0, 0, .06); border-color: rgba(0, 0, 0, .14); color: var(--paper-ink); }
+.slip > :first-child { margin-top: 0; } .slip > :last-child { margin-bottom: 0; }
+.steps { counter-reset: s; list-style: none; padding: 0; }
+.steps > li { counter-increment: s; position: relative; padding-left: 36px; margin: 10px 0; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border2); color: var(--fg); font: 600 12px/22px var(--sans); text-align: center; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.cols .box { margin: 0; }
+.wf { width: 100%; height: auto; display: block; margin: 16px 0 6px; }
+.wf text { font-family: var(--sans); font-size: 12px; fill: var(--prose); }
+.wf .mono { font-family: var(--mono); font-size: 11px; }
+.wf .muted { fill: var(--muted); }
+.wf .strong { fill: var(--fg); font-weight: 600; }
+.wf .ink { fill: var(--paper-ink); }
+.wf .on-accent { fill: var(--accent-fg); font-weight: 600; }
+.wf .num { fill: var(--bg); font-size: 11px; font-weight: 700; text-anchor: middle; }
+.wf-panel { fill: var(--surface); stroke: var(--border2); }
+.wf-box { fill: var(--raised); stroke: var(--border2); }
+.wf-line { fill: none; stroke: var(--border2); }
+.wf-dash { fill: none; stroke: var(--border2); stroke-dasharray: 4 3; }
+.wf-slip { fill: var(--paper); stroke: var(--paper-line); }
+.wf-human { fill: var(--raised); stroke: var(--accent); }
+.wf-send { fill: var(--accent); }
+.wf-num { fill: var(--fg); }
+.legend { columns: 2; column-gap: 28px; padding-left: 22px; }
+@media (max-width: 640px) { .legend { columns: 1; } }
+footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<nav class="toc" aria-label="Mục lục">
+  <p>Mục lục</p>
+  <a href="#nhanh">Bắt đầu nhanh</a>
+  <a href="#cai-dat">Cài và chạy</a>
+  <a href="#dang-nhap">Đăng nhập</a>
+  <a href="#man-hinh">Màn hình</a>
+  <a href="#lam-viec">Làm việc với developer</a>
+  <a href="#dang-chay">Khi agent đang làm</a>
+  <a href="#transcript">Đọc transcript</a>
+  <a href="#duyet">Duyệt: phiếu vàng</a>
+  <a href="#checks">Khai báo cho repo</a>
+  <a href="#feature">Quy trình feature</a>
+  <a href="#settings">Settings</a>
+  <a href="#cong-cu">Tìm, nhớ, retro, skill</a>
+  <a href="#lenh">Lệnh <code>/</code></a>
+  <a href="#phim">Phím tắt</a>
+  <a href="#vscode">VS Code</a>
+  <a href="#app-chat">Telegram, Discord, Slack</a>
+  <a href="#inbox">Hộp thư và routine</a>
+  <a href="#cong-ty">Server công ty</a>
+  <a href="#hrstcrew">Chuyển từ hrstcrew</a>
+  <a href="#luu-y">Lưu ý và giới hạn</a>
+</nav>
+
+<main>
+<header>
+  <h1>Hướng dẫn dùng luxebots</h1>
+  <p class="lead">luxebots là một đội agent AI viết phần mềm, chạy trên Claude Code. Agent làm, bạn duyệt. Mặc định mỗi chat có một <strong>developer</strong>: agent duy nhất được sửa file trong repo. Bạn giao việc, lái nó khi nó đang làm, rồi giữ hay trả lại những gì nó đã đổi. Quy trình feature nhiều vai (spec, plan, code, QA) là tuỳ chọn và tắt sẵn.</p>
+</header>
+
+<section id="nhanh">
+<h2>Bắt đầu nhanh</h2>
+<ol class="steps">
+  <li>Cài một lần: <code>npm install</code> ở thư mục luxebots và trong <code>web/</code>, rồi <code>npm run build</code> trong <code>web/</code>.</li>
+  <li>Chạy <code>npm start</code> rồi mở <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
+  <li>Bấm bánh răng <strong>Settings</strong>, tab <strong>Account</strong>, chọn <strong>Use subscription</strong> (gói Claude) hoặc <strong>Use API key</strong>.</li>
+  <li>Gõ yêu cầu vào ô soạn và nhấn <kbd>Enter</kbd>. Developer làm trong repo đang chọn ở ô <strong>Workspace</strong>.</li>
+  <li>Lượt xong mà developer đã ghi file thì một <strong>phiếu vàng</strong> hiện ở đầu chat. <strong>Approve</strong> để giữ thay đổi. <strong>Reject</strong> kèm lý do để trả file về như cũ, rồi developer làm lại.</li>
+</ol>
+</section>
+
+<section id="cai-dat">
+<h2>Cài và chạy</h2>
+<p>Cần <strong>Node 24</strong> trở lên. Server chạy thẳng file <code>.ts</code>, không cần build. Riêng web UI phải build một lần (vào <code>web/dist</code>), và build lại sau mỗi lần cập nhật mã.</p>
+<pre><code>cd D:/Side_Projects/luxebots
+npm install
+cd web &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
+npm start                    <span class="c"># http://127.0.0.1:8765</span>
+npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></code></pre>
+<ul>
+  <li>Server chỉ nghe ở <code>127.0.0.1</code>. Lúc chạy, nó in ra <code>repo …</code>, <code>home …</code> và địa chỉ web. <kbd>Ctrl</kbd>+<kbd>C</kbd> để dừng (nó chờ việc nền xong tối đa 5 giây).</li>
+  <li>Chạy lại server thì các phiếu thay đổi còn mở hiện lại. Feature đang dở (khi bật quy trình feature) cũng chạy tiếp. Lượt chat bị cắt ngang thì không chạy lại; bạn gửi lại tin.</li>
+  <li><strong>Dữ liệu của luxebots</strong> nằm ở <code>.luxebots/</code> trong thư mục cài (cạnh <code>src/</code>). Muốn để chỗ khác thì đặt biến <code>LUXEBOTS_HOME</code>.
+    <ul>
+      <li>Trong đó có <code>claude/</code> (bản đăng nhập Claude Code riêng, không đụng tới <code>~/.claude</code> của máy), <code>settings.json</code>, <code>agents/</code> và <code>projects/</code> (lịch sử, bộ nhớ, trạng thái thay đổi của từng repo).</li>
+      <li>Đừng xoá <code>.luxebots/claude</code>, vì xoá là mất đăng nhập.</li>
+    </ul>
+  </li>
+</ul>
+<h3>Repo nào được làm việc</h3>
+<ul>
+  <li>Chat gõ trên web làm trong thư mục <code>workspaces/</code>, nằm dưới chỗ bạn chạy <code>npm start</code> (tự tạo nếu chưa có).</li>
+  <li>Chat từ VS Code làm trong workspace mà VS Code đang mở.</li>
+  <li>Ô <strong>Workspace</strong> trên web liệt kê mọi repo luxebots đã từng làm, kể cả các workspace VS Code. Chọn một repo thì trang tải lại vào repo đó.</li>
+  <li>Web không có ô gõ đường dẫn. Muốn đưa một repo mới vào danh sách, hãy mở nó trong VS Code và nhắn luxebots một lần.</li>
+</ul>
+</section>
+
+<section id="dang-nhap">
+<h2>Đăng nhập</h2>
+<p>Mỗi lúc chỉ dùng một cách. Chọn cách này thì cách kia bị đăng xuất.</p>
+<div class="cols">
+  <div class="box">
+    <h3>Gói Claude (subscription)</h3>
+    <p>Vào Settings › Account › <strong>Use subscription</strong>. Mở link đăng nhập, đăng nhập xong thì dán mã vào ô <strong>Sign-in code</strong>.</p>
+    <p>Gõ trong chat web cũng được: <code>/login subscription</code>, rồi <code>/code &lt;mã&gt;</code>.</p>
+  </div>
+  <div class="box">
+    <h3>API key Anthropic</h3>
+    <p>Vào Settings › Account › <strong>Use API key</strong>, dán key <code>sk-ant-…</code>. Cách này tính tiền theo token.</p>
+  </div>
+</div>
+<ul>
+  <li><strong>Sign out</strong> (hay <code>/logout</code>) đăng xuất cách đang dùng. <code>/status</code> cho biết ai đang đăng nhập và quota còn bao nhiêu.</li>
+  <li>Key, mã đăng nhập, token bot và webhook Slack <strong>chỉ nhập trên web</strong>. Gõ những thứ đó qua VS Code hay app chat sẽ bị từ chối, để bí mật không đi qua máy chủ của bên khác.</li>
+</ul>
+</section>
+
+<section id="man-hinh">
+<h2>Màn hình</h2>
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Sơ đồ màn hình chat của luxebots, đánh số như danh sách bên dưới">
+  <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
+  <text class="strong" x="26" y="41" style="font-size:15px">luxebots</text>
+  <rect class="wf-box" x="104" y="25" width="104" height="22" rx="6"/>
+  <rect class="wf-line" x="107" y="28" width="46" height="16" rx="4" style="fill:var(--surface)"/>
+  <text class="strong" x="130" y="40" text-anchor="middle">Chat</text>
+  <text class="muted" x="181" y="40" text-anchor="middle">Office</text>
+  <circle class="wf-box" cx="458" cy="36" r="9"/><circle class="wf-box" cx="484" cy="36" r="9"/>
+  <circle class="wf-box" cx="510" cy="36" r="9"/><circle class="wf-box" cx="536" cy="36" r="9"/>
+  <circle class="wf-box" cx="562" cy="36" r="9"/><circle class="wf-box" cx="588" cy="36" r="9"/>
+  <rect class="wf-box" x="24" y="60" width="180" height="26" rx="6"/>
+  <text x="34" y="77">Workspace ▾</text>
+  <rect class="wf-box" x="214" y="60" width="276" height="26" rx="6"/>
+  <text x="224" y="77">Thêm nút xuất CSV cho bảng báo cáo ▾</text>
+  <rect class="wf-box" x="500" y="60" width="26" height="26" rx="6"/><text class="strong" x="513" y="78" text-anchor="middle">+</text>
+  <rect class="wf-box" x="532" y="60" width="26" height="26" rx="6"/><text class="strong" x="545" y="77" text-anchor="middle">⋯</text>
+  <rect class="wf-slip" x="24" y="98" width="592" height="46" rx="8"/>
+  <text class="ink" x="38" y="116" style="font-weight:600">Change #1: 2 files (+2 -1), 1 turn</text>
+  <rect x="38" y="122" width="62" height="18" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
+  <text class="ink" x="69" y="135" text-anchor="middle">Approve</text>
+  <rect x="106" y="122" width="56" height="18" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
+  <text class="ink" x="134" y="135" text-anchor="middle">Reject</text>
+  <circle cx="44" cy="164" r="8" style="fill:var(--raised);stroke:var(--border2)"/>
+  <text class="strong" x="58" y="168">software-engineer</text>
+  <text x="58" y="186">Tôi sẽ thêm nút xuất CSV vào bảng báo cáo.</text>
+  <rect class="wf-line" x="58" y="196" width="400" height="44" rx="4"/>
+  <text class="mono" x="66" y="213">+--- [+] Read web/src/report_table.tsx ---</text>
+  <text class="mono muted" x="66" y="231">|  58 lines · 0.4s</text>
+  <rect class="wf-human" x="404" y="248" width="212" height="26" rx="13"/>
+  <text x="416" y="265">Thêm cả nút tải PDF nhé</text>
+  <rect class="wf-box" x="24" y="284" width="592" height="34" rx="8"/>
+  <text class="mono" x="36" y="305">[~] Jobs · 1 running · Agents</text>
+  <rect class="wf-dash" x="330" y="289" width="278" height="24" rx="6"/>
+  <text class="muted" x="340" y="305">after this turn: Thêm cả nút tải PDF…</text>
+  <rect class="wf-box" x="24" y="326" width="592" height="50" rx="12"/>
+  <text class="muted" x="40" y="356">Message</text>
+  <circle class="wf-line" cx="470" cy="351" r="11"/><text class="strong" x="470" y="355" text-anchor="middle">+</text>
+  <rect class="wf-line" x="488" y="340" width="76" height="22" rx="11"/><text x="526" y="355" text-anchor="middle">auto</text>
+  <circle class="wf-send" cx="590" cy="351" r="14"/><text class="on-accent" x="590" y="356" text-anchor="middle">↑</text>
+  <text class="muted" x="34" y="398">workspaces · ◔ 38% · $0.04 · quota 42% · AG 2 · ?</text>
+  <circle class="wf-num" cx="222" cy="36" r="9"/><text class="num" x="222" y="40">1</text>
+  <circle class="wf-num" cx="614" cy="36" r="9"/><text class="num" x="614" y="40">2</text>
+  <circle class="wf-num" cx="24" cy="60" r="9"/><text class="num" x="24" y="64">3</text>
+  <circle class="wf-num" cx="214" cy="60" r="9"/><text class="num" x="214" y="64">4</text>
+  <circle class="wf-num" cx="24" cy="98" r="9"/><text class="num" x="24" y="102">5</text>
+  <circle class="wf-num" cx="24" cy="164" r="9"/><text class="num" x="24" y="168">6</text>
+  <circle class="wf-num" cx="24" cy="284" r="9"/><text class="num" x="24" y="288">7</text>
+  <circle class="wf-num" cx="24" cy="326" r="9"/><text class="num" x="24" y="330">8</text>
+  <circle class="wf-num" cx="20" cy="394" r="9"/><text class="num" x="20" y="398">9</text>
+</svg>
+<ol class="legend">
+  <li>Công tắc <strong>Chat | Office</strong> (<kbd>Ctrl</kbd>+<kbd>\</kbd>).</li>
+  <li>Từ trái sang: tìm kiếm, bộ nhớ của agent, Connections (chỉ có khi dùng app chat), Settings, chuông, đổi theme.</li>
+  <li>Ô <strong>Workspace</strong>: repo đang làm.</li>
+  <li>Ô <strong>Chat</strong>: tên chat là dòng đầu bạn gõ. Bên cạnh là nút <strong>New chat</strong> và menu ⋯ (New session, Compact, Clear history, Save as skill).</li>
+  <li>Phiếu vàng: việc đang chờ bạn quyết.</li>
+  <li>Transcript: lời agent, các khối tool, tin của bạn.</li>
+  <li>Bảng job, tiến độ (Progress N/M) và hàng chờ tin.</li>
+  <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm).</li>
+  <li>Dòng trạng thái: repo, phần context đã dùng, chi phí của chat, quota, nút <code>AG N</code> và <code>?</code>.</li>
+</ol>
+<ul>
+  <li><strong>View Chat</strong> (mặc định): chỉ có khung chat ở giữa, rộng tối đa 960px.</li>
+  <li><strong>View Office</strong>: văn phòng 3D bên trái, chat bên phải. Mỗi agent là một nhân vật ở bàn làm việc, làm theo những gì agent đang làm. Văn phòng nằm trên sân thượng một thành phố, và chuyển sang chiều tối khi dùng theme tối.</li>
+  <li>Trang nhớ view bạn chọn. Theme tối là mặc định; nút mặt trời và mặt trăng đổi qua lại.</li>
+  <li>Chat <strong>Inbox</strong> (hỏi về thư) và <strong>Routines</strong> (báo cáo chạy theo lịch) hiện trong ô Chat khi có nội dung.</li>
+</ul>
+</section>
+
+<section id="lam-viec">
+<h2>Làm việc với developer</h2>
+<ul>
+  <li><strong>Mỗi tin là một lượt</strong> của developer. Developer đọc, sửa file, chạy lệnh, và có thể gọi hai subagent: <code>review</code> (chỉ đọc) và <code>test</code> (chỉ sửa test).</li>
+  <li><strong>Ô model</strong> cạnh nút gửi:
+    <ul>
+      <li><code>auto</code>: router chọn model và effort cho lượt.</li>
+      <li>Chọn tay: model <code>sonnet 5.5</code>, <code>opus 5.5</code>, <code>haiku 5.5</code>; effort <code>low</code>, <code>medium</code>, <code>high</code>.</li>
+      <li>Model đặt riêng cho role <code>software-engineer</code> trong Settings › Models thắng lựa chọn ở đây.</li>
+    </ul>
+  </li>
+  <li><strong>Check của repo trước khi dừng</strong> (nếu repo <a href="#checks">khai báo</a>):
+    <ul>
+      <li>Check đỏ thì developer nhận lại kết quả và sửa tiếp, tối đa 3 vòng. Nó dừng sớm nếu cùng một lỗi lặp lại.</li>
+      <li>Cuối lượt có dòng <code>checks passed: …</code>, hoặc <code>checks still failing (after 3 rounds): …</code> hay <code>checks still failing (the same failure twice): …</code>.</li>
+      <li>Check chỉ chạy khi lượt có đổi gì đó trong repo.</li>
+    </ul>
+  </li>
+  <li><kbd>@</kbd> chèn đường dẫn một file trong repo.</li>
+  <li>Dán (<kbd>Ctrl</kbd>+<kbd>V</kbd>), kéo thả hoặc bấm <code>+</code> để đính ảnh:
+    <ul>
+      <li>Tối đa 4 ảnh, mỗi ảnh không quá 5 MB, dạng png, jpeg, gif hoặc webp.</li>
+      <li>Tin phải có chữ; chỉ ảnh thì không gửi được.</li>
+    </ul>
+  </li>
+  <li><kbd>/</kbd> mở danh sách lệnh. Khi ô soạn trống, <kbd>↑</kbd> và <kbd>↓</kbd> gọi lại các dòng đã gửi.</li>
+  <li>Menu ⋯ của chat:
+    <ul>
+      <li><strong>New session</strong>: phiên mới (<code>/new</code>).</li>
+      <li><strong>Compact</strong>: thu gọn context (<code>/compact</code>).</li>
+      <li><strong>Clear history</strong>: quên lịch sử, giữ chi phí (<code>/clear</code>).</li>
+      <li><strong>Save as skill</strong>: lưu những gì chat dạy thành skill (<code>/learn</code>).</li>
+    </ul>
+  </li>
+  <li>Một lượt bị dừng nếu 20 phút không có dấu hiệu làm việc (thời gian chờ bạn duyệt không tính), và chạy tối đa 3 giờ.</li>
+</ul>
+</section>
+
+<section id="dang-chay">
+<h2>Khi agent đang làm</h2>
+<p>Bạn không phải chờ. Cách luxebots xử lý tin gõ trong lúc này giống terminal của omp:</p>
+<table>
+  <thead><tr><th>Bạn làm</th><th>Điều xảy ra</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap"><strong>Steer</strong>: tin đi thẳng vào lượt đang chạy. Thẻ của nó ghi "waiting for the developer" cho tới khi developer đọc. Nút <strong>Take back</strong> lấy lại khi tin chưa tới.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap"><strong>Follow-up</strong>: thẻ "after this turn", tự gửi khi lượt xong. Thẻ có nút <strong>Steer now</strong>, <strong>Edit</strong> và <strong>Delete</strong>.</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd></td><td class="wrap">Lấy tin xếp hàng gần nhất về ô soạn.</td></tr>
+    <tr><td><kbd>Esc</kbd> hoặc nút <strong>Stop</strong></td><td class="wrap">Dừng lượt và trả mọi tin đang chờ về ô soạn.</td></tr>
+    <tr><td><code>/steer &lt;text&gt;</code></td><td class="wrap">Như <kbd>Enter</kbd>, gõ được ở mọi nơi (VS Code, app chat).</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Hàng chờ <strong>tạm dừng</strong> khi lượt bị dừng hay lỗi, khi server từ chối một tin, hoặc khi trang tải lại. Bấm <strong>Send next</strong> để gửi tiếp (nút ghi <strong>Resume</strong> nếu agent đang làm).</li>
+  <li>Follow-up được lưu trong trình duyệt nên còn sau khi tải lại trang. Steer thì không được lưu.</li>
+</ul>
+</section>
+
+<section id="transcript">
+<h2>Đọc transcript</h2>
+<ul>
+  <li>Lời agent hiện dạng markdown, kèm avatar và tên role.</li>
+  <li>Mỗi lần gọi tool là một <strong>khối khung ASCII</strong>, kiểu terminal của omp:
+    <ul>
+      <li>Dấu trạng thái: <code>[~]</code> đang chạy, <code>[+]</code> xong, <code>[-]</code> lỗi, <code>[!]</code> cảnh báo, <code>[#]</code> đã huỷ, <code>[ ]</code> đang chờ.</li>
+      <li>Khối dài bị cắt bớt. Dòng <code>… N more lines [Ctrl+O: Expand]</code> mở riêng khối đó; <kbd>Ctrl</kbd>+<kbd>O</kbd> mở hoặc gập tất cả.</li>
+      <li>Các lần đọc file liền nhau gộp thành một nhóm Read.</li>
+    </ul>
+  </li>
+  <li>Suy nghĩ của model gập lại thành dòng <code>Thought for Ns</code>, bấm để xem.</li>
+  <li><strong>Khối Task</strong> cho subagent:
+    <ul>
+      <li>Mỗi agent một hàng, có số tool, số request, số token và thời gian.</li>
+      <li>Bấm tên agent để xem các bước của nó.</li>
+    </ul>
+  </li>
+  <li><strong>Bảng Jobs</strong> phía trên ô soạn liệt kê agent, shell chạy nền và check của repo đang chạy.
+    <ul>
+      <li>Check hiện tiến độ trực tiếp, ví dụ <code>38 passed</code>.</li>
+      <li>Hàng đã xong ở lại 60 giây.</li>
+    </ul>
+  </li>
+  <li><strong>Bảng Agents</strong> mở bằng nút <strong>Agents</strong> của bảng Jobs hoặc <code>AG N</code> ở dòng trạng thái.
+    <ul>
+      <li>Cột: State, Agent, Kind, Doing, Tools, Req, Tok, Ctx, Time.</li>
+      <li>Bấm một hàng để nhảy tới chỗ của nó trong transcript.</li>
+    </ul>
+  </li>
+  <li><strong>Progress N/M</strong> là checklist việc của developer.</li>
+</ul>
+</section>
+
+<section id="duyet">
+<h2>Duyệt: phiếu vàng</h2>
+<p>Việc chờ bạn quyết hiện thành phiếu vàng ghim ở đầu chat. Chuông và tiêu đề tab (<code>(N) luxebots</code>) đếm số phiếu đang chờ.</p>
+<p>Chọn câu trả lời bằng <kbd>↑</kbd> <kbd>↓</kbd> rồi <kbd>Enter</kbd>, hoặc bấm. Nút <strong>details</strong> cho xem đầy đủ. Server trả lời bằng một dòng trong chat, ví dụ những file mà Reject đã trả về.</p>
+
+<div class="slip">
+  <h3>Phiếu thay đổi (change)</h3>
+  <p>Hiện khi lượt của developer xong mà nó đã ghi file bằng tool ghi file. File do lệnh shell đổi thì không tạo phiếu, và cũng không được trả lại khi Reject. Phiếu cho biết:</p>
+  <ul>
+    <li>từng file với số dòng thêm và bớt (<code>+N −N</code>);</li>
+    <li>dòng đầu: số file, số dòng thêm và bớt, và số lượt đã gom vào (ví dụ <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
+    <li>kết quả check của vòng gần nhất (<code>Checks, round N</code>), hoặc <code>No checks ran on it.</code>;</li>
+    <li>mục <strong>Held for you</strong>: lý do bắt buộc người xem.</li>
+  </ul>
+  <p>Hai câu trả lời:</p>
+  <ul>
+    <li><strong>Approve</strong>: giữ thay đổi.</li>
+    <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
+  </ul>
+  <p>Một thay đổi tính từ lần duyệt trước. Developer làm nhiều lượt mà bạn chưa duyệt thì các lượt gom vào cùng một phiếu.</p>
+  <p>Thay đổi tự qua, không cần bạn, khi đủ cả ba điều:</p>
+  <ul>
+    <li>repo đặt <code>auto_approve_change = true</code>;</li>
+    <li>repo có check, và mọi check đều xanh;</li>
+    <li>không có lý do nào giữ nó lại cho người xem: chạm vào <code>[change_gate]</code>, sửa một test có sẵn, sửa cấu hình của check (tsconfig, eslint, biome…), hay sửa <code>checks.toml</code>. Các lý do này hiện ở mục <strong>Held for you</strong>.</li>
+  </ul>
+  <p>Repo không khai báo check thì phiếu luôn chờ bạn.</p>
+</div>
+
+<div class="slip">
+  <h3>Phiếu tool</h3>
+  <p>Hỏi bạn trước khi một lệnh tool chạy. Có hay không tuỳ chế độ duyệt (Settings › Models › <strong>Tool approval</strong>, hoặc <code>/settings approval …</code>):</p>
+  <ul>
+    <li><code>yolo</code> (mặc định, như omp): không hỏi gì.</li>
+    <li><code>write</code>: hỏi trước lệnh shell và trước khi mở subagent.</li>
+    <li><code>always-ask</code>: hỏi thêm cả khi ghi hoặc sửa file.</li>
+  </ul>
+  <p>Ba câu trả lời:</p>
+  <ul>
+    <li><strong>Approve</strong>: cho lệnh này chạy.</li>
+    <li><strong>Approve &lt;tool&gt; for this chat</strong>: cho tool đó chạy tới hết chat. Quyền này mất khi <code>/new</code>, <code>/clear</code> hoặc khởi động lại server.</li>
+    <li><strong>Deny</strong>: từ chối, lý do không bắt buộc.</li>
+  </ul>
+  <p>Phím trong ô soạn:</p>
+  <ul>
+    <li>Ô trống: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> duyệt, <kbd>Esc</kbd> từ chối.</li>
+    <li>Có chữ: <kbd>Enter</kbd> từ chối và gửi tin, nút đổi thành "Deny and send message". Riêng dòng bắt đầu bằng <code>/</code> thì chạy như lệnh, còn lệnh tool vẫn chờ.</li>
+    <li>Nửa giây đầu sau khi phiếu hiện, <kbd>Enter</kbd> và <kbd>Ctrl</kbd>+<kbd>Enter</kbd> không làm gì, để khỏi bấm nhầm.</li>
+  </ul>
+</div>
+
+<div class="slip">
+  <h3>Phiếu cổng (gate)</h3>
+  <p>Chỉ có khi bật <a href="#feature">quy trình feature</a>. Các câu trả lời: <strong>Approve</strong> và <strong>Reject</strong> (bắt buộc lý do). Với spec hay plan, nút <strong>Edit</strong> cho sửa JSON trước, rồi chọn <strong>Approve edited</strong>.</p>
+</div>
+
+<p>Gõ lệnh cũng được, ở mọi nơi:</p>
+<ul>
+  <li><code>/approve</code> trả lời theo thứ tự: lệnh tool đang chờ của chat, rồi phiếu thay đổi, rồi cổng duy nhất đang chờ.</li>
+  <li><code>/reject &lt;lý do&gt;</code> theo cùng thứ tự.</li>
+  <li>Thêm id để nhắm đúng một phiếu, ví dụ <code>/approve f1</code>.</li>
+</ul>
+</section>
+
+<section id="checks">
+<h2>Khai báo cho repo: <code>.luxebots/checks.toml</code></h2>
+<p>File này đặt trong repo. Nó nói với luxebots:</p>
+<ul>
+  <li>chạy check nào sau mỗi thay đổi (test, linter);</li>
+  <li>khởi động app thế nào để QA thử;</li>
+  <li>repo có những flow nào;</li>
+  <li>thay đổi kiểu gì luôn phải có người xem.</li>
+</ul>
+<p>Model không tự chọn lệnh check, trừ khi nó sửa chính <code>checks.toml</code> (xem bên dưới). Không có file thì không có check nào. Repo chỉ có <code>.hrstcrew/checks.toml</code> cũ vẫn được đọc.</p>
+<pre><code>auto_approve_change = false   <span class="c"># true: thay đổi có mọi check xanh thì tự qua</span>
+
+[checks.tests]
+run = "npm test"              <span class="c"># hoặc một danh sách: ["npm", "test"]</span>
+timeout = 300                 <span class="c"># giây (mặc định)</span>
+
+[staging]                     <span class="c"># app, khởi động cho mỗi lần QA chạy</span>
+run = "npm run dev"
+url = "http://127.0.0.1:5173" <span class="c"># trình duyệt của QA chỉ ở trong origin này</span>
+timeout = 60                  <span class="c"># giây chờ url trả lời (mặc định)</span>
+env = { APP_USER = "test" }
+
+[flows.hotfix]                <span class="c"># chạy bằng /flow hotfix &lt;yêu cầu&gt;</span>
+about = "an urgent small fix"
+steps = ["plan", "code", "qa"] <span class="c"># trong spec, plan, code, qa, security; luôn giữ plan và code</span>
+gates = ["plan", "done"]      <span class="c"># trong spec, plan, change, bugs, done; luôn giữ done</span>
+
+[change_gate]                 <span class="c"># những thay đổi này luôn chờ người, dù check xanh</span>
+paths = ["auth/", "migrations/**", ".env*"]
+max_files = 10</code></pre>
+<ul>
+  <li><strong>Cách chạy lệnh check</strong>:
+    <ul>
+      <li>Lệnh chạy <strong>không qua shell</strong>, từ gốc repo. Vì vậy không dùng được <code>|</code> hay <code>&amp;&amp;</code>; mỗi việc là một check riêng.</li>
+      <li>Lệnh là một chương trình trong repo hoặc một tên có trên PATH. <code>npm</code> chạy được trên Windows.</li>
+    </ul>
+  </li>
+  <li><code>[flows.default]</code> thay flow có sẵn.</li>
+  <li><code>[change_gate]</code>:
+    <ul>
+      <li>Một thay đổi chạm vào <code>paths</code>, hoặc sửa nhiều file hơn <code>max_files</code>, luôn chờ bạn.</li>
+      <li>Một tên trần như <code>.env*</code> khớp ở bất kỳ đâu trong repo.</li>
+    </ul>
+  </li>
+  <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt. Trong quy trình feature, check không chạy cho thay đổi đó. Trong chat thường thì khác: developer chạy ngay các lệnh check mới trong file trước khi bạn kịp xem. Hãy đọc kỹ file này khi phiếu nêu nó.</li>
+  <li>File hỏng thì trong chat không check nào chạy, và không có lời báo. Quy trình feature thì báo lỗi, nêu tên mục sai, ví dụ <code>checks.tests: no run</code>.</li>
+</ul>
+</section>
+
+<section id="feature">
+<h2>Quy trình feature (tuỳ chọn)</h2>
+<p>Đây là quy trình nhiều vai, mỗi bước có cổng người ký. <strong>Mặc định tắt.</strong></p>
+<p><strong>Bật và tắt</strong>: dùng <code>/settings flows on</code> và <code>/settings flows off</code>, hoặc công tắc <strong>Feature flow</strong> trong Settings › Models.</p>
+<ul>
+  <li>Khi tắt, các feature cũ đứng yên và bị ẩn. Bật lại thì chúng chạy tiếp, không cần khởi động lại server.</li>
+  <li>Khi tắt, <code>/flow</code>, <code>/delete</code> và câu trả lời cho cổng feature chỉ nhận lại thông báo "đang tắt".</li>
+  <li>Phiếu tool và phiếu thay đổi vẫn chạy bình thường dù tắt hay bật.</li>
+</ul>
+<h3>Lệnh khi bật</h3>
+<ul>
+  <li><code>/flow</code>: liệt kê các flow của repo.</li>
+  <li><code>/flow &lt;tên&gt; &lt;yêu cầu&gt;</code>: bắt đầu một feature.</li>
+</ul>
+<h3>Flow có sẵn</h3>
+<ul>
+  <li><strong>Các bước</strong>: spec (business-analyst), plan (tech-lead), code (các coder), qa, security.</li>
+  <li><strong>Các cổng</strong>: spec, plan, change, bugs, done.</li>
+</ul>
+<h3>Trả lời cổng</h3>
+<ul>
+  <li>Mỗi cổng là một phiếu vàng. Trả lời trên phiếu, hoặc gõ <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;lý do&gt;</code>.</li>
+  <li><code>/delete &lt;feature&gt;</code> xoá feature và chạy lại từ yêu cầu ban đầu, chi phí về 0.</li>
+</ul>
+<p>Feature xong để lại hồ sơ <code>docs/features/&lt;id&gt;.md</code> trong repo.</p>
+</section>
+
+<section id="settings">
+<h2>Settings</h2>
+<table>
+  <thead><tr><th>Tab</th><th>Dùng để</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Account</strong></td><td class="wrap">Đăng nhập bằng gói hay API key, và đăng xuất.</td></tr>
+    <tr><td><strong>Models</strong></td><td class="wrap">Model và effort riêng cho từng role; chọn <code>default</code> thì role đó theo ô model của bạn. Ngoài ra: thời gian cache prompt (<code>default</code>, <code>5m</code>, <code>1h</code>), <strong>Feature flow</strong> bật/tắt, <strong>Tool approval</strong> (<code>yolo</code>, <code>write</code>, <code>always-ask</code>).</td></tr>
+    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, hộp thư Outlook và webhook Slack của hộp thư.</td></tr>
+    <tr><td><strong>Routines</strong></td><td class="wrap">Thêm, chạy, tạm dừng, xoá routine; webhook Slack cho từng routine.</td></tr>
+    <tr><td><strong>Scorecard</strong></td><td class="wrap">Số liệu của <code>/stats</code> và đề xuất của <code>/retro</code>. <strong>Refresh</strong> hỏi lại model và tốn một chút tiền.</td></tr>
+  </tbody>
+</table>
+<p>Gõ lệnh cũng được, ví dụ <code>/settings software-engineer opus high</code> (developer của chat là role <code>software-engineer</code>) hay <code>/settings review haiku</code>. Role chỉ đọc có thể chạy trên Codex, nếu máy đã cài và đăng nhập Codex CLI: <code>/settings tech-lead codex</code>. <code>/settings</code> không kèm gì thì in ra cài đặt hiện tại.</p>
+</section>
+
+<section id="cong-cu">
+<h2>Tìm, nhớ, retro, skill</h2>
+<ul>
+  <li><strong>Tìm</strong> (kính lúp, hay <code>/search &lt;chữ&gt;</code>): tìm trong mọi chat và feature của repo. Bấm một kết quả để mở chat đúng ở dòng đó.</li>
+  <li><strong>Bộ nhớ</strong> (nút "What the agents remember", hay <code>/memory</code>):
+    <ul>
+      <li>Liệt kê các fact mà team đã ghi lại, kèm nguồn, và các file auto-memory.</li>
+      <li><strong>Forget</strong> bỏ một fact nhưng giữ nó làm lịch sử; <strong>Delete</strong> xoá hẳn.</li>
+      <li><code>/memory export</code> xuất ra dạng dùng được với Obsidian.</li>
+    </ul>
+  </li>
+  <li><code>/retro</code>: những gì cứ sai lặp lại qua các thay đổi và feature, mỗi cái kèm một đề xuất rule (vào <code>CLAUDE.md</code>) hoặc check (vào <code>checks.toml</code>). <code>/retro apply &lt;n&gt;</code> nhờ developer áp dụng đề xuất số <code>n</code>.</li>
+  <li><code>/stats</code>: số liệu không cần gọi model, gồm tỉ lệ được duyệt ngay lần đầu, số vòng sửa, chi phí, xem theo tuần.</li>
+  <li><code>/learn [điều gì]</code> (hay Save as skill): developer soạn một skill <code>.claude/skills/&lt;tên&gt;/SKILL.md</code> từ những gì chat dạy nó, cho bạn xem, và chỉ lưu khi bạn đồng ý.</li>
+  <li><code>/agents</code>: persona tuỳ chỉnh. <code>/agents copy &lt;role&gt;</code> chép một mẫu có sẵn để bạn sửa.</li>
+</ul>
+</section>
+
+<section id="lenh">
+<h2>Lệnh <code>/</code></h2>
+<p>Gõ <kbd>/</kbd> trong ô soạn để xem danh sách và chọn, hoặc gõ <code>/help</code>.</p>
+<table>
+  <thead><tr><th>Lệnh</th><th>Tham số</th><th>Làm gì</th></tr></thead>
+  <tbody>
+    <tr><td><code>/login</code></td><td class="wrap"><code>subscription | api &lt;key&gt;</code></td><td class="wrap">Đăng nhập bằng gói hoặc API key; mỗi lúc một cách.</td></tr>
+    <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Hoàn tất đăng nhập gói bằng mã từ link.</td></tr>
+    <tr><td><code>/status</code></td><td></td><td class="wrap">Ai đang đăng nhập, quota.</td></tr>
+    <tr><td><code>/logout</code></td><td></td><td class="wrap">Đăng xuất cách đang dùng.</td></tr>
+    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|write|always-ask]</code></td><td class="wrap">Model và effort từng role (cả subagent <code>review</code>, <code>test</code>; <code>codex</code> hay <code>codex:&lt;tên&gt;</code> cho role chỉ đọc), thời gian cache, quy trình feature, chế độ duyệt tool.</td></tr>
+    <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Persona tuỳ chỉnh; chép mẫu có sẵn để sửa.</td></tr>
+    <tr><td><code>/clear</code></td><td></td><td class="wrap">Quên lịch sử và context của chat, giữ chi phí.</td></tr>
+    <tr><td><code>/new</code></td><td></td><td class="wrap">Phiên mới.</td></tr>
+    <tr><td><code>/compact</code></td><td></td><td class="wrap">Thu gọn context.</td></tr>
+    <tr><td><code>/steer</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Nói ngay với lượt đang chạy, hoặc mở lượt mới bằng tin này.</td></tr>
+    <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Cho lệnh tool đang chờ chạy; nếu không có thì giữ thay đổi; nếu không có nữa thì duyệt cổng feature.</td></tr>
+    <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Từ chối lệnh tool đang chờ; nếu không có thì trả thay đổi về; nếu không có nữa thì trả cổng feature, kèm điều cần sửa.</td></tr>
+    <tr><td><code>/delete</code></td><td class="wrap"><code>&lt;feature&gt;</code></td><td class="wrap">Xoá một feature và chạy lại từ đầu, chi phí về 0.</td></tr>
+    <tr><td><code>/flow</code></td><td class="wrap"><code>[&lt;name&gt; &lt;request&gt;]</code></td><td class="wrap">Các flow của repo; bắt đầu một feature trên một flow.</td></tr>
+    <tr><td><code>/retro</code></td><td class="wrap"><code>[apply &lt;n&gt;]</code></td><td class="wrap">Những gì cứ sai lặp lại, kèm rule hoặc check đề xuất.</td></tr>
+    <tr><td><code>/stats</code></td><td></td><td class="wrap">Số liệu: duyệt ngay lần đầu, vòng sửa, chi phí, theo tuần.</td></tr>
+    <tr><td><code>/learn</code></td><td class="wrap"><code>[&lt;what&gt;]</code></td><td class="wrap">Biến điều chat này dạy thành một skill của repo.</td></tr>
+    <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Tìm trong mọi chat và feature của repo.</td></tr>
+    <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">Các fact team đã ghi (kèm nguồn) và file auto-memory; export cho Obsidian.</td></tr>
+    <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | setup &lt;client-id&gt; &lt;tenant-id&gt; | login | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">Hộp thư Outlook, tóm tắt lúc 09:00 (cả Slack).</td></tr>
+    <tr><td><code>/routine</code></td><td class="wrap"><code>[add &lt;when&gt; [model] &lt;what&gt; | cleanup &lt;when&gt; | report &lt;when&gt; [how to write it] | news &lt;when&gt; &lt;topic&gt; | memory &lt;when&gt; [model] | slack &lt;id&gt; &lt;webhook url&gt;|off | pause &lt;id&gt; | resume &lt;id&gt; | run &lt;id&gt; | rm &lt;id&gt;]</code></td><td class="wrap">Việc chạy theo lịch, chỉ đọc.</td></tr>
+    <tr><td><code>/telegram</code><br><code>/discord</code><br><code>/slack</code></td><td class="wrap"><code>[token &lt;bot token&gt; | allow &lt;user id&gt; | deny &lt;user id&gt; | ignore &lt;user id&gt; | disconnect | on | off | reports on|off]</code></td><td class="wrap">Chat qua app đó; token chỉ nhập trên web.</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section id="phim">
+<h2>Phím tắt</h2>
+<p>Nút <code>?</code> ở dòng trạng thái, hoặc phím <kbd>?</kbd> khi không gõ trong ô nào, mở bảng phím này ngay trong app.</p>
+<table>
+  <thead><tr><th>Phím</th><th>Làm gì</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">Gửi. Khi agent đang làm: steer, tin vào lượt đang chạy.</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td class="wrap">Xuống dòng.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">Khi agent đang làm: xếp follow-up, gửi khi lượt xong.</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> · <kbd>Shift</kbd>+<kbd>↑</kbd></td><td class="wrap">Lấy tin xếp hàng gần nhất về ô soạn.</td></tr>
+    <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">Dòng đã gửi trước hoặc sau (ô soạn trống).</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td class="wrap">Đóng menu đang mở. Không có menu nào: dừng lượt và lấy lại mọi tin đang chờ.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn trống: duyệt.</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td class="wrap">Có lệnh tool chờ: từ chối.</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn có chữ: từ chối và gửi tin.</td></tr>
+    <tr><td><kbd>/</kbd></td><td class="wrap">Lệnh.</td></tr>
+    <tr><td><kbd>@</kbd></td><td class="wrap">Chèn đường dẫn file.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Dán ảnh.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Mở mọi khối tool, hoặc gập lại.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Đổi giữa Chat và Office, kể cả khi đang gõ.</td></tr>
+    <tr><td><kbd>?</kbd></td><td class="wrap">Bảng này.</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section id="vscode">
+<h2>VS Code (Copilot Chat)</h2>
+<ol class="steps">
+  <li>Để server luxebots chạy (cổng 8765).</li>
+  <li>Dán mục trong <code>docs/vscode.chatLanguageModels.json</code> vào <code>%APPDATA%/Code/User/chatLanguageModels.json</code>. Nếu chạy cổng khác thì sửa cổng trong <code>url</code>.</li>
+  <li>Trong Copilot Chat, chọn model <strong>luxebots</strong>.</li>
+</ol>
+<ul>
+  <li><strong>Chế độ Agent</strong>: developer sửa file qua tool của VS Code (diff hiện với Keep và Undo) và chạy lệnh trong terminal của VS Code. Với <code>LUXEBOTS_EDITOR_TOOLS</code> là <code>mcp</code> (mặc định) hay <code>wrap</code>, file được ghi qua VS Code: luxebots không mở phiếu thay đổi và Reject không trả lại gì, muốn bỏ thay đổi thì dùng Undo của VS Code. Với <code>native</code>, phiếu thay đổi và Reject chạy như trên web.</li>
+  <li><strong>Chế độ Ask</strong>: chỉ đọc. Không sửa file, không chạy shell, không bắt đầu hay trả lời cổng feature. Approve được thay đổi và trả lời được phiếu tool, nhưng không Reject được thay đổi (vì chế độ này không làm lại được).</li>
+  <li><strong>Phiếu</strong> hiện trong bảng hỏi của Copilot với các lựa chọn Approve, Reject, Approve for this chat, Deny. Chọn Reject thì nó hỏi tiếp lý do.</li>
+  <li>Lệnh <code>/</code> gõ được. Key, token và webhook bị từ chối, hãy nhập chúng trên web.</li>
+  <li><strong>Dừng</strong>: đóng câu trả lời đang chạy là dừng lượt.</li>
+  <li>Mỗi vòng tool là một request của Copilot, tính vào giới hạn <code>chat.agent.maxRequests</code> của VS Code.</li>
+  <li><strong>Biến <code>LUXEBOTS_EDITOR_TOOLS</code></strong> (đọc lúc server khởi động):
+    <ul>
+      <li><code>mcp</code> (mặc định): dùng tool của VS Code.</li>
+      <li><code>wrap</code>: cách dự phòng.</li>
+      <li><code>native</code>: bỏ tool của VS Code, Claude Code tự ghi đĩa.</li>
+    </ul>
+  </li>
+  <li>Ở chế độ Agent, chế độ duyệt tool của luxebots gần như không áp dụng, vì VS Code có hộp hỏi riêng cho terminal và file. Chỉ việc mở subagent mới thành phiếu.</li>
+</ul>
+</section>
+
+<section id="app-chat">
+<h2>Telegram, Discord, Slack</h2>
+<p>Chat từ điện thoại bằng tin nhắn riêng với bot của bạn. Phần này chỉ có ở bản cá nhân. Kết nối trong Settings › <strong>Connections</strong>: mỗi app một thẻ, có hướng dẫn, ô dán token và nút <strong>Connect</strong>.</p>
+<div class="cols">
+  <div class="box">
+    <h3>Telegram</h3>
+    <p>Mở <strong>@BotFather</strong>, gửi <code>/newbot</code>, chép token rồi dán vào thẻ.</p>
+  </div>
+  <div class="box">
+    <h3>Discord</h3>
+    <ul>
+      <li>Vào Developer Portal, tạo <strong>New Application</strong>, mở <strong>Bot</strong>, bấm <strong>Reset Token</strong>, chép token rồi dán vào thẻ. Không cần privileged intent.</li>
+      <li>Bot chỉ nhắn được cho bạn khi hai bên chung một server. Hãy mời bot vào server của bạn, mở profile của nó và nhắn riêng.</li>
+    </ul>
+  </div>
+  <div class="box">
+    <h3>Slack</h3>
+    <ol>
+      <li>Vào Your Apps › Create New App › From a manifest, dán <code>docs/slack-app-manifest.json</code>, rồi cài vào workspace.</li>
+      <li>Lấy App-Level Token có scope <code>connections:write</code> (<code>xapp-…</code>) và Bot User OAuth Token (<code>xoxb-…</code>).</li>
+      <li>Dán cả hai vào một ô, cách nhau dấu cách.</li>
+    </ol>
+  </div>
+</div>
+<h3>Ai được nói chuyện với bot</h3>
+<ul>
+  <li>Người lạ nhắn lần đầu thì thành một yêu cầu: chuông báo "Needs you". Chọn <strong>Allow</strong> hay <strong>Ignore</strong> trong thẻ, hoặc gõ <code>/telegram allow &lt;id&gt;</code> (<code>deny</code>, <code>ignore</code> tương tự).</li>
+  <li><code>reports on</code>: tóm tắt hộp thư và báo cáo routine được gửi tới những người được phép.</li>
+  <li><code>disconnect</code>: quên token và tên bot, giữ danh sách người được phép.</li>
+</ul>
+<h3>Trong tin nhắn riêng với bot</h3>
+<ul>
+  <li>Mỗi tin là một lượt của developer, giống chat web. Gõ khi lượt đang chạy là steer.</li>
+  <li>Dừng lượt: <code>/stop</code> hoặc nút <strong>Stop</strong>.</li>
+  <li>Đổi repo: <code>/repo</code> liệt kê, <code>/repo &lt;n&gt;</code> đổi.</li>
+  <li><strong>Phiếu</strong> có nút: phiếu tool có Approve, "Approve &lt;tool&gt; for this chat" và Deny; phiếu thay đổi và cổng có Approve và Reject. Reject hỏi lý do: trên Telegram và Discord, tin bạn gõ tiếp theo là lý do; trên Slack, một hộp thoại hiện ra để bạn nhập.</li>
+  <li>Lệnh <code>/</code> của luxebots gõ được, trừ đăng nhập (<code>/login</code>, <code>/code</code>, <code>/logout</code>) và các lệnh <code>/telegram</code>, <code>/discord</code>, <code>/slack</code>: những lệnh đó gõ trên web.</li>
+  <li>Slack dùng một lệnh <code>/lux</code>, ví dụ <code>/lux approve f1</code> hay <code>/lux stop</code>, và chỉ trong tin nhắn riêng với bot.</li>
+</ul>
+</section>
+
+<section id="inbox">
+<h2>Hộp thư Outlook và routine</h2>
+<h3>Hộp thư</h3>
+<ul>
+  <li><strong>Cài đặt</strong>:
+    <ul>
+      <li>Thử trước với thư giả: <code>/inbox mock</code>.</li>
+      <li>Thư thật: <code>/inbox setup &lt;client-id&gt; &lt;tenant-id&gt;</code>, rồi <code>/inbox login</code>. Lệnh login mở trình duyệt trên máy chạy server.</li>
+    </ul>
+  </li>
+  <li><strong>Tóm tắt hằng ngày</strong>: luxebots kiểm tra thư mỗi 5 phút. Mỗi ngày lúc 09:00 nó viết một bản tóm tắt (cuộc họp hôm nay, rồi thư cần chú ý) vào chat <strong>Inbox</strong>, và vào Slack nếu đã đặt webhook.</li>
+  <li><strong>Hỏi về thư</strong> trong chat Inbox. Agent chỉ đọc: nó soạn được nháp trả lời nhưng không gửi và không đổi gì trong hộp thư.</li>
+  <li><strong>Lệnh khác</strong>:
+    <ul>
+      <li><code>/inbox on|off</code>: bật hoặc tắt việc kiểm tra theo lịch.</li>
+      <li><code>skip &lt;người gửi&gt;</code>, <code>unskip</code>: bỏ qua hoặc thôi bỏ qua một người gửi.</li>
+      <li><code>keep &lt;ngày&gt;</code>: giữ thư bao nhiêu ngày (mặc định 30).</li>
+      <li><code>slack &lt;webhook&gt;|off</code>: đặt hoặc bỏ webhook Slack.</li>
+    </ul>
+  </li>
+</ul>
+<h3>Webhook Slack</h3>
+<ul>
+  <li>Nhập trên web, ở Connections › Outlook inbox › <strong>Set Slack</strong>, hoặc ở tab Routines cho từng routine.</li>
+  <li>URL phải bắt đầu bằng <code>https://hooks.slack.com/services/</code>. Đặt xong, luxebots gửi một tin thử.</li>
+  <li>Chỉ gửi bản tóm tắt và báo cáo. Hãy dùng kênh chỉ mình bạn đọc.</li>
+</ul>
+<h3>Routine</h3>
+<p>Việc chạy theo lịch, chỉ đọc. Thêm trong tab Routines hoặc bằng lệnh:</p>
+<ul>
+  <li><code>/routine add &lt;when&gt; [model] &lt;what&gt;</code>: việc tuỳ ý.</li>
+  <li><code>report &lt;when&gt;</code>: tổng kết công việc từ lần trước.</li>
+  <li><code>news &lt;when&gt; &lt;topic&gt;</code>: tin tức trên web.</li>
+  <li><code>cleanup &lt;when&gt;</code>: xem repo rồi mở vài feature dọn dẹp nhỏ, mỗi cái có cổng; cần bật quy trình feature.</li>
+  <li><code>memory &lt;when&gt;</code>: đề xuất dọn bộ nhớ; bạn áp dụng bằng <code>/memory apply &lt;n&gt;</code>.</li>
+</ul>
+<p><code>&lt;when&gt;</code> là <code>daily HH:MM</code>, <code>weekly mon..sun HH:MM</code> hoặc <code>every &lt;N&gt;m|h</code> (ít nhất 5 phút). Kết quả vào chat <strong>Routines</strong> và tab "For your info" của chuông. <code>pause</code>, <code>resume</code>, <code>run</code>, <code>rm &lt;id&gt;</code> để quản lý.</p>
+</section>
+
+<section id="cong-ty">
+<h2>Server công ty</h2>
+<p>Một server cho nhiều người, mỗi người một key riêng.</p>
+<pre><code>npm run user -- add alice --admin   <span class="c"># in key hc_… một lần duy nhất; add lại = đổi key</span>
+npm run user -- add bob
+npm run user -- list
+npm run user -- remove bob          <span class="c"># thu hồi ngay</span>
+npm run serve                       <span class="c"># cổng 8765; từ chối chạy khi chưa có user</span></code></pre>
+<ul>
+  <li><strong>Đăng nhập</strong>: người dùng dán key vào ô đăng nhập trên web, hoặc đặt key vào <code>apiKey</code> của model luxebots trong VS Code.</li>
+  <li><strong>Chỉ admin</strong> dùng được <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code> và thấy tab Account, Models.</li>
+  <li><strong>Không có</strong> trên server công ty: app chat, hộp thư, routine, check của repo, Codex, và mọi file hay shell trên máy server.</li>
+  <li>Server chỉ nghe ở <code>127.0.0.1</code>. Muốn máy khác dùng thì đặt nó sau một reverse proxy.</li>
+</ul>
+</section>
+
+<section id="hrstcrew">
+<h2>Chuyển từ hrstcrew</h2>
+<pre><code>npm run import -- D:/Work/hrst-ai-multi-agent-coding/.hrstcrew   <span class="c"># hoặc đặt HRSTCREW_HOME</span>
+npm run import -- &lt;thư mục&gt; --force                          <span class="c"># ghi đè dữ liệu luxebots đã có</span></code></pre>
+<ul>
+  <li>Lệnh này chép settings, agent tuỳ chỉnh, user, hộp thư, lịch sử và bộ nhớ của từng repo. Bên hrstcrew chỉ bị đọc.</li>
+  <li>Đăng nhập Claude không được chép, nên phải đăng nhập lại.</li>
+  <li>Đừng chạy hrstcrew và luxebots trên cùng dữ liệu một lúc: tóm tắt và báo cáo sẽ bị gửi hai lần.</li>
+</ul>
+</section>
+
+<section id="luu-y">
+<h2>Lưu ý và giới hạn</h2>
+<h3>Chọn repo và ảnh</h3>
+<ul>
+  <li>Trên web chỉ chọn được repo có trong danh sách Workspace. Repo mới vào danh sách sau khi một chat VS Code dùng nó.</li>
+  <li>Tin chỉ có ảnh không gửi được; hãy thêm một dòng chữ.</li>
+</ul>
+<h3>Duyệt</h3>
+<ul>
+  <li>Reject chỉ trả lại file mà developer ghi bằng tool ghi file. Thay đổi do lệnh shell tạo ra, hay nằm ngoài repo, không được trả.</li>
+  <li><code>Esc</code> làm nhiều việc tuỳ lúc:
+    <ul>
+      <li>Có menu đang mở: đóng menu.</li>
+      <li>Có lệnh tool đang chờ: từ chối lệnh đó.</li>
+      <li>Agent đang làm: dừng lượt.</li>
+    </ul>
+  </li>
+</ul>
+<h3>Hàng chờ và thông báo</h3>
+<ul>
+  <li>Hàng chờ follow-up nằm trong trình duyệt. Mở hai tab cùng một chat thì tab ghi sau thắng.</li>
+  <li>Chuông chỉ báo trong trang, không có thông báo của hệ điều hành.</li>
+</ul>
+<h3>Chưa chạy thử thật</h3>
+<ul>
+  <li>Telegram, Discord và Slack chưa chạy thử với bot thật.</li>
+  <li>Đăng nhập Outlook thật chưa chạy thử; bản thư giả (<code>/inbox mock</code>) thì đã thử.</li>
+</ul>
+</section>
+
+<footer>
+  Viết theo mã luxebots ngày 2026-11-23. Chi tiết kỹ thuật nằm ở <code>docs/architecture/</code>, bắt đầu từ <code>core.md</code>.
+</footer>
+</main>
+</div>
+</body>
+</html>

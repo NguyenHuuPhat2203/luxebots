@@ -60,7 +60,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 Elsewhere:
 - `web/`: React + TS (Vite) web UI, dark theme by default; it opens on the chat alone (the Chat view), the Office view puts the 3D office beside it. `web/src/office/` is the 3D office (three.js, every shape built in code, no asset files; `city.ts` the rooftop city around it). Pure modules checked by node tests: `md.ts` (the markdown reader; `Markdown.tsx` draws it), `compose.ts` (composer), `dock.ts` (queue, progress, status line), `steer.ts` (the steering queue: what was steered into a running turn, `delivered`, giving it back on Esc), `asks.ts` (the slips waiting for the human, from `GET /api/asks` and the stream), `feed.ts` (transcript view), `blocks.ts` (the omp-style tool blocks: `entries` makes them from the chat's lines; `blocks/` draws them: `Frame` and the renderers, the Task block, folded thinking), `jobrows.ts` (the rows of the jobs panel, `Jobs.tsx`, and of the `Agents` table, `Agents.tsx`).
 - `tests/`: `node:test` suite; `FakeBrain`, no network; test names are the Python test names (`tests/setup.ts` isolates `LUXEBOTS_HOME`).
-- `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules; `docs/research/`: audits and research reports.
+- `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules; `docs/research/`: audits and research reports; `docs/guide.html`: the user guide (Vietnamese, one page).
 
 ## Layers
 
@@ -94,7 +94,7 @@ Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `
 - Tests use `FakeBrain` and never the network.
 - Product and feature names never contain "Claude".
 - Web UI: no violet, one accent colour (gold, the human side); the gate slip is the only bold element.
-- A behaviour change updates the matching file in `docs/architecture/`.
+- A behaviour change updates the matching file in `docs/architecture/`, and `docs/guide.html` when a user would see it.
 
 ## Architecture docs
 
