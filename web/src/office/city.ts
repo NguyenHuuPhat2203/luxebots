@@ -13,9 +13,11 @@ export type City = { dusk: (on: boolean) => void; drift: (t: number) => void };
 
 const SKY = {
   day: { top: "#58b9ff", mid: "#9fd6ff", low: "#dff3ff", fog: "#dff3ff" },
-  dusk: { top: "#0a1226", mid: "#1b3158", low: "#c28a5e", fog: "#3b5476" }, // the horizon glows, the haze stays blue
+  dusk: { top: "#0a1226", mid: "#1b3158", low: "#d79a6a", fog: "#4a6f7e" }, // a warm horizon over a teal haze
 };
 const GROUND = -60; // the city's streets, far below the roof
+const BZ = -130, // the bridge's z, and the height of its deck
+  DECK = -46;
 const ROOF = { x0: -12.75, x1: 19.25, z0: -10.5, z1: 9.5 }; // the roof deck; the roof's top is y = 0
 const CX = (ROOF.x0 + ROOF.x1) / 2,
   CZ = (ROOF.z0 + ROOF.z1) / 2;
@@ -37,8 +39,11 @@ function windows(kind: "tall" | "wide", lit: boolean) {
     for (let q = 0; q < 4; q++) {
       const k = (kind === "tall" ? 0 : 50) + r * 4 + q;
       if (lit) {
-        if (rnd(k + 7) > 0.4) continue;
-        g.fillStyle = ["#ffd27a", "#ffe3a0", "#ffc866", "#9fc4e8"][Math.floor(rnd(k + 70) * 4)];
+        // some floors fully lit, others a window here and there; warm and cool
+        if (rnd(r + (kind === "tall" ? 300 : 350)) > 0.22 && rnd(k + 7) > 0.4) continue;
+        g.fillStyle = ["#ffd27a", "#ffe3a0", "#ffc866", "#9fd4ee", "#ffb868"][
+          Math.floor(rnd(k + 70) * 5)
+        ];
       } else g.fillStyle = "#8cc4ea";
       g.fillRect(q * 32 + (32 - w) / 2, r * 32 + (32 - h) / 2, w, h);
     }
@@ -73,7 +78,7 @@ export function buildCity(
     t.anisotropy = 4;
     return t;
   };
-  const fog = new THREE.Fog(0, 60, 260);
+  const fog = new THREE.Fog(0, 90, 440);
   scene.fog = fog;
 
   // sky
@@ -89,18 +94,34 @@ export function buildCity(
   );
 
   // city: streets, water, a block for each window style and colour
+  const roads = document.createElement("canvas");
+  roads.width = roads.height = 128;
+  // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
+  const rg = roads.getContext("2d")!;
+  rg.fillStyle = "#ffffff"; // a block of the grid; its streets are on its edges
+  rg.fillRect(0, 0, 128, 128);
+  rg.fillStyle = "#6f7880";
+  for (const [x, y, w, h] of [
+    [0, 0, 128, 12],
+    [0, 116, 128, 12],
+    [0, 0, 12, 128],
+    [116, 0, 12, 128],
+  ])
+    rg.fillRect(x, y, w, h);
+  const grid = texture(roads);
+  grid.repeat.set(38, 38); // 24 metres a tile: the houses stand in the tiles
   const streets = flat(
-    new THREE.CircleGeometry(450, 48),
-    new THREE.MeshLambertMaterial({ color: "#a9b4bb" }),
+    new THREE.PlaneGeometry(912, 912),
+    new THREE.MeshLambertMaterial({ color: "#b9c3c9", map: grid }),
   );
   streets.rotation.x = -Math.PI / 2;
-  streets.position.y = GROUND;
+  streets.position.set(12, GROUND, -4);
   const bay = flat(
-    new THREE.PlaneGeometry(900, 120),
+    new THREE.PlaneGeometry(900, 125),
     new THREE.MeshLambertMaterial({ color: "#6fb4d6" }),
   );
   bay.rotation.x = -Math.PI / 2;
-  bay.position.set(0, GROUND + 0.1, -190);
+  bay.position.set(0, GROUND + 0.1, -184.5);
 
   const maps = {
     tall: [texture(windows("tall", false)), texture(windows("tall", true))],
@@ -144,25 +165,41 @@ export function buildCity(
     g.addGroup(24, 12, 0);
     const color = PASTEL[Math.floor(rnd(i + 4) * PASTEL.length)];
     const mesh = far(
-      new THREE.Mesh(own(g), [wall(color, rnd(i + 5) < 0.5 ? "tall" : "wide"), kit.mat(color)]),
+      new THREE.Mesh(own(g), [wall(color, rnd(i + 5) < 0.5 ? "tall" : "wide"), kit.mat("#9aa5ae")]),
     );
     mesh.position.set(x, y + h / 2, z);
     scene.add(mesh);
+    if (i !== 999 && rnd(i + 11) < 0.75) {
+      // a rooftop box or tank on the grey roof
+      const top = y + h,
+        at = [x + (rnd(i + 12) - 0.5) * w * 0.5, z + (rnd(i + 13) - 0.5) * d * 0.5];
+      if (rnd(i + 14) < 0.3) far(kit.rod(scene, 1, 2.4, [at[0], top + 1.2, at[1]], "#d49a72"));
+      else far(kit.box(scene, [3, 1.4, 2.2], [at[0], top + 0.7, at[1]], "#cfd6db", 0.05));
+    }
     return mesh;
   };
   // our tower, under the roof; then about 120 around it, lower near, taller far away
   block(CX, CZ, ROOF.x1 - ROOF.x0 - 0.4, ROOF.z1 - ROOF.z0 - 0.4, -GROUND - 0.5, 999);
+  // The ring near the roof is lower than the roof, with a street's gap past the parapet; the
+  // sightline from the default camera to the bridge stays clear (lower the further back); the
+  // tall towers stand to the sides, where they only show as a skyline when you orbit.
   const tall: { x: number; z: number; top: number }[] = [];
-  for (let xi = 0; xi < 15; xi++)
+  for (let xi = 0; xi < 17; xi++)
     for (let zi = 0; zi < 10; zi++) {
       const i = xi * 10 + zi,
-        x = -168 + xi * 24 + (rnd(i) - 0.5) * 6,
-        z = -112 + zi * 24 + (rnd(i + 400) - 0.5) * 6;
-      if ((Math.abs(x - CX) < 32 && Math.abs(z - CZ) < 23) || rnd(i + 800) < 0.12) continue;
-      const dist = Math.hypot(x - CX, z - CZ),
-        top = dist < 80 ? 35 : dist < 120 ? 60 : 85,
-        h = 8 + rnd(i + 3) ** 2 * (top - 8);
-      block(x, z, 10 + Math.floor(rnd(i + 1) * 7), 10 + Math.floor(rnd(i + 2) * 7), h, i);
+        x = -192 + xi * 24 + (rnd(i) - 0.5) * 6,
+        z = -112 + zi * 24 + (rnd(i + 400) - 0.5) * 6,
+        w = 10 + Math.floor(rnd(i + 1) * 7),
+        d = 10 + Math.floor(rnd(i + 2) * 7),
+        gap = Math.hypot(
+          Math.max(0, Math.abs(x - CX) - w / 2 - (ROOF.x1 - ROOF.x0) / 2),
+          Math.max(0, Math.abs(z - CZ) - d / 2 - (ROOF.z1 - ROOF.z0) / 2),
+        );
+      if (gap < 12 || rnd(i + 800) < 0.12) continue;
+      const side = gap > 40 && Math.abs(x - CX) > 45 + 0.35 * (30 - z),
+        top = side ? 25 : Math.min(-12, DECK + 0.435 * (z - BZ) - 4) - rnd(i + 3) ** 2 * 9,
+        h = side ? 8 + rnd(i + 3) ** 1.5 * (top - GROUND - 8) : Math.max(8, top - GROUND);
+      block(x, z, w, d, h, i);
       tall.push({ x, z, top: GROUND + h });
     }
 
@@ -275,20 +312,34 @@ export function buildCity(
     for (const dx of [-0.35, 0, 0.35]) kit.ball(scene, 0.45, [x + dx, 0.95, z], "#4fc06a");
   }
 
-  // string lights between three poles at the front edge: on at dusk
+  // string lights on poles along the left edge and the back edge (behind the office wall), never
+  // across the view of the desks; on at dusk
   const bulb = own(new THREE.MeshBasicMaterial({ color: "#e9e2cf" }));
-  const poles = [ROOF.x0 + 0.6, CX, ROOF.x1 - 0.6],
+  const px = ROOF.x0 + 0.6,
+    pz = ROOF.z0 + 0.6,
+    poles = [
+      [px, pz],
+      [CX, pz],
+      [ROOF.x1 - 0.6, pz],
+      [px, 0],
+      [px, ROOF.z1 - 0.6],
+    ],
     wire: number[] = [];
-  for (const x of poles) kit.rod(scene, 0.05, 3.4, [x, 1.7, 9], "#6f7f8d");
-  const hang = (x: number, u: number): [number, number, number] => [
-    x,
+  for (const [x, z] of poles) kit.rod(scene, 0.05, 3.4, [x, 1.7, z], "#6f7f8d");
+  const hang = (a: number[], b: number[], u: number): [number, number, number] => [
+    a[0] + (b[0] - a[0]) * u,
     3.3 - 0.6 * (1 - (2 * u - 1) ** 2),
-    9,
+    a[1] + (b[1] - a[1]) * u,
   ];
-  for (let s = 0; s < 2; s++)
-    for (let k = 0; k < 12; k++) {
-      const a = hang(poles[s] + ((poles[s + 1] - poles[s]) * k) / 12, k / 12),
-        b = hang(poles[s] + ((poles[s + 1] - poles[s]) * (k + 1)) / 12, (k + 1) / 12);
+  for (const [i, j] of [
+    [0, 1],
+    [1, 2],
+    [0, 3],
+    [3, 4],
+  ])
+    for (let k = 0; k < 11; k++) {
+      const a = hang(poles[i], poles[j], k / 11),
+        b = hang(poles[i], poles[j], (k + 1) / 11);
       wire.push(...a, ...b);
       if (k) far(kit.ball(scene, 0.09, [a[0], a[1] - 0.1, a[2]], bulb));
     }
@@ -299,11 +350,9 @@ export function buildCity(
   );
 
   // far behind, over the bay: a suspension bridge; its lights come on at dusk
-  const BZ = -165,
-    DECK = -47,
-    PIER = 55,
-    END = 130,
-    TOP = -8;
+  const PIER = 50,
+    END = 110,
+    TOP = -24;
   far(kit.box(scene, [2 * END, 1.2, 6], [0, DECK - 0.6, BZ], "#cfd6db", 0.1));
   for (const s of [-1, 1]) {
     for (const dz of [-2.6, 2.6])
@@ -377,7 +426,7 @@ export function buildCity(
     far(kit.box(g, [0.1, 0.4, 1.2], [1.7 * lane, 0.7, 0], kit.lit("#fff2b0"), 0.02));
     far(kit.box(g, [0.1, 0.4, 1.2], [-1.7 * lane, 0.7, 0], kit.lit("#ff5a4a"), 0.02));
     scene.add(g);
-    return { g, lane, x0: (i * 37) % 260, speed: 5 + (i % 3) };
+    return { g, lane, x0: (i * 37) % (2 * END), speed: 5 + (i % 3) };
   });
 
   // stars and the moon, for the evening
@@ -425,9 +474,25 @@ export function buildCity(
     m.position.z = z;
     moon.add(m);
   };
-  disc(32, "#bcd0f0", 0.12, -1);
-  disc(16, "#f3efdc", 1, 0);
+  disc(44, "#bcd0f0", 0.12, -1);
+  disc(22, "#f3efdc", 1, 0);
   sky.add(moon);
+  // the moon on the bay: a soft glint on the water, in view from the default camera
+  const glint = new THREE.Mesh(
+    own(new THREE.CircleGeometry(1, 24)),
+    own(
+      new THREE.MeshBasicMaterial({
+        color: "#f0ead0",
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+      }),
+    ),
+  );
+  glint.rotation.x = -Math.PI / 2;
+  glint.scale.set(10, 28, 1);
+  glint.position.set(-40, GROUND + 0.3, -165);
+  scene.add(glint);
   scene.add(sky);
 
   // clouds: a few high, a few low among the towers
@@ -438,12 +503,11 @@ export function buildCity(
     [38, 18, -55, 1],
     [-55, 24, -20, 1.3],
     [60, 22, -15, 1.1],
-    [-60, -24, -70, 2],
-    [40, -30, -90, 2.5],
-    [90, -18, -30, 2],
+    [-50, -10, -90, 1.4],
+    [20, -8, -105, 1.8],
+    [70, -12, -85, 1.3],
     [-95, -22, 10, 2.2],
-    [20, -34, -130, 3],
-    [-30, -40, -120, 3],
+    [90, -30, -30, 2],
   ].map(([x, y, z, s]) => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
@@ -459,32 +523,86 @@ export function buildCity(
     return { g, x };
   });
 
+  // streets: warm lamps along every street, and the lights of cars driving along them; dusk only
+  const rx = Array.from({ length: 16 }, (_, k) => -180 + 24 * k), // streets running along z
+    rz = Array.from({ length: 9 }, (_, k) => -100 + 24 * k); // streets running along x
+  const lampPts: number[] = [];
+  for (const z of rz) for (let x = -180; x <= 180; x += 6) lampPts.push(x, GROUND + 1.2, z);
+  for (const x of rx) for (let z = -100; z <= 104; z += 6) lampPts.push(x, GROUND + 1.2, z);
+  const lampGeo = own(new THREE.BufferGeometry());
+  lampGeo.setAttribute("position", new THREE.Float32BufferAttribute(lampPts, 3));
+  const lamps = new THREE.Points(
+    lampGeo,
+    own(new THREE.PointsMaterial({ color: "#ffb15e", size: 2.8, sizeAttenuation: false })),
+  );
+  scene.add(lamps);
+  const N = 28,
+    carPos = new Float32Array(N * 6),
+    carCol = new Float32Array(N * 6);
+  const carLanes = Array.from({ length: N }, (_, i) => {
+    const dir = i % 4 < 2 ? 1 : -1,
+      alongZ = i % 2 === 1;
+    carCol.set([1, 0.95, 0.75, 1, 0.25, 0.2], i * 6); // a head light and a tail light
+    return {
+      alongZ,
+      dir,
+      fixed: (alongZ ? rx[(i * 5) % rx.length] : rz[(i * 3) % rz.length]) + dir * 1.6,
+      speed: 6 + (i % 5) * 2,
+      phase: rnd(i + 60) * 360,
+    };
+  });
+  const carGeo = own(new THREE.BufferGeometry());
+  const carAttr = new THREE.BufferAttribute(carPos, 3);
+  carGeo.setAttribute("position", carAttr);
+  carGeo.setAttribute("color", new THREE.BufferAttribute(carCol, 3));
+  const traffic = new THREE.Points(
+    carGeo,
+    own(new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true })),
+  );
+  traffic.frustumCulled = false; // its bounds are those of the first frame
+  scene.add(traffic);
+
   const dusk = (on: boolean) => {
     const p = on ? SKY.dusk : SKY.day,
       // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
       g = skyCanvas.getContext("2d")!,
-      fade = g.createLinearGradient(0, 0, 0, 256);
+      fade = g.createLinearGradient(0, 0, 0, 128);
     fade.addColorStop(0, p.top);
-    fade.addColorStop(0.3, p.mid);
-    fade.addColorStop(0.5, p.low); // the dome's equator is the horizon
+    fade.addColorStop(0.6, p.mid);
+    fade.addColorStop(0.92, p.low); // the dome's equator is the horizon
+    fade.addColorStop(1, p.fog);
     g.fillStyle = fade;
-    g.fillRect(0, 0, 4, 256);
+    g.fillRect(0, 0, 4, 128);
+    g.fillStyle = p.fog; // below the horizon
+    g.fillRect(0, 128, 4, 128);
     skyMap.needsUpdate = true;
     fog.color.set(p.fog);
-    (streets.material as THREE.MeshLambertMaterial).color.set(on ? "#262c34" : "#a9b4bb");
-    (bay.material as THREE.MeshLambertMaterial).color.set(on ? "#1a3350" : "#6fb4d6");
+    (streets.material as THREE.MeshLambertMaterial).color.set(on ? "#5b6d88" : "#b9c3c9");
+    (bay.material as THREE.MeshLambertMaterial).color.set(on ? "#24456b" : "#6fb4d6");
     for (const m of walls.values()) m.emissive.set(on ? "#ffffff" : "#000000");
     bulb.color.set(on ? "#ffd27a" : "#e9e2cf");
-    cloudMat.color.set(on ? "#6f86a8" : "#ffffff");
-    sky.visible = bridgeLights.visible = on;
+    for (const c of clouds) c.g.visible = !on;
+    sky.visible = bridgeLights.visible = lamps.visible = traffic.visible = glint.visible = on;
   };
   const blink = (t: number, shift: number) => ((t + shift) % 1.7 < 0.6 ? "#ff3b3b" : "#5a2020");
+  const wrap = (v: number, len: number) => ((v % len) + len) % len;
   const drift = (t: number) => {
     clouds.forEach(({ g, x }, i) => {
       g.position.x = x + 30 * Math.sin(t * (0.02 + i * 0.002));
     });
-    for (const c of cars)
-      c.g.position.x = ((((c.x0 + c.lane * t * c.speed + 130) % 260) + 260) % 260) - 130;
+    for (const c of cars) c.g.position.x = wrap(c.x0 + c.lane * t * c.speed + END, 2 * END) - END;
+    carLanes.forEach((c, i) => {
+      const along = c.alongZ
+        ? -100 + wrap(c.phase + c.dir * t * c.speed, 204)
+        : -180 + wrap(c.phase + c.dir * t * c.speed, 360);
+      [along, along - c.dir * 2.5].forEach((at, k) => {
+        carPos.set(
+          c.alongZ ? [c.fixed, GROUND + 0.6, at] : [at, GROUND + 0.6, c.fixed],
+          i * 6 + k * 3,
+        );
+      });
+    });
+    carAttr.needsUpdate = true;
     beacons[0].color.set(blink(t, 0));
     beacons[1].color.set(blink(t, 0.85));
   };

@@ -183,8 +183,8 @@ const DAY = {
 };
 const DUSK = {
   sky: "#a3b6dd",
-  ground: "#4a5560",
-  hemi: 1.1,
+  ground: "#a08a78",
+  hemi: 1.25,
   sun: "#c6d8ff",
   power: 0.7,
   glow: 75,
