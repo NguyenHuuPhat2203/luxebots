@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useRef, useState } from "react";
-import { type EndedTurns, newAlerts, type Seen } from "./alerts";
+import { type AlertEnv, alertsOn, type EndedTurns, newAlerts, noAlerts, type Seen } from "./alerts";
 import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from "./feed";
 import Icon from "./Icon";
 import { ago, useDismiss, useTablist } from "./shared";
@@ -17,14 +17,6 @@ const EMPTY: Record<BellTab, string> = {
   info: "Nothing new. Mail and routine reports show up here.",
   done: "Nothing yet.",
 };
-
-/** Why desktop alerts cannot be turned on here, or null when they can. */
-function noAlerts(): string | null {
-  if (typeof Notification === "undefined") return "This browser has no notifications.";
-  if (!window.isSecureContext) return "Needs https or localhost.";
-  if (Notification.permission === "denied") return "Blocked in the browser's site settings.";
-  return null;
-}
 
 /** The bell: one place for what wants the human, whichever chat is open. What each tab lists is `bellRows`:
  *  - Needs you: slips waiting for an answer (a gate, the changes of a chat, a tool call; one row each, until answered), features that stopped on
@@ -89,9 +81,16 @@ function Bell(p: {
   const tabId = (id: BellTab) => `${ids}-tab-${id}`;
 
   // Desktop alerts: off until the human turns them on (and the browser lets them); only raised when the page is not looked at.
-  const [alerts, setAlerts] = useState(() => localStorage.getItem("alerts") === "on");
+  const [stored, setStored] = useState(() => localStorage.getItem("alerts") === "on");
+  const [broke, setBroke] = useState(false); // a `new Notification` threw (Android Chrome): no alerts on this page
   const [, setPerm] = useState(0); // redraw when the permission changes
-  const why = noAlerts();
+  const env: AlertEnv = {
+    permission: typeof Notification === "undefined" ? null : Notification.permission,
+    secure: window.isSecureContext,
+    broke,
+  };
+  const why = noAlerts(env);
+  const on = alertsOn(stored, env);
   const memory = useRef<Seen>(null);
   const goNow = useRef(go);
   goNow.current = go;
@@ -99,20 +98,24 @@ function Bell(p: {
     if (!p.ready) return; // the first lists are not in yet: what is waiting at load is not news
     const r = newAlerts(rows.need, p.ended, p.titles, memory.current);
     memory.current = r.seen;
-    if (!alerts || why || (document.visibilityState === "visible" && document.hasFocus())) return;
-    for (const a of r.raise) {
-      const n = new Notification(a.head, { body: a.body, tag: a.tag });
-      n.onclick = () => {
-        window.focus();
-        goNow.current(a.open);
-        n.close();
-      };
+    if (!on || (document.visibilityState === "visible" && document.hasFocus())) return;
+    try {
+      for (const a of r.raise) {
+        const n = new Notification(a.head, { body: a.body, tag: a.tag });
+        n.onclick = () => {
+          window.focus();
+          goNow.current(a.open);
+          n.close();
+        };
+      }
+    } catch {
+      setBroke(true); // an effect that throws blanks the app
     }
   });
   const toggle = async () => {
-    if (alerts) {
+    if (on) {
       localStorage.setItem("alerts", "off");
-      return setAlerts(false);
+      return setStored(false);
     }
     const perm =
       Notification.permission === "default"
@@ -121,7 +124,7 @@ function Bell(p: {
     setPerm((n) => n + 1);
     if (perm !== "granted") return;
     localStorage.setItem("alerts", "on");
-    setAlerts(true);
+    setStored(true);
   };
   const tabs = useTablist(TAB_IDS, tab, setTab, tabId);
 
@@ -183,12 +186,12 @@ function Bell(p: {
           <div className="pop-foot">
             <button
               type="button"
-              aria-pressed={alerts && !why}
+              aria-pressed={on}
               disabled={why !== null}
               title={why ?? undefined}
               onClick={toggle}
             >
-              Desktop alerts: {alerts && !why ? "on" : "off"}
+              Desktop alerts: {on ? "on" : "off"}
             </button>
             {why && <small>{why}</small>}
           </div>

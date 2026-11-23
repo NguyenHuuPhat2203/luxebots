@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
-import { abort, applyQueue, applyTurns, begin, NO_TURNS, resync, seed, type Turns } from "./dock";
+import {
+  abort,
+  applyQueue,
+  applyTurns,
+  begin,
+  mergeQueues,
+  NO_TURNS,
+  resync,
+  seed,
+  type Turns,
+} from "./dock";
 import { applyJob, type Checks, seedJobs } from "./jobrows";
 import { call } from "./api";
 import { applyAsks, fetchAsks, touchesAsks } from "./asks";
@@ -82,9 +92,18 @@ export function useFeed(status: StatusBody | null) {
     const r = await call<JobsBody>("/api/jobs");
     if (r.ok) setChecks((p) => seedJobs(p, r.body.jobs, replace));
   }, []);
+  // The follow-up queues: the server's list at the start and after a reconnect, the stream's `queue` messages meanwhile.
+  // An answer applies only if no newer request started, and it never replaces a chat a later `queue` message spoke of.
+  const queueSeq = useRef(0);
+  const queueAsked = useRef(0); // the number of the newest request
+  const queueAt = useRef(new Map<string, number>()); // chat → the number of its last `queue` message
   const refreshQueues = useCallback(async () => {
+    const n = ++queueSeq.current;
+    queueAsked.current = n;
     const r = await call<Record<string, QueueView>>("/api/queues");
-    if (r.ok) setQueues(r.body);
+    if (!r.ok || n !== queueAsked.current) return;
+    const newer = new Set([...queueAt.current].filter(([, at]) => at > n).map(([chat]) => chat));
+    setQueues((p) => mergeQueues(r.body, p, newer));
   }, []);
   const loadConns = useCallback(async () => {
     const r = await call<Connections>("/api/connections");
@@ -120,7 +139,7 @@ export function useFeed(status: StatusBody | null) {
   const checkJobs = useMemo(() => Object.values(checks), [checks]);
 
   useEffect(() => {
-    Promise.all([refresh(), refreshAsks()]).then(() => setReady(true));
+    Promise.all([refresh(), refreshAsks(), loadConns()]).then(() => setReady(true));
     refreshChats();
     refreshJobs(false);
     refreshQueues();
@@ -145,8 +164,10 @@ export function useFeed(status: StatusBody | null) {
     // Deltas arrive many times per second: coalesce into one state update per frame.
     let pending: ChannelMsg[] = [];
     let raf = 0;
+    let timer = 0;
     const flush = () => {
       raf = 0;
+      timer = 0;
       const batch = pending;
       pending = [];
       // `project`: the server now shows another repo (picker or an editor turn): start over.
@@ -172,7 +193,10 @@ export function useFeed(status: StatusBody | null) {
       // `job`: a check's progress; it is no line of any transcript, the jobs panel reads it
       if (m.type === "job") return void setChecks((p) => applyJob(p, m, Date.now() / 1000));
       // `queue`: a chat's follow-ups changed; it is no line of any transcript, the dock reads it
-      if (m.type === "queue") return void setQueues((p) => applyQueue(p, m));
+      if (m.type === "queue") {
+        queueAt.current.set(m.feature_id, ++queueSeq.current);
+        return void setQueues((p) => applyQueue(p, m));
+      }
       // `delivered`: the developer read a steer; it is no line of any transcript, the card and the line's note read it
       if (m.type === "delivered") return void setMarks((p) => markRead(p, m.client));
       // A human line the server did not tell to the developer became a turn of its own: no `delivered` follows, so its
@@ -196,11 +220,27 @@ export function useFeed(status: StatusBody | null) {
         chatTimer = window.setTimeout(refreshChats, 500);
       }
       pending.push(m);
-      if (!raf) raf = requestAnimationFrame(flush);
+      schedule();
     };
+    // A hidden tab pauses animation frames, so its messages would wait until it is shown; a timer runs on (a slip that
+    // arrives meanwhile must reach the bell while nobody looks). The two ids are kept apart for the cleanup.
+    const schedule = () => {
+      if (raf || timer) return;
+      if (document.hidden) timer = window.setTimeout(flush, 0);
+      else raf = requestAnimationFrame(flush);
+    };
+    const hide = () => {
+      if (!document.hidden || !raf) return;
+      cancelAnimationFrame(raf); // scheduled while shown, and the tab went away before the frame
+      raf = 0;
+      schedule();
+    };
+    document.addEventListener("visibilitychange", hide);
     return () => {
       es.close();
+      document.removeEventListener("visibilitychange", hide);
       cancelAnimationFrame(raf);
+      clearTimeout(timer);
       clearTimeout(chatTimer);
     };
   }, [refresh, refreshChats, refreshJobs, refreshAsks, refreshQueues, loadConns, setTurns]);

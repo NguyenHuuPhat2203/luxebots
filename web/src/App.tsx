@@ -240,9 +240,9 @@ export default function App(p: { status: StatusBody | null }) {
   const send = (text: string, chat = selected) => deliver(text, [], chat);
 
   // The open chat's turn runs: Enter steers it (a `/` command still goes at once), Ctrl+Enter or Ctrl+Q queues a
-  // follow-up that is sent when the turn ends (one per turn, `useQueues`), Alt+Up or Shift+Up takes the last queued
-  // message back, Esc stops the chat's turns and brings every queued message back. What comes back lands in the
-  // composer, before whatever is typed there.
+  // follow-up that the server keeps and sends when the turn ends (one per turn; `useQueues` only tells it which turns
+  // ended), Alt+Up or Shift+Up takes the last queued message back, Esc stops the chat's turns and brings every queued
+  // message back. What comes back lands in the composer, before whatever is typed there.
   const queue = useQueues(queues, turns.ended, marks);
   const [refill, setRefill] = useState<{ text: string; images: Pic[]; n: number } | null>(null);
   const give = (drafts: readonly Queued[]) => {

@@ -15,10 +15,10 @@ import type { Trace } from "./types.ts";
 
 // ---- which chats run -------------------------------------------------------------------------------------------
 
-export type Ended = "done" | "stopped" | "failed";
+export type Ended = "done" | "stopped" | "failed" | "unseen";
 /** `running`: the chats with a turn at work or waiting in line. `known`: the chats the stream has spoken of (its word
- *  beats a later `GET /api/chats`, which may be older). `ended`: how each chat's last turn ended; `n` counts the ends, so
- *  a reader tells a new end from one it has handled. */
+ *  beats a later `GET /api/chats`, which may be older). `ended`: how each chat's last turn ended (`unseen`: the stream
+ *  dropped meanwhile, see `resync`); `n` counts the ends, so a reader tells a new end from one it has handled. */
 export type Turns = {
   running: ReadonlySet<string>;
   known: ReadonlySet<string>;
@@ -70,12 +70,13 @@ export function seed(t: Turns, chats: readonly Chat[]): Turns {
 }
 
 /** The stream dropped and came back: what it said meanwhile is lost, so the server's list is the truth. A chat that ran
- *  and does not any more ended in a way nobody saw: `failed`, so its queue waits for the human instead of sending on. */
+ *  and does not any more ended in a way nobody saw: `unseen` (it may have been done as well as failed). It counts as an
+ *  end, so a steer still on its way goes (`endSteers`), but it raises no alert. */
 export function resync(t: Turns, chats: readonly Chat[]): Turns {
   const running = new Set(chats.filter((c) => c.running).map((c) => c.id));
   const ended = { ...t.ended };
   for (const c of t.running) {
-    if (!running.has(c)) ended[c] = { ended: "failed", n: (ended[c]?.n ?? 0) + 1 };
+    if (!running.has(c)) ended[c] = { ended: "unseen", n: (ended[c]?.n ?? 0) + 1 };
   }
   return { running, known: new Set([...t.known, ...chats.map((c) => c.id)]), ended };
 }
@@ -110,6 +111,21 @@ export const shownQueue = (local: Queue | undefined, view: QueueView | undefined
   steer: local?.steer ?? [],
   paused: view?.paused ?? null,
 });
+
+/** `GET /api/queues` answered: the server's views, except those of the chats `newer` (a `queue` message came after the
+ *  request started), which stay as `current` has them: the message is later than the list. */
+export function mergeQueues(
+  fresh: Readonly<Record<string, QueueView>>,
+  current: Readonly<Record<string, QueueView>>,
+  newer: ReadonlySet<string>,
+): Record<string, QueueView> {
+  const out = { ...fresh };
+  for (const chat of newer) {
+    if (current[chat]) out[chat] = current[chat];
+    else delete out[chat];
+  }
+  return out;
+}
 
 /** A `queue` message of the stream: it replaces that chat's view; a queue with no card and no pause is none. */
 export function applyQueue(

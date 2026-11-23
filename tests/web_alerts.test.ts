@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EndedTurns, newAlerts, type Seen } from "../web/src/alerts.ts";
+import {
+  type AlertEnv,
+  alertsOn,
+  type EndedTurns,
+  newAlerts,
+  noAlerts,
+  type Seen,
+} from "../web/src/alerts.ts";
+import type { Ended } from "../web/src/dock.ts";
 import type { BellRow } from "../web/src/feed.ts";
 
 const row = (key: string, head = key): BellRow => ({
@@ -11,7 +19,7 @@ const row = (key: string, head = key): BellRow => ({
   fresh: true,
   open: { kind: "ask", id: key, chat: "c1" },
 });
-const end = (ended: "done" | "stopped" | "failed", n: number) => ({ ended, n });
+const end = (ended: Ended, n: number) => ({ ended, n });
 const titles = { c1: "Fix login", c2: "Add search" };
 
 test("test_the_first_look_only_remembers", () => {
@@ -70,4 +78,38 @@ test("test_a_stopped_turn_raises_nothing", () => {
     newAlerts([], { c1: end("done", 2) }, titles, r.seen).raise.map((a) => a.tag),
     ["turn:c1"],
   );
+});
+
+test("test_a_turn_that_ended_unseen_raises_nothing_and_the_next_end_does", () => {
+  const s1 = newAlerts([], {}, titles, null).seen;
+  const r = newAlerts([], { c1: end("unseen", 1) }, titles, s1);
+  assert.deepEqual(r.raise, []);
+  assert.deepEqual(
+    newAlerts([], { c1: end("failed", 2) }, titles, r.seen).raise.map((a) => a.head),
+    ["The turn failed"],
+  );
+});
+
+const env = (over: Partial<AlertEnv> = {}): AlertEnv => ({
+  permission: "granted",
+  secure: true,
+  broke: false,
+  ...over,
+});
+
+test("test_alerts_say_why_they_cannot_be_turned_on", () => {
+  assert.equal(noAlerts(env()), null);
+  assert.equal(noAlerts(env({ permission: "default" })), null);
+  assert.match(noAlerts(env({ permission: null })) ?? "", /no notifications/);
+  assert.match(noAlerts(env({ secure: false })) ?? "", /https or localhost/);
+  assert.match(noAlerts(env({ permission: "denied" })) ?? "", /Blocked/);
+  assert.match(noAlerts(env({ broke: true })) ?? "", /cannot show notifications from a page/);
+});
+
+test("test_alerts_read_on_only_when_the_permission_is_granted", () => {
+  assert.equal(alertsOn(true, env()), true);
+  assert.equal(alertsOn(false, env()), false);
+  assert.equal(alertsOn(true, env({ permission: "default" })), false);
+  assert.equal(alertsOn(true, env({ permission: "denied" })), false);
+  assert.equal(alertsOn(true, env({ broke: true })), false);
 });

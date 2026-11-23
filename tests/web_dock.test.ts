@@ -20,6 +20,7 @@ import {
   giveBack,
   lastQueued,
   latestTodos,
+  mergeQueues,
   money,
   NO_TURNS,
   type Queue,
@@ -94,12 +95,30 @@ test("test_the_chat_list_seeds_only_the_chats_the_stream_has_not_spoken_of", () 
   assert.equal(seed(t, [chat("b", true)]), t); // nothing changed: the same object
 });
 
-test("test_a_reconnect_takes_the_servers_list_and_ends_the_chats_that_stopped_unseen_as_failed", () => {
+test("test_a_reconnect_takes_the_servers_list_and_ends_the_chats_that_stopped_unseen_as_unseen", () => {
   const t = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
   const r = resync(t, [chat("b", true), chat("c", true)]);
   assert.deepEqual([...r.running].sort(), ["b", "c"]);
-  assert.deepEqual(r.ended.a, { ended: "failed", n: 1 });
+  assert.deepEqual(r.ended.a, { ended: "unseen", n: 1 });
   assert.equal(r.ended.b, undefined);
+});
+
+test("test_an_unseen_end_takes_the_steers_like_a_failure", () => {
+  const q = sendSteer(EMPTY_QUEUE, card("s"));
+  assert.deepEqual(endSteers(q, "unseen").steer, []);
+  assert.equal(endSteers(q, "done"), q);
+});
+
+test("test_a_queue_list_that_started_before_a_queue_message_keeps_that_chats_view", () => {
+  const view = (text: string): QueueView => ({
+    follow: [{ id: text, text, images: 0 }],
+    paused: null,
+  });
+  const fresh = { a: view("old-a"), b: view("old-b"), c: view("c") };
+  const current = { a: view("new-a") }; // b was emptied by a message that came after the request began
+  const r = mergeQueues(fresh, current, new Set(["a", "b"]));
+  assert.deepEqual(r, { a: view("new-a"), c: view("c") });
+  assert.deepEqual(mergeQueues(fresh, current, new Set()), fresh);
 });
 
 test("test_the_lines_sent_in_a_chat_oldest_first_without_a_line_twice_in_a_row", () => {
