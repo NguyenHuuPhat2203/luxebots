@@ -137,6 +137,8 @@ interface LobbyOptions {
   said?: ((chat: string) => string) | null;
   /** The mailbox whose agent answers mail questions; null: none. */
   desk?: Desk | null;
+  /** A chat's turn began (`running`) or its last one ended; called only when that changes. */
+  onTurn?: (chat: string, running: boolean, ended?: "done" | "stopped" | "failed") => void;
 }
 
 export class Lobby {
@@ -157,6 +159,9 @@ export class Lobby {
   private readonly turns = new Map<string, Lock>();
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
   private readonly listening = new Map<string, Queue<string>>();
+  /** The handles of a chat's turns that have not settled: what `stop` aborts. */
+  private readonly handles = new Map<string, Set<Handle<void>>>();
+  private readonly onTurn: LobbyOptions["onTurn"];
 
   constructor(
     orch: Orchestrator,
@@ -173,6 +178,7 @@ export class Lobby {
     this.background = background;
     this.cwd = opts.cwd ?? process.cwd();
     this.onTrace = opts.onTrace ?? null;
+    this.onTurn = opts.onTurn;
     this.said = opts.said ?? null;
     this.settings = opts.settings;
     this.roster = opts.roster;
@@ -189,7 +195,52 @@ export class Lobby {
   say(text: string, opts: SayOptions = {}): Handle<void> {
     const { chat = "", model = null, effort = null, kit = null, context = "", images = [] } = opts;
     const t: Turn = { text, chat, model, effort, kit, context, images };
-    return this.background.spawn((signal) => this.alone(chat, (s) => this.turn(t, s), signal));
+    return this.track(chat, () =>
+      this.background.spawn((signal) => this.alone(chat, (s) => this.turn(t, s), signal)),
+    );
+  }
+
+  /**
+   * Keep the handle of a turn of `chat` until it settles, and tell `onTurn` when the chat's
+   * first turn starts and when its last one is done (how that one ended).
+   */
+  private track(chat: string, start: () => Handle<void>): Handle<void> {
+    const h = start();
+    const mine = this.handles.get(chat) ?? new Set<Handle<void>>();
+    this.handles.set(chat, mine);
+    mine.add(h);
+    if (mine.size === 1) this.onTurn?.(chat, true);
+    const set = mine;
+    h.promise.then(
+      () => this.settled(chat, set, h, "done"),
+      (e) => this.settled(chat, set, h, isAbort(e) ? "stopped" : "failed"),
+    );
+    return h;
+  }
+
+  private settled(
+    chat: string,
+    set: Set<Handle<void>>,
+    h: Handle<void>,
+    ended: "done" | "stopped" | "failed",
+  ): void {
+    set.delete(h);
+    if (set.size > 0) return;
+    this.handles.delete(chat);
+    this.onTurn?.(chat, false, ended);
+  }
+
+  /** Stop every turn of `chat`, the running one and those waiting in line; false: there was none. */
+  stop(chat: string): boolean {
+    const mine = this.handles.get(chat);
+    if (mine === undefined) return false;
+    for (const h of [...mine]) h.abort();
+    return true;
+  }
+
+  /** A turn of `chat` runs or waits in line. */
+  running(chat: string): boolean {
+    return this.handles.has(chat);
   }
 
   /**
@@ -209,7 +260,9 @@ export class Lobby {
       });
       await this.developerTurn(task, kit, signal);
     };
-    return this.background.spawn((signal) => this.alone(chat, turn, signal));
+    return this.track(chat, () =>
+      this.background.spawn((signal) => this.alone(chat, turn, signal)),
+    );
   }
 
   /**

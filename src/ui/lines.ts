@@ -3,7 +3,7 @@ import { fixed } from "../compat.ts";
 import type { AskMsg, ChannelMsg, TraceInput } from "../wire.ts";
 
 /** The messages of the channel that no log keeps: the UI only needs to see them go by. */
-export const LIVE = ["state", "decision", "reset", "connections"];
+export const LIVE = ["state", "decision", "reset", "connections", "turn"];
 
 /**
  * One chat's messages -> text for a plain chat window. Follows the chat plus every

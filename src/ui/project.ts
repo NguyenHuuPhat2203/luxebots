@@ -123,7 +123,17 @@ export class WebHumanChannel extends HumanChannel {
   }
 
   trace(feature_id: string, role: string, event: TraceEvent): void {
-    this.push({ type: "trace", feature_id, role, ...event });
+    this.push({ type: "trace", feature_id, role, ...event, at: unixNow() });
+  }
+
+  /** A chat's turn started or ended; live, so no log keeps it. */
+  turn(chat: string, running: boolean, ended?: "done" | "stopped" | "failed"): void {
+    this.push({
+      type: "turn",
+      feature_id: chat,
+      running,
+      ...(ended === undefined ? {} : { ended }),
+    });
   }
 }
 
@@ -263,6 +273,7 @@ export function buildProject(
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
     onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
+    onTurn: (chat, running, ended) => channel.turn(chat, running, ended),
     said: (chat) => log.said(chat),
   });
   const context = new Context(sessions, log, brain, channel, background, repo);

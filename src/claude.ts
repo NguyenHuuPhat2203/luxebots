@@ -712,6 +712,7 @@ function traceResult(m: SDKResultMessage, trace: Trace, context: number, spent: 
     since(m.total_cost_usd, spent),
     m.duration_ms,
     m.is_error,
+    Math.max(0, ...Object.values(m.modelUsage ?? {}).map((u) => u.contextWindow)),
   );
   const structured = m.subtype === "success" ? m.structured_output : undefined;
   let shown: string | null = null;

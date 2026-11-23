@@ -95,7 +95,14 @@ export class UiLog {
       const m = row(msg);
       let c = out.get(chat);
       if (c === undefined) {
-        c = { id: chat, title: "", updated: 0, cost_usd: 0.0, source: chatSource(chat, names) };
+        c = {
+          id: chat,
+          title: "",
+          updated: 0,
+          cost_usd: 0.0,
+          source: chatSource(chat, names),
+          running: false, // the route fills it from the lobby
+        };
         out.set(chat, c);
       }
       if ("at" in m && m.at !== undefined) c.updated = m.at;

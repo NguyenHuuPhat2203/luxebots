@@ -147,6 +147,31 @@ async function files(repo: string): Promise<string[]> {
 }
 
 /**
+ * The `@` list of the composer: up to 30 of git's files (tracked and untracked, not ignored)
+ * whose path holds `q`'s letters in order, any case; those whose file name holds `q` come
+ * first. Outside git: none.
+ */
+export async function searchFiles(repo: string, q: string): Promise<string[]> {
+  const out = await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo);
+  if (out === null) return [];
+  const want = [...q.toLowerCase()];
+  const inOrder = (s: string): boolean => {
+    let at = 0;
+    for (const c of s) if (c === want[at] && ++at === want.length) return true;
+    return want.length === 0;
+  };
+  const hits = nulList(out)
+    .sort(byCodePoint)
+    .filter((p) => inOrder(p.toLowerCase()));
+  const named = (p: string): boolean =>
+    p
+      .slice(p.lastIndexOf("/") + 1)
+      .toLowerCase()
+      .includes(q.toLowerCase());
+  return [...hits.filter(named), ...hits.filter((p) => !named(p))].slice(0, 30);
+}
+
+/**
  * `files` as an indented tree of at most `lines` lines: as many levels as fit, and a
  * folder below the last one shown as one line with how many files it holds.
  */

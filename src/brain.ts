@@ -91,6 +91,7 @@ export function runCost(
   cost_usd: number,
   duration_ms: number,
   is_error: boolean,
+  context_window?: number,
 ): RunCost {
   return {
     cost_usd,
@@ -99,6 +100,7 @@ export function runCost(
     context_tokens: usage.context, // the last call's prompt: what an editor shows as used
     output_tokens: usage.output,
     is_error,
+    ...(context_window ? { context_window } : {}),
   };
 }
 

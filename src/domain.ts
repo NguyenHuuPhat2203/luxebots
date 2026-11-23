@@ -397,6 +397,8 @@ export interface RunCost {
   /** the prompt of the run's last model call: what an editor shows as used */
   readonly context_tokens: number;
   readonly output_tokens: number;
+  /** the context window of the model the run used (Claude only) */
+  readonly context_window?: number;
   readonly is_error: boolean;
 }
 

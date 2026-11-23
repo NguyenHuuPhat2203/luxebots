@@ -64,6 +64,8 @@ export interface Chat {
   updated: number;
   cost_usd: number;
   source: string | null;
+  /** a turn of this chat runs or waits in line */
+  running: boolean;
 }
 
 /** One row of GET /api/search: a /search hit, the line's channel and place, and a snippet of its text. */
@@ -221,6 +223,8 @@ export interface TraceInput {
   /** the prompt of the run's last model call: what an editor shows as used */
   context_tokens?: number;
   output_tokens?: number;
+  /** on a `result`: the context window of the model the run used (Claude only) */
+  context_window?: number;
   is_error?: boolean;
   [other: string]: unknown;
 }
@@ -282,6 +286,7 @@ export type ChannelMsg =
       input?: TraceInput | null;
       call?: string | null;
       parent?: string | null;
+      at?: number; // unix s when the channel pushed it
       id?: number;
     }
   /** the CLI's subscription quota, as it came */
@@ -295,6 +300,15 @@ export type ChannelMsg =
       input: RateLimit;
       call?: string | null;
       parent?: string | null;
+      at?: number;
+      id?: number;
+    }
+  /** a chat's turn started (`running`) or ended (`ended`); live: never logged, like `state` */
+  | {
+      type: "turn";
+      feature_id: string;
+      running: boolean;
+      ended?: "done" | "stopped" | "failed";
       id?: number;
     };
 
