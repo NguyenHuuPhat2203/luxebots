@@ -3,16 +3,26 @@
  * git state. `Shadow.open` snapshots the files under `cwd` as one git tree and `close` snapshots
  * them again and lists the files that differ, each with its content from the first snapshot.
  *
- * The snapshots live in a folder of our own: an index (`GIT_INDEX_FILE`) and an object store
- * (`GIT_OBJECT_DIRECTORY`) that reads the repo's objects through alternates, so the repo's index,
- * HEAD and objects are only read, and what it already has is not copied. Nothing may change a
- * byte on the way in: attributes are read from the empty tree and `core.autocrlf` is off, so a
- * CRLF file stays CRLF whatever the repo's `.gitattributes` and the user's git config say.
+ * The snapshots live in a folder of our own: a bare git dir (`GIT_DIR`, so the repo's `.git`
+ * config, `info/attributes` and shared index files are not read), an index (`GIT_INDEX_FILE`)
+ * and an object store (`GIT_OBJECT_DIRECTORY`) that reads the repo's objects through
+ * alternates; the repo's `.git` is only read for its objects and its `info/exclude`, which is
+ * copied. Nothing may change a byte on the way in: attributes are read from the empty tree and
+ * `core.autocrlf` is off, so a CRLF file stays CRLF whatever the repo's `.gitattributes` and
+ * the user's git config say.
  * What `.gitignore` leaves out (`node_modules/`) is not seen, nor is anything outside a git work
  * tree, nor a symlink or a submodule.
  */
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { Lock } from "./aio.ts";
 import { relativeTo, resolveReal, which } from "./compat.ts";
@@ -41,11 +51,28 @@ const TRIM_EVERY = 50; // snapshots between two looks at the size of the objects
 
 class GitError extends Error {
   readonly code: unknown;
+  readonly stderr: string;
 
   constructor(args: string[], stderr: string, code: unknown) {
     super(`git ${args[0]}: ${stderr.trim().slice(0, 200)}`);
     this.code = code;
+    this.stderr = stderr;
   }
+}
+
+/** What `add --ignore-errors` says of a file it could not read, before it exits 1. */
+const UNREADABLE = /error: open\(|unable to index file|unable to read/;
+
+/** An open window: the tree of its first snapshot and the chat whose command it watches. */
+interface Window {
+  tree: string;
+  owner: string;
+}
+
+/** A file that differs between two trees, with its blob in the older one (null: it was not there). */
+interface Diffed {
+  file: string;
+  blob: string | null;
 }
 
 /** Where git runs for one folder: its executable, environment and fixed options. */
@@ -53,6 +80,8 @@ interface Repo {
   exe: string;
   /** the folder's path in the work tree, with slashes ("." when it is the root) */
   prefix: string;
+  /** the repo's `info/exclude`, and where our own git dir reads it from */
+  exclude: [from: string, to: string];
   env: NodeJS.ProcessEnv;
   options: string[];
 }
@@ -118,8 +147,8 @@ export class Shadow {
   private readonly cwd: string;
   /** every git command runs under it: two windows never use the index at once */
   private readonly lock = new Lock();
-  /** the windows open now, oldest first (their snapshots' trees) */
-  private readonly windows: { tree: string }[] = [];
+  /** the windows open now, oldest first: their snapshots' trees and whose command each watches */
+  private readonly windows: Window[] = [];
   private found: Promise<Repo | null> | null = null;
   private snapshots = TRIM_EVERY;
 
@@ -130,30 +159,39 @@ export class Shadow {
   }
 
   /**
-   * A window on the files under `cwd` from now: the folder as it is now is snapshotted. null
-   * when there is nothing to watch with (no git, a git older than 2.40, `cwd` outside a work
-   * tree); that is found out once. A failed git command rejects.
+   * A window on the files under `cwd` from now, for a command of `owner` (a chat): the folder as
+   * it is now is snapshotted. null when there is nothing to watch with (no git, a git older than
+   * 2.40, `cwd` outside a work tree); that is found out once. A failed git command rejects.
    */
-  async open(): Promise<ShadowWindow | null> {
+  async open(owner: string): Promise<ShadowWindow | null> {
     const repo = await this.locate();
     if (repo === null) return null;
     return this.lock.run(async () => {
       if (this.windows.length === 0) this.trim();
-      const win = { tree: await this.snapshot(repo) };
+      const win = { tree: await this.snapshot(repo), owner };
       this.windows.push(win);
       return { close: () => this.close(repo, win) };
     });
   }
 
-  private close(repo: Repo, win: { tree: string }): Promise<ShellChange[]> {
+  private close(repo: Repo, win: Window): Promise<ShellChange[]> {
     return this.lock.run(async () => {
       if (!this.windows.includes(win)) return [];
-      // Against the oldest window still open: a command that began earlier may have written
-      // a file before this one began, and its content from before is the one to keep.
-      const base = this.windows[0]?.tree ?? win.tree;
       try {
         const now = await this.snapshot(repo);
-        return base === now ? [] : await this.changes(repo, base, now);
+        if (now === win.tree) return [];
+        // The files are the ones that differ since this window opened (what another owner's
+        // command did before it is not this one's). Each one's content from before is the one
+        // of the owner's oldest window still open: a command of the same chat that began
+        // earlier may have written the file before this one began.
+        const own = await this.diff(repo, win.tree, now);
+        const oldest = this.windows.find((w) => w.owner === win.owner) ?? win;
+        const wide = oldest === win ? own : await this.diff(repo, oldest.tree, now);
+        const names = new Set(own.map((f) => f.file));
+        return await this.contents(
+          repo,
+          wide.filter((f) => names.has(f.file)),
+        );
       } finally {
         this.windows.splice(this.windows.indexOf(win), 1);
       }
@@ -187,24 +225,31 @@ export class Shadow {
     } catch {
       return null; // not a repository (or git does not run here)
     }
-    const [top, gitDir, common, format] = said.split(/\r?\n/);
+    const [top, , common, format] = said.split(/\r?\n/);
     const prefix = relativeTo(resolveReal(top), resolveReal(this.cwd));
     if (format !== "sha1" || prefix === null) return null;
-    mkdirSync(this.folder, { recursive: true });
+    // Git runs in a bare repository of our own, over the repo's work tree: the repo's own
+    // `.git` (its config, `info/attributes`, shared index files) is never read for anything but
+    // its objects and its `info/exclude`.
+    const gitDir = path.join(this.folder, "git");
+    if (!existsSync(path.join(gitDir, "HEAD"))) {
+      mkdirSync(this.folder, { recursive: true });
+      await run(plain, ["init", "--bare", "-q", "--template=", slashed(gitDir)], this.cwd);
+    }
     const attributes = path.join(this.folder, "attributes");
     writeFileSync(attributes, ""); // no file of the repo's or the user's says how to convert
+    const commonDir = path.resolve(this.cwd, common);
     return {
       exe,
       prefix,
+      exclude: [path.join(commonDir, "info", "exclude"), path.join(gitDir, "info", "exclude")],
       env: {
         ...process.env,
         GIT_DIR: slashed(gitDir),
         GIT_WORK_TREE: slashed(top),
         GIT_INDEX_FILE: slashed(path.join(this.folder, "index")),
         GIT_OBJECT_DIRECTORY: slashed(path.join(this.folder, "objects")),
-        GIT_ALTERNATE_OBJECT_DIRECTORIES: slashed(
-          path.join(path.resolve(this.cwd, common), "objects"),
-        ),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: slashed(path.join(commonDir, "objects")),
         GIT_ATTR_SOURCE: EMPTY_TREE,
         GIT_OPTIONAL_LOCKS: "0",
       },
@@ -225,28 +270,38 @@ export class Shadow {
   /** The files under `cwd` as a tree id: the private index brought up to date, then written out. */
   private async snapshot(repo: Repo): Promise<string> {
     mkdirSync(path.join(this.folder, "objects"), { recursive: true });
+    const [from, to] = repo.exclude; // the repo's own excludes still apply
+    mkdirSync(path.dirname(to), { recursive: true });
+    if (existsSync(from)) copyFileSync(from, to);
+    else rmSync(to, { force: true });
     this.snapshots += 1;
     try {
       await run(repo, [...repo.options, "add", "-A", "--ignore-errors", "--", "."], this.cwd);
     } catch (e) {
-      // exit 1: a file it could not read (a database a server holds open) was left out; the rest is in
-      if (!(e instanceof GitError && e.code === 1)) throw e;
+      // exit 1 with git's words for it: a file it could not read (a database a server holds
+      // open) was left out and the rest is in; any other failure is the snapshot's
+      if (!(e instanceof GitError && e.code === 1 && UNREADABLE.test(e.stderr))) throw e;
     }
     return (await run(repo, [...repo.options, "write-tree"], this.cwd)).toString("utf-8").trim();
   }
 
-  /** The files of `cwd` that differ between two trees, with their content in `base`. */
-  private async changes(repo: Repo, base: string, now: string): Promise<ShellChange[]> {
-    const diff = ["diff-tree", "-r", "-z", "--no-renames", base, now];
-    const out = await run(repo, [...repo.options, ...diff], this.cwd);
+  /** The files of `cwd` that differ between two trees, with the blob each had in `base` (null: it was not there). */
+  private async diff(repo: Repo, base: string, now: string): Promise<Diffed[]> {
+    const args = ["diff-tree", "-r", "-z", "--no-renames", base, now];
+    const out = await run(repo, [...repo.options, ...args], this.cwd);
     const parts = out.toString("utf-8").split("\0");
-    const found: { file: string; blob: string | null }[] = [];
+    const found: Diffed[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {
       const [from, to, blob, after] = parts[i].slice(1).split(" ");
       if ([from, to].some((m) => m === GITLINK || m === SYMLINK) || blob === after) continue;
       const file = this.inside(repo, parts[i + 1]);
       if (file !== null) found.push({ file, blob: from === NONE ? null : blob });
     }
+    return found;
+  }
+
+  /** `found` with each blob read. */
+  private async contents(repo: Repo, found: Diffed[]): Promise<ShellChange[]> {
     const ids = [...new Set(found.flatMap((f) => (f.blob === null ? [] : [f.blob])))];
     const batch =
       ids.length === 0

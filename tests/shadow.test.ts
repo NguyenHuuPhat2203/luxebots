@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -68,7 +68,7 @@ const FILES = {
 
 test("test_a_window_lists_the_files_a_command_changed_with_their_bytes_from_before", async () => {
   const { repo, shadow } = shadowed(FILES);
-  const win = await shadow.open();
+  const win = await shadow.open("c");
   assert.ok(win);
   put(repo, "a.txt", "a\r\nB\r\n");
   put(repo, "made/new.txt", "new\n");
@@ -84,17 +84,18 @@ test("test_a_window_lists_the_files_a_command_changed_with_their_bytes_from_befo
   assert.equal(changes[2].before?.toString("latin1"), "gone\n");
 });
 
-/** What git keeps of the repo that a snapshot must not touch: HEAD, the index file, the objects. */
-function repoState(repo: string) {
+/** Everything git keeps in the repo, by name and content: a snapshot must not add, change or remove any of it. */
+function repoState(repo: string): Record<string, string> {
   const gitDir = path.join(repo, ".git");
-  const objects = readdirSync(path.join(gitDir, "objects"), { recursive: true }).sort();
-  return {
-    head: git(repo, "rev-parse", "HEAD"),
-    index: createHash("sha256")
-      .update(readFileSync(path.join(gitDir, "index")))
-      .digest("hex"),
-    objects,
-  };
+  const state: Record<string, string> = {};
+  for (const e of readdirSync(gitDir, { recursive: true, withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    const file = path.join(e.parentPath, e.name);
+    state[path.relative(gitDir, file)] = createHash("sha256")
+      .update(readFileSync(file))
+      .digest("hex");
+  }
+  return state;
 }
 
 test("test_a_snapshot_leaves_the_repos_index_head_status_and_objects_alone", async () => {
@@ -104,7 +105,7 @@ test("test_a_snapshot_leaves_the_repos_index_head_status_and_objects_alone", asy
   git(repo, "add", "sub/keep.txt");
   const status = git(repo, "status", "--porcelain=v2");
   const before = repoState(repo);
-  const win = await shadow.open();
+  const win = await shadow.open("c");
   assert.ok(win);
   put(repo, "made/new.txt", "new\n"); // a new file for the shadow to hash: no object of the repo's
   assert.equal((await win.close()).length, 1);
@@ -117,13 +118,13 @@ test("test_a_folder_outside_git_is_not_watched_and_asking_again_is_fine", async 
   const dir = tmpDir();
   const shadow = new Shadow(path.join(dir, "shadow"), path.join(dir, "plain"));
   mkdirSync(path.join(dir, "plain"));
-  assert.equal(await shadow.open(), null);
-  assert.equal(await shadow.open(), null);
+  assert.equal(await shadow.open("c"), null);
+  assert.equal(await shadow.open("c"), null);
 });
 
 test("test_files_are_named_relative_to_a_folder_inside_the_repo", async () => {
   const { repo, shadow } = shadowed(FILES, "sub");
-  const win = await shadow.open();
+  const win = await shadow.open("c");
   assert.ok(win);
   put(repo, "a.txt", "outside the folder\n");
   put(repo, "sub/keep.txt", "changed\n");
@@ -140,9 +141,9 @@ test("test_files_are_named_relative_to_a_folder_inside_the_repo", async () => {
 
 test("test_a_window_keeps_the_content_from_before_the_oldest_window_still_open", async () => {
   const { repo, shadow } = shadowed(FILES);
-  const background = await shadow.open();
+  const background = await shadow.open("c");
   put(repo, "x.txt", "written while the first command ran\n");
-  const second = await shadow.open();
+  const second = await shadow.open("c");
   put(repo, "x.txt", "and again\n");
   assert.ok(background && second);
   const first = await second.close(); // the command that began first has not ended: x.txt did not exist for it
@@ -352,4 +353,95 @@ test("test_a_command_the_editors_terminal_runs_in_the_background_is_watched_unti
   const { changes } = await terminal(true);
   const [c] = changes.all();
   assert.deepEqual(c.files.map((f) => f.file).sort(), ["a.txt", "late.txt", "made/new.txt"]);
+});
+
+test("test_the_repos_own_git_config_and_attributes_are_not_read_or_written", async () => {
+  const { repo, shadow } = shadowed(FILES);
+  git(repo, "config", "core.splitIndex", "true");
+  put(repo, ".git/info/attributes", "* text\n"); // would turn CRLF into LF when a file is added
+  put(repo, ".git/info/exclude", "excluded.txt\n"); // the user's own ignores still apply
+  put(repo, "a.txt", "a\r\nb\r\n");
+  git(repo, "status"); // splitIndex may write its shared index here; it is the baseline
+  const state = repoState(repo);
+  const win = await shadow.open("c");
+  assert.ok(win);
+  put(repo, "a.txt", "a\r\nB\r\n");
+  put(repo, "excluded.txt", "x\n");
+  put(repo, "made.txt", "new\n");
+  const changes = (await win.close()).sort((x, y) => (x.file < y.file ? -1 : 1));
+  assert.deepEqual(
+    changes.map((c) => c.file),
+    ["a.txt", "made.txt"],
+  );
+  assert.equal(changes[0].before?.toString("latin1"), "a\r\nb\r\n"); // not what the attributes make of it
+  assert.deepEqual(repoState(repo), state); // not a file added, changed or removed
+});
+
+/** A `Changes` over a git repo of `FILES`, with `state` as its state folder. */
+function changesIn(state = "state") {
+  const dir = realpathSync.native(tmpDir());
+  const repo = path.join(dir, "repo");
+  initRepo(repo, FILES);
+  const human = new FakeHumanChannel();
+  return {
+    dir,
+    repo,
+    human,
+    changes: new Changes(path.join(dir, "events.db"), path.join(dir, state), repo, human),
+  };
+}
+
+test("test_a_command_of_one_chat_does_not_put_its_files_into_another_chats_change", async () => {
+  const { repo, changes } = changesIn();
+  changes.begin("a");
+  changes.begin("b");
+  const a = changes.shellWatch("a");
+  const b = changes.shellWatch("b");
+  await a.before("a1", true); // a command of chat a that goes on in the background
+  put(repo, "a.txt", "by a\n");
+  await b.before("b1", false);
+  put(repo, "b.txt", "by b\n");
+  await b.after("b1");
+  await changes.end("b", "done");
+  await changes.end("a", "done");
+  const files = (chat: string) =>
+    changes
+      .all()
+      .filter((c) => c.chat === chat)
+      .flatMap((c) => c.files.map((f) => f.file));
+  assert.deepEqual(files("b"), ["b.txt"]); // not a.txt, which chat a's command wrote before b's began
+  assert.ok(files("a").includes("a.txt"));
+});
+
+test("test_a_shell_command_that_cannot_be_watched_is_said_in_each_chat_once", async () => {
+  const { dir, human, changes } = changesIn();
+  writeFileSync(path.join(dir, "state"), ""); // the shadow's folder cannot be made under a file
+  for (const chat of ["a", "b"]) changes.begin(chat);
+  for (const chat of ["a", "b", "a", "b"]) await changes.shellWatch(chat).before("x", false);
+  const said = human.notices.filter(([, text]) => text.startsWith("shell changes not kept: "));
+  assert.deepEqual(said.map(([chat]) => chat).sort(), ["a", "b"]);
+});
+
+test("test_a_file_git_cannot_read_is_left_out_and_the_rest_of_the_snapshot_is_kept", async (t) => {
+  if (process.platform !== "win32") return t.skip("locks a file the Windows way");
+  const { repo, shadow } = shadowed(FILES);
+  put(repo, "locked.txt", "held open by another process\n");
+  const flag = path.join(path.dirname(repo), "locked.flag");
+  const script =
+    `$f = [System.IO.File]::Open('${path.join(repo, "locked.txt")}', 'Open', 'Read', 'None');` +
+    ` New-Item '${flag}' | Out-Null; Start-Sleep 60`;
+  const holder = spawn("powershell", ["-NoProfile", "-Command", script], { stdio: "ignore" });
+  try {
+    for (let i = 0; !existsSync(flag) && i < 400; i++) await sleep(25);
+    assert.ok(existsSync(flag));
+    const win = await shadow.open("c");
+    assert.ok(win);
+    put(repo, "made.txt", "new\n");
+    assert.deepEqual(
+      (await win.close()).map((c) => c.file),
+      ["made.txt"],
+    );
+  } finally {
+    holder.kill();
+  }
 });

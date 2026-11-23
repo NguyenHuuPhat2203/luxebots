@@ -113,8 +113,8 @@ export class Changes {
     string,
     { chat: string; win: ShadowWindow; background: boolean; from: string | undefined }
   >();
-  /** the last thing said about a shell command that could not be watched: said once */
-  private told = "";
+  /** chat -> the last thing said of a shell command that could not be watched: said once */
+  private readonly told = new Map<string, string>();
 
   /**
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
@@ -245,10 +245,13 @@ export class Changes {
           const l = this.live.get(chat);
           const from =
             l !== undefined && !l.wrote ? (this.open.get(chat)?.undo.stamp() ?? "") : undefined;
-          const win = await this.shadow.open();
+          const win = await this.shadow.open(chat);
           if (win === null) return;
+          if (!this.live.has(chat)) {
+            await win.close(); // the turn ended while it opened: its change has been put to a human already
+            return;
+          }
           this.shells.set(id, { chat, win, background, from });
-          if (!this.live.has(chat)) await this.release(id); // the turn ended while it opened
         }),
       after: (id) =>
         this.guarded(chat, async () => {
@@ -272,8 +275,8 @@ export class Changes {
       await fn();
     } catch (e) {
       const why = `shell changes not kept: ${errorText(e)}`;
-      if (why !== this.told) await this.host.notify(chat, why);
-      this.told = why;
+      if (why !== this.told.get(chat)) await this.host.notify(chat, why);
+      this.told.set(chat, why);
     }
   }
 
