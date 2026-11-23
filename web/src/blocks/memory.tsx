@@ -1,4 +1,12 @@
-import { argsOfBlock, type Block, clip, foundCount, linesOf, moreHead } from "../blocks.ts";
+import {
+  argsOfBlock,
+  type Block,
+  clip,
+  foundCount,
+  linesOf,
+  moreHead,
+  unbullet,
+} from "../blocks.ts";
 import { Err, Lines, More, Plain, TreeLine, useExpand } from "./Frame";
 
 const RECALL = 8; // facts before the fold
@@ -14,7 +22,7 @@ export default function Memory({ b }: { b: Block }) {
   const args = argsOfBlock(b);
   const text = b.result?.text ?? "";
   const bad = b.state === "failed" || /^error:/i.test(text.trim());
-  const lines = linesOf(text);
+  const lines = linesOf(text).map(unbullet);
   const recall = b.tool === "recall";
   const cap = recall ? RECALL : NOTE;
   const shown = open ? lines : clip(lines, cap).shown;
@@ -50,7 +58,7 @@ export default function Memory({ b }: { b: Block }) {
       ) : (
         !recall && (
           <>
-            <Lines lines={shown} cls="ln dim" />
+            <Lines lines={shown} cls="ln blk-dim" />
             {shown.length < lines.length && (
               <More text={moreHead(lines.length - shown.length)} onOpen={expand} />
             )}

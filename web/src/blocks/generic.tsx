@@ -42,7 +42,7 @@ export default function Generic({ b }: { b: Block }) {
           {shown.length < lines.length && (
             <More text={moreHead(lines.length - shown.length)} onOpen={expand} />
           )}
-          {lost > 0 && <div className="ln dim">{KEPT.head(lost)}</div>}
+          {lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
         </>
       )}
     </Plain>

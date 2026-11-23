@@ -9,13 +9,13 @@
 .blk.st-cancelled { --bc: var(--dim); }
 .blk .fg { color: var(--fg); }
 .blk .muted { color: var(--muted); }
-.blk .dim { padding-left: 0; color: var(--dim); font: inherit; } /* the page's own `.dim` is a padded line of its own */
+.blk-dim { color: var(--dim); }
 
 /* bars: `+--- label -----+`, the dashes run to the edge and are cut there; the sides are 1px lines under the `+` */
-.bar { display: flex; overflow: hidden; white-space: pre; color: var(--bc); }
-.bar-label { flex: 0 1 auto; min-width: 0; overflow: hidden; padding-right: 1ch; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-.bar-fill { flex: 1 1 0; min-width: 0; overflow: hidden; }
-.bar-body { margin: 0 .5ch; padding: 0 1ch; border-left: 1px solid var(--bc); border-right: 1px solid var(--bc); }
+.blk-bar { display: flex; overflow: hidden; white-space: pre; color: var(--bc); }
+.blk-bar-label { flex: 0 1 auto; min-width: 0; overflow: hidden; padding-right: 1ch; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.blk-bar-fill { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.blk-body { margin: 0 .5ch; padding: 0 1ch; border-left: 1px solid var(--bc); border-right: 1px solid var(--bc); }
 
 /* marks: state, or the tool's own once done */
 .gl { white-space: nowrap; color: var(--muted); }
@@ -23,13 +23,12 @@
 .gl.failed { color: var(--danger); }
 .gl.warning { color: var(--warning); }
 .gl.pending, .gl.cancelled { color: var(--dim); }
-.gl.tool { color: var(--muted); }
+.gl.sym { color: var(--muted); }
 
 /* rows */
 .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln.cmd { color: var(--fg); }
 .ln.cmd .sym { color: var(--muted); }
-.ln.dim { color: var(--dim); }
 .ln.err, .err .ln { color: var(--danger); }
 .err.indent { padding-left: 2ch; }
 .blk .add { color: var(--success); }
@@ -47,7 +46,6 @@
 .tree { display: flex; }
 .tree .lead { flex: none; white-space: pre; color: var(--dim); }
 .tree-text { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.tree.dim { color: var(--dim); }
 .group .tree { padding-left: 3ch; }
 .group-code { margin: 0 0 var(--s-1) 3ch; padding-left: 1ch; border-left: 1px solid var(--border); }
 
@@ -81,7 +79,7 @@ span.th-head { color: var(--dim); }
 .th-arrow { display: inline-block; transition: transform var(--m-out) var(--m-ease); }
 .th-head[aria-expanded=true] .th-arrow { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .th-arrow { transition: none; } }
-.bar-label.meta { color: var(--dim); }
+.blk-bar-meta { color: var(--dim); }
 
 /* the Task block: a row for each subagent; its tool and its answer sit under the row, its own blocks one level in */
 .trow { margin: 0 0 var(--s-1); }

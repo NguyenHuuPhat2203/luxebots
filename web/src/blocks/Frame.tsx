@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { BlockState } from "../blocks.ts";
+import { type BlockState, pathParts, relPath } from "../blocks.ts";
 import "../blocks.css";
 
 /** The one clock the spinners and the running times share: it ticks every 100 ms and only while something runs. */
@@ -59,7 +59,7 @@ export function Glyph({ state, sym }: { state: BlockState | "info"; sym?: string
   const text = state === "done" && sym ? sym : spin ? SPIN[t % SPIN.length] : m.text;
   return (
     <span
-      className={sym && state === "done" ? "gl tool" : `gl ${state}`}
+      className={sym && state === "done" ? "gl sym" : `gl ${state}`}
       role="img"
       aria-label={m.label}
     >
@@ -71,10 +71,12 @@ export function Glyph({ state, sym }: { state: BlockState | "info"; sym?: string
 /** A bar of a frame: `+--- label ------+`; the dashes run to the edge and are cut there. */
 export function Bar({ children, dim }: { children?: ReactNode; dim?: boolean }) {
   return (
-    <div className="bar">
+    <div className="blk-bar">
       <span aria-hidden>{children ? "+--- " : "+"}</span>
-      {children ? <span className={dim ? "bar-label meta" : "bar-label"}>{children}</span> : null}
-      <span className="bar-fill" aria-hidden>
+      {children ? (
+        <span className={dim ? "blk-bar-label blk-bar-meta" : "blk-bar-label"}>{children}</span>
+      ) : null}
+      <span className="blk-bar-fill" aria-hidden>
         {"-".repeat(400)}
       </span>
       <span aria-hidden>+</span>
@@ -84,7 +86,7 @@ export function Bar({ children, dim }: { children?: ReactNode; dim?: boolean }) 
 
 /** The sides of a frame around what is between two bars. */
 export const Body = ({ children }: { children: ReactNode }) => (
-  <div className="bar-body">{children}</div>
+  <div className="blk-body">{children}</div>
 );
 
 /** A tool block's frame: a top bar (`state`'s mark, or `sym` once done, and `head`), the body (`Body`s, and `Bar`s that
@@ -127,7 +129,7 @@ export function Plain(p: {
 /** The `|- `, `'- ` and `|  ` leads of a tree row, then its text. */
 export function TreeLine(p: { lead: string; children: ReactNode; dim?: boolean }) {
   return (
-    <div className={p.dim ? "tree dim" : "tree"}>
+    <div className={p.dim ? "tree blk-dim" : "tree"}>
       <span className="lead" aria-hidden>
         {p.lead}
       </span>
@@ -158,6 +160,27 @@ const Expand = createContext<ExpandApi>({
   toggleAll: () => {},
 });
 export const useExpandApi = () => useContext(Expand);
+
+const Repo = createContext("");
+/** The open repo's root, for every block under it: a path inside it is shown from the root (`useRel`, `Path`). */
+export const RepoRoot = Repo.Provider;
+export const useRepoRoot = () => useContext(Repo);
+/** A path (or a tool line's target) from the open repo's root; one outside it, or no path at all, as it is. */
+export const useRel = () => {
+  const root = useRepoRoot();
+  return useCallback((path: string) => relPath(path, root), [root]);
+};
+
+/** A file path as the blocks show it: the folder dim, the name in the main colour. */
+export function Path({ path }: { path: string }) {
+  const { dir, name } = pathParts(useRel()(path));
+  return (
+    <>
+      <span className="blk-dim">{dir}</span>
+      <span className="fg">{name}</span>
+    </>
+  );
+}
 
 /** Whether the block `key` shows in full (Ctrl+O opened every block, or this one on its own), and how to open it. */
 export function useExpand(key: string): { open: boolean; expand: () => void } {

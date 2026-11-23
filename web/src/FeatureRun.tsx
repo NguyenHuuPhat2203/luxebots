@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import { fmtDur, target } from "./blocks.ts";
-import { Bar, Body, dash, useClock } from "./blocks/Frame";
+import { Bar, Body, dash, useClock, useRel } from "./blocks/Frame";
 import { AgentName, Nested, RunMark } from "./blocks/task";
 import { latestTool, type Run, resultInput } from "./feed";
 
@@ -9,10 +9,19 @@ import { latestTool, type Run, resultInput } from "./feed";
  *  blocks. `slips` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
 function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
   const [open, setOpen] = useState(false);
+  const rel = useRel();
   const own = run.rows.filter((m) => !m.parent); // a subagent's steps are in the Task block, not here
   const result = own.findLast((m) => m.kind === "result");
   const info = resultInput(result);
-  const state = result ? (info.is_error ? "failed" : "done") : run.live ? "running" : "cancelled";
+  const state = result
+    ? info.is_error
+      ? "failed"
+      : "done"
+    : run.live
+      ? "running"
+      : run.done
+        ? "done"
+        : "cancelled";
   useClock(state === "running");
   const from = own[0]?.at ? own[0].at * 1000 : undefined;
   const ms = info.duration_ms ?? (state === "running" && from ? Date.now() - from : undefined);
@@ -40,10 +49,10 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
         </Bar>
         {at && (
           <Body>
-            <div className="ln dim">
+            <div className="ln blk-dim">
               {"'- "}
               {at.tool}
-              {what && `: ${what}`}
+              {what && `: ${rel(what)}`}
             </div>
           </Body>
         )}

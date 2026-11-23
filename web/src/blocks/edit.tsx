@@ -9,7 +9,7 @@ import {
   linesOf,
   moreHead,
 } from "../blocks.ts";
-import { Body, Err, Frame, More, useExpand } from "./Frame";
+import { Body, Err, Frame, More, Path, useExpand } from "./Frame";
 import { Code } from "./read";
 
 const DIFF = 40; // diff lines before the fold, in at most 8 hunks
@@ -32,7 +32,7 @@ function Diff({ b }: { b: Block }) {
       {shown.length < all.length && (
         <More text={moreHead(all.length - shown.length)} onOpen={expand} />
       )}
-      {lost > 0 && <div className="ln dim">{KEPT.head(lost)}</div>}
+      {lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
     </>
   );
 }
@@ -49,12 +49,12 @@ export default function Edit({ b }: { b: Block }) {
   const done = b.state === "done" || b.state === "warning";
   const head = fresh ? (
     <>
-      Write: {st.file}
+      Write: <Path path={st.file} />
       {content && ` - ${count} ${count === 1 ? "line" : "lines"}`}
     </>
   ) : (
     <>
-      {b.tool}: {st.file}
+      {b.tool}: <Path path={st.file} />
       {hasDiff && (
         <>
           {" "}

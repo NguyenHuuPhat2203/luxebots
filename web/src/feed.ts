@@ -186,7 +186,7 @@ export const fmtSecs = (ms: number) => {
 };
 
 /** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line.
- *  `live`: still going (see `runLive`). */
+ *  `live`: still going (see `runLive`); `done`: over with no `result` line (see `runDone`). */
 export type Run = {
   key: string;
   fid: string;
@@ -194,6 +194,7 @@ export type Run = {
   rows: Trace[];
   at: number;
   live: boolean;
+  done: boolean;
 };
 const SKIP: Record<string, true> = { delta: true, rate_limit: true, task: true };
 
@@ -206,6 +207,12 @@ export const runLive = (run: Run, f: FeatureSummary | undefined) =>
   !f.waiting &&
   f.state !== "halted" &&
   f.state !== "deployed";
+
+/** A run with no `result` whose feature now waits at a gate or is deployed is over and done: its work went to the human
+ *  (a real brain sends a `result`, a run that ends at a gate may not). A halted feature, a feature this chat does not
+ *  know, or a stopped turn leaves it stopped. */
+export const runDone = (run: Run, f: FeatureSummary | undefined) =>
+  !run.rows.some((m) => m.kind === "result") && !!f && (!!f.waiting || f.state === "deployed");
 
 function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] {
   const open = new Map<string, Run>();
@@ -222,6 +229,7 @@ function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] 
         rows: [],
         at: m.id ?? Infinity,
         live: false,
+        done: false,
       };
       open.set(k, r);
       runs.push(r);
@@ -232,6 +240,7 @@ function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] 
   for (const r of runs) {
     const f = features.find((x) => x.id === r.fid);
     r.live = runLive(r, f);
+    r.done = runDone(r, f);
   }
   return runs;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Glyph, useClock } from "./blocks/Frame";
+import { Glyph, useClock, useRepoRoot } from "./blocks/Frame";
 import { agentCells, type JobRow } from "./jobrows";
 
 /** The sheet over the stage (the chat on the right stays usable) with a row for the chat's developer, each of its
@@ -36,6 +36,7 @@ export default function Agents(p: {
   }, [close]);
   useClock(p.rows.some((r) => r.status === "running"));
   const now = Date.now() / 1000;
+  const root = useRepoRoot();
   return (
     <section className="settings agents" role="dialog" aria-label="Agents">
       <header>
@@ -64,7 +65,7 @@ export default function Agents(p: {
             </thead>
             <tbody>
               {p.rows.map((r) => {
-                const c = agentCells(r, now);
+                const c = agentCells(r, now, root);
                 const go = r.row;
                 return (
                   <tr

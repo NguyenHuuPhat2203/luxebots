@@ -10,7 +10,7 @@ import {
   target,
   treeRows,
 } from "../blocks.ts";
-import { dash, Err, More, Plain, TreeLine, useExpand } from "./Frame";
+import { dash, Err, More, Path, Plain, TreeLine, useExpand, useRel } from "./Frame";
 
 const GREP = { fold: 6, open: 24 }; // tree rows
 const GLOB = { fold: 8, open: 10_000 };
@@ -24,7 +24,8 @@ export default function Search({ b }: { b: Block }) {
   const r = inp(b.result);
   const grep = b.tool === "Grep";
   const what = target(b.tool, args) || b.use?.text.split("\n")[0] || "";
-  const where = typeof args.path === "string" && args.path ? args.path : "";
+  const rel = useRel();
+  const where = typeof args.path === "string" && args.path ? rel(args.path) : "";
   const text = b.result?.text ?? "";
   const failed = b.state === "failed";
   const tree = grep && !failed ? grepTree(text) : [];
@@ -57,19 +58,19 @@ export default function Search({ b }: { b: Block }) {
       {rows.map((row, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: rows repeat (the same line in two files); their place is their identity
         <TreeLine key={i} lead={row.lead}>
-          {row.file ? <span className="fg">{row.text}</span> : `${row.line}: ${row.text}`}
+          {row.file ? <Path path={row.text} /> : `${row.line}: ${row.text}`}
         </TreeLine>
       ))}
       {hidden > 0 && (
         <TreeLine lead="'- ">
           {open ? (
-            <span className="dim">{moreHead(hidden, "rows")}</span>
+            <span className="blk-dim">{moreHead(hidden, "rows")}</span>
           ) : (
             <More text={moreHead(hidden, "rows")} onOpen={expand} />
           )}
         </TreeLine>
       )}
-      {lost > 0 && <div className="ln dim">{KEPT.head(lost)}</div>}
+      {lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
     </Plain>
   );
 }

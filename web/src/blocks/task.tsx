@@ -17,7 +17,7 @@ import { colorFor } from "../office/colors";
 import Transcript, { Prose } from "../Transcript";
 import { ROLES, type Trace } from "../types.ts";
 import BlockView from "./BlockView";
-import { Bar, Body, dash, Glyph, Lines, More, useClock, useExpand } from "./Frame";
+import { Bar, Body, dash, Glyph, Lines, More, useClock, useExpand, useRel } from "./Frame";
 import ThoughtView from "./Thought";
 import { ReadGroupView } from "./read";
 
@@ -29,7 +29,7 @@ const NO_STEPS: ReadonlyMap<string, Trace[]> = new Map();
 /** `>>>` while something runs under the bar (the Task block's mark), else the state's own mark. */
 export function RunMark({ state }: { state: "running" | "failed" | "cancelled" | "done" }) {
   return state === "running" ? (
-    <span className="gl tool" role="img" aria-label="running">
+    <span className="gl sym" role="img" aria-label="running">
       {">>>"}
     </span>
   ) : (
@@ -102,6 +102,7 @@ const LABEL: Record<TaskRow["state"], string> = {
 function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live: boolean }) {
   const [shown, show] = useState(false);
   const { open, expand } = useExpand(row.key);
+  const rel = useRel();
   const lines = row.state === "running" ? [] : linesOf(row.text);
   const cut = clip(lines, open ? OUT.open : row.state === "failed" ? ERR_FOLD : OUT.fold);
   const meta: ReactNode[] = [`${row.tools} ${row.tools === 1 ? "tool" : "tools"}`];
@@ -121,15 +122,15 @@ function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live
           <AgentName name={row.name} />
         </button>
         {row.desc && <span className="muted">: {row.desc}</span>}
-        <span className="dim">
+        <span className="blk-dim">
           {LABEL[row.state]} - {dash(meta)}
         </span>
       </div>
       {row.tool && (
-        <div className="ln dim trow-sub">
+        <div className="ln blk-dim trow-sub">
           {"'- "}
           {row.tool.name}
-          {row.tool.target && `: ${row.tool.target}`}
+          {row.tool.target && `: ${rel(row.tool.target)}`}
           {row.tool.ms !== undefined && ` - ${fmtDur(row.tool.ms)}`}
         </div>
       )}

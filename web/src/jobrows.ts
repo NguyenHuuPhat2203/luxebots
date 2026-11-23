@@ -2,7 +2,7 @@
 // (tests/web_jobs.test.ts). `jobRows` reads every job of the open chat off its lines and the live `job` messages; `jobs`
 // is what the panel shows of them at a time, `agentsOf` what the Agents table lists, and the rest is how a row reads.
 import type { FeatureSummary, JobMsg, JobView } from "../../src/wire.ts";
-import { fmtDur, fmtTok, inp } from "./blocks.ts";
+import { fmtDur, fmtTok, inp, relPath } from "./blocks.ts";
 import { clock } from "./dock.ts";
 import { agentInput, agentName, type ChatView, ownedFeatures, subagentState } from "./feed.ts";
 import type { Trace } from "./types.ts";
@@ -330,19 +330,21 @@ export function rowText(r: JobRow, now: number): { head: string; time: string } 
   return { head: parts.filter(Boolean).join(" - "), time };
 }
 
-/** A step as a line: `Read: web/src/export.ts`, and with `now` how long it has gone on (`- 3s`); empty when there is none. */
-export function stepText(t: JobRow["tool"], now?: number): string {
+/** A step as a line: `Read: web/src/export.ts` (a target inside the repo `root` from its root), and with `now` how long it
+ *  has gone on (`- 3s`); empty when there is none. */
+export function stepText(t: JobRow["tool"], now?: number, root = ""): string {
   if (!t || (!t.name && !t.target)) return "";
-  const what = t.name && t.target ? `${t.name}: ${t.target}` : t.name || t.target;
+  const target = t.target && relPath(t.target, root);
+  const what = t.name && target ? `${t.name}: ${target}` : t.name || target;
   return t.at === undefined || now === undefined
     ? what
     : `${what} - ${fmtDur(Math.max(0, now - t.at) * 1000)}`;
 }
 
 /** One row of the Agents table, as the text of its cells. */
-export function agentCells(r: JobRow, now: number) {
+export function agentCells(r: JobRow, now: number, root = "") {
   const s = r.stats;
-  const doing = r.status === "running" ? stepText(r.tool) : "";
+  const doing = r.status === "running" ? stepText(r.tool, undefined, root) : "";
   return {
     status: r.status === "cancelled" ? "stopped" : r.status,
     name: r.name,

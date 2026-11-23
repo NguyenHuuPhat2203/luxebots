@@ -14,16 +14,19 @@ import {
   globPaths,
   grepTree,
   meterBar,
+  meterCount,
   paramsLine,
   partialInput,
   pathParts,
   rangeLabel,
   readRange,
+  relPath,
   rowIndex,
   sameBlock,
   spoken,
   target,
   treeRows,
+  unbullet,
 } from "../web/src/blocks.ts";
 import { merge } from "../web/src/feed.ts";
 import type { Trace } from "../web/src/types.ts";
@@ -375,11 +378,45 @@ test("test_readRange_prefers_the_result_then_the_call", () => {
   assert.equal(rangeLabel({}), "");
 });
 
-test("test_meterBar_has_twelve_cells", () => {
+test("test_meterBar_has_twelve_cells_and_none_while_the_total_is_unknown", () => {
   assert.deepEqual(meterBar(6, 12), { on: "██████", off: "░░░░░░" });
   assert.deepEqual(meterBar(0, 10), { on: "", off: "░░░░░░░░░░░░" });
-  assert.deepEqual(meterBar(5, null), { on: "", off: "░░░░░░░░░░░░" });
+  assert.equal(meterBar(5, null), null); // an empty bar would read as 0 %
   assert.deepEqual(meterBar(20, 10), { on: "████████████", off: "" });
+  assert.equal(meterCount({ label: "tests passed", done: 11, total: null }), "11");
+  assert.equal(meterCount({ label: "tests passed", done: 11, total: 40 }), "11/40");
+});
+
+test("test_relPath_shows_a_path_inside_the_repo_from_its_root", () => {
+  assert.equal(relPath("D:/tmp/repo/web/a.ts", "D:/tmp/repo"), "web/a.ts");
+  assert.equal(relPath("/home/me/repo/web/a.ts", "/home/me/repo"), "web/a.ts");
+  // Windows separators, either way round; the path keeps its own
+  assert.equal(relPath("D:\\tmp\\repo\\web\\a.ts", "D:\\tmp\\repo"), "web\\a.ts");
+  assert.equal(relPath("D:\\tmp\\repo\\web\\a.ts", "D:/tmp/repo"), "web\\a.ts");
+  assert.equal(relPath("D:/tmp/repo/web/a.ts", "D:\\tmp\\repo"), "web/a.ts");
+  // a trailing slash on the root
+  assert.equal(relPath("/home/me/repo/a.ts", "/home/me/repo/"), "a.ts");
+  assert.equal(relPath("D:\\tmp\\repo\\a.ts", "D:\\tmp\\repo\\"), "a.ts");
+  // a Windows path ignores case, a POSIX one does not
+  assert.equal(relPath("d:/TMP/Repo/a.ts", "D:/tmp/repo"), "a.ts");
+  assert.equal(relPath("/Home/me/repo/a.ts", "/home/me/repo"), "/Home/me/repo/a.ts");
+  // outside the root, or only sharing its prefix: as it is
+  assert.equal(relPath("D:/tmp/other/a.ts", "D:/tmp/repo"), "D:/tmp/other/a.ts");
+  assert.equal(relPath("D:/tmp/repo2/a.ts", "D:/tmp/repo"), "D:/tmp/repo2/a.ts");
+  assert.equal(relPath("/etc/hosts", "/home/me/repo"), "/etc/hosts");
+  // the root itself, a relative path, no root
+  assert.equal(relPath("D:/tmp/repo", "D:/tmp/repo"), ".");
+  assert.equal(relPath("D:/tmp/repo/", "D:/tmp/repo"), ".");
+  assert.equal(relPath("web/a.ts", "D:/tmp/repo"), "web/a.ts");
+  assert.equal(relPath("/a/b.ts", ""), "/a/b.ts");
+});
+
+test("test_unbullet_drops_a_list_bullet_of_a_memory_row", () => {
+  assert.equal(unbullet("- Report exports keep the filter"), "Report exports keep the filter");
+  assert.equal(unbullet("* Report exports"), "Report exports");
+  assert.equal(unbullet("  - nested"), "nested");
+  assert.equal(unbullet("-5 degrees"), "-5 degrees");
+  assert.equal(unbullet("plain"), "plain");
 });
 
 test("test_thinking_is_never_read_out_to_a_screen_reader", () => {

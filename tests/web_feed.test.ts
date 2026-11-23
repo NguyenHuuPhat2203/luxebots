@@ -283,6 +283,28 @@ test("test_a_run_without_a_result_is_live_while_its_feature_is_working", () => {
   assert.deepEqual(live([feature("F", { ...mine, state: "deployed" })]), over);
 });
 
+test("test_a_run_without_a_result_is_done_when_its_feature_waits_or_deployed_and_stopped_otherwise", () => {
+  const msgs: ChannelMsg[] = [
+    line(1, "F", "tool_use", { tool: "Read", call: "a", role: "business-analyst" }),
+    line(2, "H", "tool_use", { tool: "Read", call: "b", role: "business-analyst" }),
+    line(3, "H", "result", { role: "business-analyst" }),
+  ];
+  const ends = (fs: FeatureSummary[]) =>
+    Object.fromEntries(
+      chatView(msgs, fs, "web:a")
+        .items.flatMap((m) => ("rows" in m ? [m] : []))
+        .map((r) => [r.fid, r.done]),
+    );
+  const mine = { chat: "web:a" };
+  const waiting = { gate: "spec", task_id: null };
+  const H = feature("H", { ...mine, waiting }); // it has a result: the result says how it ended
+  assert.deepEqual(ends([feature("F", { ...mine, waiting }), H]), { F: true, H: false });
+  assert.deepEqual(ends([feature("F", { ...mine, state: "deployed" }), H]), { F: true, H: false });
+  assert.deepEqual(ends([feature("F", { ...mine, state: "halted" }), H]), { F: false, H: false });
+  assert.deepEqual(ends([feature("F", mine), H]), { F: false, H: false }); // still working: live, not done
+  assert.deepEqual(ends([H]), { H: false }); // a feature the chat does not own has no run drawn
+});
+
 test("test_chat_view_pairs_a_waiting_feature_with_its_newest_matching_ask", () => {
   const msgs: ChannelMsg[] = [
     asking(1, "F", "plan", "old plan"),

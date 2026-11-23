@@ -44,7 +44,7 @@ export function WebSearch({ b }: { b: Block }) {
           <Body>
             {sources.map((s, i) => (
               <TreeLine key={s.url} lead={i === sources.length - 1 ? "'- " : "|- "}>
-                {s.title || s.url} <span className="dim">({domainOf(s.url)})</span>
+                {s.title || s.url} <span className="blk-dim">({domainOf(s.url)})</span>
               </TreeLine>
             ))}
           </Body>
@@ -90,7 +90,7 @@ export function WebFetch({ b }: { b: Block }) {
             {shown.length < lines.length && (
               <More text={moreHead(lines.length - shown.length)} onOpen={expand} />
             )}
-            {lost > 0 && <div className="ln dim">{KEPT.head(lost)}</div>}
+            {lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
           </Body>
         )
       )}

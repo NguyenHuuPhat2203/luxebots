@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import Account from "./Account";
 import AskCard from "./AskCard";
 import Bell from "./Bell";
+import { RepoRoot } from "./blocks/Frame";
 import ChatList from "./ChatList";
 import Composer, { type Draft } from "./Composer";
 import Connections from "./Connections";
@@ -237,161 +238,165 @@ export default function App(p: { status: StatusBody | null }) {
   const connsWaiting = Object.values(conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
 
   return (
-    <div className="app">
-      <section className="stage">
-        <Suspense fallback={null}>
-          <Office subscribe={subscribe} rate={rate} />
-        </Suspense>
-        <div className="hud">
-          <TeamStrip activity={activity} leadBusy={leadBusy} />
-          {turnCalls.length > 0 && (
-            <LeadDag
-              calls={turnCalls}
-              tasks={tasks}
-              results={results}
-              turn={turnResult}
-              busy={leadBusy}
+    <RepoRoot value={me?.repo ?? ""}>
+      <div className="app">
+        <section className="stage">
+          <Suspense fallback={null}>
+            <Office subscribe={subscribe} rate={rate} />
+          </Suspense>
+          <div className="hud">
+            <TeamStrip activity={activity} leadBusy={leadBusy} />
+            {turnCalls.length > 0 && (
+              <LeadDag
+                calls={turnCalls}
+                tasks={tasks}
+                results={results}
+                turn={turnResult}
+                busy={leadBusy}
+              />
+            )}
+            {rate?.status === "rejected" && (
+              <span className="chip failed">Quota hit, waiting for the reset</span>
+            )}
+          </div>
+          {sheet && (
+            <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
+              {panel}
+            </Settings>
+          )}
+          {agentsOpen && (
+            <Agents
+              rows={agentsOf(rows)}
+              onPick={(id) => {
+                setJump({ id });
+                closeAgents();
+              }}
+              close={closeAgents}
             />
           )}
-          {rate?.status === "rejected" && (
-            <span className="chip failed">Quota hit, waiting for the reset</span>
-          )}
-        </div>
-        {sheet && (
-          <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
-            {panel}
-          </Settings>
-        )}
-        {agentsOpen && (
-          <Agents
-            rows={agentsOf(rows)}
-            onPick={(id) => {
-              setJump({ id });
-              closeAgents();
-            }}
-            close={closeAgents}
-          />
-        )}
-      </section>
-      <aside className="panel">
-        <Sidebar me={me}>
-          <Search
-            chats={chats}
-            features={features}
-            open={openHit}
-            ping={ping?.to === "search" ? ping : null}
-          />
-          <Memory ping={ping?.to === "memory" ? ping : null} />
-          {conns && (
+        </section>
+        <aside className="panel">
+          <Sidebar me={me}>
+            <Search
+              chats={chats}
+              features={features}
+              open={openHit}
+              ping={ping?.to === "search" ? ping : null}
+            />
+            <Memory ping={ping?.to === "memory" ? ping : null} />
+            {conns && (
+              <div className="pop">
+                <button
+                  type="button"
+                  title="Connect the chat apps and the Outlook inbox"
+                  aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
+                  aria-expanded={sheet === "connections"}
+                  onClick={() => setSheet(sheet === "connections" ? null : "connections")}
+                >
+                  <Icon name="plug" />
+                  {connsWaiting > 0 && <b>{connsWaiting > 9 ? "9+" : connsWaiting}</b>}
+                </button>
+              </div>
+            )}
             <div className="pop">
               <button
                 type="button"
-                title="Connect the chat apps and the Outlook inbox"
-                aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
-                aria-expanded={sheet === "connections"}
-                onClick={() => setSheet(sheet === "connections" ? null : "connections")}
+                ref={gear}
+                title="Settings"
+                aria-label="Settings"
+                aria-expanded={sheet !== null}
+                onClick={() => setSheet(sheet ? null : "account")}
               >
-                <Icon name="plug" />
-                {connsWaiting > 0 && <b>{connsWaiting > 9 ? "9+" : connsWaiting}</b>}
+                <Icon name="settings" />
               </button>
             </div>
-          )}
-          <div className="pop">
-            <button
-              type="button"
-              ref={gear}
-              title="Settings"
-              aria-label="Settings"
-              aria-expanded={sheet !== null}
-              onClick={() => setSheet(sheet ? null : "account")}
-            >
-              <Icon name="settings" />
-            </button>
-          </div>
-          <Bell
-            notes={notes}
-            features={features}
+            <Bell
+              notes={notes}
+              features={features}
+              selected={selected}
+              onChat={setSelected}
+              onGate={openGate}
+              conns={conns}
+              setSheet={setSheet}
+            />
+          </Sidebar>
+          <ChatList
+            chats={chats}
             selected={selected}
-            onChat={setSelected}
-            onGate={openGate}
-            conns={conns}
-            setSheet={setSheet}
+            onSelect={setSelected}
+            onNew={newChat}
+            onSend={send}
           />
-        </Sidebar>
-        <ChatList
-          chats={chats}
-          selected={selected}
-          onSelect={setSelected}
-          onNew={newChat}
-          onSend={send}
-        />
-        {gate && (
-          <div className="gate-dock">
-            <AskCard
-              key={gate.ask.id}
-              fid={gate.f.id}
-              gate={gate.ask.gate}
-              text={gate.ask.text}
-              data={gate.ask.data}
-              composerBusy={composerBusy}
-              onDecide={decide(gate.f.id, gate.ask)}
+          {gate && (
+            <div className="gate-dock">
+              <AskCard
+                key={gate.ask.id}
+                fid={gate.f.id}
+                gate={gate.ask.gate}
+                text={gate.ask.text}
+                data={gate.ask.data}
+                composerBusy={composerBusy}
+                onDecide={decide(gate.f.id, gate.ask)}
+              />
+            </div>
+          )}
+          <p className="sr-only" role="status">
+            {gate
+              ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you`
+              : ""}
+          </p>
+          <Log
+            key={selected}
+            chat={selected}
+            subscribe={subscribe}
+            items={items}
+            steps={steps}
+            tasks={tasks}
+            results={results}
+            slips={slips}
+            jump={jump}
+            onJumped={clearJump}
+            running={busy}
+          />
+          <div className="dock">
+            <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />
+            {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
+            <Queue
+              queue={queue.queues[selected] ?? EMPTY_QUEUE}
+              onSteer={(id) => queue.steer(selected, id)}
+              onEdit={(id) => {
+                const text = queue.edit(selected, id);
+                setRefill((r) => ({ text, n: (r?.n ?? 0) + 1 }));
+              }}
+              onDelete={(id) => queue.drop(selected, id)}
+              onNext={() => queue.next(selected, busy)}
+              busy={busy}
             />
           </div>
-        )}
-        <p className="sr-only" role="status">
-          {gate ? `${gate.f.title || gate.f.id}: the ${gate.ask.gate} gate is waiting for you` : ""}
-        </p>
-        <Log
-          key={selected}
-          chat={selected}
-          subscribe={subscribe}
-          items={items}
-          steps={steps}
-          tasks={tasks}
-          results={results}
-          slips={slips}
-          jump={jump}
-          onJumped={clearJump}
-          running={busy}
-        />
-        <div className="dock">
-          <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />
-          {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
-          <Queue
-            queue={queue.queues[selected] ?? EMPTY_QUEUE}
-            onSteer={(id) => queue.steer(selected, id)}
-            onEdit={(id) => {
-              const text = queue.edit(selected, id);
-              setRefill((r) => ({ text, n: (r?.n ?? 0) + 1 }));
-            }}
-            onDelete={(id) => queue.drop(selected, id)}
-            onNext={() => queue.next(selected, busy)}
+          <Composer
+            features={features.map((f) => f.id)}
+            waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
+            pick={pick}
+            onPick={setPick}
             busy={busy}
+            history={history}
+            refill={refill}
+            onSend={onSend}
+            onSteer={onSteer}
+            onStop={onStop}
+            onOpen={open}
+            onTyping={setComposerBusy}
           />
-        </div>
-        <Composer
-          features={features.map((f) => f.id)}
-          waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
-          pick={pick}
-          onPick={setPick}
-          busy={busy}
-          history={history}
-          refill={refill}
-          onSend={onSend}
-          onSteer={onSteer}
-          onStop={onStop}
-          onOpen={open}
-          onTyping={setComposerBusy}
-        />
-        <StatusLine
-          repo={me ? repoName(me.repo) : ""}
-          context={contextOf(msgs, selected)}
-          cost={chats.find((c) => c.id === selected)?.cost_usd ?? 0}
-          rate={rate}
-          agents={agentCount}
-          onAgents={openAgents}
-        />
-      </aside>
-    </div>
+          <StatusLine
+            repo={me ? repoName(me.repo) : ""}
+            context={contextOf(msgs, selected)}
+            cost={chats.find((c) => c.id === selected)?.cost_usd ?? 0}
+            rate={rate}
+            agents={agentCount}
+            onAgents={openAgents}
+          />
+        </aside>
+      </div>
+    </RepoRoot>
   );
 }

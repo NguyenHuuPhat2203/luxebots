@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Glyph, useClock } from "./blocks/Frame";
+import { Glyph, useClock, useRepoRoot } from "./blocks/Frame";
 import JobView from "./JobView";
 import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "./jobrows";
 
@@ -56,7 +56,8 @@ function Row(p: { r: JobRow; now: number; onJump: (row: number) => void }) {
   const { r, now } = p;
   const { head, time } = rowText(r, now);
   const running = r.status === "running";
-  const step = running ? stepText(r.tool, now) : "";
+  const root = useRepoRoot();
+  const step = running ? stepText(r.tool, now, root) : "";
   return (
     <li className={running ? "run" : "over"}>
       <button

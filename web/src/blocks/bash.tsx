@@ -74,7 +74,7 @@ export default function Bash({ b }: { b: Block }) {
           <Bar>Output</Bar>
           <Body>
             {open && r.clip === "tail" && total > out.length && (
-              <div className="ln dim">{KEPT.tail(total - out.length)}</div>
+              <div className="ln blk-dim">{KEPT.tail(total - out.length)}</div>
             )}
             {outShown.length < out.length && (
               <More
@@ -89,7 +89,7 @@ export default function Bash({ b }: { b: Block }) {
       )}
       {b.task && out.length === 0 && (
         <Body>
-          <div className="ln dim">{b.task.text}</div>
+          <div className="ln blk-dim">{b.task.text}</div>
         </Body>
       )}
     </Frame>

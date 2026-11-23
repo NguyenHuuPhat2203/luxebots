@@ -11,8 +11,8 @@
 .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: var(--r-sm); border: 1px solid var(--border2); }
 .thumbs button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); font-size: 12px; }
 .thumbs button:hover:not(:disabled) { color: var(--fg); }
-.bar { order: 2; display: flex; align-items: center; gap: var(--s-1); }
-.bar .tool { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; font-size: 16px; }
+.composer .bar { order: 2; display: flex; align-items: center; gap: var(--s-1); }
+.composer .bar .tool { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; font-size: 16px; }
 .model-pill { position: relative; flex: 1; min-width: 0; }
 .model-pill .pill { height: 28px; padding: 0 var(--s-2); font: var(--t-label) var(--sans); }
 .model-pill .pill span { color: var(--dim); }

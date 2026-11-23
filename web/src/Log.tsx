@@ -62,6 +62,16 @@ function LogBody(p: Props) {
     const el = log.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [items.length, last]);
+  // the log's own height changes when the jobs panel above the composer appears or grows: stay at the end then too
+  useEffect(() => {
+    const el = log.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump` and the index
   useEffect(() => {
     const hit = jump && index.get(jump.id);

@@ -6,12 +6,11 @@ import {
   KEPT,
   linesOf,
   moreHead,
-  pathParts,
   rangeLabel,
   readRange,
   target,
 } from "../blocks.ts";
-import { Body, Err, Frame, Glyph, More, useExpand } from "./Frame";
+import { Body, Err, Frame, Glyph, More, Path, useExpand } from "./Frame";
 
 const FILE = 12; // lines of a file before the fold
 
@@ -44,7 +43,7 @@ export function Code(p: {
       {rows.length < p.lines.length && (
         <More text={moreHead(p.lines.length - rows.length)} onOpen={expand} />
       )}
-      {open && lost > 0 && <div className="ln dim">{KEPT.head(lost)}</div>}
+      {open && lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
     </>
   );
 }
@@ -54,7 +53,6 @@ const pathOf = (b: Block) => target("Read", argsOfBlock(b)) || b.use?.text.split
 /** Read, one file: a frame whose bar names the file and the lines, the code with a gutter. */
 export default function Read({ b }: { b: Block }) {
   const r = inp(b.result);
-  const { dir, name } = pathParts(pathOf(b));
   const range = rangeLabel(readRange(argsOfBlock(b), r));
   const lines = linesOf(b.result?.text ?? "");
   return (
@@ -62,8 +60,7 @@ export default function Read({ b }: { b: Block }) {
       state={b.state}
       head={
         <>
-          Read <span className="dim">{dir}</span>
-          {name}
+          Read <Path path={pathOf(b)} />
           {range}
         </>
       }
@@ -75,7 +72,7 @@ export default function Read({ b }: { b: Block }) {
         </Body>
       ) : r.image ? (
         <Body>
-          <div className="ln dim">(image)</div>
+          <div className="ln blk-dim">(image)</div>
         </Body>
       ) : (
         lines.length > 0 && (
@@ -102,7 +99,7 @@ function Row({ b }: { b: Block }) {
             <Glyph state={b.state} />{" "}
           </>
         )}
-        {pathOf(b)}
+        <Path path={pathOf(b)} />
         {rangeLabel(readRange(argsOfBlock(b), r))}
       </button>
       {open && b.state === "failed" && (
@@ -128,7 +125,7 @@ export function ReadGroupView({ blocks }: { blocks: Block[] }) {
   return (
     <div className="blk plain group">
       <div className="plain-head">
-        <span className="gl tool">*</span> Read ({blocks.length})
+        <span className="gl sym">*</span> Read ({blocks.length})
       </div>
       {blocks.map((b, i) => (
         <div key={b.key} className="tree">

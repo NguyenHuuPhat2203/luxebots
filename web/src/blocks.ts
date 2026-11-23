@@ -255,6 +255,18 @@ export function pathParts(path: string): { dir: string; name: string } {
   return { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
 }
 
+/** `path` from the repo `root` when it lies inside it (`.` for the root itself); any other path as it is. Either kind of
+ *  separator matches on both sides and the rest keeps its own; a Windows root (drive or UNC) ignores case. */
+export function relPath(path: string, root: string): string {
+  const r = root.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (!r) return path;
+  const win = /^([A-Za-z]:|\/\/)/.test(r);
+  const fold = (s: string) => (win ? s.toLowerCase() : s);
+  const p = path.replaceAll("\\", "/");
+  if (fold(p) === fold(r)) return ".";
+  return fold(p).startsWith(`${fold(r)}/`) ? path.slice(r.length + 1) || "." : path;
+}
+
 /** The thing a call is about, as the bar shows it: a path, a pattern, a url, a query; Bash: its description. */
 export function target(tool: string, input: Record<string, unknown>): string {
   const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
@@ -430,17 +442,18 @@ export const KEPT = {
   tail: (n: number) => `… ${n} earlier lines not kept`,
 };
 
-/** A meter's bar: 12 cells, `█` for what is done (none while the total is unknown). */
+/** A meter's bar: 12 cells, `█` for what is done; none while the total is unknown (an empty bar would read as 0 %). */
 export function meterBar(
   done: number,
   total: number | null,
   cells = 12,
-): { on: string; off: string } {
-  const n =
-    total && total > 0 ? Math.max(0, Math.min(cells, Math.round((done / total) * cells))) : 0;
+): { on: string; off: string } | null {
+  if (total === null) return null;
+  const n = total > 0 ? Math.max(0, Math.min(cells, Math.round((done / total) * cells))) : 0;
   return { on: "█".repeat(n), off: "░".repeat(cells - n) };
 }
-export const meterCount = (m: NonNullable<JobView["meter"]>) => `${m.done}/${m.total ?? "?"}`;
+export const meterCount = (m: NonNullable<JobView["meter"]>) =>
+  m.total === null ? String(m.done) : `${m.done}/${m.total}`;
 
 /** What a screen reader is told of a new message: a note, and the developer's finished words and the turn's result. The
  *  model's thinking is a `text` line too, and is never read out. */
@@ -618,3 +631,5 @@ export function domainOf(url: string): string {
 /** How many facts a `recall` found: its lines, none when it said nothing was recorded. */
 export const foundCount = (text: string) =>
   /^nothing recorded/i.test(text.trim()) ? 0 : linesOf(text).filter((l) => l.trim()).length;
+/** A line of a tool's answer without its list bullet (`- ` or `* `): the tree draws its own. */
+export const unbullet = (line: string) => line.replace(/^\s*[-*]\s+/, "");
