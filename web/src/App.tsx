@@ -271,7 +271,11 @@ export default function App(p: { status: StatusBody | null }) {
   const onFollowUp = (d: Draft) => {
     if (!d.text.trim() && d.images.length === 0) return;
     if (busy && !d.text.startsWith("/")) {
-      void deliver(d.text, d.images, selected, { kind: "follow_up", id: crypto.randomUUID() });
+      const m = { id: crypto.randomUUID(), text: d.text, images: d.images };
+      // refused (not logged in, an image too big): `deliver` has said why, and the text goes back to the composer
+      void deliver(m.text, m.images, selected, { kind: "follow_up", id: m.id }).then((ok) => {
+        if (!ok) give([m]);
+      });
     } else onSend(d);
   };
   /** A follow-up, whole, out of the server's queue (Edit, Delete, Alt+Up, Steer now): null when it left already (it was

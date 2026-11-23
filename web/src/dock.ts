@@ -205,6 +205,18 @@ export const gather = (drafts: readonly Queued[]) => ({
   images: drafts.flatMap((d) => d.images),
 });
 
+/** What older pages kept in `localStorage`: a queue per chat (`queue:<chat>`) and the claims of the cards a tab sent
+ *  (`queue-sent:<id>`). The server keeps the queue now, so these are never sent: they are removed, once, at load (a
+ *  card with images can weigh megabytes of the origin's quota). */
+export function dropOldQueues(store: Pick<Storage, "length" | "key" | "removeItem">): void {
+  const old: string[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const key = store.key(i);
+    if (key?.startsWith("queue:") || key?.startsWith("queue-sent:")) old.push(key);
+  }
+  for (const key of old) store.removeItem(key);
+}
+
 // ---- what the chat shows ---------------------------------------------------------------------------------------
 
 /** The lines the human sent in `chat`, oldest first (Up and Down in the composer): a line repeated back to back is one. */

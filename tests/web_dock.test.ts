@@ -11,6 +11,7 @@ import {
   contextOf,
   contextPct,
   contextTip,
+  dropOldQueues,
   dropRead,
   dropSteer,
   EMPTY_QUEUE,
@@ -381,4 +382,23 @@ test("test_a_steer_being_taken_back_is_skipped_by_a_second_alt_up_until_the_requ
       [true, false],
     ],
   );
+});
+
+test("test_the_queues_and_claims_an_older_page_stored_are_removed_and_nothing_else", () => {
+  const kept = new Map([
+    ["queue:web:1f", '[{"id":"a"}]'],
+    ["queue:", "[]"],
+    ["queue-sent:a", "1"],
+    ["chat", "web:1f"],
+    ["view", "chat"],
+  ]);
+  const store = {
+    get length() {
+      return kept.size;
+    },
+    key: (i: number) => [...kept.keys()][i] ?? null,
+    removeItem: (k: string) => void kept.delete(k),
+  };
+  dropOldQueues(store);
+  assert.deepEqual([...kept.keys()], ["chat", "view"]);
 });

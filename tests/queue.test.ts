@@ -8,6 +8,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { type BrainRequest, newBrainResult } from "../src/domain.ts";
 import { FollowUpQueue, type QueueItem } from "../src/queue.ts";
 import { IT } from "../src/roster.ts";
+import type { Project } from "../src/ui/project.ts";
 import type { ChannelMsg, QueueView } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir } from "./helpers.ts";
 import { CHAT } from "./writer.ts";
@@ -211,6 +212,17 @@ async function until(ok: () => boolean, what: string): Promise<void> {
   assert.ok(ok(), `timed out: ${what}`);
 }
 
+/** Resolves with the next `turn` message that ends a turn (`queue.ended` runs in the same call that said it). */
+function endOf(project: Project) {
+  const q = project.channel.subscribe();
+  return (async () => {
+    for (;;) {
+      const m = await q.get();
+      if (m.type === "turn" && !m.running) return m;
+    }
+  })();
+}
+
 async function env(dir = tmpDir(), brain = new Dev()) {
   const { app, project } = personalApp(dir, brain);
   const server = await startServer(app);
@@ -272,7 +284,7 @@ test("test_two_clients_of_the_stream_see_one_queue_and_the_server_sends_one_card
 
     brain.release.resolve(); // "work" ends well: no tab sends anything
     await until(() => brain.turns.includes("one"), "the server sent the first card");
-    await sleep(50);
+    // no sleep: "two" can only start when "one" ends, and "one" waits for its release below
     assert.deepEqual(brain.turns, ["work", "one"]); // one card for the end; "two" waits for "one"
     assert.deepEqual(
       (await queues())[CHAT].follow.map((f) => f.id),
@@ -307,9 +319,10 @@ test("test_a_stopped_turn_pauses_the_queue_and_send_next_runs_it_again", async (
     await send({ text: "work" });
     await brain.began.wait();
     await send({ text: "later", kind: "follow_up", id: "f1" });
+    const ended = endOf(project);
     project.lobby.stop(CHAT); // stopped from somewhere that is not the web's Stop (a chat app's /stop)
     await idle();
-    await sleep(50);
+    await ended; // the `turn` message of the end; the queue heard it in the same call
     assert.deepEqual(brain.turns, ["work"]); // nothing sent on
     assert.deepEqual(await queues(), {
       [CHAT]: { follow: [{ id: "f1", text: "later", images: 0 }], paused: "stopped" },
@@ -346,12 +359,13 @@ test("test_a_failed_turn_pauses_the_queue_and_a_line_of_the_humans_own_that_star
 });
 
 test("test_stop_gives_back_every_card_with_its_images_and_sends_none_of_them", async () => {
-  const { brain, server, send, post, queues, idle } = await env();
+  const { brain, project, server, send, post, queues, idle } = await env();
   try {
     await send({ text: "work" });
     await brain.began.wait();
     await send({ text: "later", kind: "follow_up", id: "f1", images: [PNG] });
     await send({ text: "after", kind: "follow_up", id: "f2" });
+    const ended = endOf(project);
     const stopped = await (await post("/api/lobby/stop", { chat: CHAT })).json();
     assert.deepEqual(stopped, {
       stopped: true,
@@ -362,7 +376,7 @@ test("test_stop_gives_back_every_card_with_its_images_and_sends_none_of_them", a
       ],
     });
     await idle();
-    await sleep(50);
+    await ended; // the `turn` message of the end; the queue heard it in the same call
     assert.deepEqual(brain.turns, ["work"]);
     assert.deepEqual(await queues(), {}); // the end found no queue: nothing paused
   } finally {

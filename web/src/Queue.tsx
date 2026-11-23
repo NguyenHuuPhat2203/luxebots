@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { QueuedMsg, QueueView } from "../../src/wire.ts";
 import {
+  dropOldQueues,
   dropRead,
   dropSteer,
   EMPTY_QUEUE,
@@ -38,6 +39,7 @@ export function useQueues(
     setLocal(ref.current);
     return out;
   }, []);
+  useEffect(() => dropOldQueues(localStorage), []); // cards an older page queued here are never sent now
   const handled = useRef<Record<string, number>>({});
   useEffect(() => {
     for (const [chat, e] of Object.entries(ended)) {
