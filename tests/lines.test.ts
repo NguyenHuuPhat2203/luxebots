@@ -52,6 +52,23 @@ test("test_lines_hide_tool_json_and_repeated_text", () => {
   );
 });
 
+test("test_a_chat_app_gets_a_short_tool_line_and_none_of_the_blocks_long_text_or_thinking", () => {
+  // The log keeps a call's text and result whole for the web blocks; a chat window still sees one line.
+  const tr = (kind: string, k: Msg = {}): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", kind, ...k });
+  const long = "x".repeat(5000);
+  const seq = [
+    tr("delta", { text: "", input: { start: true, thinking: true } }),
+    tr("delta", { text: "secret thoughts", input: { thinking: true } }),
+    tr("text", { text: "secret thoughts, kept", input: { thinking: true, duration_ms: 900 } }),
+    tr("tool_use", { tool: "Bash", text: long, call: "c1" }),
+    tr("tool_result", { text: long, call: "c1", input: { total_lines: 900, clip: "tail" } }),
+    tr("diff", { text: long, call: "c2", input: { file: "a.ts", add: 1, del: 0 } }),
+  ];
+  const out = show(new Lines(new Set()), seq);
+  assert.equal(out, `\n\`⌁ Bash ${"x".repeat(400)}\`\n`);
+});
+
 test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate", () => {
   // omp-style: the chat follows a feature that answers to it (a `state` message says
   // so, no text is read), but each agent of it is two lines (start, finish with

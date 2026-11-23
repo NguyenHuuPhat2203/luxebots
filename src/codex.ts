@@ -9,7 +9,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { abortable, abortError } from "./aio.ts";
-import { Brain, BrainError, resultEvent, runCost, SNIPPET, Unsupported } from "./brain.ts";
+import {
+  Brain,
+  BrainError,
+  clipText,
+  resultEvent,
+  runCost,
+  SNIPPET,
+  Unsupported,
+} from "./brain.ts";
 import { errorText, which } from "./compat.ts";
 import {
   type BrainRequest,
@@ -217,6 +225,8 @@ interface CodexItem {
   arguments?: unknown;
   query?: string;
   changes?: { path?: string }[];
+  result?: { content?: { text?: string }[] } | null;
+  error?: { message?: string } | null;
 }
 
 /** Folds the JSONL events of one run into a result, tracing the visible ones. */
@@ -228,6 +238,7 @@ class Run {
   private done = false;
   private usage: Usage | null = null; // null: no turn completed
   private readonly trace: Trace;
+  private readonly began = new Map<string, number>(); // call -> when its item started (no clock in the item)
   private readonly structured: boolean;
 
   constructor(structured: boolean, trace: Trace | undefined) {
@@ -271,10 +282,22 @@ class Run {
   private item(completed: boolean, item: CodexItem): void {
     const kind = item.type;
     const call = item.id ?? null;
+    const took = (): { duration_ms?: number } => {
+      const t0 = call === null ? undefined : this.began.get(call);
+      if (call !== null) this.began.delete(call);
+      return t0 === undefined ? {} : { duration_ms: Math.round(performance.now() - t0) };
+    };
+    if (!completed && call !== null) this.began.set(call, performance.now());
     if (kind === "agent_message" && completed) {
       this.text = item.text || "";
       if (!this.structured && this.text.trim() !== "") {
         this.trace(newTraceEvent({ kind: "text", text: this.text }));
+      }
+    } else if (kind === "reasoning" && completed) {
+      if ((item.text || "").trim() !== "") {
+        this.trace(
+          newTraceEvent({ kind: "text", text: item.text || "", input: { thinking: true } }),
+        );
       }
     } else if (kind === "command_execution") {
       if (!completed) {
@@ -282,19 +305,31 @@ class Run {
           newTraceEvent({ kind: "tool_use", text: item.command || "", tool: "Bash", call }),
         );
       } else {
-        const bad = item.exit_code != null && item.exit_code !== 0;
-        const out = String(item.aggregated_output || "")
-          .trim()
-          .slice(0, SNIPPET);
+        const { text, ...clip } = clipText(String(item.aggregated_output || "").trim(), "tail");
+        const input = {
+          ...(item.exit_code != null && item.exit_code !== 0 ? { is_error: true } : {}),
+          ...(item.exit_code != null ? { exit_code: item.exit_code } : {}),
+          ...took(),
+          ...clip,
+        };
         this.trace(
           newTraceEvent({
             kind: "tool_result",
-            text: out,
-            input: bad ? { is_error: true } : null,
+            text,
+            input: Object.keys(input).length > 0 ? input : null,
             call,
           }),
         );
       }
+    } else if (kind === "mcp_tool_call" && completed) {
+      const said = (item.result?.content ?? [])
+        .map((p) => p.text ?? "")
+        .filter(Boolean)
+        .join("\n");
+      const failed = item.error != null;
+      const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
+      const input = { ...(failed ? { is_error: true } : {}), ...took(), ...clip };
+      this.trace(newTraceEvent({ kind: "tool_result", text, input, call }));
     } else if (!completed) {
       if (kind === "mcp_tool_call") {
         const tool = `${item.server}.${item.tool}`;

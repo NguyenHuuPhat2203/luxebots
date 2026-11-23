@@ -13,6 +13,8 @@ import {
 } from "../src/domain.ts";
 import { tmpDir, withEnv } from "./helpers.ts";
 
+const inp = (e: TraceEvent | undefined) => (e?.input ?? {}) as Record<string, unknown>;
+
 /** CodexBrain against a fake `codex` script printing JSONL: no network, no real model. */
 const FAKE = `
 const fs = require("node:fs");
@@ -103,18 +105,66 @@ test(
     assert.deepEqual(
       seen.slice(0, -1).map((e) => [e.kind, e.tool, e.text]),
       [
+        ["text", null, "hmm"], // its reasoning, as the thinking it is
         ["tool_use", "Bash", "ls"],
         ["tool_result", null, "boom"],
         ["tool_use", "WebSearch", "q"],
         ["text", null, "answer"],
       ],
     );
-    assert.deepEqual(seen[1].input, { is_error: true });
-    assert.ok(seen[0].call === seen[1].call && seen[1].call === "i1");
+    assert.deepEqual(seen[0].input, { thinking: true });
+    assert.equal(inp(seen[2]).is_error, true);
+    assert.equal(inp(seen[2]).exit_code, 2);
+    assert.equal(typeof inp(seen[2]).duration_ms, "number");
+    assert.ok(seen[1].call === seen[2].call && seen[2].call === "i1");
     const last = seen[seen.length - 1];
     assert.equal(last.kind, "result");
     assert.equal(last.input?.tokens, 107);
     assert.equal(last.input?.is_error, false);
+  }),
+);
+
+test(
+  "test_a_command_keeps_the_end_of_its_output_and_its_exit_code",
+  fixture(async (play, _log, dir) => {
+    const output = Array.from({ length: 100 }, (_, i) => `row ${i + 1}`).join("\n");
+    const brain = play(
+      THREAD,
+      item("command_execution", false, { command: "ls" }),
+      item("command_execution", true, { command: "ls", aggregated_output: output, exit_code: 0 }),
+      DONE,
+    );
+    const seen: TraceEvent[] = [];
+    await brain.run(req(dir), (e) => seen.push(e));
+    const done = seen.find((e) => e.kind === "tool_result");
+    const kept = (done?.text ?? "").split("\n");
+    assert.equal(kept.length, 40);
+    assert.equal(kept[0], "row 61");
+    assert.equal(kept.at(-1), "row 100");
+    assert.equal(inp(done).exit_code, 0);
+    assert.equal(inp(done).total_lines, 100);
+    assert.equal(inp(done).clip, "tail");
+    assert.ok(!("is_error" in (done?.input ?? {})));
+  }),
+);
+
+test(
+  "test_an_mcp_call_has_a_result_when_it_ends",
+  fixture(async (play, _log, dir) => {
+    const call = { server: "mem", tool: "recall", arguments: { q: "x" } };
+    const brain = play(
+      THREAD,
+      item("mcp_tool_call", false, call),
+      item("mcp_tool_call", true, { ...call, result: { content: [{ text: "found 2" }] } }),
+      item("mcp_tool_call", true, { ...call, result: null, error: { message: "denied" } }),
+      DONE,
+    );
+    const seen: TraceEvent[] = [];
+    await brain.run(req(dir), (e) => seen.push(e));
+    const [ok, failed] = seen.filter((e) => e.kind === "tool_result");
+    assert.deepEqual([ok?.text, ok?.call], ["found 2", "i1"]);
+    assert.equal(typeof inp(ok).duration_ms, "number");
+    assert.deepEqual([failed?.text, inp(failed).is_error], ["denied", true]);
   }),
 );
 

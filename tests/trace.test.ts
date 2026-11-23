@@ -271,6 +271,27 @@ test("test_a_resumed_session_is_charged_and_budgeted_for_this_run_only", async (
   assert.ok(close(asked[1]?.maxBudgetUsd as number, 2.04));
 });
 
+test("test_a_run_remembers_its_calls_so_a_result_knows_its_tool_and_how_long_it_ran", async () => {
+  const query = fakeQuery(async function* () {
+    yield assistant(
+      [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "npm test" } }],
+      "m1",
+    );
+    // (real elapsed time is not asserted: only that the run remembered the call)
+    const out = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join("\n");
+    yield userMessage([toolResult("b1", out)], { stdout: out, stderr: "", interrupted: false });
+    yield resultMessage({});
+  });
+  const rows: TraceEvent[] = [];
+  const ask = newBrainRequest({ system_prompt: "", instruction: "hi", cwd: tmpDir() });
+  await new ClaudeBrain({ query }).run(ask, (e) => rows.push(e));
+  const done = rows.find((e) => e.kind === "tool_result");
+  assert.equal(done?.call, "b1");
+  const got = (done?.input ?? {}) as Record<string, unknown>;
+  assert.equal(typeof got.duration_ms, "number");
+  assert.ok(done?.text.endsWith("row 60") && got.clip === "tail"); // Bash: its end
+});
+
 test("test_follow_ups_stream_in_after_the_instruction_until_the_runs_result", async () => {
   const sent: SDKUserMessage[] = [];
   const query = fakeQuery(async function* ({ prompt }) {
@@ -337,7 +358,7 @@ test("rate_limit_and_task_messages_keep_the_field_names_hrstcrew_wrote", () => {
   });
   const [t] = events(task);
   assert.equal(t?.kind, "task");
-  assert.equal(t?.text, "reviewing");
+  assert.equal(t?.text, "the SDK's own progress summary"); // over the description
   assert.equal(t?.call, "call1");
   assert.deepEqual(t?.input, {
     status: "running",

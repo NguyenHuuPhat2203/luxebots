@@ -1,4 +1,5 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
+import { SNIPPET } from "../brain.ts";
 import { fixed } from "../compat.ts";
 import type { AskMsg, ChannelMsg, TraceInput } from "../wire.ts";
 
@@ -112,14 +113,18 @@ export class Lines {
       const flags = msg.input ?? {};
       if (flags.json) return null; // a tool call's arguments
       if (flags.start) return this.open && (msg.tool ?? null) === null ? "\n" : null; // new block
+      if (flags.thinking) return null; // the model's thinking is for the web UI
       this.streamed = true;
       return msg.text ?? null;
     }
+    if (kind === "text" && msg.input?.thinking) return null;
     const streamed = this.streamed;
     this.streamed = false;
     if (kind === "text") return streamed ? null : `\n${msg.text}\n`;
     if (kind === "tool_use") {
-      return this.drawn.has(msg.tool ?? "") ? null : `\n\`⌁ ${msg.tool} ${msg.text}\`\n`;
+      // the log keeps a call's text whole; a chat app gets a line of it
+      const text = (msg.text ?? "").slice(0, SNIPPET);
+      return this.drawn.has(msg.tool ?? "") ? null : `\n\`⌁ ${msg.tool} ${text}\`\n`;
     }
     if (kind === "result") return `\n\n_${msg.role} · ${msg.text}_\n`;
     return null;

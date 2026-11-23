@@ -39,6 +39,40 @@ export abstract class Brain {
 /** How much of a tool's output or input a trace line carries. */
 export const SNIPPET = 400;
 
+/** What the log keeps of one tool result, unless its kind says otherwise: 40 lines or 8 KB. */
+export const KEEP_LINES = 40;
+export const KEEP_BYTES = 8 * 1024;
+
+/**
+ * `text` cut to `lines` lines and `bytes` characters, from its `head` or its `tail` end. `total_lines`
+ * and `clip` are set only when something was cut; a single line longer than `bytes` is cut inside.
+ */
+export function clipText(
+  text: string,
+  clip: "head" | "tail",
+  lines = KEEP_LINES,
+  bytes = KEEP_BYTES,
+): { text: string; total_lines?: number; clip?: "head" | "tail" } {
+  const all = text.split("\n");
+  if (all[all.length - 1] === "") all.pop();
+  if (all.length <= lines && text.length <= bytes) return { text };
+  const kept: string[] = [];
+  let size = 0;
+  for (let i = 0; i < all.length && kept.length < lines; i++) {
+    const line = clip === "head" ? all[i] : all[all.length - 1 - i];
+    if (line === undefined) break;
+    const room = bytes - size - (kept.length > 0 ? 1 : 0);
+    if (line.length > room) {
+      if (kept.length === 0) kept.push(clip === "head" ? line.slice(0, bytes) : line.slice(-bytes));
+      break;
+    }
+    kept.push(line);
+    size += line.length + (kept.length > 1 ? 1 : 0);
+  }
+  if (clip === "tail") kept.reverse();
+  return { text: kept.join("\n"), total_lines: all.length, clip };
+}
+
 /** Scripted brain for tests: returns results in order, records every request. */
 export class FakeBrain extends Brain {
   private readonly results: BrainResult[];
