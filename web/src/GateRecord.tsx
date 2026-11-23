@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { Shots } from "../../src/wire.ts";
 
@@ -47,12 +47,31 @@ export function GateShots({ seen }: { seen: Shots }) {
   );
 }
 
-/** A gate slip in the transcript: what was asked, as a record; the live slip (AskCard) is where it is signed. */
-export default function GateRecord(p: { gate: string; text: string; data?: object | null }) {
+/** A gate slip in the transcript, as a receipt: what was asked, dimmed and cut to a few lines until opened; the live slip
+ *  (AskCard) is where it is signed. */
+export default function GateRecord(p: {
+  gate: string;
+  text: string;
+  data?: object | null;
+  id?: number;
+}) {
+  const [open, setOpen] = useState(false);
   const seen = shotsOf(p.gate, p.data);
+  const long = p.text.length > 360 || p.text.split("\n").length > 7;
   return (
-    <div className="ask off">
-      <GateHead gate={p.gate} />
+    <div className={open ? "ask off record open" : "ask off record"} data-row={p.id}>
+      <GateHead gate={p.gate}>
+        {long && (
+          <button
+            type="button"
+            className="edit"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Show less" : "Show all"}
+          </button>
+        )}
+      </GateHead>
       <pre className="ask-text">{p.text}</pre>
       {seen && <GateShots seen={seen} />}
     </div>

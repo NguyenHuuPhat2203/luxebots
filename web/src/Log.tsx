@@ -1,10 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Activity from "./Activity";
 import AgentCard from "./AgentCard";
-import type { ChatView } from "./feed";
+import { type ChatView, groupEntries, isGroup, turnRunning } from "./feed";
 import FeatureRun from "./FeatureRun";
 import GateRecord from "./GateRecord";
+import Icon from "./Icon";
+import Rail from "./Rail";
 import { linkify, type Subscribe } from "./shared";
-import Transcript from "./Transcript";
+import Transcript, { Prose } from "./Transcript";
 import type { ChannelMsg } from "../../src/wire.ts";
 import { FEEDS } from "./types";
 import "./transcript.css";
@@ -17,22 +20,41 @@ const spoken = (m: ChannelMsg) =>
       ? `${m.role}: ${m.text}`
       : undefined;
 
-/** The open chat's transcript, one element per item (App keys it by chat, so a chat switch starts it afresh). It keeps to the
- *  bottom while new lines arrive, unless the human scrolled up; a line the human just sent brings it back to the bottom.
- *  `jump` (a search hit's row id) scrolls to that line and flashes it once the line is on screen (collapsed cards have
- *  none), then calls `onJumped`. The live region says the messages of `chat` that `subscribe` brings (the stream, and
- *  this page's own notes): history never goes through it, so it is never read out. */
+/** A note that reports a failure is drawn in the danger colour. */
+const FAILURE = /\b(error|failed|failure|could not|cannot|denied|unauthori[sz]ed)\b/i;
+
+/** The open chat's transcript, one element per entry (App keys it by chat, so a chat switch starts it afresh): prose, the
+ *  human's bubbles, groups of steps (`groupEntries`), cards. It keeps to the bottom while new lines arrive, unless the human
+ *  scrolled up; a line the human just sent brings it back to the bottom. `jump` (a row id from a search hit or the running
+ *  strip) scrolls to that line and flashes it once the line is on screen, then calls `onJumped`: a row inside a group lands
+ *  on the group, which opens; a row inside a collapsed card has no element. The live group is the last one of a running turn:
+ *  `running` says it, else the lines do (no top-level `result` after the last human line) unless a live `turn` message
+ *  ended the turn (a stopped turn leaves no `result`). The live region says the messages of `chat` that `subscribe` brings
+ *  (the stream, and this page's own notes): history never goes through it, so it is never read out. */
 export default function Log(
   p: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & {
     chat: string;
     subscribe: Subscribe;
     jump: { id: number } | null;
     onJumped: () => void;
+    running?: boolean;
   },
 ) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const { items, jump, onJumped } = p;
+  const entries = useMemo(() => groupEntries(items), [items]);
+  const groupOf = useMemo(
+    () =>
+      new Map(
+        entries.flatMap((e) =>
+          isGroup(e) ? e.rows.map((r) => [r.id, e.rows[0].id] as const) : [],
+        ),
+      ),
+    [entries],
+  );
+  const [ended, setEnded] = useState(false); // a live `turn` message said the turn is over
+  const running = p.running ?? (turnRunning(items) && !ended);
   const last = items[items.length - 1];
   // biome-ignore lint/correctness/useExhaustiveDependencies: the transcript growing, or its last line changing, is the trigger; the effect reads neither
   useLayoutEffect(() => {
@@ -40,9 +62,11 @@ export default function Log(
     const el = log.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [items.length, last]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump`
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump` and the groups
   useEffect(() => {
-    const el = jump && log.current?.querySelector<HTMLElement>(`:scope > [data-row="${jump.id}"]`);
+    const row = jump && (groupOf.get(jump.id) ?? jump.id);
+    const el =
+      row !== undefined && log.current?.querySelector<HTMLElement>(`:scope > [data-row="${row}"]`);
     if (!el) return;
     stick.current = false;
     el.scrollIntoView({ block: "center" });
@@ -50,56 +74,118 @@ export default function Log(
     setTimeout(() => el.classList.remove("flash"), 1600);
     onJumped();
   }, [jump, items.length]);
+  const go = (id: number) => {
+    const el = log.current?.querySelector<HTMLElement>(`:scope > [data-row="${id}"]`);
+    if (!el) return;
+    stick.current = false;
+    el.scrollIntoView({ block: "start" });
+  };
   const [said, setSaid] = useState({ text: "", n: 0 }); // `n` counts arrivals: the same text twice still changes what the region holds
   const { chat, subscribe } = p;
   useEffect(
     () =>
       subscribe((m) => {
-        const text = m.feature_id === chat ? spoken(m) : undefined;
+        if (m.feature_id !== chat) return;
+        if (m.type === "turn") setEnded(!m.running);
+        const text = spoken(m);
         if (text) setSaid((s) => ({ text: text.slice(0, 300), n: s.n + 1 }));
       }),
     [subscribe, chat],
   );
+  const humans = entries.flatMap((e) =>
+    !("rows" in e) && e.type === "human" && e.id !== undefined
+      ? [
+          {
+            id: e.id,
+            text: e.text
+              .trim()
+              .split(/(?<=[.!?])\s|\n/)[0]
+              .slice(0, 120),
+          },
+        ]
+      : [],
+  );
+  let speaker = ""; // the role whose prose heads the stretch being drawn: only the first prose of a stretch shows the avatar
   return (
     <>
-      <div
-        className="log"
-        ref={log}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-      >
-        {items.map((m, i) =>
-          "rows" in m ? (
-            <FeatureRun key={m.key} run={m} slips={p.slips} />
-          ) : m.type === "trace" && m.kind === "tool_use" && m.tool === "Agent" && m.call ? (
-            <AgentCard
-              key={m.id ?? m.call}
-              call={m}
-              steps={p.steps.get(m.call) ?? []}
-              task={p.tasks.get(m.call)}
-              result={p.results.get(m.call)}
-            />
-          ) : m.type === "trace" ? (
-            <Transcript key={m.id ?? `live${i}`} m={m} />
-          ) : m.type === "ask" ? (
-            <GateRecord key={m.id ?? i} gate={m.gate} text={m.text} data={m.data} />
-          ) : m.type === "human" ? (
-            <div key={m.id ?? i} className="line human" data-row={m.id}>
-              ▶ <b>you</b> {m.told && <span className="told">while it works</span>}
-              {m.text}
-            </div>
-          ) : m.type === "notify" ? (
-            <div
-              key={m.id ?? i}
-              className={FEEDS.includes(m.feature_id) ? "line note mail" : "line note"}
-              data-row={m.id}
-            >
-              • {linkify(m.text)}
-            </div>
-          ) : null,
-        )}
+      <div className="log-wrap">
+        <div
+          className="log"
+          ref={log}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          }}
+        >
+          {entries.map((m, i) => {
+            if (isGroup(m)) {
+              return (
+                <Activity
+                  key={m.key}
+                  group={m}
+                  live={running && i === entries.length - 1}
+                  reveal={
+                    jump && m.rows[0].id !== undefined && groupOf.get(jump.id) === m.rows[0].id
+                      ? jump.id
+                      : undefined
+                  }
+                />
+              );
+            }
+            if ("rows" in m) {
+              speaker = "";
+              return <FeatureRun key={m.key} run={m} slips={p.slips} />;
+            }
+            if (m.type === "trace") {
+              if (m.kind === "tool_use" && m.tool === "Agent" && m.call) {
+                return (
+                  <AgentCard
+                    key={m.id ?? m.call}
+                    call={m}
+                    steps={p.steps.get(m.call) ?? []}
+                    task={p.tasks.get(m.call)}
+                    result={p.results.get(m.call)}
+                  />
+                );
+              }
+              if (m.kind === "text" || (m.kind === "delta" && !m.tool)) {
+                const head = speaker !== m.role;
+                speaker = m.role;
+                return <Prose key={m.id ?? `live${i}`} m={m} head={head} />;
+              }
+              return <Transcript key={m.id ?? `live${i}`} m={m} />;
+            }
+            speaker = "";
+            if (m.type === "ask") {
+              return (
+                <GateRecord key={m.id ?? i} id={m.id} gate={m.gate} text={m.text} data={m.data} />
+              );
+            }
+            if (m.type === "human") {
+              return (
+                <div key={m.id ?? i} className="human" data-row={m.id}>
+                  <div className="bubble">{m.text}</div>
+                  {m.told && <div className="told">steered into the running turn</div>}
+                </div>
+              );
+            }
+            if (m.type === "notify") {
+              const bad = FAILURE.test(m.text);
+              return (
+                <div
+                  key={m.id ?? i}
+                  className={`line sys${FEEDS.includes(m.feature_id) ? " mail" : ""}${bad ? " err" : ""}`}
+                  data-row={m.id}
+                >
+                  <Icon name={bad ? "triangle-alert" : "circle-dot"} />
+                  <span>{linkify(m.text)}</span>
+                </div>
+              );
+            }
+            return null;
+          })}
+        </div>
+        <Rail log={log} humans={humans} onGo={go} />
       </div>
       <p className="sr-only" role="status">
         {said.text}

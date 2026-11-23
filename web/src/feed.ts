@@ -199,7 +199,7 @@ export const ownedFeatures = (features: readonly FeatureSummary[], chat: string)
 /** The line a gate's text may end with: the memory kept if the human approves (`PENDING_HEAD` of src/memory/model.ts, which a test compares). */
 export const PENDING_HEAD = "Memory (kept if you approve):";
 
-type Item = ChannelMsg | Run;
+export type Item = ChannelMsg | Run;
 /** What the open chat shows, read off the transcript (`chatView`):
  *  - `asks`: the live slip of every feature waiting at a gate, whichever chat is open;
  *  - `items`: the chat's lines in order, with each feature run of this chat slotted in by row id;
@@ -388,4 +388,146 @@ export function bellRows(p: {
         ),
     ],
   };
+}
+
+/** A stretch of tool steps between two pieces of prose, drawn as one "Worked for…" row. */
+export type Group = { type: "group"; key: string; rows: Trace[] };
+/** What the transcript draws, in order: an item, or a group of steps. */
+export type Entry = Item | Group;
+export const isGroup = (e: Entry): e is Group => "type" in e && e.type === "group";
+
+/** A top-level step that belongs to a group: a tool call (not an `Agent` call, which is a card), its result or diff, a
+ *  progress line, or a tool call still streaming in. */
+const STEP: Record<string, true> = { tool_use: true, tool_result: true, diff: true, task: true };
+const isStep = (m: Trace) =>
+  !m.parent &&
+  (m.kind === "delta" ? !!m.tool : STEP[m.kind] === true) &&
+  !(m.kind === "tool_use" && m.tool === "Agent" && m.call);
+
+/** The items the transcript shows, with each run of consecutive steps made one `Group`; what no row shows (`state`,
+ *  `turn`, quota lines…) is left out, so it never splits a group. */
+export function groupEntries(items: readonly Item[]): Entry[] {
+  const out: Entry[] = [];
+  for (const m of items) {
+    if (!("rows" in m)) {
+      const shows =
+        m.type === "human" || m.type === "notify" || m.type === "ask" || m.type === "trace";
+      if (!shows || (m.type === "trace" && m.kind === "rate_limit")) continue;
+      if (m.type === "trace" && isStep(m)) {
+        const g = out.at(-1);
+        if (g && isGroup(g)) g.rows.push(m);
+        else out.push({ type: "group", key: `g${m.id ?? "live"}`, rows: [m] });
+        continue;
+      }
+    }
+    out.push(m);
+  }
+  return out;
+}
+
+/** Whether the chat's turn is still running as its lines tell: after the last `human` line there are traces and no
+ *  top-level `result` (a stopped turn leaves none, so the live `turn` message may overrule this). */
+export function turnRunning(items: readonly Item[]): boolean {
+  const at = items.findLastIndex((m) => !("rows" in m) && m.type === "human");
+  if (at < 0) return false;
+  let seen = false;
+  for (const m of items.slice(at + 1)) {
+    if ("rows" in m || m.type !== "trace" || m.kind === "rate_limit") continue;
+    if (m.kind === "result") return false;
+    seen = true;
+  }
+  return seen;
+}
+
+const EDITS: Record<string, true> = {
+  Edit: true,
+  Write: true,
+  MultiEdit: true,
+  NotebookEdit: true,
+  FileChange: true,
+};
+const VERB: Record<string, string> = {
+  Bash: "Running",
+  Read: "Reading",
+  Edit: "Editing",
+  Write: "Writing",
+  MultiEdit: "Editing",
+  NotebookEdit: "Editing",
+  FileChange: "Editing",
+  Grep: "Searching",
+  Glob: "Searching",
+  WebSearch: "Searching",
+  WebFetch: "Fetching",
+  Agent: "Delegating",
+};
+
+/** What a step is doing, as the live row says it: `Running npm test`, `Reading src/a.ts`, `Updating the checklist`. */
+export function stepLabel(tool: string | null | undefined, text: string): string {
+  if (tool === "TodoWrite") return "Updating the checklist";
+  const what = text.split("\n")[0].trim();
+  return `${VERB[tool ?? ""] ?? `Running ${tool ?? "a tool"}`} ${what}`.trim();
+}
+
+/** `file +N −M` of a diff: its file (the `+++` line, `b/` dropped) and the lines it adds and removes. */
+export function diffStat(text: string): { file: string; add: number; del: number } {
+  let file = "";
+  let add = 0;
+  let del = 0;
+  for (const l of text.split("\n")) {
+    if (l.startsWith("+++")) file = l.slice(3).trim().replace(/^b\//, "");
+    else if (l.startsWith("---")) file ||= l.slice(3).trim().replace(/^a\//, "");
+    else if (l.startsWith("+")) add++;
+    else if (l.startsWith("-")) del++;
+  }
+  return { file: file === "/dev/null" ? "" : file, add, del };
+}
+
+/** A chip of a group's summary: a file edited or a command run. */
+export type Chip = { icon: "file-pen" | "terminal"; label: string; title: string };
+const CHIP_MAX = 3;
+const tail = (path: string) => path.split(/[\\/]/).at(-1) || path;
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** What a group did, for its collapsed row: its step count, its length in seconds (`at` of the last row minus the first;
+ *  unknown for a log without `at`), up to three chips (files edited, then commands run) and how many chips did not fit. */
+export function groupSummary(rows: readonly Trace[]) {
+  const files = new Map<string, Chip>();
+  const cmds = new Map<string, Chip>();
+  let calls = 0;
+  for (const m of rows) {
+    if (m.kind === "tool_use") {
+      calls++;
+      const input = (m.input ?? {}) as Record<string, unknown>;
+      if (EDITS[m.tool ?? ""]) {
+        const path = String(input.file_path ?? input.notebook_path ?? m.text).split("\n")[0];
+        if (path)
+          files.set(tail(path), { icon: "file-pen", label: clip(tail(path), 28), title: path });
+      } else if (m.tool === "Bash") {
+        const cmd = String(input.command ?? m.text)
+          .split("\n")[0]
+          .trim();
+        if (cmd) cmds.set(cmd, { icon: "terminal", label: clip(cmd, 28), title: cmd });
+      }
+    } else if (m.kind === "diff") {
+      const { file } = diffStat(m.text);
+      if (file && !files.has(tail(file)))
+        files.set(tail(file), { icon: "file-pen", label: clip(tail(file), 28), title: file });
+    }
+  }
+  const chips = [...files.values(), ...cmds.values()];
+  const first = rows[0]?.at;
+  const last = rows.at(-1)?.at;
+  return {
+    steps: calls || rows.length,
+    secs: first !== undefined && last !== undefined ? last - first : undefined,
+    chips: chips.slice(0, CHIP_MAX),
+    more: Math.max(0, chips.length - CHIP_MAX),
+  };
+}
+
+/** The collapsed row's words: `Worked for 48s`, or `7 steps` when the group has no length (an old log, or one second). */
+export function workedLabel(s: { steps: number; secs?: number }): string {
+  return s.secs !== undefined && s.secs >= 1
+    ? `Worked for ${fmtSecs(s.secs * 1000)}`
+    : `${s.steps} ${s.steps === 1 ? "step" : "steps"}`;
 }

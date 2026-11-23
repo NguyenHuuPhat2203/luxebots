@@ -1,20 +1,31 @@
 import { memo, useState } from "react";
-import { agentInput, agentName, subagentState, taskInput } from "./feed";
+import Avatar from "./Avatar";
+import { agentInput, agentName, fmtSecs, subagentState, taskInput } from "./feed";
 import Icon from "./Icon";
 import Transcript from "./Transcript";
 import type { Trace } from "./types";
+import { useNow } from "./useNow";
 
 /** One `Agent` tool call = one spawned subagent. `steps` ran inside it (`parent === call`),
  *  `task` is the CLI's latest progress/summary line, `result` the tool_result. Background
- *  agents return an ack (input.async) at once: then only a terminal `task` ends the card. */
+ *  agents return an ack (input.async) at once: then only a terminal `task` ends the card.
+ *  A compact row (avatar, name, state mark, time, the step in progress); it opens into its steps. */
 function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trace }) {
   const [open, setOpen] = useState(false);
+  const [t0] = useState(Date.now);
   const input = agentInput(p.call);
   const name = agentName(p.call);
   const status = taskInput(p.task);
   const state = subagentState(p.task, p.result);
   const done = state !== "running";
   const failed = state === "failed";
+  const now = useNow(!done);
+  const from = p.call.at ? p.call.at * 1000 : t0;
+  const took =
+    status.duration_ms ??
+    (p.call.at && (p.task?.at ?? p.result?.at)
+      ? ((p.task?.at ?? p.result?.at ?? 0) - p.call.at) * 1000
+      : undefined);
   const summary = done
     ? ((status.status === "completed" ? p.task?.text : p.result?.text) ?? "")
     : "";
@@ -28,19 +39,28 @@ function AgentCard(p: { call: Trace; steps: Trace[]; task?: Trace; result?: Trac
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <span className={`avatar r-${name}`}>{name.slice(0, 2)}</span>
-        <b>{name}</b>
+        <Avatar name={name} />
+        <b className={`r-${name}`}>{name}</b>
         <span className="agent-desc">{input.description}</span>
         <span className="agent-status">
           {done ? (
             <>
-              <Icon name={failed ? "x" : "check"} /> {failed ? status.status : "done"},{" "}
-              {steps.length} steps
+              <span className={failed ? "mark failed" : "mark done"}>
+                <Icon name={failed ? "circle-x" : "circle-check"} />
+              </span>
+              {failed ? status.status : "done"}
+              <span>{steps.length} steps</span>
+              {took !== undefined && <span>{fmtSecs(took)}</span>}
             </>
           ) : (
             <>
-              <span className="dot" />
-              {p.task?.text && p.task.input && status.last_tool ? p.task.text : "thinking…"}
+              <span className="spin">
+                <Icon name="loader-circle" />
+              </span>
+              <span className="agent-now">
+                {p.task?.text && p.task.input && status.last_tool ? p.task.text : "thinking…"}
+              </span>
+              <span>{fmtSecs(now - from)}</span>
             </>
           )}
         </span>

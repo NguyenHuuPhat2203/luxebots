@@ -1,48 +1,51 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useState } from "react";
+import Avatar from "./Avatar";
 import { fmtSecs, type Run, resultInput } from "./feed";
 import Icon from "./Icon";
 import Transcript from "./Transcript";
+import { useNow } from "./useNow";
 
 /** One agent run on a feature channel: compact header, live preview while running, steps on expand.
  *  `slips` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
 function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
   const [open, setOpen] = useState(false);
-  const [t0] = useState(Date.now());
-  const [now, setNow] = useState(t0);
+  const [t0] = useState(Date.now);
   const result = run.rows.findLast((m) => m.kind === "result");
-  useEffect(() => {
-    if (result) return;
-    const i = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(i);
-  }, [result]);
+  const now = useNow(!result);
+  const from = run.rows[0]?.at ? run.rows[0].at * 1000 : t0;
   const info = resultInput(result);
   const failed = !!info.is_error;
   const tools = run.rows.filter((m) => m.kind === "tool_use").length;
   const live = run.rows.findLast((m) => m.kind === "tool_use");
   const lines = run.rows.filter((m) => !(m.kind === "result" && slips.has(m.text)));
   return (
-    <div className={`agent ${result ? (failed ? "failed" : "done") : "running"}`}>
+    <div className={`agent ${result ? (failed ? "failed" : "done") : "running"}`} data-row={run.at}>
       <button
         type="button"
         className="agent-head"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <span className={`avatar r-${run.role}`}>{run.role.slice(0, 2)}</span>
+        <Avatar name={run.role} />
         <b className={`r-${run.role}`}>{run.role}</b>
-        <span className="agent-desc">· {run.fid}</span>
+        <span className="agent-desc">{run.fid}</span>
         <span className="agent-status">
           {result ? (
             <>
-              <Icon name={failed ? "x" : "check"} />
-              &nbsp;{tools} tools
-              {info.cost_usd != null && ` · $${info.cost_usd.toFixed(2)}`}
-              {info.duration_ms != null && ` · ${fmtSecs(info.duration_ms)}`}
+              <span className={failed ? "mark failed" : "mark done"}>
+                <Icon name={failed ? "circle-x" : "circle-check"} />
+              </span>
+              <span>{tools} tools</span>
+              {info.cost_usd != null && <span>${info.cost_usd.toFixed(2)}</span>}
+              {info.duration_ms != null && <span>{fmtSecs(info.duration_ms)}</span>}
             </>
           ) : (
             <>
-              <span className="dot" />
-              {tools} tools · {fmtSecs(now - t0)}
+              <span className="spin">
+                <Icon name="loader-circle" />
+              </span>
+              <span>{tools} tools</span>
+              <span>{fmtSecs(now - from)}</span>
             </>
           )}
         </span>
