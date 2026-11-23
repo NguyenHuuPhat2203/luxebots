@@ -8,6 +8,7 @@ import {
   composerKey,
   deniesOnSend,
   isStop,
+  isTyping,
   joinDraft,
   KEYS,
   type KeyEvent,
@@ -189,6 +190,12 @@ test("test_images_alone_can_be_sent_and_the_button_is_stop_only_when_the_input_i
   // a tool call waits: Enter with only images sends (the deny); Ctrl+Enter with nothing at all approves
   assert.equal(composerKey(press("Enter"), waits(ARM_MS, { empty: false })), "send");
   assert.equal(composerKey(press("Enter", { ctrlKey: true }), waits(ARM_MS)), "approve");
+});
+
+test("test_pasted_images_alone_count_as_the_human_writing", () => {
+  assert.equal(isTyping("", 0), false);
+  assert.equal(isTyping("", 1), true);
+  assert.equal(isTyping("a", 0), true);
 });
 
 test("test_the_sheet_says_cmd_enter_works_like_ctrl_enter_and_that_the_first_half_second_holds_enter_and_ctrl_enter_with_text", () => {

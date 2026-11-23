@@ -11,6 +11,7 @@ import {
   IMAGE_LIMITS,
   IMAGE_TYPES,
   isStop,
+  isTyping,
   joinDraft,
   keepClosed,
   replaceAt,
@@ -73,7 +74,7 @@ export default function Composer(p: {
   onApprove: (approved: boolean) => void; // the waiting tool call: Ctrl+Enter, Esc
   onStop: () => void; // Esc (nothing open) or the Stop button, while busy
   onOpen: (ui: Opens, text: string) => void;
-  onTyping: (typing: boolean) => void; // there is text in the input (was onBusy)
+  onTyping: (typing: boolean) => void; // there is text or an image in the input (was onBusy)
 }) {
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
@@ -95,7 +96,7 @@ export default function Composer(p: {
   const [commands, setCommands] = useState<CommandRow[]>([]);
   useEffect(() => void loadCommands(setCommands), []);
   const { onTyping, refill } = p;
-  useEffect(() => onTyping(text !== ""), [text, onTyping]);
+  useEffect(() => onTyping(isTyping(text, images.length)), [text, images.length, onTyping]);
   useEffect(() => {
     if (!refill) return;
     const el = input.current;

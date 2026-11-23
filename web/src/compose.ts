@@ -115,6 +115,9 @@ export const canSend = (text: string, images: number) => text.trim() !== "" || i
 export const isStop = (busy: boolean, text: string, images: number) =>
   busy && text === "" && images === 0;
 
+/** Whether the human is writing: any text (even blank) or an image is in the input. */
+export const isTyping = (text: string, images: number) => text !== "" || images > 0;
+
 /** Two drafts as one: what came back, then what is typed (a blank line between, none when either is empty). */
 export const joinDraft = (restored: string, typed: string) =>
   restored && typed ? `${restored}\n\n${typed}` : restored || typed;
