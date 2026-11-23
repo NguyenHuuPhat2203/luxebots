@@ -80,7 +80,7 @@ export class Stage {
     el.append(this.renderer.domElement, this.labels);
     this.camera.position.copy(AT).add(FROM);
     this.controls.target.copy(AT);
-    this.controls.maxPolarAngle = Math.PI / 2.15; // never under the lawn
+    this.controls.maxPolarAngle = Math.PI / 2.15; // never under the roof deck
     this.controls.minDistance = 6;
     this.controls.maxDistance = 90;
     this.controls.enableDamping = !still; // damping is a tween
