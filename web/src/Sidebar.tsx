@@ -1,13 +1,12 @@
 import { type ReactNode, useState } from "react";
 import { call, post } from "./api";
-import { quotaText } from "./shared";
 import ThemeToggle from "./ThemeToggle";
-import type { RateLimit } from "../../src/wire.ts";
 import type { Me } from "./types";
 
 /** Head of the chat panel: the wordmark, the `children` (the popovers and buttons App puts in the top row: search, the
- *  agents' memory, the chat apps, the settings, the bell), the theme switch, who is signed in, the repo picker and the quota. */
-export default function Sidebar(p: { me: Me | null; rate: RateLimit | null; children: ReactNode }) {
+ *  agents' memory, the chat apps, the settings, the bell), the theme switch, who is signed in and the repo picker.
+ *  The quota is in the status line under the composer. */
+export default function Sidebar(p: { me: Me | null; children: ReactNode }) {
   const [refused, setRefused] = useState(""); // why the server kept the repo (an unknown workspace)
   const switchRepo = async (repo: string) => {
     const r = await post("/api/project", { repo });
@@ -49,26 +48,6 @@ export default function Sidebar(p: { me: Me | null; rate: RateLimit | null; chil
         <p className="note" role="alert">
           {refused}
         </p>
-      )}
-      {p.rate && (
-        <div
-          className={`quota q-${p.rate.status}`}
-          title={
-            p.rate.resets_at
-              ? `Resets ${new Date(p.rate.resets_at * 1000).toLocaleTimeString()}`
-              : ""
-          }
-        >
-          <span>Quota, {p.rate.type?.replaceAll("_", " ")}</span>
-          <span>{quotaText(p.rate)}</span>
-          <div className="bar">
-            <div
-              style={{
-                width: `${Math.round((p.rate.utilization ?? (p.rate.status === "rejected" ? 1 : 0)) * 100)}%`,
-              }}
-            />
-          </div>
-        </div>
       )}
     </header>
   );

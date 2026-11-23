@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
+import { abort, applyTurns, begin, NO_TURNS, resync, seed, type Turns } from "./dock";
 import { call } from "./api";
 import type {
   ChannelMsg,
@@ -17,7 +18,9 @@ import { FEEDS, type Me } from "./types";
  *  bell's `notes` (their dated lines, oldest first). `subscribe` hands out the raw stream for views that need
  *  every event as it came (the office animates tool calls the transcript merges in place, the chat's live region speaks
  *  them); history never goes through it. `notify` adds a line only this page sees (a 409 from the server) and tells the
- *  same listeners. */
+ *  same listeners. `turns` is which chats run a turn and how each one's last turn ended (the stream's `turn` messages,
+ *  no lines of any transcript; `GET /api/chats` for the chats it has not spoken of, and again after the stream
+ *  reconnects); `begin` says a chat starts a turn before the server does, `abort` takes it back when the send failed. */
 export function useFeed(status: StatusBody | null) {
   const [features, setFeatures] = useState<FeatureSummary[]>([]);
   const [msgs, setMsgs] = useState<ChannelMsg[]>([]);
@@ -26,6 +29,12 @@ export function useFeed(status: StatusBody | null) {
     status && { repo: status.repo, repos: status.repos, user: status.user },
   );
   const [chats, setChats] = useState<Chat[]>([]);
+  const turnsRef = useRef<Turns>(NO_TURNS);
+  const [turns, setTurnsState] = useState<Turns>(NO_TURNS);
+  const setTurns = useCallback((fn: (t: Turns) => Turns) => {
+    turnsRef.current = fn(turnsRef.current);
+    setTurnsState(turnsRef.current);
+  }, []);
   // The chat apps (personal install only: `null` when the server has none, which hides the button).
   const [conns, setConns] = useState<Connections | null>(null);
   const loaded = useRef(new Set<string>());
@@ -37,8 +46,10 @@ export function useFeed(status: StatusBody | null) {
   }, []);
   const refreshChats = useCallback(async () => {
     const r = await call<Chat[]>("/api/chats");
-    if (r.ok) setChats(r.body);
-  }, []);
+    if (!r.ok) return;
+    setChats(r.body);
+    setTurns((t) => seed(t, r.body));
+  }, [setTurns]);
   const loadConns = useCallback(async () => {
     const r = await call<Connections>("/api/connections");
     if (r.ok) setConns(r.body);
@@ -59,6 +70,15 @@ export function useFeed(status: StatusBody | null) {
     for (const fn of listeners.current) fn(m);
     setMsgs((p) => [...p, m]);
   }, []);
+  const startTurn = useCallback(
+    (chat: string) => {
+      if (turnsRef.current.running.has(chat)) return false;
+      setTurns((t) => begin(t, chat));
+      return true;
+    },
+    [setTurns],
+  );
+  const abortTurn = useCallback((chat: string) => setTurns((t) => abort(t, chat)), [setTurns]);
   useEffect(() => FEEDS.forEach(load), [load]);
   const notes = useMemo(() => msgs.filter(isNote).sort((a, b) => a.at - b.at), [msgs]);
 
@@ -68,6 +88,18 @@ export function useFeed(status: StatusBody | null) {
     loadConns();
     let chatTimer = 0;
     const es = new EventSource("/api/stream"); // auto-reconnects natively
+    // What the stream said while it was down is lost: after a reconnect the server's list says which chats run.
+    let opened = false;
+    es.onopen = async () => {
+      if (!opened) {
+        opened = true;
+        return;
+      }
+      const r = await call<Chat[]>("/api/chats");
+      if (!r.ok) return;
+      setChats(r.body);
+      setTurns((t) => resync(t, r.body));
+    };
     // Deltas arrive many times per second: coalesce into one state update per frame.
     let pending: ChannelMsg[] = [];
     let raf = 0;
@@ -91,6 +123,15 @@ export function useFeed(status: StatusBody | null) {
       const m = JSON.parse(e.data) as ChannelMsg; // the stream sends nothing else
       // `connections`: a request or a user changed; it is no line of any transcript
       if (m.type === "connections") return void loadConns();
+      // `turn`: which chats run; it is no line either, and nothing else needs it
+      if (m.type === "turn") {
+        setTurns((t) => applyTurns(t, [m]));
+        if (!m.running) {
+          clearTimeout(chatTimer);
+          chatTimer = window.setTimeout(refreshChats, 500); // the chat's cost moved
+        }
+        return;
+      }
       for (const fn of listeners.current) fn(m);
       const mail = m.type === "notify" && FEEDS.includes(m.feature_id);
       if (mail || m.type === "human" || (m.type === "trace" && m.kind === "result")) {
@@ -105,7 +146,22 @@ export function useFeed(status: StatusBody | null) {
       cancelAnimationFrame(raf);
       clearTimeout(chatTimer);
     };
-  }, [refresh, refreshChats, loadConns]);
+  }, [refresh, refreshChats, loadConns, setTurns]);
 
-  return { features, msgs, notes, rate, me, chats, conns, subscribe, load, notify, loadConns };
+  return {
+    features,
+    msgs,
+    notes,
+    rate,
+    me,
+    chats,
+    conns,
+    turns,
+    startTurn,
+    abortTurn,
+    subscribe,
+    load,
+    notify,
+    loadConns,
+  };
 }

@@ -3,9 +3,19 @@ import Account from "./Account";
 import AskCard from "./AskCard";
 import Bell from "./Bell";
 import ChatList from "./ChatList";
-import Composer from "./Composer";
+import Composer, { type Draft } from "./Composer";
 import Connections from "./Connections";
 import { LeadDag } from "./Dag";
+import {
+  contextOf,
+  EMPTY_QUEUE,
+  latestTodos,
+  type Pic,
+  repoName,
+  sentLines,
+  showProgress,
+  working,
+} from "./dock";
 import { chatView, ownedFeatures } from "./feed";
 import Icon from "./Icon";
 import Log from "./Log";
@@ -15,20 +25,40 @@ import Routines from "./Routines";
 import Scorecard from "./Scorecard";
 import Search from "./Search";
 import Settings from "./Settings";
-import { post } from "./api";
+import { lobbyBody, post } from "./api";
+import Queue, { useQueues } from "./Queue";
+import RunningStrip from "./RunningStrip";
 import Sidebar from "./Sidebar";
+import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
+import TodoPanel from "./TodoPanel";
 import type { AskMsg, FeatureSummary, StatusBody } from "../../src/wire.ts";
 import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
+import "./dock.css";
+
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
 
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
  *  App holds the navigation (the open chat, the gate in front, the Settings sheet), the actions (send, decide) and the layout;
  *  what the open chat shows is `chatView`, how it scrolls is `Log`. */
 export default function App(p: { status: StatusBody | null }) {
-  const { features, msgs, notes, rate, me, chats, conns, subscribe, load, notify, loadConns } =
-    useFeed(p.status);
+  const {
+    features,
+    msgs,
+    notes,
+    rate,
+    me,
+    chats,
+    conns,
+    turns,
+    startTurn,
+    abortTurn,
+    subscribe,
+    load,
+    notify,
+    loadConns,
+  } = useFeed(p.status);
   // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads.
   const [selected, setSelected] = useState(() => localStorage.getItem("chat") ?? "");
   useEffect(() => localStorage.setItem("chat", selected), [selected]);
@@ -96,6 +126,14 @@ export default function App(p: { status: StatusBody | null }) {
   const { asks, items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
     useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
   const gate = asks.find((g) => g.f.id === front) ?? asks[0];
+  // The dock: what runs now, the agent's checklist, the lines sent (Up and Down in the composer).
+  const busy = turns.running.has(selected);
+  const rows = useMemo(
+    () => working({ items, steps, tasks, results }, features, busy),
+    [items, steps, tasks, results, features, busy],
+  );
+  const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
+  const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
 
   /** Null when the server took the decision, else its reason: the slip shows it, and so does a line in the open chat. */
   const decide =
@@ -115,11 +153,36 @@ export default function App(p: { status: StatusBody | null }) {
   // Local-only feedback (never persisted): e.g. a 409 from the server.
   const local = (text: string) => notify(selected, text);
 
-  // The one door: everything typed goes to the lobby (or, with "/", to the harness).
-  const send = async (text: string, chat = selected) => {
-    const r = await post("/api/lobby", { text, chat, ...pick });
-    if (!r.ok) local(r.error);
+  // The one door: everything typed goes to the lobby (or, with "/", to the harness). A line that is no command starts a
+  // turn when none runs, so the chat is busy from now on, before the server says so (`startTurn`); a refusal takes it back.
+  const deliver = (text: string, images: Pic[], chat: string) => {
+    const began = !text.startsWith("/") && startTurn(chat);
+    post("/api/lobby", lobbyBody(text, chat, pick, images)).then((r) => {
+      if (r.ok) return;
+      if (began) abortTurn(chat);
+      notify(chat, r.error);
+    });
   };
+  const send = (text: string, chat = selected) => deliver(text, [], chat);
+
+  // The open chat's turn runs: Enter queues the line (a `/` command still goes at once), Ctrl+Enter steers it into the
+  // turn, Stop cancels the chat's turns. A queue sends one card per turn that ends (`useQueues`).
+  const queue = useQueues(deliver, turns.ended);
+  const [refill, setRefill] = useState<{ text: string; n: number } | null>(null);
+  const onSend = (d: Draft) => {
+    if (!d.text.trim() && d.images.length === 0) return;
+    if (d.text.startsWith("/") || !busy) {
+      if (!d.text.startsWith("/")) queue.resume(selected); // a new line of the human's own runs a paused queue again
+      deliver(d.text, d.images, selected);
+    } else queue.add(selected, d.text, d.images);
+  };
+  const onSteer = (d: Draft) => {
+    if (d.text.trim() || d.images.length > 0) deliver(d.text, d.images, selected);
+  };
+  const onStop = () =>
+    post("/api/lobby/stop", { chat: selected }).then((r) => {
+      if (!r.ok) local(r.error);
+    });
 
   /** The open tab of the Settings sheet, with what only App can give it. */
   const panel = (tab: Tab) => {
@@ -178,7 +241,7 @@ export default function App(p: { status: StatusBody | null }) {
         )}
       </section>
       <aside className="panel">
-        <Sidebar rate={rate} me={me}>
+        <Sidebar me={me}>
           <Search
             chats={chats}
             features={features}
@@ -257,14 +320,39 @@ export default function App(p: { status: StatusBody | null }) {
           jump={jump}
           onJumped={clearJump}
         />
+        <div className="dock">
+          <RunningStrip rows={rows} onJump={(id) => setJump({ id })} />
+          {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
+          <Queue
+            queue={queue.queues[selected] ?? EMPTY_QUEUE}
+            onSteer={(id) => queue.steer(selected, id)}
+            onEdit={(id) => {
+              const text = queue.edit(selected, id);
+              setRefill((r) => ({ text, n: (r?.n ?? 0) + 1 }));
+            }}
+            onDelete={(id) => queue.drop(selected, id)}
+            onNext={() => queue.next(selected)}
+          />
+        </div>
         <Composer
           features={features.map((f) => f.id)}
           waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
           pick={pick}
           onPick={setPick}
-          onSend={send}
+          busy={busy}
+          history={history}
+          refill={refill}
+          onSend={onSend}
+          onSteer={onSteer}
+          onStop={onStop}
           onOpen={open}
-          onBusy={setComposerBusy}
+          onTyping={setComposerBusy}
+        />
+        <StatusLine
+          repo={me ? repoName(me.repo) : ""}
+          context={contextOf(msgs, selected)}
+          cost={chats.find((c) => c.id === selected)?.cost_usd ?? 0}
+          rate={rate}
         />
       </aside>
     </div>

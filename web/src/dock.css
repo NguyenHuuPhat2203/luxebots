@@ -1,0 +1,55 @@
+/* The dock between the transcript and the composer (running strip, progress, queued messages) and the status line under
+   the composer. Quiet: neutral surfaces, 12px text; gold stays with the human side. */
+.dock { flex: none; display: flex; flex-direction: column; gap: var(--s-2); margin: 0 var(--s-3) var(--s-2); max-height: 40%; overflow-y: auto; }
+.dock:empty { display: none; }
+
+/* the running strip and the progress panel: one header line, open for the rows */
+.strip, .progress { flex: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font: var(--t-label)/1.4 var(--sans); }
+.strip > button, .progress > button { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 30px; padding: 0 var(--s-3); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.strip > button > :nth-child(2), .progress > button > :nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip ul, .progress ul { margin: 0; padding: 0 var(--s-1) var(--s-1); list-style: none; border-top: 1px solid var(--border); }
+.strip li button { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-2); width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.strip li button:disabled { opacity: 1; cursor: default; }
+.strip li b { font-weight: 500; color: var(--fg); }
+.strip-step { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-mono) var(--mono); }
+.strip time { font: var(--t-meta) var(--mono); }
+.progress li { display: flex; align-items: flex-start; gap: var(--s-2); padding: 3px var(--s-2); }
+.progress li .icon { margin-top: 3px; flex: none; }
+.progress li.in_progress { color: var(--fg); }
+.progress li.in_progress .icon { animation: dock-spin 1.2s linear infinite; }
+.progress li.completed { text-decoration: line-through; color: var(--dim); }
+@keyframes dock-spin { to { transform: rotate(360deg); } }
+
+/* queued messages: a card each, its text cut at two lines, then Steer now, Edit, Delete */
+.queue { flex: none; display: flex; flex-direction: column; gap: var(--s-1); }
+.queue-paused { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin: 0; padding: 0 var(--s-1); color: var(--muted); font-size: var(--t-label); }
+.queue-paused button { height: 26px; padding: 0 var(--s-2); font-size: var(--t-label); }
+.queue ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-1); }
+.queue li { display: flex; align-items: center; gap: var(--s-1); padding: 4px var(--s-1) 4px var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.queue-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--t-ui); line-height: 1.4; color: var(--prose); }
+.queue-images { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: var(--r-sm); background: var(--chip-bg); color: var(--muted); font: var(--t-label)/20px var(--sans); }
+.queue li button { flex: none; height: 28px; padding: 0 var(--s-2); font-size: var(--t-label); }
+.queue li button:has(.icon:only-child) { width: 28px; padding: 0; justify-content: center; }
+
+/* status line: 11px, muted, parts apart by a middle dot */
+.status { flex: none; display: flex; align-items: center; gap: var(--s-2); min-height: 24px; margin: calc(-1 * var(--s-1)) var(--s-3) var(--s-2) var(--s-4); color: var(--muted); font: var(--t-meta)/1 var(--sans); }
+.status > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
+.status > span + span::before { content: "\00b7"; margin-right: var(--s-1); color: var(--dim); }
+.status-repo { overflow: hidden; text-overflow: ellipsis; }
+.status-context svg { flex: none; transform: rotate(-90deg); }
+.status-context circle { fill: none; stroke-width: 2; }
+.status-context .track { stroke: var(--border2); }
+.status-context .used { stroke: var(--muted); stroke-linecap: round; }
+.status-context .high .used { stroke: var(--warning); }
+.status-context .full .used { stroke: var(--danger); }
+.status-quota.rejected { color: var(--danger); }
+.status .shortcuts { margin-left: auto; position: relative; }
+.status .shortcuts > button { width: 24px; height: 24px; padding: 0; justify-content: center; font-size: 14px; }
+.shortcuts .pop-panel { left: auto; right: 0; top: auto; bottom: calc(100% + var(--s-1)); width: min(340px, calc(100vw - 2 * var(--s-3))); padding: var(--s-2); outline: none; }
+.keys dl { margin: 0; display: grid; gap: 2px; }
+.keys dl > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--s-3); align-items: baseline; padding: 3px var(--s-2); font: var(--t-label)/1.4 var(--sans); }
+.keys dt { display: flex; flex-wrap: wrap; gap: 4px; }
+.keys dd { margin: 0; color: var(--muted); }
+.keys kbd { padding: 0 6px; border: 1px solid var(--border2); border-radius: var(--r-xs); background: var(--code-bg); color: var(--fg); font: var(--t-meta)/18px var(--mono); }
+
+@media (prefers-reduced-motion: reduce) { .progress li.in_progress .icon { animation: none; } }

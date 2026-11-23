@@ -50,6 +50,9 @@ export type ResultInput = {
   is_error?: boolean;
   tokens?: number;
   async?: boolean;
+  /** the prompt of the run's last model call, and the window of the model it ran on (Claude only) */
+  context_tokens?: number;
+  context_window?: number;
 };
 /** What GET /api/status says about the requester: the project their UI shows, the ones they
  *  can switch to, and (company server) who they are; `user: ""` is a personal install. */

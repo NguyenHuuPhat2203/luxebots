@@ -1,0 +1,419 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ChannelMsg, Chat, FeatureSummary } from "../src/wire.ts";
+import { lobbyBody } from "../web/src/api.ts";
+import {
+  abort,
+  afterEnd,
+  applyTurns,
+  begin,
+  claim,
+  clock,
+  contextOf,
+  contextPct,
+  contextTip,
+  EMPTY_QUEUE,
+  enqueue,
+  latestTodos,
+  loadQueues,
+  money,
+  NO_TURNS,
+  pull,
+  type Queue,
+  type Queued,
+  readItems,
+  remove,
+  repoName,
+  resume,
+  resync,
+  saveQueue,
+  seed,
+  sentLines,
+  showProgress,
+  tokens,
+  working,
+} from "../web/src/dock.ts";
+import { chatView, subagents } from "../web/src/feed.ts";
+import type { Trace } from "../web/src/types.ts";
+
+const card = (id: string, text = id, images: Queued["images"] = []): Queued => ({
+  id,
+  text,
+  images,
+});
+const queue = (...ids: string[]): Queue => ({ items: ids.map((i) => card(i)), paused: null });
+const turn = (
+  chat: string,
+  running: boolean,
+  ended?: "done" | "stopped" | "failed",
+): ChannelMsg => ({
+  type: "turn",
+  feature_id: chat,
+  running,
+  ended,
+});
+const chat = (id: string, running: boolean): Chat => ({
+  id,
+  title: id,
+  updated: 0,
+  cost_usd: 0,
+  source: null,
+  running,
+});
+const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
+  ({ type: "trace", feature_id: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
+
+/** A Storage that holds strings in a Map; `full` makes every write throw, as a full quota does. */
+function store(initial: Record<string, string> = {}, full = false) {
+  const m = new Map(Object.entries(initial));
+  return {
+    get length() {
+      return m.size;
+    },
+    key: (i: number) => [...m.keys()][i] ?? null,
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem(k: string, v: string) {
+      if (full) throw new DOMException("full", "QuotaExceededError");
+      m.set(k, v);
+    },
+    removeItem: (k: string) => void m.delete(k),
+  };
+}
+
+test("test_turn_messages_mark_a_chat_running_and_keep_how_its_last_turn_ended", () => {
+  let t = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
+  assert.deepEqual([...t.running], ["a", "b"]);
+  t = applyTurns(t, [turn("a", false, "stopped"), { type: "human", feature_id: "a", text: "x" }]);
+  assert.deepEqual([...t.running], ["b"]);
+  assert.deepEqual(t.ended.a, { ended: "stopped", n: 1 });
+  t = applyTurns(t, [turn("a", true), turn("a", false)]); // no `ended` is a turn that was done
+  assert.deepEqual(t.ended.a, { ended: "done", n: 2 });
+  assert.equal(applyTurns(t, []), t);
+});
+
+test("test_begin_and_abort_make_a_chat_busy_before_the_server_says_so_and_take_it_back", () => {
+  const t = begin(NO_TURNS, "a");
+  assert.ok(t.running.has("a"));
+  const back = abort(t, "a");
+  assert.ok(!back.running.has("a"));
+  assert.deepEqual(back.ended, {}); // a refused send is no turn that ended
+  // the stream's word on a begun chat stands: a later chat list that says idle does not undo it
+  assert.ok(seed(t, [chat("a", false)]).running.has("a"));
+});
+
+test("test_the_chat_list_seeds_only_the_chats_the_stream_has_not_spoken_of", () => {
+  const spoken = applyTurns(NO_TURNS, [turn("a", false, "done")]);
+  const t = seed(spoken, [chat("a", true), chat("b", true), chat("c", false)]);
+  assert.deepEqual([...t.running], ["b"]);
+  assert.equal(seed(t, [chat("b", true)]), t); // nothing changed: the same object
+});
+
+test("test_a_reconnect_takes_the_servers_list_and_ends_the_chats_that_stopped_unseen_as_failed", () => {
+  const t = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
+  const r = resync(t, [chat("b", true), chat("c", true)]);
+  assert.deepEqual([...r.running].sort(), ["b", "c"]);
+  assert.deepEqual(r.ended.a, { ended: "failed", n: 1 });
+  assert.equal(r.ended.b, undefined);
+});
+
+test("test_enqueue_adds_last_and_remove_and_pull_take_a_card_out", () => {
+  const q = enqueue(queue("a", "b"), card("c"));
+  assert.deepEqual(
+    q.items.map((i) => i.id),
+    ["a", "b", "c"],
+  );
+  const [got, rest] = pull(q, "b");
+  assert.equal(got?.id, "b");
+  assert.deepEqual(
+    rest.items.map((i) => i.id),
+    ["a", "c"],
+  );
+  assert.equal(pull(q, "zz")[0], undefined);
+  assert.deepEqual(remove(q, "a").items.length, 2);
+});
+
+test("test_a_turn_that_is_done_sends_the_first_card_once_and_the_rest_wait", () => {
+  const first = afterEnd(queue("a", "b"), "done");
+  assert.equal(first.send?.id, "a");
+  assert.deepEqual(
+    first.queue.items.map((i) => i.id),
+    ["b"],
+  );
+  assert.equal(first.queue.paused, null);
+  const second = afterEnd(first.queue, "done"); // the next end sends the next card
+  assert.equal(second.send?.id, "b");
+  assert.equal(afterEnd(second.queue, "done").send, null);
+});
+
+test("test_a_turn_that_stopped_or_failed_pauses_the_queue_and_sends_nothing", () => {
+  for (const how of ["stopped", "failed"] as const) {
+    const out = afterEnd(queue("a"), how);
+    assert.equal(out.send, null);
+    assert.equal(out.queue.paused, how);
+    assert.equal(out.queue.items.length, 1);
+    // paused: a turn that ends well does not send either, until the human acts
+    assert.equal(afterEnd(out.queue, "done").send, null);
+    const [item, rest] = pull(out.queue, "a");
+    assert.equal(item?.id, "a");
+    assert.equal(rest.paused, null); // an empty queue waits for nothing
+    assert.equal(afterEnd(resume(out.queue), "done").send?.id, "a");
+  }
+  assert.equal(afterEnd(EMPTY_QUEUE, "stopped").queue.paused, null);
+});
+
+test("test_a_paused_queue_stays_paused_while_a_card_is_added", () => {
+  const q = enqueue(afterEnd(queue("a"), "stopped").queue, card("b"));
+  assert.equal(q.paused, "stopped");
+});
+
+test("test_stored_cards_are_read_back_and_what_is_not_a_card_is_dropped", () => {
+  const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
+  const raw = JSON.stringify([
+    card("a", "hi", [img]),
+    { id: 3 },
+    "x",
+    { id: "b", text: "t", images: [1, img] },
+  ]);
+  assert.deepEqual(
+    readItems(raw).map((i) => [i.id, i.images.length]),
+    [
+      ["a", 1],
+      ["b", 1],
+    ],
+  );
+  assert.deepEqual(readItems("{broken"), []);
+  assert.deepEqual(readItems(null), []);
+  assert.deepEqual(readItems('{"a":1}'), []);
+});
+
+test("test_saved_queues_load_for_every_chat_and_wait_for_the_human", () => {
+  const s = store({ other: "1" });
+  saveQueue(s, "", queue("a"));
+  saveQueue(s, "web:1f", queue("b", "c"));
+  saveQueue(s, "web:2e", queue("d"));
+  saveQueue(s, "web:2e", EMPTY_QUEUE); // an empty queue is removed
+  const loaded = loadQueues(s);
+  assert.deepEqual(Object.keys(loaded).sort(), ["", "web:1f"]);
+  assert.equal(loaded["web:1f"].items.length, 2);
+  assert.equal(loaded["web:1f"].paused, "reload");
+});
+
+test("test_a_full_store_is_no_error", () => {
+  assert.doesNotThrow(() => saveQueue(store({}, true), "x", queue("a")));
+});
+
+test("test_a_card_is_claimed_by_one_tab_and_old_claims_are_swept", () => {
+  const s = store();
+  assert.equal(claim(s, "a", 1000), true);
+  assert.equal(claim(s, "a", 2000), false); // the other tab came second
+  assert.equal(claim(s, "b", 1000 + 61_000), true);
+  assert.equal(s.getItem("queue-sent:a"), null); // swept
+  assert.equal(claim(store({}, true), "a"), true); // an unwritable store cannot coordinate: send
+});
+
+test("test_the_lines_sent_in_a_chat_oldest_first_without_a_line_twice_in_a_row", () => {
+  const h = (feature_id: string, text: string): ChannelMsg => ({ type: "human", feature_id, text });
+  const msgs = [
+    h("a", "one"),
+    h("b", "other"),
+    h("a", "two"),
+    h("a", "two"),
+    trace("text"),
+    h("a", "one"),
+  ];
+  assert.deepEqual(sentLines(msgs, "a"), ["one", "two", "one"]);
+  assert.deepEqual(sentLines(msgs, "a", 2), ["two", "one"]);
+});
+
+test("test_the_latest_top_level_todo_list_and_when_the_panel_shows", () => {
+  const list = (...s: string[]) => ({
+    todos: s.map((status, i) => ({ content: `c${i}`, activeForm: `doing ${i}`, status })),
+  });
+  const use = (input: unknown, extra: Record<string, unknown> = {}) =>
+    trace("tool_use", { tool: "TodoWrite", input, ...extra });
+  const msgs: ChannelMsg[] = [
+    use(list("pending")),
+    use(list("completed", "in_progress", "pending", "weird")),
+    use(list("completed"), { parent: "agent" }), // a subagent's: not the chat's
+    use(list("completed"), { feature_id: "other" }),
+    trace("tool_use", { tool: "Read" }),
+  ];
+  const todos = latestTodos(msgs, "");
+  assert.deepEqual(
+    todos?.map((t) => t.status),
+    ["completed", "in_progress", "pending", "pending"],
+  );
+  assert.equal(todos?.[1].activeForm, "doing 1");
+  assert.equal(latestTodos([], ""), null);
+  assert.equal(latestTodos([use({ todos: "no" })], ""), null);
+  const done = latestTodos([use(list("completed", "completed"))], "");
+  assert.equal(showProgress(todos, false), true); // items open
+  assert.equal(showProgress(done, true), true); // the turn runs
+  assert.equal(showProgress(done, false), false); // all done and over
+  assert.equal(showProgress(null, true), false);
+  assert.equal(showProgress([], true), false);
+});
+
+const feature = (over: Partial<FeatureSummary>): FeatureSummary => ({
+  id: "f1",
+  title: "",
+  state: "executing",
+  halted: "",
+  waiting: null,
+  chat: "",
+  cost_usd: 0,
+  fix_round: 0,
+  model: "",
+  effort: "",
+  tasks: [],
+  sessions: {},
+  ...over,
+});
+
+test("test_what_runs_now_is_the_subagents_not_done_and_the_features_with_an_agent_at_work", () => {
+  const msgs: ChannelMsg[] = [
+    trace("tool_use", {
+      tool: "Agent",
+      call: "r",
+      id: 10,
+      at: 100,
+      input: { subagent_type: "review" },
+    }),
+    trace("tool_use", { tool: "Read", text: "a.ts\nmore", parent: "r", id: 11, at: 101 }),
+    trace("tool_use", {
+      tool: "Agent",
+      call: "t",
+      id: 20,
+      at: 110,
+      input: { subagent_type: "test" },
+    }),
+    trace("task", { call: "t", text: "running tests", input: { status: "running" } }),
+    trace("tool_use", { tool: "Agent", call: "d", id: 30, input: { subagent_type: "old" } }),
+    trace("tool_result", { call: "d", id: 31 }),
+    trace("text", { feature_id: "f1", role: "tech-lead", id: 40 }),
+    trace("tool_use", {
+      feature_id: "f1",
+      role: "tech-lead",
+      tool: "Bash",
+      text: "npm test",
+      id: 41,
+      at: 120,
+    }),
+  ];
+  const { steps, results, tasks, top } = subagents(msgs.filter((m) => m.feature_id === ""));
+  const view = chatView(msgs, [feature({})], "");
+  assert.deepEqual(
+    working({ items: view.items, steps, results, tasks }, [feature({})], true).map((w) => [
+      w.name,
+      w.step,
+      w.at,
+      w.row,
+    ]),
+    [
+      ["review", "Read a.ts", 100, 10],
+      ["test", "running tests", 110, 20],
+      ["tech-lead", "Bash npm test", 120, 40],
+    ],
+  );
+  assert.ok(top.length > 0);
+  // a feature at a gate, or over, has no agent at work
+  for (const f of [
+    feature({ waiting: { gate: "spec", task_id: null } }),
+    feature({ state: "deployed" }),
+  ]) {
+    assert.deepEqual(
+      working({ items: view.items, steps, results, tasks }, [f], true).map((w) => w.name),
+      ["review", "test"],
+    );
+  }
+  // a run that has its result is over
+  const over = [...msgs, trace("result", { feature_id: "f1", role: "tech-lead", id: 42 })];
+  const v2 = chatView(over, [feature({})], "");
+  assert.deepEqual(
+    working({ items: v2.items, steps, results, tasks }, [feature({})], true).map((w) => w.name),
+    ["review", "test"],
+  );
+  // the chat's turn is over: a subagent a Stop cut short is not running, a feature's run still is
+  assert.deepEqual(
+    working({ items: view.items, steps, results, tasks }, [feature({})], false).map((w) => w.name),
+    ["tech-lead"],
+  );
+  // a line the human typed after them starts another turn: their cut-short subagents are not running; a steered line does not
+  const typed = (told: boolean): ChannelMsg => ({
+    type: "human",
+    feature_id: "",
+    text: "go",
+    told,
+    id: 50,
+  });
+  for (const [told, names] of [
+    [false, ["tech-lead"]],
+    [true, ["review", "test", "tech-lead"]],
+  ] as const) {
+    const v3 = chatView([...msgs, typed(told)], [feature({})], "");
+    assert.deepEqual(
+      working({ items: v3.items, steps, results, tasks }, [feature({})], true).map((w) => w.name),
+      names,
+    );
+  }
+});
+
+test("test_the_clock_reads_minutes_and_seconds", () => {
+  assert.equal(clock(0), "0:00");
+  assert.equal(clock(42.9), "0:42");
+  assert.equal(clock(125), "2:05");
+  assert.equal(clock(-3), "0:00");
+});
+
+test("test_context_comes_from_the_latest_developer_result_with_its_window", () => {
+  const res = (input: object, extra: Record<string, unknown> = {}) =>
+    trace("result", { input, ...extra });
+  const msgs: ChannelMsg[] = [
+    res({ context_tokens: 1000, context_window: 200_000 }),
+    res({ context_tokens: 84_200, context_window: 200_000 }),
+    res({ context_tokens: 5 }, { role: "quality-assurance" }),
+    res({ context_tokens: 7 }, { parent: "x" }),
+    res({ context_tokens: 9 }, { feature_id: "other" }),
+    res({ cost_usd: 1 }),
+  ];
+  const c = contextOf(msgs, "");
+  assert.deepEqual(c, { used: 84_200, window: 200_000 });
+  assert.equal(c && contextPct(c), 42);
+  assert.equal(c && contextTip(c), "84k of 200k tokens");
+  const bare = contextOf([res({ context_tokens: 84_200 })], "");
+  assert.deepEqual(bare, { used: 84_200, window: undefined });
+  assert.equal(bare && contextPct(bare), undefined);
+  assert.equal(bare && contextTip(bare), "84k tokens");
+  assert.equal(contextOf([], ""), null);
+});
+
+test("test_numbers_read_short", () => {
+  assert.deepEqual([950, 1500, 1000, 9999, 10_000, 84_200, 200_000, 1_200_000].map(tokens), [
+    "950",
+    "1.5k",
+    "1k",
+    "10k",
+    "10k",
+    "84k",
+    "200k",
+    "1.2M",
+  ]);
+  assert.equal(money(0.042), "$0.042");
+  assert.equal(money(1.2), "$1.20");
+  assert.equal(repoName("D:\\Work\\my-repo\\"), "my-repo");
+  assert.equal(repoName("/home/me/repo"), "repo");
+});
+
+test("test_a_line_goes_to_the_lobby_with_its_images_and_without_their_names", () => {
+  const pick = { model: "auto", effort: "high" };
+  assert.deepEqual(lobbyBody("hi", "web:1", pick), {
+    text: "hi",
+    chat: "web:1",
+    model: "auto",
+    effort: "high",
+  });
+  const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
+  assert.deepEqual(lobbyBody("hi", "", pick, [img]).images, [
+    { media_type: "image/png", data: "AAAA" },
+  ]);
+});

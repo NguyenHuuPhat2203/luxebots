@@ -35,3 +35,16 @@ export async function call<T = Record<string, unknown>>(
 
 /** POST `body` as JSON. */
 export const post = (url: string, body: unknown) => call(url, jsonInit("POST", body));
+
+/** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, and its images (`name` stays in the browser). */
+export const lobbyBody = (
+  text: string,
+  chat: string,
+  pick: { model: string; effort: string },
+  images: readonly { media_type: string; data: string }[] = [],
+) => ({
+  text,
+  chat,
+  ...pick,
+  ...(images.length && { images: images.map((i) => ({ media_type: i.media_type, data: i.data })) }),
+});
