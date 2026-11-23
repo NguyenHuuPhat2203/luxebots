@@ -34,10 +34,13 @@ async function gate(
   const waiting = (orch.flowsOn ? orch.chatFeatures(chat) : [])
     .filter((f) => waitingGate(f))
     .map((f) => f.id);
-  // a first word that names no feature and no slip is the reason, when the chat has something it could answer
+  // `/reject`: a first word that names no feature and no slip is the reason, when the chat has
+  // something it could answer. `/approve` has no reason to read: a word there is an id (a typo
+  // must not approve the one waiting gate).
   const named =
     first !== "" &&
-    (lobby.kindOf(chat, first) !== null ||
+    (approved ||
+      lobby.kindOf(chat, first) !== null ||
       orch.featureIds().includes(first) ||
       (slip === null && waiting.length !== 1));
   const reason = (named ? rest : arg).trim();

@@ -259,3 +259,30 @@ test("test_the_channel_logs_a_change_slip_but_not_a_tool_slip_and_settles_by_key
   const gone = sent[3];
   assert.ok(gone.type === "decision" && gone.withdrawn === true && gone.gate === "tool");
 });
+
+test("test_a_slip_put_up_again_unchanged_is_logged_once_and_a_changed_one_is_logged_again", async () => {
+  const { project, brain } = await waiting();
+  const seen = project.channel.subscribe();
+  await leave(project, brain);
+  const changeAsks = () =>
+    project.log.load(CHAT).filter((m) => m.type === "ask" && m.kind === "change");
+  assert.equal(changeAsks().length, 1);
+  brain.script = {}; // a turn that leaves the change as it was
+  await project.lobby.say("just a question", { chat: CHAT }).promise;
+  await project.orch.waitIdle();
+  assert.equal(changeAsks().length, 1); // the same slip is not logged twice
+  brain.script = { "b.txt": "y\n" }; // one more file: another slip
+  await project.lobby.say("more", { chat: CHAT }).promise;
+  await project.orch.waitIdle();
+  assert.equal(changeAsks().length, 2);
+  const live = (await drain(seen)).filter((m) => m.type === "ask" && m.kind === "change");
+  assert.equal(live.length, 3); // the surfaces got each one, to replace it by key
+  assert.equal(new Set(live.map((m) => m.type === "ask" && m.key)).size, 1);
+});
+
+test("test_approve_with_a_word_that_is_no_id_does_not_approve_the_one_waiting_gate", async () => {
+  const { project, fid } = await waiting();
+  assert.equal(await typed(project, "/approve typo"), "feature typo is not waiting at a gate");
+  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.match(await typed(project, "/approve typo", ""), /^feature typo is not waiting/); // unlinked chat too
+});

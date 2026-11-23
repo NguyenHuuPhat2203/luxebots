@@ -68,11 +68,15 @@ interface Entry {
   undo: Undo;
   /** its slip is up (an open change with no slip is one whose turn is still going) */
   asked: boolean;
+  /** its slip was put to the surfaces since this process began (a reloaded change waits for `resume`) */
+  raised: boolean;
   /** how the last turn ended, for the slip */
   ended: string;
-  /** files written so far, and how many there were when the checks last ran */
+  /** files written so far, and how many there were when the checks last ran (-1: none known) */
   writes: number;
   checkedAt: number;
+  /** the undo has been sealed since the last write (false: a restart must seal it) */
+  sealed: boolean;
 }
 
 interface Row {
@@ -116,17 +120,37 @@ export class Changes {
         " closed_by TEXT, reason TEXT NOT NULL DEFAULT '', opened_at INTEGER NOT NULL," +
         " closed_at INTEGER, files TEXT NOT NULL DEFAULT '[]', held TEXT NOT NULL DEFAULT '[]'," +
         " hints TEXT NOT NULL DEFAULT '[]', rounds TEXT NOT NULL DEFAULT '[]'," +
-        " cost_usd REAL NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0)",
+        " cost_usd REAL NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0," +
+        " sealed INTEGER NOT NULL DEFAULT 1)",
     );
+    const columns = this.db.prepare("PRAGMA table_info(changes)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "sealed")) {
+      this.db.exec("ALTER TABLE changes ADD COLUMN sealed INTEGER NOT NULL DEFAULT 1");
+    }
+    const sealed = new Map(
+      (
+        this.db.prepare("SELECT id, sealed FROM changes WHERE state = 'open'").all() as {
+          id: number;
+          sealed: number;
+        }[]
+      ).map((r) => [Number(r.id), Number(r.sealed) === 1]),
+    );
+    const declared = checks.loadOrNone(cwd);
     for (const rec of this.read("WHERE state = 'open' ORDER BY id")) {
-      this.open.set(rec.chat, {
+      const e: Entry = {
         rec,
         undo: this.undoOf(rec),
         asked: true, // its turn is gone with the restart: nothing is still writing into it
+        raised: false,
         ended: "",
         writes: 0,
-        checkedAt: 0,
-      });
+        checkedAt: -1, // no round is known to cover the last write
+        sealed: sealed.get(rec.id) ?? true,
+      };
+      this.open.set(rec.chat, e);
+      // the server died mid-turn: nothing sealed or described this change, as `end` would have
+      if (!e.sealed) this.seal(e);
+      if (this.describe(e, declared) === 0) this.forget(e);
     }
   }
 
@@ -166,6 +190,10 @@ export class Changes {
     const e = this.open.get(chat) ?? this.opened(chat);
     e.undo.keep(file);
     e.writes += 1;
+    if (e.sealed) {
+      e.sealed = false; // written since the undo was sealed: a restart must seal it
+      this.db.prepare("UPDATE changes SET sealed = 0 WHERE id = ?").run(e.rec.id);
+    }
     const l = this.live.get(chat);
     if (l !== undefined && !l.wrote) {
       l.wrote = true;
@@ -205,28 +233,13 @@ export class Changes {
     this.live.delete(chat);
     const e = this.open.get(chat);
     if (e === undefined) return;
-    e.undo.seal();
-    const files = e.undo.files();
-    if (files.length === 0) {
+    this.seal(e);
+    const declared = checks.loadOrNone(this.cwd);
+    if (this.describe(e, declared) === 0) {
       this.forget(e);
       return;
     }
-    const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
-    const declared = checks.loadOrNone(this.cwd);
-    const seen = signals([...diffs.values()]);
-    const edited = files.some((f) => [FILE, OLD_FILE].includes(f.toLowerCase()));
     const rec = e.rec;
-    rec.files = files.map((file) => ({
-      file,
-      removed: diffs.get(file)?.removed.length ?? 0,
-      added: diffs.get(file)?.added.length ?? 0,
-    }));
-    rec.held = [
-      ...(declared?.change_gate.held(files) ?? []),
-      ...seen.held,
-      ...(edited ? [`edits ${FILE}: a check is a command, a person reads what it says first`] : []),
-    ];
-    rec.hints = seen.hints;
     const verdict = selfPass({
       changed: true,
       results: this.fresh(e) ?? [],
@@ -242,9 +255,60 @@ export class Changes {
     }
     e.ended = ended === "done" ? "" : `the turn ${ended} before it was over`;
     e.asked = true;
+    e.raised = true;
     this.save(rec);
+    this.raise(e);
+  }
+
+  /**
+   * Put up the slips of the changes loaded at start. The surfaces connect after the project is
+   * built, so this is called when they can hear (once per change: a second call does nothing).
+   */
+  resume(): void {
+    for (const e of this.open.values()) {
+      if (e.asked && !e.raised) {
+        e.raised = true;
+        this.raise(e);
+      }
+    }
+  }
+
+  private raise(e: Entry): void {
     const slip = this.slipOf(e);
-    this.host.slip(chat, "change", changeKey(rec.id), slip.text, slip.data);
+    this.host.slip(e.rec.chat, "change", changeKey(e.rec.id), slip.text, slip.data);
+  }
+
+  /** The undo is sealed: it knows what each file looks like after the turn that wrote it. */
+  private seal(e: Entry): void {
+    e.undo.seal();
+    e.sealed = true;
+    this.db.prepare("UPDATE changes SET sealed = 1 WHERE id = ?").run(e.rec.id);
+  }
+
+  /**
+   * What the change holds now, from the kept files and the repo's declarations: its files with
+   * their lines, what keeps it for a human, what is worth knowing. Returns the number of files.
+   */
+  private describe(e: Entry, declared: checks.Checks | null): number {
+    const files = e.undo.files();
+    if (files.length === 0) return 0;
+    const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
+    const seen = signals([...diffs.values()]);
+    const edited = files.some((f) => [FILE, OLD_FILE].includes(f.toLowerCase()));
+    const rec = e.rec;
+    rec.files = files.map((file) => ({
+      file,
+      removed: diffs.get(file)?.removed.length ?? 0,
+      added: diffs.get(file)?.added.length ?? 0,
+    }));
+    rec.held = [
+      ...(declared?.change_gate.held(files) ?? []),
+      ...seen.held,
+      ...(edited ? [`edits ${FILE}: a check is a command, a person reads what it says first`] : []),
+    ];
+    rec.hints = seen.hints;
+    this.save(rec);
+    return files.length;
   }
 
   /**
@@ -363,9 +427,11 @@ export class Changes {
       rec,
       undo: this.undoOf(rec),
       asked: false,
+      raised: true,
       ended: "",
       writes: 0,
       checkedAt: 0,
+      sealed: true, // `keep` unseals it with the first write
     };
     this.open.set(chat, e);
     return e;

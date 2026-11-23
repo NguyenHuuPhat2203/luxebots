@@ -135,6 +135,7 @@ export class Projects {
   async resumeAll(): Promise<void> {
     for (const p of this.all()) {
       try {
+        p.changes.resume(); // the changes left open at the last stop: their slips, for the surfaces now listening
         await p.orch.resume();
       } catch (e) {
         // one project's log must not stop the server

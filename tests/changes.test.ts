@@ -217,3 +217,54 @@ test("test_the_shared_rule_lets_a_change_pass_only_on_green_checks_the_repo_trus
     null,
   );
 });
+
+test("test_a_change_cut_off_mid_turn_is_sealed_and_described_when_it_is_loaded_again", async () => {
+  const e = chatEnv();
+  e.put("a.txt", "before\n");
+  e.brain.hang = true;
+  e.brain.script = { "a.txt": "after\n", "new.txt": "n\n" };
+  const turn = e.lobby.say("go", { chat: CHAT });
+  await e.brain.hanging.promise; // it wrote; the server dies here: `end` never runs
+  assert.deepEqual(e.changes.all()[0].files, []);
+  const human = new FakeHumanChannel();
+  const again = new Changes(e.db, e.state, e.repo, human);
+  const [ask] = again.asks();
+  assert.match(ask.text, /^Change #1: 2 files \(\+2 -1\)/);
+  assert.deepEqual(again.all()[0].files, [
+    { file: "a.txt", removed: 1, added: 1 },
+    { file: "new.txt", removed: 0, added: 1 },
+  ]);
+  assert.deepEqual(human.slips, []); // not before the surfaces listen
+  again.resume();
+  again.resume(); // once
+  assert.deepEqual(human.slips, [[CHAT, "change", changeKey(1)]]);
+  const done = again.answer(CHAT, changeKey(1), false, "no");
+  assert.match(done?.note ?? "", /put back: a\.txt, new\.txt$/); // not "left as they are"
+  assert.equal(e.read("a.txt"), "before\n");
+  assert.ok(!existsSync(path.join(e.repo, "new.txt")));
+  e.lobby.stop(CHAT);
+  await turn.promise.catch(() => {});
+});
+
+test("test_a_reload_after_a_finished_turn_does_not_seal_over_a_hand_edit", async () => {
+  const e = chatEnv();
+  e.put("a.txt", "before\n");
+  await e.turn({ "a.txt": "after\n" });
+  e.put("a.txt", "edited by hand\n"); // between the slip and the restart
+  const again = new Changes(e.db, e.state, e.repo, new FakeHumanChannel());
+  const done = again.answer(CHAT, changeKey(1), false, "no");
+  assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
+  assert.equal(e.read("a.txt"), "edited by hand\n");
+});
+
+test("test_a_round_that_was_stale_before_a_restart_does_not_let_the_change_pass_after_it", async () => {
+  const e = chatEnv(AUTO);
+  e.brain.after = { "late.txt": "written after the checks\n" };
+  await e.turn({ "a.txt": "x\n" });
+  assert.equal(e.changes.all()[0].state, "open"); // the green round is older than late.txt
+  const again = new Changes(e.db, e.state, e.repo, new FakeHumanChannel());
+  again.begin(CHAT); // a turn that writes nothing
+  await again.end(CHAT, "done");
+  assert.equal(again.all()[0].state, "open");
+  assert.equal(again.asks().length, 1);
+});
