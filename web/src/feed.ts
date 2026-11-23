@@ -417,8 +417,16 @@ export function groupEntries(items: readonly Item[]): Entry[] {
         const g = out.at(-1);
         if (g && isGroup(g)) g.rows.push(m);
         else {
-          // keyed by what precedes it, not by its own first row: that row streams in without an id, then gets one
-          const prev = g ? ("rows" in g ? g.key : (g.id ?? out.length)) : "start";
+          // keyed by the nearest earlier entry that has an identity, not by its own first row or an index: those
+          // stream in without an id, then get one, and an open group must not remount
+          const anchor = out.findLast((e) => isGroup(e) || "rows" in e || e.id !== undefined);
+          const prev = !anchor
+            ? "start"
+            : isGroup(anchor)
+              ? `grp-${anchor.key}`
+              : "rows" in anchor
+                ? `run-${anchor.key}`
+                : `id-${anchor.id}`;
           out.push({ type: "group", key: `g-after-${prev}`, rows: [m] });
         }
         continue;

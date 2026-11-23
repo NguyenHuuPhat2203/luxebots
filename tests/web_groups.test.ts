@@ -128,3 +128,22 @@ test("a group keeps its key when its first row, streaming without an id, gets on
   assert.ok(a && b && isGroup(a) && isGroup(b));
   assert.equal(a.key, b.key);
 });
+
+test("a group is keyed by the nearest earlier entry with an id, in a namespace of its kind", () => {
+  const id = ++n;
+  const h = human({ id });
+  const idless = trace("delta", { text: "streaming prose", id: undefined });
+  const g = groupEntries([h, idless, use("Read", "a")]).at(-1);
+  assert.ok(g && isGroup(g));
+  assert.equal(g.key, `g-after-id-${id}`);
+  const first = groupEntries([use("Read", "a")])[0];
+  assert.ok(isGroup(first));
+  assert.equal(first.key, "g-after-start");
+  const two = groupEntries([
+    use("Read", "a"),
+    trace("text", { text: "x", id: undefined }),
+    use("Read", "b"),
+  ]);
+  assert.ok(isGroup(two[2]));
+  assert.equal(two[2].key, "g-after-grp-g-after-start");
+});
