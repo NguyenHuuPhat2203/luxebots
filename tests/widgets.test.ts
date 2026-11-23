@@ -172,6 +172,22 @@ test("test_a_combined_run_in_progress_shows_the_stage_of_the_latest_marking_tool
   assert.match(view?.stage ?? "", /^✔ /);
 });
 
+test("test_a_label_two_tools_share_is_prefixed_with_the_tool_and_a_label_used_once_is_not", () => {
+  const view = viewOf(
+    "npx --no-install biome check && npx eslint .",
+    fixture("biome-errors.txt") + fixture("eslint.txt"),
+  );
+  assert.deepEqual(
+    view?.stats?.map((s) => `${s.label} ${s.value}`),
+    ["files 1", "biome errors 1", "biome warnings 1", "eslint errors 2", "eslint warnings 1"],
+  );
+  const alone = viewOf("npx eslint .", fixture("eslint.txt"));
+  assert.deepEqual(
+    alone?.stats?.map((s) => s.label),
+    ["errors", "warnings"],
+  );
+});
+
 test("test_stats_stop_at_six", () => {
   const text = [
     "a.ts(1,1): error TS2322: x",

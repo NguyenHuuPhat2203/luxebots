@@ -18,6 +18,8 @@ export interface OutputReader {
 
 /** A CLI the module knows: the command that runs it, and what its output says so far. */
 interface Tool {
+  /** Prefixes a stat label another tool's stat shares. */
+  name: string;
   cmd: RegExp;
   active: boolean;
   /** Reads one line; true when the line is worth showing as the stage. */
@@ -53,6 +55,7 @@ function nodeTest(): Tool {
   let over = false; // the summary or the failing-tests list came: the lines before it were counted
   const suites: string[] = [];
   const tool: Tool = {
+    name: "node",
     cmd: /\bnode\b.*--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpm\s+t\b/,
     active: false,
     line(l) {
@@ -112,6 +115,7 @@ function pytest(): Tool {
   let pct: number | null = null;
   let seen = false;
   const tool: Tool = {
+    name: "pytest",
     cmd: /\bpytest\b/,
     active: false,
     line(l) {
@@ -168,6 +172,7 @@ function tsc(): Tool {
   let counted = 0;
   let found: number | null = null;
   const tool: Tool = {
+    name: "tsc",
     cmd: /\btsc\b|\bnpm\s+run\s+check\b/,
     active: false,
     line(l) {
@@ -197,6 +202,7 @@ function tsc(): Tool {
 function biome(): Tool {
   const got = new Map<string, string>();
   const tool: Tool = {
+    name: "biome",
     cmd: /\bbiome\b|\bnpm\s+run\s+lint\b/,
     active: false,
     line(l) {
@@ -222,6 +228,7 @@ function biome(): Tool {
 function ruff(): Tool {
   let errors: number | null = null;
   const tool: Tool = {
+    name: "ruff",
     cmd: /\bruff\b/,
     active: false,
     line(l) {
@@ -244,6 +251,7 @@ function ruff(): Tool {
 function eslint(): Tool {
   let sum: RegExpExecArray | null = null;
   const tool: Tool = {
+    name: "eslint",
     cmd: /\beslint\b/,
     active: false,
     line(l) {
@@ -269,6 +277,7 @@ function eslint(): Tool {
 function vite(): Tool {
   let modules: string | null = null;
   const tool: Tool = {
+    name: "vite",
     cmd: /\bvite\b/,
     active: false,
     line(l) {
@@ -345,7 +354,16 @@ function read(command: string, fallback: boolean): OutputReader {
         return view;
       }
       const meter = order.find((t) => t.meter)?.meter;
-      const stats = order.flatMap((t) => t.stats()).slice(0, STATS_MAX);
+      const all = order.flatMap((t) => t.stats().map((s) => ({ ...s, tool: t.name })));
+      const stats = all
+        .map(({ label, value, tool }) => ({
+          label:
+            all.filter((s) => s.label === label).length > 1 && !label.startsWith(tool)
+              ? `${tool} ${label}`
+              : label,
+          value,
+        }))
+        .slice(0, STATS_MAX);
       const view: JobView = {};
       if (meter) view.meter = meter;
       if (stats.length) view.stats = stats;
