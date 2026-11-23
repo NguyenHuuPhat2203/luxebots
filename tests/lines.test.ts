@@ -69,6 +69,16 @@ test("test_a_chat_app_gets_a_short_tool_line_and_none_of_the_blocks_long_text_or
   assert.equal(out, `\n\`⌁ Bash ${"x".repeat(400)}\`\n`);
 });
 
+test("test_a_thinking_block_starting_after_open_text_sends_a_chat_app_nothing", () => {
+  const tr = (kind: string, k: Msg = {}): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", kind, ...k });
+  const out = show(new Lines(new Set()), [
+    tr("delta", { text: "Reading" }), // a line left unterminated
+    tr("delta", { text: "", input: { start: true, thinking: true } }),
+  ]);
+  assert.equal(out, "Reading");
+});
+
 test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate", () => {
   // omp-style: the chat follows a feature that answers to it (a `state` message says
   // so, no text is read), but each agent of it is two lines (start, finish with

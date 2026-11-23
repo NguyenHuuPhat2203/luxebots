@@ -787,7 +787,7 @@ function fieldsOf(meta: Json): { text?: string; fields: Json } {
       fields: {
         tool_uses: meta.totalToolUseCount,
         total_tokens: meta.totalTokens,
-        duration_ms: meta.totalDurationMs,
+        ...(meta.totalDurationMs === undefined ? {} : { duration_ms: meta.totalDurationMs }), // a background launch has none: keep the call's time
         model: meta.resolvedModel,
       },
     };

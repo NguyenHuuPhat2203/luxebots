@@ -311,6 +311,7 @@ export class Director {
         f.thinking = f.inflight.size === 0; // a running tool means the model is not the one working
         break;
       case "text":
+        if (m.input?.thinking) break; // the model's kept thinking is not for the figure to say
         f.thinking = false;
         cue({ kind: "say", text: m.text });
         break;

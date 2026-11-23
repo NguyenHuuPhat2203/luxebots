@@ -314,6 +314,23 @@ test("an_agent_result_carries_the_subagents_totals_and_its_last_words", () => {
   assert.equal(input(bg).async, true);
 });
 
+test("a_background_agent_launch_keeps_the_server_clock_duration", () => {
+  const s = session();
+  s.feed(use("a2", "Agent", { subagent_type: "t", description: "bg", run_in_background: true }));
+  const [bg] = s.feed(
+    result("a2", "launched", {
+      status: "async_launched",
+      isAsync: true,
+      agentId: "y",
+      resolvedModel: "opus",
+      description: "d",
+      prompt: "p",
+      outputFile: "f",
+    }),
+  );
+  assert.deepEqual([input(bg).duration_ms, input(bg).model, input(bg).async], [1500, "opus", true]);
+});
+
 test("a_diff_keeps_a_compact_input_and_never_the_file", () => {
   const s = session();
   const original = `${"const x = 1;\n".repeat(1600)}`; // 20 KB

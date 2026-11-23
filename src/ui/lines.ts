@@ -112,8 +112,8 @@ export class Lines {
     if (kind === "delta") {
       const flags = msg.input ?? {};
       if (flags.json) return null; // a tool call's arguments
+      if (flags.thinking) return null; // the model's thinking is for the web UI, start of it too
       if (flags.start) return this.open && (msg.tool ?? null) === null ? "\n" : null; // new block
-      if (flags.thinking) return null; // the model's thinking is for the web UI
       this.streamed = true;
       return msg.text ?? null;
     }

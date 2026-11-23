@@ -373,3 +373,10 @@ test("test_a_stopped_turn_ends_its_chats_open_tools_and_thinking_and_leaves_othe
     s.direct([turn("web:1")], 2).some((c) => c.fig === "sub:c1" && c.action.kind === "leave"),
   );
 });
+
+test("test_a_kept_thinking_is_not_spoken_by_its_figure_but_a_reply_is", () => {
+  const said = (m: ChannelMsg) => new Director().direct([m]).filter((c) => c.action.kind === "say");
+  assert.equal(said(t("text", { text: "hmm, let me think", input: { thinking: true } })).length, 0);
+  assert.equal(said(t("text", { text: "", input: { thinking: true, redacted: true } })).length, 0);
+  assert.equal(said(t("text", { text: "Done." })).length, 1);
+});
