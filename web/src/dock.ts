@@ -1,8 +1,8 @@
 // What the dock above the composer and the status line below it are made of: pure, no React and no DOM, so node
 // checks it (tests/web_dock.test.ts): which chats run, the per-chat queue of typed messages, the sent lines, the agent's
-// checklist, what runs now, and the context numbers.
-import type { ChannelMsg, Chat, FeatureSummary } from "../../src/wire.ts";
-import { agentInput, agentName, type ChatView, resultInput, subagentDone } from "./feed.ts";
+// checklist and the context numbers. (What runs now, the jobs panel's rows, is `jobrows.ts`.)
+import type { ChannelMsg, Chat } from "../../src/wire.ts";
+import { resultInput } from "./feed.ts";
 import type { Trace } from "./types.ts";
 
 // ---- which chats run -------------------------------------------------------------------------------------------
@@ -267,73 +267,6 @@ export const todosDone = (todos: readonly Todo[]) =>
 /** Whether the progress panel shows: while the turn runs, or while an item is open; not once all is done and the turn is over. */
 export const showProgress = (todos: readonly Todo[] | null, running: boolean) =>
   !!todos?.length && (running || todosDone(todos) < todos.length);
-
-/** What works right now, one row for the running strip. `row` is the `data-row` of its card in the transcript. */
-export type Working = { key: string; name: string; step: string; at?: number; row?: number };
-
-/** The states of a feature in which an agent works (the others wait for a gate, or are over). */
-const WORKING: Record<string, true> = {
-  spec_drafting: true,
-  planning: true,
-  executing: true,
-  staging: true,
-  qa: true,
-  security: true,
-  deploying: true,
-};
-
-const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-/** A step as one short line: its tool and what it works on. */
-const stepText = (t: Trace) => clip([t.tool, t.text.split("\n")[0]].filter(Boolean).join(" "));
-
-/** The chat's subagents that run, and the runs of its features that have an agent at work, in transcript order. A
- *  subagent belongs to the chat's turn (it started after the last line the human typed, not one steered in): once the
- *  turn is over (`turnRuns` false), or it is an earlier turn's, one with no end line (a Stop cut it short) is not running. */
-export function working(
-  v: Pick<ChatView, "items" | "steps" | "tasks" | "results">,
-  features: readonly FeatureSummary[],
-  turnRuns: boolean,
-): Working[] {
-  const out: Working[] = [];
-  // a subagent of an earlier turn that a Stop cut short has no end line either: only this turn's count
-  const turnFrom = v.items.findLastIndex((m) => !("rows" in m) && m.type === "human" && !m.told);
-  for (const [i, m] of v.items.entries()) {
-    if ("rows" in m) {
-      const f = features.find((f) => f.id === m.fid);
-      const last = m.rows.at(-1);
-      if (!f || f.waiting || !WORKING[f.state] || !last || last.kind === "result") continue;
-      const use = m.rows.findLast((r) => r.kind === "tool_use");
-      out.push({
-        key: m.key,
-        name: m.role,
-        step: use ? stepText(use) : "",
-        at: m.rows.find((r) => r.at)?.at,
-        row: Number.isFinite(m.at) ? m.at : undefined,
-      });
-    } else if (
-      m.type === "trace" &&
-      m.kind === "tool_use" &&
-      m.tool === "Agent" &&
-      m.call &&
-      !m.parent
-    ) {
-      if (i < turnFrom || !turnRuns || subagentDone(v.tasks.get(m.call), v.results.get(m.call))) {
-        continue;
-      }
-      const use = v.steps.get(m.call)?.findLast((r) => r.kind === "tool_use");
-      out.push({
-        key: m.call,
-        name: agentName(m),
-        step: use
-          ? stepText(use)
-          : clip(v.tasks.get(m.call)?.text || agentInput(m).description || ""),
-        at: m.at,
-        row: m.id,
-      });
-    }
-  }
-  return out;
-}
 
 /** Seconds as `m:ss`. */
 export const clock = (secs: number) => {

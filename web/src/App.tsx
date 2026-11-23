@@ -14,7 +14,6 @@ import {
   repoName,
   sentLines,
   showProgress,
-  working,
 } from "./dock";
 import { chatView, ownedFeatures } from "./feed";
 import Icon from "./Icon";
@@ -27,8 +26,10 @@ import Search from "./Search";
 import Settings from "./Settings";
 import { lobbyBody, post } from "./api";
 import Queue, { useQueues } from "./Queue";
-import RunningStrip from "./RunningStrip";
+import Jobs from "./Jobs";
+import { agentsOf, jobRows } from "./jobrows";
 import Sidebar from "./Sidebar";
+import Agents from "./Agents";
 import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
 import TodoPanel from "./TodoPanel";
@@ -51,6 +52,7 @@ export default function App(p: { status: StatusBody | null }) {
     me,
     chats,
     conns,
+    checkJobs,
     turns,
     startTurn,
     abortTurn,
@@ -87,6 +89,14 @@ export default function App(p: { status: StatusBody | null }) {
     setSheet(null);
     gear.current?.focus(); // the sheet took the focus when it opened: it goes back to the button
   }, []);
+  // The Agents table over the stage, opened from the jobs panel. The Settings sheet and another chat close it.
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const closeAgents = useCallback(() => setAgentsOpen(false), []);
+  useEffect(() => {
+    if (sheet) setAgentsOpen(false);
+  }, [sheet]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the chat changes, whatever it reads
+  useEffect(() => setAgentsOpen(false), [selected]);
   // Tabs the server does not offer: the admin's and Routines (`admin`, `routines` of the one /api/status); Connections is `conns` null.
   const gone = useMemo(
     () => hiddenTabs(p.status?.admin ?? true, p.status?.routines ?? true),
@@ -129,8 +139,15 @@ export default function App(p: { status: StatusBody | null }) {
   // The dock: what runs now, the agent's checklist, the lines sent (Up and Down in the composer).
   const busy = turns.running.has(selected);
   const rows = useMemo(
-    () => working({ items, steps, tasks, results }, features, busy),
-    [items, steps, tasks, results, features, busy],
+    () =>
+      jobRows({
+        view: { items, steps, tasks, results, turnResult },
+        features,
+        checks: checkJobs,
+        chat: selected,
+        turnRuns: busy,
+      }),
+    [items, steps, tasks, results, turnResult, features, checkJobs, selected, busy],
   );
   const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
   const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
@@ -240,6 +257,16 @@ export default function App(p: { status: StatusBody | null }) {
             {panel}
           </Settings>
         )}
+        {agentsOpen && (
+          <Agents
+            rows={agentsOf(rows)}
+            onPick={(id) => {
+              setJump({ id });
+              closeAgents();
+            }}
+            close={closeAgents}
+          />
+        )}
       </section>
       <aside className="panel">
         <Sidebar me={me}>
@@ -323,7 +350,14 @@ export default function App(p: { status: StatusBody | null }) {
           running={busy}
         />
         <div className="dock">
-          <RunningStrip rows={rows} onJump={(id) => setJump({ id })} />
+          <Jobs
+            rows={rows}
+            onJump={(id) => setJump({ id })}
+            onAgents={() => {
+              setSheet(null);
+              setAgentsOpen(true);
+            }}
+          />
           {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
           <Queue
             queue={queue.queues[selected] ?? EMPTY_QUEUE}

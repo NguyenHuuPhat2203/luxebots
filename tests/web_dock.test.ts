@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, Chat, FeatureSummary } from "../src/wire.ts";
+import type { ChannelMsg, Chat } from "../src/wire.ts";
 import { lobbyBody } from "../web/src/api.ts";
 import {
   abort,
@@ -34,9 +34,7 @@ import {
   sentLines,
   showProgress,
   tokens,
-  working,
 } from "../web/src/dock.ts";
-import { chatView, subagents } from "../web/src/feed.ts";
 import type { Trace } from "../web/src/types.ts";
 
 const card = (id: string, text = id, images: Queued["images"] = []): Queued => ({
@@ -255,110 +253,6 @@ test("test_the_latest_top_level_todo_list_and_when_the_panel_shows", () => {
   assert.equal(showProgress(done, false), false); // all done and over
   assert.equal(showProgress(null, true), false);
   assert.equal(showProgress([], true), false);
-});
-
-const feature = (over: Partial<FeatureSummary>): FeatureSummary => ({
-  id: "f1",
-  title: "",
-  state: "executing",
-  halted: "",
-  waiting: null,
-  chat: "",
-  cost_usd: 0,
-  fix_round: 0,
-  model: "",
-  effort: "",
-  tasks: [],
-  sessions: {},
-  ...over,
-});
-
-test("test_what_runs_now_is_the_subagents_not_done_and_the_features_with_an_agent_at_work", () => {
-  const msgs: ChannelMsg[] = [
-    trace("tool_use", {
-      tool: "Agent",
-      call: "r",
-      id: 10,
-      at: 100,
-      input: { subagent_type: "review" },
-    }),
-    trace("tool_use", { tool: "Read", text: "a.ts\nmore", parent: "r", id: 11, at: 101 }),
-    trace("tool_use", {
-      tool: "Agent",
-      call: "t",
-      id: 20,
-      at: 110,
-      input: { subagent_type: "test" },
-    }),
-    trace("task", { call: "t", text: "running tests", input: { status: "running" } }),
-    trace("tool_use", { tool: "Agent", call: "d", id: 30, input: { subagent_type: "old" } }),
-    trace("tool_result", { call: "d", id: 31 }),
-    trace("text", { feature_id: "f1", role: "tech-lead", id: 40 }),
-    trace("tool_use", {
-      feature_id: "f1",
-      role: "tech-lead",
-      tool: "Bash",
-      text: "npm test",
-      id: 41,
-      at: 120,
-    }),
-  ];
-  const { steps, results, tasks, top } = subagents(msgs.filter((m) => m.feature_id === ""));
-  const view = chatView(msgs, [feature({})], "");
-  assert.deepEqual(
-    working({ items: view.items, steps, results, tasks }, [feature({})], true).map((w) => [
-      w.name,
-      w.step,
-      w.at,
-      w.row,
-    ]),
-    [
-      ["review", "Read a.ts", 100, 10],
-      ["test", "running tests", 110, 20],
-      ["tech-lead", "Bash npm test", 120, 40],
-    ],
-  );
-  assert.ok(top.length > 0);
-  // a feature at a gate, or over, has no agent at work
-  for (const f of [
-    feature({ waiting: { gate: "spec", task_id: null } }),
-    feature({ state: "deployed" }),
-  ]) {
-    assert.deepEqual(
-      working({ items: view.items, steps, results, tasks }, [f], true).map((w) => w.name),
-      ["review", "test"],
-    );
-  }
-  // a run that has its result is over
-  const over = [...msgs, trace("result", { feature_id: "f1", role: "tech-lead", id: 42 })];
-  const v2 = chatView(over, [feature({})], "");
-  assert.deepEqual(
-    working({ items: v2.items, steps, results, tasks }, [feature({})], true).map((w) => w.name),
-    ["review", "test"],
-  );
-  // the chat's turn is over: a subagent a Stop cut short is not running, a feature's run still is
-  assert.deepEqual(
-    working({ items: view.items, steps, results, tasks }, [feature({})], false).map((w) => w.name),
-    ["tech-lead"],
-  );
-  // a line the human typed after them starts another turn: their cut-short subagents are not running; a steered line does not
-  const typed = (told: boolean): ChannelMsg => ({
-    type: "human",
-    feature_id: "",
-    text: "go",
-    told,
-    id: 50,
-  });
-  for (const [told, names] of [
-    [false, ["tech-lead"]],
-    [true, ["review", "test", "tech-lead"]],
-  ] as const) {
-    const v3 = chatView([...msgs, typed(told)], [feature({})], "");
-    assert.deepEqual(
-      working({ items: v3.items, steps, results, tasks }, [feature({})], true).map((w) => w.name),
-      names,
-    );
-  }
 });
 
 test("test_the_clock_reads_minutes_and_seconds", () => {

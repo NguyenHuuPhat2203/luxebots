@@ -1,24 +1,53 @@
-/* The dock between the transcript and the composer (running strip, progress, queued messages) and the status line under
+/* The dock between the transcript and the composer (jobs panel, progress, queued messages) and the status line under
    the composer. Quiet: neutral surfaces, 12px text; gold stays with the human side. */
 .dock { flex: none; display: flex; flex-direction: column; gap: var(--s-2); margin: 0 var(--s-3) var(--s-2); max-height: 40%; overflow-y: auto; }
 .dock:empty { display: none; }
 
-/* the running strip and the progress panel: one header line, open for the rows */
-.strip, .progress { flex: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font: var(--t-label)/1.4 var(--sans); }
-.strip > button, .progress > button { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 30px; padding: 0 var(--s-3); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
-.strip > button > :nth-child(2), .progress > button > :nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.strip ul, .progress ul { margin: 0; padding: 0 var(--s-1) var(--s-1); list-style: none; border-top: 1px solid var(--border); }
-.strip li button { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-2); width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
-.strip li button:disabled { opacity: 1; cursor: default; }
-.strip li b { font-weight: 500; color: var(--fg); }
-.strip-step { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-mono) var(--mono); }
-.strip time { font: var(--t-meta) var(--mono); }
+/* the progress panel: one header line, open for the rows */
+.progress { flex: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font: var(--t-label)/1.4 var(--sans); }
+.progress > button { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 30px; padding: 0 var(--s-3); border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.progress > button > :nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress ul { margin: 0; padding: 0 var(--s-1) var(--s-1); list-style: none; border-top: 1px solid var(--border); }
 .progress li { display: flex; align-items: flex-start; gap: var(--s-2); padding: 3px var(--s-2); }
 .progress li .icon { margin-top: 3px; flex: none; }
 .progress li.in_progress { color: var(--fg); }
 .progress li.in_progress .icon { animation: dock-spin 1.2s linear infinite; }
 .progress li.completed { text-decoration: line-through; color: var(--dim); }
 @keyframes dock-spin { to { transform: rotate(360deg); } }
+
+/* the jobs panel: a terminal's lines (`[~] [agent] review: ... - 14 tools  0:41`, its step under it, a check's meter),
+   in the mono face with its ligatures off so `|-` and `'-` stay what they are; running rows in the text colour, the ones
+   that ended in the muted one; no gold, no bold */
+.jobs { flex: none; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font: var(--t-mono)/1.45 var(--mono); font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
+.jobs > header { display: flex; align-items: center; gap: var(--s-3); min-height: 30px; padding: 0 var(--s-2) 0 var(--s-3); }
+.jobs-title { color: var(--fg); }
+.jobs-count { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs > header button { height: 24px; padding: 0 var(--s-2); font: 500 var(--t-label)/1 var(--sans); }
+.jobs ul { margin: 0; padding: var(--s-1) var(--s-1); list-style: none; border-top: 1px solid var(--border); }
+.jobs li > button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--s-2); width: 100%; height: auto; min-height: 22px; padding: 1px var(--s-2); border: 0; border-radius: var(--r-xs); background: transparent; color: inherit; font: inherit; text-align: left; }
+.jobs li > button:disabled { opacity: 1; cursor: default; }
+.jobs li.run > button { color: var(--fg); }
+.jr-head { overflow-wrap: anywhere; }
+.jobs time { color: var(--dim); }
+.jr-sub { padding: 0 var(--s-2) 0 calc(var(--s-2) + 4ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.jobs li > .job { padding: 0 var(--s-2) 0 calc(var(--s-2) + 4ch); }
+.jobs-more { margin: 0; padding: 0 var(--s-3) var(--s-2); color: var(--dim); }
+
+/* the Agents sheet: the settings frame over the stage, a table in it */
+.agents > header { align-items: center; }
+.agents h2 { flex: 1; }
+.agents-body { flex: 1; min-height: 0; overflow: auto; padding: var(--s-3) var(--s-4); }
+.agents-none { margin: 0; color: var(--muted); }
+.agents table { width: 100%; border-collapse: collapse; font: var(--t-mono)/1.45 var(--mono); font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
+.agents th { padding: 0 var(--s-4) var(--s-2) 0; color: var(--dim); font: 500 var(--t-meta)/1 var(--sans); text-align: left; white-space: nowrap; }
+.agents td { padding: 5px var(--s-4) 5px 0; border-top: 1px solid var(--border); color: var(--muted); vertical-align: baseline; white-space: nowrap; }
+.agents .num { text-align: right; }
+.agents td.doing { min-width: 16ch; max-width: 48ch; white-space: normal; overflow-wrap: anywhere; }
+.agents td.name, .agents td.name button { color: var(--fg); }
+.agents td.name button { height: auto; padding: 0; border: 0; font: inherit; text-align: left; }
+.agents tr.go { cursor: pointer; }
+@media (hover: hover) { .agents tr.go:hover td { background: var(--pill-bg); } }
+@media (max-width: 640px) { .agents .opt { display: none; } }
 
 /* queued messages: a card each, its text cut at two lines, then Steer now, Edit, Delete */
 .queue { flex: none; display: flex; flex-direction: column; gap: var(--s-1); }
