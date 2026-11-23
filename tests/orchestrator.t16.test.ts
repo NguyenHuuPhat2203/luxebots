@@ -23,7 +23,7 @@ import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
-import { lobbyDeps, tmpDir } from "./helpers.ts";
+import { flowsOn, lobbyDeps, tmpDir } from "./helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -345,7 +345,7 @@ test("test_router_starts_the_gated_flow_and_answers_its_gate_in_words", async ()
 
 test("test_settings_override_role_model_for_the_dev_and_the_flow", async () => {
   const tmp = tmpDir();
-  const settings = new Settings(path.join(tmp, "settings.json"));
+  const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
   settings.set("business-analyst", "opus", "high");
   settings.set("software-engineer", "haiku");
   const brain = new FakeBrain(

@@ -14,6 +14,7 @@ import {
   type Trace,
 } from "../src/domain.ts";
 import { home } from "../src/home.ts";
+import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { ASK_TOOL } from "../src/ui/editor_gates.ts";
 import { Users } from "../src/users.ts";
@@ -480,6 +481,46 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
     [, text] = await turn([...msgs, ...answer(call, q, [])]);
     // skipped
     assert.ok(text.includes("gate still waiting") && feature(fid).state === State.PLAN_REVIEW);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_picker_answer_while_the_flow_is_off_says_only_that_it_is_off", async () => {
+  const brain = new FakeBrain(
+    result("s-route", "", { ...ROUTE, flow: "start" }),
+    result("s-ba", "", SPEC, 0.1),
+  );
+  const dir = realDir();
+  const { app, project: p } = personalApp(dir, brain, { repo: dir });
+  const server = await startServer(app);
+  try {
+    const ask = [{ role: "user", content: "<userRequest>build a login API</userRequest>" }];
+    const turn = async (messages: Json[]): Promise<[Json[], string]> => {
+      const r = await post(server.url, "/v1/chat/completions", {
+        stream: true,
+        tools: [fn("read_file"), fn(ASK_TOOL)],
+        messages,
+      });
+      const deltas = chunksOf(await r.text())
+        .filter((c) => c.choices.length > 0)
+        .map((c) => c.choices[0].delta);
+      return [deltas, deltas.map((d) => d.content ?? "").join("")];
+    };
+    const [deltas] = await turn(ask);
+    const [call] = deltas.find((d) => "tool_calls" in d)?.tool_calls ?? [];
+    const [fid] = p.orch.featureIds();
+    const q = JSON.parse(call.function.arguments).questions as Json[];
+    p.settings.setFlows(false);
+    const a = { [last(q).header]: { selected: ["Approve"], freeText: null, skipped: false } };
+    const [, text] = await turn([
+      ...ask,
+      { role: "assistant", content: "", tool_calls: [call] },
+      { role: "tool", tool_call_id: call.id, content: JSON.stringify({ answers: a }) },
+    ]);
+    assert.ok(text.includes(FLOWS_OFF));
+    assert.ok(!text.includes(`feature ${fid} ${FLOWS_OFF}`));
+    assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
   } finally {
     await server.close();
   }

@@ -225,7 +225,12 @@ export interface Shared {
  * The slash commands of a built project: each area gets only what it touches. `remote`: a
  * company server's project, whose memory is on the server's disk, not a repo here.
  */
-function commandsOf(p: Omit<Project, "commands">, shared: Shared, remote: boolean): Commands {
+function commandsOf(
+  p: Omit<Project, "commands">,
+  shared: Shared,
+  remote: boolean,
+  flowsOn: () => Promise<void>,
+): Commands {
   const apps = [...shared.apps.keys()];
   const reset = (fid: string): void => p.channel.push({ type: "reset", feature_id: fid });
   const develop: Develop = async (chat, text, kit, signal) => {
@@ -241,7 +246,7 @@ function commandsOf(p: Omit<Project, "commands">, shared: Shared, remote: boolea
   return new Commands(
     [
       authCommands(shared.auth),
-      setupCommands(p.settings, p.roster),
+      setupCommands(p.settings, p.roster, flowsOn),
       contextCommands(p.context, reset),
       featureCommands(p.orch, p.context, reset),
       inboxCommands(shared.inbox, apps),
@@ -263,6 +268,7 @@ export function buildProject(
   brain: Brain,
   state: State | null,
   shared: Shared,
+  flowsOn: () => Promise<void>,
 ): Project {
   const project = state?.dir ?? projectDir(repo);
   mkdirSync(project, { recursive: true });
@@ -331,5 +337,5 @@ export function buildProject(
     roster,
     links,
   };
-  return { ...built, commands: commandsOf(built, shared, state !== null) };
+  return { ...built, commands: commandsOf(built, shared, state !== null, flowsOn) };
 }

@@ -8,7 +8,12 @@ import type { SettingsStatus } from "../../wire.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
 /** /settings | /settings <role> <model> [effort] | /settings <role> default */
-async function settingsCmd(s: Settings, parts: string[], say: Say): Promise<void> {
+async function settingsCmd(
+  s: Settings,
+  parts: string[],
+  say: Say,
+  flowsOn: () => Promise<void>,
+): Promise<void> {
   const roles: string[] = Object.values(Role);
   if (parts.length === 0) {
     await say(s.describe());
@@ -26,7 +31,9 @@ async function settingsCmd(s: Settings, parts: string[], say: Say): Promise<void
     if (arg !== "on" && arg !== "off") {
       await say("usage: /settings flows on | off (the gated feature flow; off by default)");
     } else {
+      const was = s.flows();
       s.setFlows(arg === "on");
+      if (!was && arg === "on") await flowsOn(); // cut-off features go on without a restart
       await say(s.describe());
     }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
@@ -49,9 +56,13 @@ async function settingsCmd(s: Settings, parts: string[], say: Say): Promise<void
   }
 }
 
-export function setupCommands(settings: Settings, roster: Roster): Part {
+export function setupCommands(
+  settings: Settings,
+  roster: Roster,
+  flowsOn: () => Promise<void>,
+): Part {
   return {
-    "/settings": (arg, { say }) => settingsCmd(settings, words(arg), say),
+    "/settings": (arg, { say }) => settingsCmd(settings, words(arg), say, flowsOn),
     "/agents": async (arg, { say }) => {
       const [sub, role] = partition(arg);
       if (sub === "copy") {

@@ -41,14 +41,15 @@ export class Projects {
     const at = this.repo !== null && name === "" ? this.repo : name;
     const key = `${user}\u0000${at}`;
     let p = this.built.get(key);
+    const resume = () => this.resumeAll();
     if (p === undefined) {
       if (this.repo === null) {
         const dir = userProjectDir(user, name);
         mkdirSync(path.join(dir, "cwd"), { recursive: true });
         const state = { dir, user, workspace: name };
-        p = buildProject(path.join(dir, "cwd"), this.brain, state, this.shared);
+        p = buildProject(path.join(dir, "cwd"), this.brain, state, this.shared, resume);
       } else {
-        p = buildProject(at, this.brain, null, this.shared);
+        p = buildProject(at, this.brain, null, this.shared, resume);
       }
       this.built.set(key, p);
     }
@@ -124,6 +125,14 @@ export class Projects {
         this.for("", ws);
       }
     }
+    await this.resumeAll();
+  }
+
+  /**
+   * Pick up the cut-off work of every built project; at the start, and when `/settings flows on`
+   * turns the flow back on (`resume` does nothing while it is off).
+   */
+  async resumeAll(): Promise<void> {
     for (const p of this.all()) {
       try {
         await p.orch.resume();

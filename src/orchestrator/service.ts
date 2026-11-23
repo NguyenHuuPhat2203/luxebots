@@ -521,6 +521,9 @@ export class Orchestrator {
 
   private async execute(feature: Readonly<Feature>, action: Action): Promise<void> {
     const fid = feature.id;
+    // Frozen while the flow is off: no agent, staging, deploy or slip. The event stays in the
+    // log, so `resume()` re-derives the work when the flow is on again.
+    if (!this.settings.flows() && action.kind !== "notify") return;
     switch (action.kind) {
       case "run_agent":
         this.spawn(fid, async (signal) => this.handle(await this.runner.run(fid, action, signal)));

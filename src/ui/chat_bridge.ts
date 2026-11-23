@@ -17,6 +17,7 @@ import { type Handle, isAbort, sleep } from "../aio.ts";
 import { errorText, isOSError, pieces, resolveReal, unixNow } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
+import { FLOWS_OFF } from "../orchestrator/service.ts";
 import type { Gate } from "../orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
 import type { AskMsg, BotStatus, ChannelMsg } from "../wire.ts";
@@ -515,7 +516,9 @@ export abstract class ChatBridge<Id extends string | number> {
       at: [ask.gate as Gate, ask.task_id], // the wire carries the gate as text; `orch` names it
       chat,
     });
-    await p.channel.notify(chat, `feature ${fid} ${note || "is not waiting at that gate"}`);
+    const text =
+      note === FLOWS_OFF ? note : `feature ${fid} ${note || "is not waiting at that gate"}`;
+    await p.channel.notify(chat, text);
   }
 
   // -- out ------------------------------------------------------------------------------

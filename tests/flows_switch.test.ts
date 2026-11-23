@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { ValueError } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
+import { projectDir } from "../src/home.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
@@ -187,4 +189,39 @@ test("test_the_features_route_hides_old_features_while_the_flow_is_off", async (
   } finally {
     await server.close();
   }
+});
+
+test("test_settings_flows_on_picks_up_cut_off_work_without_a_restart", async () => {
+  const repo = realpathSync.native(tmpDir());
+  mkdirSync(repo, { recursive: true });
+  const state = projectDir(repo);
+  mkdirSync(state, { recursive: true });
+  writeFileSync(path.join(state, "repo.txt"), repo);
+  new EventStore(path.join(state, "events.db")).append(
+    newEvent("F1", EventKind.REQUESTED, { request: "r" }),
+  ); // asked for, nothing done: the server stopped here
+  const brain = new FakeBrain(spec());
+  const { project } = personalApp(tmpDir(), brain, { repo });
+  project.settings.setFlows(false);
+  await typed(project, "/settings flows off"); // already off: nothing to pick up
+  assert.equal(brain.requests.length, 0);
+  await typed(project, "/settings flows on");
+  await project.orch.waitIdle();
+  assert.equal(brain.requests.length, 1);
+  assert.equal(project.orch.feature("F1").state, State.SPEC_REVIEW);
+});
+
+test("test_nothing_starts_while_the_flow_is_off_and_resume_picks_it_up_when_on", async () => {
+  const brain = new FakeBrain(spec());
+  const store = new EventStore();
+  const [orch, settings] = orchOn(brain, store);
+  settings.setFlows(false);
+  await orch.handle(newEvent("F1", EventKind.REQUESTED, { request: "r" })); // as a feature running when it went off
+  await orch.waitIdle();
+  assert.equal(brain.requests.length, 0); // no agent started
+  settings.setFlows(true);
+  assert.equal(await orch.resume(), 1); // the log still says an agent was owed
+  await orch.waitIdle();
+  assert.equal(brain.requests.length, 1);
+  assert.equal(orch.feature("F1").state, State.SPEC_REVIEW);
 });

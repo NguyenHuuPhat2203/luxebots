@@ -7,6 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { OSError } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
+import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import type { Project } from "../src/ui/project.ts";
@@ -270,4 +271,27 @@ test("test_stopping_the_bot_does_not_wait_for_a_send_that_never_answers", async 
   stop.abort();
   await server;
   assert.ok(Date.now() - t < 1000);
+});
+
+test("test_a_gate_answered_while_the_flow_is_off_says_only_that_it_is_off", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain(result("s-ba", "", SPEC)));
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(tg);
+  const slip = bot
+    .sent()
+    .reverse()
+    .find((m) => "reply_markup" in m) as Json;
+  const data = slip.reply_markup.inline_keyboard[0][0].callback_data;
+  p.settings.setFlows(false);
+  const where = { chat: { id: ME }, message_id: 7 };
+  await tg.handle({ callback_query: { id: "q", from: { id: ME }, data, message: where } });
+  await settle(tg);
+  const said = bot.sent().map((m) => m.text as string);
+  assert.ok(said.some((t) => t.includes(FLOWS_OFF)));
+  assert.ok(!said.some((t) => t.includes(`feature ${fid} ${FLOWS_OFF}`)));
+  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
 });

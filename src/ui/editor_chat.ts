@@ -13,6 +13,7 @@ import type { ServerResponse } from "node:http";
 import { abortable, isAbort, type Queue, sleep, spawn } from "../aio.ts";
 import { type Json, unixNow } from "../compat.ts";
 import { asEffort, Toolkit } from "../domain.ts";
+import { FLOWS_OFF } from "../orchestrator/service.ts";
 import { asGate } from "../orchestrator/state.ts";
 import type { User } from "../users.ts";
 import type { AskMsg, ChannelMsg } from "../wire.ts";
@@ -390,7 +391,10 @@ export class EditorEndpoint {
       editor: true,
       output: picked && !rejecting ? answered(ask, picked) : null,
     });
-    const note = `feature ${fid} ${decided || "is not waiting at that gate"}`;
+    const note =
+      decided === FLOWS_OFF
+        ? decided
+        : `feature ${fid} ${decided || "is not waiting at that gate"}`;
     await t.project.channel.notify(t.chat, note);
   }
 
