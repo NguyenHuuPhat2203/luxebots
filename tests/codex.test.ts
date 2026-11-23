@@ -147,6 +147,34 @@ test(
     assert.ok(!("is_error" in (done?.input ?? {})));
   }),
 );
+test(
+  "test_a_command_of_a_known_cli_carries_what_its_whole_output_says",
+  fixture(async (play, _log, dir) => {
+    const rows = Array.from({ length: 60 }, (_, i) => `✔ case ${i} (1.2ms)`).join("\n");
+    const output = `${rows}\nℹ tests 60\nℹ pass 60\nℹ fail 0`;
+    const brain = play(
+      THREAD,
+      item("command_execution", false, { command: "npm test" }),
+      item("command_execution", true, {
+        command: "npm test",
+        aggregated_output: output,
+        exit_code: 0,
+      }),
+      item("command_execution", false, { command: "ls" }),
+      item("command_execution", true, { command: "ls", aggregated_output: "a", exit_code: 0 }),
+      DONE,
+    );
+    const seen: TraceEvent[] = [];
+    await brain.run(req(dir), (e) => seen.push(e));
+    const [tests, ls] = seen.filter((e) => e.kind === "tool_result");
+    assert.deepEqual((inp(tests).view as { meter?: unknown }).meter, {
+      label: "tests passed",
+      done: 60,
+      total: 60,
+    });
+    assert.ok(!("view" in inp(ls)));
+  }),
+);
 
 test(
   "test_an_mcp_call_has_a_result_when_it_ends",

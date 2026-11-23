@@ -34,6 +34,7 @@ import { errorText, type Json, pyStr, readJson, splitLines } from "./compat.ts";
 import type { BrainRequest, BrainResult, HarnessTool, Trace, Ttl, Usage } from "./domain.ts";
 import { describe, FILE_WRITERS, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
+import { viewOf } from "./widgets.ts";
 
 /** Whether a raw JSON value holds anything: not null, false, 0, "" or an empty list or object. */
 function truthy(x: unknown): boolean {
@@ -720,12 +721,15 @@ function traceAssistant(
   }
 }
 
-/** The call's tool and how long it took (server clock); forgets it. */
-function finished(run: RunTrace, call: string | null): { tool?: string; duration_ms?: number } {
+/** The call's tool, its Bash command and how long it took (server clock); forgets it. */
+function finished(
+  run: RunTrace,
+  call: string | null,
+): { tool?: string; command?: string; duration_ms?: number } {
   const c = call === null ? undefined : run.calls.get(call);
   if (call === null || c === undefined) return {};
   run.calls.delete(call);
-  return { tool: c.tool, duration_ms: Math.round(run.now() - c.t0) };
+  return { tool: c.tool, command: c.command, duration_ms: Math.round(run.now() - c.t0) };
 }
 
 /** A subagent's request count and context, for the lines of its Agent call. */
@@ -836,14 +840,14 @@ function traceUser(
               .map((p) => ("text" in p ? p.text : ""))
               .filter(Boolean)
               .join("\n");
-      const { tool, duration_ms } = finished(run, call);
+      const { tool, command, duration_ms } = finished(run, call);
       const own = fieldsOf(meta);
-      const cut = clipText(
-        own.text ?? said,
-        tool !== undefined && TAILED.has(tool) ? "tail" : "head",
-      );
+      const whole = own.text ?? said;
+      const cut = clipText(whole, tool !== undefined && TAILED.has(tool) ? "tail" : "head");
       const failed = block.is_error ? { is_error: true } : {};
       const { text, ...clip } = cut;
+      // what a known CLI's output says, read from all of it, not the part the log keeps
+      const view = tool === "Bash" && command !== undefined ? viewOf(command, whole) : null;
       const input = defined({
         ...launched,
         ...failed,
@@ -851,6 +855,7 @@ function traceUser(
         ...own.fields,
         ...agentStats(run, call),
         ...clip,
+        view: view ?? undefined,
       });
       trace(
         newTraceEvent({

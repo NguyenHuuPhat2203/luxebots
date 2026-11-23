@@ -157,6 +157,7 @@ export class Orchestrator {
       shots: this.shots,
       pinned: this._pinned,
       notify: (fid, text) => human.notify(fid, text),
+      job: (fid, j) => human.job(fid, j),
       feature: (fid) => this.feature(fid),
       onTrace: opts.onTrace ?? null,
       sleep: opts.sleep,
@@ -179,10 +180,15 @@ export class Orchestrator {
 
   /**
    * The repo's declared checks, one run at a time in the whole project (a coder's change
-   * and the lobby developer's turn share it).
+   * and the lobby developer's turn share it); `report` hears of each as a job.
    */
-  runChecks(repo: string, declared: checks.Checks, signal?: AbortSignal): Promise<CheckResult[]> {
-    return this.runner.runChecks(repo, declared, signal);
+  runChecks(
+    repo: string,
+    declared: checks.Checks,
+    signal?: AbortSignal,
+    report?: (j: checks.JobUpdate) => void,
+  ): Promise<CheckResult[]> {
+    return this.runner.runChecks(repo, declared, signal, report);
   }
 
   /** The id of every feature of this project, oldest first. */

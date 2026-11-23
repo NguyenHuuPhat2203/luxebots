@@ -31,10 +31,11 @@
  * a program path inside the repo, or a name found on PATH.
  */
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isAbort, sleep } from "./aio.ts";
-import { errorText, isFile, type Json, pyRepr, ValueError, which } from "./compat.ts";
+import { errorText, isFile, type Json, pyRepr, unixNow, ValueError, which } from "./compat.ts";
 import {
   ChangeGate,
   type CheckResult,
@@ -48,6 +49,8 @@ import {
 import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
+import { reader } from "./widgets.ts";
+import type { JobMsg, JobView } from "./wire.ts";
 
 /**
  * A check that passed is not run again on the same files for this long: what it reads
@@ -274,17 +277,58 @@ function program(repo: string, name: string): string | null {
   return which(name);
 }
 
+/** What a check tells of itself while it runs: a `JobMsg` as the channel adds its feature and id. */
+export type JobUpdate = Omit<JobMsg, "type" | "feature_id" | "id">;
+
+const JOB_EVERY_S = 1; // a running check says its view changed at most this often
+
+/** One check as a job: `running` once, `update` as its output grows, then `end` with its last word. */
+function job(name: string, command: string, report: (j: JobUpdate) => void) {
+  const out = reader(command);
+  const id = randomUUID();
+  const started = unixNow();
+  let said = "";
+  let at = Number.NEGATIVE_INFINITY;
+  let open = false; // the output so far ends in the middle of a line
+  const tell = (status: JobUpdate["status"], view: JobView | null): void => {
+    const ended = status === "running" ? {} : { ended: unixNow() };
+    report({ job: id, kind: "check", label: name, status, started, ...ended, view });
+    said = JSON.stringify(view);
+    at = performance.now() / 1000;
+  };
+  return {
+    start: () => tell("running", out.view()),
+    update(text: string) {
+      out.feed(text);
+      open = !text.endsWith("\n");
+      const view = out.view();
+      if (JSON.stringify(view) !== said && performance.now() / 1000 - at >= JOB_EVERY_S) {
+        tell("running", view);
+      }
+    },
+    /** its output has ended: a last line with no newline counts too */
+    end(status: JobUpdate["status"], stage?: string) {
+      if (open) out.feed("\n");
+      const view = out.view();
+      tell(status, stage === undefined ? view : { ...view, stage });
+    },
+  };
+}
+
 /**
  * Every declared check, one after another (a failed one does not stop the next) ->
  * [{"name", "ok", "output"}]: `ok` null = could not be run (not the change's fault),
  * `output` = the end of what it printed. A check that passed on exactly these files (same
  * git fingerprint, within `REUSE_S`) is not run again: its result says so (`reused`).
  * A pass counts for reuse only when the files did not change while the checks ran.
+ * `report` hears of each check as a job: started, its output read as it grows (at most once a
+ * second), done, failed (could not run too) or cancelled (the run was stopped).
  */
 export async function run(
   repo: string,
   declared?: Checks,
   signal?: AbortSignal,
+  report?: (j: JobUpdate) => void,
 ): Promise<CheckResult[]> {
   const before = await fingerprint(repo);
   const out: CheckResult[] = [];
@@ -294,28 +338,44 @@ export async function run(
     const key = JSON.stringify([path.resolve(repo), name, argv]);
     const hit = passed.get(key);
     const now = performance.now() / 1000;
+    const tracked = report ? job(name, argv.join(" "), report) : null;
     if (before && hit && hit[0] === before && now - hit[1] < REUSE_S) {
       const said = `${hit[2]}\n(not run again: it passed on these same files)`;
       out.push({ name, ok: true, output: said.slice(-OK_TAIL), reused: true });
+      tracked?.end("done", "not run again");
       continue;
     }
     const prog = program(repo, argv[0]);
     let ok: boolean;
     let said: string;
+    let late: string | undefined; // what a check that ran out of time says as its stage
+    tracked?.start();
     try {
       if (prog === null) throw new Error(`not found: ${argv[0]}`);
-      const done = await exec(prog, argv.slice(1), { cwd: repo, ms: limit * 1000, signal });
+      const done = await exec(prog, argv.slice(1), {
+        cwd: repo,
+        ms: limit * 1000,
+        signal,
+        onOutput: tracked?.update,
+      });
       ok = done.code === 0;
       said = done.output.trim();
     } catch (e) {
-      if (isAbort(e)) throw e;
+      if (isAbort(e)) {
+        tracked?.end("cancelled");
+        throw e;
+      }
       if ((e as Error).name !== "TimeoutError") {
-        out.push({ name, ok: null, output: `could not run: ${errorText(e)}` });
+        const why = `could not run: ${errorText(e)}`;
+        out.push({ name, ok: null, output: why });
+        tracked?.end("failed", why);
         continue;
       }
       ok = false;
       said = `timed out after ${limit}s`;
+      late = said;
     }
+    tracked?.end(ok ? "done" : "failed", late);
     out.push({ name, ok, output: said.slice(-(ok ? OK_TAIL : TAIL)) });
     passed.delete(key);
     if (ok) ran.push([key, out[out.length - 1].output]);

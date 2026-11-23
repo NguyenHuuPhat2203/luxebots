@@ -4,7 +4,7 @@ import { isDir, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
 import { chatSource } from "../../uilog.ts";
-import type { Chat, StatusBody } from "../../wire.ts";
+import type { Chat, JobsBody, StatusBody } from "../../wire.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
@@ -119,6 +119,12 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     sendJson(res, [...q].length >= 2 ? cur(req).log.search(q) : []);
   }
 
+  /** The jobs the harness runs: those running and those that ended in the last minute. */
+  async function jobs(req: Req, res: ServerResponse): Promise<void> {
+    const body: JobsBody = { jobs: cur(req).channel.jobs() };
+    sendJson(res, body);
+  }
+
   async function stream(req: Req, res: ServerResponse): Promise<void> {
     const channel = cur(req).channel;
     const q = channel.subscribe();
@@ -151,6 +157,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     [["POST"], /^\/api\/lobby\/stop$/, stop],
     [["GET"], /^\/api\/chats$/, chatList],
     [["GET"], /^\/api\/files$/, files],
+    [["GET"], /^\/api\/jobs$/, jobs],
     [["GET"], /^\/api\/search$/, search],
     [["GET"], /^\/api\/stream$/, stream],
   ];

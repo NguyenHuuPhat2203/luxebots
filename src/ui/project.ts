@@ -5,6 +5,7 @@ import { abortable, isAbort, Queue } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
+import type { JobUpdate } from "../checks.ts";
 import { type Json, resolveReal, unixNow } from "../compat.ts";
 import { Context } from "../context.ts";
 import { Role, type Toolkit, type TraceEvent } from "../domain.ts";
@@ -28,7 +29,7 @@ import { JsonSessionStore } from "../sessions.ts";
 import { Settings } from "../settings.ts";
 import { Steer } from "../steer.ts";
 import { UiLog } from "../uilog.ts";
-import type { ChannelMsg } from "../wire.ts";
+import type { ChannelMsg, JobMsg } from "../wire.ts";
 import type { ChatBridge } from "./chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
@@ -41,10 +42,14 @@ import { setupCommands } from "./commands/setup.ts";
 import { type Develop, steerCommands } from "./commands/steer.ts";
 import { LIVE } from "./lines.ts";
 
+/** How long a job that ended stays in the list of jobs. */
+const JOB_KEPT_S = 60;
+
 export class WebHumanChannel extends HumanChannel {
   private readonly log: UiLog | null;
   private readonly subs = new Set<Queue<ChannelMsg>>();
-
+  /** feature/job -> its latest message: running, or ended within `JOB_KEPT_S` */
+  private readonly latest = new Map<string, JobMsg>();
   /**
    * Broadcast hub: every message goes to all SSE subscribers; everything but `delta`,
    * `state` and `decision` is also persisted in the UI log (with its row id) so the UI can
@@ -142,6 +147,23 @@ export class WebHumanChannel extends HumanChannel {
       running,
       ...(ended === undefined ? {} : { ended }),
     });
+  }
+
+  /** A job's latest word, to every subscriber and the list of `jobs`; live, so no log keeps it. */
+  override job(feature_id: string, job: JobUpdate): void {
+    const msg: JobMsg = { type: "job", feature_id, ...job };
+    this.jobs(); // forgets the old ones
+    this.latest.set(`${feature_id}/${job.job}`, msg);
+    this.push(msg);
+  }
+
+  /** The jobs running, and those that ended in the last minute. */
+  jobs(): JobMsg[] {
+    const now = unixNow();
+    for (const [key, j] of this.latest) {
+      if (j.ended !== undefined && now - j.ended > JOB_KEPT_S) this.latest.delete(key);
+    }
+    return [...this.latest.values()];
   }
 }
 

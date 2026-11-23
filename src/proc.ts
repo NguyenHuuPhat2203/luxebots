@@ -3,9 +3,10 @@
  * its output is gathered, and stop it with everything it started. Knows nothing of checks.
  */
 import { type ChildProcess, execFile, type StdioOptions, spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { abortable, timeout } from "./aio.ts";
 
@@ -41,18 +42,42 @@ export function launch(
   return promise;
 }
 
-/** Where a child's stdout and stderr go, in the order it wrote them (a pipe a grandchild keeps open never ends). */
-export function sink(): { fd: number; read: () => string; dispose: () => void } {
+/**
+ * Where a child's stdout and stderr go, in the order it wrote them (a pipe a grandchild keeps open never ends).
+ * `read` is all of it; `fresh` only what came since the last `fresh` (a character cut by the read waits for its rest).
+ */
+export function sink(): {
+  fd: number;
+  read: () => string;
+  fresh: () => string;
+  dispose: () => void;
+} {
   const dir = mkdtempSync(path.join(tmpdir(), "luxebots-out-"));
   const file = path.join(dir, "out");
   const fd = openSync(file, "w+");
+  let reader: number | null = null; // its own handle: reading must not move the child's file position
+  let at = 0;
+  const decoder = new StringDecoder("utf8");
   let open = true;
   return {
     fd,
     read: () => readFileSync(file).toString("utf-8"),
+    fresh: () => {
+      reader ??= openSync(file, "r");
+      const buf = Buffer.alloc(65536);
+      let text = "";
+      for (let n = readSync(reader, buf, 0, buf.length, at); n > 0; ) {
+        at += n;
+        text += decoder.write(buf.subarray(0, n));
+        n = readSync(reader, buf, 0, buf.length, at);
+      }
+      return text;
+    },
     dispose: () => {
       if (open) closeSync(fd);
+      if (reader !== null) closeSync(reader);
       open = false;
+      reader = null;
       rmSync(dir, { recursive: true, force: true });
     },
   };
@@ -101,28 +126,48 @@ export async function stop(proc: ChildProcess, graceMs = STOP_GRACE_MS): Promise
   await ended;
 }
 
+/** How often `exec` hands over what a child printed since the last time. */
+const OUTPUT_POLL_MS = 500;
+
 /**
  * Run `prog` to its end: its exit code (null: ended by a signal) and what it printed, stdout
  * and stderr together. Rejects (an OSError) when it cannot start, with a TimeoutError after
  * `ms`, or with an abort error when `signal` aborts; in the last two the whole tree is stopped first.
+ * `onOutput` gets what it printed as it prints, every 500 ms and once at the end: only the part
+ * not handed over before, in order.
  */
 export async function exec(
   prog: string,
   args: string[],
-  opts: { cwd?: string; env?: NodeJS.ProcessEnv; ms: number; signal?: AbortSignal },
+  opts: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    ms: number;
+    signal?: AbortSignal;
+    onOutput?: (text: string) => void;
+  },
 ): Promise<{ code: number | null; output: string }> {
   const out = sink();
+  const hand = (): void => {
+    const text = out.fresh();
+    if (text !== "") opts.onOutput?.(text);
+  };
+  let poll: NodeJS.Timeout | undefined;
   try {
     const proc = await launch(prog, args, {
       cwd: opts.cwd,
       env: opts.env,
       stdio: ["ignore", out.fd, out.fd],
     });
+    if (opts.onOutput) poll = setInterval(hand, OUTPUT_POLL_MS);
     try {
       await abortable(timeout(exited(proc), opts.ms), opts.signal);
     } catch (e) {
       await stop(proc);
       throw e;
+    } finally {
+      clearInterval(poll);
+      if (opts.onOutput) hand();
     }
     return { code: proc.exitCode, output: out.read() };
   } finally {

@@ -3,6 +3,7 @@
  *
  * Humans answer through the adapter by emitting APPROVED/REJECTED events.
  */
+import type { JobUpdate } from "../checks.ts";
 import type { Json } from "../compat.ts";
 import type { Gate } from "./state.ts";
 
@@ -17,6 +18,9 @@ export abstract class HumanChannel {
   ): Promise<void>;
 
   abstract notify(feature_id: string, text: string): Promise<void>;
+
+  /** A job the harness runs for `feature_id` (a declared check) says how it goes; nothing by default. */
+  job(_feature_id: string, _job: JobUpdate): void {}
 }
 
 export class FakeHumanChannel extends HumanChannel {

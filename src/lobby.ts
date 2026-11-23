@@ -503,7 +503,9 @@ export class Lobby {
       const now = await fingerprint(cwd);
       const changed = now !== null ? now !== seen : edited && !passed;
       if (declared.commands.size === 0 || !changed) return null;
-      const results = await this.orch.runChecks(cwd, declared, signal);
+      const results = await this.orch.runChecks(cwd, declared, signal, (j) =>
+        this.human.job(chat, j),
+      );
       const failed = results.filter((c) => c.ok === false).map((c) => c.name);
       if (failed.length === 0) {
         seen = now;

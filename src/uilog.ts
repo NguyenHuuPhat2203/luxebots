@@ -118,7 +118,7 @@ export class UiLog {
   /**
    * Lines whose `text` holds `text` (any case, any script), newest first, at most
    * `limit`; each hit carries a snippet of ~160 characters around the first match.
-   * Streaming deltas, quota lines and /search answers are not content.
+   * Streaming deltas, the model's thinking, quota lines and /search answers are not content.
    * ponytail: scans rows newest-first until `limit`; SQLite FTS5 when logs get big.
    */
   search(text: string, limit = 30): Hit[] {
@@ -132,7 +132,8 @@ export class UiLog {
       const m = row(r.msg);
       if (
         !("text" in m) ||
-        (m.type === "trace" && (m.kind === "rate_limit" || m.kind === "delta"))
+        (m.type === "trace" &&
+          (m.kind === "rate_limit" || m.kind === "delta" || m.input?.thinking === true))
       ) {
         continue;
       }

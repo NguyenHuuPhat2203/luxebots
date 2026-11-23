@@ -157,6 +157,8 @@ export interface RunnerDeps {
   /** Company server: neither the repo nor its app is on this machine. */
   pinned: boolean;
   notify: (feature_id: string, text: string) => Promise<void>;
+  /** a declared check of a feature's change says how it goes; default: nobody hears */
+  job?: (feature_id: string, job: checks.JobUpdate) => void;
   /** the feature as its log says (read, never changed) */
   feature: (feature_id: string) => Readonly<Feature>;
   onTrace: ((feature_id: string, role: Role, ev: TraceEvent) => void) | null;
@@ -178,6 +180,7 @@ export class AgentRunner {
   private readonly shots: string | null;
   private readonly pinned: boolean;
   private readonly notify: RunnerDeps["notify"];
+  private readonly job: RunnerDeps["job"];
   private readonly feature: RunnerDeps["feature"];
   private readonly onTrace: RunnerDeps["onTrace"];
   private readonly sleep: Sleep;
@@ -202,6 +205,7 @@ export class AgentRunner {
     this.shots = deps.shots;
     this.pinned = deps.pinned;
     this.notify = deps.notify;
+    this.job = deps.job;
     this.feature = deps.feature;
     this.onTrace = deps.onTrace;
     this.sleep = deps.sleep ?? realSleep;
@@ -215,14 +219,16 @@ export class AgentRunner {
 
   /**
    * The repo's declared checks, one run at a time in the whole project: a coder's and
-   * the lobby developer's would share a port, a database, a build folder.
+   * the lobby developer's would share a port, a database, a build folder. `report` hears of each
+   * check as a job (see `checks.run`).
    */
   async runChecks(
     repo: string,
     declared: checks.Checks,
     signal?: AbortSignal,
+    report?: (j: checks.JobUpdate) => void,
   ): Promise<CheckResult[]> {
-    return this.checking.run(() => checks.run(repo, declared, signal), signal);
+    return this.checking.run(() => checks.run(repo, declared, signal, report), signal);
   }
 
   /**
@@ -544,7 +550,8 @@ export class AgentRunner {
     }
     if (declared.commands.size === 0) return [[], false];
     await this.notify(feature_id, `running checks: ${[...declared.commands.keys()].join(", ")}`);
-    return [await this.runChecks(repo, declared), declared.auto_approve_change];
+    const report = (j: checks.JobUpdate): void => this.job?.(feature_id, j);
+    return [await this.runChecks(repo, declared, undefined, report), declared.auto_approve_change];
   }
 
   /**

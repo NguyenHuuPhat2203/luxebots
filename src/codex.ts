@@ -31,6 +31,7 @@ import {
   type Usage,
 } from "./domain.ts";
 import { launch, stop } from "./proc.ts";
+import { viewOf } from "./widgets.ts";
 
 const PREFIX = "codex:";
 const TAIL = 800;
@@ -305,12 +306,15 @@ class Run {
           newTraceEvent({ kind: "tool_use", text: item.command || "", tool: "Bash", call }),
         );
       } else {
-        const { text, ...clip } = clipText(String(item.aggregated_output || "").trim(), "tail");
+        const whole = String(item.aggregated_output || "").trim();
+        const { text, ...clip } = clipText(whole, "tail");
+        const view = viewOf(item.command || "", whole);
         const input = {
           ...(item.exit_code != null && item.exit_code !== 0 ? { is_error: true } : {}),
           ...(item.exit_code != null ? { exit_code: item.exit_code } : {}),
           ...took(),
           ...clip,
+          ...(view === null ? {} : { view }),
         };
         this.trace(
           newTraceEvent({

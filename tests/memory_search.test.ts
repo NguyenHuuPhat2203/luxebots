@@ -29,3 +29,19 @@ test("test_search_snippet_is_cut_around_the_match", () => {
   assert.ok(hit.text.includes("NEEDLE") && hit.text.startsWith("…") && hit.text.endsWith("…"));
   assert.ok(hit.text.length <= 162);
 });
+
+test("test_search_skips_the_models_thinking", () => {
+  const log = new UiLog();
+  log.append("web:1", {
+    type: "trace",
+    kind: "text",
+    role: "ba",
+    text: "secret plan",
+    input: { thinking: true },
+  });
+  log.append("web:1", { type: "trace", kind: "text", role: "ba", text: "the plan is ready" });
+  assert.deepEqual(
+    log.search("plan").map((h) => h.text),
+    ["the plan is ready"],
+  );
+});

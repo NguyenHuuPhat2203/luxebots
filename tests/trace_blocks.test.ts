@@ -652,3 +652,22 @@ test("clip_text_keeps_the_end_asked_for_and_counts_what_it_cut", () => {
   assert.equal(bytes.text, "abcd\nabcd");
   assert.equal(bytes.total_lines, 10);
 });
+
+const TESTS = `${lines(60, (i) => `✔ case ${i} (1.2ms)`)}\nℹ tests 60\nℹ pass 60\nℹ fail 0`;
+
+test("a_bash_result_of_a_known_cli_carries_what_its_whole_output_says", () => {
+  const s = session();
+  s.feed(use("b1", "Bash", { command: "npm test" }));
+  const [r] = s.feed(result("b1", TESTS, { stdout: TESTS, stderr: "", interrupted: false }));
+  assert.equal((r?.text ?? "").split("\n").length, 40); // the log keeps the end only
+  const view = input(r).view as { meter?: { label: string; done: number; total: number | null } };
+  assert.deepEqual(view.meter, { label: "tests passed", done: 60, total: 60 }); // counted before the cut
+
+  s.feed(use("b2", "Bash", { command: "ls" }));
+  const [plain] = s.feed(result("b2", "a\nb", { stdout: "a\nb", stderr: "", interrupted: false }));
+  assert.ok(!("view" in input(plain))); // no known CLI: no view
+
+  s.feed(use("r1", "Read", { file_path: "a.ts", command: "npm test" }));
+  const [other] = s.feed(result("r1", TESTS));
+  assert.ok(!("view" in input(other))); // only Bash's output is read as a CLI's
+});
