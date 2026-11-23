@@ -100,6 +100,8 @@ interface DecideOptions {
 /** What a way into the gated flow answers while `/settings flows` is off. */
 export const FLOWS_OFF = "the feature flow is off: turn it on with /settings flows on";
 
+const actionName = (a: Action): string => (a.kind === "run_agent" ? a.role : a.kind);
+
 export class Orchestrator {
   readonly background: Background;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
@@ -122,6 +124,9 @@ export class Orchestrator {
   private readonly _pinned: boolean;
   private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
+  /** feature -> the actions `execute` was asked for while the flow was off, for `resume()` to run. */
+  private readonly held = new Map<string, Action[]>();
+  private remembered = false;
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
   /**
@@ -253,13 +258,27 @@ export class Orchestrator {
     if (!this.settings.flows()) return 0; // frozen while the flow is off
     this.rememberAll();
     let started = 0;
+    // What was asked while the flow was off, whether or not the feature has a job running:
+    // the log alone cannot say it (a job in flight still counts it as dispatched).
+    const held = [...this.held];
+    this.held.clear();
+    for (const [fid, actions] of held) {
+      const feature = this.feature(fid);
+      if (feature.state === State.HALTED) continue;
+      await this.human.notify(fid, `continuing: ${actions.map(actionName).join(", ")}`);
+      for (const a of actions) await this.execute(feature, a);
+      started += actions.length;
+    }
     for (const fid of this._pinned ? [] : this.store.featureIds()) {
+      if (held.some(([id]) => id === fid)) continue;
       // A halted feature has nothing in flight; one whose log cannot be replayed is halted by `feature`.
       if (this.feature(fid).state === State.HALTED) continue;
       const actions = inFlight(fid, this.store.load(fid), this.limits);
       if (actions.length === 0 || this.running(fid)) continue;
-      const names = actions.map((a) => (a.kind === "run_agent" ? a.role : a.kind)).join(", ");
-      await this.human.notify(fid, `picking up after a restart: ${names}`);
+      await this.human.notify(
+        fid,
+        `picking up after a restart: ${actions.map(actionName).join(", ")}`,
+      );
       const feature = this.feature(fid);
       for (const a of actions) await this.execute(feature, a.kind === "run_agent" ? cutOff(a) : a);
       started += actions.length;
@@ -301,6 +320,8 @@ export class Orchestrator {
    * the human deleted from it stays deleted; live events feed it as they come.
    */
   rememberAll(): void {
+    if (this.remembered) return; // once: a later call would bring back what the human deleted
+    this.remembered = true;
     if (this.memory?.fresh) {
       for (const f of this.features()) {
         this.remember(this.memory.harness, f, { before: 0, settle: false });
@@ -487,6 +508,7 @@ export class Orchestrator {
     const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
     this.sessions.clearAll(feature_id);
     this.store.delete(feature_id);
+    this.held.delete(feature_id);
     this._features.delete(feature_id);
     this.dropUndo(feature_id);
     if (this.memory) this.memory.harness.dropFeature(feature_id);
@@ -523,7 +545,10 @@ export class Orchestrator {
     const fid = feature.id;
     // Frozen while the flow is off: no agent, staging, deploy or slip. The event stays in the
     // log, so `resume()` re-derives the work when the flow is on again.
-    if (!this.settings.flows() && action.kind !== "notify") return;
+    if (!this.settings.flows() && action.kind !== "notify") {
+      this.held.set(fid, [...(this.held.get(fid) ?? []), action]);
+      return;
+    }
     switch (action.kind) {
       case "run_agent":
         this.spawn(fid, async (signal) => this.handle(await this.runner.run(fid, action, signal)));

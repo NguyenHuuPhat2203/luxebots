@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { ValueError } from "../src/compat.ts";
-import { newBrainResult } from "../src/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
 import { projectDir } from "../src/home.ts";
+import { Graph } from "../src/memory.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
@@ -224,4 +227,129 @@ test("test_nothing_starts_while_the_flow_is_off_and_resume_picks_it_up_when_on",
   await orch.waitIdle();
   assert.equal(brain.requests.length, 1);
   assert.equal(orch.feature("F1").state, State.SPEC_REVIEW);
+});
+
+const reply = (structured: unknown): BrainResult =>
+  newBrainResult({ session_id: "s", text: "", structured });
+
+/** Runs a plan of two parallel tasks; `api` and `model` finish when their gates open. */
+class Parallel extends FakeBrain {
+  readonly api = Promise.withResolvers<void>();
+  readonly model = Promise.withResolvers<void>();
+
+  override async run(request: BrainRequest): Promise<BrainResult> {
+    this.requests.push(request);
+    const i = request.instruction;
+    const done = { status: "changed", summary: "s", branch: "b" };
+    if (i.includes("The repo's checks failed")) return reply(done);
+    if (i.includes("DO-API")) {
+      await this.api.promise;
+      return reply(done);
+    }
+    if (i.includes("DO-MODEL")) {
+      await this.model.promise;
+      return reply(done);
+    }
+    return reply(i.includes("Plan the approved spec") ? PARALLEL : SPEC);
+  }
+}
+const PARALLEL = {
+  tasks: [
+    {
+      id: "api",
+      role: "software-engineer",
+      instruction: "DO-API",
+      depends_on: [],
+      files: ["a.py"],
+    },
+    { id: "model", role: "ai-engineer", instruction: "DO-MODEL", depends_on: [], files: ["m.py"] },
+  ],
+};
+
+async function until(what: string, ok: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !ok(); i++) await sleep(10);
+  assert.ok(ok(), what);
+}
+
+/**
+ * Two tasks run; the flow goes off; `api` finishes (its follow-up is dropped) while `model`
+ * still runs. `red`: the repo declares a check that fails, so a change goes back to its coder.
+ */
+async function frozenWhileRunning(brain: Parallel, red: boolean) {
+  const tmp = tmpDir();
+  if (red) {
+    mkdirSync(path.join(tmp, ".luxebots"), { recursive: true });
+    const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "process.exit(1)"]);
+    writeFileSync(path.join(tmp, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+  }
+  const deps = lobbyDeps();
+  const human = new FakeHumanChannel();
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    new InMemorySessionStore(),
+    human,
+    Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
+    { ...deps, links: new Links() },
+  );
+  const req = { request: "r", bypass: true, model: null, effort: null };
+  await orch.handle(newEvent("F1", EventKind.REQUESTED, req));
+  const seen = (mark: string) => brain.requests.some((r) => r.instruction.includes(mark));
+  await until("both tasks run", () => seen("DO-API") && seen("DO-MODEL"));
+  deps.settings.setFlows(false);
+  brain.api.resolve();
+  const api = () => orch.feature("F1").touched.has("api");
+  await until("api handled", api);
+  await sleep(30); // its follow-up reached execute
+  return { orch, human, settings: deps.settings, seen };
+}
+
+test("test_work_dropped_while_off_runs_when_on_even_if_another_task_still_runs", async () => {
+  const brain = new Parallel();
+  const { orch, settings, seen } = await frozenWhileRunning(brain, true);
+  try {
+    assert.ok(!seen("The repo's checks failed")); // the rework was dropped, not started
+    settings.setFlows(true);
+    assert.ok((await orch.resume()) >= 1); // model still runs, yet the dropped rework goes on
+    await until("api rerun", () => seen("The repo's checks failed"));
+  } finally {
+    brain.model.resolve();
+  }
+  await orch.waitIdle();
+});
+
+test("test_a_slip_dropped_while_off_is_raised_when_on_even_if_another_task_still_runs", async () => {
+  const brain = new Parallel();
+  const { orch, human, settings } = await frozenWhileRunning(brain, false); // no check: a human decides
+  try {
+    assert.deepEqual(human.asked, []);
+    settings.setFlows(true);
+    await orch.resume();
+    assert.deepEqual(human.asked, [["F1", "change", "api"]]);
+  } finally {
+    brain.model.resolve();
+  }
+  await orch.waitIdle();
+});
+
+test("test_turning_the_flow_on_does_not_replay_the_log_into_the_memory_again", async () => {
+  const store = new EventStore();
+  store.append(newEvent("F1", EventKind.REQUESTED, { request: "r" }));
+  const memory = new Graph(path.join(tmpDir(), "memory.db"), null);
+  const deps = { ...lobbyDeps(), memory };
+  const orch = new Orchestrator(
+    store,
+    new FakeBrain(spec(), spec()),
+    new InMemorySessionStore(),
+    new FakeHumanChannel(),
+    {},
+    { ...deps, links: new Links() },
+  );
+  const replayed = mock.method(memory.harness, "feature");
+  await orch.resume();
+  await orch.waitIdle();
+  const first = replayed.mock.callCount();
+  assert.ok(first > 0); // a new graph is filled from the log, once
+  await orch.resume();
+  assert.equal(replayed.mock.callCount(), first);
 });
