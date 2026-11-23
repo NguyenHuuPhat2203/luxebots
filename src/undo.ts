@@ -103,6 +103,11 @@ export class Undo {
     rmSync(this.folder, { recursive: true, force: true });
   }
 
+  /** The repo-relative files the task wrote (the binary ones too: `diffs` leaves those out). */
+  files(): string[] {
+    return Object.keys(this.load());
+  }
+
   /**
    * Each kept file's lines removed and added, from before the task to now. A file that is
    * not text is left out.

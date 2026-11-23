@@ -97,7 +97,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   assert.equal(orch.feature(a).state, State.PLAN_REVIEW);
   assert.equal(orch.feature(b).state, State.SPEC_REVIEW);
   const commands = new Commands(
-    [featureCommands(orch, contextFor(brain, human, orch), () => {})],
+    [featureCommands({ orch, lobby }, contextFor(brain, human, orch), () => {})],
     say,
   );
   await commands.run(`/approve ${b}`, { ...WEB, chat: "web:1" });

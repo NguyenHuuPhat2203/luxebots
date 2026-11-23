@@ -103,7 +103,7 @@ test("test_ui_flow", async () => {
     });
     const logRows = (await (await get(`/api/log?channel=${fid}`)).json()) as Json[];
     const kinds = new Set(logRows.map((m) => `${m.type}|${m.gate ?? ""}|${m.kind ?? ""}`));
-    assert.ok(kinds.has("ask|change|"));
+    assert.ok(kinds.has("ask|change|gate")); // a gate's slip: the ask now carries its kind
     assert.ok(kinds.has("trace||result"));
     const ids = logRows.map((m) => m.id);
     assert.deepEqual(

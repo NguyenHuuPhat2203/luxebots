@@ -439,6 +439,8 @@ test("test_an_output_that_is_not_an_object_is_a_400_at_any_gate", async () => {
 
 const SPEC_SLIP: AskMsg = {
   type: "ask",
+  kind: "gate",
+  key: "spec:",
   feature_id: "f1",
   gate: "spec",
   text: "slip",

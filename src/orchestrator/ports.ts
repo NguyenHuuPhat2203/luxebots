@@ -5,7 +5,11 @@
  */
 import type { JobUpdate } from "../checks.ts";
 import type { Json } from "../compat.ts";
+import type { AskKind } from "../wire.ts";
 import type { Gate } from "./state.ts";
+
+/** A slip that is not a feature's gate (`change`, `tool`). */
+export type SlipKind = Exclude<AskKind, "gate">;
 
 export abstract class HumanChannel {
   /** Present a decision to the right human; the answer arrives later as an event. */
@@ -19,6 +23,16 @@ export abstract class HumanChannel {
 
   abstract notify(feature_id: string, text: string): Promise<void>;
 
+  /**
+   * A slip that is not a feature's gate waits for a human in `chat`: `key` names it in the chat
+   * (`change:<id>`, `tool:<call>`); the answer arrives through the answer funnel. Nothing by
+   * default.
+   */
+  slip(_chat: string, _kind: SlipKind, _key: string, _text: string, _data: Json | null): void {}
+
+  /** The slip `key` is over: answered (`approved`), or gone unanswered (null). Nothing by default. */
+  settle(_chat: string, _key: string, _approved: boolean | null): void {}
+
   /** A job the harness runs for `feature_id` (a declared check) says how it goes; nothing by default. */
   job(_feature_id: string, _job: JobUpdate): void {}
 }
@@ -27,6 +41,9 @@ export class FakeHumanChannel extends HumanChannel {
   readonly asked: [string, Gate, string | null][] = [];
   readonly notices: [string, string][] = [];
   readonly texts: string[] = [];
+  /** `[chat, kind, key]` of each slip put to a human, and `[chat, key, approved]` of each one settled */
+  readonly slips: [string, SlipKind, string][] = [];
+  readonly settled: [string, string, boolean | null][] = [];
 
   override async ask(
     feature_id: string,
@@ -41,5 +58,14 @@ export class FakeHumanChannel extends HumanChannel {
 
   override async notify(feature_id: string, text: string): Promise<void> {
     this.notices.push([feature_id, text]);
+  }
+
+  override slip(chat: string, kind: SlipKind, key: string, text: string): void {
+    this.slips.push([chat, kind, key]);
+    this.texts.push(text);
+  }
+
+  override settle(chat: string, key: string, approved: boolean | null): void {
+    this.settled.push([chat, key, approved]);
   }
 }

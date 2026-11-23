@@ -9,6 +9,8 @@ const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): ChannelMsg =>
   ({ type: "trace", feature_id: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
 const ask = (feature_id: string, gate: string, task_id: string | null = null): ChannelMsg => ({
   type: "ask",
+  kind: "gate",
+  key: `${gate}:${task_id ?? ""}`,
   feature_id,
   gate,
   text: "",
@@ -26,7 +28,14 @@ const decision = (
   gate: string,
   approved: boolean,
   task_id: string | null = null,
-): ChannelMsg => ({ type: "decision", feature_id, gate, task_id, approved });
+): ChannelMsg => ({
+  type: "decision",
+  key: `${gate}:${task_id ?? ""}`,
+  feature_id,
+  gate,
+  task_id,
+  approved,
+});
 
 /** The walking cues only; markers, labels and idle cues are checked on their own. */
 const work = (cs: Cue[]) => cs.filter((c) => !["status", "label", "idle"].includes(c.action.kind));

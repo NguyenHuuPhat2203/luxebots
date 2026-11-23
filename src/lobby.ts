@@ -23,6 +23,7 @@ import {
 import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
+import type { Changes } from "./changes.ts";
 import * as checks from "./checks.ts";
 import { errorText } from "./compat.ts";
 import {
@@ -51,6 +52,7 @@ import { fingerprint } from "./repo.ts";
 import { IT, type Roster } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { Settings } from "./settings.ts";
+import type { AskMsg } from "./wire.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
@@ -90,6 +92,17 @@ interface SayOptions {
   kit?: Toolkit | null;
   context?: string;
   images?: readonly Image[];
+}
+
+/** A human's answer to a slip of a chat, as the answer funnel (`ui/asks.ts`) hands it over. */
+export interface Answer {
+  approved: boolean;
+  /** what to change (a Reject), or why a tool call is denied */
+  reason: string;
+  /** a tool call: this once, or for the rest of the chat */
+  scope: "once" | "chat";
+  /** the tools the chat's editor lends, for the turn a Reject asks (null: the built-in ones) */
+  kit: Toolkit | null;
 }
 
 /** One message of a chat with the picks it came with. */
@@ -141,6 +154,8 @@ interface LobbyOptions {
   said?: ((chat: string) => string) | null;
   /** The mailbox whose agent answers mail questions; null: none. */
   desk?: Desk | null;
+  /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
+  changes?: Changes | null;
   /** A chat's turn began (`running`) or its last one ended; called only when that changes. */
   onTurn?: (chat: string, running: boolean, ended?: "done" | "stopped" | "failed") => void;
 }
@@ -161,6 +176,8 @@ export class Lobby {
   private readonly desk: Desk | null;
   /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
   private readonly turns = new Map<string, Lock>();
+  /** The changes the developer's turns leave (null: this lobby keeps none). */
+  private readonly changes: Changes | null;
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
   private readonly listening = new Map<string, Queue<string>>();
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
@@ -183,6 +200,7 @@ export class Lobby {
     background: Background,
     opts: LobbyOptions,
   ) {
+    this.changes = opts.changes ?? null;
     this.orch = orch;
     this.brain = brain;
     this.sessions = sessions;
@@ -311,6 +329,40 @@ export class Lobby {
     return q !== undefined;
   }
 
+  /** The slips waiting in the lobby's chats: the developer's changes (tool calls too, once approvals hold them). */
+  asks(): AskMsg[] {
+    return this.changes?.asks() ?? [];
+  }
+
+  /** What `key` names in `chat`: the change it has up, a tool call (`tool:`), or null when no slip is up. */
+  kindOf(chat: string, key: string): "change" | "tool" | null {
+    if (key.startsWith("tool:")) return "tool";
+    return this.changes?.asking(chat) === key ? "change" : null;
+  }
+
+  /** The keys of the slips `chat` has up, by kind: what `/approve` with no id picks from. */
+  asking(chat: string): { tool: string | null; change: string | null } {
+    return { tool: null, change: this.changes?.asking(chat) ?? null };
+  }
+
+  /**
+   * A human's answer to the slip `key` of `chat` (`kindOf` says which kind it is) -> what
+   * happened, or null when no such slip is up. A change kept or sent back; a sent-back one
+   * asks the developer to do it again, in a turn of its own (with `kit`, the chat's tools).
+   */
+  answerSlip(chat: string, key: string, a: Answer): string | null {
+    if (key.startsWith("tool:")) return this.answerTool(chat, key, a);
+    const done = this.changes?.answer(chat, key, a.approved, a.reason) ?? null;
+    if (done === null) return null;
+    if (done.redo !== undefined) this.develop(done.redo, { chat, kit: a.kit });
+    return done.note;
+  }
+
+  /** A tool call's slip: answered by the chat's approvals, which no run holds yet, so none waits. */
+  private answerTool(_chat: string, _key: string, _a: Answer): string | null {
+    return null;
+  }
+
   /**
    * One turn of a chat at a time. Stop (abort) ends what was running or queued: a queued
    * turn is dropped at once, a running one is waited for until it has stopped and let go
@@ -429,12 +481,33 @@ export class Lobby {
     return this.checker(task.cwd, chat, await fingerprint(task.cwd), signal);
   }
 
+  /**
+   * The chat's developer works (`work`), and what it leaves in the repo is kept as a change:
+   * the turn ends with the rule of the change gate, which passes it on its own or puts a slip
+   * to a human. The developer never waits for the slip.
+   */
   private async developerTurn(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
+    const chat = task.feature_id;
+    this.changes?.begin(chat);
+    let ended: "done" | "stopped" | "failed" = "done";
+    try {
+      await this.work(task, kit, signal);
+    } catch (e) {
+      ended = isAbort(e) ? "stopped" : "failed";
+      throw e;
+    } finally {
+      if (this.failures.has(signal)) ended = "failed";
+      await this.changes?.end(chat, ended);
+    }
+  }
+
+  private async work(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
     const on = this.onTrace;
     const trace = on
       ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
       : undefined;
     const chat = task.feature_id;
+    const changes = this.changes;
     const remembered = this.remembering(task, kit);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
@@ -454,9 +527,11 @@ export class Lobby {
         functions: remembered.functions,
         followUps: (s) => heard.get(s),
         beforeStop,
+        beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
       });
       try {
-        await dev.run(remembered.task, trace, signal);
+        const done = await dev.run(remembered.task, trace, signal);
+        changes?.cost(chat, done.cost);
       } catch (e) {
         if (isAbort(e)) throw e;
         this.failures.add(signal);
@@ -509,6 +584,7 @@ export class Lobby {
       const results = await this.orch.runChecks(cwd, declared, signal, (j) =>
         this.human.job(chat, j),
       );
+      this.changes?.checked(chat, results);
       const failed = results.filter((c) => c.ok === false).map((c) => c.name);
       if (failed.length === 0) {
         seen = now;

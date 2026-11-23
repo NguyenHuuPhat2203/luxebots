@@ -5,6 +5,8 @@ import type { AskMsg, ChannelMsg } from "../src/wire.ts";
 
 const ask = (fid: string, gate = "spec"): AskMsg => ({
   type: "ask",
+  kind: "gate",
+  key: `${gate}:`,
   feature_id: fid,
   gate,
   text: "title: T",

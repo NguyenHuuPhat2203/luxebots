@@ -104,6 +104,8 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
   assert.equal(lines.call({ ...t({ kind: "text", text: "no" }), feature_id: "0ther000" }), null);
   const ask = {
     type: "ask" as const,
+    kind: "gate" as const,
+    key: "spec:",
     feature_id: "e7b1dd97",
     gate: "spec",
     text: "title: T",

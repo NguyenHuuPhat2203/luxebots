@@ -20,7 +20,7 @@ const LAYERS: Set<string>[] = [
     "widgets",
   ]),
   new Set(["domain", "home", "users", "background", "checks", "auth"]),
-  new Set(["brain", "sessions", "settings", "browser", "memory", "graph", "uilog"]),
+  new Set(["brain", "sessions", "settings", "browser", "memory", "graph", "uilog", "changes"]),
   new Set(["codex", "claude", "memory_tools", "memory_export", "mailbox"]),
   new Set(["agents"]),
   new Set(["roster", "inbox"]),

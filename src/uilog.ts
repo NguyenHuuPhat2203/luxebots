@@ -4,7 +4,8 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";
-import type { ChannelMsg, Chat, Hit } from "./wire.ts";
+import { gateKey } from "./flow.ts";
+import type { AskMsg, ChannelMsg, Chat, Hit } from "./wire.ts";
 
 /**
  * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`) or a chat
@@ -21,9 +22,17 @@ export function chatSource(channel: string, apps: Iterable<string>): string | nu
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
 export const SEARCH = "/search ";
 
-/** A log row's message: what `WebHumanChannel.push` wrote, given the row's `id` when it is known. */
+/**
+ * A log row's message: what `WebHumanChannel.push` wrote, given the row's `id` when it is known.
+ * An `ask` logged before slips had kinds is a gate's (`kind` missing), and its `key` is
+ * built from its gate and task.
+ */
 function row(msg: string, id?: number): ChannelMsg {
   const m = JSON.parse(msg) as ChannelMsg; // the one cast: the log only holds what `push` wrote
+  if (m.type === "ask") {
+    m.kind ??= "gate";
+    m.key ??= gateKey(m.gate, m.task_id ?? null);
+  }
   return id === undefined ? m : { ...m, id };
 }
 
@@ -52,6 +61,18 @@ export class UiLog {
       .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id")
       .all(feature_id) as { id: number; msg: string }[];
     return rows.map((r) => row(r.msg, Number(r.id)));
+  }
+
+  /** The slip `key` of the channel as it was last put to a human, or null: what a card shows. */
+  lastAsk(feature_id: string, key: string): AskMsg | null {
+    const rows = this.db
+      .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id DESC")
+      .iterate(feature_id) as Iterable<{ id: number; msg: string }>;
+    for (const r of rows) {
+      const m = row(r.msg, Number(r.id));
+      if (m.type === "ask" && m.key === key) return m;
+    }
+    return null;
   }
 
   /**

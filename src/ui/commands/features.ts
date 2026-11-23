@@ -1,55 +1,75 @@
-/** /approve /reject /flow /delete: a feature's gates, its flows and its start and end. */
+/** /approve /reject /flow /delete: the slips waiting for a human, a feature's flows and its start and end. */
 import type { Context } from "../../context.ts";
 import type { Toolkit } from "../../domain.ts";
-import { FILE, Flow } from "../../flow.ts";
+import { FILE, Flow, gateKey } from "../../flow.ts";
 import { ASK_ONLY } from "../../lobby.ts";
-import { FLOWS_OFF, type Orchestrator } from "../../orchestrator/service.ts";
+import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { waitingGate } from "../../orchestrator/state.ts";
+import { type Answered, type Answering, answer, type Reply } from "../asks.ts";
 import { type Part, partition, type Say } from "./part.ts";
 
+/** What the funnel says of an answer, as the words of the reply. */
+async function said(done: Answered, say: Say, fid = ""): Promise<void> {
+  if ("error" in done) await say(done.error);
+  else await say(fid ? `feature ${fid} ${done.note}` : done.note);
+}
+
 /**
- * The explicit answer to a gate: no router, no guess. Without an id it means the
- * chat's only waiting gate.
+ * The explicit answer to a slip: no router, no guess. An id names a feature's gate (or a
+ * slip's key in this chat); without one it means the chat's tool call waiting to run, else
+ * its change waiting to be decided, else the chat's only waiting gate.
  */
 async function gate(
-  orch: Orchestrator,
+  host: Answering,
   approved: boolean,
   arg: string,
   chat: string,
   kit: Toolkit | null,
   say: Say,
 ): Promise<void> {
-  const [first, reason] = partition(arg);
+  const { orch, lobby } = host;
+  const [first, rest] = partition(arg);
+  const mine = lobby.asking(chat);
+  const slip = mine.tool ?? mine.change;
   const waiting = (orch.flowsOn ? orch.chatFeatures(chat) : [])
     .filter((f) => waitingGate(f))
     .map((f) => f.id);
-  const fid = first || (waiting.length === 1 ? waiting[0] : "");
-  if (kit?.readonly && !orch.pinned) {
-    await say(ASK_ONLY);
-  } else if (!fid) {
-    await say(
-      `usage: /approve <feature> | /reject <feature> <what to change>; waiting: ` +
+  // a first word that names no feature and no slip is the reason, when the chat has something it could answer
+  const named =
+    first !== "" &&
+    (lobby.kindOf(chat, first) !== null ||
+      orch.featureIds().includes(first) ||
+      (slip === null && waiting.length !== 1));
+  const reason = (named ? rest : arg).trim();
+  const reply: Reply = { approved, reason, chat, kit };
+  if (kit?.readonly && !orch.pinned) return say(ASK_ONLY);
+
+  if (named && lobby.kindOf(chat, first) !== null) {
+    return said(await answer(host, chat, first, reply), say);
+  }
+  if (!named && slip !== null) return said(await answer(host, chat, slip, reply), say);
+  const fid = named ? first : waiting.length === 1 ? waiting[0] : "";
+  if (!fid) {
+    return say(
+      `usage: /approve [<feature>] | /reject [<feature>] <what to change>; waiting: ` +
         `${waiting.join(", ") || "none"}`,
     );
-  } else {
-    const note = await orch.decide(fid, approved, {
-      reason: reason.trim(),
-      chat,
-      editor: kit !== null,
-    });
-    if (note === FLOWS_OFF) await say(note);
-    else await say(note ? `feature ${fid} ${note}` : `feature ${fid} is not waiting at a gate`);
   }
+  if (!orch.flowsOn) return say(FLOWS_OFF);
+  const at = waitingGate(orch.feature(fid));
+  if (at === null) return say(`feature ${fid} is not waiting at a gate`);
+  await said(await answer(host, fid, gateKey(at[0], at[1]), reply), say, fid);
 }
 
 /** `/flow`: the flows the repo declares. `/flow <name> <request>`: a feature on one. */
 async function flow(
-  orch: Orchestrator,
+  host: Answering,
   arg: string,
   chat: string,
   kit: Toolkit | null,
   say: Say,
 ): Promise<void> {
+  const { orch } = host;
   if (!orch.flowsOn) return say(FLOWS_OFF);
   const [name, rest] = partition(arg);
   const request = rest.trim();
@@ -74,19 +94,19 @@ async function flow(
 }
 
 export function featureCommands(
-  orch: Orchestrator,
+  host: Answering,
   context: Context,
   reset: (channel: string) => void,
 ): Part {
   return {
-    "/approve": (arg, { chat, kit, say }) => gate(orch, true, arg, chat, kit, say),
-    "/reject": (arg, { chat, kit, say }) => gate(orch, false, arg, chat, kit, say),
-    "/flow": (arg, { chat, kit, say }) => flow(orch, arg, chat, kit, say),
+    "/approve": (arg, { chat, kit, say }) => gate(host, true, arg, chat, kit, say),
+    "/reject": (arg, { chat, kit, say }) => gate(host, false, arg, chat, kit, say),
+    "/flow": (arg, { chat, kit, say }) => flow(host, arg, chat, kit, say),
     "/delete": async (arg, { say }) => {
-      if (!orch.flowsOn) return say(FLOWS_OFF);
+      if (!host.orch.flowsOn) return say(FLOWS_OFF);
       if (!arg) return say("usage: /delete <feature id>");
       context.clear(arg);
-      const restarted = await orch.delete(arg);
+      const restarted = await host.orch.delete(arg);
       reset(arg);
       return say(`${arg}: ${restarted ? "wiped and restarted, cost 0" : "wiped"}`);
     },

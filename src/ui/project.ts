@@ -5,15 +5,17 @@ import { abortable, isAbort, Queue } from "../aio.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
+import { Changes } from "../changes.ts";
 import type { JobUpdate } from "../checks.ts";
 import { type Json, resolveReal, unixNow } from "../compat.ts";
 import { Context } from "../context.ts";
 import { Role, type Toolkit, type TraceEvent } from "../domain.ts";
+import { gateKey } from "../flow.ts";
 import { home, memoryDir, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { Lobby } from "../lobby.ts";
 import { Graph } from "../memory.ts";
-import { HumanChannel } from "../orchestrator/ports.ts";
+import { HumanChannel, type SlipKind } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
 import {
   type Event,
@@ -61,7 +63,10 @@ export class WebHumanChannel extends HumanChannel {
   }
 
   push(msg: ChannelMsg): void {
-    const live = LIVE.includes(msg.type) || (msg.type === "trace" && msg.kind === "delta");
+    const live =
+      LIVE.includes(msg.type) ||
+      (msg.type === "trace" && msg.kind === "delta") ||
+      (msg.type === "ask" && msg.kind === "tool"); // a tool call waits only in this run
     if (this.log && !live) msg.id = this.log.append(msg.feature_id, msg);
     for (const q of this.subs) q.put(msg);
   }
@@ -111,11 +116,13 @@ export class WebHumanChannel extends HumanChannel {
     });
     if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
       const answered = payloadOf(e, e.kind);
+      const task_id = answered.task_id ?? null;
       this.push({
         type: "decision",
+        key: gateKey(answered.gate, task_id),
         feature_id: f.id,
         gate: answered.gate,
-        task_id: answered.task_id ?? null,
+        task_id,
         approved: e.kind === EventKind.APPROVED,
       });
     }
@@ -128,7 +135,35 @@ export class WebHumanChannel extends HumanChannel {
     task_id: string | null,
     data: Json | null = null,
   ): Promise<void> {
-    this.push({ type: "ask", feature_id, gate: String(gate), text, task_id, data });
+    const key = gateKey(String(gate), task_id);
+    this.push({
+      type: "ask",
+      kind: "gate",
+      key,
+      feature_id,
+      gate: String(gate),
+      text,
+      task_id,
+      data,
+    });
+  }
+
+  /** A change or a tool call waits in `chat` (the editor's picker, a card, a slip in a chat app). */
+  override slip(chat: string, kind: SlipKind, key: string, text: string, data: Json | null): void {
+    this.push({ type: "ask", kind, key, feature_id: chat, gate: kind, text, task_id: null, data });
+  }
+
+  /** The slip `key` of `chat` is over; null: it went away unanswered. */
+  override settle(chat: string, key: string, approved: boolean | null): void {
+    this.push({
+      type: "decision",
+      key,
+      feature_id: chat,
+      gate: key.slice(0, key.indexOf(":")),
+      task_id: null,
+      approved: approved === true,
+      ...(approved === null ? { withdrawn: true as const } : {}),
+    });
   }
 
   override async notify(feature_id: string, text: string): Promise<void> {
@@ -181,6 +216,8 @@ export interface Project {
   readonly lobby: Lobby;
   readonly context: Context;
   readonly log: UiLog;
+  /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
+  readonly changes: Changes;
   readonly channel: WebHumanChannel;
   readonly user: string;
   readonly workspace: string;
@@ -248,7 +285,7 @@ function commandsOf(
       authCommands(shared.auth),
       setupCommands(p.settings, p.roster, flowsOn),
       contextCommands(p.context, reset),
-      featureCommands(p.orch, p.context, reset),
+      featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       routineCommands(p.routines),
       steerCommands(p.orch, p.steer, p.memory, develop),
@@ -302,8 +339,10 @@ export function buildProject(
     },
   );
   if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
+  const changes = new Changes(path.join(project, "events.db"), project, repo, channel);
   const lobby = new Lobby(orch, brain, sessions, channel, background, {
     settings,
+    changes,
     roster,
     memory,
     desk: shared.inbox?.desk ?? null,
@@ -331,6 +370,7 @@ export function buildProject(
     user: state?.user ?? "",
     workspace: state?.workspace ?? "",
     steer,
+    changes,
     routines,
     memory,
     settings,

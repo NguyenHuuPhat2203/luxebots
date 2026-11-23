@@ -48,6 +48,7 @@ Khi repo đặt `auto_approve_change = true`, một thay đổi có ít nhất m
 
 Cổng không tự qua khi: repo không bật, không có lệnh kiểm, có lệnh đỏ hoặc không chạy được, coder báo `no_change`, hoặc thay đổi có thứ phải để người xem (dưới đây).
 Mặc định là tắt, nên nguyên tắc "con người duyệt mọi bước" trong proposal chỉ đổi ở repo nào tự bật.
+Luật "tự qua" nằm ở một hàm thuần, `flow.selfPass` (đổi, có lệnh xanh, repo bật, flow giữ cổng hay không, thứ bị giữ): `state.onChangeDone` và change của chat (mục "Thay đổi của developer ở lobby" dưới đây) cùng gọi nó.
 
 **Thứ luôn để người xem** (2026-11-18, `checks.ChangeGate`, `undo.signals`, `service.marks`). Repo khai báo trong `checks.toml`:
 
@@ -98,6 +99,28 @@ max_files = 10                                # thay đổi nhiều file hơn th
 - Dùng chung khoá với lệnh kiểm của flow (`Orchestrator.runChecks`): một lượt chạy lệnh kiểm mỗi lúc trong project.
 - Lệnh kiểm là verifier tất định (bậc L1 của Macedo); khác `/goal` của Claude Code, nơi một model nhỏ đọc transcript và không tự chạy lệnh.
 - Đã chạy thật (2026-11-18, haiku): Stop hook chặn lần đầu với một yêu cầu, agent làm tiếp trong cùng run, lần dừng thứ hai được cho qua.
+
+## Thay đổi của developer ở lobby: duyệt và hoàn tác
+
+(2026-11-23; `src/changes.ts` `Changes`, `flow.ts` `selfPass`, `Lobby.developerTurn`, `Undo.files`; test `tests/changes.test.ts`.)
+
+Developer ở lobby cũng để lại thay đổi, và thay đổi đó có người duyệt như cổng change của feature, nhưng **developer không dừng chờ**: phiếu hiện ra khi lượt kết thúc, còn lượt kế tiếp vẫn chạy được.
+
+- **Mở:** lần ghi file đầu tiên (hook `before_write`, `Lobby` truyền cho `DeveloperAgent`) kể từ lần duyệt trước. Một lượt không ghi file nào thì không mở gì. Mỗi chat có tối đa một thay đổi mở; hai chat cùng sửa một repo có hai thay đổi riêng.
+- **Gom:** mọi file ghi trong thay đổi (cả file do subagent ghi, nếu SDK áp hook của agent chính cho subagent: chưa kiểm bằng một lần chạy thật), mỗi vòng lệnh kiểm của lobby (tên và kết quả; output giữ 300 ký tự cuối), chi phí của mỗi lần `dev.run` (trước đây bị bỏ), số lượt đã ghi vào. Các lượt sau, trước khi có quyết định, cộng dồn vào cùng thay đổi; lúc lượt mới bắt đầu, phiếu đang hiện bị rút (`settle(null)`) và phiếu mới cùng `key` hiện lại khi lượt đó kết thúc.
+- **Lưu:** một dòng trong bảng `changes` của `events.db` của project (id, chat, `state` = `open|approved|rejected|auto`, `by` = `human|checks`, lý do, giờ mở/đóng, file kèm số dòng thêm/bớt, `held`, `hints`, các vòng check, chi phí, số lượt). Bản giữ file ở `<project>/undo/chat-<slug(chat)>/<id>/` (cùng cơ chế `Undo` của Reject ở trên). `Changes.all()` trả mọi dòng cho `/retro` và `/stats`.
+- **Khi lượt kết thúc** (xong, dừng hay lỗi) mà còn thay đổi mở, harness `seal` bản giữ rồi áp luật cổng change bằng cùng một hàm thuần với feature (`flow.selfPass`, `state.onChangeDone` cũng gọi nó). Thay đổi tự qua (`state: auto`, `by: checks`, ghi chú `change #n: checks passed: …; kept on its own`) khi đủ cả:
+  - repo bật `auto_approve_change`;
+  - có lệnh kiểm khai báo, và vòng cuối xanh, chạy sau lần ghi cuối (vòng chạy trước một lần ghi sau đó không tính);
+  - không có gì bị giữ: `[change_gate]`, `signals` của diff (test sửa, kiểm tra bị tắt, cấu hình kiểm bị sửa);
+  - không sửa `checks.toml`: lệnh kiểm là một lệnh chạy được, nên người đọc nó trước (mục `held`). Khác coder của flow, lobby vẫn chạy các lệnh kiểm vì developer có Bash.
+
+  Thiếu một điều kiện thì phiếu `change` (key `change:<id>`) hiện qua `HumanChannel.slip`, có log. Chat không có flow nên không có nhánh "flow không giữ cổng".
+- **Approve:** đóng thay đổi (`by: human`), bỏ bản giữ.
+- **Reject:** (1) trả file về như trước, file bị sửa lại sau lần `seal` cuối thì để nguyên và nêu tên; (2) đóng thay đổi là `rejected` kèm lý do; (3) mở một lượt developer (`Lobby.develop`, cùng bộ tool của chat): "The human sent your change back: <lý do>. The files were put back as they were before it: … Do it again as they asked." Lượt đó ghi file thì mở thay đổi mới.
+- **Sau restart:** thay đổi `open` nạp lại từ DB cùng bản giữ file; phiếu của nó nằm trong `GET /api/asks` (chat app không dựng lại phiếu cũ; `/approve` và `/reject` vẫn trả lời được).
+- **Giới hạn:** file do Bash sửa và file ngoài repo không có trong bản giữ nên Reject không trả lại được; thay đổi làm bằng tool của editor (VS Code) không có bản giữ (tool đó có Undo riêng); Reject của một chat chỉ nêu file đã bị chat khác sửa lại, không bảo vệ chúng.
+- Vòng lệnh kiểm của lobby (`CHECK_ROUNDS` = 3) vẫn khác `max_check_rounds` = 2 của coder trong flow.
 
 ## Lệnh kiểm báo tiến độ sống
 

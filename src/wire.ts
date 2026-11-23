@@ -322,9 +322,16 @@ export type ChannelMsg =
       images?: number;
       id?: number;
     }
-  /** a gate slip; `rejecting`: the editor's picker asks what should change */
+  /**
+   * a slip waiting for a human: a feature's gate, a chat's change to keep or send back, or a
+   * tool call waiting to run. `feature_id` = the channel (feature or chat); `key` names what
+   * the answer is for, unique in the channel (`AskKind`). `gate` = the gate, else the kind.
+   * `rejecting`: the editor's picker asks what should change
+   */
   | {
       type: "ask";
+      kind: AskKind;
+      key: string;
       feature_id: string;
       gate: string;
       text: string;
@@ -333,13 +340,15 @@ export type ChannelMsg =
       rejecting?: boolean;
       id?: number;
     }
-  /** a human answered a gate, from anywhere */
+  /** a human answered a slip, from anywhere; `withdrawn`: it went away unanswered (`approved` is false) */
   | {
       type: "decision";
+      key: string;
       feature_id: string;
       gate: string;
       task_id: string | null;
       approved: boolean;
+      withdrawn?: true;
       id?: number;
     }
   /** one visible step of an agent run; `call` = the tool call's id, `parent` = the Agent call a subagent step ran inside */
@@ -393,8 +402,30 @@ export type ChannelMsg =
       id?: number;
     };
 
-/** A gate slip as the channel carries it. */
+/** What a slip is for: a feature's `gate`, a chat's `change` (what its developer left) or a `tool` call waiting to run. */
+export type AskKind = "gate" | "change" | "tool";
+
+/** A slip as the channel carries it. */
 export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;
+
+/** The `data` of a change slip: what the chat's developer left since the last approval. */
+export type ChangeData = {
+  id: number;
+  files: { file: string; removed: number; added: number }[];
+  /** what keeps it for a human whatever the checks say */
+  held: string[];
+  hints: string[];
+  /** the last round of the repo's checks; `ok` null: it could not be run */
+  checks: { name: string; ok: boolean | null }[];
+  rounds: number;
+  cost_usd: number;
+  turns: number;
+};
+
+/** GET /api/asks: every slip waiting in the project (a feature's gate only while the flow is on). */
+export interface AsksBody {
+  asks: AskMsg[];
+}
 
 /** A job as the channel carries it. */
 export type JobMsg = Extract<ChannelMsg, { type: "job" }>;

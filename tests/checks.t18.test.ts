@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
+import { Lobby } from "../src/lobby.ts";
 import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { Gate } from "../src/orchestrator/state.ts";
@@ -52,9 +53,11 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   };
   const reset = () => {};
   const develop = async (): Promise<void> => {};
+  const sessions = new InMemorySessionStore();
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   const cmds = new Commands(
     [
-      featureCommands(orch, contextFor(brain, human, orch), reset),
+      featureCommands({ orch, lobby }, contextFor(brain, human, orch), reset),
       steerCommands(orch, new Steer(orch, brain, tmp), null, develop),
     ],
     say,

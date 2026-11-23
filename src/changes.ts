@@ -1,0 +1,439 @@
+/**
+ * What a chat's developer left in the repo since a human last looked, kept as one change: the
+ * files it wrote (an `Undo` of their own, so a Reject puts them back), what the repo's checks
+ * said of them, what they cost. The change opens at the first file a turn writes and takes in
+ * the turns after it until it is decided; when a turn ends the shared rule of the change gate
+ * (`flow.selfPass`) lets it pass on its own (`auto`) or puts a `change` slip to a human, and the
+ * developer never waits for it. Each change is a row of `changes` in the project's `events.db`,
+ * so an open one is back after a restart. Only writes made with Claude Code's own file tools are
+ * seen (see `undo.ts`): a file a shell command wrote, or one outside the repo, is not put back.
+ */
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import * as checks from "./checks.ts";
+import { unixNow } from "./compat.ts";
+import { type CheckResult, text as checksText, FILE, OLD_FILE, selfPass, signals } from "./flow.ts";
+import { slug } from "./home.ts";
+import { Undo } from "./undo.ts";
+import type { AskMsg, ChangeData } from "./wire.ts";
+
+/** Where the slips of a change go: `HumanChannel` is one. */
+export interface Slips {
+  slip(chat: string, kind: "change", key: string, text: string, data: ChangeData): void;
+  settle(chat: string, key: string, approved: boolean | null): void;
+  notify(chat: string, text: string): Promise<void>;
+}
+
+export type ChangeState = "open" | "approved" | "rejected" | "auto";
+
+/** One run of the repo's checks on a change; a result's output is its last 300 characters. */
+export interface Round {
+  at: number;
+  results: CheckResult[];
+}
+
+/** A change as it is kept: `by` is who closed it (a human, or the checks), null while open. */
+export interface ChatChange {
+  id: number;
+  chat: string;
+  state: ChangeState;
+  by: "human" | "checks" | null;
+  /** why it was sent back, or why it passed on its own */
+  reason: string;
+  /** unix s */
+  opened_at: number;
+  closed_at: number | null;
+  files: { file: string; removed: number; added: number }[];
+  held: string[];
+  hints: string[];
+  rounds: Round[];
+  cost_usd: number;
+  /** the turns that wrote into it */
+  turns: number;
+}
+
+/** What answering a change's slip did: the note to say, and the turn a Reject asks the developer for. */
+export interface Answered {
+  note: string;
+  redo?: string;
+}
+
+const TAIL = 300;
+/** The key of the change `id` in its chat's channel. */
+export const changeKey = (id: number): string => `change:${id}`;
+
+/** The change a chat has open: what is not in its row. */
+interface Entry {
+  rec: ChatChange;
+  undo: Undo;
+  /** its slip is up (an open change with no slip is one whose turn is still going) */
+  asked: boolean;
+  /** how the last turn ended, for the slip */
+  ended: string;
+  /** files written so far, and how many there were when the checks last ran */
+  writes: number;
+  checkedAt: number;
+}
+
+interface Row {
+  id: number;
+  chat: string;
+  state: ChangeState;
+  closed_by: "human" | "checks" | null;
+  reason: string;
+  opened_at: number;
+  closed_at: number | null;
+  files: string;
+  held: string;
+  hints: string;
+  rounds: string;
+  cost_usd: number;
+  turns: number;
+}
+
+export class Changes {
+  private readonly db: DatabaseSync;
+  private readonly dir: string;
+  private readonly cwd: string;
+  private readonly host: Slips;
+  /** chat -> the change it has open */
+  private readonly open = new Map<string, Entry>();
+  /** chat -> the developer turns running in it (a turn may start another inside itself) and whether this one wrote */
+  private readonly live = new Map<string, { depth: number; wrote: boolean }>();
+
+  /**
+   * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
+   * `undo/` under it); `cwd`: the repo. The changes still open are loaded, their slips up.
+   */
+  constructor(file: string, dir: string, cwd: string, host: Slips) {
+    this.dir = dir;
+    this.cwd = cwd;
+    this.host = host;
+    this.db = new DatabaseSync(file);
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS changes (" +
+        " id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, state TEXT NOT NULL," +
+        " closed_by TEXT, reason TEXT NOT NULL DEFAULT '', opened_at INTEGER NOT NULL," +
+        " closed_at INTEGER, files TEXT NOT NULL DEFAULT '[]', held TEXT NOT NULL DEFAULT '[]'," +
+        " hints TEXT NOT NULL DEFAULT '[]', rounds TEXT NOT NULL DEFAULT '[]'," +
+        " cost_usd REAL NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0)",
+    );
+    for (const rec of this.read("WHERE state = 'open' ORDER BY id")) {
+      this.open.set(rec.chat, {
+        rec,
+        undo: this.undoOf(rec),
+        asked: true, // its turn is gone with the restart: nothing is still writing into it
+        ended: "",
+        writes: 0,
+        checkedAt: 0,
+      });
+    }
+  }
+
+  /** Every change, oldest first, closed ones too. */
+  all(): ChatChange[] {
+    return this.read("ORDER BY id");
+  }
+
+  /** The slips waiting: the open changes whose turn is over. */
+  asks(): AskMsg[] {
+    return [...this.open.values()].filter((e) => e.asked).map((e) => this.askOf(e));
+  }
+
+  /** The key of the slip `chat` has up for its change, or null. */
+  asking(chat: string): string | null {
+    const e = this.open.get(chat);
+    return e?.asked ? changeKey(e.rec.id) : null;
+  }
+
+  /** A developer turn of `chat` begins: its change, if one was waiting, is being added to. */
+  begin(chat: string): void {
+    const l = this.live.get(chat);
+    if (l !== undefined) {
+      l.depth += 1;
+      return;
+    }
+    this.live.set(chat, { depth: 1, wrote: false });
+    const e = this.open.get(chat);
+    if (e?.asked) {
+      e.asked = false;
+      this.host.settle(chat, changeKey(e.rec.id), null); // a new slip follows when the turn ends
+    }
+  }
+
+  /** The developer is about to write `file` (the brain's `before_write`): the first write opens the change. */
+  keep(chat: string, file: string): void {
+    const e = this.open.get(chat) ?? this.opened(chat);
+    e.undo.keep(file);
+    e.writes += 1;
+    const l = this.live.get(chat);
+    if (l !== undefined && !l.wrote) {
+      l.wrote = true;
+      e.rec.turns += 1;
+      this.save(e.rec);
+    }
+  }
+
+  /** A run of the developer cost `usd`. */
+  cost(chat: string, usd: number): void {
+    const e = this.open.get(chat);
+    if (e === undefined) return;
+    e.rec.cost_usd += usd;
+    this.save(e.rec);
+  }
+
+  /** The repo's checks ran on what the developer left. */
+  checked(chat: string, results: readonly CheckResult[]): void {
+    const e = this.open.get(chat);
+    if (e === undefined) return;
+    const tail = (c: CheckResult): CheckResult => ({ ...c, output: c.output.slice(-TAIL) });
+    e.rec.rounds.push({ at: unixNow(), results: results.map(tail) });
+    e.checkedAt = e.writes;
+    this.save(e.rec);
+  }
+
+  /**
+   * The developer's turn of `chat` is over (`ended`: how). When it was the last one running
+   * and left a change: the rule of the change gate decides, and the change passes on its own
+   * or its slip goes up. A change that holds no file the repo has is dropped.
+   */
+  async end(chat: string, ended: "done" | "stopped" | "failed"): Promise<void> {
+    const l = this.live.get(chat);
+    if (l === undefined) return;
+    l.depth -= 1;
+    if (l.depth > 0) return;
+    this.live.delete(chat);
+    const e = this.open.get(chat);
+    if (e === undefined) return;
+    e.undo.seal();
+    const files = e.undo.files();
+    if (files.length === 0) {
+      this.forget(e);
+      return;
+    }
+    const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
+    const declared = checks.loadOrNone(this.cwd);
+    const seen = signals([...diffs.values()]);
+    const edited = files.some((f) => [FILE, OLD_FILE].includes(f.toLowerCase()));
+    const rec = e.rec;
+    rec.files = files.map((file) => ({
+      file,
+      removed: diffs.get(file)?.removed.length ?? 0,
+      added: diffs.get(file)?.added.length ?? 0,
+    }));
+    rec.held = [
+      ...(declared?.change_gate.held(files) ?? []),
+      ...seen.held,
+      ...(edited ? [`edits ${FILE}: a check is a command, a person reads what it says first`] : []),
+    ];
+    rec.hints = seen.hints;
+    const verdict = selfPass({
+      changed: true,
+      results: this.fresh(e) ?? [],
+      auto: declared?.auto_approve_change ?? false,
+      keepsGate: true, // a chat has no flow that could keep none
+      held: rec.held,
+    });
+    if (verdict.pass) {
+      e.undo.drop();
+      this.close(e, "auto", "checks", verdict.why);
+      await this.host.notify(chat, `change #${rec.id}: ${verdict.why}; kept on its own`);
+      return;
+    }
+    e.ended = ended === "done" ? "" : `the turn ${ended} before it was over`;
+    e.asked = true;
+    this.save(rec);
+    const slip = this.slipOf(e);
+    this.host.slip(chat, "change", changeKey(rec.id), slip.text, slip.data);
+  }
+
+  /**
+   * A human's answer to the change `key` of `chat`: Approve keeps it; Reject puts its files
+   * back and says what the developer is asked to do again (`redo`). Null: that slip is not up
+   * (answered already, or its change is being added to).
+   */
+  answer(chat: string, key: string, approved: boolean, reason: string): Answered | null {
+    const e = this.open.get(chat);
+    if (e === undefined || !e.asked || key !== changeKey(e.rec.id)) return null;
+    const id = e.rec.id;
+    if (approved) {
+      e.undo.drop();
+      this.close(e, "approved", "human", reason);
+      this.host.settle(chat, key, true);
+      return { note: `change #${id} approved` };
+    }
+    const { put, left } = e.undo.restore();
+    this.close(e, "rejected", "human", reason);
+    this.host.settle(chat, key, false);
+    const why = reason.trim();
+    const said = why === "" ? "" : `: ${why}`;
+    const back = put.length > 0 ? `; put back: ${put.join(", ")}` : "";
+    const kept = left.length > 0 ? `; changed since, left as they are: ${left.join(", ")}` : "";
+    const redo =
+      `The human sent your change back${why === "" ? " without saying why" : `: ${why}`}.` +
+      ` The files were put back as they were before it: ${put.join(", ") || "none"}.` +
+      (left.length > 0
+        ? ` These changed after your last run, so they were left as they are: ${left.join(", ")}.`
+        : "") +
+      " Do it again as they asked.";
+    return { note: `change #${id} rejected${said}${back}${kept}`, redo };
+  }
+
+  /** The slip's words and data for the open change `e`. */
+  private slipOf(e: Entry): { text: string; data: ChangeData } {
+    const rec = e.rec;
+    const sum = rec.files.reduce(
+      (n, f) => ({ removed: n.removed + f.removed, added: n.added + f.added }),
+      { removed: 0, added: 0 },
+    );
+    const lines = [
+      `Change #${rec.id}: ${rec.files.length} file${rec.files.length === 1 ? "" : "s"}` +
+        ` (+${sum.added} -${sum.removed}), ${rec.turns} turn${rec.turns === 1 ? "" : "s"},` +
+        ` $${rec.cost_usd.toFixed(3)}`,
+      ...rec.files.map((f) => `- ${f.file} (+${f.added} -${f.removed})`),
+    ];
+    const last = rec.rounds.at(-1);
+    const fresh = this.fresh(e);
+    if (last === undefined) lines.push("", "No checks ran on it.");
+    else {
+      const stale = fresh === null ? " (the developer wrote after them)" : "";
+      lines.push("", `Checks, round ${rec.rounds.length}${stale}:`, checksText(last.results));
+    }
+    if (rec.held.length > 0)
+      lines.push("", "Look at these first:", ...rec.held.map((h) => `- ${h}`));
+    if (rec.hints.length > 0) lines.push("", "Also:", ...rec.hints.map((h) => `- ${h}`));
+    if (e.ended !== "") lines.push("", `(${e.ended})`);
+    const shown = last?.results ?? [];
+    return {
+      text: lines.join("\n"),
+      data: {
+        id: rec.id,
+        files: rec.files,
+        held: rec.held,
+        hints: rec.hints,
+        checks: shown.map((c) => ({ name: c.name, ok: c.ok })),
+        rounds: rec.rounds.length,
+        cost_usd: rec.cost_usd,
+        turns: rec.turns,
+      },
+    };
+  }
+
+  private askOf(e: Entry): AskMsg {
+    const { text, data } = this.slipOf(e);
+    return {
+      type: "ask",
+      kind: "change",
+      key: changeKey(e.rec.id),
+      feature_id: e.rec.chat,
+      gate: "change",
+      task_id: null,
+      text,
+      data,
+    };
+  }
+
+  /** The last round's results when it ran after the developer's last write; null: none, or stale. */
+  private fresh(e: Entry): CheckResult[] | null {
+    const last = e.rec.rounds.at(-1);
+    return last !== undefined && e.checkedAt === e.writes ? last.results : null;
+  }
+
+  private opened(chat: string): Entry {
+    const at = unixNow();
+    const r = this.db
+      .prepare("INSERT INTO changes(chat, state, opened_at) VALUES (?, 'open', ?)")
+      .run(chat, at);
+    const rec: ChatChange = {
+      id: Number(r.lastInsertRowid),
+      chat,
+      state: "open",
+      by: null,
+      reason: "",
+      opened_at: at,
+      closed_at: null,
+      files: [],
+      held: [],
+      hints: [],
+      rounds: [],
+      cost_usd: 0,
+      turns: 0,
+    };
+    const e: Entry = {
+      rec,
+      undo: this.undoOf(rec),
+      asked: false,
+      ended: "",
+      writes: 0,
+      checkedAt: 0,
+    };
+    this.open.set(chat, e);
+    return e;
+  }
+
+  private undoOf(rec: ChatChange): Undo {
+    const folder = path.join(this.dir, "undo", `chat-${slug(rec.chat) || "web"}`, String(rec.id));
+    return new Undo(folder, this.cwd);
+  }
+
+  private close(
+    e: Entry,
+    state: "approved" | "rejected" | "auto",
+    by: "human" | "checks",
+    reason: string,
+  ): void {
+    e.rec.state = state;
+    e.rec.by = by;
+    e.rec.reason = reason;
+    e.rec.closed_at = unixNow();
+    this.open.delete(e.rec.chat);
+    this.save(e.rec);
+  }
+
+  /** A change that wrote nothing in the repo is no change. */
+  private forget(e: Entry): void {
+    e.undo.drop();
+    this.open.delete(e.rec.chat);
+    this.db.prepare("DELETE FROM changes WHERE id = ?").run(e.rec.id);
+  }
+
+  private save(c: ChatChange): void {
+    this.db
+      .prepare(
+        "UPDATE changes SET state = ?, closed_by = ?, reason = ?, closed_at = ?, files = ?," +
+          " held = ?, hints = ?, rounds = ?, cost_usd = ?, turns = ? WHERE id = ?",
+      )
+      .run(
+        c.state,
+        c.by,
+        c.reason,
+        c.closed_at,
+        JSON.stringify(c.files),
+        JSON.stringify(c.held),
+        JSON.stringify(c.hints),
+        JSON.stringify(c.rounds),
+        c.cost_usd,
+        c.turns,
+        c.id,
+      );
+  }
+
+  private read(where: string): ChatChange[] {
+    const rows = this.db.prepare(`SELECT * FROM changes ${where}`).all() as unknown as Row[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      chat: r.chat,
+      state: r.state,
+      by: r.closed_by,
+      reason: r.reason,
+      opened_at: Number(r.opened_at),
+      closed_at: r.closed_at === null ? null : Number(r.closed_at),
+      files: JSON.parse(r.files),
+      held: JSON.parse(r.held),
+      hints: JSON.parse(r.hints),
+      rounds: JSON.parse(r.rounds),
+      cost_usd: Number(r.cost_usd),
+      turns: Number(r.turns),
+    }));
+  }
+}

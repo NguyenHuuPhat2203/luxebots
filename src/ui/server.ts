@@ -5,6 +5,7 @@ import type { Users } from "../users.ts";
 import type { EditorEndpoint } from "./editor_chat.ts";
 import { authed, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
+import { askRoutes } from "./routes/asks.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { memoryRoutes } from "./routes/memory.ts";
@@ -78,6 +79,7 @@ export function createApp(
     ...sessionRoutes(users),
     ...authed(users, [
       ...featureRoutes(s),
+      ...askRoutes(s),
       ...chatRoutes(s),
       ...settingsRoutes(s),
       ...memoryRoutes(s),

@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { mock, test } from "node:test";
+import type { Queue } from "../src/aio.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { FLOWS_OFF } from "../src/orchestrator/service.ts";
+import { State } from "../src/orchestrator/state.ts";
+import { answer, listAsks } from "../src/ui/asks.ts";
+import type { Project } from "../src/ui/project.ts";
+import { WebHumanChannel } from "../src/ui/project.ts";
+import { UiLog } from "../src/uilog.ts";
+import type { AsksBody, ChannelMsg } from "../src/wire.ts";
+import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
+import { CHAT, Writer } from "./writer.ts";
+
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+const spec = () => newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+
+/** A personal app whose developer is a `Writer`, with a feature waiting at its spec gate in the chat. */
+async function waiting() {
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const brain = new Writer(repo);
+  const { app, project } = personalApp(dir, brain, { repo });
+  brain.script = null; // the feature's agents take scripted results
+  brain.queue(spec());
+  const fid = await project.orch.startFeature("build it", { chat: CHAT });
+  await project.orch.waitIdle();
+  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  brain.script = {};
+  return { app, project, brain, fid, repo };
+}
+
+/** The chat's developer writes `a.txt`: a change waits for its decision. */
+async function leave(p: Project, brain: Writer): Promise<string> {
+  brain.script = { "a.txt": "x\n" };
+  await p.lobby.say("go", { chat: CHAT }).promise;
+  await p.orch.waitIdle();
+  const key = p.lobby.asking(CHAT).change;
+  assert.ok(key);
+  return key;
+}
+
+async function typed(p: Project, text: string, chat = CHAT): Promise<string> {
+  const out: string[] = [];
+  await p.commands.run(text, { ...WEB, chat, say: async (t) => void out.push(t) });
+  return out.join("\n");
+}
+
+const post = (url: string, body: unknown) =>
+  fetch(`${url}/api/asks/answer`, { method: "POST", body: JSON.stringify(body) });
+
+test("test_asks_lists_each_gate_and_change_and_the_route_answers_each_once", async () => {
+  const { app, project, brain, fid } = await waiting();
+  const key = await leave(project, brain);
+  const server = await startServer(app);
+  try {
+    const list = async () =>
+      ((await (await fetch(`${server.url}/api/asks`)).json()) as AsksBody).asks;
+    const [gate, change] = await list();
+    assert.deepEqual(
+      [gate.kind, gate.key, gate.feature_id, gate.gate],
+      ["gate", "spec:", fid, "spec"],
+    );
+    assert.deepEqual([change.kind, change.key, change.feature_id], ["change", key, CHAT]);
+    assert.match(change.text, /^Change #1: 1 file/);
+
+    const bad = await post(server.url, { channel: CHAT, key });
+    assert.equal(bad.status, 400); // approved is missing
+    const kept = await post(server.url, { channel: CHAT, key, approved: true });
+    assert.equal(kept.status, 200);
+    assert.deepEqual(await kept.json(), { note: "change #1 approved" });
+    const late = await post(server.url, { channel: CHAT, key, approved: true });
+    assert.equal(late.status, 409); // first answer won
+    assert.equal((await list()).length, 1);
+
+    brain.script = null;
+    brain.queue(spec());
+    const sent = await post(server.url, {
+      channel: fid,
+      key: "spec:",
+      approved: false,
+      reason: "again",
+    });
+    assert.deepEqual(await sent.json(), { note: "spec rejected: again" });
+    await project.orch.waitIdle();
+    assert.equal(
+      (await post(server.url, { channel: fid, key: "plan:", approved: true })).status,
+      409,
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_the_funnel_sends_a_gate_to_the_flow_and_a_change_to_the_lobby", async () => {
+  const { project, brain, fid } = await waiting();
+  const key = await leave(project, brain);
+  const events = project.channel.subscribe();
+  brain.script = null;
+  brain.queue(spec());
+  assert.deepEqual(await answer(project, fid, "spec:", { approved: false, reason: "r" }), {
+    note: "spec rejected: r",
+  });
+  await project.orch.waitIdle();
+  assert.deepEqual(await answer(project, CHAT, key, { approved: true }), {
+    note: "change #1 approved",
+  });
+  assert.deepEqual(await answer(project, CHAT, key, { approved: true }), {
+    error: `nothing waits at ${key} in ${CHAT}`,
+    status: 409,
+  });
+  const decisions = (await drain(events)).filter((m) => m.type === "decision");
+  assert.deepEqual(
+    decisions.map((m) => [m.feature_id, m.key, m.approved]),
+    [
+      [fid, "spec:", false], // a gate's answer carries its key
+      [CHAT, key, true],
+    ],
+  );
+});
+
+test("test_with_the_flow_off_a_gate_is_refused_and_a_change_is_still_answered", async () => {
+  const { app, project, brain, fid } = await waiting();
+  const key = await leave(project, brain);
+  project.settings.setFlows(false);
+  assert.deepEqual(await answer(project, fid, "spec:", { approved: true }), {
+    error: FLOWS_OFF,
+    status: 409,
+  });
+  assert.deepEqual(
+    listAsks(project).map((a) => a.kind),
+    ["change"],
+  ); // no gate listed
+  const server = await startServer(app);
+  try {
+    const kept = await post(server.url, { channel: CHAT, key, approved: true });
+    assert.deepEqual(await kept.json(), { note: "change #1 approved" });
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_approve_and_reject_with_no_id_take_the_chats_change_before_its_gate", async () => {
+  const { project, brain, fid } = await waiting();
+  await leave(project, brain);
+  assert.equal(await typed(project, "/approve"), "change #1 approved"); // the change, not the gate
+  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  brain.script = null;
+  brain.queue(spec());
+  assert.equal(
+    await typed(project, "/reject tighten it"),
+    `feature ${fid} spec rejected: tighten it`,
+  );
+  await project.orch.waitIdle();
+  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW); // the rerun is waiting again
+});
+
+test("test_a_reject_with_words_and_no_id_reads_them_as_the_reason_and_redoes_the_change", async () => {
+  const { project, brain, repo } = await waiting();
+  await leave(project, brain);
+  const said = await typed(project, "/reject make it smaller");
+  assert.match(said, /^change #1 rejected: make it smaller; put back: a\.txt$/);
+  await project.orch.waitIdle();
+  assert.ok(!existsSync(path.join(repo, "a.txt")));
+  assert.match(brain.asked.at(-1) ?? "", /sent your change back: make it smaller\./);
+});
+
+test("test_approve_with_no_id_takes_a_waiting_tool_call_first_then_the_change_then_the_gate", async () => {
+  const { project, fid } = await waiting();
+  const calls: string[] = [];
+  let up: { tool: string | null; change: string | null } = { tool: "tool:7", change: "change:2" };
+  mock.method(project.lobby, "asking", () => up);
+  mock.method(project.lobby, "kindOf", (_chat: string, key: string) =>
+    key.startsWith("tool:") ? "tool" : key === up.change ? "change" : null,
+  );
+  mock.method(
+    project.lobby,
+    "answerSlip",
+    (_chat: string, key: string, a: { approved: boolean; reason: string }) => {
+      calls.push(`${key} ${a.approved} ${a.reason}`);
+      return `answered ${key}`;
+    },
+  );
+  assert.equal(await typed(project, "/approve"), "answered tool:7");
+  assert.equal(await typed(project, "/reject no way"), "answered tool:7");
+  up = { tool: null, change: "change:2" };
+  assert.equal(await typed(project, "/approve"), "answered change:2");
+  assert.equal(await typed(project, "/approve change:2"), "answered change:2"); // named: same
+  up = { tool: null, change: null };
+  mock.method(project.orch, "decide", async () => "spec approved");
+  assert.equal(await typed(project, "/approve"), `feature ${fid} spec approved`);
+  assert.deepEqual(calls, [
+    "tool:7 true ",
+    "tool:7 false no way",
+    "change:2 true ",
+    "change:2 true ",
+  ]);
+  mock.restoreAll();
+});
+
+test("test_an_ask_logged_before_slips_had_kinds_reads_as_a_gate_with_its_key", () => {
+  const log = new UiLog();
+  log.append("f1", { type: "ask", feature_id: "f1", gate: "change", text: "t", task_id: "api" });
+  log.append("f1", { type: "ask", feature_id: "f1", gate: "spec", text: "s", task_id: null });
+  const [change, spec] = log.load("f1");
+  assert.deepEqual(
+    [change, spec].map((m) => m.type === "ask" && [m.kind, m.key]),
+    [
+      ["gate", "change:api"],
+      ["gate", "spec:"],
+    ],
+  );
+  const last = log.lastAsk("f1", "change:api");
+  assert.equal(last?.text, "t");
+  assert.equal(log.lastAsk("f1", "plan:"), null);
+});
+
+/** What the subscribers have been sent so far. */
+async function drain(q: Queue<ChannelMsg>): Promise<ChannelMsg[]> {
+  const out: ChannelMsg[] = [];
+  while (!q.empty()) out.push(await q.get());
+  return out;
+}
+
+test("test_the_channel_logs_a_change_slip_but_not_a_tool_slip_and_settles_by_key", async () => {
+  const log = new UiLog();
+  const channel = new WebHumanChannel(log);
+  const seen = channel.subscribe();
+  channel.slip(CHAT, "change", "change:1", "a change", { id: 1 });
+  channel.slip(CHAT, "tool", "tool:9", "Bash: ls", { tool: "Bash" });
+  channel.settle(CHAT, "change:1", true);
+  channel.settle(CHAT, "tool:9", null);
+  const logged = log.load(CHAT);
+  assert.equal(logged.length, 1); // the tool slip lives only in the run that asked
+  assert.deepEqual(
+    logged.map((m) => m.type === "ask" && [m.kind, m.key, m.gate, m.feature_id]),
+    [["change", "change:1", "change", CHAT]],
+  );
+  const sent = await drain(seen); // every one went to the subscribers
+  assert.deepEqual(
+    sent.map((m) =>
+      m.type === "ask" ? [m.kind, m.key] : m.type === "decision" ? [m.type, m.key, m.approved] : [],
+    ),
+    [
+      ["change", "change:1"],
+      ["tool", "tool:9"],
+      ["decision", "change:1", true],
+      ["decision", "tool:9", false],
+    ],
+  );
+  const gone = sent[3];
+  assert.ok(gone.type === "decision" && gone.withdrawn === true && gone.gate === "tool");
+});

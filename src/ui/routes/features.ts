@@ -2,10 +2,11 @@
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { isFile, type Json, ValueError } from "../../compat.ts";
-import { planFromDict, Role } from "../../domain.ts";
+import { Role } from "../../domain.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
-import { asGate, Gate, specFromDict, title, waitingGate } from "../../orchestrator/state.ts";
+import { asGate, type Gate, title, waitingGate } from "../../orchestrator/state.ts";
 import type { FeatureSummary, TaskSummary } from "../../wire.ts";
+import { refusal } from "../asks.ts";
 import { BadRequest, field, type Req, type Route, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
@@ -68,18 +69,6 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
     const p = cur(req);
     // Old features are hidden while the flow is off: no gate dock, bell rows, DAG or office figures.
     sendJson(res, p.orch.flowsOn ? p.orch.featureIds().map((i) => summary(p, i)) : []);
-  }
-
-  /** Why an edited plan or spec cannot be taken (the text of the 400); null when it can. */
-  function refusal(gate: Gate, out: Json): string | null {
-    try {
-      if (gate === Gate.PLAN) planFromDict(out);
-      if (gate === Gate.SPEC) specFromDict(out);
-    } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
-      return gate === Gate.PLAN ? `invalid plan: ${e.message}` : e.message;
-    }
-    return null;
   }
 
   /** The web card's answer to the gate it shows. */

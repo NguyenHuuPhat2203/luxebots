@@ -29,7 +29,7 @@ import {
   type Usage,
   Verify,
 } from "../domain.ts";
-import { type CheckResult, text as checksText, GATES, STEPS } from "../flow.ts";
+import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../flow.ts";
 import {
   blocks,
   changeText,
@@ -818,18 +818,16 @@ function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
   }
   f.changes.set(task_id, change);
   const names = results.map((c) => c.name).join(", ");
-  let why = "";
-  let by: By | null = null;
-  if (change.status !== "changed" || !results.every((c) => c.ok === true)) {
-    // nothing changed, a red check or one that could not run: a person looks
-  } else if (results.length > 0 && p.auto) {
-    why = `checks passed: ${names}`;
-    by = By.CHECKS;
-  } else if (!f.gates.has(Gate.CHANGE)) {
-    why = `the ${f.flow} flow keeps no change gate`;
-    by = By.FLOW;
-  }
-  if (by === null || (change.held?.length ?? 0) > 0) {
+  const verdict = selfPass({
+    changed: change.status === "changed",
+    results,
+    auto: p.auto === true,
+    keepsGate: f.gates.has(Gate.CHANGE),
+    held: change.held ?? [],
+  });
+  const by: By | null = verdict.by;
+  const why = by === By.FLOW ? `the ${f.flow} flow keeps no change gate` : verdict.why;
+  if (by === null || !verdict.pass) {
     return [new AskHuman(Gate.CHANGE, changeText(change, why), task_id)];
   }
   own(f, Gate.CHANGE, task_id, why, by);

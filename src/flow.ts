@@ -178,3 +178,40 @@ export function signals(diffs: FileDiff[]): { held: string[]; hints: string[] } 
     hints,
   };
 }
+
+/** What the answer to a feature's gate names in its channel: `<gate>:<task id or empty>`. */
+export const gateKey = (gate: string, task_id: string | null): string => `${gate}:${task_id ?? ""}`;
+
+/** What a change is judged on: see `selfPass`. */
+export interface Judged {
+  /** the change wrote something (a run that changed nothing is for a person to read) */
+  changed: boolean;
+  /** what the repo's checks said about it; none when it declares none or none ran */
+  results: readonly CheckResult[];
+  /** the repo lets a change that passes its checks skip its gate (`auto_approve_change`) */
+  auto: boolean;
+  /** the place the change is judged keeps a human gate for it (a feature's flow may keep none) */
+  keepsGate: boolean;
+  /** what keeps it for a human whatever the checks say (`ChangeGate`, `signals`) */
+  held: readonly string[];
+}
+
+/**
+ * Whether a change passes on its own, for a feature's change gate and a chat's change alike.
+ * `by`: what would let it pass (`checks`: they all passed and the repo opted in; `flow`: the
+ * flow keeps no gate and no check failed or could not run), null: nothing, a person looks;
+ * `why`: the checks that passed (empty for `flow`: the caller names its flow). `pass` = `by` and nothing held.
+ */
+export function selfPass(j: Judged): { by: "checks" | "flow" | null; why: string; pass: boolean } {
+  let by: "checks" | "flow" | null = null;
+  let why = "";
+  if (j.changed && j.results.every((c) => c.ok === true)) {
+    if (j.results.length > 0 && j.auto) {
+      by = "checks";
+      why = `checks passed: ${j.results.map((c) => c.name).join(", ")}`;
+    } else if (!j.keepsGate) {
+      by = "flow";
+    }
+  }
+  return { by, why, pass: by !== null && j.held.length === 0 };
+}

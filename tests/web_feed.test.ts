@@ -93,7 +93,7 @@ test("test_apply_batch_drops_state_lines_and_forgets_a_reset_channel", () => {
   const batch: ChannelMsg[] = [
     { type: "reset", feature_id: "f1" },
     { type: "state", feature_id: "f2", state: "x", cost_usd: 0, chat: null },
-    { type: "decision", feature_id: "f2", gate: "g", task_id: null, approved: true },
+    { type: "decision", key: "g:", feature_id: "f2", gate: "g", task_id: null, approved: true },
     { ...human(3), feature_id: "f1" },
   ];
   assert.deepEqual(
@@ -210,6 +210,8 @@ const asking = (
   task_id: string | null = null,
 ): ChannelMsg => ({
   type: "ask",
+  kind: "gate",
+  key: `${gate}:${task_id ?? ""}`,
   id,
   feature_id,
   gate,

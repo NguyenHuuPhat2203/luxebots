@@ -58,7 +58,7 @@ Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của ag
 (2026-11-11):
 không lớp nào suy trạng thái từ câu chữ.
 
-- `OrchestratorOptions.onState` (`buildProject` truyền lúc dựng; gọi sau mỗi event) đẩy `{type:"state", state, cost_usd, chat}` và, khi người trả lời cổng, `{type:"decision", gate, task_id, approved}` (không lưu log).
+- `OrchestratorOptions.onState` (`buildProject` truyền lúc dựng; gọi sau mỗi event) đẩy `{type:"state", state, cost_usd, chat}` và, khi người trả lời cổng, `{type:"decision", key, gate, task_id, approved}` (không lưu log).
 - `GET /api/features` có `waiting {gate, task_id}` và `chat`.
 - Chat VS Code theo feature qua `state.chat` (thay regex `feature <fid>` trên note), lượt kết thúc khi không còn agent nào của feature đang chạy (`Orchestrator.running`, đếm job) thay vì đoán "HALTED"/"deployed" trong text.
 - Từ CLI:
@@ -69,6 +69,25 @@ không lớp nào suy trạng thái từ câu chữ.
 - Nguồn chat (`web`/`vscode`) lấy từ `chatSource()` một chỗ.
 - Một endpoint log cho mọi kênh: `GET /api/log?channel=`.
 - Văn phòng 3D đóng cổng theo `decision`, đóng hết theo `state=halted`/`reset`.
+
+## Phiếu chung (ask)
+
+(2026-11-23; `wire.ts` `AskKind`, `HumanChannel.slip/settle`, `ui/asks.ts`, `ui/routes/asks.ts`, `Lobby.asks/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/asks.test.ts`.)
+
+Một phiếu là `(kênh, key)`: kênh là feature id hoặc chat id (như quy ước `feature_id` của tin), `key` là thứ câu trả lời nhắm tới, duy nhất trong kênh. Phiếu không còn gắn với feature.
+
+| `kind` | Ai tạo | `key` | Ai trả lời | Log |
+|---|---|---|---|---|
+| `gate` | máy trạng thái (`ask_human` → `HumanChannel.ask`) | `<gate>:<task_id hoặc rỗng>` (`flow.gateKey`) | `Orchestrator.decide`, chỉ khi quy trình bật | có |
+| `change` | lượt developer để lại thay đổi chưa duyệt (`Changes`, xem [harness-loop.md](harness-loop.md)) | `change:<id>` | `Changes.answer` qua `Lobby.answerSlip` | có |
+| `tool` | `canUseTool` (Task duyệt tool; chưa có) | `tool:<call id>` | lobby (`answerSlip`; hiện không có phiếu nào chờ nên luôn trả "không còn chờ") | không: sống trong một lượt |
+
+- **Wire:** tin `ask` có `kind`, `key`; tin `decision` có `key` (và `withdrawn: true` khi phiếu biến mất mà không ai trả lời, `approved` là false). Log cũ thiếu `kind` đọc là `gate`, thiếu `key` dựng từ `gate` và `task_id` (`UiLog.row`). Gate `change` của feature (`change:<task>`) và phiếu change của chat (`change:<id>`) trùng dạng nhưng khác kênh.
+- **`HumanChannel`:** `ask` giữ cho cổng; thêm `slip(chat, kind, key, text, data)` và `settle(chat, key, approved | null)`, mặc định không làm gì. `WebHumanChannel` đẩy `ask` (phiếu `tool` là tin sống, không ghi log) và `decision`.
+- **Phễu trả lời duy nhất:** `answer(project, kênh, key, {approved, reason?, output?, scope?, chat?, kit?})` ở `ui/asks.ts`. Phiếu mà lobby đang giữ (`Lobby.kindOf`) đi vào `Lobby.answerSlip`; còn lại đọc `key` là `<gate>:<task>` và đi vào `orch.decide` (ngoài ra `output` của spec/plan được kiểm như route `decide`, 400 nếu sai). Trả `{note}` hoặc `{error, status}`: 409 khi không còn chờ hay quy trình tắt, 400 khi câu trả lời sai. Hai nơi trả lời cùng phiếu: người đầu thắng, người sau nhận "nothing waits".
+- **Route:** `GET /api/asks` → `{asks: AskMsg[]}`: phiếu của lobby, và các cổng của feature đang chờ khi quy trình bật (đọc lại phiếu gần nhất từ log: `UiLog.lastAsk`). `POST /api/asks/answer` `{channel, key, approved, reason?, output?, scope?}` → `{note}` hoặc 409/400. `POST /api/features/<id>/decide` giữ nguyên cho cổng.
+- **`/approve [<id>]` và `/reject [<id>] <lý do>`** qua phễu. Không kèm id: phiếu tool của chat, rồi phiếu change của chat, rồi cổng duy nhất đang chờ của feature thuộc chat. Từ đầu tiên không phải id feature hay key của phiếu trong chat mà chat có thứ để trả lời thì được đọc là lý do (`/reject làm nhỏ hơn`). Id feature vẫn như cũ.
+- Phiếu change bị rút (`settle(null)`) khi lượt mới của chat bắt đầu và dựng lại khi lượt đó kết thúc; một câu trả lời đến giữa chừng nhận "không còn chờ".
 
 ## Memory trên phiếu cổng
 
@@ -104,7 +123,7 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 | `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
 | `setupCommands` | `/settings` `/agents` | `settings`, `roster` |
 | `contextCommands` | `/clear` `/new` `/compact` | `context`, `reset` |
-| `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `context`, `reset` |
+| `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `lobby` (phễu của phiếu), `context`, `reset` |
 | `inboxCommands` | `/inbox` | `inbox` (null: server công ty), tên các app |
 | `routineCommands` | `/routine` | `routines` (null: server công ty) |
 | `steerCommands` | `/steer` `/stats` `/learn` | `orch`, `steer`, `memory`, `develop` |
