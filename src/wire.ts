@@ -213,12 +213,25 @@ export interface ScorecardBody {
   steer: ProposalRow[];
 }
 
-/** What a trace line's `input` carries that the server reads: a run's cost (`result`), a stream's markers (`delta`). */
+/**
+ * What a known CLI's output says (`src/widgets.ts`): `meter` = done of total (null: not said yet), `stats` = labelled
+ * values, `stage` = the latest line worth showing, `glance` = the one figure a row shows on its right.
+ */
+export interface JobView {
+  title?: string;
+  glance?: string;
+  meter?: { label: string; done: number; total: number | null };
+  stats?: { label: string; value: string }[];
+  stage?: string;
+}
+
+/** What a trace line's `input` carries: a run's cost (`result`), a stream's markers (`delta`), what a tool call's block shows. */
 export interface TraceInput {
   start?: boolean;
   json?: boolean;
   cost_usd?: number;
   tokens?: number;
+  /** result: the run; tool_result and diff: the call, from its tool_use (server clock); task: the subagent's own */
   duration_ms?: number;
   /** the prompt of the run's last model call: what an editor shows as used */
   context_tokens?: number;
@@ -226,6 +239,51 @@ export interface TraceInput {
   /** on a `result`: the context window of the model the run used (Claude only) */
   context_window?: number;
   is_error?: boolean;
+  /** a `text` (kept) or `delta` (live) that is the model's thinking; `redacted`: the provider hid it */
+  thinking?: boolean;
+  redacted?: boolean;
+  /** a tool_result or diff the log keeps only part of: how many lines the whole had, which end is kept */
+  total_lines?: number;
+  clip?: "head" | "tail";
+  /** Bash: stopped before its end; timed out after N ms; started in the background (its task id); Claude's word on its exit */
+  interrupted?: boolean;
+  timed_out_ms?: number;
+  background_id?: string;
+  exit_note?: string;
+  /** Codex: the command's exit code */
+  exit_code?: number;
+  /** what a known CLI's output says (src/widgets.ts) */
+  view?: JobView;
+  /** Read: the first line shown, how many lines, of how many; an image was read */
+  from_line?: number;
+  lines?: number;
+  total?: number;
+  image?: boolean;
+  /** Read, Grep, Glob, WebFetch: the tool cut its own answer */
+  truncated?: boolean;
+  /** Grep, Glob */
+  files?: number;
+  matches?: number;
+  /** WebFetch */
+  http_status?: number;
+  bytes?: number;
+  url?: string;
+  /** WebSearch: the sources it found, at most 8 */
+  sources?: { title: string; url: string }[];
+  /** diff: its file, lines added and removed, a file the call created */
+  file?: string;
+  add?: number;
+  del?: number;
+  create?: boolean;
+  /** task lines and the Agent call's tool_result: the subagent's progress */
+  status?: string;
+  last_tool?: string;
+  tool_uses?: number;
+  total_tokens?: number;
+  requests?: number;
+  model?: string;
+  task_type?: string;
+  backgrounded?: boolean;
   [other: string]: unknown;
 }
 
@@ -318,10 +376,32 @@ export type ChannelMsg =
       running: boolean;
       ended?: "done" | "stopped" | "failed";
       id?: number;
+    }
+  /** a job the harness runs itself (a declared check): one message per change, at most one a second; live, never logged.
+   *  `started`/`ended`: unix s */
+  | {
+      type: "job";
+      feature_id: string;
+      job: string;
+      kind: "check";
+      label: string;
+      status: "running" | "done" | "failed" | "cancelled";
+      started: number;
+      ended?: number;
+      view?: JobView | null;
+      id?: number;
     };
 
 /** A gate slip as the channel carries it. */
 export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;
+
+/** A job as the channel carries it. */
+export type JobMsg = Extract<ChannelMsg, { type: "job" }>;
+
+/** GET /api/jobs: every job running, and those that ended in the last 60 s. */
+export interface JobsBody {
+  jobs: JobMsg[];
+}
 
 /**
  * The `data` of a spec gate slip: the spec itself (`Spec` of domain.ts), whose open `questions` the human answers
