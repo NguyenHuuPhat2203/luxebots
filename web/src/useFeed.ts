@@ -40,6 +40,7 @@ export function useFeed(status: StatusBody | null) {
   );
   const [chats, setChats] = useState<Chat[]>([]);
   const [asks, setAsks] = useState<AskMsg[]>([]);
+  const [ready, setReady] = useState(false); // the first lists of features and slips have come back
   const asking = useRef(0); // the number of the newest request for the list
   // Which steers the developer read (the stream's `delivered`) and which came back to the composer. ponytail: kept for the
   // life of the page, an id each; a long session may hold thousands, trim if one ever weighs.
@@ -119,10 +120,9 @@ export function useFeed(status: StatusBody | null) {
   const checkJobs = useMemo(() => Object.values(checks), [checks]);
 
   useEffect(() => {
-    refresh();
+    Promise.all([refresh(), refreshAsks()]).then(() => setReady(true));
     refreshChats();
     refreshJobs(false);
-    refreshAsks();
     refreshQueues();
     loadConns();
     let chatTimer = 0;
@@ -223,6 +223,7 @@ export function useFeed(status: StatusBody | null) {
     notify,
     loadConns,
     asks,
+    ready,
     refreshAsks,
     refreshFeatures: refresh,
     marks,

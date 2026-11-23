@@ -77,6 +77,7 @@ export default function App(p: { status: StatusBody | null }) {
     notify,
     loadConns,
     asks,
+    ready,
     refreshAsks,
     refreshFeatures,
     marks,
@@ -484,6 +485,7 @@ export default function App(p: { status: StatusBody | null }) {
               setSheet={setSheet}
               ended={turns.ended}
               titles={titles}
+              ready={ready}
             />
           </Sidebar>
           <ChatList

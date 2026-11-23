@@ -47,6 +47,7 @@ function Bell(p: {
   setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
   ended: EndedTurns; // how each chat's last turns ended
   titles: Record<string, string>; // chat id → title (stable between changes, so memo holds)
+  ready: boolean; // the first lists of features and slips have come back
 }) {
   const { notes } = p;
   const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
@@ -95,6 +96,7 @@ function Bell(p: {
   const goNow = useRef(go);
   goNow.current = go;
   useEffect(() => {
+    if (!p.ready) return; // the first lists are not in yet: what is waiting at load is not news
     const r = newAlerts(rows.need, p.ended, p.titles, memory.current);
     memory.current = r.seen;
     if (!alerts || why || (document.visibilityState === "visible" && document.hasFocus())) return;
