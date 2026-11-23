@@ -298,9 +298,12 @@ function job(name: string, command: string, report: (j: JobUpdate) => void) {
   };
   return {
     start: () => tell("running", out.view()),
+    /** what the output printed since the last call ("": a tick, nothing new: a held-back change may go now) */
     update(text: string) {
-      out.feed(text);
-      open = !text.endsWith("\n");
+      if (text !== "") {
+        out.feed(text);
+        open = !text.endsWith("\n");
+      }
       const view = out.view();
       if (JSON.stringify(view) !== said && performance.now() / 1000 - at >= JOB_EVERY_S) {
         tell("running", view);

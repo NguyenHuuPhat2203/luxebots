@@ -133,8 +133,9 @@ const OUTPUT_POLL_MS = 500;
  * Run `prog` to its end: its exit code (null: ended by a signal) and what it printed, stdout
  * and stderr together. Rejects (an OSError) when it cannot start, with a TimeoutError after
  * `ms`, or with an abort error when `signal` aborts; in the last two the whole tree is stopped first.
- * `onOutput` gets what it printed as it prints, every 500 ms and once at the end: only the part
- * not handed over before, in order.
+ * `onOutput` gets what it printed as it prints: only the part not handed over before, in order.
+ * It is called every 500 ms, with "" when nothing new came (a caller holding something back
+ * gets its turn), and once at the end when something is left. A throw in it is ignored.
  */
 export async function exec(
   prog: string,
@@ -148,9 +149,14 @@ export async function exec(
   },
 ): Promise<{ code: number | null; output: string }> {
   const out = sink();
-  const hand = (): void => {
+  const hand = (final: boolean): void => {
     const text = out.fresh();
-    if (text !== "") opts.onOutput?.(text);
+    if (final && text === "") return;
+    try {
+      opts.onOutput?.(text);
+    } catch {
+      // a listener's fault must not end the run, nor replace the error that ended it
+    }
   };
   let poll: NodeJS.Timeout | undefined;
   try {
@@ -159,7 +165,7 @@ export async function exec(
       env: opts.env,
       stdio: ["ignore", out.fd, out.fd],
     });
-    if (opts.onOutput) poll = setInterval(hand, OUTPUT_POLL_MS);
+    if (opts.onOutput) poll = setInterval(() => hand(false), OUTPUT_POLL_MS);
     try {
       await abortable(timeout(exited(proc), opts.ms), opts.signal);
     } catch (e) {
@@ -167,7 +173,7 @@ export async function exec(
       throw e;
     } finally {
       clearInterval(poll);
-      if (opts.onOutput) hand();
+      if (opts.onOutput) hand(true);
     }
     return { code: proc.exitCode, output: out.read() };
   } finally {

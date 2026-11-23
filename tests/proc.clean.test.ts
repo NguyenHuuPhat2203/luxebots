@@ -27,7 +27,28 @@ test("test_exec_hands_over_new_output_in_order_and_never_twice", async () => {
     onOutput: (text) => seen.push(text),
   });
   assert.equal(done.code, 0);
-  assert.ok(seen.length >= 2, "arrived in pieces, not once at the end");
-  assert.ok(seen.every((s) => s !== ""));
+  assert.ok(seen.filter((s) => s !== "").length >= 2, "arrived in pieces, not once at the end");
   assert.equal(seen.join(""), done.output); // in order, none twice, none lost
+});
+
+test("test_exec_calls_on_output_on_every_poll_even_when_nothing_new_came", async () => {
+  // a real child that prints once, then is silent for a while: the polls still come
+  const script = "console.log('hi'); setTimeout(() => {}, 1800);";
+  const seen: string[] = [];
+  await exec(process.execPath, ["-e", script], { ms: 10_000, onOutput: (t) => seen.push(t) });
+  assert.ok(seen.filter((s) => s === "").length >= 2, "silent polls reached the listener");
+  assert.equal(seen.join(""), "hi\n");
+});
+
+test("test_a_throwing_on_output_does_not_replace_the_error_that_ended_the_run", async () => {
+  const script = "console.log('hi'); setTimeout(() => {}, 30000);";
+  await assert.rejects(
+    exec(process.execPath, ["-e", script], {
+      ms: 1000,
+      onOutput: () => {
+        throw new Error("listener broke");
+      },
+    }),
+    { name: "TimeoutError" },
+  );
 });

@@ -37,13 +37,17 @@ class Jobs extends FakeHumanChannel {
 const declare = (code: string, limit = 30) =>
   checks.newChecks({ commands: new Map([["tests", [[NODE, "-e", code], limit]]]) });
 
-/** Prints a line every 250 ms, six of them. */
+/** Prints a line every 250 ms, twelve of them: three seconds. */
 const SLOW =
-  "let i = 0; const t = setInterval(() => { console.log('step ' + ++i); if (i === 6) clearInterval(t); }, 250);";
+  "let i = 0; const t = setInterval(() => { console.log('step ' + ++i); if (i === 12) clearInterval(t); }, 250);";
 
 test("test_a_slow_check_reports_running_then_updates_then_done", async () => {
   const seen: Update[] = [];
-  const out = await checks.run(tmpDir(), declare(SLOW), undefined, (j) => seen.push(j));
+  const at: number[] = []; // when each report came
+  const out = await checks.run(tmpDir(), declare(SLOW), undefined, (j) => {
+    seen.push(j);
+    at.push(performance.now());
+  });
   assert.equal(out[0].ok, true);
   assert.equal(new Set(seen.map((j) => j.job)).size, 1); // one job
   assert.deepEqual(
@@ -54,10 +58,24 @@ test("test_a_slow_check_reports_running_then_updates_then_done", async () => {
   assert.ok(
     last?.status === "done" && typeof last.ended === "number" && last.ended >= last.started,
   );
-  assert.equal(last?.view?.stage, "step 6");
+  assert.equal(last?.view?.stage, "step 12");
   const midway = seen.filter((j) => j.status === "running" && j.view?.stage?.startsWith("step"));
   assert.ok(midway.length >= 1, "the view changed while it ran");
-  assert.ok(seen.filter((j) => j.status === "running").length <= 3, "at most one a second");
+  // at most one a second between the running reports (a slow machine only spreads them further)
+  const running = at.filter((_, i) => seen[i].status === "running");
+  for (let i = 1; i < running.length; i++) assert.ok(running[i] - running[i - 1] >= 950);
+});
+
+test("test_a_view_held_back_by_the_throttle_goes_out_while_the_output_is_silent", async () => {
+  // two lines 100 ms apart, then two silent seconds: the change must not wait for the end
+  const code =
+    "console.log('one'); setTimeout(() => console.log('two'), 100); setTimeout(() => {}, 2000);";
+  const seen: Update[] = [];
+  await checks.run(tmpDir(), declare(code), undefined, (j) => seen.push(j));
+  const both = seen.findIndex((j) => j.status === "running" && j.view?.stage === "two");
+  assert.ok(both >= 0, "a running message showed both lines");
+  assert.equal(seen[both].view?.glance, "lines 2");
+  assert.equal(seen.at(-1)?.status, "done");
 });
 
 test("test_the_last_line_of_a_check_with_no_newline_still_counts", async () => {
