@@ -3,8 +3,11 @@ import FieldForm from "./FieldForm";
 import { ago, TabStatus, useLock, useResource, useRun } from "./shared";
 import type { BotStatus, Connections as Conns, InboxStatus } from "../../src/wire.ts";
 
-/** What the card says of an app it knows: how to get a bot token, and how to reach the bot once it is on. Any other app gets the generic steps. */
-const APPS: Record<string, { steps: ReactNode[]; reach?: string }> = {
+/** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on, and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
+const APPS: Record<
+  string,
+  { steps: ReactNode[]; reach?: string; token?: { label: string; placeholder: string } }
+> = {
   telegram: {
     steps: [
       <>
@@ -32,6 +35,29 @@ const APPS: Record<string, { steps: ReactNode[]; reach?: string }> = {
       </>,
     ],
     reach: " Invite the bot to a server you are in, open its profile there, and message it.",
+  },
+  slack: {
+    steps: [
+      <>
+        Open{" "}
+        <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">
+          Your Apps
+        </a>
+        , Create New App, From a manifest, and paste <code>docs/slack-app-manifest.json</code> of
+        luxebots. Install the app to your workspace.
+      </>,
+      <>
+        Basic Information, App-Level Tokens: generate one with the <code>connections:write</code>{" "}
+        scope and copy it (<code>xapp-…</code>).
+      </>,
+      <>
+        Install App: copy the Bot User OAuth Token (<code>xoxb-…</code>). Paste both below, with a
+        space between.
+      </>,
+    ],
+    reach:
+      " Find the bot under Apps in Slack and message it in its Messages tab. Commands go through /lux.",
+    token: { label: "Slack app-level and bot tokens", placeholder: "xapp-… xoxb-…" },
   },
 };
 const GENERIC: (typeof APPS)[string] = {
@@ -86,7 +112,12 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
           ))}
         </ol>
         <FieldForm
-          fields={[{ label: `${s.label} bot token`, placeholder: "Bot token", type: "password" }]}
+          fields={[
+            {
+              ...(a.token ?? { label: `${s.label} bot token`, placeholder: "Bot token" }),
+              type: "password",
+            },
+          ]}
           submit={label("token", "Connect")}
           primary
           busy={!!busy}

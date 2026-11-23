@@ -5,7 +5,7 @@
  * off and their gate slips come back through an outbox sent once a second. The inbox digest and
  * the routines' reports go to every allowed user.
  *
- * A subclass is one transport (Telegram, Discord): it brings the messages in (`receive`), sends
+ * A subclass is one transport (Telegram, Discord, Slack): it brings the messages in (`receive`), sends
  * text, shows a running turn, sends a gate slip with its buttons and checks a token. It keeps its
  * own state, such as a poll offset or the message it is editing, keyed by chat if it needs any.
  * `<home>/<name>.json` = token, on/off, allowed user ids, reports on/off.
@@ -349,6 +349,11 @@ export abstract class ChatBridge<Id extends string | number> {
   protected abstract connect(token: string): Promise<{ name: string; link: string }>;
   /** `/<name> disconnect`: forget the client (the config's token is cleared by the caller). */
   protected abstract drop(): void;
+  /**
+   * How many words `/<name> token` takes: Slack has two tokens, the rest one. `connect` gets them
+   * joined by a space, and a word too few is its to refuse in words (it says which is missing).
+   */
+  protected readonly tokenWords: number = 1;
 
   /**
    * Steps to reach the bot, when the app needs them (Discord: a bot shares no server with its
@@ -656,16 +661,17 @@ export abstract class ChatBridge<Id extends string | number> {
       const line = `${this.label} @${f.name}: ${f.on ? "on" : "off"}, for ${who}; reports ${f.reports ? "on" : "off"}${waiting}${error}`;
       return f.allow.length === 0 && this.reach ? `${line}. To reach it: ${this.reach}` : line;
     }
-    if (w[0] === "token" && w.length === 2) {
+    if (w[0] === "token" && w.length >= 2 && w.length <= 1 + this.tokenWords) {
+      const token = w.slice(1).join(" ");
       let bot: { name: string; link: string };
       try {
-        bot = await this.connect(w[1]);
+        bot = await this.connect(token);
       } catch (e) {
         if (!isOSError(e)) throw e;
         return `token refused: ${errorText(e)}`;
       }
       this.failure = null;
-      f.connected(w[1], bot.name, bot.link);
+      f.connected(token, bot.name, bot.link);
       return this.reach
         ? `connected as @${f.name}. ${this.reach}`
         : `connected as @${f.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it (or /${this.name} allow <id>)`;

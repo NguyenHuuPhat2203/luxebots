@@ -1,13 +1,13 @@
 # Ứng dụng chat
 
-Telegram và Discord làm ô chat, dựng chung trên `ChatBridge`. Server giữ chúng trong một map `apps` theo tên (xem "Thêm một app chat" cuối trang).
+Telegram, Discord và Slack làm ô chat, dựng chung trên `ChatBridge`. Server giữ chúng trong một map `apps` theo tên (xem "Thêm một app chat" cuối trang).
 Quay lại [core.md](core.md).
 
 ## Telegram
 
 (2026-11-22, `src/telegram.ts`, `src/ui/telegram_chat.ts`, spec `docs/plans/2026-11-22-telegram.md`):
 
-Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nhân; server công ty chưa bật (`Commands` báo "/<lệnh> is not available on a company server yet": mảng `inboxCommands(null)`, `routineCommands(null)` và `appCommands` không có app trả lời bằng một hàm `unavailable` cho `/inbox`, `/routine`, `/telegram`, `/discord`).
+Chat riêng với bot là một chat lobby như chat VS Code. Chỉ bản cá nhân; server công ty chưa bật (`Commands` báo "/<lệnh> is not available on a company server yet": mảng `inboxCommands(null)`, `routineCommands(null)` và `appCommands` không có app trả lời bằng một hàm `unavailable` cho `/inbox`, `/routine`, `/telegram`, `/discord`, `/slack`).
 
 **Cài:**
 1. Tạo bot với @BotFather, lấy token.
@@ -78,6 +78,42 @@ User id là chuỗi (snowflake vượt số an toàn của JS), không bao giờ
 
 **Chưa làm:** chạy thật với bot thật (cần token của người dùng).
 
+## Slack
+
+(2026-11-23, `src/slack_bot.ts`, `src/ui/slack_chat.ts`, `docs/slack-app-manifest.json`, kế hoạch `docs/plans/2026-11-23-luxebots-slack-chat-plan.md`):
+
+Chat riêng (DM) với bot là một chat lobby `slack:<channel_id>` (id của DM bắt đầu bằng `D`). Chỉ bản cá nhân, chỉ DM: không kênh, thread hay @mention (tin có `channel_type` khác `im`, tin của bot và tin sửa bị bỏ qua). `chatSource` trả `"slack"`. Webhook một chiều (`src/slack.ts`, `/inbox slack`, `slack` của routine) giữ nguyên và độc lập với bot này.
+
+**Phần chung:** như Discord (`ChatBridge`, `Lines(box=True)`, người lạ thành yêu cầu, `allow`/`deny`/`ignore`, `reports`). Khác một chỗ của lớp cha: Slack có hai token, nên móc `tokenWords` (số từ sau `token`, mặc định 1, Slack là 2) cho `command` nhận `/slack token <a> <b>`; `connect` nhận hai từ nối bằng một dấu cách. Telegram và Discord vẫn từ chối `token a b`.
+
+**Cài:**
+1. Tạo app Slack từ manifest `docs/slack-app-manifest.json` (api.slack.com/apps, Create New App, From a manifest): bot user, tab Messages cho phép người dùng nhắn, lệnh `/lux`, scope bot `chat:write`, `im:history`, `im:write`, `users:read`, `files:read`, `commands`, sự kiện `message.im`, interactivity và Socket Mode bật. Cài app vào workspace.
+2. Basic Information › App-Level Tokens: tạo token có scope `connections:write` (`xapp-…`). Install App: lấy Bot User OAuth Token (`xoxb-…`).
+3. Ở tab Connections của Settings trong web UI (hoặc gõ `/slack token <xapp-…> <xoxb-…>` ở ô chat của web UI; VS Code, Telegram, Discord từ chối) dán cả hai, thứ tự nào cũng được. Thiếu một thì từ chối và nói thiếu cái nào (`token refused: missing the bot token (xoxb-…): both tokens are needed`). Kiểm: `auth.test` bằng bot token (tên bot là `user` của nó) và `apps.connections.open` bằng app token; sai thì trả lời Slack (`bot token: Slack answered invalid_auth`, `app-level token: …`), không bao giờ có token. Lưu cả hai trong trường `token` của `<home>/slack.json` (hai từ cách nhau một dấu cách; `SlackChat` tách theo tiền tố `xapp-`/`xoxb-` mỗi lần dùng). Rồi `bots.info?bot=<bot_id>` lấy `app_id` và trả link `https://slack.com/app_redirect?app=<app_id>&team=<team_id>` (gọi lỗi thì link rỗng, token vẫn lưu, các bước vẫn có).
+4. Mở bot ở mục Apps của Slack (hay link trên), tab Messages, rồi nhắn: bot báo đã hỏi chủ bot; chủ bấm Allow (hay `/slack allow <member id>`; id thành viên `U…` hoặc `W…`, chữ hoa và số, ở mục More trong hồ sơ Slack). Các bước này cũng nằm trong câu trả lời khi chưa có bot và trong `/slack` khi chưa ai được phép (`noBot`, `reach`).
+
+`/slack` xem trạng thái và lỗi gần nhất (`gateway: …`, `event: …`, `send: …`), `deny`, `ignore`, `disconnect`, `on`/`off`, `reports on|off`. Member id luôn là chuỗi.
+
+**Nhận** (`serve`: một `Socket` cho mỗi cặp token, tới khi token đổi, bot `off` hay server dừng; không cần URL công khai, không thư viện mới, `fetch` và `WebSocket` của Node):
+- `Socket` (`slack_bot.ts`): `apps.connections.open` bằng app token cho URL `wss`, rồi `hello`. Mỗi envelope (`events_api`, `slash_commands`, `interactive`) được ack bằng `{envelope_id}` ngay khi handler trả về (Slack chỉ chờ 3 giây). Handler `event()` của bridge trả lời đồng bộ (thứ đi trong ack: câu riêng của `/lux`, lỗi của modal; payload chỉ gửi khi envelope có `accepts_response_payload`) và không chờ việc chậm: nó chỉ bắt đầu việc. Tin và lệnh xếp hàng chạy lần lượt theo thứ tự (`ordered`); bấm nút chạy ngay (`now`, vì `trigger_id` chỉ sống 3 giây và một tin chậm phía trước không được ăn hết). Lỗi của handler vẫn được ack.
+- `disconnect` (`warning`, `refresh_requested`, `link_disabled`) thì đóng và mở URL mới ngay; socket đóng mà Slack không báo thì chờ 1 s (gấp đôi tới 30 s) rồi mở lại, `/slack` hiện `gateway: closed <code>, reconnecting` tới khi có `hello`; mở URL lỗi mạng thì thử lại với giãn cách đó. `invalid_auth`, `not_authed`, `account_inactive`, `token_revoked` là token sai: dừng hẳn, ghi `gateway: Slack answered invalid_auth` (không có token) và không thử lại tới khi có token mới, như Discord. Tắt server thì abort đóng websocket, không treo.
+- Tin: `events_api` có `event.type === "message"`, `channel_type === "im"`, không `bot_id`, `subtype` rỗng hoặc `file_share`. Chat là `slack:<channel id>`. Chữ Slack đã thoát (`&lt;`, `&gt;`, `&amp;`, `<url|nhãn>`, `<@U1>`, `<!here>`) được đọc lại như người gõ (`typed`). Tên người gửi: `users.info` (`real_name`, rồi `display_name`, rồi id; scope `users:read`), nhớ trong bộ nhớ; lỗi (thiếu scope) thì dùng id, tin vẫn chạy.
+- Ảnh: `files` png, jpeg, gif, webp, tối đa 5 MB (lớn hơn thì `failed: an image of 5 MB at most, please` trong DM, không tải), tải `url_private_download` bằng bot token (scope `files:read`; `Web.download` chỉ gửi token tới `https://files.slack.com/`, và trang đăng nhập của Slack trả về khi thiếu scope là lỗi, không phải ảnh); caption là chữ.
+- Lệnh `/`: Slack giữ mọi tin bắt đầu bằng `/` cho lệnh của chính nó, nên lệnh của luxebots đi qua lệnh Slack `/lux` của manifest: `slash_commands` thành `"/" + text` như người đó gõ trong DM `channel_id` (`/lux approve f1` là `/approve f1`; `/lux` trơn là `/help`; không phụ thuộc tên lệnh nên đổi manifest vẫn chạy). Gọi ngoài DM (`channel_id` không bắt đầu bằng `D`) thì ack kèm câu riêng (ephemeral) "use /lux in a direct message with the bot" và không chạy gì. Câu trả lời của lệnh là tin trong DM. Người lạ gõ `/lux` cũng thành yêu cầu như khi nhắn.
+
+**Gửi:** `chat.postMessage` với `blocks: [{type: "markdown", text}]` và `text` cùng nội dung làm bản dự phòng (thông báo). Khối markdown nhận Markdown chuẩn (đậm, nghiêng, code, bảng, danh sách việc) nên không đổi sang mrkdwn; giới hạn 12.000 ký tự mỗi tin, còn bridge cắt ở 3500 (`split` của lớp cha, ở xuống dòng).
+- Tin đang viết: như Discord, phần cuối chưa xong nằm trong một tin thật có nút **Stop** (khối `actions`, `action_id: "stop"`), sửa bằng `chat.update` tối đa mỗi 1,5 s. `sendText` kế tiếp của chat tiếp quản tin đó (sửa thành chữ ấy, bỏ nút, quên nó); hết lượt mà không còn gì để gửi thì `writing` sửa tin thành nội dung cuối, bỏ nút. Sửa hay mở tin lỗi mạng thì bỏ qua (ghi `send:`), lần xả sau thử lại.
+- Stop: huỷ lượt như `/stop`.
+- Report (digest inbox, routine): `conversations.open` (`users=<id>`, scope `im:write`) một lần mỗi user, nhớ trong bộ nhớ; đổi token hay `disconnect` thì quên.
+
+**Phiếu cổng:** tin markdown có nút Approve (`style: "primary"`, `action_id: "a<key>"`) và Reject (`style: "danger"`, `r<key>`).
+- Bridge nhớ tin của mỗi phiếu (`posted`: kênh, `ts`, chữ) để bỏ nút bằng `chat.update`, vì `view_submission` của modal không mang tin.
+- Approve: tra phiếu (`slip`), sửa tin bỏ nút, và chỉ khi sửa được mới lấy phiếu (`takeSlip`) rồi `orch.decide`; sửa lỗi thì phiếu còn nguyên, bấm lần nữa vẫn quyết được. Hai lần bấm sát nhau chỉ quyết một lần. Bấm lại sau khi đã quyết thì chỉ bỏ nút.
+- Reject: chỉ đọc phiếu và mở modal (`views.open` với `trigger_id`, `callback_id: "why<key>"`, `private_metadata` là kênh, một ô nhập nhiều dòng "What should change?", `block_id` và `action_id` đều `why`). Đóng modal thì nút vẫn dùng được. `view_submission`: trước hết `refused` (`ChatBridge.refused`, cùng câu "luxebots: … not Slack: it would keep it on its servers."): có bí mật thì ack `{response_action: "errors", errors: {why: …}}`, modal ở lại, phiếu và nút giữ nguyên, không `decide`, khoá không vào log hay prompt của coder. Không thì ack rỗng (modal đóng), rồi sửa tin bỏ nút, `takeSlip` và từ chối với lý do đó.
+- User không được phép bấm (hay gửi modal): `chat.postEphemeral` "not allowed", không gì chạy. Phiếu từ trước khi khởi động lại (khoá nằm trong bộ nhớ): `chat.postEphemeral` "This slip is from before a restart: /lux approve <feature> or /lux reject <feature> <what to change>." (đổi `/approve` thành `/lux approve` vì Slack giữ tin bắt đầu bằng `/`) và bỏ nút của tin đó.
+
+**Chưa làm:** chạy thật với Slack thật (cần hai token của chủ repo): scope trong manifest và dạng payload theo tài liệu của Slack, chưa thử trên workspace thật; kênh, thread, @mention; server công ty; API stream gốc của Slack (`chat.startStream`). `/lux` gõ trong một DM không phải DM với bot không bị từ chối ở bước ack (Slack không cho biết DM đó của ai): bot không gửi được vào đó, và lỗi ghi vào `send:`.
+
 ## Thêm một app chat
 
 Server không biết tên app nào: nó giữ `apps: ReadonlyMap<string, ChatBridge>` (trường của `Shared`) do `compose` trong `cli.ts` dựng từ `Parts.personal.bots`, và mọi chỗ cần danh sách app đọc map đó:
@@ -89,17 +125,17 @@ Server không biết tên app nào: nó giữ `apps: ReadonlyMap<string, ChatBri
 | `uilog.ts` | `chatSource(channel, apps)` và `UiLog.chats(apps)`: nguồn của chat `<tên>:<chat>` |
 | web | `Connections`, `Bell`, `Sidebar` lặp qua `GET /api/connections` và dùng `Status.label` |
 
-Để thêm app thứ ba:
-1. Viết một lớp con của `ChatBridge<Id>` (các móc `serve`, `sendText`, `limit` (số ký tự một tin; `split` ở lớp cha dùng nó), `writing(chat, slipNext, tail, running)`, `sendSlip`, `reportChat`, `parseUser`, `connect`, `drop`, `noBot`, `hello`; tên truyền cho `super`). File config là `<home>/<tên>.json`. Lớp con ghi lỗi bằng `fail(kind, text)` và xoá bằng `clear(kind)`, báo lỗi một sự kiện bằng `failed(e, tell)`, hỏi quyền bằng `allowed(id)`.
-2. Thêm bridge vào danh sách trong `cli.ts` (`bots` của `realParts`): `[new TelegramChat(root, hub), new DiscordChat(root, hub), new MyChat(root, hub)]`; khoá của map là `bridge.name`.
-3. Tuỳ chọn: một hàng trong `COMMANDS` nếu muốn câu mô tả riêng (không có thì palette hiện "chat from <nhãn>"); các bước lấy token và lời nhắc cách tới bot ở `APPS` của `web/src/Connections.tsx` (không có thì thẻ hiện các bước chung); `OPENS` trong `web/src/types.ts` nếu muốn `/<tên>` trơn mở tab Connections.
+Để thêm một app nữa (Slack là app thứ ba và đi đúng các bước này):
+1. Viết một lớp con của `ChatBridge<Id>` (các móc `serve`, `sendText`, `limit` (số ký tự một tin; `split` ở lớp cha dùng nó), `writing(chat, slipNext, tail, running)`, `sendSlip`, `reportChat`, `parseUser`, `connect`, `drop`, `noBot`, `hello`; tên truyền cho `super`; `tokenWords` nếu token có nhiều từ). File config là `<home>/<tên>.json`. Lớp con ghi lỗi bằng `fail(kind, text)` và xoá bằng `clear(kind)`, báo lỗi một sự kiện bằng `failed(e, tell)`, hỏi quyền bằng `allowed(id)`.
+2. Thêm bridge vào danh sách trong `cli.ts` (`bots` của `realParts`): `[new TelegramChat(root, hub), new DiscordChat(root, hub), new SlackChat(root, hub), new MyChat(root, hub)]`; khoá của map là `bridge.name`. Module transport mới vào `LAYERS` của `tests/layers.test.ts` (Slack: `slack_bot`, cùng tầng với `discord`).
+3. Tuỳ chọn: một hàng trong `COMMANDS` nếu muốn câu mô tả riêng (không có thì palette hiện "chat from <nhãn>"); các bước lấy token, lời nhắc cách tới bot và ô token (nhãn, placeholder: Slack hỏi hai token) ở `APPS` của `web/src/Connections.tsx` (không có thì thẻ hiện các bước chung và ô "<nhãn> bot token"); `OPENS` trong `web/src/types.ts` nếu muốn `/<tên>` trơn mở tab Connections. Nếu token của app có tiền tố nhận ra được, thêm nó vào `secretRefusal` (Slack: `xoxb-`, `xoxp-`, `xapp-`).
 
 Test `tests/chat_apps.clean.test.ts` chứng minh: một lớp con nhỏ trong test xuất hiện ở `/api/connections`, trả lời `/<tên>`, bị chặn token ở VS Code, mà không sửa `server.ts` hay `commands/`. Tên file `<tên>.json` và các câu trả lời không đổi.
 
 ## API cho tab Connections
 
-- `GET /api/connections` -> `{<tên app>: Status}`, theo thứ tự map (`telegram`, `discord`); `Status.label` là tên hiển thị (`ChatBridge.status()`, không có token).
-- `POST /api/connections/<app> {command}` -> `{reply, status}`: `command` là phần sau `/<app>` (`allow 7`, `token <t>`, `disconnect`...), cùng `ChatBridge.command` với lệnh `/telegram`, `/discord`. App lạ: 404; `command` không phải chuỗi: 400.
+- `GET /api/connections` -> `{<tên app>: Status}`, theo thứ tự map (`telegram`, `discord`, `slack`); `Status.label` là tên hiển thị (`ChatBridge.status()`, không có token).
+- `POST /api/connections/<app> {command}` -> `{reply, status}`: `command` là phần sau `/<app>` (`allow 7`, `token <t>`, `disconnect`...; Slack nhận `token <xapp-…> <xoxb-…>`), cùng `ChatBridge.command` với lệnh `/telegram`, `/discord`, `/slack`. App lạ: 404; `command` không phải chuỗi: 400.
 - Server công ty: cả hai route trả 404 (không có bot). Cả hai dùng `authed` như các route khác.
 - Mỗi lần `Hub.changed` (request, allow, tên, lệnh đổi config) đẩy `{type: "connections", feature_id: ""}` lên kênh SSE của project hiện tại; tin này là live (không vào `UiLog`) và `Lines` không in nó, nên tab chỉ việc `GET` lại.
-- Token chỉ nhận qua web UI: VS Code từ chối `/<tên> token` của mọi app, như `/telegram token` và `/discord token` (xem [vscode.md](vscode.md)).
+- Token chỉ nhận qua web UI: VS Code từ chối `/<tên> token` của mọi app, như `/telegram token`, `/discord token` và `/slack token` (xem [vscode.md](vscode.md)); token Slack (`xoxb-`, `xoxp-`, `xapp-`) bị `secretRefusal` từ chối ở mọi đường vào trừ web, dù gõ ở lệnh nào.

@@ -1,0 +1,952 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { sleep } from "../src/aio.ts";
+import { FakeBrain } from "../src/brain.ts";
+import { OSError } from "../src/compat.ts";
+import { newBrainResult } from "../src/domain.ts";
+import { INBOX_CHAT } from "../src/inbox.ts";
+import { State } from "../src/orchestrator/state.ts";
+import type { Hub, Out } from "../src/ui/chat_bridge.ts";
+import type { Project } from "../src/ui/project.ts";
+import { SlackChat, type SocketApi, type WebApi } from "../src/ui/slack_chat.ts";
+import { personalApp, tmpDir } from "./helpers.ts";
+import { SlackProbe } from "./probes.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: Slack payloads are JSON, read by key
+type Json = Record<string, any>;
+
+const ME = "U0ME12345";
+const CHANNEL = "D0555";
+const CHAT = `slack:${CHANNEL}`;
+const TOKENS = "xapp-1-A0APP-good xoxb-1-good";
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+const PLAN = {
+  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+};
+
+const result = (session_id: string, text: string, structured?: Json) =>
+  newBrainResult({ session_id, text, structured: structured ?? null });
+
+/**
+ * Slack's Web API in memory: every call recorded; `auth.test` refuses the bot token "xoxb-bad",
+ * `apps.connections.open` the app token "xapp-bad".
+ */
+class FakeWeb implements WebApi {
+  calls: [string, Json][] = [];
+  downloads: string[] = [];
+  readonly ts = new Map<Json, string>(); // a posted message -> its ts
+  token = "";
+  n = 0;
+  dmId = "D0DM9"; // the channel `conversations.open` opens
+  noApp = false; // `bots.info` fails
+  failPosts = false; // every message call fails
+  failNames = false; // `users.info` fails
+
+  /** A client for `token`: a new object over the same record, as `new Web(token)` is. */
+  make = (token: string): FakeWeb => {
+    const client: FakeWeb = Object.create(this);
+    client.token = token;
+    return client;
+  };
+
+  async call(method: string, params: Json = {}): Promise<Json> {
+    if (this.failPosts && method.startsWith("chat.")) throw new OSError("Slack answered 500 down");
+    if (method === "auth.test" && this.token === "xoxb-bad") {
+      throw new OSError("Slack answered invalid_auth");
+    }
+    if (method === "apps.connections.open" && this.token === "xapp-bad") {
+      throw new OSError("Slack answered invalid_auth");
+    }
+    this.calls.push([method, params]);
+    switch (method) {
+      case "auth.test":
+        return { ok: true, user: "crewbot", bot_id: "B1", team_id: "T1" };
+      case "apps.connections.open":
+        return { ok: true, url: "wss://x" };
+      case "bots.info":
+        if (this.noApp) throw new OSError("Slack answered bot_not_found");
+        return { ok: true, bot: { app_id: "A1" } };
+      case "users.info":
+        if (this.failNames) throw new OSError("Slack answered missing_scope");
+        return { ok: true, user: { real_name: `name of ${params.user}` } };
+      case "conversations.open":
+        return { ok: true, channel: { id: this.dmId } };
+      case "chat.postMessage": {
+        const ts = `t${++this.n}`;
+        this.ts.set(params, ts);
+        return { ok: true, ts, channel: params.channel };
+      }
+      default:
+        return { ok: true };
+    }
+  }
+
+  async download(url: string): Promise<Uint8Array> {
+    this.downloads.push(url);
+    return new Uint8Array([1, 2, 3]);
+  }
+
+  /** The params of every call to `method`. */
+  to(method: string): Json[] {
+    return this.calls.filter(([m]) => m === method).map(([, p]) => p);
+  }
+
+  posts(): Json[] {
+    return this.to("chat.postMessage");
+  }
+  updates(): Json[] {
+    return this.to("chat.update");
+  }
+  ephemerals(): Json[] {
+    return this.to("chat.postEphemeral");
+  }
+  /** The text of every message posted, in order. */
+  said(): string {
+    return this.posts()
+      .map((m) => m.text as string)
+      .join("\n");
+  }
+}
+
+/** A Socket Mode session as the fake drives it: its `error` can be set, as the real one sets its own. */
+interface Session extends SocketApi {
+  error: string;
+}
+
+/** A socket that opens nothing: `feed` plays envelopes as Slack would, `run` ends on abort. */
+class FakeSocket {
+  made = 0;
+  closed = 0;
+  appTokens: string[] = [];
+  feed: ((type: string, payload: Json) => Json | undefined) | null = null;
+  last: Session | null = null; // the session made last
+  failWith = "";
+
+  make = (token: string, onEvent: (type: string, payload: Json) => Json | undefined): Session => {
+    this.made++;
+    this.appTokens.push(token);
+    this.feed = onEvent;
+    const s: Session = {
+      error: "",
+      run: async (signal) => {
+        if (this.failWith) {
+          s.error = this.failWith;
+          return;
+        }
+        const { promise, resolve } = Promise.withResolvers<void>();
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", () => resolve());
+        await promise;
+        this.closed++;
+      },
+    };
+    this.last = s;
+    return s;
+  };
+}
+
+interface Options {
+  clock?: () => number;
+  command?: Hub["command"];
+  tokens?: string;
+}
+
+function bridge(
+  dir: string,
+  p: Project,
+  allow: string[],
+  opts: Options = {},
+): [SlackProbe, FakeWeb, FakeSocket] {
+  const home = path.join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(
+    path.join(home, "slack.json"),
+    JSON.stringify({ token: opts.tokens ?? TOKENS, allow }),
+  );
+  const hub: Hub = {
+    current: () => p,
+    projects: () => [p],
+    command: opts.command ?? (async (p_, text, chat) => p_.channel.notify(chat, `ran ${text}`)),
+    known: () => [p.repo],
+    switch: () => {},
+    loggedIn: async () => true,
+    changed: () => {},
+  };
+  const web = new FakeWeb();
+  const socket = new FakeSocket();
+  return [
+    new SlackProbe(home, hub, { web: web.make, socket: socket.make, clock: opts.clock }),
+    web,
+    socket,
+  ];
+}
+
+/** A message in a DM, as an `events_api` envelope carries it. */
+const dm = (user: string, text: string, extra: Json = {}): Json => ({
+  event: { type: "message", channel_type: "im", channel: CHANNEL, user, text, ...extra },
+});
+
+/** One envelope in, and the work it started done. */
+async function feed(dc: SlackProbe, type: string, payload: Json): Promise<Json | undefined> {
+  const ack = dc.event(type, payload);
+  await dc.settled();
+  return ack;
+}
+
+/** Let the followers take what was pushed, then send it. */
+async function settle(dc: SlackProbe): Promise<void> {
+  await sleep(50);
+  await dc.flushAll();
+}
+
+function repoProject(dir: string, brain: FakeBrain): Project {
+  return personalApp(dir, brain).project;
+}
+
+/** A click on a button of the message `7`. */
+const press = (action_id: string, extra: Json = {}): Json => ({
+  type: "block_actions",
+  user: { id: ME },
+  trigger_id: "trig",
+  channel: { id: CHANNEL },
+  container: { channel_id: CHANNEL, message_ts: "7" },
+  message: { ts: "7", text: "slip" },
+  actions: [{ action_id }],
+  ...extra,
+});
+
+/** The Reject modal of the slip `key`, submitted with `value`. */
+const submit = (key: string, value: string, user = ME): Json => ({
+  type: "view_submission",
+  user: { id: user },
+  view: {
+    callback_id: `why${key}`,
+    private_metadata: CHANNEL,
+    state: { values: { why: { why: { type: "plain_text_input", value } } } },
+  },
+});
+
+/** The buttons of the last slip posted. */
+function slipButtons(rest: FakeWeb): Json[] {
+  const m = [...rest.posts()]
+    .reverse()
+    .find((b) => b.blocks?.[1]?.elements?.[0]?.action_id?.startsWith("a"));
+  return (m as Json).blocks[1].elements;
+}
+
+test("test_a_slack_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "**Chào** @everyone"));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+
+  await feed(dc, "events_api", dm("U999", "hi"));
+  await feed(dc, "events_api", dm("U999", "again"));
+  assert.equal(rest.posts().length, 1); // told once
+  assert.ok(brain.requests.length === 0);
+  assert.ok(rest.posts()[0].text.startsWith("luxebots: I asked the owner of this bot"));
+  assert.deepEqual(rest.posts()[0].blocks, [{ type: "markdown", text: rest.posts()[0].text }]);
+  assert.equal(rest.posts()[0].channel, CHANNEL);
+  assert.deepEqual(
+    dc.status().requests.map((r) => [r.id, r.name]),
+    [["U999", "name of U999"]],
+  );
+
+  // a bot's message, a channel's, an edit of a message and an event of another kind are not for us
+  await feed(dc, "events_api", dm(ME, "hi", { bot_id: "B1" }));
+  await feed(dc, "events_api", dm(ME, "hi", { channel_type: "channel" }));
+  await feed(dc, "events_api", dm(ME, "hi", { subtype: "message_changed" }));
+  await feed(dc, "events_api", { event: { type: "reaction_added", user: ME } });
+  assert.equal(dc.peek(CHAT), undefined);
+
+  await feed(dc, "events_api", dm(ME, "my key is sk-ant-secret"));
+  await feed(dc, "events_api", dm(ME, "here: xoxb-1-secret"));
+  await feed(dc, "events_api", dm(ME, "xin chào"));
+  const out = dc.peek(CHAT);
+  assert.ok(out?.turn);
+  await dc.flush(CHAT, out); // the turn has only just started: a live message with a Stop button
+  const live = rest.posts().at(-1) as Json;
+  assert.deepEqual(live.blocks[1], {
+    type: "actions",
+    elements: [{ type: "button", text: { type: "plain_text", text: "Stop" }, action_id: "stop" }],
+  });
+  assert.equal(live.blocks[0].type, "markdown");
+  assert.ok(!live.text.includes("sk-ant-secret"));
+  await out.turn?.promise;
+  await settle(dc);
+
+  // the final reply edits the live message into itself: it shows once, with no button
+  const edit = rest.updates().at(-1) as Json;
+  assert.equal(edit.ts, rest.ts.get(live));
+  assert.ok(edit.text.includes("**Chào** @everyone"), JSON.stringify(rest.calls));
+  assert.deepEqual(edit.blocks, [{ type: "markdown", text: edit.text }]);
+  assert.equal(rest.posts().filter((m) => m.text.includes("Chào")).length, 0);
+  assert.ok(rest.said().includes("not Slack"));
+  assert.ok(!JSON.stringify(rest.calls).includes("sk-ant-secret"));
+  assert.ok(!JSON.stringify(rest.calls).includes("xoxb-1-secret"));
+  const log = p.log.load(CHAT);
+  const human = log.find((m) => m.type === "human");
+  assert.equal(human?.type === "human" ? human.text : null, "xin chào");
+  assert.ok(!JSON.stringify([brain.requests, log]).includes("xoxb-1-secret"));
+});
+
+test("test_an_image_is_fetched_with_the_bot_and_a_big_one_is_refused", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const file = (name: string, mimetype: string, size = 10) => ({
+    mimetype,
+    size,
+    url_private_download: `https://files.slack.com/files-pri/T-F/${name}`,
+  });
+  await feed(
+    dc,
+    "events_api",
+    dm(ME, "", {
+      subtype: "file_share",
+      files: [file("a.png", "image/png"), file("b.txt", "text/plain")],
+    }),
+  );
+  assert.deepEqual(rest.downloads, ["https://files.slack.com/files-pri/T-F/a.png"]);
+
+  await feed(
+    dc,
+    "events_api",
+    dm(ME, "look", {
+      subtype: "file_share",
+      files: [file("big.png", "image/png", 6 * 1024 * 1024)],
+    }),
+  );
+  assert.equal(rest.downloads.length, 1); // never fetched
+  assert.ok(rest.said().includes("failed: an image of 5 MB at most"));
+  assert.ok(dc.error.startsWith("event:"));
+});
+
+test("test_a_name_slack_will_not_give_is_the_id_and_the_message_still_runs", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  rest.failNames = true;
+  await feed(dc, "events_api", dm("U999", "hi"));
+  assert.deepEqual(
+    dc.status().requests.map((r) => r.name),
+    ["U999"],
+  );
+  assert.ok(rest.said().includes("I asked the owner"));
+});
+
+test("test_slash_lux_is_a_command_typed_in_the_dm_and_refused_outside_one", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  const lux = (text: string, channel_id = CHANNEL, user_id = ME): Json => ({
+    command: "/lux",
+    text,
+    channel_id,
+    user_id,
+    trigger_id: "trig",
+  });
+
+  // the ack comes at once, empty: the answer is a message in the DM
+  assert.equal(dc.event("slash_commands", lux("approve f1")), undefined);
+  await dc.settled();
+  await settle(dc);
+  assert.ok(rest.said().includes("ran /approve f1"));
+  await feed(dc, "slash_commands", lux("")); // /lux alone is /help
+  await feed(dc, "slash_commands", lux("/status")); // a slash typed twice is one
+  await feed(dc, "slash_commands", lux("echo a &lt; b &amp; <https://x.io|x> <!here>")); // as Slack escapes it
+  await settle(dc);
+  const said = rest.said();
+  assert.ok(said.includes("ran /help") && said.includes("ran /status"));
+  assert.ok(said.includes("ran /echo a < b & https://x.io @here"), said);
+  await feed(dc, "slash_commands", lux("stop"));
+  await settle(dc);
+  assert.ok(rest.said().includes("nothing is running here"));
+  assert.equal(
+    rest.posts().every((m) => m.channel === CHANNEL),
+    true,
+  );
+
+  // outside a DM: Slack gets a private answer and nothing runs
+  const before = rest.calls.length;
+  assert.deepEqual(dc.event("slash_commands", lux("approve f1", "C0CHAN")), {
+    response_type: "ephemeral",
+    text: "use /lux in a direct message with the bot",
+  });
+  await dc.settled();
+  await settle(dc);
+  assert.equal(rest.calls.length, before);
+
+  // a stranger's /lux asks the owner, as a message does
+  await feed(dc, "slash_commands", lux("help", CHANNEL, "U999"));
+  assert.ok(rest.said().includes("I asked the owner"));
+  assert.deepEqual(
+    dc.status().requests.map((r) => r.id),
+    ["U999"],
+  );
+});
+
+test("test_commands_and_messages_of_a_chat_run_one_at_a_time_in_order", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const ran: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  const [dc] = bridge(dir, p, [ME], {
+    command: async (_p, text) => {
+      ran.push(`start ${text}`);
+      if (text === "/a") await gate.promise;
+      ran.push(`end ${text}`);
+    },
+  });
+  const lux = (text: string): Json => ({ text, channel_id: CHANNEL, user_id: ME });
+  dc.event("slash_commands", lux("a"));
+  dc.event("slash_commands", lux("b"));
+  await sleep(30);
+  assert.deepEqual(ran, ["start /a"]); // b waits for a
+  gate.resolve();
+  await dc.settled();
+  assert.deepEqual(ran, ["start /a", "end /a", "start /b", "end /b"]);
+});
+
+test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_and_closed", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  let now = 0;
+  const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
+  const out = Object.assign(dc.box(CHAT), { text: "a", live: true });
+
+  await dc.flush(CHAT, out); // opens it
+  assert.equal(rest.posts().length, 1);
+  out.text = "ab";
+  now = 1000;
+  await dc.flush(CHAT, out);
+  assert.equal(rest.updates().length, 0); // too soon
+  now = 1600;
+  await dc.flush(CHAT, out);
+  assert.equal(rest.updates().length, 1);
+  assert.equal(rest.updates()[0].text, "ab");
+  assert.equal(rest.updates()[0].channel, CHANNEL);
+  assert.equal(rest.updates()[0].ts, rest.ts.get(rest.posts()[0]));
+  assert.equal(rest.updates()[0].blocks[1].elements[0].action_id, "stop");
+  out.text = "abc";
+  now = 2000;
+  await dc.flush(CHAT, out);
+  assert.equal(rest.updates().length, 1);
+
+  // the turn ends with nothing left to send: the message as it stands, no button
+  out.live = false;
+  out.text = "";
+  await dc.flush(CHAT, out);
+  assert.equal(rest.updates().length, 2);
+  assert.equal(rest.updates()[1].text, "ab");
+  assert.equal(rest.updates()[1].blocks.length, 1);
+  await dc.flush(CHAT, out);
+  assert.equal(rest.updates().length, 2); // forgotten
+  assert.equal(rest.posts().length, 1);
+});
+
+test("test_a_failed_preview_edit_is_tried_again", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  let now = 0;
+  const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
+  const out = Object.assign(dc.box(CHAT), { text: "a", live: true });
+  await dc.flush(CHAT, out); // opens it
+  const call = rest.call.bind(rest);
+  let failing = true;
+  rest.call = async (method, params) => {
+    if (method === "chat.update" && failing) throw new OSError("Slack unreachable: down");
+    return call(method, params);
+  };
+  out.text = "ab";
+  now = 2000;
+  await dc.flush(CHAT, out); // the edit fails
+  assert.equal(rest.updates().length, 0);
+  assert.ok(dc.error.startsWith("send:"));
+  failing = false;
+  now = 2100; // less than 1.5 s later, but the tail never went out
+  await dc.flush(CHAT, out);
+  assert.equal(rest.updates().at(-1)?.text, "ab");
+});
+
+test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    result("s-ba", "", SPEC),
+    result("s-plan", "", PLAN),
+    result("s-plan2", "", PLAN),
+  );
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const click = (payload: Json) => feed(dc, "interactive", payload);
+
+  const slipPost = rest.posts().at(-1) as Json;
+  assert.ok(slipPost.text.includes(`Gate \`spec\` · ${fid}`));
+  assert.equal(slipPost.blocks[0].text, slipPost.text);
+  const [approve, reject] = slipButtons(rest);
+  assert.equal(approve.style, "primary");
+  assert.equal(reject.style, "danger");
+  assert.equal(approve.text.text, "Approve");
+  assert.equal(reject.text.text, "Reject");
+
+  // a stranger's press does nothing but a private "not allowed"
+  await click(press(approve.action_id, { user: { id: "U999" } }));
+  assert.deepEqual(rest.ephemerals().at(-1), {
+    channel: CHANNEL,
+    user: "U999",
+    text: "not allowed",
+  });
+  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(rest.updates().length, 0);
+
+  // Approve: the buttons go first, then the gate is decided
+  assert.equal(await click(press(approve.action_id)), undefined);
+  const gone = rest.updates().at(-1) as Json;
+  assert.deepEqual(gone, {
+    channel: CHANNEL,
+    ts: rest.ts.get(slipPost),
+    text: slipPost.text,
+    blocks: [{ type: "markdown", text: slipPost.text }],
+  });
+  const updates = rest.updates().length;
+  await click(press(approve.action_id)); // again: the buttons go once more, nothing else happens
+  assert.equal(rest.updates().length, updates + 1);
+  assert.equal(rest.ephemerals().length, 1);
+  await p.orch.waitIdle();
+  await settle(dc);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.ok(rest.said().includes("spec approved"));
+  assert.ok((rest.posts().at(-1) as Json).text.includes(`Gate \`plan\` · ${fid}`));
+
+  // Reject opens a modal; a closed modal leaves the buttons working
+  const [, reject2] = slipButtons(rest);
+  const key = reject2.action_id.slice(1);
+  await click(press(reject2.action_id));
+  const open = rest.to("views.open").at(-1) as Json;
+  assert.equal(open.trigger_id, "trig");
+  assert.equal(open.view.type, "modal");
+  assert.equal(open.view.callback_id, `why${key}`);
+  assert.equal(open.view.private_metadata, CHANNEL);
+  assert.equal(open.view.title.text, "Reject the plan");
+  const input = open.view.blocks[0];
+  assert.equal(input.block_id, "why");
+  assert.equal(input.label.text, "What should change?");
+  assert.deepEqual(input.element, { type: "plain_text_input", action_id: "why", multiline: true });
+  await click(press(reject2.action_id));
+  assert.equal(rest.to("views.open").length, 2);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.equal(
+    await click({ type: "view_closed", user: { id: ME }, view: { callback_id: `why${key}` } }),
+    undefined,
+  );
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+
+  assert.equal(await feed(dc, "interactive", submit(key, "add logout")), undefined);
+  await p.orch.waitIdle();
+  await settle(dc);
+  assert.ok(brain.requests.at(-1)?.instruction.includes("add logout")); // the tech-lead replans with it
+  assert.ok(rest.said().includes("plan rejected: add logout"));
+  assert.deepEqual(
+    (rest.updates().at(-1) as Json).blocks.map((b: Json) => b.type),
+    ["markdown"], // the slip's buttons are gone
+  );
+  await feed(dc, "interactive", submit(key, "again")); // a second submit decides nothing more
+  assert.equal(brain.requests.filter((r) => r.instruction.includes("again")).length, 0);
+
+  // a slip from before a restart: told so, only to the user, and its buttons go
+  const old = rest.updates().length;
+  await click(press(`a${"0".repeat(8)}`));
+  const notice = rest.ephemerals().at(-1) as Json;
+  assert.equal(notice.user, ME);
+  assert.equal(
+    notice.text,
+    "This slip is from before a restart: /lux approve <feature> or /lux reject <feature> <what to change>.",
+  );
+  assert.equal(notice.channel, CHANNEL);
+  const stripped = rest.updates().at(-1) as Json;
+  assert.equal(rest.updates().length, old + 1);
+  assert.deepEqual(
+    [stripped.channel, stripped.ts, stripped.text, stripped.blocks.length],
+    [CHANNEL, "7", "slip", 1],
+  );
+});
+
+test("test_a_key_in_the_reject_modal_decides_nothing_and_keeps_the_slip", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const key = slipButtons(rest)[1].action_id.slice(1);
+
+  const requests = brain.requests.length;
+  const errors = (value: string) => dc.event("interactive", submit(key, value));
+  assert.deepEqual(errors("use sk-ant-secret-key please"), {
+    response_action: "errors",
+    errors: {
+      why: "luxebots: /login, /code and keys go in the web UI, not Slack: it would keep it on its servers.",
+    },
+  });
+  assert.equal(
+    (errors("my token is xoxb-1-abc") as Json).errors.why,
+    "luxebots: Slack tokens go in the web UI (Settings), not Slack: it would keep it on its servers.",
+  );
+  await dc.settled();
+  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+  await p.orch.waitIdle();
+  await settle(dc);
+  assert.equal(brain.requests.length, requests);
+  assert.equal(rest.updates().length, 0); // the slip and its buttons are untouched
+  const seen = JSON.stringify([brain.requests, p.log.load(fid), p.log.load(CHAT), rest.calls]);
+  assert.ok(!seen.includes("sk-ant-secret") && !seen.includes("xoxb-1-abc"));
+
+  // Approve still decides it
+  await feed(dc, "interactive", press(`a${key}`));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+});
+
+test("test_the_stop_button_cancels_the_running_turn_of_an_allowed_user_only", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  let aborted = 0;
+  // a turn handle with only what `stop` touches
+  const turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  dc.box(CHAT).turn = turn;
+  await feed(dc, "interactive", press("stop", { user: { id: "U999" } }));
+  assert.equal(aborted, 0);
+  assert.equal(rest.ephemerals().at(-1)?.text, "not allowed");
+  await feed(dc, "interactive", press("stop"));
+  assert.equal(aborted, 1);
+});
+
+test("test_a_click_runs_while_a_message_is_still_being_handled", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const release = Promise.withResolvers<Uint8Array>();
+  rest.download = () => release.promise; // a file that is slow to come
+  let aborted = 0;
+  dc.box(CHAT).turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  const image = {
+    mimetype: "image/png",
+    size: 1,
+    url_private_download: "https://files.slack.com/a.png",
+  };
+  const ack = dc.event("events_api", dm(ME, "", { subtype: "file_share", files: [image] }));
+  assert.equal(ack, undefined); // acked at once, the work goes on
+  dc.event("interactive", press("stop"));
+  await sleep(20);
+  assert.equal(aborted, 1); // the Stop press was handled while the file was still coming
+  release.resolve(new Uint8Array([1]));
+  await dc.settled();
+});
+
+test("test_a_failed_edit_leaves_the_slip_and_a_second_click_decides_once", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const decided: [string, boolean][] = [];
+  p.orch.decide = (async (fid: string, approved: boolean) => {
+    decided.push([fid, approved]);
+    return "done";
+  }) as typeof p.orch.decide;
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const ask = { feature_id: "f1", gate: "spec", text: "t" };
+  const out = Object.assign(dc.box(CHAT), { slips: [[p, ask]] as Out["slips"] });
+  await dc.flush(CHAT, out);
+  const approve = slipButtons(rest)[0].action_id;
+
+  const call = rest.call.bind(rest);
+  let failing = true;
+  rest.call = async (method, params) => {
+    if (failing && method === "chat.update") throw new OSError("Slack unreachable: late");
+    return call(method, params);
+  };
+  await feed(dc, "interactive", press(approve));
+  assert.equal(decided.length, 0); // not edited: not decided, and the key is not burned
+  assert.ok(dc.error.startsWith("event:"));
+  failing = false;
+  dc.event("interactive", press(approve));
+  dc.event("interactive", press(approve)); // two quick clicks
+  await dc.settled();
+  assert.deepEqual(decided, [["f1", true]]);
+});
+
+test("test_every_interaction_is_answered_and_what_is_not_ours_runs_nothing", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const events: [string, Json][] = [
+    ["interactive", press("zzz")], // an id we never made
+    ["interactive", press("a")], // too short to be a slip's
+    ["interactive", { type: "view_submission", user: { id: ME }, view: { callback_id: "other" } }],
+    ["interactive", { type: "shortcut", user: { id: ME } }],
+    ["unknown_type", {}],
+  ];
+  for (const [type, payload] of events) assert.equal(await feed(dc, type, payload), undefined);
+  assert.equal(rest.calls.length, 0);
+});
+
+test("test_a_report_goes_to_the_dm_of_an_allowed_user", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  await p.channel.notify(INBOX_CHAT, "daily digest · 3 mails");
+  await settle(dc);
+  assert.deepEqual(rest.to("conversations.open"), [{ users: ME }]);
+  const post = rest.posts().find((m) => m.channel === "D0DM9");
+  assert.ok(post?.text.endsWith("daily digest · 3 mails\n"));
+  await p.channel.notify(INBOX_CHAT, "again");
+  await settle(dc);
+  assert.equal(rest.to("conversations.open").length, 1); // the DM is remembered
+});
+
+test("test_a_token_change_makes_the_next_report_open_a_dm_of_the_new_bot", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  await p.channel.notify(INBOX_CHAT, "first");
+  await settle(dc);
+  assert.equal(rest.to("conversations.open").length, 1);
+
+  rest.dmId = "D0DM10"; // the new bot's DM is another channel
+  await dc.command("token xapp-2-A2 xoxb-2-good");
+  await p.channel.notify(INBOX_CHAT, "second");
+  await settle(dc);
+  assert.equal(rest.to("conversations.open").length, 2);
+  assert.ok(rest.posts().some((m) => m.channel === "D0DM10"));
+
+  rest.dmId = "D0DM11"; // a disconnect and a connect again: another bot's DM again
+  await dc.command("disconnect");
+  await dc.command("token xapp-3-A3 xoxb-3-good");
+  await p.channel.notify(INBOX_CHAT, "third");
+  await settle(dc);
+  assert.ok(rest.posts().some((m) => m.channel === "D0DM11"));
+});
+
+function bare(dir: string): [SlackChat, FakeWeb, FakeSocket] {
+  const hub: Hub = {
+    current: () => {
+      throw new Error("unused");
+    },
+    projects: () => [],
+    command: async () => {},
+    known: () => [],
+    switch: () => {},
+    loggedIn: async () => true,
+    changed: () => {},
+  };
+  const web = new FakeWeb();
+  const socket = new FakeSocket();
+  return [new SlackChat(dir, hub, { web: web.make, socket: socket.make }), web, socket];
+}
+
+test("test_the_slack_command_wants_both_tokens_checks_each_and_never_echoes_them", async () => {
+  const dir = tmpDir();
+  const [dc] = bare(dir);
+  const none = await dc.command("");
+  assert.ok(
+    none.includes("slack-app-manifest.json") && none.includes("xapp-") && none.includes("xoxb-"),
+  );
+
+  const note = async (arg: string) => await dc.command(arg);
+  assert.equal(
+    await note("token xapp-1-good"),
+    "token refused: missing the bot token (xoxb-…): both tokens are needed",
+  );
+  assert.equal(
+    await note("token xoxb-1-good"),
+    "token refused: missing the app-level token (xapp-…): both tokens are needed",
+  );
+  assert.ok(
+    (await note("token nonsense")).includes("the app-level token (xapp-…) and the bot token"),
+  );
+  assert.ok((await note("token a b c")).startsWith("usage: /slack")); // three words are none of ours
+
+  const bot = await note("token xapp-1-good xoxb-bad");
+  assert.ok(bot.includes("refused") && bot.includes("bot token: Slack answered invalid_auth"));
+  assert.ok(!bot.includes("xoxb-bad") && !bot.includes("xapp-1-good"));
+  const app = await note("token xapp-bad xoxb-1-good");
+  assert.ok(app.includes("app-level token: Slack answered invalid_auth"));
+  assert.ok(!app.includes("xapp-bad") && !app.includes("xoxb-1-good"));
+  assert.ok(!dc.status().connected);
+
+  // either order
+  const said = await note("token xoxb-1-good xapp-1-good");
+  assert.ok(said.startsWith("connected as @crewbot."));
+  assert.ok(said.includes("https://slack.com/app_redirect?app=A1&team=T1"));
+  assert.ok(said.includes("Messages tab") && said.includes("/slack allow <member id>"));
+  assert.ok(!said.includes("xoxb-1-good") && !said.includes("xapp-1-good"));
+  await note("allow U123ABC");
+  await note("allow W9ZZ");
+  await note("allow U7");
+  await note("deny U7");
+  await note("allow u123abc"); // not an id: ids are capitals and digits
+  await note("allow 12345");
+  const saved = JSON.parse(readFileSync(path.join(dir, "slack.json"), "utf-8"));
+  assert.equal(saved.token, "xoxb-1-good xapp-1-good");
+  assert.deepEqual(saved.allow, ["U123ABC", "W9ZZ"]);
+  const status = JSON.stringify(dc.status()) + (await note(""));
+  assert.ok(!status.includes("xoxb-1-good") && !status.includes("xapp-1-good"));
+  assert.ok(status.includes("Slack @crewbot: on, for U123ABC, W9ZZ"), status);
+});
+
+test("test_a_new_token_answers_with_the_link_and_the_steps_and_a_failed_link_keeps_the_token", async () => {
+  const dir = tmpDir();
+  const [dc, web] = bare(dir);
+  const said = await dc.command("token xapp-1-good xoxb-1-good");
+  assert.ok(said.includes("Open https://slack.com/app_redirect?app=A1&team=T1"));
+  assert.ok((await dc.command("")).includes("To reach it"));
+  assert.equal(dc.status().link, "https://slack.com/app_redirect?app=A1&team=T1");
+
+  web.noApp = true; // `bots.info` fails: the token is kept, the steps come without the link
+  const link = await dc.command("token xapp-2-good xoxb-2-good");
+  assert.ok(!link.includes("app_redirect") && link.includes("Messages tab"));
+  assert.equal(dc.status().link, "");
+  assert.equal(
+    JSON.parse(readFileSync(path.join(dir, "slack.json"), "utf-8")).token,
+    "xapp-2-good xoxb-2-good",
+  );
+});
+
+test("test_the_socket_feeds_the_bot_with_the_app_token_and_stopping_the_server_closes_it", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));
+  const p = repoProject(dir, brain);
+  // the tokens saved in the other order: the app-level one still opens the socket
+  const [dc, rest, socket] = bridge(dir, p, [ME], { tokens: "xoxb-1-good xapp-1-A0APP-good" });
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(20);
+  assert.equal(socket.made, 1);
+  assert.deepEqual(socket.appTokens, ["xapp-1-A0APP-good"]);
+  assert.equal(socket.feed?.("events_api", dm(ME, "sửa lỗi đăng nhập")), undefined);
+  for (let i = 0; i < 100; i++) {
+    // the outbox is sent once a second
+    await sleep(50);
+    if (JSON.stringify(rest.calls).includes("xong")) break;
+  }
+  assert.ok(JSON.stringify(rest.calls).includes("xong"), dc.error);
+
+  // a new token: the old session ends and a new one opens
+  await dc.command("token xapp-2-good xoxb-2-good");
+  for (let i = 0; i < 40 && socket.made < 2; i++) await sleep(50);
+  assert.equal(socket.made, 2);
+  assert.equal(socket.closed, 1);
+  assert.equal(socket.appTokens[1], "xapp-2-good");
+
+  const t = Date.now();
+  stop.abort();
+  await server;
+  assert.ok(Date.now() - t < 1000);
+  assert.equal(socket.closed, 2);
+});
+
+test("test_a_refused_app_token_is_reported_and_the_socket_is_not_retried", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, , socket] = bridge(dir, p, [ME]);
+  socket.failWith = "Slack answered invalid_auth";
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(100);
+  assert.equal(socket.made, 1);
+  assert.ok(dc.error.startsWith("gateway: Slack answered invalid_auth"));
+  assert.ok((await dc.command("")).includes("last error: gateway:"));
+  await sleep(2300);
+  assert.equal(socket.made, 1); // no endless retries
+  const t = Date.now();
+  stop.abort();
+  await server;
+  assert.ok(Date.now() - t < 1000);
+});
+
+test("test_a_socket_drop_shows_in_the_command_and_a_token_change_still_opens_a_session", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, , socket] = bridge(dir, p, [ME]);
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(20);
+  (socket.last as Session).error = "closed 1006, reconnecting";
+  await sleep(650);
+  assert.ok((await dc.command("")).includes("gateway: closed 1006, reconnecting"));
+  (socket.last as Session).error = ""; // connected again
+  await sleep(650);
+  assert.ok(!(await dc.command("")).includes("gateway"));
+
+  // a token change while a drop is being retried: the new session opens (not a refused token)
+  (socket.last as Session).error = "closed 1006, reconnecting";
+  await dc.command("token xapp-2-good xoxb-2-good");
+  for (let i = 0; i < 40 && socket.made < 2; i++) await sleep(50);
+  assert.equal(socket.made, 2);
+  assert.ok(!dc.error.startsWith("gateway: closed"));
+  stop.abort();
+  await server;
+});
+
+test("test_a_send_error_during_a_socket_reconnect_still_shows", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest, socket] = bridge(dir, p, [ME]);
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await sleep(20);
+  await feed(dc, "events_api", dm("U999", "let me in"));
+  rest.failPosts = true;
+  await dc.command("allow U999"); // the "you're in" message cannot be sent
+  assert.ok(dc.error.startsWith("send: "), dc.error);
+  (socket.last as Session).error = "closed 1006, reconnecting";
+  await sleep(650); // the watch looks at the socket
+  assert.ok(dc.error.startsWith("send: "), dc.error);
+  (socket.last as Session).error = ""; // connected again: the send error is not the socket's to clear
+  await sleep(650);
+  assert.ok(dc.error.startsWith("send: "), dc.error);
+  stop.abort();
+  await server;
+});
+
+test("test_a_modal_submitted_after_a_restart_or_by_a_stranger_decides_nothing", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME]);
+  assert.equal(await feed(dc, "interactive", submit("0".repeat(8), "why not")), undefined);
+  const notice = rest.ephemerals().at(-1) as Json;
+  assert.deepEqual([notice.channel, notice.user], [CHANNEL, ME]);
+  assert.ok(notice.text.startsWith("This slip is from before a restart"));
+  assert.equal(await feed(dc, "interactive", submit("0".repeat(8), "why not", "U999")), undefined);
+  assert.deepEqual(rest.ephemerals().at(-1), {
+    channel: CHANNEL,
+    user: "U999",
+    text: "not allowed",
+  });
+  assert.equal(rest.ephemerals().length, 2);
+  assert.equal(rest.updates().length, 0);
+});

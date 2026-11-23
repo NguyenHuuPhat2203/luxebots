@@ -1,5 +1,6 @@
 import type { ChatBridge, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat } from "../src/ui/discord_chat.ts";
+import { SlackChat } from "../src/ui/slack_chat.ts";
 import { TelegramChat } from "../src/ui/telegram_chat.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: a TypeScript mixin's constructor takes any[]
@@ -31,3 +32,9 @@ function probing<B extends Bridge>(Base: B) {
 
 export class TelegramProbe extends probing(TelegramChat) {}
 export class DiscordProbe extends probing(DiscordChat) {}
+export class SlackProbe extends probing(SlackChat) {
+  /** Waits for the work every envelope started (the ack went out first). */
+  async settled(): Promise<void> {
+    while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
+  }
+}

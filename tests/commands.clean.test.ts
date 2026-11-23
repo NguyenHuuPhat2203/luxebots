@@ -60,6 +60,26 @@ test("test_the_web_ui_is_the_owners_and_is_refused_nothing", () => {
   }
 });
 
+test("test_slack_tokens_are_refused_on_every_path_but_the_web", () => {
+  const why = "Slack tokens go in the web UI (Settings)";
+  const tokens = ["xoxb-1234-5678-abcdef", "xoxp-1234-5678-abcdef", "xapp-1-A0123-4567-abcdef"];
+  for (const via of ["editor", "app"] as const) {
+    for (const token of tokens) {
+      assert.equal(secretRefusal(`here: ${token}`, via), why, token);
+      assert.equal(secretRefusal(token, via), why, token);
+    }
+    // the command form names the bot token rule first, and is refused either way
+    assert.equal(
+      secretRefusal(`/slack token ${tokens[2]} ${tokens[0]}`, via),
+      "bot tokens go in the web UI (Connections)",
+    );
+    for (const fine of ["/slack allow U123ABC", "the xoxo of it", "/slack on"]) {
+      assert.equal(secretRefusal(fine, via), null, fine);
+    }
+  }
+  for (const token of tokens) assert.equal(secretRefusal(token, "web"), null, token);
+});
+
 test("test_a_chat_app_is_barred_logout_and_the_apps_commands_when_it_names_them", () => {
   const apps = ["telegram", "discord"];
   for (const cmd of ["/logout", "/telegram", "/discord"]) {

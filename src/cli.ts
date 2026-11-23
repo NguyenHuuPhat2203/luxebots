@@ -35,6 +35,7 @@ import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
+import { SlackChat } from "./ui/slack_chat.ts";
 import { TelegramChat } from "./ui/telegram_chat.ts";
 import { Users } from "./users.ts";
 
@@ -133,8 +134,12 @@ function realParts(serve: boolean, users: Users): Parts {
   const repo = path.join(process.cwd(), "workspaces");
   mkdirSync(repo, { recursive: true });
   const brain = new WithCodex(new ClaudeBrain({ env: auth.env, ledger }), new CodexBrain());
-  // a third app is one more bridge in this list
-  const bots = (hub: Hub) => [new TelegramChat(root, hub), new DiscordChat(root, hub)];
+  // another app is one more bridge in this list
+  const bots = (hub: Hub) => [
+    new TelegramChat(root, hub),
+    new DiscordChat(root, hub),
+    new SlackChat(root, hub),
+  ];
   const personal = {
     repo,
     inbox: (note: (text: string) => void) => new Inbox(root, brain, note),

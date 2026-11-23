@@ -170,3 +170,11 @@ test("test_connected_and_disconnected_write_the_token_and_forget_the_requests", 
     "token",
   ]);
 });
+
+test("test_an_app_with_one_token_word_refuses_a_second_and_a_third", async () => {
+  const bridge = new NullBridge(tmpDir(), hub(), "fake");
+  for (const arg of ["token a b", "token a b c", "token"]) {
+    assert.ok((await bridge.command(arg)).startsWith("usage: /fake"), arg);
+  }
+  assert.ok((await bridge.command("token a")).startsWith("connected as"));
+});

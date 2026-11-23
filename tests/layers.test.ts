@@ -7,7 +7,18 @@ import { test } from "node:test";
 // modules of one package (orchestrator, ui) may import each other.
 const LAYERS: Set<string>[] = [
   new Set(["aio", "compat", "difflib", "wire"]),
-  new Set(["repo", "undo", "slack", "telegram", "discord", "toml", "proc", "flow", "widgets"]),
+  new Set([
+    "repo",
+    "undo",
+    "slack",
+    "telegram",
+    "discord",
+    "slack_bot",
+    "toml",
+    "proc",
+    "flow",
+    "widgets",
+  ]),
   new Set(["domain", "home", "users", "background", "checks", "auth"]),
   new Set(["brain", "sessions", "settings", "browser", "memory", "graph", "uilog"]),
   new Set(["codex", "claude", "memory_tools", "memory_export", "mailbox"]),

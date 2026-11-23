@@ -80,6 +80,7 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   appRow("telegram", "chat from Telegram: a bot you make with @BotFather"),
   appRow("discord", "chat from Discord DMs: a bot you make in the Discord developer portal"),
+  appRow("slack", "chat from Slack DMs: an app you make from docs/slack-app-manifest.json"),
 ];
 
 export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
@@ -102,7 +103,7 @@ export const ROUTE = "type it in the web UI";
 
 /**
  * Why `said` may not come in `via`, or null: the secrets that never go through a chat, the
- * editor's included: a key, an OAuth code, a bot's token or a Slack webhook URL. Every way in
+ * editor's included: a key, an OAuth code, a bot's token (Slack's too) or a Slack webhook URL. Every way in
  * asks this, and ends its own refusal with where it was (the editor adds why a title may
  * already have leaked it). The web UI is the owner's: nothing is refused there.
  */
@@ -121,6 +122,9 @@ export function secretRefusal(said: string, via: Via): string | null {
   }
   if (said.includes("hooks.slack.com/")) {
     return "Slack webhook URLs go in the web UI (Settings)";
+  }
+  if (["xoxb-", "xoxp-", "xapp-"].some((t) => said.includes(t))) {
+    return "Slack tokens go in the web UI (Settings)";
   }
   return null;
 }

@@ -93,6 +93,7 @@ export const OPENS: Readonly<Record<string, Opens>> = {
   "/settings": "models",
   "/telegram": "connections",
   "/discord": "connections",
+  "/slack": "connections",
   "/inbox": "connections",
   "/routine": "routines",
   "/stats": "scorecard",
