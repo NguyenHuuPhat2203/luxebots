@@ -14,7 +14,7 @@ import type {
   RateLimit,
   StatusBody,
 } from "../../src/wire.ts";
-import { markBack as withBack, markRead, type Marks, NO_MARKS } from "./steer";
+import { markBack as withBack, markRead, type Marks, NO_MARKS, unsteered } from "./steer";
 import { FEEDS, type Me } from "./types";
 
 /** What the server says, kept current: the features, the chats, the chat apps, the quota, who asks (`me`) and the
@@ -163,6 +163,10 @@ export function useFeed(status: StatusBody | null) {
       if (m.type === "job") return void setChecks((p) => applyJob(p, m, Date.now() / 1000));
       // `delivered`: the developer read a steer; it is no line of any transcript, the card and the line's note read it
       if (m.type === "delivered") return void setMarks((p) => markRead(p, m.client));
+      // A human line the server did not tell to the developer became a turn of its own: no `delivered` follows, so its
+      // steer card (if this page sent it) is done now. The line itself goes on into the transcript.
+      const alone = unsteered(m);
+      if (alone) setMarks((p) => markRead(p, alone));
       // `turn`: which chats run; it is no line of any transcript, but the office hears it (a Stop sends no tool_result)
       if (m.type === "turn") {
         setTurns((t) => applyTurns(t, [m]));
@@ -207,6 +211,7 @@ export function useFeed(status: StatusBody | null) {
     loadConns,
     asks,
     refreshAsks,
+    refreshFeatures: refresh,
     marks,
     markBack,
   };

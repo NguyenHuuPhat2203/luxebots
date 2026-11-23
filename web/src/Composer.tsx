@@ -6,6 +6,7 @@ import {
   atWord,
   checkImage,
   composerKey,
+  deniesOnSend,
   IMAGE_LIMITS,
   IMAGE_TYPES,
   joinDraft,
@@ -202,7 +203,7 @@ export default function Composer(p: {
   const imagesOf = (l: FileList | null) =>
     Array.from(l ?? []).filter((f) => f.type.startsWith("image/"));
   const stop = !!p.busy && text === "";
-  const denying = !!p.slip && text.trim() !== "";
+  const denying = !!p.slip && deniesOnSend(text);
   const keyState = () => ({
     busy: p.busy,
     empty: text.trim() === "" && images.length === 0,

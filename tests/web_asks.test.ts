@@ -11,12 +11,14 @@ import {
   fetchAsks,
   frontOf,
   headFeature,
+  keepFront,
   oneLine,
   reasonRequired,
   shown,
   slipId,
   slipSays,
   slipTitle,
+  takesFocus,
   toolOf,
   touchesAsks,
 } from "../web/src/asks.ts";
@@ -158,12 +160,28 @@ test("test_the_open_chat_shows_its_tool_calls_then_its_change_then_every_gate_an
   assert.deepEqual(ids(shown(list, "web:c")), ["F|plan:", "G|spec:"]); // a gate shows whichever chat is open
 });
 
-test("test_the_slip_the_bell_opened_comes_to_the_front_else_the_first", () => {
+test("test_a_tool_call_of_the_open_chat_is_in_front_of_the_slip_the_bell_opened_else_the_bell_pick_or_the_first", () => {
   const list = shown([gate("F", "plan"), tool("web:a", "tool:1"), gate("G", "spec")], "web:a");
   assert.equal(frontOf(list, "")?.key, "tool:1");
-  assert.equal(frontOf(list, "G|spec:")?.feature_id, "G");
+  assert.equal(frontOf(list, "G|spec:")?.key, "tool:1"); // a stale pick never hides a waiting call
   assert.equal(frontOf(list, "gone|x")?.key, "tool:1");
   assert.equal(frontOf([], "G|spec:"), undefined);
+  const calls = shown([tool("web:a", "tool:1"), tool("web:a", "tool:2")], "web:a");
+  assert.equal(frontOf(calls, "web:a|tool:2")?.key, "tool:2"); // a call the bell picked among several
+  const gates = shown([gate("F", "plan"), gate("G", "spec")], "web:a");
+  assert.equal(frontOf(gates, "G|spec:")?.feature_id, "G"); // no call waits: the bell's pick comes first
+  assert.equal(frontOf(gates, "")?.feature_id, "F");
+});
+
+test("test_the_bells_pick_is_dropped_once_its_slip_is_gone_and_a_tool_call_takes_no_focus", () => {
+  const asks = [gate("F", "plan"), tool("web:a", "tool:1")];
+  assert.equal(keepFront(asks, "F|plan:"), "F|plan:");
+  assert.equal(keepFront(asks.slice(1), "F|plan:"), ""); // answered
+  assert.equal(keepFront(asks, ""), "");
+  assert.equal(takesFocus("gate", false), true);
+  assert.equal(takesFocus("change", false), true);
+  assert.equal(takesFocus("tool", false), false); // the composer's keys answer it
+  assert.equal(takesFocus("gate", true), false); // the human is typing
 });
 
 test("test_a_slip_is_titled_by_its_kind_and_a_gate_by_its_gate", () => {

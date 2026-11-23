@@ -103,6 +103,10 @@ export function composerKey(k: KeyEvent, s: KeyState): KeyAct | null {
   return null;
 }
 
+/** Whether Enter on `text` while a tool call waits denies it and sends the text: a `/` line is a command that goes
+ *  straight to the harness and denies nothing. */
+export const deniesOnSend = (text: string) => text.trim() !== "" && !text.trim().startsWith("/");
+
 /** Two drafts as one: what came back, then what is typed (a blank line between, none when either is empty). */
 export const joinDraft = (restored: string, typed: string) =>
   restored && typed ? `${restored}\n\n${typed}` : restored || typed;
@@ -118,6 +122,7 @@ export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string
   {
     keys: [
       ["Ctrl", "Enter"],
+      ["Cmd", "Enter"],
       ["Ctrl", "Q"],
     ],
     does: "While the agent works, queue a follow-up: it is sent when the turn ends",
@@ -134,9 +139,19 @@ export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string
     keys: [["Esc"]],
     does: "Close the open menu; with none open, stop the turn and take every queued message back",
   },
-  { keys: [["Ctrl", "Enter"]], does: "A tool call waits and the input is empty: approve it" },
+  {
+    keys: [
+      ["Ctrl", "Enter"],
+      ["Cmd", "Enter"],
+    ],
+    does: "A tool call waits and the input is empty: approve it",
+  },
   { keys: [["Esc"]], does: "A tool call waits: deny it" },
   { keys: [["Enter"]], does: "A tool call waits and there is text: deny it and send the message" },
+  {
+    keys: [["Enter"]],
+    does: "First half second after a tool call appears: Enter and Ctrl/Cmd+Enter (also with text) do nothing; Esc works",
+  },
   { keys: [["/"]], does: "Commands" },
   { keys: [["@"]], does: "Insert a file path" },
   { keys: [["Ctrl", "V"]], does: "Paste an image" },

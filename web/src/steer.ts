@@ -14,6 +14,12 @@ export const markRead = (m: Marks, id: string): Marks => (m[id] ? m : { ...m, [i
 export const markBack = (m: Marks, ids: readonly string[]): Marks =>
   ids.length ? { ...m, ...Object.fromEntries(ids.map((id) => [id, "back"])) } : m;
 
+/** The client id of a human line the server did not tell to the developer (`told` false, its `client` kept): that text
+ *  became a turn of its own, so no `delivered` will come for it and its card must not wait for one. Null for any other
+ *  message. */
+export const unsteered = (m: { type: string; client?: string; told?: boolean }) =>
+  m.type === "human" && m.client && !m.told ? m.client : null;
+
 /** The note under a human's line that was sent while the developer worked (`told`), or null when it has none. Read is
  *  known only from `delivered` (the log keeps none), so `told` alone never says "steered": until the signal comes the
  *  line is "waiting for the developer" only if this page sent it and still waits for it (`waiting`: the ids of its steer

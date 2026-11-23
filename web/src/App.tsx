@@ -34,12 +34,13 @@ import {
   answerBody,
   frontOf,
   headFeature,
+  keepFront,
   shown,
   slipId,
   slipSays,
-  toolOf,
 } from "./asks";
 import Queue, { useQueues } from "./Queue";
+import { useSlipKeys } from "./useSlipKeys";
 import Jobs from "./Jobs";
 import { agentsOf, jobRows } from "./jobrows";
 import Sidebar from "./Sidebar";
@@ -76,6 +77,7 @@ export default function App(p: { status: StatusBody | null }) {
     loadConns,
     asks,
     refreshAsks,
+    refreshFeatures,
     marks,
     markBack,
   } = useFeed(p.status);
@@ -177,6 +179,8 @@ export default function App(p: { status: StatusBody | null }) {
     useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
   const docked = useMemo(() => shown(asks, selected), [asks, selected]);
   const slip = frontOf(docked, front);
+  // The bell's pick is for one slip: once that is answered or gone it is dropped, so a later slip is not held back.
+  useEffect(() => setFront((f) => keepFront(asks, f)), [asks]);
   // The dock: what runs now, the agent's checklist, the lines sent (Up and Down in the composer).
   const busy = turns.running.has(selected);
   const rows = useMemo(
@@ -302,17 +306,11 @@ export default function App(p: { status: StatusBody | null }) {
     markBack(r.body.back.map((b) => b.id));
     give(queue.giveBack(chat, snap, r.body.back));
   };
-  // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it. Once per slip, until the server answers.
-  const toolSlip = slip?.kind === "tool" ? slip : undefined;
-  const toolId = toolSlip ? slipId(toolSlip) : "";
-  const appeared = useRef({ id: "", at: 0 }); // when the slip in front came up: the keys wait half a second (`ARM_MS`)
-  if (appeared.current.id !== toolId) appeared.current = { id: toolId, at: Date.now() };
-  const keyed = useRef("");
-  const approve = async (approved: boolean) => {
-    if (!toolSlip || keyed.current === toolId) return;
-    keyed.current = toolId;
-    if ((await answer(toolSlip)({ approved, reason: "" })) !== null) keyed.current = "";
-  };
+  // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it (`useSlipKeys`).
+  const { slip: composerSlip, approve } = useSlipKeys(
+    slip?.kind === "tool" ? slip : undefined,
+    answer,
+  );
 
   /** The open tab of the Settings sheet, with what only App can give it. */
   const panel = (tab: Tab) => {
@@ -320,7 +318,14 @@ export default function App(p: { status: StatusBody | null }) {
       case "account":
         return <Account />;
       case "models":
-        return <Models />;
+        return (
+          <Models
+            onFlows={() => {
+              refreshAsks(); // gates come or go with the flow: the slips and the features are asked again
+              refreshFeatures();
+            }}
+          />
+        );
       case "connections":
         return (
           conns && (
@@ -520,11 +525,7 @@ export default function App(p: { status: StatusBody | null }) {
             history={history}
             refill={refill}
             queued={lastQueued(queue.queues[selected] ?? EMPTY_QUEUE) !== null}
-            slip={
-              toolSlip
-                ? { tool: toolOf(toolSlip)?.tool ?? "tool", since: appeared.current.at }
-                : null
-            }
+            slip={composerSlip}
             onSend={onSend}
             onFollowUp={onFollowUp}
             onDequeue={onDequeue}

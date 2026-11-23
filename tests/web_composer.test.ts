@@ -5,6 +5,7 @@ import {
   atWord,
   checkImage,
   composerKey,
+  deniesOnSend,
   joinDraft,
   KEYS,
   type KeyEvent,
@@ -161,4 +162,25 @@ test("test_a_new_message_joins_what_is_typed_after_a_blank_line_and_every_key_of
   assert.ok(says("Ctrl+Enter").some((d) => /approve/i.test(d)));
   assert.ok(says("Esc").some((d) => /deny/i.test(d)));
   assert.ok(says("Enter").some((d) => /deny it and send/i.test(d)));
+});
+
+test("test_deny_and_send_message_is_for_text_a_slash_line_is_a_command_that_denies_nothing", () => {
+  assert.equal(deniesOnSend("read the docs first"), true);
+  assert.equal(deniesOnSend("  /status "), false);
+  assert.equal(deniesOnSend("/steer apply 2"), false);
+  assert.equal(deniesOnSend("   "), false);
+  assert.equal(deniesOnSend(""), false);
+});
+
+test("test_the_sheet_says_cmd_enter_works_like_ctrl_enter_and_that_the_first_half_second_holds_enter_and_ctrl_enter_with_text", () => {
+  const chords = (does: RegExp) =>
+    KEYS.filter((k) => does.test(k.does)).flatMap((k) => k.keys.map((c) => c.join("+")));
+  assert.ok(chords(/queue a follow-up/).includes("Cmd+Enter"));
+  assert.ok(chords(/approve it/).includes("Cmd+Enter"));
+  assert.ok(KEYS.some((k) => /half second/.test(k.does) && /with text/.test(k.does)));
+  // what the sheet says is what the keys do: Ctrl+Enter with text is held too, Esc is not
+  const held: KeyState = { ...works, slipFor: ARM_MS - 1, empty: false };
+  assert.equal(composerKey(press("Enter", { ctrlKey: true }), held), "ignore");
+  assert.equal(composerKey(press("Enter", { metaKey: true }), held), "ignore");
+  assert.equal(composerKey(press("Escape"), held), "deny");
 });

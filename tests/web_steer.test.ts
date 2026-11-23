@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { markBack, markRead, NO_MARKS, steerNote } from "../web/src/steer.ts";
+import { markBack, markRead, NO_MARKS, steerNote, unsteered } from "../web/src/steer.ts";
 
 const sent = (...ids: string[]) => new Set(ids);
 
@@ -45,4 +45,19 @@ test("test_a_told_line_the_page_has_no_signal_for_says_only_that_it_was_sent_whi
 test("test_marking_nothing_back_changes_nothing", () => {
   assert.equal(markBack(NO_MARKS, []), NO_MARKS);
   assert.equal(markRead(markRead(NO_MARKS, "a"), "a").a, "read");
+});
+
+test("test_a_steer_the_server_did_not_tell_is_done_at_once_and_is_no_steer_in_the_transcript", () => {
+  // `Lobby.tell` refused it (the router runs, no turn, a paused follow-up's Steer now): it became a turn, no `delivered`
+  const line = { type: "human", client: "s1", told: false };
+  assert.equal(unsteered(line), "s1");
+  assert.equal(unsteered({ type: "human", client: "s1" }), "s1"); // the log leaves `told` out when false
+  assert.equal(unsteered({ type: "human", client: "s1", told: true }), null); // `delivered` will come
+  assert.equal(unsteered({ type: "human", told: false }), null); // no client id: no card of this page
+  assert.equal(unsteered({ type: "trace", client: "s1" }), null);
+  // so the card drops (a read mark does it) and the line carries no steer label
+  const marks = markRead(NO_MARKS, unsteered(line) as string);
+  assert.equal(marks.s1, "read");
+  assert.equal(steerNote(line, marks, sent()), null);
+  assert.equal(steerNote(line, NO_MARKS, sent("s1")), null);
 });

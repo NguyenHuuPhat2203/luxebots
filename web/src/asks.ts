@@ -53,9 +53,23 @@ export const shown = (asks: readonly AskMsg[], chat: string): AskMsg[] =>
     .filter((a) => a.kind === "gate" || a.feature_id === chat)
     .sort((a, b) => FIRST[a.kind] - FIRST[b.kind]);
 
-/** The slip in front: the one the bell opened (`front`, a `slipId`), else the first. */
-export const frontOf = (list: readonly AskMsg[], front: string): AskMsg | undefined =>
-  list.find((a) => slipId(a) === front) ?? list[0];
+/** The slip in front: a tool call of the open chat first (it is the one the composer's keys answer, and the developer
+ *  waits on it), else the one the bell opened (`front`, a `slipId`), else the first. A tool slip the bell picked is
+ *  honoured among several. */
+export function frontOf(list: readonly AskMsg[], front: string): AskMsg | undefined {
+  const picked = list.find((a) => slipId(a) === front);
+  if (picked?.kind === "tool") return picked;
+  return list.find((a) => a.kind === "tool") ?? picked ?? list[0];
+}
+
+/** The bell's pick once its slip is answered or gone: no pick, so a later slip is not held back by a stale one. */
+export const keepFront = (asks: readonly AskMsg[], front: string) =>
+  asks.some((a) => slipId(a) === front) ? front : "";
+
+/** Whether a slip that opens takes the focus: not while the human types in the composer, and never a tool call, whose
+ *  keys (Ctrl+Enter, Esc, a message) are the composer's. */
+export const takesFocus = (kind: AskKind, composerBusy: boolean) =>
+  !composerBusy && kind !== "tool";
 
 /** What a slip asks, as the title of its card. */
 const TITLE: Record<string, string> = {

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { AskMsg, SpecData } from "../../src/wire.ts";
 import {
   type Answer,
+  takesFocus,
   changeOf,
   checkLine,
   checksNote,
@@ -95,10 +96,11 @@ export default function AskCard(p: {
   const [rejecting, setRejecting] = useState(false);
   const picks = useRef<HTMLUListElement>(null);
   const id = useId();
-  // a new slip takes focus unless the human is mid-sentence in the composer (read once, as the slip opens)
+  // a new slip takes focus unless the human is mid-sentence in the composer, or it is a tool call (its keys are the
+  // composer's: Ctrl+Enter, Esc, a message; the listbox would take them) (read once, as the slip opens)
   // biome-ignore lint/correctness/useExhaustiveDependencies: on purpose: a slip that is open never steals the focus later
   useEffect(() => {
-    if (!p.composerBusy) picks.current?.focus();
+    if (takesFocus(ask.kind, p.composerBusy)) picks.current?.focus();
   }, []);
   const [done, setDone] = useState<null | boolean>(null);
   const [sending, setSending] = useState(false); // the answer is on its way: a second click waits

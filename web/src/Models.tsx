@@ -9,7 +9,7 @@ const withCurrent = (list: string[], cur: string) =>
   list.includes(cur) || cur === "default" ? list : [...list, cur];
 
 /** Per-role model and effort, and the prompt cache's lifetime: each change sends the `/settings` line the chat takes. */
-export default function Models() {
+export default function Models({ onFlows }: { onFlows: () => void }) {
   const { data, error, loading, load } = useResource<SettingsStatus>("/api/settings");
   const { busy, reply, run } = useRun("/api/settings", load);
   const row = (r: RoleSetting, d: SettingsStatus) => {
@@ -100,7 +100,7 @@ export default function Models() {
               aria-label="Feature flow"
               value={data.flows ? "on" : "off"}
               disabled={!!busy}
-              onChange={(e) => run(`/settings flows ${e.target.value}`, "flows")}
+              onChange={(e) => void run(`/settings flows ${e.target.value}`, "flows").then(onFlows)}
             >
               <option value="off">off</option>
               <option value="on">on</option>
