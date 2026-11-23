@@ -101,8 +101,8 @@ export class Changes {
   private readonly host: Slips;
   /** chat -> the change it has open */
   private readonly open = new Map<string, Entry>();
-  /** chat -> the developer turns running in it (a turn may start another inside itself) and whether this one wrote */
-  private readonly live = new Map<string, { depth: number; wrote: boolean }>();
+  /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, and what the change held before its first write */
+  private readonly live = new Map<string, { depth: number; wrote: boolean; from: string }>();
 
   /**
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
@@ -175,7 +175,7 @@ export class Changes {
       l.depth += 1;
       return;
     }
-    this.live.set(chat, { depth: 1, wrote: false });
+    this.live.set(chat, { depth: 1, wrote: false, from: "" });
     const e = this.open.get(chat);
     if (e?.asked) {
       e.asked = false;
@@ -194,7 +194,8 @@ export class Changes {
     const l = this.live.get(chat);
     if (l !== undefined && !l.wrote) {
       l.wrote = true;
-      e.rec.turns += 1;
+      l.from = e.undo.stamp(); // what the change held before this turn's first write
+      e.rec.turns += 1; // taken back in `end` when no write took effect (saved now: a restart mid-turn keeps it)
       this.save(e.rec);
     }
   }
@@ -230,6 +231,7 @@ export class Changes {
     this.live.delete(chat);
     const e = this.open.get(chat);
     if (e === undefined) return;
+    if (l.wrote && e.undo.stamp() === l.from) e.rec.turns -= 1; // every write of the turn was denied or failed
     if (!e.sealed) this.seal(e); // a turn that wrote nothing must not take a hand edit for the turn's own
     const declared = checks.loadOrNone(this.cwd);
     if (this.describe(e, declared) === 0) {

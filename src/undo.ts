@@ -115,12 +115,15 @@ export class Undo {
       .map(([rel]) => rel);
   }
 
-  /** What the kept files hold now, as one string: it differs once one of them was written. */
+  /**
+   * What the changed files hold now, as one string: it differs once a write took effect. A file
+   * that is only kept (its write was denied or failed) is not in it.
+   */
   stamp(): string {
-    return Object.keys(this.load())
-      .flatMap((rel) => {
+    return Object.entries(this.load())
+      .flatMap(([rel, f]) => {
         const h = this.hash(rel);
-        return h === null ? [] : [`${rel}:${h}`];
+        return h === f.before ? [] : [`${rel}:${h ?? "-"}`];
       })
       .join("\n");
   }

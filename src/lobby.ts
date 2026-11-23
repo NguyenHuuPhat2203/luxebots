@@ -551,7 +551,7 @@ export class Lobby {
         subagents: CREW.map((s) => this.ownModel(s)),
         cacheTtl: this.settings.cacheTtl(),
         functions: remembered.functions,
-        followUps: (s) => heard.queue.get(s),
+        followUps: (s) => heard.next(s),
         onDelivered: (id) => heard.delivered(id),
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,

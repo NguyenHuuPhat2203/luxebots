@@ -46,10 +46,17 @@ async function gate(
   const reason = (named ? rest : arg).trim();
   const reply: Reply = { approved, reason, chat, kit };
 
+  // A Reject of a change sends the developer to do it again, and Ask mode lends nothing that writes.
+  const redo = (key: string): boolean =>
+    !approved && kit?.readonly === true && !orch.pinned && lobby.kindOf(chat, key) === "change";
   if (named && lobby.kindOf(chat, first) !== null) {
+    if (redo(first)) return say(ASK_ONLY);
     return said(await answer(host, chat, first, reply), say);
   }
-  if (!named && slip !== null) return said(await answer(host, chat, slip, reply), say);
+  if (!named && slip !== null) {
+    if (redo(slip)) return say(ASK_ONLY);
+    return said(await answer(host, chat, slip, reply), say);
+  }
   if (named && slip !== null && !orch.featureIds().includes(first)) {
     // `/approve <word>`: no feature, no slip: do not answer a flow question the chat did not ask
     return say(`nothing named ${first}; \`/approve\` alone answers ${slip}`);

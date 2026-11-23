@@ -16,8 +16,8 @@ export interface Reports {
 
 /** What one developer run of a chat hears. */
 export class Heard {
-  readonly queue = new Queue<FollowUp>();
-  readonly pending: Map<string, FollowUp>;
+  private readonly queue = new Queue<FollowUp>();
+  private readonly pending: Map<string, FollowUp>;
   private readonly chat: string;
   private readonly carried: readonly FollowUp[];
   private readonly reports: Reports;
@@ -28,6 +28,39 @@ export class Heard {
     this.carried = carried;
     this.reports = reports;
     this.pending = new Map(carried.map((f) => [f.id, f]));
+  }
+
+  /** The model's stream asks for the next message, waiting for one (`signal`: the run's own). */
+  next(signal?: AbortSignal): Promise<FollowUp> {
+    return this.queue.get(signal);
+  }
+
+  /** A message told to the developer: queued for the stream, and `pending` until it is reported read. */
+  put(f: FollowUp): void {
+    this.pending.set(f.id, f);
+    this.queue.put(f);
+  }
+
+  /** Take back message `id` if the stream has not taken it yet; false: too late, or no such message. */
+  withdraw(id: string): boolean {
+    if (this.queue.remove((f) => f.id === id) === undefined) return false;
+    this.pending.delete(id);
+    return true;
+  }
+
+  /** Every message not yet reported read, taken out of the queue and of `pending`. */
+  unread(): FollowUp[] {
+    const back = [...this.pending.values()];
+    for (const { id } of back) this.queue.remove((f) => f.id === id);
+    this.pending.clear();
+    return back;
+  }
+
+  /** What the stream left in the queue once the run is over. */
+  async drain(): Promise<FollowUp[]> {
+    const left: FollowUp[] = [];
+    for (let n = this.queue.size; n > 0; n--) left.push(await this.queue.get());
+    return left;
   }
 
   /** The model's stream took message `id`, or (`INSTRUCTION`) answered the instruction itself. */
@@ -82,8 +115,7 @@ export class Steering {
    * to the chat's next turn, and are that turn's `pending` until its model has read them.
    */
   async carry(chat: string, heard: Heard): Promise<FollowUp[]> {
-    const left: FollowUp[] = [];
-    for (let n = heard.queue.size; n > 0; n--) left.push(await heard.queue.get());
+    const left = await heard.drain();
     if (left.length > 0) this.carried.set(chat, left);
     return left;
   }
@@ -102,9 +134,7 @@ export class Steering {
   tell(chat: string, text: string, opts: { id?: string; images?: readonly Image[] } = {}): boolean {
     const s = this.listening.get(chat);
     if (s === undefined) return false;
-    const f: FollowUp = { id: opts.id ?? randomUUID(), text, images: opts.images ?? [] };
-    s.pending.set(f.id, f);
-    s.queue.put(f);
+    s.put({ id: opts.id ?? randomUUID(), text, images: opts.images ?? [] });
     return true;
   }
 
@@ -116,10 +146,7 @@ export class Steering {
    * batch ends.
    */
   withdraw(chat: string, id: string): boolean {
-    const s = this.listening.get(chat);
-    if (s === undefined || s.queue.remove((f) => f.id === id) === undefined) return false;
-    s.pending.delete(id);
-    return true;
+    return this.listening.get(chat)?.withdraw(id) ?? false;
   }
 
   /**
@@ -127,12 +154,9 @@ export class Steering {
    * so they go back to the human: call it before a Stop, whose abort would lose them.
    */
   unread(chat: string): { id: string; text: string }[] {
-    const s = this.listening.get(chat);
     const held = this.carried.get(chat) ?? []; // drained into the next turn, not yet in its run
     this.carried.delete(chat);
-    const back = [...(s?.pending.values() ?? []), ...held].map(({ id, text }) => ({ id, text }));
-    for (const { id } of back) s?.queue.remove((f) => f.id === id);
-    s?.pending.clear();
-    return back;
+    const back = [...(this.listening.get(chat)?.unread() ?? []), ...held];
+    return back.map(({ id, text }) => ({ id, text }));
   }
 }

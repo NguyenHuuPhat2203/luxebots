@@ -19,7 +19,7 @@ import type { Project } from "../src/ui/project.ts";
 import { BASH, handApp, waiting } from "./hand.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
-import { AUTO, CHAT } from "./writer.ts";
+import { AUTO, CHAT, GREEN } from "./writer.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies and chunks are JSON, read by key
 type Json = Record<string, any>;
@@ -75,7 +75,7 @@ class Refused extends FakeBrain {
       request.before_write?.(path.join(this.repo, rel));
       this.put(rel, text);
     }
-    await request.before_stop?.(true);
+    await request.before_stop?.(Object.keys(this.writes).length > 0); // a denied write fires no PostToolUse: not "edited"
     if (this.refuse !== null) {
       const file = path.join(this.repo, this.refuse);
       request.before_write?.(file); // the hook runs before the permission rules
@@ -93,11 +93,11 @@ class Refused extends FakeBrain {
 }
 
 /** A personal app over a `Refused` in a repo whose checks pass on their own (`AUTO`), asking before every write. */
-function refusing() {
+function refusing(toml = AUTO) {
   const dir = realpathSync.native(tmpDir());
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-  writeFileSync(path.join(repo, FILE), AUTO, "utf-8");
+  writeFileSync(path.join(repo, FILE), toml, "utf-8");
   const brain = new Refused(repo);
   const { project } = personalApp(dir, brain, { repo });
   project.settings.setApproval("always-ask");
@@ -302,4 +302,43 @@ test("test_stop_of_a_chat_app_reaches_the_turn_its_steer_started", async () => {
   await tg.handle(message("/stop"));
   await out?.turn?.promise.catch(() => {});
   assert.ok(brain.aborted);
+});
+
+test("test_ask_mode_refuses_to_reject_a_change_and_leaves_its_files_and_starts_no_turn", async () => {
+  const { project, repo, brain, turn } = handApp();
+  brain.writes = { "a.txt": "x\n" };
+  await (await turn(CHAT)).promise;
+  const asked = brain.asked.length;
+  assert.match(await typed(project, "/reject do it smaller", CHAT, ASK), /Ask mode is read-only/);
+  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "x\n"); // not put back
+  assert.equal(changesOf(project).length, 1); // still waiting
+  assert.equal(brain.asked.length, asked); // no turn to do it again
+  assert.match(await typed(project, "/approve", CHAT, ASK), /change #\d+ approved/); // Approve stays
+});
+
+test("test_a_turn_whose_only_write_was_denied_is_no_turn_of_the_change", async () => {
+  const { project, brain, denied } = refusing(GREEN);
+  brain.writes = { "a.txt": "x\n" };
+  await project.lobby.say("go", { chat: CHAT }).promise; // a real turn: the change opens, its slip goes up
+  brain.writes = {};
+  brain.refuse = "a.txt"; // a file the change already holds, refused by the human
+  await denied();
+  const [c] = project.changes.all();
+  assert.equal(c.turns, 1);
+  assert.match(changesOf(project)[0].text, /^Change #\d+: 1 file \(\+1 -0\), 1 turn\n/);
+  const logged = project.log.load(CHAT).filter((m) => m.type === "ask" && m.kind === "change");
+  assert.equal(logged.length, 1); // the same slip, not logged again
+});
+
+test("test_a_denied_write_of_a_file_that_exists_does_not_make_a_green_round_stale", async () => {
+  const { project, repo, brain, denied } = refusing();
+  writeFileSync(path.join(repo, "b.txt"), "old\n");
+  brain.writes = { "a.txt": "x\n" };
+  brain.refuse = "b.txt"; // after the green checks: refused
+  await denied();
+  assert.equal(readFileSync(path.join(repo, "b.txt"), "utf-8"), "old\n");
+  assert.deepEqual(
+    project.changes.all().map((c) => [c.state, c.files.map((f) => f.file)]),
+    [["auto", ["a.txt"]]],
+  );
 });
