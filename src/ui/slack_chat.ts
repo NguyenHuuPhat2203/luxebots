@@ -141,6 +141,7 @@ export class SlackChat extends ChatBridge<string> {
   private readonly makeWeb: (token: string) => WebApi;
   private readonly makeSocket: NonNullable<Parts["socket"]>;
   private token: string;
+  private botId = ""; // the bot the tokens belong to (`auth.test`): its slips outlive a reconnect
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly names = new Map<string, string>(); // user -> the name Slack gave
@@ -586,8 +587,13 @@ export class SlackChat extends ChatBridge<string> {
     }
     this.web = web;
     this.dms.clear(); // a DM channel belongs to one bot: the new token opens its own
-    this.posted.clear();
-    this.taken.clear();
+    if (!me.bot_id || me.bot_id !== this.botId) {
+      // another bot: the slips of the old one cannot be answered here (the same bot, whether
+      // its tokens were pasted again or the app-level one rotated, keeps its open slips)
+      this.posted.clear();
+      this.taken.clear();
+    }
+    this.botId = me.bot_id ?? "";
     this.lives.clear();
     this.names.clear();
     this.token = token;
@@ -613,5 +619,6 @@ export class SlackChat extends ChatBridge<string> {
     this.lives.clear();
     this.names.clear();
     this.token = "";
+    this.botId = "";
   }
 }

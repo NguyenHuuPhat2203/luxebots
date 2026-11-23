@@ -54,6 +54,7 @@ class FakeWeb implements WebApi {
   token = "";
   n = 0;
   dmId = "D0DM9"; // the channel `conversations.open` opens
+  botId = "B1"; // what `auth.test` says the tokens belong to
   dmOf: Record<string, string> = {}; // a user's own DM with the bot, when it is not `dmId`
   responses: [string, Json][] = []; // what went to a command's `response_url`
   noApp = false; // `bots.info` fails
@@ -78,7 +79,7 @@ class FakeWeb implements WebApi {
     this.calls.push([method, params]);
     switch (method) {
       case "auth.test":
-        return { ok: true, user: "crewbot", bot_id: "B1", team_id: "T1" };
+        return { ok: true, user: "crewbot", bot_id: this.botId, team_id: "T1" };
       case "apps.connections.open":
         return { ok: true, url: "wss://x" };
       case "bots.info":
@@ -1024,6 +1025,7 @@ test("test_a_decided_slip_is_forgotten_and_a_new_token_clears_what_is_kept", asy
   await feed(dc, "interactive", press(slipButtons(rest)[0].action_id));
   assert.deepEqual(dc.held(), [0, 1]); // decided: the message goes, the key stays
 
+  rest.botId = "B2"; // tokens of another bot
   await dc.command("token xapp-2-good xoxb-2-good");
   assert.deepEqual(dc.held(), [0, 0]);
   dc.markDecided("k");
@@ -1033,4 +1035,53 @@ test("test_a_decided_slip_is_forgotten_and_a_new_token_clears_what_is_kept", asy
   // the keys kept are the last 200
   for (let i = 0; i < 250; i++) dc.markDecided(`k${i}`);
   assert.deepEqual(dc.held(), [0, 200]);
+});
+
+test("test_the_same_bot_reconnected_keeps_its_open_slips_and_their_messages", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const decided: [string, boolean][] = [];
+  p.orch.decide = (async (fid: string, approved: boolean) => {
+    decided.push([fid, approved]);
+    return "done";
+  }) as typeof p.orch.decide;
+  const [dc, rest] = bridge(dir, p, [ME]);
+  await dc.command("token xapp-1-good xoxb-1-good"); // the bot is known now
+  const ask = (fid: string) => ({ feature_id: fid, gate: "spec", text: "t" });
+  const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as Out["slips"] });
+  await dc.flush(CHAT, out);
+  const first = slipButtons(rest)[0].action_id;
+  await feed(dc, "interactive", press(first)); // f1 is decided before the reconnect
+  out.slips.push(...([[p, ask("f2")]] as Out["slips"]));
+  await dc.flush(CHAT, out);
+  const open = slipButtons(rest)[0].action_id; // f2 is open
+  assert.deepEqual(dc.held(), [1, 1]);
+
+  // the same tokens pasted again, then the app-level one rotated: the same bot
+  await dc.command("token xapp-1-good xoxb-1-good");
+  await dc.command("token xapp-9-rotated xoxb-1-good");
+  assert.deepEqual(dc.held(), [1, 1]);
+
+  const updates = rest.updates().length;
+  await feed(dc, "interactive", press(open));
+  assert.deepEqual(decided, [
+    ["f1", true],
+    ["f2", true],
+  ]);
+  const gone = rest.updates().at(-1) as Json; // the buttons of the open slip went
+  assert.equal(rest.updates().length, updates + 1);
+  assert.equal(gone.ts, rest.ts.get(rest.posts().at(-1) as Json));
+  assert.deepEqual(gone.blocks, [{ type: "markdown", text: gone.text }]);
+  assert.equal(rest.ephemerals().length, 0);
+
+  // a click on the slip decided before the reconnect is not "from before a restart"
+  await feed(dc, "interactive", press(first));
+  assert.equal(rest.ephemerals().length, 0);
+
+  // another bot: its slips are gone, and a late click says so
+  rest.botId = "B2";
+  await dc.command("token xapp-2-good xoxb-2-good");
+  assert.deepEqual(dc.held(), [0, 0]);
+  await feed(dc, "interactive", press(first));
+  assert.equal(rest.ephemerals().length, 1);
 });
