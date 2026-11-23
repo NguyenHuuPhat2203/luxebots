@@ -22,6 +22,7 @@ import {
   saveQueue,
   sendNext,
   sendSteer,
+  taking,
 } from "./dock";
 import Icon from "./Icon";
 import type { Marks } from "./steer";
@@ -111,6 +112,8 @@ export function useQueues(
     dropSteer: (chat: string, id: string) => change(chat, (q) => [dropSteer(q, id), 0]),
     /** A withdraw found the steer with the developer already. */
     reached: (chat: string, id: string) => change(chat, (q) => [reached(q, id), 0]),
+    /** A withdraw of the steer is on its way (`on`), or it got no answer. */
+    taking: (chat: string, id: string, on: boolean) => change(chat, (q) => [taking(q, id, on), 0]),
     /** The follow-up leaves the queue; it is returned to go back to the composer. */
     take: (chat: string, id: string) =>
       change(chat, (q) => {
@@ -193,7 +196,7 @@ export default function Queue(p: {
                   ? "The developer has it: it can no longer be taken back"
                   : "Take it back into the composer (Alt+Up)"
               }
-              disabled={m.reached}
+              disabled={m.reached || m.taking}
               onClick={() => p.onTakeBack(m.id)}
             >
               <Icon name="pencil" />

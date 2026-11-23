@@ -262,11 +262,18 @@ export default function App(p: { status: StatusBody | null }) {
     if (busy && !d.text.startsWith("/")) queue.add(selected, d.text, d.images);
     else onSend(d);
   };
-  /** A steer back into the composer, if the developer has not got it (a withdraw wins only then). */
+  /** A steer back into the composer, if the developer has not got it (a withdraw wins only then). A second press while
+   *  the withdraw is on its way does nothing (`taking`). */
   const takeBack = async (chat: string, m: Queued) => {
+    const card = queue.now(chat).steer.find((s) => s.id === m.id);
+    if (!card || card.taking) return;
+    queue.taking(chat, m.id, true);
     if ((await inflight.current.get(m.id)) === false) return; // refused: it came back already
     const r = await post<WithdrawBody>("/api/lobby/withdraw", { chat, id: m.id });
-    if (!r.ok) return notify(chat, r.error);
+    if (!r.ok) {
+      queue.taking(chat, m.id, false);
+      return notify(chat, r.error);
+    }
     if (r.body.removed) {
       queue.dropSteer(chat, m.id);
       markBack([m.id]);
@@ -476,6 +483,7 @@ export default function App(p: { status: StatusBody | null }) {
             onJumped={clearJump}
             running={busy}
             marks={marks}
+            waiting={new Set((queue.queues[selected] ?? EMPTY_QUEUE).steer.map((s) => s.id))}
           />
           <div className="dock">
             <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />

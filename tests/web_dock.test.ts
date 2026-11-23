@@ -40,6 +40,7 @@ import {
   sendSteer,
   sentLines,
   showProgress,
+  taking,
   tokens,
 } from "../web/src/dock.ts";
 import type { Trace } from "../web/src/types.ts";
@@ -425,8 +426,8 @@ test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow
   const snap: Queue = {
     follow: [card("f1"), card("f2", "later", [img])],
     steer: [
-      { ...card("s1", "one", [img]), reached: false },
-      { ...card("s2", "two"), reached: false },
+      { ...card("s1", "one", [img]), reached: false, taking: false },
+      { ...card("s2", "two"), reached: false, taking: false },
     ],
     paused: null,
   };
@@ -479,4 +480,20 @@ test("test_a_line_goes_to_the_lobby_as_a_steer_or_a_follow_up_with_its_id", () =
   });
   assert.equal(lobbyBody("hi", "c", pick, [], { kind: "follow_up", id: "f" }).kind, "follow_up");
   assert.equal("kind" in lobbyBody("hi", "c", pick), false); // a plain line carries neither
+});
+
+test("test_a_steer_being_taken_back_is_skipped_by_a_second_alt_up_until_the_request_fails", () => {
+  const q = steers("s1", "s2");
+  const taken = taking(q, "s2", true);
+  assert.equal(lastQueued(taken)?.item.id, "s1"); // not s2 again: its withdraw is on its way
+  assert.equal(lastQueued(taking(taken, "s1", true)), null);
+  assert.equal(lastQueued(taking(taken, "s2", false))?.item.id, "s2"); // no answer: it can be tried again
+  const found = reached(taken, "s2"); // the withdraw found it with the developer
+  assert.deepEqual(
+    found.steer.map((s) => [s.reached, s.taking]),
+    [
+      [false, false],
+      [true, false],
+    ],
+  );
 });

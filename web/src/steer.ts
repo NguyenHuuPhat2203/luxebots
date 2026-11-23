@@ -16,17 +16,18 @@ export const markBack = (m: Marks, ids: readonly string[]): Marks =>
 
 /** The note under a human's line that was sent while the developer worked (`told`), or null when it has none. Read is
  *  known only from `delivered` (the log keeps none), so `told` alone never says "steered": until the signal comes the
- *  line is "waiting for the developer" while the turn runs, and a plain fact once it is over. */
+ *  line is "waiting for the developer" only if this page sent it and still waits for it (`waiting`: the ids of its steer
+ *  cards); after a reload `marks` is empty and the card is gone, so every other line is the plain fact. */
 export function steerNote(
   m: { told?: boolean; client?: string },
   marks: Marks,
-  running: boolean,
+  waiting: ReadonlySet<string>,
 ): string | null {
   if (!m.told) return null;
   const mark = m.client === undefined ? undefined : marks[m.client];
   if (mark === "read") return "steered into the running turn";
   if (mark === "back") return "taken back before the developer read it";
-  return running && m.client !== undefined
+  return m.client !== undefined && waiting.has(m.client)
     ? "waiting for the developer"
     : "sent while the developer worked";
 }

@@ -80,8 +80,9 @@ export type Pic = { media_type: string; data: string; name: string };
  *  the transcript know it by. */
 export type Queued = { id: string; text: string; images: Pic[] };
 /** A steer: sent to the server already, shown until the developer has read it (`delivered`). `reached`: a withdraw
- *  found it already with the developer, so it can no longer be taken back. */
-export type Sent = Queued & { reached: boolean };
+ *  found it already with the developer, so it can no longer be taken back. `taking`: a withdraw is on its way, so a
+ *  second press does not send another. */
+export type Sent = Queued & { reached: boolean; taking: boolean };
 /** Why a queue waits for the human: the turn stopped or failed, the server refused a card, or the page loaded a queue
  *  it did not see ending. */
 export type Pause = "stopped" | "failed" | "refused" | "reload";
@@ -153,7 +154,7 @@ export function sendNext(q: Queue, busy: boolean): { queue: Queue; send: Queued 
 /** `item` was sent as a steer. */
 export const sendSteer = (q: Queue, item: Queued): Queue => ({
   ...q,
-  steer: [...q.steer, { ...item, reached: false }],
+  steer: [...q.steer, { ...item, reached: false, taking: false }],
 });
 
 /** The steers `read` says the developer has read are no longer waiting. */
@@ -168,14 +169,20 @@ export const dropSteer = (q: Queue, id: string): Queue => ({
 /** A withdraw found the steer `id` already with the developer. */
 export const reached = (q: Queue, id: string): Queue => ({
   ...q,
-  steer: q.steer.map((s) => (s.id === id ? { ...s, reached: true } : s)),
+  steer: q.steer.map((s) => (s.id === id ? { ...s, reached: true, taking: false } : s)),
 });
 
-/** What Alt+Up takes back: the last follow-up, else the last steer that can still be withdrawn. */
+/** A withdraw of the steer `id` is on its way (`taking`), or failed to get an answer (not). */
+export const taking = (q: Queue, id: string, on: boolean): Queue => ({
+  ...q,
+  steer: q.steer.map((s) => (s.id === id ? { ...s, taking: on } : s)),
+});
+
+/** What Alt+Up takes back: the last follow-up, else the last steer that can still be withdrawn and is not being. */
 export function lastQueued(q: Queue): { kind: "follow" | "steer"; item: Queued } | null {
   const follow = q.follow.at(-1);
   if (follow) return { kind: "follow", item: follow };
-  const steer = q.steer.findLast((s) => !s.reached);
+  const steer = q.steer.findLast((s) => !s.reached && !s.taking);
   return steer ? { kind: "steer", item: steer } : null;
 }
 
