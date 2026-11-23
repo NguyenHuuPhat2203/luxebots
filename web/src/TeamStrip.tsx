@@ -1,4 +1,5 @@
 import { memo } from "react";
+import Avatar from "./Avatar";
 import type { Activity } from "./feed";
 import Icon from "./Icon";
 import { CREW } from "./types";
@@ -8,7 +9,7 @@ import { CREW } from "./types";
 function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
   const chip = (name: string, state: "idle" | "running" | "done") => (
     <span key={name} className={`chip ${state}`}>
-      <span className={`avatar r-${name}`}>{name.slice(0, 2)}</span>
+      <Avatar name={name} size={18} />
       {name}
       {state === "running" && <span className="dot" />}
       {state === "done" && (

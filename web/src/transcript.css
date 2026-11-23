@@ -106,7 +106,6 @@
 @keyframes live { to { transform: scale(2.4); opacity: 0; } }
 .spin { display: inline-flex; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.avatar { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font: 500 10px/1 var(--mono); text-transform: uppercase; background: color-mix(in srgb, currentColor 18%, transparent); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 .chibi { display: inline-block; flex: none; vertical-align: middle; border-radius: 50%; background: var(--chip-bg); }
 
 .log > .flash { animation: flash 1.6s ease-out; }
