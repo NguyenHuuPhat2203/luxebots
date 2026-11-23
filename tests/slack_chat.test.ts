@@ -54,6 +54,8 @@ class FakeWeb implements WebApi {
   token = "";
   n = 0;
   dmId = "D0DM9"; // the channel `conversations.open` opens
+  dmOf: Record<string, string> = {}; // a user's own DM with the bot, when it is not `dmId`
+  responses: [string, Json][] = []; // what went to a command's `response_url`
   noApp = false; // `bots.info` fails
   failPosts = false; // every message call fails
   failNames = false; // `users.info` fails
@@ -86,7 +88,7 @@ class FakeWeb implements WebApi {
         if (this.failNames) throw new OSError("Slack answered missing_scope");
         return { ok: true, user: { real_name: `name of ${params.user}` } };
       case "conversations.open":
-        return { ok: true, channel: { id: this.dmId } };
+        return { ok: true, channel: { id: this.dmOf[params.users] ?? this.dmId } };
       case "chat.postMessage": {
         const ts = `t${++this.n}`;
         this.ts.set(params, ts);
@@ -100,6 +102,10 @@ class FakeWeb implements WebApi {
   async download(url: string): Promise<Uint8Array> {
     this.downloads.push(url);
     return new Uint8Array([1, 2, 3]);
+  }
+
+  async respond(url: string, body: Json): Promise<void> {
+    this.responses.push([url, body]);
   }
 
   /** The params of every call to `method`. */
@@ -356,6 +362,7 @@ test("test_slash_lux_is_a_command_typed_in_the_dm_and_refused_outside_one", asyn
   const p = repoProject(dir, new FakeBrain());
   const [dc, rest] = bridge(dir, p, [ME]);
   dc.follow();
+  rest.dmId = CHANNEL; // the DM with the bot of every user in this test
   const lux = (text: string, channel_id = CHANNEL, user_id = ME): Json => ({
     command: "/lux",
     text,
@@ -376,6 +383,10 @@ test("test_slash_lux_is_a_command_typed_in_the_dm_and_refused_outside_one", asyn
   const said = rest.said();
   assert.ok(said.includes("ran /help") && said.includes("ran /status"));
   assert.ok(said.includes("ran /echo a < b & https://x.io @here"), said);
+  // unescaped once: a typed `&lt;b&gt;` reaches the command as the user typed it
+  await feed(dc, "slash_commands", lux("echo &amp;lt;b&amp;gt;"));
+  await settle(dc);
+  assert.ok(rest.said().includes("ran /echo &lt;b&gt;"), rest.said());
   await feed(dc, "slash_commands", lux("stop"));
   await settle(dc);
   assert.ok(rest.said().includes("nothing is running here"));
@@ -408,13 +419,14 @@ test("test_commands_and_messages_of_a_chat_run_one_at_a_time_in_order", async ()
   const p = repoProject(dir, new FakeBrain());
   const ran: string[] = [];
   const gate = Promise.withResolvers<void>();
-  const [dc] = bridge(dir, p, [ME], {
+  const [dc, rest] = bridge(dir, p, [ME], {
     command: async (_p, text) => {
       ran.push(`start ${text}`);
       if (text === "/a") await gate.promise;
       ran.push(`end ${text}`);
     },
   });
+  rest.dmId = CHANNEL; // the DM with the bot
   const lux = (text: string): Json => ({ text, channel_id: CHANNEL, user_id: ME });
   dc.event("slash_commands", lux("a"));
   dc.event("slash_commands", lux("b"));
@@ -949,4 +961,76 @@ test("test_a_modal_submitted_after_a_restart_or_by_a_stranger_decides_nothing", 
   });
   assert.equal(rest.ephemerals().length, 2);
   assert.equal(rest.updates().length, 0);
+});
+
+test("test_a_lux_from_a_dm_that_is_not_the_bots_runs_nothing_and_answers_through_its_response_url", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const ran: string[] = [];
+  const [dc, rest] = bridge(dir, p, [ME], {
+    command: async (_p, text) => void ran.push(text),
+  });
+  rest.dmOf[ME] = "D0BOT"; // the DM of ME with the bot
+  const url = "https://hooks.slack.com/commands/T1/1/abc";
+  const lux = (channel_id: string, user_id = ME): Json => ({
+    text: "approve f1",
+    channel_id,
+    user_id,
+    response_url: url,
+  });
+
+  // a DM between two colleagues: acked at once, then refused where the bot cannot post
+  assert.equal(dc.event("slash_commands", lux("D0COLLEAGUE")), undefined);
+  await dc.settled();
+  assert.deepEqual(ran, []);
+  assert.deepEqual(rest.responses, [
+    [url, { response_type: "ephemeral", text: "use /lux in a direct message with the bot" }],
+  ]);
+  assert.equal(rest.posts().length, 0);
+  assert.equal(dc.peek("slack:D0COLLEAGUE"), undefined); // no chat was opened for it
+
+  // the DM with the bot still runs it
+  await feed(dc, "slash_commands", lux("D0BOT"));
+  assert.deepEqual(ran, ["/approve f1"]);
+  assert.equal(rest.responses.length, 1);
+  assert.deepEqual(rest.to("conversations.open"), [{ users: ME }]); // asked once, then remembered
+
+  // a DM seen in a message of that user is known without asking
+  await feed(dc, "events_api", dm("U0TWO", "hi", { channel: "D0TWO" })); // a stranger: asked, nothing runs
+  await feed(dc, "slash_commands", lux("D0TWO", "U0TWO"));
+  await feed(dc, "slash_commands", lux("D0COLLEAGUE", "U0TWO"));
+  assert.equal(rest.to("conversations.open").length, 1);
+  assert.equal(rest.responses.length, 2); // refused in the other DM, not in its own
+});
+
+test("test_a_command_that_throws_before_its_ack_is_recorded_and_shows_in_the_command", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc] = bridge(dir, p, [ME]);
+  assert.equal(dc.event("interactive", null as unknown as Json), undefined); // acked all the same
+  assert.ok(dc.error.startsWith("event: "), dc.error);
+  assert.ok((await dc.command("")).includes("last error: event: "));
+});
+
+test("test_a_decided_slip_is_forgotten_and_a_new_token_clears_what_is_kept", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  p.orch.decide = (async () => "done") as typeof p.orch.decide;
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const ask = { feature_id: "f1", gate: "spec", text: "t" };
+  const out = Object.assign(dc.box(CHAT), { slips: [[p, ask]] as Out["slips"] });
+  await dc.flush(CHAT, out);
+  assert.deepEqual(dc.held(), [1, 0]); // its message is kept while it waits
+  await feed(dc, "interactive", press(slipButtons(rest)[0].action_id));
+  assert.deepEqual(dc.held(), [0, 1]); // decided: the message goes, the key stays
+
+  await dc.command("token xapp-2-good xoxb-2-good");
+  assert.deepEqual(dc.held(), [0, 0]);
+  dc.markDecided("k");
+  await dc.command("disconnect");
+  assert.deepEqual(dc.held(), [0, 0]);
+
+  // the keys kept are the last 200
+  for (let i = 0; i < 250; i++) dc.markDecided(`k${i}`);
+  assert.deepEqual(dc.held(), [0, 200]);
 });

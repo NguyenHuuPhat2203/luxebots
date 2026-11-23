@@ -8,6 +8,7 @@ import { errorText, isOSError, type Json, OSError, reason } from "./compat.ts";
 
 const API = "https://slack.com/api/";
 const FILES = "https://files.slack.com/"; // the only place the bot token is sent to when downloading
+const HOOKS = "https://hooks.slack.com/"; // where a command's `response_url` points
 export const LIMIT = 3500; // characters per message (a markdown block takes 12 000)
 
 // the token or the app is wrong: opening the socket again cannot help
@@ -114,6 +115,31 @@ export class Web {
       throw new OSError(`Slack file not downloaded: ${reason(e)}`);
     }
   }
+
+  /**
+   * A private (or public) answer to a slash command, through its `response_url`: that works
+   * where the bot is not a member. The url carries its own authority: no token is sent, and it
+   * stays out of every error.
+   */
+  async respond(url: string, body: Json, signal?: AbortSignal): Promise<void> {
+    if (!url.startsWith(HOOKS))
+      throw new OSError("Slack answer not sent: not a Slack response url");
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        signal: signal ?? AbortSignal.timeout(30_000),
+      });
+    } catch (e) {
+      throw new OSError(`Slack unreachable: ${reason(e)}`);
+    }
+    if (!res.ok) {
+      const said = (await res.text().catch(() => "")).trim().slice(0, 100);
+      throw new OSError(`Slack answered ${res.status} ${said}`.trim());
+    }
+  }
 }
 
 /** The part of WebSocket the socket uses; tests pass a fake. */
@@ -137,6 +163,7 @@ interface Frame {
   envelope_id?: string;
   payload?: Json;
   accepts_response_payload?: boolean;
+  reason?: string; // of a `disconnect`: warning, refresh_requested, link_disabled
 }
 
 /**
@@ -189,8 +216,13 @@ export class Socket {
         await pause(Math.min(this.backoff * 2 ** failures++, 30_000), signal);
         continue;
       }
-      const { code, hello, asked } = await this.session(url, signal);
+      const { code, hello, asked, why } = await this.session(url, signal);
       if (signal.aborted) return;
+      if (why === "link_disabled") {
+        // Slack turned Socket Mode off for the app: a new url would be refused too
+        this.failure = "Slack closed the link: Socket Mode is off for the app";
+        return;
+      }
       if (hello) failures = 0;
       if (asked) continue; // Slack rotates its connections: a new url at once
       this.failure = `closed ${code}, reconnecting`; // 1006 when Slack could not be reached
@@ -198,21 +230,22 @@ export class Socket {
     }
   }
 
-  /** One connection; resolves when it closes, with its close code, whether Slack said hello and whether it asked to be replaced. */
+  /** One connection; resolves when it closes, with its close code, whether Slack said hello, whether it asked to be replaced and why. */
   private session(
     url: string,
     signal: AbortSignal,
-  ): Promise<{ code: number; hello: boolean; asked: boolean }> {
+  ): Promise<{ code: number; hello: boolean; asked: boolean; why: string }> {
     const { promise, resolve } = Promise.withResolvers<{
       code: number;
       hello: boolean;
       asked: boolean;
+      why: string;
     }>();
     const ws = this.socket(url);
     let hello = false;
-    const end = (code: number, asked = false) => {
+    const end = (code: number, asked = false, why = "") => {
       signal.removeEventListener("abort", onAbort);
-      resolve({ code, hello, asked });
+      resolve({ code, hello, asked, why });
     };
     const onAbort = () => {
       ws.close(1000);
@@ -233,9 +266,9 @@ export class Socket {
         hello = true;
         this.failure = ""; // connected
       } else if (f.type === "disconnect") {
-        // warning, refresh_requested, link_disabled: all end in a new connection
+        // warning and refresh_requested end in a new connection; link_disabled ends the socket
         ws.close(1000);
-        end(1000, true);
+        end(1000, true, f.reason ?? "");
       } else if (f.envelope_id) {
         ws.send(JSON.stringify({ envelope_id: f.envelope_id, payload: this.reply(f) }));
       }

@@ -28,6 +28,8 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export interface WebApi {
   call(method: string, params?: Json, signal?: AbortSignal): Promise<Json>;
   download(url: string, signal?: AbortSignal): Promise<Uint8Array>;
+  /** A private answer to a slash command through its `response_url`. */
+  respond(url: string, body: Json, signal?: AbortSignal): Promise<void>;
 }
 
 /** What the bridge needs of Socket Mode (tests pass a fake that feeds envelopes). */
@@ -55,7 +57,7 @@ type SMessage = {
   text?: string;
   files?: SFile[];
 };
-type Slash = { channel_id?: string; user_id?: string; text?: string };
+type Slash = { channel_id?: string; user_id?: string; text?: string; response_url?: string };
 type Interactive = {
   type?: string;
   trigger_id?: string;
@@ -87,6 +89,7 @@ interface Posted {
 
 // Slack keeps a message that starts with `/` for itself: the commands of the notice go through /lux
 const RESTART = RESTARTED.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
+const NOT_A_DM = "use /lux in a direct message with the bot";
 const text = (t: string) => ({ type: "plain_text", text: t });
 const STOP = [
   { type: "actions", elements: [{ type: "button", text: text("Stop"), action_id: "stop" }] },
@@ -141,8 +144,8 @@ export class SlackChat extends ChatBridge<string> {
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly names = new Map<string, string>(); // user -> the name Slack gave
-  private readonly posted = new Map<string, Posted>(); // slip key -> its message
-  private readonly taken = new Set<string>(); // slip keys already answered
+  protected readonly posted = new Map<string, Posted>(); // slip key -> its message, until it is decided
+  protected readonly taken = new Set<string>(); // slip keys already answered: the last 200
   /** The work an envelope started (the ack goes out first, Slack waits 3 s): tests wait for it. */
   protected readonly pending = new Set<Promise<void>>();
   private tail: Promise<void> = Promise.resolve(); // messages and commands run one at a time, in order
@@ -204,6 +207,13 @@ export class SlackChat extends ChatBridge<string> {
     }
   }
 
+  /** The slip `key` is decided: its message is forgotten, and the key is remembered (the last 200) so a late click is not taken for a restart's. */
+  protected decided(key: string): void {
+    this.posted.delete(key);
+    this.taken.add(key);
+    if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
+  }
+
   /**
    * One envelope of Socket Mode, answered at once: the return value rides in the ack (a slash
    * command's private reply, a modal's field errors). The work starts here and is not waited
@@ -211,12 +221,16 @@ export class SlackChat extends ChatBridge<string> {
    * runs now (its `trigger_id` is good for 3 s too).
    */
   event(type: string, payload: Json): Json | undefined {
-    if (type === "events_api") {
-      this.ordered(() => this.message((payload.event ?? {}) as SMessage));
-    } else if (type === "slash_commands") {
-      return this.lux(payload as Slash);
-    } else if (type === "interactive") {
-      return this.interactive(payload as Interactive);
+    try {
+      if (type === "events_api") {
+        this.ordered(() => this.message((payload.event ?? {}) as SMessage));
+      } else if (type === "slash_commands") {
+        return this.lux(payload as Slash);
+      } else if (type === "interactive") {
+        return this.interactive(payload as Interactive);
+      }
+    } catch (e) {
+      this.fail("event", errorText(e)); // shows in /slack; Slack still gets its ack
     }
     return undefined;
   }
@@ -243,20 +257,36 @@ export class SlackChat extends ChatBridge<string> {
     if (m.type !== "message" || m.channel_type !== "im" || m.bot_id || !m.user || !m.channel)
       return;
     if (m.subtype && m.subtype !== "file_share") return;
+    this.dms.set(m.user, this.prefix + m.channel); // a message in a DM is that user's DM with the bot
     await this.hear(m.user, m.channel, m.text ?? "", m.files ?? []);
   }
 
-  /** `/lux <command>`: the command as typed in that DM; outside a DM Slack is answered and nothing runs. */
+  /**
+   * `/lux <command>`: the command as typed in the user's DM with the bot. Slack sends it from any
+   * channel and any DM, even one between two people the bot is not in: outside a DM the ack says
+   * so; a DM that is not the bot's is answered through `response_url` once it is known not to be
+   * (the user's DM with the bot is the one `reportChat` knows). Nothing runs in either case.
+   */
   private lux(s: Slash): Json | undefined {
     const channel = s.channel_id ?? "";
-    if (!channel.startsWith("D") || !s.user_id) {
-      return { response_type: "ephemeral", text: "use /lux in a direct message with the bot" };
-    }
-    const said = typed(s.text ?? "")
-      .trim()
-      .replace(/^\/+/, "");
     const user = s.user_id;
-    this.ordered(() => this.hear(user, channel, said ? `/${said}` : "/help", []));
+    if (!channel.startsWith("D") || !user) return { response_type: "ephemeral", text: NOT_A_DM };
+    const said = (s.text ?? "").trim().replace(/^\/+/, ""); // `hear` unescapes it, once
+    this.ordered(async () => {
+      try {
+        if ((await this.reportChat(user)) !== this.prefix + channel) {
+          await this.api().respond(s.response_url ?? "", {
+            response_type: "ephemeral",
+            text: NOT_A_DM,
+          });
+          return;
+        }
+      } catch (e) {
+        this.fail("event", errorText(e)); // the command is not run on a DM that cannot be checked
+        return;
+      }
+      await this.hear(user, channel, said ? `/${said}` : "/help", []);
+    });
     return undefined;
   }
 
@@ -359,7 +389,7 @@ export class SlackChat extends ChatBridge<string> {
       await this.unslip(key); // a failed edit leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
-      this.taken.add(key);
+      this.decided(key);
       await this.decide(slip[0], slip[1], slip[2], true, "");
     } else if (id[0] === "r" && id.length > 1) {
       if (await this.stale(p, channel, user, key)) return;
@@ -419,7 +449,7 @@ export class SlackChat extends ChatBridge<string> {
       await this.unslip(key); // a failed edit leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another submit decided it meanwhile
-      this.taken.add(key);
+      this.decided(key);
       await this.decide(slip[0], slip[1], slip[2], false, reason);
     });
     return undefined;
@@ -556,6 +586,8 @@ export class SlackChat extends ChatBridge<string> {
     }
     this.web = web;
     this.dms.clear(); // a DM channel belongs to one bot: the new token opens its own
+    this.posted.clear();
+    this.taken.clear();
     this.lives.clear();
     this.names.clear();
     this.token = token;
@@ -576,6 +608,8 @@ export class SlackChat extends ChatBridge<string> {
   protected drop(): void {
     this.web = null;
     this.dms.clear();
+    this.posted.clear();
+    this.taken.clear();
     this.lives.clear();
     this.names.clear();
     this.token = "";

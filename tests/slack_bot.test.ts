@@ -320,3 +320,46 @@ test("test_aborting_while_connected_closes_the_socket_and_returns", async () => 
   assert.ok(sockets[0].closed);
   assert.equal(sockets.length, 1);
 });
+
+test("test_link_disabled_stops_the_socket_for_good_and_says_why", async () => {
+  const { socket, sockets, calls, done } = rig();
+  await until(() => sockets.length === 1, "a socket");
+  sockets[0].recv({ type: "hello" });
+  sockets[0].recv({ type: "disconnect", reason: "link_disabled" });
+  await done; // `run` returns on its own: a new url would be refused too
+  assert.equal(socket.error, "Slack closed the link: Socket Mode is off for the app");
+  assert.ok(sockets[0].closed);
+  assert.equal(sockets.length, 1);
+  assert.equal(calls.length, 1); // never asked for another url
+});
+
+test("test_web_respond_posts_to_the_response_url_without_the_token_and_keeps_it_out_of_errors", async () => {
+  const url = "https://hooks.slack.com/commands/T1/1/SECRETPATH";
+  const { fn, calls } = fakeFetch([
+    new Response("ok"),
+    new Response("invalid_payload", { status: 400 }),
+    new Error("offline"),
+  ]);
+  const web = new Web(BOT, fn);
+  await web.respond(url, { response_type: "ephemeral", text: "x" });
+  assert.equal(calls[0].url, url);
+  const headers = calls[0].init.headers as Record<string, string>;
+  assert.equal(headers.Authorization, undefined); // the url is its own authority
+  assert.deepEqual(JSON.parse(calls[0].init.body as string), {
+    response_type: "ephemeral",
+    text: "x",
+  });
+
+  await assert.rejects(web.respond(url, {}), (e: Error) => {
+    assert.ok(e instanceof OSError);
+    assert.equal(e.message, "Slack answered 400 invalid_payload");
+    return true;
+  });
+  await assert.rejects(web.respond(url, {}), (e: Error) => {
+    assert.ok(e.message.startsWith("Slack unreachable"));
+    assert.ok(!e.message.includes("SECRETPATH") && !e.message.includes(BOT));
+    return true;
+  });
+  await assert.rejects(web.respond("https://evil.example/x", {}), /not a Slack response url/);
+  assert.equal(calls.length, 3); // the last never left
+});

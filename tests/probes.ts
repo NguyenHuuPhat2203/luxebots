@@ -37,4 +37,11 @@ export class SlackProbe extends probing(SlackChat) {
   async settled(): Promise<void> {
     while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
   }
+  /** How many slips' messages and answered keys the bridge holds. */
+  held(): [number, number] {
+    return [this.posted.size, this.taken.size];
+  }
+  markDecided(key: string): void {
+    this.decided(key);
+  }
 }
