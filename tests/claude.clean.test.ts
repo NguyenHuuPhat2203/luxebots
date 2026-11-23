@@ -239,7 +239,7 @@ function watching(): { calls: string[]; watch: ShellWatch } {
     calls,
     watch: {
       before: async (id, background) => void calls.push(`before ${id} ${background}`),
-      after: async (id) => void calls.push(`after ${id}`),
+      after: async (id, over) => void calls.push(over ? `after ${id} over` : `after ${id}`),
     },
   };
 }
@@ -283,9 +283,9 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_result_failure_or_den
   assert.deepEqual(calls, [
     "before u1 false",
     "before u2 true",
-    "after u1",
-    "after u2",
-    "after u3",
+    "after u1", // a result: a command run in the background would stay watched
+    "after u2 over", // a failure: nothing is running
+    "after u3 over", // a denial: it will not run
   ]);
 });
 
@@ -318,5 +318,5 @@ test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", as
   assert.equal((await can("Edit", {}, extra("t2")))?.behavior, "deny"); // not a command
   verdict = null;
   assert.equal((await can("Bash", { command: "ls" }, extra("t3")))?.behavior, "allow");
-  assert.deepEqual(calls, ["after t1"]); // t3 ends with its result, not here
+  assert.deepEqual(calls, ["after t1 over"]); // t3 ends with its result, not here
 });

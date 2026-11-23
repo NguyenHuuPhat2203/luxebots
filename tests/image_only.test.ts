@@ -67,3 +67,31 @@ test("test_a_chat_of_images_only_is_titled_by_its_image_count_and_words_win", ()
   log.append("web:4", human("", 2));
   assert.equal(title("web:4"), "2 images");
 });
+
+test("test_carried_image_only_steers_are_words_of_nothing_for_the_router_and_the_model", async () => {
+  const brain = new FakeBrain(newBrainResult({ session_id: "s-dev", text: "seen" }));
+  const sessions = new InMemorySessionStore();
+  const human = new FakeHumanChannel();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
+  // two image-only steers carried into a turn are joined by a blank line
+  await lobby.say("\n\n", { chat: "web:1", images: [PNG, PNG] }).promise;
+  assert.equal(brain.requests.length, 1); // the developer only: the router had nothing to read
+  assert.equal(brain.requests[0].claude_code, true);
+
+  const sent: SDKUserMessage[] = [];
+  const query: QueryFn = ({ prompt }) =>
+    // biome-ignore lint/correctness/useYield: it only reads the prompt
+    (async function* (): AsyncGenerator<SDKMessage> {
+      if (typeof prompt === "string") return;
+      for await (const m of prompt) sent.push(m);
+    })();
+  const req = newBrainRequest({ system_prompt: "", instruction: "\n\n", cwd: tmpDir() });
+  await new ClaudeBrain({ query }).run({ ...req, images: [PNG, PNG] }).catch(() => undefined);
+  const content = sent[0]?.message.content;
+  assert.ok(Array.isArray(content));
+  assert.deepEqual(
+    content.map((b) => b.type),
+    ["image", "image"], // the API refuses a text block of only whitespace
+  );
+});

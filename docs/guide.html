@@ -374,7 +374,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <p>Hai câu trả lời:</p>
   <ul>
     <li><strong>Approve</strong>: giữ thay đổi.</li>
-    <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File developer tạo ra bị xoá, cùng thư mục mà nó tạo ra để chứa chúng nếu thư mục đó trống. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
+    <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File developer tạo ra bị xoá, cùng mọi thư mục trống phía trên nó (tới gốc repo), kể cả thư mục vốn đã trống từ trước. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
   </ul>
   <p>Một thay đổi tính từ lần duyệt trước. Developer làm nhiều lượt mà bạn chưa duyệt thì các lượt gom vào cùng một phiếu.</p>
   <p>Thay đổi tự qua, không cần bạn, khi đủ cả ba điều:</p>
@@ -727,7 +727,7 @@ npm run import -- &lt;thư mục&gt; --force                          <span clas
     <ul>
       <li>Chỉ trong repo là một git work tree, và git phải từ 2.40 trở lên. Ngoài đó, lệnh shell chạy bình thường nhưng không giữ gì.</li>
       <li>Không giữ: file mà <code>.gitignore</code> bỏ qua, file nằm ngoài repo, symlink và submodule.</li>
-      <li>File bạn tự sửa tay trong lúc một lệnh shell của developer đang chạy bị tính vào thay đổi (lệnh chạy nền thì tính tới hết lượt).</li>
+      <li>File bạn tự sửa tay trong lúc một lệnh shell của developer đang chạy bị tính vào thay đổi (lệnh chạy nền thì tính tới hết lượt). Việc theo dõi bắt đầu trước khi bạn bấm Allow, nên file bạn sửa trong lúc lệnh chờ Allow cũng tính: với terminal của VS Code, và với Bash ở chế độ duyệt <code>write</code> hay <code>always-ask</code>.</li>
       <li>File mà lệnh của một chat khác ghi trong lúc lệnh của chat này chạy cũng có thể lọt vào thay đổi của chat này.</li>
       <li>Mỗi lệnh shell chậm thêm khoảng 0,35 giây (hai ảnh chụp repo).</li>
     </ul>

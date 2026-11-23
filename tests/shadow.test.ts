@@ -459,3 +459,100 @@ test("test_a_file_git_cannot_read_is_left_out_whatever_language_git_speaks", asy
     leavesOutALockedFile,
   );
 });
+
+test("test_a_window_still_opening_when_the_turn_ends_is_closed_with_it_and_cannot_take_a_hand_edit_later", async () => {
+  const { repo, changes } = changesIn();
+  changes.begin("a");
+  const watch = changes.shellWatch("a");
+  await watch.before("bg", true);
+  const opening = watch.before("x", false); // a call that never comes back; its snapshot holds the lock
+  await sleep(20);
+  await changes.end("a", "stopped"); // its release is queued behind the opening one
+  await opening;
+  put(repo, "a.txt", "mine\n"); // the human's own edit between the turns
+  changes.begin("a");
+  await watch.before("y", false);
+  put(repo, "d.txt", "by the next turn\n");
+  await watch.after("y");
+  await changes.end("a", "done");
+  const [c] = changes.all();
+  assert.deepEqual(
+    c.files.map((f) => f.file),
+    ["d.txt"],
+  );
+  changes.answer("a", changeKey(c.id), false, "no");
+  assert.equal(read(repo, "a.txt"), "mine\n");
+  assert.ok(!existsSync(path.join(repo, "d.txt")));
+});
+
+test("test_a_command_that_failed_or_was_denied_in_the_background_stops_being_watched", async () => {
+  const { repo, changes } = changesIn();
+  changes.begin("a");
+  const watch = changes.shellWatch("a");
+  await watch.before("bg", true);
+  put(repo, "early.txt", "while it was being refused\n");
+  await watch.after("bg", true); // denied or failed: nothing runs on in the background
+  put(repo, "late.txt", "written by someone else afterwards\n");
+  await changes.end("a", "done");
+  const [c] = changes.all();
+  assert.deepEqual(
+    c.files.map((f) => f.file),
+    ["early.txt"],
+  );
+});
+
+test("test_a_file_a_tool_writes_after_a_background_command_changed_it_is_put_back_as_it_was_before_both", async () => {
+  const { repo, changes } = changesIn();
+  changes.begin("a");
+  const watch = changes.shellWatch("a");
+  await watch.before("bg", true);
+  put(repo, "a.txt", "by the command\r\n");
+  changes.keep("a", path.join(repo, "a.txt")); // the file tool's write is about to happen
+  put(repo, "a.txt", "by the tool\r\n");
+  await changes.end("a", "done");
+  const [c] = changes.all();
+  changes.answer("a", changeKey(c.id), false, "no");
+  assert.equal(read(repo, "a.txt"), "a\r\nb\r\n");
+});
+
+test("test_a_file_kept_before_a_window_opened_keeps_its_first_before", async () => {
+  const { repo, changes } = changesIn();
+  changes.begin("a");
+  changes.keep("a", path.join(repo, "a.txt")); // the tool is first
+  put(repo, "a.txt", "by the tool\r\n");
+  const watch = changes.shellWatch("a");
+  await watch.before("c", false);
+  put(repo, "a.txt", "by the command\r\n");
+  await watch.after("c");
+  await changes.end("a", "done");
+  const [c] = changes.all();
+  changes.answer("a", changeKey(c.id), false, "no");
+  assert.equal(read(repo, "a.txt"), "a\r\nb\r\n");
+});
+
+test("test_the_objects_are_deleted_when_over_the_limit_once_no_window_is_open", async () => {
+  const dir = realpathSync.native(tmpDir());
+  const repo = path.join(dir, "repo");
+  initRepo(repo, FILES);
+  const objects = path.join(dir, "shadow", "objects");
+  const shadow = new Shadow(path.join(dir, "shadow"), repo, 1);
+  const background = await shadow.open("c");
+  assert.ok(background);
+  put(repo, "made.txt", "new\n");
+  const other = await shadow.open("c");
+  await other?.close();
+  await shadow.settle();
+  assert.ok(existsSync(objects)); // a window is open: nothing is deleted under it
+  assert.deepEqual(
+    (await background.close()).map((c) => c.file),
+    ["made.txt"],
+  );
+  await shadow.settle();
+  assert.ok(!existsSync(objects)); // over the limit, and no window left
+  const again = await shadow.open("c"); // it starts over
+  put(repo, "more.txt", "x\n");
+  assert.deepEqual(
+    (await again?.close())?.map((c) => c.file),
+    ["more.txt"],
+  );
+});

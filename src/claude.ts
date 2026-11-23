@@ -565,12 +565,14 @@ function shellHooks(watch: ShellWatch): { start: HookCallback; done: HookCallbac
       return {};
     },
     done: async (input) => {
-      if (
-        input.hook_event_name === "PostToolUse" ||
+      // a result keeps a command run in the background watched; a failure or a denial means
+      // nothing is running
+      if (input.hook_event_name === "PostToolUse") await watch.after(input.tool_use_id);
+      else if (
         input.hook_event_name === "PostToolUseFailure" ||
         input.hook_event_name === "PermissionDenied"
       ) {
-        await watch.after(input.tool_use_id);
+        await watch.after(input.tool_use_id, true);
       }
       return {};
     },
@@ -590,7 +592,7 @@ function permit(
   return async (tool, input, { signal, agentID, toolUseID }) => {
     const why =
       agentID !== undefined || tool.startsWith(MCP_PREFIX) ? null : await ask(tool, input, signal);
-    if (why !== null && tool === SHELL) await watch?.after(toolUseID);
+    if (why !== null && tool === SHELL) await watch?.after(toolUseID, true);
     return why === null
       ? { behavior: "allow", updatedInput: input }
       : { behavior: "deny", message: why };
@@ -697,7 +699,7 @@ function blocks(text: string, images: readonly Image[]): UserContent {
       type: "image" as const,
       source: { type: "base64" as const, media_type: i.media_type, data: i.data },
     })),
-    ...(text === "" ? [] : [{ type: "text" as const, text }]), // the API refuses an empty text block
+    ...(text.trim() === "" ? [] : [{ type: "text" as const, text }]), // the API refuses an empty text block, and one of only whitespace
   ];
 }
 

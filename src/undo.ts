@@ -43,15 +43,19 @@ export class Undo {
   }
 
   /**
-   * Before a write: the file as it is now, the first time the task writes it. `before`: the
+   * Before a write: the file as it is now, the first time the task writes it; returns its
+   * repo-relative name then, null when it was kept already or is outside the repo. `before`: the
    * content it had before a shell command changed it (null: it did not exist), when the file
-   * on disk no longer holds it. A file outside the repo is not kept.
+   * on disk no longer holds it. `replace`: the file is kept already, but what it was kept as is
+   * not its content before the task (a file tool kept it after a shell command had changed it),
+   * so `before` is the content to put back.
    */
-  keep(file: string, before?: Buffer | null): void {
+  keep(file: string, before?: Buffer | null, replace = false): string | null {
     const posix = relativeTo(resolveReal(this.cwd), resolveReal(path.resolve(this.cwd, file)));
-    if (posix === null || posix === ".") return;
+    if (posix === null || posix === ".") return null;
     const files = this.load();
-    if (posix in files) return;
+    const known = posix in files;
+    if (known && !replace) return null;
     const p = path.join(this.cwd, posix);
     const data = before !== undefined ? before : isFile(p) ? readFileSync(p) : null;
     let hash: string | null = null;
@@ -62,6 +66,7 @@ export class Undo {
     }
     mkdirSync(this.folder, { recursive: true });
     this.save({ ...files, [posix]: { before: hash, after: null } });
+    return known ? null : posix;
   }
 
   /**
@@ -81,7 +86,8 @@ export class Undo {
   /**
    * Every kept file back as it was before the task -> `put`: put back; `left`: left as they
    * are because they changed after the task's last run. A file the task made is removed, and so
-   * are the folders it leaves empty. The kept copies are dropped.
+   * are the folders it leaves empty (any empty folder above it, up to the repo's root). The
+   * kept copies are dropped.
    */
   restore(): { put: string[]; left: string[] } {
     const put: string[] = [];
@@ -166,8 +172,9 @@ export class Undo {
 }
 
 /**
- * `dir` and the folders above it, up to `root` (not included), removed while they are empty:
- * what a task made for a new file goes with it. A folder that holds anything stops the walk.
+ * `dir` and the folders above it, up to `root` (not included), removed while they are empty: the
+ * folders a removed new file leaves empty, whether the task made them or they were empty before
+ * it. A folder that holds anything stops the walk.
  */
 function pruneEmpty(dir: string, root: string): void {
   for (

@@ -14,15 +14,8 @@
  * tree, nor a symlink or a submodule.
  */
 import { execFile } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { copyFileSync, type Dirent, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Lock } from "./aio.ts";
 import { relativeTo, resolveReal, which } from "./compat.ts";
@@ -45,7 +38,7 @@ const GITLINK = "160000";
 const SYMLINK = "120000";
 const NONE = "000000"; // the mode of a side that is not there
 const TIMEOUT_MS = 120_000;
-// ponytail: the objects only grow; past 512 MB they are deleted (and the next snapshot hashes the tree again) once no command is being watched. A real prune if a repo of many large changing files makes that slow.
+// ponytail: the objects only grow; past 512 MB they are deleted (and the next snapshot hashes the tree again) once no command is being watched. They are looked at when the first window opens, every 50 snapshots after that, and when a turn that watched a command ends. A real prune if a repo of many large changing files makes that slow.
 const MAX_BYTES = 512 * 1024 * 1024;
 const TRIM_EVERY = 50; // snapshots between two looks at the size of the objects
 
@@ -119,15 +112,22 @@ function run(
   return promise;
 }
 
-/** Total size of the files under `dir` (0 when there is none). */
-function bytes(dir: string): number {
-  if (!existsSync(dir)) return 0;
-  let n = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, e.name);
-    n += e.isDirectory() ? bytes(p) : statSync(p).size;
+/** The size of the files under `dir`, in bytes, read without blocking (0 when there is none). */
+async function bytes(dir: string): Promise<number> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
   }
-  return n;
+  const sizes = await Promise.all(
+    entries.map((e) =>
+      e.isDirectory()
+        ? bytes(path.join(dir, e.name))
+        : stat(path.join(dir, e.name)).then((s) => s.size),
+    ),
+  );
+  return sizes.reduce((n, size) => n + size, 0);
 }
 
 /** The blobs `cat-file --batch` printed for `ids`, in order. */
@@ -154,11 +154,16 @@ export class Shadow {
   private readonly windows: Window[] = [];
   private found: Promise<Repo | null> | null = null;
   private snapshots = TRIM_EVERY;
+  private readonly limit: number;
 
-  /** `folder`: where the snapshots are kept (ours alone); `cwd`: the folder watched, in a git work tree or not. */
-  constructor(folder: string, cwd: string) {
+  /**
+   * `folder`: where the snapshots are kept (ours alone); `cwd`: the folder watched, in a git work
+   * tree or not; `limit`: the size of the objects, in bytes, past which they are deleted.
+   */
+  constructor(folder: string, cwd: string, limit = MAX_BYTES) {
     this.folder = path.resolve(folder);
     this.cwd = cwd;
+    this.limit = limit;
   }
 
   /**
@@ -170,11 +175,19 @@ export class Shadow {
     const repo = await this.locate();
     if (repo === null) return null;
     return this.lock.run(async () => {
-      if (this.windows.length === 0) this.trim();
+      await this.trim(false);
       const win = { tree: await this.snapshot(repo), owner };
       this.windows.push(win);
       return { close: () => this.close(repo, win) };
     });
+  }
+
+  /**
+   * A look at the size of the objects, for when a turn is over (a command run in the background
+   * keeps `open` from looking): they are deleted when past the limit and no window is open.
+   */
+  async settle(): Promise<void> {
+    await this.lock.run(() => this.trim(true));
   }
 
   private close(repo: Repo, win: Window): Promise<ShellChange[]> {
@@ -261,14 +274,19 @@ export class Shadow {
     };
   }
 
-  /** The objects are deleted when they have grown past `MAX_BYTES`; the lock is held and no window is open. */
-  private trim(): void {
-    if (this.snapshots < TRIM_EVERY) return;
+  /**
+   * The objects are deleted (with the index) when they have grown past the limit, once no window
+   * is open: `force`, or every `TRIM_EVERY` snapshots. The lock is held. The size is read from
+   * the folder without blocking the server (`count-objects` reports 0 for loose objects on
+   * Windows).
+   */
+  private async trim(force: boolean): Promise<void> {
+    if (this.windows.length > 0 || (!force && this.snapshots < TRIM_EVERY)) return;
     this.snapshots = 0;
     const objects = path.join(this.folder, "objects");
-    if (bytes(objects) <= MAX_BYTES) return;
-    rmSync(objects, { recursive: true, force: true });
-    rmSync(path.join(this.folder, "index"), { force: true });
+    if ((await bytes(objects)) <= this.limit) return;
+    await rm(objects, { recursive: true, force: true });
+    await rm(path.join(this.folder, "index"), { force: true });
   }
 
   /** The files under `cwd` as a tree id: the private index brought up to date, then written out. */

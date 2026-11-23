@@ -111,8 +111,17 @@ export class Changes {
   /** shell command id -> its window, while it is watched (`from`: what the change held before the turn's first write, when this command is a turn's first) */
   private readonly shells = new Map<
     string,
-    { chat: string; win: ShadowWindow; background: boolean; from: string | undefined }
+    {
+      chat: string;
+      win: ShadowWindow;
+      background: boolean;
+      from: string | undefined;
+      /** the files a file tool kept while this window was open */
+      fresh: Set<string>;
+    }
   >();
+  /** a window closed since the shadow's objects were last looked at */
+  private grew = false;
   /** chat -> the last thing said of a shell command that could not be watched: said once */
   private readonly told = new Map<string, string>();
 
@@ -203,21 +212,25 @@ export class Changes {
 
   /** The developer is about to write `file` (the brain's `before_write`): the first write opens the change. */
   keep(chat: string, file: string): void {
-    this.take(chat, [{ file }]);
+    const added = this.take(chat, [{ file }]);
+    for (const s of this.shells.values()) {
+      if (s.chat === chat) for (const rel of added) s.fresh.add(rel);
+    }
   }
 
   /**
    * Files the developer's turn wrote enter the change, each as it was before (`before`, for a
-   * file a shell command changed already; not given: as it is now). `from`: what the change held
-   * before the turn's first write, when the caller took it before the write happened.
+   * file a shell command changed already; not given: as it is now; `replace`: instead of what
+   * it was kept as). `from`: what the change held before the turn's first write, when the caller
+   * took it before the write happened. Returns the files kept for the first time.
    */
   private take(
     chat: string,
-    files: readonly { file: string; before?: Buffer | null }[],
+    files: readonly { file: string; before?: Buffer | null; replace?: boolean }[],
     from?: string,
-  ): void {
+  ): string[] {
     const e = this.open.get(chat) ?? this.opened(chat);
-    for (const f of files) e.undo.keep(f.file, f.before);
+    const added = files.flatMap((f) => e.undo.keep(f.file, f.before, f.replace) ?? []);
     if (e.sealed) {
       e.sealed = false; // written since the undo was sealed: a restart must seal it
       this.db.prepare("UPDATE changes SET sealed = 0 WHERE id = ?").run(e.rec.id);
@@ -229,6 +242,7 @@ export class Changes {
       e.rec.turns += 1; // taken back in `end` when no write took effect (saved now: a restart mid-turn keeps it)
       this.save(e.rec);
     }
+    return added;
   }
 
   /**
@@ -251,13 +265,19 @@ export class Changes {
             await win.close(); // the turn ended while it opened: its change has been put to a human already
             return;
           }
-          this.shells.set(id, { chat, win, background, from });
+          this.shells.set(id, { chat, win, background, from, fresh: new Set() });
         }),
-      after: (id) =>
+      after: (id, over = false) =>
         this.guarded(chat, async () => {
-          if (this.shells.get(id)?.background === false) await this.release(id);
+          if (over || this.shells.get(id)?.background === false) await this.release(id);
         }),
     };
+  }
+
+  /** The id of a shell command of `chat` whose window is open, or undefined. */
+  private windowOf(chat: string): string | undefined {
+    for (const [id, s] of this.shells) if (s.chat === chat) return id;
+    return undefined;
   }
 
   /** The window of shell command `id` closes: what changed is kept. */
@@ -265,8 +285,17 @@ export class Changes {
     const s = this.shells.get(id);
     if (s === undefined) return;
     this.shells.delete(id);
+    this.grew = true;
     const files = await s.win.close();
-    if (files.length > 0) this.take(s.chat, files, s.from);
+    // A file a file tool kept after this window opened was kept as the command left it: what
+    // the window saw is what it was before both.
+    if (files.length > 0) {
+      this.take(
+        s.chat,
+        files.map((f) => ({ ...f, replace: s.fresh.has(f.file) })),
+        s.from,
+      );
+    }
   }
 
   /** `fn` of a shell command's watch: a failure is said once, never thrown into the developer's call. */
@@ -304,13 +333,26 @@ export class Changes {
    * or its slip goes up. A change that holds no file the repo has is dropped.
    */
   async end(chat: string, ended: "done" | "stopped" | "failed"): Promise<void> {
+    await this.finish(chat, ended);
+    if (this.grew && this.shells.size === 0) {
+      this.grew = false; // the objects of the shadow may have grown: a look now that the windows are closed
+      await this.guarded(chat, () => this.shadow.settle());
+    }
+  }
+
+  private async finish(chat: string, ended: "done" | "stopped" | "failed"): Promise<void> {
     const l = this.live.get(chat);
     if (l === undefined) return;
     l.depth -= 1;
     if (l.depth > 0) return;
-    for (const [id, s] of [...this.shells]) {
-      if (s.chat === chat) await this.guarded(chat, () => this.release(id)); // a background command, or a call that never came back
+    // Every window of the chat closes (a background command, a call that never came back, a
+    // `before` that was still opening and finished while the others closed), and the turn is
+    // over with no await after the last look: nothing can open one that outlives it.
+    for (let id = this.windowOf(chat); id !== undefined; id = this.windowOf(chat)) {
+      const open = id;
+      await this.guarded(chat, () => this.release(open));
     }
+    if (l.depth > 0) return; // a turn began meanwhile: its end is the one to finish
     this.live.delete(chat);
     const e = this.open.get(chat);
     if (e === undefined) return;

@@ -359,7 +359,9 @@ export class Lobby {
   private denyWaiting(chat: string, text: string): void {
     this.approvals.denyAll(
       chat,
-      text === "" ? "the human sent an image instead" : `the human sent a message instead: ${text}`,
+      text.trim() === ""
+        ? "the human sent an image instead"
+        : `the human sent a message instead: ${text}`,
     );
   }
 
@@ -716,7 +718,7 @@ export class Lobby {
     mail: boolean,
     signal: AbortSignal,
   ): Promise<Route> {
-    if (text === "")
+    if (text.trim() === "")
       return newRoute({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT }); // images only: nothing to route
     const o = this.settings.role(String(Role.ROUTER));
     const task = newTask({

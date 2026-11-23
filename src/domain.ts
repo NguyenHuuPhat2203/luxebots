@@ -288,11 +288,12 @@ export interface BrainRequest {
 
 /**
  * Called around a shell command of the developer (Claude Code's Bash, an editor's terminal): `before` when it is about
- * to run, `after` once it ran or will not run. A command run in the background is watched until the turn ends.
+ * to run, `after` once it ran or will not run. A command run in the background is watched until the turn ends, unless
+ * `over`: it was denied or failed, so nothing is running.
  */
 export interface ShellWatch {
   before(id: string, background: boolean): Promise<void>;
-  after(id: string): Promise<void>;
+  after(id: string, over?: boolean): Promise<void>;
 }
 
 export function newBrainRequest(
