@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
-import { fmtSecs, resultInput } from "./feed";
+import { fmtDur } from "./blocks.ts";
+import { resultInput } from "./feed";
 import Icon from "./Icon";
 import Markdown from "./Markdown";
 import type { Trace } from "./types";
@@ -76,7 +77,7 @@ function Transcript({ m }: { m: Trace }) {
       const info = resultInput(m);
       const meta = [
         info.cost_usd != null && `$${info.cost_usd.toFixed(3)}`,
-        info.duration_ms != null && fmtSecs(info.duration_ms),
+        info.duration_ms != null && fmtDur(info.duration_ms),
       ]
         .filter(Boolean)
         .join(" · ");

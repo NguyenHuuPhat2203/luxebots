@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Chibi, plate, type Pose } from "./chibi";
 import type { Action, Cue, Label } from "./director";
-import { fmtSecs } from "../feed";
+import { fmtDur } from "../blocks.ts";
 import { colorFor } from "./colors";
 import { AISLE, BACK, buildWorld, type P, type Spot, type World } from "./world";
 
@@ -184,7 +184,7 @@ export class Stage {
       f.chibi.setLabel(
         f.label.since === undefined
           ? f.label.text
-          : `${f.label.text} · ${fmtSecs(Date.now() - f.label.since)}`,
+          : `${f.label.text} · ${fmtDur(Date.now() - f.label.since)}`,
       );
     else if (!f.label) f.chibi.setLabel(null);
   }

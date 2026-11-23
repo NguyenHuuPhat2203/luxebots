@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import type { Thought } from "../blocks.ts";
-import { fmtSecs } from "../feed";
+import { fmtDur } from "../blocks.ts";
 import { useExpand } from "./Frame";
 
 /** The model's thinking. Live: its text in grey italics, as it comes. Done: one folded line, `Thought for 12s ›`, that a
@@ -29,7 +29,7 @@ function ThoughtView({ t }: { t: Thought }) {
   return (
     <div className="thought" data-row={row}>
       <button type="button" className="th-head" aria-expanded={open} onClick={() => setMine(!mine)}>
-        {t.ms === null ? "Thought" : `Thought for ${fmtSecs(Math.max(1000, t.ms))}`}{" "}
+        {t.ms === null ? "Thought" : `Thought for ${fmtDur(Math.max(1000, t.ms))}`}{" "}
         <span className="th-arrow" aria-hidden>
           ›
         </span>

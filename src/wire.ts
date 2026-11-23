@@ -283,7 +283,6 @@ export interface TraceInput {
   requests?: number;
   model?: string;
   task_type?: string;
-  backgrounded?: boolean;
   [other: string]: unknown;
 }
 

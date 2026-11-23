@@ -341,6 +341,8 @@ test("test_fmtDur_and_fmtTok", () => {
   assert.equal(fmtDur(120_000), "2m00s");
   assert.equal(fmtDur(59_960), "1m00s");
   assert.equal(fmtDur(62_000), "1m02s");
+  assert.equal(fmtDur(3_600_000), "60m00s");
+  assert.equal(fmtDur(-5), "0ms");
   assert.equal(fmtTok(950), "950");
   assert.equal(fmtTok(32_100), "32.1K");
   assert.equal(fmtTok(1_240_000), "1.2M");

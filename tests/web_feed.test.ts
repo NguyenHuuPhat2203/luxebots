@@ -5,7 +5,6 @@ import {
   agentName,
   applyBatch,
   chatView,
-  fmtSecs,
   isNote,
   loadHistory,
   merge,
@@ -374,17 +373,6 @@ test("test_chat_view_says_the_developer_is_busy_while_it_streams_or_a_subagent_r
   );
   assert.equal(running.leadBusy, true);
   assert.deepEqual(running.activity, { review: "running" });
-});
-
-test("test_a_duration_is_written_one_way_and_never_as_one_minute_sixty", () => {
-  assert.equal(fmtSecs(12_000), "12s");
-  assert.equal(fmtSecs(59_000), "59s");
-  assert.equal(fmtSecs(60_000), "1m00s");
-  assert.equal(fmtSecs(75_000), "1m15s");
-  assert.equal(fmtSecs(119_600), "2m00s");
-  assert.equal(fmtSecs(125_000), "2m05s");
-  assert.equal(fmtSecs(3_600_000), "60m00s");
-  assert.equal(fmtSecs(-5), "0s");
 });
 
 test("test_the_input_of_a_trace_reads_as_its_kind_and_defaults_to_empty", () => {

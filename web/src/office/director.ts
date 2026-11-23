@@ -1,4 +1,5 @@
-import { agentName, fmtSecs, resultInput, subagentState } from "../feed.ts";
+import { fmtDur } from "../blocks.ts";
+import { agentName, resultInput, subagentState } from "../feed.ts";
 import type { ChannelMsg } from "../../../src/wire.ts";
 import type { Trace } from "../types.ts";
 
@@ -364,7 +365,7 @@ export class Director {
         f.thinking = false;
         if (res.is_error) f.err = "turn";
         else f.done = true;
-        f.summary = `$${(res.cost_usd ?? 0).toFixed(2)} · ${fmtSecs(res.duration_ms ?? 0)}`;
+        f.summary = `$${(res.cost_usd ?? 0).toFixed(2)} · ${fmtDur(res.duration_ms ?? 0)}`;
         break;
       }
     }

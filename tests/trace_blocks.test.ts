@@ -507,7 +507,7 @@ test("thinking_streams_live_and_is_kept_with_how_long_it_took", () => {
 const system = (m: Record<string, unknown>) =>
   msg({ type: "system", uuid: "u", session_id: "s", ...m });
 
-test("a_task_line_says_its_progress_kind_and_whether_it_runs_in_the_background", () => {
+test("a_task_line_says_its_progress_kind", () => {
   const s = session();
   const [started] = s.feed(
     system({
@@ -516,14 +516,12 @@ test("a_task_line_says_its_progress_kind_and_whether_it_runs_in_the_background",
       tool_use_id: "c1",
       description: "run tests",
       task_type: "local_bash",
-      is_backgrounded: true,
     }),
   );
   assert.deepEqual(started?.input, {
     status: "running",
     last_tool: null,
     task_type: "local_bash",
-    backgrounded: true,
   });
   assert.equal(started?.text, "run tests");
 
@@ -559,7 +557,6 @@ test("every_line_of_a_task_carries_its_kind_and_whether_it_is_in_the_background"
       tool_use_id: "c1",
       description: "dev",
       task_type: "local_bash",
-      is_backgrounded: true,
     }),
   );
   const [progress] = s.feed(
@@ -570,7 +567,6 @@ test("every_line_of_a_task_carries_its_kind_and_whether_it_is_in_the_background"
   );
   for (const line of [progress, updated]) {
     assert.equal(input(line).task_type, "local_bash");
-    assert.equal(input(line).backgrounded, true);
   }
 });
 

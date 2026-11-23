@@ -223,7 +223,7 @@ test("test_markers_and_labels_are_cues_on_change_only", () => {
     [
       [SE, "label", null],
       [SE, "icon", "done"],
-      [SE, "label", { text: "$0.04 · 31s", fade: true }],
+      [SE, "label", { text: "$0.04 · 31.4s", fade: true }],
     ],
   );
   assert.deepEqual(at(110, t("delta")), [
@@ -235,7 +235,7 @@ test("test_markers_and_labels_are_cues_on_change_only", () => {
     at(120, t("result", { input: { cost_usd: 0, duration_ms: 1000, is_error: true } })),
     [
       [SE, "icon", "error"],
-      [SE, "label", { text: "$0.00 · 1s", fade: true }],
+      [SE, "label", { text: "$0.00 · 1.0s", fade: true }],
     ],
   );
   assert.deepEqual(at(130, t("delta")), [

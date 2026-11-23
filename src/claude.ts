@@ -898,9 +898,7 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
   const call = message.tool_use_id ?? null;
   if (call !== null) {
     const said =
-      message.subtype === "task_started"
-        ? defined({ task_type: message.task_type, backgrounded: message.is_backgrounded })
-        : undefined;
+      message.subtype === "task_started" ? defined({ task_type: message.task_type }) : undefined;
     run.tasks.set(message.task_id, { call, kind: said ?? run.tasks.get(message.task_id)?.kind });
   }
   const kind = run.tasks.get(message.task_id)?.kind;
