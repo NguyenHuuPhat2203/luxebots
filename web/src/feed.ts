@@ -126,8 +126,9 @@ export function subagents(shown: readonly ChannelMsg[]) {
   for (const m of shown) {
     if (m.type !== "trace") continue;
     if (m.kind === "tool_use" && m.tool === "Agent" && m.call) calls.set(m.call, agentName(m));
-    if (m.parent) steps.set(m.parent, [...(steps.get(m.parent) ?? []), m]);
-    else if (m.kind === "tool_result" && m.call && calls.has(m.call)) results.set(m.call, m);
+    if (m.parent) {
+      if (m.kind !== "delta") steps.set(m.parent, [...(steps.get(m.parent) ?? []), m]);
+    } else if (m.kind === "tool_result" && m.call && calls.has(m.call)) results.set(m.call, m);
     else if (m.kind === "task" && m.call) tasks.set(m.call, m);
   }
   const top = shown.filter(
@@ -143,6 +144,14 @@ export function subagents(shown: readonly ChannelMsg[]) {
     else if (activity[name] !== "running") activity[name] = "done";
   }
   return { steps, results, tasks, top, activity };
+}
+
+/** What a subagent is doing now: its last step that has no result yet (undefined: none open). */
+export function latestTool(steps: readonly Trace[]): Trace | undefined {
+  const answered = new Set(
+    steps.flatMap((s) => (s.kind === "tool_result" && s.call ? [s.call] : [])),
+  );
+  return steps.findLast((s) => s.kind === "tool_use" && !(s.call && answered.has(s.call)));
 }
 
 /** A channel's history from the server log, asked for once: `loaded` marks the channels asked. A failed ask (the server

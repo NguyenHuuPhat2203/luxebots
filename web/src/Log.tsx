@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import AgentCard from "./AgentCard";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { entries as toEntries, rowIndex, spoken } from "./blocks";
 import BlockView from "./blocks/BlockView";
 import { ExpandProvider, useExpandApi } from "./blocks/Frame";
 import { ReadGroupView } from "./blocks/read";
 import ThoughtView from "./blocks/Thought";
+import TaskView from "./blocks/task";
 import { type ChatView, turnRunning } from "./feed";
 import FeatureRun from "./FeatureRun";
 import GateRecord from "./GateRecord";
@@ -132,23 +132,10 @@ function LogBody(p: Props) {
               );
             }
             if (m.type === "tasks") {
-              // each call is a card until the Task block replaces it
               return (
-                <Fragment key={m.key}>
-                  {m.blocks.map((b) =>
-                    b.use ? (
-                      <AgentCard
-                        key={b.key}
-                        call={b.use}
-                        steps={p.steps.get(b.call) ?? []}
-                        task={p.tasks.get(b.call)}
-                        result={p.results.get(b.call)}
-                      />
-                    ) : (
-                      <BlockView key={b.key} b={b} />
-                    ),
-                  )}
-                </Fragment>
+                <div key={m.key} className="blk-wrap" data-row={m.blocks[0].row.id}>
+                  <TaskView id={m.key} blocks={m.blocks} steps={p.steps} live={live} />
+                </div>
               );
             }
             if (m.type === "thought") return <ThoughtView key={m.key} t={m} />;

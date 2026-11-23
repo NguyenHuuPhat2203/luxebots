@@ -2,12 +2,17 @@ import { type ComponentType, memo } from "react";
 import { type Block, sameBlock } from "../blocks.ts";
 import Bash from "./bash";
 import Edit from "./edit";
+import Files from "./files";
 import Generic from "./generic";
+import Memory from "./memory";
+import { Kill, Proc } from "./proc";
 import Read from "./read";
 import Search from "./search";
+import Todo from "./todo";
+import { WebFetch, WebSearch } from "./web";
 
-/** Tool → the renderer of its block; a tool not in the table is drawn by `Generic`. A block with its own look (Task,
- *  Todo, Web…) is one more row here. */
+/** Tool → the renderer of its block; a tool not in the table is drawn by `Generic`. The `Agent` calls of a turn are drawn
+ *  together by the Task block (`task.tsx`), not here. */
 const RENDERERS: Record<string, ComponentType<{ b: Block }>> = {
   Bash,
   Read,
@@ -17,6 +22,17 @@ const RENDERERS: Record<string, ComponentType<{ b: Block }>> = {
   Write: Edit,
   Grep: Search,
   Glob: Search,
+  TodoWrite: Todo,
+  WebSearch,
+  WebFetch,
+  BashOutput: Proc,
+  TaskOutput: Proc,
+  KillShell: Kill,
+  TaskStop: Kill,
+  recall: Memory,
+  remember: Memory,
+  forget: Memory,
+  FileChange: Files,
 };
 
 /** One tool block, at `data-row` (the id of its first line) so a search hit can scroll to it. It draws again only when

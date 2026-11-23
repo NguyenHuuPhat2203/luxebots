@@ -82,3 +82,15 @@ span.th-head { color: var(--dim); }
 .th-head[aria-expanded=true] .th-arrow { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .th-arrow { transition: none; } }
 .bar-label.meta { color: var(--dim); }
+
+/* the Task block: a row for each subagent; its tool and its answer sit under the row, its own blocks one level in */
+.trow { margin: 0 0 var(--s-1); }
+.trow-sub { padding-left: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trow-out { padding-left: 4ch; }
+.blk .row-toggle.name { display: inline; }
+.blk .row-toggle.fg { color: var(--fg); }
+.nest { margin: var(--s-1) 0 var(--s-1) 2ch; padding-left: 1ch; border-left: 1px solid var(--border); }
+.nest .blk-wrap { margin: var(--s-1) 0; }
+/* Todo: a done task is struck through and dim, the one in progress is in the main colour */
+.todo.completed { color: var(--dim); text-decoration: line-through; }
+.todo.in_progress { color: var(--fg); }

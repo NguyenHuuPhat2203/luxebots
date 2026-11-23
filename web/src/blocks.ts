@@ -2,7 +2,7 @@
 // `entries` turns the chat's items into what Log draws: a tool call, its result, its diff and its progress become one
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
 import type { ChannelMsg, JobView, TraceInput } from "../../src/wire.ts";
-import { diffStat, type Item, subagentState } from "./feed.ts";
+import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
 import type { Trace } from "./types.ts";
 
 export type BlockState = "pending" | "running" | "done" | "failed" | "warning" | "cancelled";
@@ -212,8 +212,7 @@ export function rowIndex(es: readonly Entry[]): Map<number, { at: number; keys: 
   for (const e of es) {
     if ("rows" in e || !("type" in e)) continue;
     if (e.type === "block") add([e], e.row.id);
-    else if (e.type === "reads") add(e.blocks, e.blocks[0].row.id);
-    else if (e.type === "tasks") for (const b of e.blocks) add([b], b.row.id);
+    else if (e.type === "reads" || e.type === "tasks") add(e.blocks, e.blocks[0].row.id);
   }
   return out;
 }
@@ -450,3 +449,172 @@ export function spoken(m: ChannelMsg): string | undefined {
   if (m.type !== "trace" || m.parent || inp(m).thinking) return undefined;
   return m.kind === "text" || m.kind === "result" ? `${m.role}: ${m.text}` : undefined;
 }
+
+/** How a subagent stands in the Task block: `stopped` is one the human or the CLI ended, or one whose turn was stopped
+ *  before it said anything. */
+export type TaskState = "running" | "done" | "failed" | "stopped";
+/** One subagent row of a Task block: what the row says, as numbers and text (the component only draws it). `start` and
+ *  `ms` are the call's time (ms since the epoch) and how long the subagent ran (counted to `now` while it runs). */
+export interface TaskRow {
+  key: string;
+  call: string;
+  name: string;
+  desc: string;
+  state: TaskState;
+  tools: number;
+  req?: number;
+  tok?: number;
+  start?: number;
+  ms?: number;
+  tool?: { name: string; target: string; ms?: number };
+  text: string;
+}
+const BY_HAND: Record<string, true> = { killed: true, stopped: true };
+const SLOW = 5000; // a tool open this long shows its time
+
+/** A subagent's row, from its `Agent` block and the steps it ran (`parent` = the call). `live`: the chat's turn runs; a
+ *  subagent with no progress line and no result of a turn that is over was stopped with it (a background one has a line). */
+export function taskRow(b: Block, steps: readonly Trace[], now: number, live: boolean): TaskRow {
+  const args = argsOfBlock(b);
+  const t = inp(b.task);
+  const r = inp(b.result);
+  const sub = subagentState(b.task, b.result);
+  const state: TaskState =
+    sub === "running"
+      ? live || b.task || b.result
+        ? "running"
+        : "stopped"
+      : Object.hasOwn(BY_HAND, t.status ?? "")
+        ? "stopped"
+        : sub === "failed" || r.is_error
+          ? "failed"
+          : "done";
+  const start = b.at ? b.at * 1000 : undefined;
+  const end = b.task?.at ?? b.result?.at;
+  const ms =
+    state === "running"
+      ? start && now - start
+      : (t.duration_ms ?? r.duration_ms ?? (start && end ? end * 1000 - start : undefined));
+  const open = state === "running" ? latestTool(steps) : undefined;
+  const said = b.result && !r.async && b.result.text ? b.result.text : (b.task?.text ?? "");
+  return {
+    key: b.key,
+    call: b.call,
+    name: typeof args.subagent_type === "string" ? args.subagent_type : "agent",
+    desc: typeof args.description === "string" ? args.description : "",
+    state,
+    tools: t.tool_uses ?? r.tool_uses ?? steps.filter((s) => s.kind === "tool_use").length,
+    req: t.requests ?? r.requests,
+    tok: t.total_tokens ?? r.total_tokens,
+    start,
+    ms,
+    tool: open && {
+      name: open.tool ?? "",
+      target: target(open.tool ?? "", argsOf(open)),
+      ms: open.at && now - open.at * 1000 > SLOW ? now - open.at * 1000 : undefined,
+    },
+    text: state === "running" ? "" : said,
+  };
+}
+
+/** The rows a folded Task block shows: all of them when `max` holds them; else the first `max` by claim (failed, running,
+ *  then the rest in order), drawn failed first and running last. `hidden` of them are left out, `done` of those finished
+ *  and `running` still going. */
+export function foldTasks<T extends { state: TaskState }>(rows: readonly T[], max = 4) {
+  if (rows.length <= max) return { shown: rows.slice(), hidden: 0, done: 0, running: 0 };
+  const claim = (r: T) => (r.state === "failed" ? 0 : r.state === "running" ? 1 : 2);
+  const place = (r: T) => (r.state === "failed" ? 0 : r.state === "running" ? 2 : 1);
+  const at = rows.map((_, i) => i);
+  const picked = new Set(
+    at.toSorted((a, b) => claim(rows[a]) - claim(rows[b]) || a - b).slice(0, max),
+  );
+  const shown = [...picked]
+    .sort((a, b) => place(rows[a]) - place(rows[b]) || a - b)
+    .map((i) => rows[i]);
+  const rest = rows.filter((_, i) => !picked.has(i));
+  const running = rest.filter((r) => r.state === "running").length;
+  return { shown, hidden: rest.length, done: rest.length - running, running };
+}
+
+/** The Task block's own state: running while one runs, else failed if one failed, cancelled if one stopped, else done. */
+export function taskState(rows: readonly TaskRow[]): "running" | "failed" | "cancelled" | "done" {
+  if (rows.some((r) => r.state === "running")) return "running";
+  if (rows.some((r) => r.state === "failed")) return "failed";
+  return rows.some((r) => r.state === "stopped") ? "cancelled" : "done";
+}
+export const taskTitle = (rows: readonly unknown[]) =>
+  `Task ${rows.length} ${rows.length === 1 ? "agent" : "agents"}`;
+
+/** The Task block's bottom line: `[1 succeeded - 1 failed - 12 req - 1m2s]`, only what is not zero; the time runs from the
+ *  first call to the last end (to `now` while one runs). */
+export function taskFooter(rows: readonly TaskRow[], now: number): string {
+  const n = (s: TaskState) => rows.filter((r) => r.state === s).length;
+  const starts = rows.flatMap((r) => (r.start ? [r.start] : []));
+  const first = Math.min(...starts);
+  const last = rows.some((r) => r.state === "running")
+    ? now
+    : Math.max(...rows.flatMap((r) => (r.start ? [r.start + (r.ms ?? 0)] : [])));
+  const req = rows.reduce((s, r) => s + (r.req ?? 0), 0);
+  const parts = [
+    [n("done"), "succeeded"],
+    [n("failed"), "failed"],
+    [n("stopped"), "stopped"],
+    [req, "req"],
+  ].flatMap(([k, w]) => (k ? [`${k} ${w}`] : []));
+  if (starts.length) parts.push(fmtDur(last - first));
+  return `[${parts.join(" - ")}]`;
+}
+
+export type Todo = {
+  content: string;
+  activeForm: string;
+  status: "pending" | "in_progress" | "completed";
+};
+/** The tasks of a `TodoWrite` call's arguments; an item without text is left out, an unknown status is pending. */
+export function todosOf(args: Record<string, unknown>): Todo[] {
+  const list = Array.isArray(args.todos) ? args.todos : [];
+  return list.flatMap((t: Partial<Todo> | null) =>
+    t && typeof t.content === "string"
+      ? [
+          {
+            content: t.content,
+            activeForm: typeof t.activeForm === "string" ? t.activeForm : t.content,
+            status: t.status === "completed" || t.status === "in_progress" ? t.status : "pending",
+          } satisfies Todo,
+        ]
+      : [],
+  );
+}
+/** The tasks a folded Todo shows: the last one done, those in progress, then those waiting (the older done ones when
+ *  there is room), in their order; `hidden` are left out. */
+export function todoRows(todos: readonly Todo[], max = 8) {
+  const at = (s: Todo["status"]) => todos.flatMap((t, i) => (t.status === s ? [i] : []));
+  const done = at("completed").reverse();
+  const claim = [done[0], ...at("in_progress"), ...at("pending"), ...done.slice(1)].filter(
+    (i) => i !== undefined,
+  );
+  const shown = claim
+    .slice(0, max)
+    .sort((a, b) => a - b)
+    .map((i) => todos[i]);
+  return { shown, hidden: todos.length - shown.length };
+}
+
+/** 12600 → `12.3 KB`. */
+export const fmtBytes = (n: number) =>
+  n < 1024
+    ? `${n} B`
+    : n < 1024 ** 2
+      ? `${(n / 1024).toFixed(1)} KB`
+      : `${(n / 1024 ** 2).toFixed(1)} MB`;
+/** `https://www.a.com/x` → `a.com`; what is not a url stays as it is. */
+export function domainOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+/** How many facts a `recall` found: its lines, none when it said nothing was recorded. */
+export const foundCount = (text: string) =>
+  /^nothing recorded/i.test(text.trim()) ? 0 : linesOf(text).filter((l) => l.trim()).length;
