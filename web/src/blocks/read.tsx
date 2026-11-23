@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   argsOfBlock,
   type Block,
@@ -8,6 +9,7 @@ import {
   moreHead,
   rangeLabel,
   readRange,
+  sameReads,
   target,
 } from "../blocks.ts";
 import { Body, Err, Frame, Glyph, More, Path, useExpand } from "./Frame";
@@ -121,7 +123,7 @@ function Row({ b }: { b: Block }) {
 }
 
 /** Reads in a row: no frame, `* Read (N)` and a tree of `path:from-to`. */
-export function ReadGroupView({ blocks }: { blocks: Block[] }) {
+function ReadGroup({ blocks }: { blocks: Block[] }) {
   return (
     <div className="blk plain group">
       <div className="plain-head">
@@ -140,3 +142,5 @@ export function ReadGroupView({ blocks }: { blocks: Block[] }) {
     </div>
   );
 }
+
+export const ReadGroupView = memo(ReadGroup, sameReads);

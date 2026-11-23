@@ -198,6 +198,36 @@ export const sameBlock = (a: Block, b: Block) =>
   a.result === b.result &&
   a.task === b.task;
 
+const sameBlocks = (a: readonly Block[], b: readonly Block[]) =>
+  a.length === b.length && a.every((x, i) => x.key === b[i].key && sameBlock(x, b[i]));
+
+/** Whether a thought must draw again: `entries()` makes a new one on every run, so compare what it shows. */
+export const sameThought = (a: Thought, b: Thought) =>
+  a.row === b.row && a.live === b.live && a.text.length === b.text.length && a.ms === b.ms;
+
+/** Whether a read group must draw again (its blocks are new arrays on every run). */
+export const sameReads = (a: { blocks: Block[] }, b: { blocks: Block[] }) =>
+  sameBlocks(a.blocks, b.blocks);
+
+/** The same lines in the same order: the step lists are new arrays on every update, but their lines keep their identity. */
+const sameLines = (a: readonly Trace[] = [], b: readonly Trace[] = []) =>
+  a.length === b.length && a.every((m, i) => m === b[i]);
+
+type TaskProps = {
+  id: string;
+  blocks: Block[];
+  steps: ReadonlyMap<string, Trace[]>;
+  live: boolean;
+};
+
+/** Whether a Task block must draw again: its blocks, what each of its agents ran (`steps` is rebuilt on every update,
+ *  so compare this block's own lists) and whether the turn runs. */
+export const sameTasks = (a: TaskProps, b: TaskProps) =>
+  a.id === b.id &&
+  a.live === b.live &&
+  sameBlocks(a.blocks, b.blocks) &&
+  a.blocks.every((x) => x.call === null || sameLines(a.steps.get(x.call), b.steps.get(x.call)));
+
 /** Every row id inside an entry → the row the entry is drawn at (its `data-row`) and the blocks to open when a search
  *  hit or the jobs panel jumps to it. */
 export function rowIndex(es: readonly Entry[]): Map<number, { at: number; keys: string[] }> {

@@ -293,3 +293,16 @@ test("test_a_features_change_gate_checks_report_to_the_feature", async () => {
   assert.ok(human.jobs.length >= 2 && human.jobs.every(([fid]) => fid === "F7"));
   assert.equal(human.jobs.at(-1)?.[1].status, "done");
 });
+
+test("test_a_reused_check_shows_no_reader_stats", async () => {
+  const repo = tmpDir();
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const seen: Update[] = [];
+  await checks.run(repo, declare("console.log('ok')"), undefined, (j) => seen.push(j));
+  seen.length = 0;
+  await checks.run(repo, declare("console.log('ok')"), undefined, (j) => seen.push(j));
+  assert.deepEqual(
+    seen.map((j) => j.view),
+    [{ stage: "not run again" }],
+  );
+});

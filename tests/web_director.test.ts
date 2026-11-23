@@ -380,3 +380,19 @@ test("test_a_kept_thinking_is_not_spoken_by_its_figure_but_a_reply_is", () => {
   assert.equal(said(t("text", { text: "", input: { thinking: true, redacted: true } })).length, 0);
   assert.equal(said(t("text", { text: "Done." })).length, 1);
 });
+
+test("test_a_diff_clears_the_edit_it_names_not_the_last_one", () => {
+  const x = new Director();
+  x.direct(
+    [
+      t("tool_use", { tool: "Edit", text: "a.py", call: "e1" }),
+      t("tool_use", { tool: "Edit", text: "b.py", call: "e2" }),
+    ],
+    1,
+  );
+  x.direct([t("diff", { call: "e1" })], 2);
+  const ids = [
+    ...(x as unknown as { figs: Map<string, { inflight: Map<string, unknown> }> }).figs.values(),
+  ].flatMap((f) => [...f.inflight.keys()]);
+  assert.deepEqual(ids, ["e2"]);
+});

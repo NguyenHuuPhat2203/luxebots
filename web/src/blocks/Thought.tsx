@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import type { Thought } from "../blocks.ts";
-import { fmtDur } from "../blocks.ts";
+import { fmtDur, sameThought } from "../blocks.ts";
 import { useExpand } from "./Frame";
 
 /** The model's thinking. Live: its text in grey italics, as it comes. Done: one folded line, `Thought for 12s ›`, that a
@@ -38,4 +38,4 @@ function ThoughtView({ t }: { t: Thought }) {
     </div>
   );
 }
-export default memo(ThoughtView);
+export default memo(ThoughtView, (a, b) => sameThought(a.t, b.t));

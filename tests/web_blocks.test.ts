@@ -18,12 +18,18 @@ import {
   paramsLine,
   partialInput,
   pathParts,
+  type ReadGroup,
   rangeLabel,
   readRange,
   relPath,
   rowIndex,
   sameBlock,
+  sameReads,
+  sameTasks,
+  sameThought,
   spoken,
+  type TaskGroup,
+  type Thought,
   target,
   treeRows,
   unbullet,
@@ -426,4 +432,52 @@ test("test_thinking_is_never_read_out_to_a_screen_reader", () => {
   assert.equal(spoken(trace("text", { text: "hmm", input: { thinking: true } })), undefined);
   assert.equal(spoken(trace("tool_use", { text: "x" })), undefined);
   assert.equal(spoken({ type: "notify", feature_id: "", text: "note" } as ChannelMsg), "note");
+});
+
+test("test_thought_read_and_task_groups_draw_again_only_when_what_they_show_changed", () => {
+  const items = [human(), use("Read", "a"), use("Read", "b"), use("Agent", "c")];
+  const run = (xs: typeof items) => entries(xs, true);
+  const first = run(items);
+  const again = run(items);
+  const reads = (es: typeof first) => es.find((e) => "type" in e && e.type === "reads");
+  const tasks = (es: typeof first) => es.find((e) => "type" in e && e.type === "tasks");
+  const [r1, r2] = [reads(first), reads(again)] as ReadGroup[];
+  assert.ok(r1 !== r2 && sameReads(r1, r2));
+  const done = run([...items, res("a", "ok")]);
+  assert.ok(!sameReads(r1, reads(done) as ReadGroup));
+  const props = (e: unknown, steps: ReadonlyMap<string, Trace[]>) => ({
+    id: (e as TaskGroup).key,
+    blocks: (e as TaskGroup).blocks,
+    steps,
+    live: true,
+  });
+  const call = (tasks(first) as TaskGroup).blocks[0].call ?? "";
+  const step = use("Read", "s1") as Trace;
+  const stepsMap = new Map([[call, [step]]]);
+  assert.ok(sameTasks(props(tasks(first), stepsMap), props(tasks(again), stepsMap)));
+  // the map is rebuilt on every update: the same lines in a new map and new arrays are the same
+  assert.ok(
+    sameTasks(props(tasks(first), stepsMap), props(tasks(again), new Map([[call, [step]]]))),
+  );
+  const more = new Map([[call, [step, use("Bash", "s2") as Trace]]]);
+  assert.ok(!sameTasks(props(tasks(first), stepsMap), props(tasks(again), more)));
+  assert.ok(
+    !sameTasks(
+      props(tasks(first), stepsMap),
+      props(tasks(run([...items, res("c", "x")])), stepsMap),
+    ),
+  );
+  const th = (text: string, live: boolean): Thought => ({
+    type: "thought",
+    key: "k",
+    row: use("Bash", "t") as never,
+    text,
+    live,
+    ms: null,
+    redacted: false,
+  });
+  const row = use("Bash", "t") as never;
+  assert.ok(sameThought({ ...th("ab", true), row }, { ...th("cd", true), row }));
+  assert.ok(!sameThought({ ...th("ab", true), row }, { ...th("abc", true), row }));
+  assert.ok(!sameThought({ ...th("ab", true), row }, { ...th("ab", false), row }));
 });

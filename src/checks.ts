@@ -309,6 +309,8 @@ function job(name: string, command: string, report: (j: JobUpdate) => void) {
         tell("running", view);
       }
     },
+    /** it was not run: it passed on these same files, so there is nothing of its output to show */
+    reused: () => tell("done", { stage: "not run again" }),
     /** its output has ended: a last line with no newline counts too */
     end(status: JobUpdate["status"], stage?: string) {
       if (open) out.feed("\n");
@@ -345,7 +347,7 @@ export async function run(
     if (before && hit && hit[0] === before && now - hit[1] < REUSE_S) {
       const said = `${hit[2]}\n(not run again: it passed on these same files)`;
       out.push({ name, ok: true, output: said.slice(-OK_TAIL), reused: true });
-      tracked?.end("done", "not run again");
+      tracked?.reused();
       continue;
     }
     const prog = program(repo, argv[0]);

@@ -339,8 +339,11 @@ export class Director {
       }
       case "diff": {
         // the server sends a diff instead of the tool_result of an edit
-        const edit = [...f.inflight].findLast(([, c]) => WRITE[c.tool]) ?? [...f.inflight].at(-1);
-        if (edit) f.inflight.delete(edit[0]);
+        if (m.call && f.inflight.has(m.call)) f.inflight.delete(m.call);
+        else {
+          const edit = [...f.inflight].findLast(([, c]) => WRITE[c.tool]) ?? [...f.inflight].at(-1);
+          if (edit) f.inflight.delete(edit[0]);
+        }
         f.thinking = false;
         f.err = null;
         cue({ kind: "write" });

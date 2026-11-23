@@ -7,6 +7,7 @@ import {
   fmtTok,
   foldTasks,
   linesOf,
+  sameTasks,
   type TaskRow,
   taskFooter,
   taskRow,
@@ -185,4 +186,4 @@ function TaskView({
     </div>
   );
 }
-export default memo(TaskView);
+export default memo(TaskView, sameTasks);
