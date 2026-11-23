@@ -122,7 +122,7 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 |---|---|---|
 | `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
 | `setupCommands` | `/settings` `/agents` | `settings`, `roster` |
-| `contextCommands` | `/clear` `/new` `/compact` | `context`, `reset` |
+| `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (`steer()` của `ui/project.ts`) |
 | `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `lobby` (phễu của phiếu), `context`, `reset` |
 | `inboxCommands` | `/inbox` | `inbox` (null: server công ty), tên các app |
 | `routineCommands` | `/routine` | `routines` (null: server công ty) |

@@ -251,6 +251,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
   try {
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
       stopped: false,
+      back: [],
     });
     await post("/api/lobby", { text: "hang", chat: "web:1" });
     await brain.began.wait();
@@ -259,6 +260,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
     assert.equal((await row())?.running, true);
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
       stopped: true,
+      back: [],
     });
     await project.orch.waitIdle();
     assert.equal((await row())?.running, false);
@@ -267,7 +269,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
   }
 });
 
-test("images_are_checked_at_the_server_and_a_message_with_one_is_never_told", async () => {
+test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_other", async () => {
   const brain = new Hanging();
   const { server, project, post, get } = await served(brain);
   try {
@@ -288,21 +290,29 @@ test("images_are_checked_at_the_server_and_a_message_with_one_is_never_told", as
     assert.equal(await status({ text: "x", chat, images: [big] }), 413);
     assert.equal(brain.requests.length, 0); // none of them reached an agent
 
-    // the developer is at work: text is told to it, an image is the next turn
+    // the developer is at work: an image steers like text; a follow-up is the next turn
     assert.equal(await status({ text: "hang", chat }), 200);
     await brain.began.wait();
     assert.equal(await status({ text: "look", chat, images: [PNG, PNG, PNG, PNG] }), 200);
+    assert.equal(await status({ text: "later", chat, images: [PNG], kind: "follow_up" }), 200);
     const human = ((await (await get(`/api/log?channel=${chat}`)).json()) as Json[]).filter(
       (m) => m.type === "human",
     );
-    assert.equal(human.at(-1)?.text, "look");
-    assert.equal(human.at(-1)?.told, undefined);
-    assert.equal(human.at(-1)?.images, 4); // the bubble shows how many came with the text
-    assert.equal(human.find((m) => m.text === "hang")?.images, undefined); // none: no field
+    const said = (text: string) => human.find((m) => m.text === text);
+    assert.equal(said("look")?.told, true);
+    assert.equal(said("look")?.images, 4); // the bubble shows how many came with the text
+    assert.equal(said("later")?.told, undefined);
+    assert.equal(said("later")?.images, 1);
+    assert.equal(said("hang")?.images, undefined); // none: no field
     assert.equal(project.lobby.running(chat), true);
-    project.lobby.stop(chat); // stops both; the image turn never ran
+    const stopped = (await (await post("/api/lobby/stop", { chat })).json()) as Json;
+    assert.equal(stopped.stopped, true); // both turns of the chat; the steer comes back
+    assert.deepEqual(
+      (stopped.back as Json[]).map((b) => b.text),
+      ["look"],
+    );
     await project.orch.waitIdle();
-    assert.ok(!brain.requests.some((r) => r.instruction === "look"));
+    assert.ok(!brain.requests.some((r) => ["look", "later"].includes(r.instruction)));
 
     // free chat: the images go to the developer
     assert.equal(await status({ text: "see", chat: "web:2", images: [PNG] }), 200);

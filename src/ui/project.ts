@@ -1,4 +1,5 @@
 /** One repository the agents work in: its event log, sessions, lobby, and the channel its UI listens on. */
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { abortable, isAbort, Queue } from "../aio.ts";
@@ -14,7 +15,7 @@ import { Role, type Toolkit, type TraceEvent } from "../domain.ts";
 import { gateKey } from "../flow.ts";
 import { home, memoryDir, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
-import { Lobby } from "../lobby.ts";
+import { Lobby, type SayOptions } from "../lobby.ts";
 import { Graph } from "../memory.ts";
 import { HumanChannel, type SlipKind } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
@@ -90,10 +91,10 @@ export class WebHumanChannel extends HumanChannel {
 
   /**
    * What a human typed in `chat`, as the log keeps it (`at`: when, default now). `told`: the
-   * chat's developer was at work and read it at its next step instead of a new turn. `images`:
-   * how many it carried (kept only above 0).
+   * chat's developer was at work and reads it at its next step instead of a new turn. `images`:
+   * how many it carried (kept only above 0). `client`: the id its sender gave it, if any.
    */
-  human(chat: string, text: string, told: boolean, at = unixNow(), images = 0): void {
+  human(chat: string, text: string, told: boolean, at = unixNow(), images = 0, client = ""): void {
     this.push({
       type: "human",
       feature_id: chat,
@@ -101,6 +102,7 @@ export class WebHumanChannel extends HumanChannel {
       at,
       ...(told ? { told: true } : {}),
       ...(images > 0 ? { images } : {}),
+      ...(client !== "" ? { client } : {}),
     });
   }
 
@@ -197,6 +199,11 @@ export class WebHumanChannel extends HumanChannel {
     });
   }
 
+  /** The chat's developer read the message `id` it was told; live, so no log keeps it. */
+  override delivered(chat: string, id: string): void {
+    this.push({ type: "delivered", feature_id: chat, client: id });
+  }
+
   /** A job's latest word, to every subscriber and the list of `jobs`; live, so no log keeps it. */
   override job(feature_id: string, job: JobUpdate): void {
     const msg: JobMsg = { type: "job", feature_id, ...job };
@@ -272,6 +279,25 @@ export interface Shared {
 }
 
 /**
+ * The human's words for the chat's developer, as the log keeps them: told to the running turn
+ * (it reads them at its next step, and the channel says `delivered` with `id` then), else a
+ * turn of their own (`opts` as `Lobby.say` takes them). Returns whether they were told.
+ */
+export function steer(
+  p: Pick<Project, "lobby" | "channel">,
+  chat: string,
+  text: string,
+  opts: SayOptions & { id?: string } = {},
+): boolean {
+  const { id = randomUUID(), ...say } = opts;
+  const images = opts.images ?? [];
+  const told = p.lobby.tell(chat, text, { id, images });
+  p.channel.human(chat, text, told, undefined, images.length, id);
+  if (!told) p.lobby.say(text, { ...say, chat });
+  return told;
+}
+
+/**
  * The slash commands of a built project: each area gets only what it touches. `remote`: a
  * company server's project, whose memory is on the server's disk, not a repo here.
  */
@@ -297,7 +323,7 @@ function commandsOf(
     [
       authCommands(shared.auth),
       setupCommands(p.settings, p.roster, flowsOn),
-      contextCommands(p.context, reset),
+      contextCommands(p.context, reset, (chat, text, kit) => void steer(p, chat, text, { kit })),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       routineCommands(p.routines),

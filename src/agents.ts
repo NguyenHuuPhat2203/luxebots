@@ -143,6 +143,8 @@ export interface AgentOptions {
   cacheTtl?: Ttl | null;
   /** what the human types meanwhile */
   followUps?: BrainRequest["follow_ups"];
+  /** see `BrainRequest.on_delivered` */
+  onDelivered?: BrainRequest["on_delivered"];
   /** see `BrainRequest.before_write` */
   beforeWrite?: BrainRequest["before_write"];
   /** see `BrainRequest.before_stop` */
@@ -212,6 +214,7 @@ export abstract class Agent<T> {
   private readonly note: string;
   private readonly cacheTtl: Ttl | null;
   private readonly followUps: BrainRequest["follow_ups"];
+  private readonly onDelivered: BrainRequest["on_delivered"];
   private readonly beforeWrite: BrainRequest["before_write"];
   private readonly beforeStop: BrainRequest["before_stop"];
   private readonly approval: BrainRequest["approval"];
@@ -255,6 +258,7 @@ export abstract class Agent<T> {
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
     this.followUps = opts.followUps ?? null;
+    this.onDelivered = opts.onDelivered ?? null;
     this.beforeWrite = opts.beforeWrite ?? null;
     this.beforeStop = opts.beforeStop ?? null;
     this.approval = opts.approval ?? "yolo";
@@ -294,6 +298,7 @@ export abstract class Agent<T> {
       claude_code: this.claudeCode,
       cache_ttl: this.cacheTtl,
       follow_ups: this.followUps,
+      on_delivered: this.onDelivered,
       before_write: this.beforeWrite,
       before_stop: this.beforeStop,
       approval: this.approval,

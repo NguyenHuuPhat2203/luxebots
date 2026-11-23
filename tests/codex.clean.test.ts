@@ -66,7 +66,7 @@ test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", as
     max_budget_usd: 1,
     sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
     cache_ttl: "1h",
-    follow_ups: async () => "more",
+    follow_ups: async () => ({ id: "m", text: "more", images: [] }),
     before_write: () => undefined,
     before_stop: async () => null,
   });

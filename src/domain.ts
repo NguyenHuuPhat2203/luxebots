@@ -90,6 +90,16 @@ export interface Image {
 }
 
 /**
+ * Words the human typed while a run works (a steer): `id` is the client's own, told back by
+ * `BrainRequest.on_delivered` once the model has read them.
+ */
+export interface FollowUp {
+  readonly id: string;
+  readonly text: string;
+  readonly images: readonly Image[];
+}
+
+/**
  * Unit of work handed to one agent. `feature_id` = the session channel: a feature id
  * (ties PRs across repos, FEAT-123) or a lobby chat.
  */
@@ -234,7 +244,13 @@ export interface BrainRequest {
    * developer); each reaches the model once its current step is done. null: the
    * instruction is the run's only message.
    */
-  readonly follow_ups: ((signal?: AbortSignal) => Promise<string>) | null;
+  readonly follow_ups: ((signal?: AbortSignal) => Promise<FollowUp>) | null;
+  /**
+   * Called with the `id` of a follow-up once the model has read it (the message came back as
+   * consumed): a UI shows it delivered. Never called for one that was not read, and never by
+   * an engine that takes no follow-ups.
+   */
+  readonly on_delivered: ((id: string) => void) | null;
   /**
    * Called with the path a Claude Code file tool is about to write, before it writes
    * (a coder's task keeps the file as it was, for an undo).
@@ -280,6 +296,7 @@ export function newBrainRequest(
     claude_code: true,
     cache_ttl: null,
     follow_ups: null,
+    on_delivered: null,
     before_write: null,
     before_stop: null,
     approval: "yolo",

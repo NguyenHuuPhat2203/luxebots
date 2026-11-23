@@ -11,6 +11,7 @@
  * `telegram:<chat>[-<topic>]` (a private chat with the bot), `discord:<channel>` (a DM with
  * the bot). Its cost is not accounted to any feature.
  */
+import { randomUUID } from "node:crypto";
 import {
   CREW,
   DepartmentAgent,
@@ -33,6 +34,7 @@ import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   type Effort,
+  type FollowUp,
   type HarnessTool,
   type Image,
   newTask,
@@ -86,13 +88,15 @@ const NOISE = new RegExp(
 
 type Hear = (chat: string, role: string, ev: TraceEvent) => void;
 
-interface SayOptions {
+export interface SayOptions {
   chat?: string;
   model?: string | null;
   effort?: Effort | null;
   kit?: Toolkit | null;
   context?: string;
   images?: readonly Image[];
+  /** a follow-up: it waits for the chat's running turn, so the tool calls that wait for a human stay up */
+  follow?: boolean;
 }
 
 /** A human's answer to a slip of a chat, as the answer funnel (`ui/asks.ts`) hands it over. */
@@ -115,6 +119,12 @@ interface Turn {
   kit: Toolkit | null;
   context: string;
   images: readonly Image[];
+}
+
+/** What the human typed while a chat's developer works: `queue` not yet taken by the model's stream, `pending` not yet reported read. */
+interface Steering {
+  readonly queue: Queue<FollowUp>;
+  readonly pending: Map<string, FollowUp>;
 }
 
 /** Where a message goes; the desk carries the agent that answers it. */
@@ -184,7 +194,7 @@ export class Lobby {
   /** The tool calls the chat's developer waits to make, and what the chat approved for itself. */
   private readonly approvals: Approvals;
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
-  private readonly listening = new Map<string, Queue<string>>();
+  private readonly listening = new Map<string, Steering>();
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
   private readonly handles = new Map<string, Set<Handle<void>>>();
   /** Turns whose lock body began (not dropped while they waited). */
@@ -231,7 +241,7 @@ export class Lobby {
   say(text: string, opts: SayOptions = {}): Handle<void> {
     const { chat = "", model = null, effort = null, kit = null, context = "", images = [] } = opts;
     const t: Turn = { text, chat, model, effort, kit, context, images };
-    this.denyWaiting(chat, text);
+    if (!opts.follow) this.denyWaiting(chat, text);
     return this.track(chat, () =>
       this.background.spawn((signal) => this.alone(chat, (s) => this.turn(t, s), signal)),
     );
@@ -329,14 +339,44 @@ export class Lobby {
 
   /**
    * `text` to the chat's developer if it is at work: it reads it as soon as its
-   * current step is done. False: nobody in the chat is listening; `say` it instead.
+   * current step is done, and the channel says `delivered` with `id` (the sender's own,
+   * default a new one) once it has. False: nobody in the chat is listening; `say` it instead.
    */
-  tell(chat: string, text: string): boolean {
-    const q = this.listening.get(chat);
-    if (q === undefined) return false;
+  tell(chat: string, text: string, opts: { id?: string; images?: readonly Image[] } = {}): boolean {
+    const s = this.listening.get(chat);
+    if (s === undefined) return false;
     this.denyWaiting(chat, text);
-    q.put(text);
+    const f: FollowUp = { id: opts.id ?? randomUUID(), text, images: opts.images ?? [] };
+    s.pending.set(f.id, f);
+    s.queue.put(f);
     return true;
+  }
+
+  /**
+   * Take back what `tell` put to the chat's developer under `id`, if the model's stream has not
+   * taken it yet; false: too late (Claude Code has it, and will read it) or no such message.
+   * ponytail: the stream takes a message the moment the developer waits for one, so this wins
+   * only while the developer is busy elsewhere; to take back later, hold messages until a tool
+   * batch ends.
+   */
+  withdraw(chat: string, id: string): boolean {
+    const s = this.listening.get(chat);
+    if (s === undefined || s.queue.remove((f) => f.id === id) === undefined) return false;
+    s.pending.delete(id);
+    return true;
+  }
+
+  /**
+   * The messages told to the chat's developer that it has not been reported to read, taken out
+   * so they go back to the human: call it before `stop`, whose abort would lose them.
+   */
+  unread(chat: string): { id: string; text: string }[] {
+    const s = this.listening.get(chat);
+    if (s === undefined) return [];
+    const back = [...s.pending.values()].map(({ id, text }) => ({ id, text }));
+    for (const { id } of back) s.queue.remove((f) => f.id === id);
+    s.pending.clear();
+    return back;
   }
 
   /** The human typed `text` in `chat`: the tool calls that wait are denied with it, so the model learns why. */
@@ -526,7 +566,7 @@ export class Lobby {
     const remembered = this.remembering(task, kit);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
-    const heard = new Queue<string>();
+    const heard: Steering = { queue: new Queue<FollowUp>(), pending: new Map() };
     try {
       this.listening.set(chat, heard);
       const beforeStop = await this.gate(task, chat, signal);
@@ -541,7 +581,10 @@ export class Lobby {
         subagents: CREW.map((s) => this.ownModel(s)),
         cacheTtl: this.settings.cacheTtl(),
         functions: remembered.functions,
-        followUps: (s) => heard.get(s),
+        followUps: (s) => heard.queue.get(s),
+        onDelivered: (id) => {
+          if (heard.pending.delete(id)) this.human.delivered(chat, id);
+        },
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
         approval: mode,
@@ -558,19 +601,20 @@ export class Lobby {
     } finally {
       this.listening.delete(chat);
     }
-    const left: string[] = [];
-    for (let n = heard.size; n > 0; n--) left.push(await heard.get());
+    const left: FollowUp[] = [];
+    for (let n = heard.queue.size; n > 0; n--) left.push(await heard.queue.get());
     if (left.length > 0) {
       // told after the run had read its last message: a turn of their own, in
       // this one, so an editor's response carries it and it keeps the chat's tools
+      for (const f of left) this.human.delivered(chat, f.id);
       const again: Turn = {
-        text: left.join("\n\n"),
+        text: left.map((f) => f.text).join("\n\n"),
         chat,
         model: null,
         effort: null,
         kit,
         context: "",
-        images: [],
+        images: left.flatMap((f) => f.images),
       };
       await this.turn(again, signal);
     }

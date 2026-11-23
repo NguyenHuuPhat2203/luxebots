@@ -140,7 +140,7 @@ function agentState(status: string | undefined, r: TraceInput): State {
 }
 
 /** The messages of the channel that no log keeps: the UI only needs to see them go by. */
-export const LIVE = ["state", "decision", "reset", "connections", "turn", "job"];
+export const LIVE = ["state", "decision", "reset", "connections", "turn", "job", "delivered"];
 
 /**
  * The calls a chat has under way: the state `Lines` keeps between a call's start and its end. One per chat, so a

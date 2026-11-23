@@ -142,7 +142,7 @@ test("test_a_chats_developer_hears_what_the_human_types_while_it_works", async (
         if (request.instruction === "fix the login") {
           const more = request.follow_ups;
           assert.ok(more);
-          this.heard.push(await more());
+          this.heard.push((await more()).text);
         }
         await this.go.wait();
       }

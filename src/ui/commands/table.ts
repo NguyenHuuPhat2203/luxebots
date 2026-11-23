@@ -45,6 +45,7 @@ export const COMMANDS: readonly CommandRow[] = [
   ["/clear", "", "lobby: forget history and context, keep cost"],
   ["/new", "", "lobby: fresh session"],
   ["/compact", "", "lobby: shrink the context"],
+  ["/steer", "<text>", "tell the running turn something now, or start a turn with it"],
   ["/delete", "<feature>", "wipe a feature and restart it, cost 0"],
   ["/approve", "[<feature>]", "approve a feature waiting at a gate"],
   ["/reject", "<feature> <what to change>", "send a waiting feature back with what to change"],

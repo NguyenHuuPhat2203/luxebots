@@ -24,7 +24,7 @@ import {
   sdkServer,
   traceMessage,
 } from "../src/claude.ts";
-import type { BrainRequest, TraceEvent } from "../src/domain.ts";
+import type { BrainRequest, FollowUp, TraceEvent } from "../src/domain.ts";
 import {
   newBrainRequest,
   newBrainResult,
@@ -303,8 +303,8 @@ test("test_follow_ups_stream_in_after_the_instruction_until_the_runs_result", as
     yield resultMessage({ total_cost_usd: 0.01, result: "done" });
     for (let r = await stream.next(); !r.done; r = await stream.next()) sent.push(r.value); // ends: nothing more was typed
   });
-  const heard = new Queue<string>();
-  heard.put("use the new endpoint");
+  const heard = new Queue<FollowUp>();
+  heard.put({ id: "a", text: "use the new endpoint", images: [] });
   const ask = newBrainRequest({
     system_prompt: "",
     instruction: "fix the login",
@@ -312,13 +312,57 @@ test("test_follow_ups_stream_in_after_the_instruction_until_the_runs_result", as
     follow_ups: (signal) => heard.get(signal),
   });
   const result = await new ClaudeBrain({ query }).run(ask);
-  heard.put("rename it"); // after the run: the next turn's
+  heard.put({ id: "b", text: "rename it", images: [] }); // after the run: the next turn's
   assert.equal(result.text, "done");
   assert.deepEqual(
     sent.map((m) => m.message.content),
     [[{ type: "text", text: "fix the login" }], "use the new endpoint"],
   );
   assert.equal(heard.size, 1);
+});
+
+test("test_a_follow_up_is_delivered_when_an_assistant_message_lists_its_uuid", async () => {
+  const delivered: string[] = [];
+  const seen: { uuid?: string; before: string[]; images: unknown }[] = [];
+  const query = fakeQuery(async function* ({ prompt }) {
+    assert.ok(typeof prompt !== "string");
+    const stream = prompt[Symbol.asyncIterator]();
+    await stream.next(); // the instruction
+    const typed = (await stream.next()).value as SDKUserMessage;
+    yield assistant([{ type: "text", text: "working" }], "m1"); // has not read it yet
+    seen.push({ uuid: typed.uuid, before: [...delivered], images: typed.message.content });
+    const read = (uuids: string[]) =>
+      asMessage({
+        type: "assistant",
+        message: { id: "m2", model: "m", role: "assistant", content: [] },
+        parent_tool_use_id: null,
+        uuid: "uuid-m2",
+        session_id: "s",
+        user_message_uuids: uuids,
+      });
+    yield read([typed.uuid ?? "", "some other message"]); // read it, and one we never sent
+    yield read([typed.uuid ?? ""]); // later frames list it again: told once
+    yield resultMessage({ total_cost_usd: 0.01, result: "done" });
+  });
+  const heard = new Queue<FollowUp>();
+  const png = { media_type: "image/png" as const, data: "AAAA" };
+  heard.put({ id: "note-1", text: "use the new endpoint", images: [png] });
+  await new ClaudeBrain({ query }).run(
+    newBrainRequest({
+      system_prompt: "",
+      instruction: "fix the login",
+      cwd: tmpDir(),
+      follow_ups: (signal) => heard.get(signal),
+      on_delivered: (id) => void delivered.push(id),
+    }),
+  );
+  assert.equal(typeof seen[0]?.uuid, "string"); // the SDK is given a uuid to name it by
+  assert.deepEqual(seen[0]?.before, []);
+  assert.deepEqual(seen[0]?.images, [
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+    { type: "text", text: "use the new endpoint" },
+  ]); // its images go with it
+  assert.deepEqual(delivered, ["note-1"]); // the sender's id, not the uuid, once
 });
 
 // --- TS-only seams: the SDK's shapes, the in-process MCP server, abort, env ---------------

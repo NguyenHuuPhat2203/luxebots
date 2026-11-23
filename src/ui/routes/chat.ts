@@ -1,12 +1,12 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import type { ServerResponse } from "node:http";
-import { isDir, resolveReal } from "../../compat.ts";
+import { isDir, type Json, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
 import { chatSource } from "../../uilog.ts";
 import type { Chat, JobsBody, StatusBody } from "../../wire.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
-import type { Project } from "../project.ts";
+import { type Project, steer } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 /** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
@@ -34,6 +34,12 @@ function attached(raw: unknown): Image[] | string | null {
 export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothing">): Route[] {
   const { projects, auth, apps, nothing } = s;
   const cur = (req: Req): Project => projects.current(req.user.name);
+
+  /** The chat of a request body; never a feature's channel. */
+  const chatOf = (body: Json): string => {
+    const chat = field(body, "chat");
+    return chatSource(chat, apps.keys()) ? chat : "";
+  };
 
   async function status(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
@@ -72,8 +78,12 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     if (typeof body.text !== "string")
       return sendJson(res, { error: "text must be a string" }, 400);
     const text = body.text.trim();
-    let chat = field(body, "chat");
-    chat = chatSource(chat, apps.keys()) ? chat : ""; // never a feature's channel
+    const chat = chatOf(body);
+    const id = field(body, "id"); // the client's own: `delivered` names it
+    const kind = body.kind ?? "steer";
+    if (kind !== "steer" && kind !== "follow_up") {
+      return sendJson(res, { error: 'kind must be "steer" or "follow_up"' }, 400);
+    }
     const images = attached(body.images);
     if (typeof images === "string") return sendJson(res, { error: images }, 400);
     if (images === null) return sendJson(res, { error: "an image is over 5 MB" }, 413);
@@ -85,18 +95,19 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     if (!(await auth.loggedIn())) {
       return sendJson(res, { error: "not logged in: type /login" }, 409);
     }
-    // The chat's developer is at work: it reads this as soon as its current step is done.
-    // A message with images is never told (`tell` takes text only): it is the next turn.
-    const told = images.length === 0 && p.lobby.tell(chat, text);
-    p.channel.human(chat, text, told, undefined, images.length);
-    if (!told) {
-      p.lobby.say(text, {
-        chat,
-        model: auto(body.model),
-        effort: asEffort(body.effort),
-        kit: nothing,
-        images,
-      });
+    const base = {
+      chat,
+      model: auto(body.model),
+      effort: asEffort(body.effort),
+      kit: nothing,
+      images,
+    };
+    if (kind === "follow_up") {
+      // after the running turn, which holds the chat's lock; the calls that wait stay up
+      p.channel.human(chat, text, false, undefined, images.length, id);
+      p.lobby.say(text, { ...base, follow: true });
+    } else {
+      steer(p, chat, text, { ...base, ...(id === "" ? {} : { id }) }); // the running turn reads it, else it is a turn
     }
     sendJson(res, { ok: true });
   }
@@ -137,11 +148,21 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     });
   }
 
-  /** Stop: abort every turn of the chat, the running one and those waiting in line. */
+  /**
+   * Stop: abort every turn of the chat, the running one and those waiting in line. `back`: the
+   * steers the developer was not reported to have read, for the human to have again.
+   */
   async function stop(req: Req, res: ServerResponse): Promise<void> {
+    const { lobby } = cur(req);
+    const chat = chatOf(await req.json());
+    const back = lobby.unread(chat); // before the abort, which would lose them
+    sendJson(res, { stopped: lobby.stop(chat), back });
+  }
+
+  /** Take a steer back before it reached the developer: `removed` is false when it already has. */
+  async function withdraw(req: Req, res: ServerResponse): Promise<void> {
     const body = await req.json();
-    const chat = field(body, "chat");
-    sendJson(res, { stopped: cur(req).lobby.stop(chatSource(chat, apps.keys()) ? chat : "") });
+    sendJson(res, { removed: cur(req).lobby.withdraw(chatOf(body), field(body, "id")) });
   }
 
   /** The composer's `@` list: files of the project's repo. */
@@ -155,6 +176,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     [["POST"], /^\/api\/project$/, switchProject],
     [["POST"], /^\/api\/lobby$/, say],
     [["POST"], /^\/api\/lobby\/stop$/, stop],
+    [["POST"], /^\/api\/lobby\/withdraw$/, withdraw],
     [["GET"], /^\/api\/chats$/, chatList],
     [["GET"], /^\/api\/files$/, files],
     [["GET"], /^\/api\/jobs$/, jobs],

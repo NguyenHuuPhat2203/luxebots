@@ -3,6 +3,7 @@
  * runs (budget, crew, undo, stop), the in-process MCP server that lends it the harness's
  * tools, and the reading of its messages into trace lines.
  */
+import { randomUUID, type UUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type {
@@ -32,7 +33,16 @@ import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv
 import { abortError, Event } from "./aio.ts";
 import { Brain, BrainError, clipText, resultEvent, runCost, SNIPPET } from "./brain.ts";
 import { errorText, type Json, pyStr, readJson, splitLines } from "./compat.ts";
-import type { BrainRequest, BrainResult, HarnessTool, Trace, Ttl, Usage } from "./domain.ts";
+import type {
+  BrainRequest,
+  BrainResult,
+  FollowUp,
+  HarnessTool,
+  Image,
+  Trace,
+  Ttl,
+  Usage,
+} from "./domain.ts";
 import { describe, FILE_WRITERS, needsApproval, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
 import { viewOf } from "./widgets.ts";
@@ -279,12 +289,13 @@ export class ClaudeBrain extends Brain {
     if (signal?.aborted) throw abortError(signal);
     signal?.addEventListener("abort", abort, { once: true });
     const done = new Event(); // a result is in: follow-ups typed later are the next turn's
+    const sent = new Map<string, string>(); // follow-up uuid -> its sender's id, until the model has read it
     let result: BrainResult | null = null;
     let context = 0; // input tokens of the latest top-level model call = the context in use
     const hidden = new Set<string>(); // ids of the SDK's own StructuredOutput calls
     const calls = newRunTrace(); // what the trace remembers between this run's messages
     const stream = this.query({
-      prompt: prompt(request, done),
+      prompt: prompt(request, done, sent),
       options: this.options(request, trace, spent, budget, crew, controller),
     });
     try {
@@ -309,6 +320,15 @@ export class ClaudeBrain extends Brain {
           if (event.type === "message_start") context = promptTokens(event.message.usage);
         }
         if (trace) traceMessage(message, trace, context, hidden, spent, calls);
+        if (message.type === "assistant") {
+          // the model has read these follow-ups: tell their owner, once
+          for (const uuid of message.user_message_uuids ?? []) {
+            const id = sent.get(uuid);
+            if (id === undefined) continue;
+            sent.delete(uuid);
+            request.on_delivered?.(id);
+          }
+        }
         if (message.type === "result") {
           done.set();
           result = toResult(message, start, context);
@@ -535,26 +555,24 @@ type UserContent = SDKUserMessage["message"]["content"];
  * Plain text; or streamed user messages: the instruction (with any images), then each
  * follow-up the human types while the run works, until `done` (its result is in). Claude
  * Code reads one sent during tool calls once they finish; one sent as the run ends starts
- * a turn of its own, in the same run.
+ * a turn of its own, in the same run. Each follow-up carries a `uuid` of our own, kept in
+ * `sent` with the client's id until an assistant message lists it as consumed (`run`).
  */
-function prompt(request: BrainRequest, done: Event): string | AsyncIterable<SDKUserMessage> {
+function prompt(
+  request: BrainRequest,
+  done: Event,
+  sent: Map<string, string>,
+): string | AsyncIterable<SDKUserMessage> {
   const more = request.follow_ups;
   if (request.images.length === 0 && more === null) return request.instruction;
-  const content: UserContent = [
-    ...request.images.map((i) => ({
-      type: "image" as const,
-      source: { type: "base64" as const, media_type: i.media_type, data: i.data },
-    })),
-    { type: "text", text: request.instruction },
-  ];
   async function* stream(): AsyncGenerator<SDKUserMessage> {
-    yield user(content);
+    yield user(blocks(request.instruction, request.images));
     while (more !== null) {
       // Whichever wait loses is aborted: a cancelled wait for the next message takes none.
       const wait = new AbortController();
-      const got: { text?: string } = {};
-      const next = more(wait.signal).then((text) => {
-        got.text = text;
+      const got: { next?: FollowUp } = {};
+      const next = more(wait.signal).then((f) => {
+        got.next = f;
       });
       const end = done.wait(wait.signal);
       next.catch(() => {}); // an aborted wait rejects; the race below already has its outcome
@@ -564,15 +582,29 @@ function prompt(request: BrainRequest, done: Event): string | AsyncIterable<SDKU
       } finally {
         wait.abort();
       }
-      if (got.text === undefined) return; // the run is over: what comes later is the chat's next turn
-      yield user(got.text);
+      const f = got.next;
+      if (f === undefined) return; // the run is over: what comes later is the chat's next turn
+      const uuid = randomUUID();
+      sent.set(uuid, f.id);
+      yield user(f.images.length === 0 ? f.text : blocks(f.text, f.images), uuid);
     }
   }
   return stream();
 }
 
-function user(content: UserContent): SDKUserMessage {
-  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
+/** The images, then the text, as the blocks of one user message. */
+function blocks(text: string, images: readonly Image[]): UserContent {
+  return [
+    ...images.map((i) => ({
+      type: "image" as const,
+      source: { type: "base64" as const, media_type: i.media_type, data: i.data },
+    })),
+    { type: "text", text },
+  ];
+}
+
+function user(content: UserContent, uuid?: UUID): SDKUserMessage {
+  return { type: "user", message: { role: "user", content }, parent_tool_use_id: null, uuid };
 }
 
 /** A run's own cost, from its session's total and what the session had cost before it. */

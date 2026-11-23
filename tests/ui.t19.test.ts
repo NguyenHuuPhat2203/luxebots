@@ -312,7 +312,7 @@ class SteeredBrain extends FakeBrain {
     const read = request.functions.find((f) => f.name === "read_file");
     if (read === undefined) throw new KeyError("'read_file'");
     const got = await read.handler({ filePath: "a.py" });
-    const heard = await (request.follow_ups as NonNullable<BrainRequest["follow_ups"]>)();
+    const { text: heard } = await (request.follow_ups as NonNullable<BrainRequest["follow_ups"]>)();
     trace?.(newTraceEvent({ kind: "result", text: `saw ${got}; heard ${heard}` }));
     return result("s-dev", "");
   }

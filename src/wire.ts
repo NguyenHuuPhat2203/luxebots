@@ -337,7 +337,10 @@ export type ChannelMsg =
   | { type: "project"; feature_id: string; repo: string; id?: number }
   /** a bot was connected, changed or removed: the Connections tab reloads */
   | { type: "connections"; feature_id: string; id?: number }
-  /** `told`: typed while the chat's developer worked, it read it then; `images`: how many it carried; `at`: unix s */
+  /**
+   * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
+   * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s
+   */
   | {
       type: "human";
       feature_id: string;
@@ -345,6 +348,7 @@ export type ChannelMsg =
       at?: number;
       told?: boolean;
       images?: number;
+      client?: string;
       id?: number;
     }
   /**
@@ -412,6 +416,11 @@ export type ChannelMsg =
       ended?: "done" | "stopped" | "failed";
       id?: number;
     }
+  /**
+   * the chat's developer read the message the web UI sent with `client` as its id (a steer: `POST /api/lobby`);
+   * live, never logged
+   */
+  | { type: "delivered"; feature_id: string; client: string; id?: number }
   /** a job the harness runs itself (a declared check): one message per change, at most one a second; live, never logged.
    *  `started`/`ended`: unix s */
   | {
@@ -464,6 +473,20 @@ export type JobMsg = Extract<ChannelMsg, { type: "job" }>;
 /** GET /api/jobs: every job running, and those that ended in the last 60 s. */
 export interface JobsBody {
   jobs: JobMsg[];
+}
+
+/**
+ * The answer of `POST /api/lobby/stop`: `back` = the steers the developer was not reported to have read
+ * (`id` the one the web UI sent), for the composer to have again.
+ */
+export interface StopBody {
+  stopped: boolean;
+  back: { id: string; text: string }[];
+}
+
+/** The answer of `POST /api/lobby/withdraw`: false when the developer's stream already has the steer. */
+export interface WithdrawBody {
+  removed: boolean;
 }
 
 /**

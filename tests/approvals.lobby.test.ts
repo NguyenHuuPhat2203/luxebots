@@ -46,7 +46,7 @@ class Asker extends FakeBrain {
       .map(([tool, input]) => request.can_use_tool?.(tool, input, own) ?? Promise.resolve(null));
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
-    if (this.hear) this.heard.push((await request.follow_ups?.(own)) ?? "");
+    if (this.hear) this.heard.push((await request.follow_ups?.(own))?.text ?? "");
     return newBrainResult({ session_id: "s-dev", text: "done" });
   }
 }

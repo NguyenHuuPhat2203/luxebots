@@ -110,6 +110,12 @@ export class Queue<T> {
     return this.items.length;
   }
 
+  /** Take out the first waiting item `match` accepts; undefined: none waits. */
+  remove(match: (x: T) => boolean): T | undefined {
+    const i = this.items.findIndex(match);
+    return i < 0 ? undefined : this.items.splice(i, 1)[0];
+  }
+
   empty(): boolean {
     return this.items.length === 0;
   }

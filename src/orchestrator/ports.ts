@@ -35,6 +35,9 @@ export abstract class HumanChannel {
 
   /** A job the harness runs for `feature_id` (a declared check) says how it goes; nothing by default. */
   job(_feature_id: string, _job: JobUpdate): void {}
+
+  /** The developer read the message `id` typed in `chat` while it worked (`BrainRequest.on_delivered`); nothing by default. */
+  delivered(_chat: string, _id: string): void {}
 }
 
 export class FakeHumanChannel extends HumanChannel {
@@ -44,6 +47,8 @@ export class FakeHumanChannel extends HumanChannel {
   /** `[chat, kind, key]` of each slip put to a human, and `[chat, key, approved]` of each one settled */
   readonly slips: [string, SlipKind, string][] = [];
   readonly settled: [string, string, boolean | null][] = [];
+  /** `[chat, id]` of each message typed meanwhile that the developer has read */
+  readonly read: [string, string][] = [];
 
   override async ask(
     feature_id: string,
@@ -67,5 +72,9 @@ export class FakeHumanChannel extends HumanChannel {
 
   override settle(chat: string, key: string, approved: boolean | null): void {
     this.settled.push([chat, key, approved]);
+  }
+
+  override delivered(chat: string, id: string): void {
+    this.read.push([chat, id]);
   }
 }

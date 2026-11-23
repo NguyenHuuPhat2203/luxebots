@@ -93,6 +93,7 @@ const NOTES = {
   sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
   cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
   follow_ups: (r) => named("follow_ups", r.follow_ups !== null),
+  on_delivered: null, // named with `follow_ups`: Codex reads no message typed meanwhile, so a steer waits for the next turn
   before_write: (r) => named("before_write", r.before_write !== null),
   before_stop: (r) => named("before_stop", r.before_stop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),

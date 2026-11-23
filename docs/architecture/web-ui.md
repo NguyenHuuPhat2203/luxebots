@@ -232,11 +232,13 @@ Một chỗ cho mọi thứ đang muốn con người, dù đang mở chat nào.
 
 (2026-11-23; `src/ui/routes/chat.ts`, kiểu ở `src/wire.ts`; test `tests/chat_ui.server.test.ts`.)
 
-- `POST /api/lobby/stop {chat}` → `{stopped}`: `Lobby.stop(chat)`; chat lạ rơi về `""` như `POST /api/lobby`.
+- `POST /api/lobby/stop {chat}` → `{stopped, back}` (`StopBody` của `wire.ts`): `Lobby.stop(chat)`; chat lạ rơi về `""` như `POST /api/lobby`. `back: {id, text}[]` là các tin steer chưa được báo là đã đọc, trả lại cho ô soạn thay vì mất; chúng không chạy thành lượt mới.
 - `GET /api/chats`: mỗi dòng có thêm `running` (một lượt của chat chạy hay đang xếp hàng; route điền từ `Lobby.running`).
-- `POST /api/lobby` nhận thêm `images: [{media_type, data, name}]`: tối đa 4 ảnh, mỗi ảnh tối đa 5 MB sau khi giải base64, png, jpeg, gif hay webp; sai thì 400, quá 5 MB thì 413; kèm lệnh `/` thì 400 ("a command takes no image"). Tin có ảnh không bao giờ `tell` (chỉ chữ được lái): nó là lượt kế tiếp.
+- `POST /api/lobby` nhận thêm `images: [{media_type, data, name}]`: tối đa 4 ảnh, mỗi ảnh tối đa 5 MB sau khi giải base64, png, jpeg, gif hay webp; sai thì 400, quá 5 MB thì 413; kèm lệnh `/` thì 400 ("a command takes no image"). Tin có ảnh được lái như tin chữ (`kind: "steer"`).
+- `POST /api/lobby` nhận thêm `kind: "steer" | "follow_up"` (mặc định `steer`, giá trị khác thì 400) và `id: string` do client đặt (rỗng thì server tự đặt). `steer`: vào lượt đang chạy (có ảnh), chat không có lượt chạy thì thành lượt mới; `follow_up` luôn là lượt mới chạy sau lượt hiện tại, không đụng tới tool call đang chờ. Lệnh `/` (kể cả `/steer <text>`) bỏ qua `kind` và `id`. Chi tiết và tín hiệu `delivered` ở "Lái khi đang làm" trong [agents.md](agents.md).
+- `POST /api/lobby/withdraw {chat, id}` → `{removed}` (`WithdrawBody` của `wire.ts`): rút tin steer mà luồng của developer chưa lấy; `false` khi nó đã lấy hay không có tin đó (thẻ vẫn chờ `delivered`).
 - `GET /api/files?q=` → tối đa 30 đường dẫn file của repo (`searchFiles` trong `repo.ts`): các chữ của `q` theo thứ tự, không phân biệt hoa thường; tên file chứa `q` đứng trước, rồi theo thứ tự đường dẫn; `[]` khi repo không phải git.
-- Tin kênh `turn` `{type: "turn", feature_id, running, ended?}` (live, không ghi log, `Lines` bỏ qua); tin `human` mang thêm `images?: number` (số ảnh đi kèm, chỉ khi lớn hơn 0; `POST /api/lobby` truyền `images.length`); mọi `trace` có `at`; `result` có `context_window` (chỉ Claude).
+- Tin kênh `turn` `{type: "turn", feature_id, running, ended?}` (live, không ghi log, `Lines` bỏ qua); tin `human` mang thêm `images?: number` (số ảnh đi kèm, chỉ khi lớn hơn 0; `POST /api/lobby` truyền `images.length`) và `client?: string` (`id` mà web đặt cho tin); tin `delivered` `{type: "delivered", feature_id: chat, client}` (live, không ghi log, `Lines` bỏ qua) báo developer đã đọc tin steer mang `client` đó; mọi `trace` có `at`; `result` có `context_window` (chỉ Claude).
 
 ## CSS
 
