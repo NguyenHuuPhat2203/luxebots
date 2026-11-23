@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atWord, checkImage, MAX_IMAGE_BYTES, replaceAt, stepHistory } from "../web/src/compose.ts";
+import {
+  atWord,
+  checkImage,
+  keepClosed,
+  MAX_IMAGE_BYTES,
+  replaceAt,
+  stepHistory,
+} from "../web/src/compose.ts";
 
 test("test_history_walks_back_to_older_and_forward_to_the_empty_input", () => {
   const h = ["one", "two", "three"];
@@ -40,4 +47,11 @@ test("test_image_checks_count_type_and_size", () => {
   assert.match(checkImage({ ...png, type: "image/svg+xml" }, 0) ?? "", /not a png/);
   assert.equal(checkImage({ ...png, size: MAX_IMAGE_BYTES }, 0), null);
   assert.match(checkImage({ ...png, size: MAX_IMAGE_BYTES + 1 }, 0) ?? "", /larger than 5 MB/);
+});
+
+test("test_esc_on_the_at_list_closes_only_that_word", () => {
+  assert.equal(keepClosed(4, 4), 4); // same @word: stays closed
+  assert.equal(keepClosed(4, 9), null); // another @ opens again
+  assert.equal(keepClosed(4, null), null); // text cleared or caret left
+  assert.equal(keepClosed(null, 4), null);
 });

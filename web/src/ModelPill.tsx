@@ -68,7 +68,7 @@ export default function ModelPill(p: { pick: ModelPick; onPick: (pick: ModelPick
         ref={button}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Model and effort: ${auto ? "auto" : `${labelOf(p.pick.model)} ${p.pick.effort}`}`}
+        aria-label={`Model and effort: ${auto ? "auto" : `${labelOf(p.pick.model)}, ${p.pick.effort}`}`}
         onClick={() => setOpen(!open)}
       >
         {auto ? (
@@ -76,7 +76,7 @@ export default function ModelPill(p: { pick: ModelPick; onPick: (pick: ModelPick
         ) : (
           <>
             {labelOf(p.pick.model)}
-            <span>{p.pick.effort}</span>
+            <span>· {p.pick.effort}</span>
           </>
         )}
         <Icon name="chevron-down" />

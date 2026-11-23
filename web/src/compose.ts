@@ -45,3 +45,8 @@ export function replaceAt(text: string, w: AtWord, path: string): { text: string
   const head = `${text.slice(0, w.start)}${path} `;
   return { text: head + text.slice(w.end), caret: head.length };
 }
+
+/** Whether the `@` list stays closed after Esc: only while the caret is still in the `@word` that was closed (`start`);
+ *  once it moves to another `@` or leaves it, the list may open again. */
+export const keepClosed = (closed: number | null, start: number | null) =>
+  closed !== null && closed === start ? closed : null;

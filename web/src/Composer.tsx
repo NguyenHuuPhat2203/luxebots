@@ -7,7 +7,7 @@ import {
   checkImage,
   IMAGE_LIMITS,
   IMAGE_TYPES,
-  MAX_IMAGES,
+  keepClosed,
   replaceAt,
   stepHistory,
 } from "./compose";
@@ -75,6 +75,7 @@ export default function Composer(p: {
   const [walk, setWalk] = useState<number | null>(null); // where Up/Down stands in `history`, null when not browsing
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const held = useRef(0); // images attached plus those being read: what the limit counts
   const place = useRef<number | null>(null); // the caret to set once `text` has rendered
   const palette = useId();
   const filesId = useId();
@@ -84,10 +85,15 @@ export default function Composer(p: {
   useEffect(() => onTyping(text !== ""), [text, onTyping]);
   useEffect(() => {
     if (!refill) return;
+    const el = input.current;
     setText(refill.text);
     setWalk(null);
-    place.current = refill.text.length;
-    input.current?.focus();
+    if (el && el.value === refill.text) {
+      // Same text: no render follows, so the caret moves here.
+      el.setSelectionRange(refill.text.length, refill.text.length);
+      setCaret(refill.text.length);
+    } else place.current = refill.text.length;
+    el?.focus();
   }, [refill]);
   // Grow with the text up to the CSS max-height, then scroll; put the caret where a pick or refill asked.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `text` is what changes the height
@@ -122,6 +128,8 @@ export default function Composer(p: {
       clearTimeout(t);
     };
   }, [query]);
+  const atStart = at?.start ?? null;
+  useEffect(() => setClosedAt((c) => keepClosed(c, atStart)), [atStart]);
   const fileHits = at !== null && at.start !== closedAt ? files : [];
   const isBox = (c: string): c is Box => (BOXES as readonly string[]).includes(c);
   const choose = (c: string) => {
@@ -147,30 +155,32 @@ export default function Composer(p: {
     if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
     const slash = t.startsWith("/");
     const d = { text: t, images: slash ? [] : images };
-    if (steer && p.busy && !slash) p.onSteer(d);
+    if (steer && p.busy && !slash && d.images.length === 0) p.onSteer(d);
     else p.onSend(d);
     setText("");
     setWalk(null);
     setNote("");
-    if (!slash) setImages([]);
+    setClosedAt(null);
+    if (!slash) {
+      held.current = 0;
+      setImages([]);
+    }
   };
   const add = async (list: File[]) => {
-    let have = images.length;
     let err = "";
     const ok: File[] = [];
     for (const f of list) {
-      const why = checkImage(f, have);
+      const why = checkImage(f, held.current + ok.length);
       if (why) err = why;
-      else {
-        ok.push(f);
-        have++;
-      }
+      else ok.push(f);
     }
     setNote(err);
+    held.current += ok.length; // reserved now, so a second add before these are read counts them
     try {
       const shots = await Promise.all(ok.map(readShot));
-      setImages((cur) => [...cur, ...shots].slice(0, MAX_IMAGES));
+      setImages((cur) => [...cur, ...shots]);
     } catch {
+      held.current -= ok.length;
       setNote("An image could not be read.");
     }
   };
@@ -179,16 +189,18 @@ export default function Composer(p: {
   const stop = !!p.busy && text === "";
   const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // A popover's Escape (useDismiss) already handled this key: it closed that and nothing else.
-    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       // The input owns its Escape: it closes the picker or palette, else stops the turn, and never the Settings sheet,
-      // which leaves a handled key alone.
+      // which leaves a handled key alone. It is handled during IME composition too (which only ends the composition).
+      const handled = e.defaultPrevented || e.nativeEvent.isComposing;
       e.preventDefault();
+      if (handled) return;
       if (fileHits.length > 0 && at) setClosedAt(at.start);
       else if (hits.length > 0) setText("");
       else if (p.busy) p.onStop();
       return;
     }
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
     const list = fileHits.length > 0 ? fileHits : null;
     if (list) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -311,7 +323,10 @@ export default function Composer(p: {
                 <button
                   type="button"
                   aria-label={`Remove ${s.name}`}
-                  onClick={() => setImages(images.filter((_, j) => j !== i))}
+                  onClick={() => {
+                    held.current -= 1;
+                    setImages(images.filter((_, j) => j !== i));
+                  }}
                 >
                   <Icon name="x" />
                 </button>
