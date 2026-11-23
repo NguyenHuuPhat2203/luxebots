@@ -153,7 +153,9 @@ export function verbs(ask: AskMsg): Verb[] {
 /** What a button or an option of the picker says for `verb`. */
 export function labelOf(verb: Verb, ask: AskMsg): string {
   const tool = ask.data?.tool;
-  const name = typeof tool === "string" ? tool : "tool";
+  // Discord takes 80 characters in a label, Slack 75: a long tool name must not lose the slip
+  const name =
+    typeof tool === "string" ? (tool.length > 40 ? `${tool.slice(0, 39)}…` : tool) : "tool";
   return {
     approve: "Approve",
     chat: `Approve ${name} for this chat`,

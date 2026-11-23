@@ -11,7 +11,7 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
 import type { Project } from "../src/ui/project.ts";
-import { BASH, EDIT, handApp, until } from "./hand.ts";
+import { BASH, EDIT, handApp, until, waiting } from "./hand.ts";
 import { personalApp, tmpDir } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 
@@ -847,4 +847,26 @@ test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waitin
   await dc.interact(clicking(call.buttons[0].id));
   await done.promise;
   assert.deepEqual(brain.told, [null]);
+});
+
+test("test_the_old_buttons_of_a_withdrawn_change_slip_do_not_approve_the_bigger_change_put_up_again", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(dc);
+  const [first] = slipsOf(rest);
+  brain.writes = { "b.txt": "b" };
+  await (await turn(CHAT)).promise; // the slip is withdrawn, then put up again with two files
+  await settle(dc);
+  assert.ok(slipsOf(rest).at(-1)?.text.includes("Change #1: 2 files"), posted(rest));
+  await dc.interact(clicking(first.buttons[0].id));
+  // told as answered already (the buttons go), not as a restart's slip
+  assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
+  assert.equal(waiting(p, "change").length, 1);
+  await dc.interact(clicking(slipsOf(rest).at(-1)?.buttons[0].id ?? ""));
+  await settle(dc);
+  assert.ok(posted(rest).includes("change #1 approved"), posted(rest));
 });

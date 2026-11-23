@@ -229,6 +229,10 @@ export class DiscordChat extends ChatBridge<string> {
     }
   }
 
+  protected override retired(key: string): void {
+    this.taken.add(key);
+  }
+
   /**
    * True when the slip `key` is no longer there, after the one answer that says so: `ackType` if
    * the key was answered already (7 also takes the buttons off), the restart notice if it never was.

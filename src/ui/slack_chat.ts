@@ -215,6 +215,10 @@ export class SlackChat extends ChatBridge<string> {
     if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
   }
 
+  protected override retired(key: string): void {
+    this.decided(key);
+  }
+
   /**
    * One envelope of Socket Mode, answered at once: the return value rides in the ack (a slash
    * command's private reply, a modal's field errors). The work starts here and is not waited

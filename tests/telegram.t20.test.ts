@@ -224,7 +224,8 @@ test("test_a_gate_slip_is_answered_with_its_buttons", async () => {
   const old = press("Approve"); // the slip it answered, again: told to use /approve
   old.callback_query.data = `a${"0".repeat(8)}`;
   await tg.handle(old);
-  assert.ok(bot.sent().at(-1)?.text.includes("before a restart"));
+  assert.ok(bot.sent().at(-1)?.text.includes("not waiting any more"));
+  assert.ok(!bot.sent().at(-1)?.text.includes("<feature>")); // a chat's change or tool slip has no feature to name
 });
 
 test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () => {
@@ -459,4 +460,64 @@ test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waitin
     change.buttons.map(([label]) => label),
     ["Approve", "Reject"],
   );
+});
+
+test("test_the_old_buttons_of_a_withdrawn_change_slip_do_not_approve_the_bigger_change_put_up_again", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(tg);
+  const [first] = slips(bot);
+  assert.ok(first.text.includes("Change #1: 1 file"), first.text);
+  // the next turn withdraws the slip; when it ends the same change is up again, with more in it
+  brain.writes = { "b.txt": "b" };
+  await (await turn(CHAT)).promise;
+  await settle(tg);
+  assert.ok(slips(bot).at(-1)?.text.includes("Change #1: 2 files"), told(bot));
+  await tg.handle(pressing(first.buttons[0][1])); // Approve, on the slip that showed one file
+  await settle(tg);
+  assert.ok(told(bot).includes("not waiting any more"), told(bot));
+  assert.equal(waiting(p, "change").length, 1); // the change nobody saw is still open
+  await tg.handle(pressing(slips(bot).at(-1)?.buttons[0][1] ?? "")); // the slip that shows both
+  await settle(tg);
+  assert.ok(told(bot).includes("change #1 approved"), told(bot));
+});
+
+test("test_a_reject_reason_waiting_for_a_withdrawn_change_slip_is_not_spent_on_the_bigger_change", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(tg);
+  await tg.handle(pressing(slips(bot)[0].buttons[1][1])); // Reject: the next message is its reason
+  brain.writes = { "b.txt": "b" };
+  await (await turn(CHAT)).promise; // a new turn: the slip is withdrawn and put up again
+  await settle(tg);
+  await tg.handle(msg(ME, "and add tests"));
+  await until(() => brain.asked.length === 3);
+  assert.ok(brain.asked[2]?.includes("and add tests"), brain.asked.join("\n")); // an ordinary message, a turn
+  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "new"); // nothing was put back
+  assert.equal(waiting(p, "change").length, 1);
+});
+
+test("test_a_button_that_is_none_of_ours_does_not_use_up_the_slip", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(tg);
+  const [change] = slips(bot);
+  const sent = bot.sent().length;
+  await tg.handle(pressing(`x${change.buttons[0][1].slice(1)}`)); // a letter no button has
+  assert.equal(bot.sent().length, sent);
+  await tg.handle(pressing(change.buttons[0][1]));
+  await settle(tg);
+  assert.ok(told(bot).includes("change #1 approved"), told(bot));
 });

@@ -526,6 +526,9 @@ export abstract class ChatBridge<Id extends string | number> {
     return slip;
   }
 
+  /** The slip `key` was sent and is no longer there to answer (it was answered elsewhere or withdrawn): a late press is not a restart's. */
+  protected retired(_key: string): void {}
+
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
   protected expectReason(chat: string, p: Project, ask: AskMsg): void {
     this.rejecting.set(chat, [p, ask]);
@@ -638,7 +641,18 @@ export abstract class ChatBridge<Id extends string | number> {
     const line = out.lines.call(msg);
     if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
     if (msg.type === "decision") {
-      out.slips = out.slips.filter(([, a]) => a.feature_id !== fid || a.key !== msg.key);
+      // answered elsewhere, or withdrawn (a new turn): the buttons of a slip already sent must not answer
+      // what the lobby may put up again under the same key, and a Reject reason waiting for it goes nowhere
+      const same = (a: AskMsg) => a.feature_id === fid && a.key === msg.key;
+      out.slips = out.slips.filter(([, a]) => !same(a));
+      for (const [key, [q, , a]] of [...this.slips]) {
+        if (q === p && same(a)) {
+          this.slips.delete(key);
+          this.retired(key);
+        }
+      }
+      const r = this.rejecting.get(chat);
+      if (r !== undefined && r[0] === p && same(r[1])) this.rejecting.delete(chat);
     }
     for (const ask of out.lines.takeAsks()) {
       // a slip put up again replaces the one still waiting to go out

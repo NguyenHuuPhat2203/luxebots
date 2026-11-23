@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Lines } from "../src/ui/lines.ts";
+import { pickedVerb } from "../src/ui/editor_gates.ts";
+import { Lines, labelOf } from "../src/ui/lines.ts";
 import type { AskMsg, ChannelMsg } from "../src/wire.ts";
 
 const ask = (fid: string, gate = "spec"): AskMsg => ({
@@ -120,4 +121,12 @@ test("test_a_slip_answered_before_the_picker_took_it_is_not_put", () => {
     approved: true,
   });
   assert.deepEqual(lines.takeAsks(), [CHANGE]);
+});
+
+test("test_a_long_tool_name_is_cut_in_the_button_so_the_apps_do_not_refuse_the_slip", () => {
+  const long = { ...TOOL, data: { tool: `mcp__${"x".repeat(100)}`, tier: "exec", detail: "d" } };
+  const label = labelOf("chat", long);
+  assert.ok(label.length <= 70 && label.startsWith("Approve mcp__xxx"), label); // Discord 80, Slack 75
+  assert.equal(pickedVerb(long, label), "chat"); // the picker reads the cut label back
+  assert.equal(labelOf("chat", TOOL), "Approve Bash for this chat");
 });

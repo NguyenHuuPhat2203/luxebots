@@ -16,10 +16,12 @@ import { abortable, isAbort, sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
-import { ChatBridge, type Choice, DIGITS, type Hub, RESTART, verbOf } from "./chat_bridge.ts";
+import { ChatBridge, type Choice, DIGITS, type Hub, verbOf } from "./chat_bridge.ts";
 
 const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
+/** What a button of a slip that is gone is answered with: answered elsewhere, withdrawn, or from before a restart. */
+const STALE = "that slip is not waiting any more; /approve or /reject answers what waits now";
 
 /** What the bridge needs of the Bot API client (tests pass a fake). */
 export interface BotApi {
@@ -181,6 +183,8 @@ export class TelegramChat extends ChatBridge<number> {
     const msg: Partial<TMessage> = cb.message || {};
     await this.call("answerCallbackQuery", 30, { callback_query_id: cb.id });
     if (!this.allowed(cb.from.id)) return;
+    const verb = verbOf(data);
+    if (verb === null) return; // no button of ours: the slip is not used up
     const slip = this.takeSlip(data.slice(1));
     if (msg.chat) {
       // the buttons go: one answer per slip
@@ -198,14 +202,12 @@ export class TelegramChat extends ChatBridge<number> {
       if (msg.chat) {
         await this.call("sendMessage", 30, {
           chat_id: msg.chat.id,
-          text: RESTART,
+          text: STALE,
         });
       }
       return;
     }
     const [p, chat, ask] = slip;
-    const verb = verbOf(data);
-    if (verb === null) return;
     if (verb !== "reject") {
       await this.decide(p, chat, ask, verb);
       return;
