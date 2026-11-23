@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { BotFile, type Hub } from "../src/ui/chat_bridge.ts";
 import { TelegramChat } from "../src/ui/telegram_chat.ts";
+import type { ChannelMsg } from "../src/wire.ts";
 import { NullBridge, tmpDir } from "./helpers.ts";
 
 const hub = (command: Hub["command"] = async () => {}): Hub => ({
@@ -186,8 +187,20 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
     }
   }
   const bridge = new Peek(tmpDir(), hub());
-  assert.equal(bridge.outOf("c").lines.root, ""); // a report reached the user first: no repo yet
-  assert.equal(bridge.outOf("c", "/repo-a").lines.root, "/repo-a"); // their first message
-  assert.equal(bridge.outOf("c").lines.root, "/repo-a"); // a digest: the repo stays
-  assert.equal(bridge.outOf("c", "/repo-b").lines.root, "/repo-b"); // `/repo` switched the project
+  const [a, b] = [path.resolve("repo-a"), path.resolve("repo-b")];
+  const file = path.join(a, "web", "x.ts");
+  /** The line chat `c` shows for a Read of `file`, through its outbox after `root` is passed (or not). */
+  const read = (root?: string): string => {
+    const lines = bridge.outOf("c", root).lines;
+    const tr = (k: Record<string, unknown>) =>
+      ({ type: "trace", feature_id: "c", role: "software-engineer", ...k }) as ChannelMsg;
+    lines.call(tr({ kind: "tool_use", tool: "Read", call: "r", input: { file_path: file } }));
+    return (
+      lines.call(tr({ kind: "tool_result", call: "r", text: "", input: { lines: 1 } })) ?? ""
+    ).trim();
+  };
+  assert.equal(read(), `\`[+] Read ${file} - 1 lines\``); // a report reached the user first: no repo yet
+  assert.equal(read(a), "`[+] Read web/x.ts - 1 lines`"); // their first message
+  assert.equal(read(), "`[+] Read web/x.ts - 1 lines`"); // a digest: the repo stays
+  assert.equal(read(b), `\`[+] Read ${file} - 1 lines\``); // `/repo` switched the project: the file is outside it
 });

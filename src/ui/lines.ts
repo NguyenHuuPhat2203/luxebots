@@ -177,8 +177,8 @@ export class Lines {
   readonly chat: string;
   readonly box: boolean;
   readonly drawn: ReadonlySet<string>;
-  /** The repo: a path inside it is written from there (set again whenever the project is known). */
-  root: string;
+  /** The repo: a path inside it is written from there (`inRepo` sets it again whenever the project is known). */
+  private root: string;
   private readonly pending: Calls["pending"];
   private readonly skipped: Calls["skipped"];
   private readonly tasks: Calls["tasks"];
@@ -212,6 +212,11 @@ export class Lines {
   /** The features it follows. */
   get fids(): ReadonlySet<string> {
     return this.followed;
+  }
+
+  /** The chat is in `root` now: the bridge says so with each message (`/repo` switches it). */
+  inRepo(root: string): void {
+    this.root = root;
   }
 
   /** The last result cost the chat's agent reported (tokens, for the editor). */

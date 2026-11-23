@@ -533,7 +533,7 @@ export abstract class ChatBridge<Id extends string | number> {
       };
       this.outs.set(chat, out);
     }
-    if (root !== undefined) out.lines.root = root; // the project in view now (`/repo` switches it)
+    if (root !== undefined) out.lines.inRepo(root); // the project in view now (`/repo` switches it)
     return out;
   }
 

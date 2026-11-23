@@ -49,7 +49,7 @@ import {
 import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
-import { reader } from "./widgets.ts";
+import { type OutputReader, reader } from "./widgets.ts";
 import type { JobMsg, JobView } from "./wire.ts";
 
 /**
@@ -283,41 +283,67 @@ export type JobUpdate = Omit<JobMsg, "type" | "feature_id" | "id">;
 const JOB_EVERY_S = 1; // a running check says its view changed at most this often
 
 /** One check as a job: `running` once, `update` as its output grows, then `end` with its last word. */
-function job(name: string, command: string, report: (j: JobUpdate) => void) {
-  const out = reader(command);
-  const id = randomUUID();
-  const started = unixNow();
-  let said = "";
-  let at = Number.NEGATIVE_INFINITY;
-  let open = false; // the output so far ends in the middle of a line
-  const tell = (status: JobUpdate["status"], view: JobView | null): void => {
+class CheckJob {
+  private readonly name: string;
+  private readonly report: (j: JobUpdate) => void;
+  private readonly out: OutputReader;
+  private readonly id = randomUUID();
+  private readonly started = unixNow();
+  private said = "";
+  private at = Number.NEGATIVE_INFINITY;
+  private open = false; // the output so far ends in the middle of a line
+
+  constructor(name: string, command: string, report: (j: JobUpdate) => void) {
+    this.name = name;
+    this.report = report;
+    this.out = reader(command);
+  }
+
+  start(): void {
+    this.tell("running", this.out.view());
+  }
+
+  /**
+   * What the output printed since the last call ("": a tick, nothing new: a held-back change may go now).
+   * Bound, so `exec` takes it as its `onOutput`.
+   */
+  readonly update = (text: string): void => {
+    if (text !== "") {
+      this.out.feed(text);
+      this.open = !text.endsWith("\n");
+    }
+    const view = this.out.view();
+    if (JSON.stringify(view) !== this.said && performance.now() / 1000 - this.at >= JOB_EVERY_S) {
+      this.tell("running", view);
+    }
+  };
+
+  /** It was not run: it passed on these same files, so there is nothing of its output to show. */
+  reused(): void {
+    this.tell("done", { stage: "not run again" });
+  }
+
+  /** Its output has ended: a last line with no newline counts too. */
+  end(status: JobUpdate["status"], stage?: string): void {
+    if (this.open) this.out.feed("\n");
+    const view = this.out.view();
+    this.tell(status, stage === undefined ? view : { ...view, stage });
+  }
+
+  private tell(status: JobUpdate["status"], view: JobView | null): void {
     const ended = status === "running" ? {} : { ended: unixNow() };
-    report({ job: id, kind: "check", label: name, status, started, ...ended, view });
-    said = JSON.stringify(view);
-    at = performance.now() / 1000;
-  };
-  return {
-    start: () => tell("running", out.view()),
-    /** what the output printed since the last call ("": a tick, nothing new: a held-back change may go now) */
-    update(text: string) {
-      if (text !== "") {
-        out.feed(text);
-        open = !text.endsWith("\n");
-      }
-      const view = out.view();
-      if (JSON.stringify(view) !== said && performance.now() / 1000 - at >= JOB_EVERY_S) {
-        tell("running", view);
-      }
-    },
-    /** it was not run: it passed on these same files, so there is nothing of its output to show */
-    reused: () => tell("done", { stage: "not run again" }),
-    /** its output has ended: a last line with no newline counts too */
-    end(status: JobUpdate["status"], stage?: string) {
-      if (open) out.feed("\n");
-      const view = out.view();
-      tell(status, stage === undefined ? view : { ...view, stage });
-    },
-  };
+    this.report({
+      job: this.id,
+      kind: "check",
+      label: this.name,
+      status,
+      started: this.started,
+      ...ended,
+      view,
+    });
+    this.said = JSON.stringify(view);
+    this.at = performance.now() / 1000;
+  }
 }
 
 /**
@@ -343,7 +369,7 @@ export async function run(
     const key = JSON.stringify([path.resolve(repo), name, argv]);
     const hit = passed.get(key);
     const now = performance.now() / 1000;
-    const tracked = report ? job(name, argv.join(" "), report) : null;
+    const tracked = report ? new CheckJob(name, argv.join(" "), report) : null;
     if (before && hit && hit[0] === before && now - hit[1] < REUSE_S) {
       const said = `${hit[2]}\n(not run again: it passed on these same files)`;
       out.push({ name, ok: true, output: said.slice(-OK_TAIL), reused: true });

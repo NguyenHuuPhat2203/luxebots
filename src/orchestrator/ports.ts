@@ -24,9 +24,9 @@ export abstract class HumanChannel {
 }
 
 export class FakeHumanChannel extends HumanChannel {
-  asked: [string, Gate, string | null][] = [];
-  notices: [string, string][] = [];
-  texts: string[] = [];
+  readonly asked: [string, Gate, string | null][] = [];
+  readonly notices: [string, string][] = [];
+  readonly texts: string[] = [];
 
   override async ask(
     feature_id: string,

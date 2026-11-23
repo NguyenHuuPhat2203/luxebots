@@ -389,7 +389,7 @@ export class Budget {
   }
 
   /** PostToolUse. `agent_id` marks a subagent's call; StructuredOutput is the end. */
-  hook: HookCallback = async (input) => {
+  readonly hook: HookCallback = async (input) => {
     if (
       input.hook_event_name !== "PostToolUse" ||
       this.told ||
@@ -429,7 +429,7 @@ export class Crew {
     return this.changed;
   }
 
-  tool: HookCallback = async (input) => {
+  readonly tool: HookCallback = async (input) => {
     if (input.hook_event_name === "PostToolUse" && input.agent_id === undefined) {
       const name = unprefixed(input.tool_name);
       const args = inputOf(input.tool_input);
@@ -444,7 +444,7 @@ export class Crew {
     return {};
   };
 
-  stop = async (): Promise<HookJSONOutput> => {
+  readonly stop = async (): Promise<HookJSONOutput> => {
     const missing = this.names.filter((n) => !this.spawned.has(n));
     if (!(this.changed && missing.length > 0) || this.told) return {};
     this.told = true;
