@@ -299,7 +299,7 @@ export class Stage {
     this.last = now;
     for (const [id, f] of this.figures) {
       this.tickLabel(f);
-      f.chibi.grow = Math.max(0, Math.min(1, (door.x - f.chibi.group.position.x) / 2)); // a visitor comes into being on the garden path
+      f.chibi.grow = Math.max(0, Math.min(1, (door.x - f.chibi.group.position.x) / 2)); // a visitor comes into being as it steps out of the lift hut
       if (f.chibi.update(dt)) continue; // still walking: nothing else advances
       const queued = f.steps.length === 0 ? f.queue.shift() : undefined;
       if (queued) {
