@@ -1,9 +1,29 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { CommandRow } from "../../src/wire.ts";
 import { call } from "./api";
 import CommandBox, { BOXES, type Box, type Waiting } from "./CommandBox";
-import type { CommandRow } from "../../src/wire.ts";
-import { EFFORTS, MODELS, type ModelPick, OPENS, type Opens } from "./types";
+import {
+  atWord,
+  checkImage,
+  IMAGE_LIMITS,
+  IMAGE_TYPES,
+  MAX_IMAGES,
+  replaceAt,
+  stepHistory,
+} from "./compose";
+import FilePicker from "./FilePicker";
+import Icon from "./Icon";
+import ModelPill from "./ModelPill";
+import { type ModelPick, OPENS, type Opens } from "./types";
 import "./composer.css";
+
+/** An image the person attached: `data` is base64 without the `data:` prefix. */
+export type Shot = {
+  media_type: (typeof IMAGE_TYPES)[number];
+  data: string;
+  name: string;
+};
+export type Draft = { text: string; images: Shot[] };
 
 /** The table, or nothing when the server does not answer (the next `/` asks again). */
 const loadCommands = async (set: (rows: CommandRow[]) => void) => {
@@ -11,30 +31,98 @@ const loadCommands = async (set: (rows: CommandRow[]) => void) => {
   if (r.ok) set(r.body);
 };
 
+const readShot = (f: File) =>
+  new Promise<Shot>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () =>
+      resolve({
+        media_type: f.type as Shot["media_type"],
+        data: String(r.result).replace(/^data:[^,]*,/, ""),
+        name: f.name,
+      });
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(f);
+  });
+
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
  *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
- *  `onOpen` (with the bare line, which App sends when that UI is not on offer), from Enter and from the palette alike. */
+ *  `onOpen` (with the bare line, which App sends when that UI is not on offer), from Enter and from the palette alike.
+ *  `@` opens the workspace's files; images come in by paste, drop or `+`. */
 export default function Composer(p: {
   features: string[];
   waiting: Waiting[];
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
-  onSend: (text: string) => void;
+  busy: boolean; // the open chat's turn runs: Stop shows, Enter queues (App decides)
+  history: readonly string[]; // this chat's sent lines, oldest first (Up/Down in an empty input)
+  refill: { text: string; n: number } | null; // App puts a queued card's text back (Edit); a new `n` each time
+  onSend: (d: Draft) => void; // Enter (Ctrl/Cmd+Enter when not busy); `/` lines too, always with images []
+  onSteer: (d: Draft) => void; // Ctrl/Cmd+Enter while busy: into the running turn now
+  onStop: () => void; // Esc (nothing open) or the Stop button, while busy
   onOpen: (ui: Opens, text: string) => void;
-  onBusy: (busy: boolean) => void; // whether there is text in the input (a gate that opens then leaves the focus alone)
+  onTyping: (typing: boolean) => void; // there is text in the input (was onBusy)
 }) {
   const [text, setText] = useState("");
+  const [caret, setCaret] = useState(0);
   const [cur, setCur] = useState(0);
   const [box, setBox] = useState<Box | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const [images, setImages] = useState<Shot[]>([]);
+  const [note, setNote] = useState("");
+  const [over, setOver] = useState(false);
+  const [files, setFiles] = useState<string[]>([]);
+  const [fcur, setFcur] = useState(0);
+  const [closedAt, setClosedAt] = useState<number | null>(null); // the `@` whose list Esc closed
+  const [walk, setWalk] = useState<number | null>(null); // where Up/Down stands in `history`, null when not browsing
+  const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const place = useRef<number | null>(null); // the caret to set once `text` has rendered
   const palette = useId();
+  const filesId = useId();
   const [commands, setCommands] = useState<CommandRow[]>([]);
   useEffect(() => void loadCommands(setCommands), []);
-  const { onBusy } = p;
-  useEffect(() => onBusy(text !== ""), [text, onBusy]);
+  const { onTyping, refill } = p;
+  useEffect(() => onTyping(text !== ""), [text, onTyping]);
+  useEffect(() => {
+    if (!refill) return;
+    setText(refill.text);
+    setWalk(null);
+    place.current = refill.text.length;
+    input.current?.focus();
+  }, [refill]);
+  // Grow with the text up to the CSS max-height, then scroll; put the caret where a pick or refill asked.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` is what changes the height
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+    if (place.current !== null) {
+      el.setSelectionRange(place.current, place.current);
+      setCaret(place.current);
+      place.current = null;
+    }
+  }, [text]);
+
   // Palette: open while the text is a lone `/word` (no space yet); filtered by prefix.
-  const word = text.startsWith("/") && !text.includes(" ") ? text : null;
+  const word = text.startsWith("/") && !/\s/.test(text) ? text : null;
   const hits = word === null ? [] : commands.filter(([c]) => c.startsWith(word));
+  const at = word === null ? atWord(text, caret) : null;
+  const query = at?.query;
+  useEffect(() => {
+    if (query === undefined) return setFiles([]);
+    let stale = false;
+    const t = setTimeout(async () => {
+      const r = await call<string[]>(`/api/files?q=${encodeURIComponent(query)}`);
+      if (stale) return;
+      setFiles(r.ok ? r.body : []);
+      setFcur(0);
+    }, 120);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [query]);
+  const fileHits = at !== null && at.start !== closedAt ? files : [];
   const isBox = (c: string): c is Box => (BOXES as readonly string[]).includes(c);
   const choose = (c: string) => {
     setCur(0);
@@ -46,127 +134,263 @@ export default function Composer(p: {
       setText("");
     } else setText(c);
   };
-  const send = () => {
+  const chooseFile = (path: string) => {
+    if (!at) return;
+    const r = replaceAt(text, at, path);
+    setText(r.text);
+    place.current = r.caret;
+    input.current?.focus();
+  };
+  const send = (steer: boolean) => {
     const t = text.trim();
     if (!t) return;
     if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
-    p.onSend(t);
+    const slash = t.startsWith("/");
+    const d = { text: t, images: slash ? [] : images };
+    if (steer && p.busy && !slash) p.onSteer(d);
+    else p.onSend(d);
     setText("");
+    setWalk(null);
+    setNote("");
+    if (!slash) setImages([]);
+  };
+  const add = async (list: File[]) => {
+    let have = images.length;
+    let err = "";
+    const ok: File[] = [];
+    for (const f of list) {
+      const why = checkImage(f, have);
+      if (why) err = why;
+      else {
+        ok.push(f);
+        have++;
+      }
+    }
+    setNote(err);
+    try {
+      const shots = await Promise.all(ok.map(readShot));
+      setImages((cur) => [...cur, ...shots].slice(0, MAX_IMAGES));
+    } catch {
+      setNote("An image could not be read.");
+    }
+  };
+  const imagesOf = (l: FileList | null) =>
+    Array.from(l ?? []).filter((f) => f.type.startsWith("image/"));
+  const stop = !!p.busy && text === "";
+  const keys = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // A popover's Escape (useDismiss) already handled this key: it closed that and nothing else.
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+    if (e.key === "Escape") {
+      // The input owns its Escape: it closes the picker or palette, else stops the turn, and never the Settings sheet,
+      // which leaves a handled key alone.
+      e.preventDefault();
+      if (fileHits.length > 0 && at) setClosedAt(at.start);
+      else if (hits.length > 0) setText("");
+      else if (p.busy) p.onStop();
+      return;
+    }
+    const list = fileHits.length > 0 ? fileHits : null;
+    if (list) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setFcur((fcur + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        chooseFile(list[fcur]);
+        return;
+      }
+    }
+    if (hits.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setCur((cur + 1) % hits.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setCur((cur + hits.length - 1) % hits.length);
+        return;
+      }
+      if (e.key === "Tab" && Object.hasOwn(OPENS, hits[cur][0])) {
+        e.preventDefault();
+        setText(`${hits[cur][0]} `);
+        return;
+      } // Tab: type arguments; Enter opens the UI
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && hits[cur][0] !== text)) {
+        e.preventDefault();
+        choose(hits[cur][0]);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send(e.ctrlKey || e.metaKey);
+      return;
+    }
+    if (
+      (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+      !e.shiftKey &&
+      (text === "" || walk !== null)
+    ) {
+      const s = stepHistory(p.history, walk ?? p.history.length, e.key === "ArrowUp" ? -1 : 1);
+      if (!s) return;
+      e.preventDefault();
+      setText(s.text);
+      setWalk(s.at === p.history.length ? null : s.at);
+      place.current = s.text.length;
+    }
   };
   return (
-    <div className="composer">
-      {box && (
-        <CommandBox
-          key={box}
-          box={box}
-          features={p.features}
-          waiting={p.waiting}
-          run={p.onSend}
-          close={() => {
-            setBox(null);
-            input.current?.focus();
+    <div className="composer-wrap">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the `+` button is the keyboard way in */}
+      <div
+        className={over ? "composer over" : "composer"}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
+        }}
+        onDrop={(e) => {
+          setOver(false);
+          const dropped = imagesOf(e.dataTransfer.files);
+          if (dropped.length === 0) return;
+          e.preventDefault();
+          void add(dropped);
+        }}
+      >
+        {box && (
+          <CommandBox
+            key={box}
+            box={box}
+            features={p.features}
+            waiting={p.waiting}
+            run={(t) => p.onSend({ text: t, images: [] })}
+            close={() => {
+              setBox(null);
+              input.current?.focus();
+            }}
+          />
+        )}
+        {hits.length > 0 && (
+          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the textarea's onKeyDown moves the choice
+          <ul className="palette" role="listbox" id={palette}>
+            {hits.map(([c, args, about], i) => (
+              // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the textarea's keys choose
+              <li
+                key={c}
+                id={`${palette}-${i}`}
+                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+                role="option"
+                aria-selected={i === cur}
+                className={i === cur ? "cur" : ""}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(c);
+                }}
+              >
+                <b>{c}</b>
+                <span>{args ? `${args} · ${about}` : about}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {fileHits.length > 0 && (
+          <FilePicker id={filesId} files={fileHits} cur={fcur} pick={chooseFile} />
+        )}
+        {images.length > 0 && (
+          <ul className="thumbs">
+            {images.map((s, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the same image may be attached twice, and the list only ever drops one
+              <li key={`${s.name}-${i}`}>
+                <img src={`data:${s.media_type};base64,${s.data}`} alt={s.name} />
+                <button
+                  type="button"
+                  aria-label={`Remove ${s.name}`}
+                  onClick={() => setImages(images.filter((_, j) => j !== i))}
+                >
+                  <Icon name="x" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <textarea
+          className="req"
+          rows={1}
+          role="combobox"
+          aria-label="Message"
+          aria-autocomplete="list"
+          aria-expanded={hits.length > 0 || fileHits.length > 0}
+          aria-controls={fileHits.length > 0 ? filesId : palette}
+          aria-activedescendant={
+            fileHits.length > 0
+              ? `${filesId}-${fcur}`
+              : hits.length > 0
+                ? `${palette}-${cur}`
+                : undefined
+          }
+          ref={input}
+          value={text}
+          placeholder="Ask the team, @ for files, / for commands"
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionStart);
+            setCur(0);
+            setWalk(null);
+            if (e.target.value === "/" && commands.length === 0) loadCommands(setCommands);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onKeyDown={keys}
+          onPaste={(e) => {
+            const pasted = imagesOf(e.clipboardData.files);
+            if (pasted.length === 0) return;
+            e.preventDefault();
+            void add(pasted);
           }}
         />
+        <div className="bar">
+          <input
+            ref={picker}
+            type="file"
+            hidden
+            multiple
+            accept={IMAGE_TYPES.join(",")}
+            onChange={(e) => {
+              void add(imagesOf(e.target.files));
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="ghost tool"
+            aria-label="Attach images"
+            title={IMAGE_LIMITS}
+            onClick={() => picker.current?.click()}
+          >
+            <Icon name="plus" />
+          </button>
+          <ModelPill pick={p.pick} onPick={p.onPick} />
+          <button
+            type="button"
+            className={stop ? "round stop" : "round"}
+            aria-label={stop ? "Stop" : "Send"}
+            disabled={!stop && text.trim() === ""}
+            onClick={() => (stop ? p.onStop() : send(false))}
+          >
+            <Icon name={stop ? "square" : "arrow-up"} />
+          </button>
+        </div>
+      </div>
+      {(note || images.length > 0) && (
+        <p className="note" role={note ? "alert" : undefined}>
+          {note || IMAGE_LIMITS}
+        </p>
       )}
-      {hits.length > 0 && (
-        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the input's onKeyDown moves the choice
-        <ul className="palette" role="listbox" id={palette}>
-          {hits.map(([c, args, about], i) => (
-            // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the input's keys choose
-            <li
-              key={c}
-              id={`${palette}-${i}`}
-              // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
-              role="option"
-              aria-selected={i === cur}
-              className={i === cur ? "cur" : ""}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                choose(c);
-              }}
-            >
-              <b>{c}</b>
-              <span>{args ? `${args} · ${about}` : about}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <select
-        className="role-pick"
-        aria-label="Model"
-        value={p.pick.model}
-        onChange={(e) => p.onPick({ ...p.pick, model: e.target.value })}
-      >
-        <option value="auto">auto</option>
-        {MODELS.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-      <select
-        className="role-pick"
-        aria-label="Effort"
-        value={p.pick.effort}
-        onChange={(e) => p.onPick({ ...p.pick, effort: e.target.value })}
-      >
-        {EFFORTS.map((e) => (
-          <option key={e} value={e}>
-            {e}
-          </option>
-        ))}
-      </select>
-      <input
-        className="req"
-        role="combobox"
-        aria-label="Message"
-        aria-autocomplete="list"
-        aria-expanded={hits.length > 0}
-        aria-controls={palette}
-        aria-activedescendant={hits.length > 0 ? `${palette}-${cur}` : undefined}
-        ref={input}
-        value={text}
-        placeholder="Ask the team, or type / for commands"
-        onChange={(e) => {
-          setText(e.target.value);
-          setCur(0);
-          if (e.target.value === "/" && commands.length === 0) loadCommands(setCommands);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            // The input owns its Escape: it closes the palette and never the Settings sheet, which leaves a handled key alone.
-            e.preventDefault();
-            if (hits.length > 0) setText("");
-            return;
-          }
-          if (hits.length > 0) {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setCur((cur + 1) % hits.length);
-              return;
-            }
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setCur((cur + hits.length - 1) % hits.length);
-              return;
-            }
-            if (e.key === "Tab" && Object.hasOwn(OPENS, hits[cur][0])) {
-              e.preventDefault();
-              setText(`${hits[cur][0]} `);
-              return;
-            } // Tab: type arguments; Enter opens the UI
-            if (e.key === "Tab" || (e.key === "Enter" && hits[cur][0] !== text)) {
-              e.preventDefault();
-              choose(hits[cur][0]);
-              return;
-            }
-          }
-          if (e.key === "Enter") send();
-        }}
-      />
-      <button type="button" onClick={send}>
-        Send
-      </button>
     </div>
   );
 }

@@ -1,18 +1,42 @@
-/* composer: Orca's box (radius 14, a faint fill, a hairline border), the input above, the pickers and Send below it */
-.composer { position: relative; display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; margin: 0 var(--s-3) var(--s-3); padding: 6px; border: 1px solid var(--border); border-radius: var(--r-lg); background: color-mix(in srgb, var(--fg) 4%, transparent); transition: border-color var(--m-in) var(--m-ease); }
-.composer:focus-within { border-color: var(--accent-ink); }
-.composer > button { flex: none; height: 28px; padding: 0 var(--s-3); border-radius: 999px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-@media (hover: hover) {
-  .composer > button:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 12%, var(--accent)); border-color: transparent; }
-}
-.composer .req { flex: 1 1 100%; order: -1; height: auto; min-height: 36px; padding: 8px; border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-prose)/20px var(--sans); }
+/* composer: Orca's box (radius 14, a faint fill, a hairline border): thumbnails, the textarea, then the bar (attach, model pill, the round button) */
+.composer-wrap { margin: 0 var(--s-3) var(--s-3); }
+.composer-wrap > .composer { margin: 0; }
+.composer { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-lg); background: color-mix(in srgb, var(--fg) 4%, transparent); transition: border-color var(--m-in) var(--m-ease); }
+.composer:focus-within, .composer.over { border-color: var(--accent-ink); }
+.composer .req { order: 1; width: 100%; box-sizing: border-box; min-height: 36px; max-height: 40vh; padding: 8px; border: 0; border-radius: var(--r-sm); background: transparent; resize: none; overflow-y: auto; font: var(--t-prose)/22px var(--sans); }
 .composer .req:focus { box-shadow: none; }
-.composer .role-pick { flex: 1; height: 28px; padding: 0 var(--s-2); border-color: transparent; background: transparent; cursor: pointer; font: var(--t-label) var(--sans); color: var(--muted); }
-.composer .role-pick:hover { background: var(--pill-bg); }
+.composer .req::placeholder { color: var(--muted); }
+.thumbs { order: 0; display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0; padding: 2px 2px var(--s-1); list-style: none; }
+.thumbs li { position: relative; width: 48px; height: 48px; }
+.thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: var(--r-sm); border: 1px solid var(--border2); }
+.thumbs button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); font-size: 12px; }
+.thumbs button:hover:not(:disabled) { color: var(--fg); }
+.bar { order: 2; display: flex; align-items: center; gap: var(--s-1); }
+.bar .tool { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; font-size: 16px; }
+.model-pill { position: relative; flex: 1; min-width: 0; }
+.model-pill .pill { height: 28px; padding: 0 var(--s-2); font: var(--t-label) var(--sans); }
+.model-pill .pill span { color: var(--dim); }
+.model-pill .pill:hover:not(:disabled), .model-pill .pill[aria-expanded=true] { background: var(--pill-bg); }
+.pill-pop { position: absolute; left: 0; bottom: calc(100% + var(--s-1)); z-index: 3; display: flex; gap: var(--s-3); padding: var(--s-2); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); font-size: var(--t-label); }
+.pill-pop [role=radiogroup] { display: flex; flex-direction: column; gap: 2px; min-width: 120px; }
+.pill-title { padding: 2px var(--s-2); font: var(--t-meta) var(--sans); color: var(--muted); }
+.pill-pop button { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-label) var(--sans); color: var(--fg); text-align: left; }
+.pill-pop button[aria-checked=true] { background: var(--pill-bg); }
+.round { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 999px; font-size: 16px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.round.stop { background: var(--pill-bg); border-color: var(--border2); color: var(--fg); }
+@media (hover: hover) {
+  .round:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 12%, var(--accent)); border-color: transparent; }
+  .round.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 12%, var(--pill-bg)); border-color: var(--border2); }
+}
+.note { margin: var(--s-1) var(--s-2) 0; font: var(--t-meta) var(--sans); color: var(--muted); }
+.note[role=alert] { color: var(--danger); }
 .palette { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-1)); margin: 0; padding: var(--s-1); list-style: none; background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); max-height: 50vh; overflow-y: auto; font-size: var(--t-label); }
 .palette li, .picks li { display: flex; gap: var(--s-3); align-items: baseline; padding: 6px var(--s-2); border-radius: var(--r-sm); cursor: pointer; }
 .palette li b, .picks li b { font: 500 var(--t-label) var(--mono); color: var(--fg); white-space: nowrap; }
 .palette li span, .picks li span { color: var(--muted); }
+.palette.files li { align-items: center; }
+.palette.files li b { overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.palette.files li > i { color: var(--muted); }
 .palette li.cur, .palette li:hover, .picks li.cur { background: var(--pill-bg); }
 .cmdbox { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-1)); z-index: 2; padding: var(--s-2); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); font-size: var(--t-label); outline: none; }
 .cmdbox .head { display: flex; flex-direction: column; gap: 2px; padding: 2px var(--s-2) var(--s-2); }
@@ -21,5 +45,5 @@
 .cmdbox p { margin: 0; padding: 6px var(--s-2); }
 .picks { margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow-y: auto; }
 .picks li i { margin-left: auto; font-style: normal; color: var(--muted); }
-.cmdbox input { width: 100%; }
+.cmdbox input { width: 100%; box-sizing: border-box; }
 .cmdbox .keys { padding: var(--s-2) var(--s-2) 0; font: var(--t-meta) var(--mono); }
