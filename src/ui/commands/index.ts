@@ -1,7 +1,7 @@
 /**
  * Slash commands typed in the chat box: harness-level, never sent to an agent as typed.
  * Each area (auth, settings, the lobby's context window, a feature's gates, the inbox, the
- * routines, the steering report and scorecard, the log and the agents' memory, the chat
+ * routines, the retro and the scorecard, the log and the agents' memory, the chat
  * apps' bots) is a `Part` that holds only what it touches; `Commands` runs one line through
  * the parts and keeps the policy that is the same for all of them.
  */
