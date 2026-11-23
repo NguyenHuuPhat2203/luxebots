@@ -662,3 +662,44 @@ test("test_a_codex_call_without_input_takes_its_target_from_the_tool_use_text", 
   ]);
   assert.equal(out, "\n`[-] Bash ls -la - exit 2 - boom`\n\n`[+] WebSearch node 24 - 300ms`\n");
 });
+
+test("test_a_turn_that_ended_without_a_result_stops_its_open_calls_once_and_not_in_the_next_turn", () => {
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "c", role: "software-engineer", ...k });
+  const turn = (running: boolean): Channel =>
+    loose({ type: "turn", feature_id: "c", running, ...(running ? {} : { ended: "stopped" }) });
+  const lines = new Lines(new Set(), "c");
+  assert.equal(show(lines, [turn(true)]), "");
+  assert.equal(
+    show(lines, [
+      tr({ kind: "tool_use", tool: "Bash", call: "k", input: { description: "Serve" } }),
+      turn(false), // /stop: no `result` came
+    ]),
+    "\n`[#] Bash Serve`\n",
+  );
+  assert.equal(
+    show(lines, [turn(true), tr({ kind: "result", text: "$0.01" }), turn(false)]),
+    "\n\n_software-engineer · $0.01_\n",
+  );
+  // another chat's turn end is not this chat's
+  show(lines, [tr({ kind: "tool_use", tool: "Read", call: "q", input: { file_path: "a" } })]);
+  assert.equal(show(lines, [loose({ type: "turn", feature_id: "other", running: false })]), "");
+});
+
+test("test_an_unseen_result_of_a_drawn_tool_prints_nothing_and_of_another_tool_its_name", () => {
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+  const lines = new Lines(new Set(), "", false, new Set(["read_file"]));
+  assert.equal(
+    show(lines, [
+      tr({ kind: "tool_result", tool: "read_file", call: "u1", text: "", input: { lines: 3 } }),
+    ]),
+    "",
+  );
+  assert.equal(
+    show(lines, [
+      tr({ kind: "tool_result", tool: "Grep", call: "u2", text: "", input: { files: 2 } }),
+    ]),
+    "\n`[+] Grep - 2 files`\n",
+  );
+});

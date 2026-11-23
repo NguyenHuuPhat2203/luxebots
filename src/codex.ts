@@ -341,6 +341,7 @@ class Run {
           newTraceEvent({
             kind: "tool_result",
             text,
+            tool: "Bash",
             input: Object.keys(input).length > 0 ? input : null,
             call,
           }),
@@ -354,9 +355,11 @@ class Run {
       const failed = item.error != null;
       const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
       const input = { ...(failed ? { is_error: true } : {}), ...took(), ...clip };
-      this.trace(newTraceEvent({ kind: "tool_result", text, input, call }));
+      const tool = `${item.server}.${item.tool}`;
+      this.trace(newTraceEvent({ kind: "tool_result", text, input, call, tool }));
     } else if ((kind === "web_search" || kind === "file_change") && completed) {
-      this.trace(newTraceEvent({ kind: "tool_result", text: "", input: took(), call }));
+      const tool = kind === "web_search" ? "WebSearch" : "FileChange";
+      this.trace(newTraceEvent({ kind: "tool_result", text: "", input: took(), call, tool }));
     } else if (!completed) {
       if (kind === "mcp_tool_call") {
         const tool = `${item.server}.${item.tool}`;

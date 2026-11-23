@@ -813,7 +813,7 @@ function traceUser(
   if (patch !== null) {
     let call: string | null = null;
     for (const block of blocks) if (block.type === "tool_result") call ??= block.tool_use_id;
-    const { duration_ms } = finished(run, call);
+    const { tool, duration_ms } = finished(run, call);
     const { text, ...cut } = clipText(patch.text, "head", DIFF_LINES, DIFF_BYTES);
     const { file, add, del, create } = patch;
     const input = defined({
@@ -824,7 +824,7 @@ function traceUser(
       ...cut,
       duration_ms,
     });
-    trace(newTraceEvent({ kind: "diff", text, input, call, parent }));
+    trace(newTraceEvent({ kind: "diff", text, input, call, parent, tool: tool ?? null }));
     return;
   }
   // An Agent call launched in the background returns at once; its real end is a `task`.
@@ -861,6 +861,7 @@ function traceUser(
         newTraceEvent({
           kind: "tool_result",
           text,
+          tool: tool ?? null,
           input: Object.keys(input).length > 0 ? input : null,
           call,
           parent,

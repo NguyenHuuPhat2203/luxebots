@@ -107,7 +107,7 @@ test(
       [
         ["text", null, "hmm"], // its reasoning, as the thinking it is
         ["tool_use", "Bash", "ls"],
-        ["tool_result", null, "boom"],
+        ["tool_result", "Bash", "boom"],
         ["tool_use", "WebSearch", "q"],
         ["text", null, "answer"],
       ],
@@ -361,6 +361,10 @@ test(
     const results = seen.filter((e) => e.kind === "tool_result");
     assert.equal(results.length, 2); // web_search and file_change end in a result, with their time
     assert.ok(results.every((e) => typeof inp(e).duration_ms === "number"));
+    assert.deepEqual(
+      results.map((e) => e.tool),
+      ["WebSearch", "FileChange"],
+    );
     assert.deepEqual(
       results.map((e) => e.call),
       uses.slice(1, 3).map((e) => e.call),

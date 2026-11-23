@@ -252,6 +252,11 @@ export class Lines {
     if (msg.type === "trace" && own && msg.kind === "result" && (msg.parent ?? null) === null) {
       this.last = msg.input ?? {};
     }
+    if (msg.type === "turn" && own && !msg.running) {
+      // the turn is over, with or without a `result` (a stop, an abort, an error): its open calls were stopped
+      this.skipped.clear();
+      return this.stopped() || null;
+    }
     if (!(own || this.followed.has(fid)) || msg.type === "human" || LIVE.includes(msg.type)) {
       return null;
     }
@@ -309,6 +314,7 @@ export class Lines {
   private finished(msg: Trace, call: string): string | null {
     if (this.skipped.delete(call)) return null;
     const seen = this.pending.get(call);
+    if (!seen && this.drawn.has(msg.tool ?? "")) return null; // the editor drew it; this request never read its start
     const { tool, args, text } = seen ?? { tool: msg.tool ?? "tool", args: {}, text: "" }; // its start may be unseen
     this.pending.delete(call);
     const r = (msg.input ?? {}) as TraceInput; // a `rate_limit` line is not a call's

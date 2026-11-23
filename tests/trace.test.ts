@@ -287,6 +287,7 @@ test("test_a_run_remembers_its_calls_so_a_result_knows_its_tool_and_how_long_it_
   await new ClaudeBrain({ query }).run(ask, (e) => rows.push(e));
   const done = rows.find((e) => e.kind === "tool_result");
   assert.equal(done?.call, "b1");
+  assert.equal(done?.tool, "Bash"); // a result names its tool, so a reader that missed the tool_use can still say it
   const got = (done?.input ?? {}) as Record<string, unknown>;
   assert.equal(typeof got.duration_ms, "number");
   assert.ok(done?.text.endsWith("row 60") && got.clip === "tail"); // Bash: its end
