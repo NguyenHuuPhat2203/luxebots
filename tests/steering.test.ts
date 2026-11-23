@@ -39,6 +39,11 @@ class Listener extends FakeBrain {
   /** with it, the "work" turn asks to run this command first and ends when the answer is in */
   command: string | null = null;
   answer = Promise.withResolvers<string | null>();
+  /** called just before the "work" turn ends: a steer typed at that moment */
+  beforeEnd: (() => void) | null = null;
+  /** the turn with this instruction never ends by itself; `hung` is set when it starts */
+  hangOn: string | null = null;
+  hung = new Event();
 
   private async read(request: BrainRequest, signal?: AbortSignal): Promise<void> {
     const f = await request.follow_ups?.(signal);
@@ -52,6 +57,10 @@ class Listener extends FakeBrain {
       return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
     this.requests.push(request);
     this.turns.push(request.instruction);
+    if (request.instruction === this.hangOn) {
+      this.hung.set();
+      await abortable(new Promise<never>(() => {}), signal); // until Stop
+    }
     if (request.instruction !== "work") return newBrainResult({ session_id: "s-dev", text: "ok" });
     if (this.command !== null) {
       const call = request.can_use_tool?.("Bash", { command: this.command }, signal as AbortSignal);
@@ -66,6 +75,7 @@ class Listener extends FakeBrain {
     }
     await abortable(this.release.promise, signal);
     for (let n = 0; n < this.reads; n++) await this.read(request, signal);
+    this.beforeEnd?.(); // as the developer is about to end its turn
     return newBrainResult({ session_id: "s-dev", text: "done" });
   }
 }
@@ -263,6 +273,83 @@ test("test_a_follow_up_leaves_the_waiting_tool_calls_up_and_a_steer_denies_them"
       brain.heard.map((f) => f.text),
       ["look"],
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_steer_that_arrives_as_the_turn_ends_is_exactly_one_more_turn_and_is_delivered_after_it", async () => {
+  const { brain, project, server, send, live, idle } = await env();
+  try {
+    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.release.resolve();
+    await send({ text: "work" });
+    await idle();
+    assert.deepEqual(brain.turns, ["work", "late"]); // one extra turn, not two, not none
+    assert.deepEqual(brain.heard, []); // the first run never read it
+    assert.deepEqual(await live("delivered"), [
+      { type: "delivered", feature_id: CHAT, client: "late" },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_stop_during_the_turn_a_late_steer_became_gives_it_back_unread", async () => {
+  const { brain, project, server, send, post, live, idle } = await env();
+  try {
+    brain.hangOn = "late";
+    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.release.resolve();
+    await send({ text: "work" });
+    await brain.hung.wait(); // its own turn runs, the model has not read it
+    assert.deepEqual(await live("delivered"), []); // so it is not said read
+    assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
+      stopped: true,
+      back: [{ id: "late", text: "late" }],
+    });
+    await idle();
+    assert.deepEqual(await live("delivered"), []);
+    assert.deepEqual(brain.turns, ["work", "late"]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_two_quick_steers_keep_their_order_whether_read_in_the_turn_or_drained_after_it", async () => {
+  const { brain, server, send, live, idle } = await env();
+  try {
+    brain.reads = 2;
+    await send({ text: "work" });
+    await brain.began.wait();
+    await send({ text: "one", id: "1" });
+    await send({ text: "two", id: "2" });
+    brain.release.resolve();
+    await idle();
+    assert.deepEqual(
+      brain.heard.map((f) => f.text),
+      ["one", "two"],
+    );
+    assert.deepEqual(await live("delivered"), [
+      { type: "delivered", feature_id: CHAT, client: "1" },
+      { type: "delivered", feature_id: CHAT, client: "2" },
+    ]);
+    // the turn reads none: they are drained into one more turn, in the order sent
+    brain.reads = 0;
+    brain.turns = [];
+    brain.release = Promise.withResolvers<void>();
+    brain.began = new Event();
+    await send({ text: "work" });
+    await brain.began.wait();
+    await send({ text: "three", id: "3" });
+    await send({ text: "four", id: "4" });
+    brain.release.resolve();
+    await idle();
+    assert.deepEqual(brain.turns, ["work", "three\n\nfour"]);
+    assert.deepEqual(await live("delivered"), [
+      { type: "delivered", feature_id: CHAT, client: "3" },
+      { type: "delivered", feature_id: CHAT, client: "4" },
+    ]);
   } finally {
     await server.close();
   }

@@ -321,8 +321,14 @@ export class ClaudeBrain extends Brain {
         }
         if (trace) traceMessage(message, trace, context, hidden, spent, calls);
         if (message.type === "assistant") {
-          // the model has read these follow-ups: tell their owner, once
-          for (const uuid of message.user_message_uuids ?? []) {
+          // The model has read these follow-ups: tell their owner, once. A frame that carries the
+          // list of consumed uuids (the first of a turn) says exactly which. One without it, from
+          // the main agent, comes after the model call that folded in everything pending, so
+          // what was yielded before it counts as read.
+          const listed = message.user_message_uuids;
+          const read =
+            listed ?? (message.parent_tool_use_id === null ? [...sent.keys()] : ([] as string[]));
+          for (const uuid of read) {
             const id = sent.get(uuid);
             if (id === undefined) continue;
             sent.delete(uuid);
@@ -566,7 +572,7 @@ function prompt(
   const more = request.follow_ups;
   if (request.images.length === 0 && more === null) return request.instruction;
   async function* stream(): AsyncGenerator<SDKUserMessage> {
-    yield user(blocks(request.instruction, request.images));
+    yield user(blocks(request.instruction, request.images), randomUUID()); // a uuid, so Claude Code stamps its replies with the list
     while (more !== null) {
       // Whichever wait loses is aborted: a cancelled wait for the next message takes none.
       const wait = new AbortController();

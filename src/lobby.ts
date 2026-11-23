@@ -195,6 +195,8 @@ export class Lobby {
   private readonly approvals: Approvals;
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
   private readonly listening = new Map<string, Steering>();
+  /** Steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending`. */
+  private readonly carried = new Map<string, FollowUp[]>();
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
   private readonly handles = new Map<string, Set<Handle<void>>>();
   /** Turns whose lock body began (not dropped while they waited). */
@@ -372,10 +374,11 @@ export class Lobby {
    */
   unread(chat: string): { id: string; text: string }[] {
     const s = this.listening.get(chat);
-    if (s === undefined) return [];
-    const back = [...s.pending.values()].map(({ id, text }) => ({ id, text }));
-    for (const { id } of back) s.queue.remove((f) => f.id === id);
-    s.pending.clear();
+    const held = this.carried.get(chat) ?? []; // drained into the next turn, not yet in its run
+    this.carried.delete(chat);
+    const back = [...(s?.pending.values() ?? []), ...held].map(({ id, text }) => ({ id, text }));
+    for (const { id } of back) s?.queue.remove((f) => f.id === id);
+    s?.pending.clear();
     return back;
   }
 
@@ -566,7 +569,12 @@ export class Lobby {
     const remembered = this.remembering(task, kit);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
-    const heard: Steering = { queue: new Queue<FollowUp>(), pending: new Map() };
+    const carried = this.carried.get(chat) ?? [];
+    this.carried.delete(chat);
+    const heard: Steering = {
+      queue: new Queue<FollowUp>(),
+      pending: new Map(carried.map((f) => [f.id, f])),
+    };
     try {
       this.listening.set(chat, heard);
       const beforeStop = await this.gate(task, chat, signal);
@@ -598,6 +606,8 @@ export class Lobby {
         this.failures.add(signal);
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
+      // the steers that came in as the turn before ended were this run's instruction: read now
+      for (const f of carried) if (heard.pending.delete(f.id)) this.human.delivered(chat, f.id);
     } finally {
       this.listening.delete(chat);
     }
@@ -605,8 +615,10 @@ export class Lobby {
     for (let n = heard.queue.size; n > 0; n--) left.push(await heard.queue.get());
     if (left.length > 0) {
       // told after the run had read its last message: a turn of their own, in
-      // this one, so an editor's response carries it and it keeps the chat's tools
-      for (const f of left) this.human.delivered(chat, f.id);
+      // this one, so an editor's response carries it and it keeps the chat's tools. They
+      // are that turn's `pending` until its model has read them, so a Stop in between
+      // gives them back (`unread`).
+      this.carried.set(chat, left);
       const again: Turn = {
         text: left.map((f) => f.text).join("\n\n"),
         chat,
@@ -616,7 +628,15 @@ export class Lobby {
         context: "",
         images: left.flatMap((f) => f.images),
       };
-      await this.turn(again, signal);
+      try {
+        await this.turn(again, signal);
+      } finally {
+        // no developer run took them (the router sent the turn elsewhere): it is over, they were heard
+        if (this.carried.get(chat) === left) {
+          this.carried.delete(chat);
+          if (!signal.aborted) for (const f of left) this.human.delivered(chat, f.id);
+        }
+      }
     }
   }
 

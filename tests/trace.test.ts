@@ -321,32 +321,40 @@ test("test_follow_ups_stream_in_after_the_instruction_until_the_runs_result", as
   assert.equal(heard.size, 1);
 });
 
-test("test_a_follow_up_is_delivered_when_an_assistant_message_lists_its_uuid", async () => {
+/** An assistant frame; `list`: the uuids it says were consumed (absent: the SDK stamps none); `parent`: from a subagent. */
+const frame = (id: string, opts: { list?: string[]; parent?: string } = {}) =>
+  asMessage({
+    type: "assistant",
+    message: { id, model: "m", role: "assistant", content: [] },
+    parent_tool_use_id: opts.parent ?? null,
+    uuid: `uuid-${id}`,
+    session_id: "s",
+    ...(opts.list === undefined ? {} : { user_message_uuids: opts.list }),
+  });
+
+/** A run whose stream yields the instruction and `n` follow-ups, then plays `frames(instruction uuid, follow-up uuids)`; returns what was delivered, when. */
+async function delivering(
+  steers: FollowUp[],
+  frames: (uuids: string[]) => Iterable<SDKMessage>,
+): Promise<{ delivered: string[]; sent: SDKUserMessage[]; at: string[][] }> {
   const delivered: string[] = [];
-  const seen: { uuid?: string; before: string[]; images: unknown }[] = [];
+  const at: string[][] = []; // what had been delivered when each frame was handed over
+  const sent: SDKUserMessage[] = [];
   const query = fakeQuery(async function* ({ prompt }) {
     assert.ok(typeof prompt !== "string");
     const stream = prompt[Symbol.asyncIterator]();
-    await stream.next(); // the instruction
-    const typed = (await stream.next()).value as SDKUserMessage;
-    yield assistant([{ type: "text", text: "working" }], "m1"); // has not read it yet
-    seen.push({ uuid: typed.uuid, before: [...delivered], images: typed.message.content });
-    const read = (uuids: string[]) =>
-      asMessage({
-        type: "assistant",
-        message: { id: "m2", model: "m", role: "assistant", content: [] },
-        parent_tool_use_id: null,
-        uuid: "uuid-m2",
-        session_id: "s",
-        user_message_uuids: uuids,
-      });
-    yield read([typed.uuid ?? "", "some other message"]); // read it, and one we never sent
-    yield read([typed.uuid ?? ""]); // later frames list it again: told once
+    for (let n = 0; n <= steers.length; n++) {
+      sent.push((await stream.next()).value as SDKUserMessage);
+    }
+    for (const m of frames(sent.map((s) => s.uuid ?? ""))) {
+      at.push([...delivered]);
+      yield m;
+    }
+    at.push([...delivered]);
     yield resultMessage({ total_cost_usd: 0.01, result: "done" });
   });
   const heard = new Queue<FollowUp>();
-  const png = { media_type: "image/png" as const, data: "AAAA" };
-  heard.put({ id: "note-1", text: "use the new endpoint", images: [png] });
+  for (const s of steers) heard.put(s);
   await new ClaudeBrain({ query }).run(
     newBrainRequest({
       system_prompt: "",
@@ -356,13 +364,44 @@ test("test_a_follow_up_is_delivered_when_an_assistant_message_lists_its_uuid", a
       on_delivered: (id) => void delivered.push(id),
     }),
   );
-  assert.equal(typeof seen[0]?.uuid, "string"); // the SDK is given a uuid to name it by
-  assert.deepEqual(seen[0]?.before, []);
-  assert.deepEqual(seen[0]?.images, [
+  return { delivered, sent, at };
+}
+
+test("test_a_follow_up_is_delivered_when_an_assistant_message_lists_its_uuid", async () => {
+  const png = { media_type: "image/png" as const, data: "AAAA" };
+  const { delivered, sent, at } = await delivering(
+    [{ id: "note-1", text: "use the new endpoint", images: [png] }],
+    ([instruction, steer]) => [
+      frame("m1", { list: [instruction ?? ""] }), // the turn's first frame: the instruction only
+      frame("s1", { parent: "toolu_1" }), // a subagent's, no list: says nothing of the main agent
+      frame("m2", { list: [steer ?? "", "some other message"] }), // read it, and one we never sent
+      frame("m3", { list: [steer ?? ""] }), // later frames list it again: told once
+    ],
+  );
+  assert.equal(typeof sent[0]?.uuid, "string"); // the instruction has one too, so the frames carry the list
+  assert.equal(typeof sent[1]?.uuid, "string");
+  assert.deepEqual(sent[1]?.message.content, [
     { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
     { type: "text", text: "use the new endpoint" },
   ]); // its images go with it
+  assert.deepEqual(at.slice(0, 4), [[], [], [], ["note-1"]]); // not before m2 lists it
   assert.deepEqual(delivered, ["note-1"]); // the sender's id, not the uuid, once
+});
+
+test("test_a_follow_up_is_delivered_at_the_next_main_agent_frame_when_the_sdk_stamps_no_list", async () => {
+  const { delivered, at } = await delivering(
+    [
+      { id: "a", text: "first", images: [] },
+      { id: "b", text: "second", images: [] },
+    ],
+    () => [
+      frame("s1", { parent: "toolu_1" }), // a subagent's frame is no sign the main agent read it
+      frame("m1"), // after the stream yielded them: Claude Code folded them in before this call
+      frame("m2"),
+    ],
+  );
+  assert.deepEqual(at.slice(0, 3), [[], [], ["a", "b"]]); // at m1, in the order they were sent
+  assert.deepEqual(delivered, ["a", "b"]); // once each
 });
 
 // --- TS-only seams: the SDK's shapes, the in-process MCP server, abort, env ---------------
