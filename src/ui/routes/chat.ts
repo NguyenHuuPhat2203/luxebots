@@ -80,6 +80,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     const text = body.text.trim();
     const chat = chatOf(body);
     const id = field(body, "id"); // the client's own: `delivered` names it
+    if (/\p{Cc}/u.test(id)) return sendJson(res, { error: "id has control characters" }, 400); // INSTRUCTION is `\u0000…`
     const kind = body.kind ?? "steer";
     if (kind !== "steer" && kind !== "follow_up") {
       return sendJson(res, { error: 'kind must be "steer" or "follow_up"' }, 400);

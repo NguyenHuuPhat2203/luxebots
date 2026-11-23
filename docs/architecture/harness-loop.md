@@ -119,8 +119,8 @@ Developer ở lobby cũng để lại thay đổi, và thay đổi đó có ngư
 - **Approve:** đóng thay đổi (`by: human`), bỏ bản giữ.
 - **Reject:** (1) trả file về như trước, file bị sửa lại sau lần `seal` cuối thì để nguyên và nêu tên; (2) đóng thay đổi là `rejected` kèm lý do; (3) mở một lượt developer (`Lobby.develop`, cùng bộ tool của chat): "The human sent your change back: <lý do>. The files were put back as they were before it: … Do it again as they asked." Lượt đó ghi file thì mở thay đổi mới.
 - **`seal` chỉ khi có ghi mới:** cột `sealed` nhớ bản giữ đã `seal` sau lần ghi cuối chưa (`keep` đặt 0, `seal` đặt 1). Lượt kết thúc mà không ghi gì không `seal` lại, nên file người sửa tay khi phiếu đang hiện vẫn được nêu tên là "changed since" và Reject không ghi đè. Chi phí không nằm trên phiếu (nó thuộc `/stats`; để phiếu không đổi mỗi lượt, log chỉ giữ một bản của phiếu không đổi).
-- **Sau restart:** thay đổi `open` nạp lại từ DB cùng bản giữ file. Nếu server chết giữa lượt (cột `sealed` còn 0: chưa `seal`, chưa tính danh sách file), lúc nạp harness `seal` rồi tính lại file, `held`, `hints` từ đĩa (như `end`), nên Reject trả file về được; bản đã `seal` thì không `seal` lại. Vòng check đã lưu không tính là phủ lần ghi cuối (`checkedAt: -1`), nên một thay đổi nạp lại không tự qua nhờ vòng xanh cũ. Web thấy phiếu từ log và từ `GET /api/asks` ngay. Chat app và hộp chọn của VS Code chưa được đẩy lại phiếu lúc khởi động (lúc `Projects.resumeAll` chạy ở `openKnown`, chưa nơi nào nghe; server công ty không chạy nó lúc khởi động; project dựng muộn bằng `for()` cũng không): chúng đọc các phiếu đang chờ (`Lobby.asks`) khi lần đầu theo một project (việc của Task 7). `Changes.resume()` chỉ còn phục vụ `/settings flows on` (`resumeAll` chạy lại khi đó, khi các nơi nhận đã nghe): đẩy một lần phiếu của thay đổi nạp lại mà chưa ai nghe.
-- **Giới hạn:** file do Bash sửa và file ngoài repo không có trong bản giữ nên Reject không trả lại được; thay đổi làm bằng tool của editor (VS Code) không có bản giữ (tool đó có Undo riêng); Reject của một chat chỉ nêu file đã bị chat khác sửa lại, không bảo vệ chúng.
+- **Sau restart:** thay đổi `open` nạp lại từ DB cùng bản giữ file. Nếu server chết giữa lượt (cột `sealed` còn 0: chưa `seal`, chưa tính danh sách file), lúc nạp harness `seal` rồi tính lại file, `held`, `hints` từ đĩa (như `end`), nên Reject trả file về được; bản đã `seal` thì không `seal` lại. Vòng check đã lưu không tính là phủ lần ghi cuối (`checkedAt: -1`), nên một thay đổi nạp lại không tự qua nhờ vòng xanh cũ. Web thấy phiếu từ log và từ `GET /api/asks` ngay. Chat app và hộp chọn của VS Code không được đẩy lại phiếu lúc khởi động (lúc `Projects.resumeAll` chạy ở `openKnown`, chưa nơi nào nghe; server công ty không chạy nó lúc khởi động; project dựng muộn bằng `for()` cũng không): chúng đọc các phiếu đang chờ (`Lobby.asks`) khi lần đầu theo một project (xem [chat-apps.md](chat-apps.md) và [vscode.md](vscode.md)). `Changes.resume()` chỉ còn phục vụ `/settings flows on` (`resumeAll` chạy lại khi đó, khi các nơi nhận đã nghe): đẩy một lần phiếu của thay đổi nạp lại mà chưa ai nghe.
+- **Giới hạn:** file do Bash sửa và file ngoài repo không có trong bản giữ nên Reject không trả lại được; thay đổi làm bằng tool của editor (VS Code) không có bản giữ (tool đó có Undo riêng); Reject của một chat chỉ nêu file đã bị chat khác sửa lại, không bảo vệ chúng. File người tự sửa tay khi phiếu `change` đang chờ chỉ được bảo vệ tới lượt kế tiếp có ghi file: lượt đó `Undo.seal()` ghi lại hash của mọi file đang giữ, nên bản sửa tay thành "cái change để lại" và Reject sau đó ghi đè nó bằng bản trước change.
 - Vòng lệnh kiểm của lobby (`CHECK_ROUNDS` = 3) vẫn khác `max_check_rounds` = 2 của coder trong flow.
 
 ## Lệnh kiểm báo tiến độ sống
@@ -382,8 +382,8 @@ Giới hạn: chỉ app web; QA kết luận từ cây accessibility và chữ, 
 | --- | --- |
 | Feature bypass ở repo có `checks.toml` và `auto_approve_change = true` | pytest chạy sau coder, cổng change tự qua; QA báo P1 (test thiếu docstring theo `CLAUDE.md`), vòng sửa cũng tự qua; $0,012 |
 | Duyệt cổng done | `docs/features/<id>.md` có spec, plan, 2 thay đổi, 4 quyết định (2 do lệnh kiểm) |
-| `/steer` với 2 feature bị Reject spec cùng lý do | 1 vấn đề lặp, đề xuất `rule`; $0,001 |
-| `/steer apply 1` | developer thêm đúng một dòng vào `CLAUDE.md`; $0,007 |
+| `/steer` (nay là `/retro`) với 2 feature bị Reject spec cùng lý do | 1 vấn đề lặp, đề xuất `rule`; $0,001 |
+| `/steer apply 1` (nay `/retro apply 1`) | developer thêm đúng một dòng vào `CLAUDE.md`; $0,007 |
 | Routine `every 5m`, chạy hai lần | lần đầu có ghi chú, lần hai "nothing new" và không có ghi chú |
 | Routine dọn rác trên repo có một hàm thừa và một dòng README sai | 2 feature mở ra, cả hai dừng ở cổng spec |
 | `/learn` | bản nháp hiện trước, chưa có file; sau "yes" file được lưu qua `save_skill` |
@@ -392,5 +392,5 @@ Giới hạn: chỉ app web; QA kết luận từ cây accessibility và chữ, 
 | App tắt sau lượt QA | cổng 8773 không còn trả lời |
 
 Chưa chạy thật: lệnh kiểm đỏ ở một feature thật (mới có unit test), routine theo mốc `daily`/`weekly` chờ đúng giờ (mới có unit test với đồng hồ giả),
-`/learn` và `/steer apply` từ VS Code, QA trên app chạy bằng `npm run dev` (cây tiến trình nhiều tầng), vòng sửa sau một finding từ trình duyệt,
+`/learn` và `/steer apply` (nay `/retro apply`) từ VS Code, QA trên app chạy bằng `npm run dev` (cây tiến trình nhiều tầng), vòng sửa sau một finding từ trình duyệt,
 và chặn WebSocket ra ngoài origin.

@@ -319,7 +319,7 @@ export class Lobby {
   }
 
   /**
-   * A turn the harness itself asks of the chat's developer (/learn, /steer apply):
+   * A turn the harness itself asks of the chat's developer (/learn, /retro apply):
    * no router, the model /settings names for it or the default. Returns its handle.
    */
   develop(text: string, opts: { chat?: string; kit?: Toolkit | null } = {}): Handle<void> {

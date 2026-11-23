@@ -120,7 +120,7 @@ export class HarnessMemory {
   }
 
   /**
-   * The human applied a `/steer` proposal: a rule for `path` or a check in it. Why the file
+   * The human applied a `/retro` proposal: a rule for `path` or a check in it. Why the file
    * changed is worth recalling next to the file; the harness records it, so it is the human's
    * decision and needs no gate.
    */

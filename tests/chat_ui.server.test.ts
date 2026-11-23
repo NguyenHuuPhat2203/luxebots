@@ -269,6 +269,20 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
   }
 });
 
+test("test_a_steer_id_with_a_control_character_is_refused_so_the_instruction_marker_is_unreachable", async () => {
+  const brain = new Hanging();
+  const { server, post } = await served(brain);
+  try {
+    for (const id of ["\u0000instruction", "a\nb"]) {
+      const r = await post("/api/lobby", { text: "x", chat: "web:1", id });
+      assert.equal(r.status, 400);
+    }
+    assert.equal(brain.requests.length, 0);
+  } finally {
+    await server.close();
+  }
+});
+
 test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_other", async () => {
   const brain = new Hanging();
   const { server, project, post, get } = await served(brain);
