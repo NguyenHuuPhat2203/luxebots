@@ -268,3 +268,14 @@ test("test_a_round_that_was_stale_before_a_restart_does_not_let_the_change_pass_
   assert.equal(again.all()[0].state, "open");
   assert.equal(again.asks().length, 1);
 });
+
+test("test_a_turn_that_writes_nothing_does_not_seal_over_a_hand_edit", async () => {
+  const e = chatEnv();
+  e.put("a.txt", "before\n");
+  await e.turn({ "a.txt": "after\n" });
+  e.put("a.txt", "edited by hand\n"); // the slip is up, and the human changes the file
+  await e.turn({}, 0, "just a question"); // a turn that writes nothing
+  const done = e.changes.answer(CHAT, changeKey(1), false, "no");
+  assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
+  assert.equal(e.read("a.txt"), "edited by hand\n");
+});

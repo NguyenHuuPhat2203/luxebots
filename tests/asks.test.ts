@@ -268,6 +268,7 @@ test("test_a_slip_put_up_again_unchanged_is_logged_once_and_a_changed_one_is_log
     project.log.load(CHAT).filter((m) => m.type === "ask" && m.kind === "change");
   assert.equal(changeAsks().length, 1);
   brain.script = {}; // a turn that leaves the change as it was
+  brain.cost = 0.25; // and costs money: the cost is not part of the slip
   await project.lobby.say("just a question", { chat: CHAT }).promise;
   await project.orch.waitIdle();
   assert.equal(changeAsks().length, 1); // the same slip is not logged twice
@@ -285,4 +286,16 @@ test("test_approve_with_a_word_that_is_no_id_does_not_approve_the_one_waiting_ga
   assert.equal(await typed(project, "/approve typo"), "feature typo is not waiting at a gate");
   assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
   assert.match(await typed(project, "/approve typo", ""), /^feature typo is not waiting/); // unlinked chat too
+});
+
+test("test_approve_with_a_word_that_is_no_id_names_what_it_would_answer_while_a_change_waits", async () => {
+  const { project, brain, fid } = await waiting();
+  const key = await leave(project, brain);
+  const said = `nothing named typo; \`/approve\` alone answers ${key}`;
+  assert.equal(await typed(project, "/approve typo"), said);
+  project.settings.setFlows(false); // not a question about the flow, whatever its switch says
+  assert.equal(await typed(project, "/approve typo"), said);
+  project.settings.setFlows(true);
+  assert.equal(project.lobby.asking(CHAT).change, key); // nothing was answered
+  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
 });

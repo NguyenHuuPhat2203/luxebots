@@ -441,7 +441,6 @@ export type ChangeData = {
   /** the last round of the repo's checks; `ok` null: it could not be run */
   checks: { name: string; ok: boolean | null }[];
   rounds: number;
-  cost_usd: number;
   turns: number;
 };
 

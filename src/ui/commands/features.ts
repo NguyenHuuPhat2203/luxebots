@@ -51,6 +51,10 @@ async function gate(
     return said(await answer(host, chat, first, reply), say);
   }
   if (!named && slip !== null) return said(await answer(host, chat, slip, reply), say);
+  if (named && slip !== null && !orch.featureIds().includes(first)) {
+    // `/approve <word>`: no feature, no slip: do not answer a flow question the chat did not ask
+    return say(`nothing named ${first}; \`/approve\` alone answers ${slip}`);
+  }
   const fid = named ? first : waiting.length === 1 ? waiting[0] : "";
   if (!fid) {
     return say(

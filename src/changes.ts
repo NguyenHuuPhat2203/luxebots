@@ -233,7 +233,7 @@ export class Changes {
     this.live.delete(chat);
     const e = this.open.get(chat);
     if (e === undefined) return;
-    this.seal(e);
+    if (!e.sealed) this.seal(e); // a turn that wrote nothing must not take a hand edit for the turn's own
     const declared = checks.loadOrNone(this.cwd);
     if (this.describe(e, declared) === 0) {
       this.forget(e);
@@ -352,8 +352,7 @@ export class Changes {
     );
     const lines = [
       `Change #${rec.id}: ${rec.files.length} file${rec.files.length === 1 ? "" : "s"}` +
-        ` (+${sum.added} -${sum.removed}), ${rec.turns} turn${rec.turns === 1 ? "" : "s"},` +
-        ` $${rec.cost_usd.toFixed(3)}`,
+        ` (+${sum.added} -${sum.removed}), ${rec.turns} turn${rec.turns === 1 ? "" : "s"}`,
       ...rec.files.map((f) => `- ${f.file} (+${f.added} -${f.removed})`),
     ];
     const last = rec.rounds.at(-1);
@@ -377,7 +376,6 @@ export class Changes {
         hints: rec.hints,
         checks: shown.map((c) => ({ name: c.name, ok: c.ok })),
         rounds: rec.rounds.length,
-        cost_usd: rec.cost_usd,
         turns: rec.turns,
       },
     };
