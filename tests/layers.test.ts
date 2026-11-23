@@ -19,7 +19,7 @@ const LAYERS: Set<string>[] = [
     "flow",
     "widgets",
   ]),
-  new Set(["domain", "home", "users", "background", "checks", "auth"]),
+  new Set(["domain", "home", "users", "background", "checks", "auth", "shadow"]),
   new Set([
     "brain",
     "sessions",
@@ -31,6 +31,7 @@ const LAYERS: Set<string>[] = [
     "changes",
     "approvals",
     "steering",
+    "queue",
   ]),
   new Set(["codex", "claude", "memory_tools", "memory_export", "mailbox"]),
   new Set(["agents"]),
