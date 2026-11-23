@@ -45,7 +45,6 @@ async function gate(
       (slip === null && waiting.length !== 1));
   const reason = (named ? rest : arg).trim();
   const reply: Reply = { approved, reason, chat, kit };
-  if (kit?.readonly && !orch.pinned) return say(ASK_ONLY);
 
   if (named && lobby.kindOf(chat, first) !== null) {
     return said(await answer(host, chat, first, reply), say);
@@ -55,6 +54,7 @@ async function gate(
     // `/approve <word>`: no feature, no slip: do not answer a flow question the chat did not ask
     return say(`nothing named ${first}; \`/approve\` alone answers ${slip}`);
   }
+  if (kit?.readonly && !orch.pinned) return say(ASK_ONLY); // a gate's answer would move a feature onto this chat's tools
   const fid = named ? first : waiting.length === 1 ? waiting[0] : "";
   if (!fid) {
     return say(

@@ -72,9 +72,8 @@ interface Entry {
   raised: boolean;
   /** how the last turn ended, for the slip */
   ended: string;
-  /** files written so far, and how many there were when the checks last ran (-1: none known) */
-  writes: number;
-  checkedAt: number;
+  /** what the kept files held when the checks last ran (null: they have not, or a restart came since) */
+  checkedAt: string | null;
   /** the undo has been sealed since the last write (false: a restart must seal it) */
   sealed: boolean;
 }
@@ -143,8 +142,7 @@ export class Changes {
         asked: true, // its turn is gone with the restart: nothing is still writing into it
         raised: false,
         ended: "",
-        writes: 0,
-        checkedAt: -1, // no round is known to cover the last write
+        checkedAt: null, // no round is known to cover what the files hold now
         sealed: sealed.get(rec.id) ?? true,
       };
       this.open.set(rec.chat, e);
@@ -189,7 +187,6 @@ export class Changes {
   keep(chat: string, file: string): void {
     const e = this.open.get(chat) ?? this.opened(chat);
     e.undo.keep(file);
-    e.writes += 1;
     if (e.sealed) {
       e.sealed = false; // written since the undo was sealed: a restart must seal it
       this.db.prepare("UPDATE changes SET sealed = 0 WHERE id = ?").run(e.rec.id);
@@ -216,7 +213,7 @@ export class Changes {
     if (e === undefined) return;
     const tail = (c: CheckResult): CheckResult => ({ ...c, output: c.output.slice(-TAIL) });
     e.rec.rounds.push({ at: unixNow(), results: results.map(tail) });
-    e.checkedAt = e.writes;
+    e.checkedAt = e.undo.stamp();
     this.save(e.rec);
   }
 
@@ -290,7 +287,7 @@ export class Changes {
    * their lines, what keeps it for a human, what is worth knowing. Returns the number of files.
    */
   private describe(e: Entry, declared: checks.Checks | null): number {
-    const files = e.undo.files();
+    const files = e.undo.changed();
     if (files.length === 0) return 0;
     const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
     const seen = signals([...diffs.values()]);
@@ -398,7 +395,7 @@ export class Changes {
   /** The last round's results when it ran after the developer's last write; null: none, or stale. */
   private fresh(e: Entry): CheckResult[] | null {
     const last = e.rec.rounds.at(-1);
-    return last !== undefined && e.checkedAt === e.writes ? last.results : null;
+    return last !== undefined && e.checkedAt === e.undo.stamp() ? last.results : null;
   }
 
   private opened(chat: string): Entry {
@@ -427,8 +424,7 @@ export class Changes {
       asked: false,
       raised: true,
       ended: "",
-      writes: 0,
-      checkedAt: 0,
+      checkedAt: null,
       sealed: true, // `keep` unseals it with the first write
     };
     this.open.set(chat, e);

@@ -84,7 +84,7 @@ interface Incoming<Id extends string | number> {
 
 /** What a chat is told when it presses a slip that a restart made it forget. */
 export const RESTART =
-  "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>.";
+  "This slip is from before a restart: /approve or /reject <what to change> answers what waits now.";
 
 /** What a button or a modal of a slip that is gone is answered with: answered elsewhere, or withdrawn. */
 export const STALE =
@@ -277,6 +277,7 @@ export abstract class ChatBridge<Id extends string | number> {
   // ponytail: in memory, a slip from before a restart answers "use /approve"
   private readonly slips = new Map<string, [Project, string, AskMsg]>();
   private readonly rejecting = new Map<string, [Project, AskMsg]>(); // chat -> slip
+  protected readonly taken = new Set<string>(); // slip keys answered or gone: the last 200 (tests count them)
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
   protected constructor(root: string, hub: Hub, name: string) {
@@ -445,8 +446,13 @@ export abstract class ChatBridge<Id extends string | number> {
       await this.decide(r[0], chat, r[1], "reject", text);
       return;
     }
+    await this.speak(p, chat, text, images);
+  }
+
+  /** Words for the chat's developer: told to the one at work, else a turn of its own that Stop can reach. */
+  private async speak(p: Project, chat: string, text: string, images: Image[]): Promise<void> {
     if (!(await this.hub.loggedIn())) {
-      await say("not logged in: type /login in the web UI");
+      await p.channel.notify(chat, "not logged in: type /login in the web UI");
       return;
     }
     const told = images.length === 0 && p.lobby.tell(chat, text);
@@ -488,6 +494,8 @@ export abstract class ChatBridge<Id extends string | number> {
       await say(this.repo(arg.trim()));
     } else if (cmd === "/stop") {
       await say(this.stop(chat) ? "stopping" : "nothing is running here");
+    } else if (cmd === "/steer" && arg.trim() !== "") {
+      await this.speak(p, chat, arg.trim(), []); // as if typed: the turn it starts is this chat's, so Stop sees it
     } else {
       await this.hub.command(p, text, chat);
     }
@@ -531,7 +539,25 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** The slip `key` was sent and is no longer there to answer (it was answered elsewhere or withdrawn): a late press is not a restart's. */
-  protected retired(_key: string): void {}
+  protected retired(key: string): void {
+    this.answered(key);
+  }
+
+  /** The slip `key` is answered or gone: remembered (the last 200) so a late press is not taken for a restart's. */
+  protected answered(key: string): void {
+    this.taken.add(key);
+    if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
+  }
+
+  /** The slip `key` was answered or went away, in this run (a key never seen is a restart's). */
+  protected wasAnswered(key: string): boolean {
+    return this.taken.has(key);
+  }
+
+  /** The slips are forgotten (another bot's): so are the keys of the answered ones. */
+  protected forgetAnswered(): void {
+    this.taken.clear();
+  }
 
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
   protected expectReason(chat: string, p: Project, ask: AskMsg): void {
@@ -563,9 +589,16 @@ export abstract class ChatBridge<Id extends string | number> {
     await p.channel.notify(chat, told(ask, done));
   }
 
+  /** The part of a slip a Reject sends back: "the plan", "the change". */
+  protected target(ask: AskMsg | undefined): string {
+    return `the ${ask?.kind === "gate" ? ask.gate : "change"}`;
+  }
+
   /** What a Reject asks the human: what should change, in the gate or in the change. */
   protected what(ask: AskMsg): string {
-    return ask.kind === "gate" ? `the ${ask.gate} of feature ${ask.feature_id}` : "the change";
+    return ask.kind === "gate"
+      ? `${this.target(ask)} of feature ${ask.feature_id}`
+      : this.target(ask);
   }
 
   // -- out ------------------------------------------------------------------------------

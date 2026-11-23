@@ -8,12 +8,12 @@ Quay lại [core.md](core.md).
 (2026-11-11, `lobby._say/decide`, `orchestrator.waitingGates`, `Orchestrator.decide`):
 router đặt `flow`.
 
-> Flow tắt (`/settings flows off`, mặc định): `classify` nhận thêm `flows`; tắt thì `start` và `decide` đều về developer, và router không được đưa danh sách feature (`waiting`/`open` rỗng), nhưng vẫn chọn model, effort và phòng ban. `/flow` và `/delete` trả lời rằng flow đang tắt và cách bật; `/approve`, `/reject`, `/steer`, `/stats` không bị ẩn (`/approve` `/reject` đi qua `decide`, nên nhận ghi chú flow tắt). Mọi đường trả lời cổng (lobby, lệnh, nút chat app, hộp chọn VS Code, `POST /api/features/<id>/decide` → 409) đều qua `Orchestrator.decide`, nên đó là chốt duy nhất.
+> Flow tắt (`/settings flows off`, mặc định): `classify` nhận thêm `flows`; tắt thì `start` và `decide` đều về developer, và router không được đưa danh sách feature (`waiting`/`open` rỗng), nhưng vẫn chọn model, effort và phòng ban. `/flow` và `/delete` trả lời rằng flow đang tắt và cách bật; `/approve`, `/reject`, `/retro`, `/stats` không bị ẩn: `/approve` và `/reject` trả lời phiếu `tool` và `change` của chat qua phễu chung (không cần flow), `/approve` trơn khi chat không có phiếu nào thì in cách dùng, và `/approve <fid>` hay `/reject <fid> …` cho một cổng nhận ghi chú flow tắt. Mọi đường trả lời phiếu (lobby, lệnh, nút chat app, hộp chọn VS Code, `POST /api/asks/answer`) đều qua phễu `answer` của `ui/asks.ts`; riêng cổng đi tiếp vào `Orchestrator.decide` (và `POST /api/features/<id>/decide` → 409), chốt duy nhất của cổng.
 
 - `start` = việc IT lớn cần spec + plan (tính năng mới, nhiều thành phần/file, API hay màn hình mới) → `orch.start_feature` với model/effort của lượt, chat nhận `feature <fid> started: …`.
 - `decide` = tin trả lời một cổng: router thấy danh sách `fid (gate <g>[ (task t)]: <request>)` của chat và chỉ **đề xuất** (`feature_id`, `approved`, `reason`).
 - Lobby chỉ thực thi khi chat có **đúng một** cổng đang chờ, hoặc tin nêu rõ id feature; còn lại hỏi "Which gate?" kèm danh sách, không bao giờ duyệt theo đoán.
-- Lệnh rõ ràng luôn chạy: `/approve [<fid>]` (bỏ id = cổng duy nhất của chat), `/reject <fid> <cần sửa gì>` (`featureCommands` trong `ui/commands/features.ts`, không qua router).
+- Lệnh rõ ràng luôn chạy: `/approve [<id>]` (bỏ id = phiếu tool của chat, rồi phiếu change, rồi cổng duy nhất của chat) và `/reject [<id>] <cần sửa gì>` (`featureCommands` trong `ui/commands/features.ts`, không qua router; xem "Phiếu chung (ask)").
 
 `Lobby.turn` chọn nhánh bằng `switch` trên `Destination` có nhánh `default` kiểu `never`: thêm một đích mới mà quên `case` thì lỗi lúc biên dịch, tin không bị bỏ rơi. `classify` là hàm thuần, chung kiểu cho "desk" (nó chỉ chuyển nó đi), nên test không cần hộp thư. Lượt của developer tách `remembering` (công cụ và đoạn nhắc từ memory) và `gate` (checks của repo thành `before_stop`) khỏi `developerTurn`.
 
@@ -40,7 +40,7 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 
 ## Gate popup
 
-Feature nào có `waiting` (kể cả cổng change) thì phiếu duyệt (AskCard) ghim ở đầu panel chat, bất kể chat đang mở (App tải log của các feature đó để lấy `ask`).
+Phiếu đang chờ (cổng của feature, kể cả cổng change, và `change` hay `tool` của chat) ghim ở đầu panel chat, bất kể chat đang mở (App lấy danh sách từ `GET /api/asks`, rồi theo tin `ask` và `decision` của luồng SSE; không còn tải log của từng feature).
 
 - `.gate-dock`: 1 dòng id·gate·tên, danh sách Approve / Reject chọn bằng chuột hoặc ↑↓ + Enter; Reject hỏi cần sửa gì; "details" mở text và Edit.
 - Trong transcript, phiếu chỉ là lịch sử (không nút).
@@ -122,8 +122,8 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 | Mảng | Lệnh | Nhận |
 |---|---|---|
 | `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
-| `setupCommands` | `/settings` `/agents` | `settings`, `roster` |
-| `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (`steer()` của `ui/project.ts`) |
+| `setupCommands` | `/settings` `/agents` | `settings`, `roster`, `flowsOn` |
+| `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (kiểu `Steer` của `ui/commands/session.ts`; `commandsOf` của `ui/project.ts` dựng nó từ `steer()`) |
 | `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `lobby` (phễu của phiếu), `context`, `reset` |
 | `inboxCommands` | `/inbox` | `inbox` (null: server công ty), tên các app |
 | `routineCommands` | `/routine` | `routines` (null: server công ty) |
@@ -132,6 +132,6 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 | `appCommands` | `/<tên app>` | map `apps` |
 
 - Mảng nhận null thì mọi lệnh của nó trả `unavailable(lệnh)` ("… is not available on a company server yet").
-- Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/steer apply`) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` của `buildProject`).
+- Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/retro apply`, và `/steer` khi không có lượt nào nhận tin) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` và `steering(…)` của `buildProject`, cùng dùng `watch`). `steer()` của `ui/project.ts` trả handle của lượt nó mở (null: tin đã vào lượt đang chạy). Chat app không qua `Commands` cho `/steer <text>`: `ChatBridge.slash` gửi nó như tin gõ thường (`speak`), nên `out.turn` được đặt và Stop thấy lượt đó.
 - `Commands.run` giữ chính sách chung ở một chỗ: `/logout` và lệnh của app bị từ chối khi `via` là `"app"` và tin gõ trong chat của một app (`appBarred(lệnh, tên các app)` của `ui/commands/table.ts`; bí mật là luật khác, `secretRefusal(tin, via)`, mỗi đường vào hỏi lấy), `ADMIN` cho admin, lệnh lạ in `HELP`, và khối bắt lỗi ("`<lệnh> failed: …`"). Một lệnh chỉ có trong một mảng (trùng thì `Commands` ném lỗi lúc dựng).
 - `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `secretRefusal`, `appBarred`. Test `tests/commands.clean.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng; nó cũng kiểm câu trả lời của `/settings` (vai lạ, effort sai, codex chỉ đọc), `/new`, `/compact`, `/delete`, `/agents copy` và `/memory` theo việc có đồ thị và repo hay không.

@@ -30,6 +30,7 @@ const LAYERS: Set<string>[] = [
     "uilog",
     "changes",
     "approvals",
+    "steering",
   ]),
   new Set(["codex", "claude", "memory_tools", "memory_export", "mailbox"]),
   new Set(["agents"]),

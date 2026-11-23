@@ -113,7 +113,6 @@ export class DiscordChat extends ChatBridge<string> {
   private token: string;
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
-  protected readonly taken = new Set<string>(); // slip keys already answered or gone: the last 200
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
     super(root, hub, "discord");
@@ -237,23 +236,13 @@ export class DiscordChat extends ChatBridge<string> {
     }
   }
 
-  /** The slip `key` is answered or gone: remembered (the last 200) so a late press is not taken for a restart's. */
-  private answered(key: string): void {
-    this.taken.add(key);
-    if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
-  }
-
-  protected override retired(key: string): void {
-    this.answered(key);
-  }
-
   /**
    * True when the slip `key` is no longer there, after the one answer that says so: `ackType` if
    * the key was answered already (7 also takes the buttons off), the restart notice if it never was.
    */
   private async stale(d: Interaction, key: string, ackType: number): Promise<boolean> {
     if (this.slip(key) !== undefined) return false;
-    if (this.taken.has(key)) {
+    if (this.wasAnswered(key)) {
       await this.answer(d, ackType, ackType === 7 ? { components: [] } : undefined);
     } else {
       await this.restart(d);
@@ -294,10 +283,9 @@ export class DiscordChat extends ChatBridge<string> {
     } else if (verb === "reject") {
       if (await this.stale(d, key, 7)) return;
       const ask = this.slip(key)?.[2];
-      const gate = ask?.kind === "gate" ? ask.gate : "change";
       await this.answer(d, 9, {
         custom_id: `why${key}`,
-        title: `Reject the ${gate}`,
+        title: `Reject ${this.target(ask)}`,
         components: [
           {
             type: 1,
@@ -320,7 +308,7 @@ export class DiscordChat extends ChatBridge<string> {
 
   /** The modal's submit: the reason to reject the slip `key` with. */
   private async modal(d: Interaction, key: string): Promise<void> {
-    if (this.slip(key) === undefined && this.taken.has(key)) {
+    if (this.slip(key) === undefined && this.wasAnswered(key)) {
       // the reason that was typed would be lost without a word: say so, to the user alone
       await this.answer(d, 4, { content: STALE, flags: 64 });
       return;

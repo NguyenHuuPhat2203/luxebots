@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { abortable, isAbort, Queue } from "../aio.ts";
+import { abortable, type Handle, isAbort, Queue } from "../aio.ts";
 import { Approvals } from "../approvals.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
@@ -42,7 +42,7 @@ import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
-import { contextCommands } from "./commands/session.ts";
+import { contextCommands, type Steer } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { LIVE } from "./lines.ts";
 
@@ -281,20 +281,20 @@ export interface Shared {
 /**
  * The human's words for the chat's developer, as the log keeps them: told to the running turn
  * (it reads them at its next step, and the channel says `delivered` with `id` then), else a
- * turn of their own (`opts` as `Lobby.say` takes them). Returns whether they were told.
+ * turn of their own (`opts` as `Lobby.say` takes them). Returns that turn's handle, or null
+ * when they were told to the running one.
  */
 export function steer(
   p: Pick<Project, "lobby" | "channel">,
   chat: string,
   text: string,
   opts: SayOptions & { id?: string } = {},
-): boolean {
+): Handle<void> | null {
   const { id = randomUUID(), ...say } = opts;
   const images = opts.images ?? [];
   const told = p.lobby.tell(chat, text, { id, images });
   p.channel.human(chat, text, told, undefined, images.length, id);
-  if (!told) p.lobby.say(text, { ...say, chat });
-  return told;
+  return told ? null : p.lobby.say(text, { ...say, chat });
 }
 
 /**
@@ -309,9 +309,9 @@ function commandsOf(
 ): Commands {
   const apps = [...shared.apps.keys()];
   const reset = (fid: string): void => p.channel.push({ type: "reset", feature_id: fid });
-  const develop: Develop = async (chat, text, kit, signal) => {
-    const turn = p.lobby.develop(text, { chat, kit });
-    if (signal === undefined) return; // the turn runs on after the command returns
+  /** With a `signal` the call waits for `turn` (the editor's response stays open for it) and stops it with the signal; without, the turn runs on after the command returns. */
+  const watch = async (turn: Handle<void>, signal?: AbortSignal): Promise<void> => {
+    if (signal === undefined) return;
     try {
       await abortable(turn.promise, signal);
     } catch (e) {
@@ -319,11 +319,17 @@ function commandsOf(
       throw e;
     }
   };
+  const develop: Develop = (chat, text, kit, signal) =>
+    watch(p.lobby.develop(text, { chat, kit }), signal);
+  const steering: Steer = async (chat, text, kit, signal) => {
+    const turn = steer(p, chat, text, { kit });
+    if (turn !== null) await watch(turn, signal);
+  };
   return new Commands(
     [
       authCommands(shared.auth),
       setupCommands(p.settings, p.roster, flowsOn),
-      contextCommands(p.context, reset, (chat, text, kit) => void steer(p, chat, text, { kit })),
+      contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       routineCommands(p.routines),

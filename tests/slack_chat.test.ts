@@ -595,7 +595,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.equal(notice.user, ME);
   assert.equal(
     notice.text,
-    "This slip is from before a restart: /lux approve <feature> or /lux reject <feature> <what to change>.",
+    "This slip is from before a restart: /lux approve or /lux reject <what to change> answers what waits now.",
   );
   assert.equal(notice.channel, CHANNEL);
   const stripped = rest.updates().at(-1) as Json;

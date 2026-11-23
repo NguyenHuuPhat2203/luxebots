@@ -1,0 +1,138 @@
+/**
+ * What the human types while a chat's developer works: each chat's queue of messages (`queue`,
+ * not yet taken by the model's stream), the ones told but not yet reported read (`pending`), the
+ * ones drained at the end of a run into the chat's next turn (`carried`), and the `delivered`
+ * report when the model has read one. The lobby keeps one `Steering` and calls it around each
+ * developer run.
+ */
+import { randomUUID } from "node:crypto";
+import { Queue } from "./aio.ts";
+import { type FollowUp, type Image, INSTRUCTION } from "./domain.ts";
+
+/** Where `delivered` is said: `HumanChannel` is one. */
+export interface Reports {
+  delivered(chat: string, id: string): void;
+}
+
+/** What one developer run of a chat hears. */
+export class Heard {
+  readonly queue = new Queue<FollowUp>();
+  readonly pending: Map<string, FollowUp>;
+  private readonly chat: string;
+  private readonly carried: readonly FollowUp[];
+  private readonly reports: Reports;
+
+  /** `carried`: the steers that came in as the turn before ended, this run's instruction. */
+  constructor(chat: string, carried: readonly FollowUp[], reports: Reports) {
+    this.chat = chat;
+    this.carried = carried;
+    this.reports = reports;
+    this.pending = new Map(carried.map((f) => [f.id, f]));
+  }
+
+  /** The model's stream took message `id`, or (`INSTRUCTION`) answered the instruction itself. */
+  delivered(id: string): void {
+    if (id === INSTRUCTION) this.instructionRead();
+    else if (this.pending.delete(id)) this.reports.delivered(this.chat, id);
+  }
+
+  /**
+   * The carried steers are the run's instruction: the model has read them once it has answered,
+   * and until then a Stop gives them back (`Steering.unread`).
+   */
+  instructionRead(): void {
+    for (const f of this.carried) {
+      if (this.pending.delete(f.id)) this.reports.delivered(this.chat, f.id);
+    }
+  }
+}
+
+export class Steering {
+  private readonly reports: Reports;
+  /** a chat's developer at work, listening: what the human types goes to it (`tell`) */
+  private readonly listening = new Map<string, Heard>();
+  /** steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending` */
+  private readonly carried = new Map<string, FollowUp[]>();
+
+  constructor(reports: Reports) {
+    this.reports = reports;
+  }
+
+  /** A developer run of `chat` begins to listen; the steers carried over from its last run are its instruction. */
+  listen(chat: string): Heard {
+    const carried = this.carried.get(chat) ?? [];
+    this.carried.delete(chat);
+    const heard = new Heard(chat, carried, this.reports);
+    this.listening.set(chat, heard);
+    return heard;
+  }
+
+  /**
+   * The run is over. A brain that never said the instruction was read (or a run that failed
+   * before it started) has heard it all: the steers that were it were heard. Not after a Stop
+   * (`stopped`), which has given them back.
+   */
+  leave(chat: string, heard: Heard, stopped: boolean): void {
+    this.listening.delete(chat);
+    if (!stopped) heard.instructionRead();
+  }
+
+  /**
+   * What the run's stream left in the queue, told after it had read its last message: they go
+   * to the chat's next turn, and are that turn's `pending` until its model has read them.
+   */
+  async carry(chat: string, heard: Heard): Promise<FollowUp[]> {
+    const left: FollowUp[] = [];
+    for (let n = heard.queue.size; n > 0; n--) left.push(await heard.queue.get());
+    if (left.length > 0) this.carried.set(chat, left);
+    return left;
+  }
+
+  /**
+   * The turn that was to take `left` is over. When no developer run took them (the router sent
+   * the turn elsewhere) they were heard, unless a Stop (`stopped`) is giving them back.
+   */
+  settle(chat: string, left: FollowUp[], stopped: boolean): void {
+    if (this.carried.get(chat) !== left) return;
+    this.carried.delete(chat);
+    if (!stopped) for (const f of left) this.reports.delivered(chat, f.id);
+  }
+
+  /** `text` to the chat's developer if it is at work (`id`: the sender's own, default a new one); false: nobody is listening. */
+  tell(chat: string, text: string, opts: { id?: string; images?: readonly Image[] } = {}): boolean {
+    const s = this.listening.get(chat);
+    if (s === undefined) return false;
+    const f: FollowUp = { id: opts.id ?? randomUUID(), text, images: opts.images ?? [] };
+    s.pending.set(f.id, f);
+    s.queue.put(f);
+    return true;
+  }
+
+  /**
+   * Take back what `tell` put under `id`, if the model's stream has not taken it yet; false:
+   * too late (Claude Code has it, and will read it) or no such message.
+   * ponytail: the stream takes a message the moment the developer waits for one, so this wins
+   * only while the developer is busy elsewhere; to take back later, hold messages until a tool
+   * batch ends.
+   */
+  withdraw(chat: string, id: string): boolean {
+    const s = this.listening.get(chat);
+    if (s === undefined || s.queue.remove((f) => f.id === id) === undefined) return false;
+    s.pending.delete(id);
+    return true;
+  }
+
+  /**
+   * The messages told to the chat's developer that it has not been reported to read, taken out
+   * so they go back to the human: call it before a Stop, whose abort would lose them.
+   */
+  unread(chat: string): { id: string; text: string }[] {
+    const s = this.listening.get(chat);
+    const held = this.carried.get(chat) ?? []; // drained into the next turn, not yet in its run
+    this.carried.delete(chat);
+    const back = [...(s?.pending.values() ?? []), ...held].map(({ id, text }) => ({ id, text }));
+    for (const { id } of back) s?.queue.remove((f) => f.id === id);
+    s?.pending.clear();
+    return back;
+  }
+}

@@ -11,7 +11,6 @@
  * `telegram:<chat>[-<topic>]` (a private chat with the bot), `discord:<channel>` (a DM with
  * the bot). Its cost is not accounted to any feature.
  */
-import { randomUUID } from "node:crypto";
 import {
   CREW,
   DepartmentAgent,
@@ -21,7 +20,7 @@ import {
   type Route,
   RouterAgent,
 } from "./agents.ts";
-import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
+import { abortable, type Handle, isAbort, Lock } from "./aio.ts";
 import { Approvals } from "./approvals.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
@@ -34,10 +33,8 @@ import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   type Effort,
-  type FollowUp,
   type HarnessTool,
   type Image,
-  INSTRUCTION,
   newTask,
   Role,
   type Subagent,
@@ -56,6 +53,7 @@ import { fingerprint } from "./repo.ts";
 import { IT, type Roster } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { Settings } from "./settings.ts";
+import { Steering } from "./steering.ts";
 import type { AskMsg } from "./wire.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
@@ -120,12 +118,6 @@ interface Turn {
   kit: Toolkit | null;
   context: string;
   images: readonly Image[];
-}
-
-/** What the human typed while a chat's developer works: `queue` not yet taken by the model's stream, `pending` not yet reported read. */
-interface Steering {
-  readonly queue: Queue<FollowUp>;
-  readonly pending: Map<string, FollowUp>;
 }
 
 /** Where a message goes; the desk carries the agent that answers it. */
@@ -194,10 +186,8 @@ export class Lobby {
   private readonly changes: Changes | null;
   /** The tool calls the chat's developer waits to make, and what the chat approved for itself. */
   private readonly approvals: Approvals;
-  /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
-  private readonly listening = new Map<string, Steering>();
-  /** Steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending`. */
-  private readonly carried = new Map<string, FollowUp[]>();
+  /** What the human types while a chat's developer works. */
+  private readonly steering: Steering;
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
   private readonly handles = new Map<string, Set<Handle<void>>>();
   /** Turns whose lock body began (not dropped while they waited). */
@@ -233,6 +223,7 @@ export class Lobby {
     this.roster = opts.roster;
     this.memory = opts.memory;
     this.desk = opts.desk ?? null;
+    this.steering = new Steering(human);
   }
 
   /**
@@ -346,27 +337,14 @@ export class Lobby {
    * default a new one) once it has. False: nobody in the chat is listening; `say` it instead.
    */
   tell(chat: string, text: string, opts: { id?: string; images?: readonly Image[] } = {}): boolean {
-    const s = this.listening.get(chat);
-    if (s === undefined) return false;
+    if (!this.steering.tell(chat, text, opts)) return false;
     this.denyWaiting(chat, text);
-    const f: FollowUp = { id: opts.id ?? randomUUID(), text, images: opts.images ?? [] };
-    s.pending.set(f.id, f);
-    s.queue.put(f);
     return true;
   }
 
-  /**
-   * Take back what `tell` put to the chat's developer under `id`, if the model's stream has not
-   * taken it yet; false: too late (Claude Code has it, and will read it) or no such message.
-   * ponytail: the stream takes a message the moment the developer waits for one, so this wins
-   * only while the developer is busy elsewhere; to take back later, hold messages until a tool
-   * batch ends.
-   */
+  /** Take back what `tell` put under `id`, if the model's stream has not taken it yet; see `Steering.withdraw`. */
   withdraw(chat: string, id: string): boolean {
-    const s = this.listening.get(chat);
-    if (s === undefined || s.queue.remove((f) => f.id === id) === undefined) return false;
-    s.pending.delete(id);
-    return true;
+    return this.steering.withdraw(chat, id);
   }
 
   /**
@@ -374,13 +352,7 @@ export class Lobby {
    * so they go back to the human: call it before `stop`, whose abort would lose them.
    */
   unread(chat: string): { id: string; text: string }[] {
-    const s = this.listening.get(chat);
-    const held = this.carried.get(chat) ?? []; // drained into the next turn, not yet in its run
-    this.carried.delete(chat);
-    const back = [...(s?.pending.values() ?? []), ...held].map(({ id, text }) => ({ id, text }));
-    for (const { id } of back) s?.queue.remove((f) => f.id === id);
-    s?.pending.clear();
-    return back;
+    return this.steering.unread(chat);
   }
 
   /** The human typed `text` in `chat`: the tool calls that wait are denied with it, so the model learns why. */
@@ -410,16 +382,11 @@ export class Lobby {
    * asks the developer to do it again, in a turn of its own (with `kit`, the chat's tools).
    */
   answerSlip(chat: string, key: string, a: Answer): string | null {
-    if (key.startsWith("tool:")) return this.answerTool(chat, key, a);
+    if (key.startsWith("tool:")) return this.approvals.answer(chat, key, a);
     const done = this.changes?.answer(chat, key, a.approved, a.reason) ?? null;
     if (done === null) return null;
     if (done.redo !== undefined) this.develop(done.redo, { chat, kit: a.kit });
     return done.note;
-  }
-
-  /** A tool call's slip: approved (once or for the chat) or denied with `a.reason` for the model. */
-  private answerTool(chat: string, key: string, a: Answer): string | null {
-    return this.approvals.answer(chat, key, a);
   }
 
   /**
@@ -570,19 +537,8 @@ export class Lobby {
     const remembered = this.remembering(task, kit);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
-    const carried = this.carried.get(chat) ?? [];
-    this.carried.delete(chat);
-    const heard: Steering = {
-      queue: new Queue<FollowUp>(),
-      pending: new Map(carried.map((f) => [f.id, f])),
-    };
-    // the steers that came in as the turn before ended are this run's instruction: the model
-    // has read them once it has answered (`INSTRUCTION`), and until then a Stop gives them back
-    const instructionRead = (): void => {
-      for (const f of carried) if (heard.pending.delete(f.id)) this.human.delivered(chat, f.id);
-    };
+    const heard = this.steering.listen(chat);
     try {
-      this.listening.set(chat, heard);
       const beforeStop = await this.gate(task, chat, signal);
       // Its own tools only: an editor's file tools write `.claude/` themselves (and show
       // the human the diff); a chat that lends none cannot write at all.
@@ -596,10 +552,7 @@ export class Lobby {
         cacheTtl: this.settings.cacheTtl(),
         functions: remembered.functions,
         followUps: (s) => heard.queue.get(s),
-        onDelivered: (id) => {
-          if (id === INSTRUCTION) instructionRead();
-          else if (heard.pending.delete(id)) this.human.delivered(chat, id);
-        },
+        onDelivered: (id) => heard.delivered(id),
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
         approval: mode,
@@ -614,20 +567,14 @@ export class Lobby {
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
     } finally {
-      this.listening.delete(chat);
-      // a brain that never says the instruction was read (or a run that failed before it
-      // started): the run is over, so the steers that were it were heard. Not after a Stop,
-      // which has given them back.
-      if (!signal.aborted) instructionRead();
+      this.steering.leave(chat, heard, signal.aborted);
     }
-    const left: FollowUp[] = [];
-    for (let n = heard.queue.size; n > 0; n--) left.push(await heard.queue.get());
+    const left = await this.steering.carry(chat, heard);
     if (left.length > 0) {
       // told after the run had read its last message: a turn of their own, in
       // this one, so an editor's response carries it and it keeps the chat's tools. They
       // are that turn's `pending` until its model has read them, so a Stop in between
       // gives them back (`unread`).
-      this.carried.set(chat, left);
       const again: Turn = {
         text: left.map((f) => f.text).join("\n\n"),
         chat,
@@ -640,11 +587,7 @@ export class Lobby {
       try {
         await this.turn(again, signal);
       } finally {
-        // no developer run took them (the router sent the turn elsewhere): it is over, they were heard
-        if (this.carried.get(chat) === left) {
-          this.carried.delete(chat);
-          if (!signal.aborted) for (const f of left) this.human.delivered(chat, f.id);
-        }
+        this.steering.settle(chat, left, signal.aborted);
       }
     }
   }

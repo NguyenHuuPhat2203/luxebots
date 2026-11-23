@@ -154,7 +154,6 @@ export class SlackChat extends ChatBridge<string> {
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly names = new Map<string, string>(); // user -> the name Slack gave
   protected readonly posted = new Map<string, Posted>(); // slip key -> its message, until it is decided
-  protected readonly taken = new Set<string>(); // slip keys already answered: the last 200
   /** The work an envelope started (the ack goes out first, Slack waits 3 s): tests wait for it. */
   protected readonly pending = new Set<Promise<void>>();
   private tail: Promise<void> = Promise.resolve(); // messages and commands run one at a time, in order
@@ -216,11 +215,10 @@ export class SlackChat extends ChatBridge<string> {
     }
   }
 
-  /** The slip `key` is decided: its message is forgotten, and the key is remembered (the last 200) so a late click is not taken for a restart's. */
+  /** The slip `key` is decided: its message is forgotten, and the key is remembered (see `answered`). */
   protected decided(key: string): void {
     this.posted.delete(key);
-    this.taken.add(key);
-    if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
+    this.answered(key);
   }
 
   protected override retired(key: string): void {
@@ -381,7 +379,7 @@ export class SlackChat extends ChatBridge<string> {
     key: string,
   ): Promise<boolean> {
     if (this.slip(key) !== undefined) return false;
-    if (!this.taken.has(key)) await this.ephemeral(channel, user, RESTART);
+    if (!this.wasAnswered(key)) await this.ephemeral(channel, user, RESTART);
     await this.unbutton(p, channel);
     return true;
   }
@@ -408,14 +406,13 @@ export class SlackChat extends ChatBridge<string> {
     } else if (verb === "reject") {
       if (await this.stale(p, channel, user, key)) return;
       const ask = this.slip(key)?.[2];
-      const gate = ask?.kind === "gate" ? ask.gate : "change";
       await this.api().call("views.open", {
         trigger_id: p.trigger_id,
         view: {
           type: "modal",
           callback_id: `why${key}`,
           private_metadata: channel,
-          title: text(`Reject the ${gate}`.slice(0, 24)),
+          title: text(`Reject ${this.target(ask)}`.slice(0, 24)),
           submit: text("Reject"),
           close: text("Cancel"),
           blocks: [
@@ -453,7 +450,7 @@ export class SlackChat extends ChatBridge<string> {
     }
     if (this.slip(key) === undefined) {
       // answered or withdrawn meanwhile: the field says so and keeps what was typed, not a silent close
-      if (this.taken.has(key)) return { response_action: "errors", errors: { why: STALE_HERE } };
+      if (this.wasAnswered(key)) return { response_action: "errors", errors: { why: STALE_HERE } };
       this.now(async () => void (await this.ephemeral(channel, user, RESTART)));
       return undefined;
     }
@@ -613,7 +610,7 @@ export class SlackChat extends ChatBridge<string> {
       // another bot: the slips of the old one cannot be answered here (the same bot, whether
       // its tokens were pasted again or the app-level one rotated, keeps its open slips)
       this.posted.clear();
-      this.taken.clear();
+      this.forgetAnswered();
     }
     this.botId = me.bot_id ?? "";
     this.lives.clear();
@@ -637,7 +634,7 @@ export class SlackChat extends ChatBridge<string> {
     this.web = null;
     this.dms.clear();
     this.posted.clear();
-    this.taken.clear();
+    this.forgetAnswered();
     this.lives.clear();
     this.names.clear();
     this.token = "";

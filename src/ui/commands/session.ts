@@ -7,13 +7,22 @@ const STEER_USAGE =
   "/steer <text>: tell the running turn what to do differently, or start a turn with it";
 
 /**
- * `reset(channel)` drops a channel's transcript from the screen; `steer` puts words to the
- * chat's developer: into its running turn, else a turn of their own (with the editor's `kit`).
+ * Puts words to the chat's developer: into its running turn, else a turn of their own (with the
+ * editor's `kit`). With a `signal` it waits for that turn (the editor's response stays open for
+ * it) and stops it with the signal.
  */
+export type Steer = (
+  chat: string,
+  text: string,
+  kit: Toolkit | null,
+  signal?: AbortSignal,
+) => Promise<void>;
+
+/** `reset(channel)` drops a channel's transcript from the screen. */
 export function contextCommands(
   context: Context,
   reset: (channel: string) => void,
-  steer: (chat: string, text: string, kit: Toolkit | null) => void,
+  steer: Steer,
 ): Part {
   return {
     "/clear": async (_arg, { chat, say }) => {
@@ -29,9 +38,9 @@ export function contextCommands(
       const roles = context.compact(chat);
       await say(roles.length > 0 ? `compacting ${roles.join(", ")}…` : "no open session");
     },
-    "/steer": async (arg, { chat, kit, say }) => {
+    "/steer": async (arg, { chat, kit, signal, say }) => {
       if (arg === "") return say(STEER_USAGE);
-      steer(chat, arg, kit);
+      await steer(chat, arg, kit, signal);
     },
   };
 }

@@ -108,6 +108,23 @@ export class Undo {
     return Object.keys(this.load());
   }
 
+  /** The kept files whose content now differs from before the task: a write that was denied or failed leaves none. */
+  changed(): string[] {
+    return Object.entries(this.load())
+      .filter(([rel, f]) => this.hash(rel) !== f.before)
+      .map(([rel]) => rel);
+  }
+
+  /** What the kept files hold now, as one string: it differs once one of them was written. */
+  stamp(): string {
+    return Object.keys(this.load())
+      .flatMap((rel) => {
+        const h = this.hash(rel);
+        return h === null ? [] : [`${rel}:${h}`];
+      })
+      .join("\n");
+  }
+
   /**
    * Each kept file's lines removed and added, from before the task to now. A file that is
    * not text is left out.
