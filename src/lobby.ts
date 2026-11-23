@@ -167,8 +167,8 @@ export class Lobby {
   private readonly begun = new WeakSet<AbortSignal>();
   /** Turns a `stop` dropped while they waited: the chat hears `stopped` once, from another. */
   private readonly quiet = new WeakSet<AbortSignal>();
-  /** Chats whose running turn hit an error it said in the chat (the turn still resolves). */
-  private readonly failures = new Set<string>();
+  /** Turns that hit an error they said in the chat (the turn still resolves). */
+  private readonly failures = new WeakSet<AbortSignal>();
   /** The worst way a settled turn ended, while the chat's other turns go on. */
   private readonly worst = new Map<string, "done" | "stopped" | "failed">();
   private readonly onTurn: LobbyOptions["onTurn"];
@@ -221,11 +221,14 @@ export class Lobby {
     mine.add(h);
     if (mine.size === 1) this.onTurn?.(chat, true);
     h.promise.then(
-      () => this.settled(chat, mine, h, this.failures.delete(chat) ? "failed" : "done"),
-      (e) => {
-        this.failures.delete(chat);
-        this.settled(chat, mine, h, isAbort(e) ? "stopped" : "failed");
-      },
+      () => this.settled(chat, mine, h, this.failures.has(h.signal) ? "failed" : "done"),
+      (e) =>
+        this.settled(
+          chat,
+          mine,
+          h,
+          isAbort(e) && !this.failures.has(h.signal) ? "stopped" : "failed",
+        ),
     );
     return h;
   }
@@ -453,7 +456,7 @@ export class Lobby {
         await dev.run(remembered.task, trace, signal);
       } catch (e) {
         if (isAbort(e)) throw e;
-        this.failures.add(chat);
+        this.failures.add(signal);
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
     } finally {
@@ -685,7 +688,7 @@ export class Lobby {
       );
     } catch (e) {
       if (isAbort(e)) throw e;
-      this.failures.add(chat);
+      this.failures.add(signal);
       await this.human.notify(chat, `${name} could not answer: ${errorText(e)}`);
     }
   }

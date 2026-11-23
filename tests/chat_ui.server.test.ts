@@ -324,3 +324,18 @@ test("the_files_route_lists_the_project_repo", async () => {
     await server.close();
   }
 });
+
+test("a_failed_turn_aborted_before_it_settles_still_ends_failed", async () => {
+  let handle: { abort(): void } | null = null;
+  class Aborting extends FakeHumanChannel {
+    override async notify(chat: string, text: string): Promise<void> {
+      await super.notify(chat, text);
+      if (text.includes("could not finish")) handle?.abort(); // a Stop lands between failure and settle
+    }
+  }
+  const { lobby, turns } = lobbyOf(new Hanging(), new Aborting());
+  const h = lobby.say("boom", { chat: "c:1" });
+  handle = h;
+  await h.promise.catch(() => {});
+  assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
+});
