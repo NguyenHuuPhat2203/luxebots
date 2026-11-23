@@ -9,6 +9,8 @@
  * `Bridge`, VS Code runs it (diff with Keep/Undo, its own confirmations) and the next
  * request brings a `role: tool` message, which `Bridge.resolve` hands back to the waiting
  * call. Calls from agents running in the background wait for that chat's next open response.
+ * A call that writes a file names it (`HarnessTool.writes`): the file is kept as it was
+ * before the editor gets the call, so the developer's change and a Reject see it too.
  * Bash is the editor's terminal (`run_in_terminal`): VS Code shows each command and runs it
  * once the human allows it (or its own auto-approve rules do). Reads (`READS`) carry MCP
  * `readOnlyHint`, so Claude Code runs a message's reads at once and they reach VS Code in one
@@ -54,6 +56,20 @@ const READS: ReadonlySet<string> = new Set([
 // (a git MCP returned 257 KB; every schema also rides along on each model call).
 // ponytail: Copilot 0.73 names (toolNames.ts); add one here to lend it.
 const ALLOWED: ReadonlySet<string> = new Set([...Object.values(STANDS_IN).flat(), ...READS]);
+/**
+ * The editor's tools that write a file, which they name in `filePath` (Copilot's argument):
+ * every Edit and Write stand-in but the one that makes a folder, so one lent later is kept too.
+ */
+const WRITERS: ReadonlySet<string> = new Set(
+  [...STANDS_IN.Edit, ...STANDS_IN.Write].filter((n) => n !== "create_directory"),
+);
+/** `HarnessTool.writes` of a tool that names its file in `key`. */
+const fileIn =
+  (key: string) =>
+  (args: Record<string, unknown>): string | null => {
+    const v = args[key];
+    return typeof v === "string" ? v : null;
+  };
 const NAME = /^[A-Za-z0-9_-]{1,49}$/; // 64-char API limit minus "mcp__luxebots__"
 
 /** A call out to the editor, as it is sent in a response's `tool_calls`. */
@@ -197,6 +213,7 @@ function passthrough(bridge: Bridge, f: EditorFunction): HarnessTool {
     schema,
     handler: (args) => bridge.call(name, args),
     read_only: READS.has(name),
+    writes: WRITERS.has(name) ? fileIn("filePath") : null,
   });
 }
 
@@ -262,12 +279,14 @@ function wrapped(bridge: Bridge, offered: Map<string, EditorFunction>): Toolkit 
       description: "Replace a string in a file; VS Code shows the diff.",
       schema: EDIT,
       handler: edit,
+      writes: fileIn("file_path"),
     }),
     newHarnessTool({
       name: "vscode_write",
       description: "Create a file, or overwrite one in VS Code.",
       schema: WRITE,
       handler: write,
+      writes: fileIn("file_path"),
     }),
     ...term,
   ];

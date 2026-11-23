@@ -92,4 +92,6 @@ Chat và lobby dùng cùng lựa chọn.
   - Agent: `the following folders:\n- <path>` trong `<workspace_info>` ở user message đầu;
   - -> build/cache Project cho workspace đó -> agent chạy đúng project người dùng đang mở.
 - Web UI có **picker repo** ở đầu panel (`GET /api/status` → `repo`, `repos` từ `projects/*/repo.txt`; `POST /api/project {repo}`), và **tự nhảy sang workspace của lượt editor gần nhất** (server đẩy `{type:"project"}` lên channel cũ → browser reload).
+  - Bản cá nhân: `POST /api/project` nhận mọi thư mục, gõ bằng đường dẫn đầy đủ qua mục "Open a folder…" của picker (2026-11-23; bỏ khoảng trắng và dấu ngoặc kép bao quanh; đường dẫn tương đối → 400 `not a full path: …`, thư mục không có → 400 `not a directory: …`). Trước đó picker chỉ có các repo đã có project, nên một repo mới phải qua VS Code trước. Project dựng ra ghi `repo.txt`, nên repo ở lại trong `repos`.
+  - Server công ty: chỉ các workspace của chính người đó (`unknown workspace: …` cho cái khác); không gõ đường dẫn, vì thư mục của người dùng không nằm trên máy server.
 - Tất cả `/api/*` + SSE trỏ vào project đang active của người gọi (`Projects.current(user)`; bản cá nhân chỉ có một người).

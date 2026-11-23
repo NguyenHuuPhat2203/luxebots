@@ -164,7 +164,13 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>Chat gõ trên web làm trong thư mục <code>workspaces/</code>, nằm dưới chỗ bạn chạy <code>npm start</code> (tự tạo nếu chưa có).</li>
   <li>Chat từ VS Code làm trong workspace mà VS Code đang mở.</li>
   <li>Ô <strong>Workspace</strong> trên web liệt kê mọi repo luxebots đã từng làm, kể cả các workspace VS Code. Chọn một repo thì trang tải lại vào repo đó.</li>
-  <li>Web không có ô gõ đường dẫn. Muốn đưa một repo mới vào danh sách, hãy mở nó trong VS Code và nhắn luxebots một lần.</li>
+  <li>Repo khác: chọn <strong>Open a folder…</strong> ở cuối danh sách, gõ hoặc dán đường dẫn đầy đủ của thư mục (ví dụ <code>D:/Work/my-app</code>; dấu ngoặc kép của "Copy as path" cũng được), rồi nhấn <kbd>Enter</kbd>.
+    <ul>
+      <li>Lúc gõ, ô gợi ý các repo đã biết. <kbd>Esc</kbd> để thôi.</li>
+      <li>Đường dẫn tương đối hay thư mục không có thì bị từ chối, kèm lý do ngay dưới ô; chữ bạn gõ còn nguyên để sửa.</li>
+      <li>Mở xong, repo đó ở lại trong danh sách, kể cả sau khi khởi động lại server.</li>
+    </ul>
+  </li>
 </ul>
 </section>
 
@@ -243,7 +249,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
 <ol class="legend">
   <li>Công tắc <strong>Chat | Office</strong> (<kbd>Ctrl</kbd>+<kbd>\</kbd>).</li>
   <li>Từ trái sang: tìm kiếm, bộ nhớ của agent, Connections (chỉ có khi dùng app chat), Settings, chuông, đổi theme.</li>
-  <li>Ô <strong>Workspace</strong>: repo đang làm.</li>
+  <li>Ô <strong>Workspace</strong>: repo đang làm. Mục cuối <strong>Open a folder…</strong> để gõ đường dẫn một repo khác.</li>
   <li>Ô <strong>Chat</strong>: tên chat là dòng đầu bạn gõ. Bên cạnh là nút <strong>New chat</strong> và menu ⋯ (New session, Compact, Clear history, Save as skill).</li>
   <li>Phiếu vàng: việc đang chờ bạn quyết.</li>
   <li>Transcript: lời agent, các khối tool, tin của bạn.</li>
@@ -357,7 +363,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
 
 <div class="slip">
   <h3>Phiếu thay đổi (change)</h3>
-  <p>Hiện khi lượt của developer xong mà nó đã ghi file bằng tool ghi file. File do lệnh shell đổi thì không tạo phiếu, và cũng không được trả lại khi Reject. Phiếu cho biết:</p>
+  <p>Hiện khi lượt của developer xong mà nó đã ghi file bằng tool ghi file (của Claude Code, hay của VS Code khi bạn chat từ VS Code). File do lệnh shell đổi thì không tạo phiếu, và cũng không được trả lại khi Reject. Phiếu cho biết:</p>
   <ul>
     <li>từng file với số dòng thêm và bớt (<code>+N −N</code>);</li>
     <li>dòng đầu: số file, số dòng thêm và bớt, và số lượt đã gom vào (ví dụ <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
@@ -423,7 +429,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>repo có những flow nào;</li>
   <li>thay đổi kiểu gì luôn phải có người xem.</li>
 </ul>
-<p>Model không tự chọn lệnh check, trừ khi nó sửa chính <code>checks.toml</code> (xem bên dưới). Không có file thì không có check nào. Repo chỉ có <code>.hrstcrew/checks.toml</code> cũ vẫn được đọc.</p>
+<p>Model không tự chọn lệnh check: lệnh nó viết vào <code>checks.toml</code> chỉ chạy sau khi bạn duyệt thay đổi đó. Không có file thì không có check nào. Repo chỉ có <code>.hrstcrew/checks.toml</code> cũ vẫn được đọc.</p>
 <pre><code>auto_approve_change = false   <span class="c"># true: thay đổi có mọi check xanh thì tự qua</span>
 
 [checks.tests]
@@ -458,8 +464,8 @@ max_files = 10</code></pre>
       <li>Một tên trần như <code>.env*</code> khớp ở bất kỳ đâu trong repo.</li>
     </ul>
   </li>
-  <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt. Trong quy trình feature, check không chạy cho thay đổi đó. Trong chat thường thì khác: developer chạy ngay các lệnh check mới trong file trước khi bạn kịp xem. Hãy đọc kỹ file này khi phiếu nêu nó.</li>
-  <li>File hỏng thì trong chat không check nào chạy, và không có lời báo. Quy trình feature thì báo lỗi, nêu tên mục sai, ví dụ <code>checks.tests: no run</code>.</li>
+  <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt, và không check nào chạy cho tới khi bạn duyệt nó. Chat ghi <code>checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them</code>: các lệnh mới chạy lần đầu ở lượt sau có sửa repo. Nếu developer sửa file này bằng lệnh shell thì phiếu không thấy; ở chế độ duyệt <code>write</code> và <code>always-ask</code>, lệnh shell đó đã phải hỏi bạn.</li>
+  <li>File hỏng thì không check nào chạy, và chat báo lý do, ví dụ <code>checks not run: .luxebots/checks.toml: checks.tests: no run</code>.</li>
 </ul>
 </section>
 
@@ -588,7 +594,7 @@ max_files = 10</code></pre>
   <li>Trong Copilot Chat, chọn model <strong>luxebots</strong>.</li>
 </ol>
 <ul>
-  <li><strong>Chế độ Agent</strong>: developer sửa file qua tool của VS Code (diff hiện với Keep và Undo) và chạy lệnh trong terminal của VS Code. Với <code>LUXEBOTS_EDITOR_TOOLS</code> là <code>mcp</code> (mặc định) hay <code>wrap</code>, file được ghi qua VS Code: luxebots không mở phiếu thay đổi và Reject không trả lại gì, muốn bỏ thay đổi thì dùng Undo của VS Code. Với <code>native</code>, phiếu thay đổi và Reject chạy như trên web.</li>
+  <li><strong>Chế độ Agent</strong>: developer sửa file qua tool của VS Code (diff hiện với Keep và Undo) và chạy lệnh trong terminal của VS Code. luxebots giữ bản cũ của từng file trước khi VS Code sửa, nên cuối lượt có phiếu thay đổi như trên web và Reject trả file về. Undo của VS Code vẫn dùng được song song.</li>
   <li><strong>Chế độ Ask</strong>: chỉ đọc. Không sửa file, không chạy shell, không bắt đầu hay trả lời cổng feature. Approve được thay đổi và trả lời được phiếu tool, nhưng không Reject được thay đổi (vì chế độ này không làm lại được).</li>
   <li><strong>Phiếu</strong> hiện trong bảng hỏi của Copilot với các lựa chọn Approve, Reject, Approve for this chat, Deny. Chọn Reject thì nó hỏi tiếp lý do.</li>
   <li>Lệnh <code>/</code> gõ được. Key, token và webhook bị từ chối, hãy nhập chúng trên web.</li>
@@ -714,9 +720,8 @@ npm run import -- &lt;thư mục&gt; --force                          <span clas
 
 <section id="luu-y">
 <h2>Lưu ý và giới hạn</h2>
-<h3>Chọn repo và ảnh</h3>
+<h3>Ảnh</h3>
 <ul>
-  <li>Trên web chỉ chọn được repo có trong danh sách Workspace. Repo mới vào danh sách sau khi một chat VS Code dùng nó.</li>
   <li>Tin chỉ có ảnh không gửi được; hãy thêm một dòng chữ.</li>
 </ul>
 <h3>Duyệt</h3>
@@ -739,11 +744,12 @@ npm run import -- &lt;thư mục&gt; --force                          <span clas
 <ul>
   <li>Telegram, Discord và Slack chưa chạy thử với bot thật.</li>
   <li>Đăng nhập Outlook thật chưa chạy thử; bản thư giả (<code>/inbox mock</code>) thì đã thử.</li>
+  <li>Phiếu thay đổi cho file sửa qua tool của VS Code chưa chạy thử với VS Code thật.</li>
 </ul>
 </section>
 
 <footer>
-  Viết theo mã luxebots ngày 2026-11-23. Chi tiết kỹ thuật nằm ở <code>docs/architecture/</code>, bắt đầu từ <code>core.md</code>.
+  Viết theo mã luxebots ngày 2026-11-24. Chi tiết kỹ thuật nằm ở <code>docs/architecture/</code>, bắt đầu từ <code>core.md</code>.
 </footer>
 </main>
 </div>

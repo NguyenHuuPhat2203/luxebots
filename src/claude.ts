@@ -73,12 +73,17 @@ function unprefixed(name: string): string {
 /**
  * The in-process MCP server for `fns`: `tools/list` returns each `HarnessTool.schema` (JSON
  * Schema) as it is, `tools/call` validates the arguments against it and runs the handler.
+ * A call of a tool that `writes` a file (an editor's file tools) hands that file to
+ * `beforeWrite` first, as the PreToolUse hook does for Claude Code's own (`keep`).
  * A handler that throws, bad arguments and an unknown tool all come back as error results
  * for the model. The TS SDK's `createSdkMcpServer` wants Zod, so the
  * server is built by hand; the SDK only needs `{type: "sdk", name, instance}` with an
  * `instance.connect(transport)`.
  */
-export function sdkServer(fns: readonly HarnessTool[]): McpSdkServerConfigWithInstance {
+export function sdkServer(
+  fns: readonly HarnessTool[],
+  beforeWrite: ((path: string) => void) | null = null,
+): McpSdkServerConfigWithInstance {
   const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
   const byName = new Map(fns.map((f) => [f.name, f]));
   const validator = new AjvJsonSchemaValidator();
@@ -103,6 +108,8 @@ export function sdkServer(fns: readonly HarnessTool[]): McpSdkServerConfigWithIn
     try {
       const checked = validator.getValidator(f.schema)(args);
       if (!checked.valid) return failed(`Invalid arguments for ${f.name}: ${checked.errorMessage}`);
+      const file = f.writes?.(args) ?? null;
+      if (file !== null && beforeWrite !== null) beforeWrite(file);
       return { content: [{ type: "text" as const, text: await f.handler(args) }] };
     } catch (e) {
       return failed(errorText(e));
@@ -239,7 +246,10 @@ export class ClaudeBrain extends Brain {
         ...request.functions.map((f) => `${MCP_PREFIX}${f.name}`),
       ],
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
-      mcpServers: request.functions.length > 0 ? { [SERVER]: sdkServer(request.functions) } : {},
+      mcpServers:
+        request.functions.length > 0
+          ? { [SERVER]: sdkServer(request.functions, request.before_write) }
+          : {},
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
       canUseTool: ask === null ? undefined : permit(ask),
       maxTurns: request.max_turns + Math.floor(request.max_turns / 2), // hard stop: 1.5x the budget
@@ -501,7 +511,8 @@ const WRITES = "Edit|Write|MultiEdit|NotebookEdit"; // Claude Code's own file to
 
 /**
  * PreToolUse on Claude Code's file tools: the file a call is about to write goes to
- * `beforeWrite` first. An editor's stand-ins are not matched: the editor has its undo.
+ * `beforeWrite` first. An editor's file tools are harness tools: `sdkServer` does the same
+ * for them (`HarnessTool.writes`).
  */
 function keep(beforeWrite: (path: string) => void): HookCallback {
   return async (input) => {

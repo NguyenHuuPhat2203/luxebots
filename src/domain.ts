@@ -334,6 +334,8 @@ export function newSubagent(
  * In-process tool exposed to the model; `handler` returns the text the model sees.
  * `read_only`: it changes nothing, so Claude Code may run it alongside the other calls of
  * the same model message (MCP `readOnlyHint`); any other tool runs alone, in order.
+ * `writes`: the file a call is about to write (an editor's file tools), handed to the
+ * request's `before_write` before the handler runs; null: it writes no file.
  * `schema` is a JSON Schema.
  */
 export interface HarnessTool {
@@ -342,12 +344,13 @@ export interface HarnessTool {
   readonly schema: Record<string, unknown>;
   readonly handler: (input: Record<string, unknown>) => Promise<string>;
   readonly read_only: boolean;
+  readonly writes: ((input: Record<string, unknown>) => string | null) | null;
 }
 
 export function newHarnessTool(
   init: Pick<HarnessTool, "name" | "description" | "schema" | "handler"> & Partial<HarnessTool>,
 ): HarnessTool {
-  return { read_only: false, ...init };
+  return { read_only: false, writes: null, ...init };
 }
 
 /**

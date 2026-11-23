@@ -115,6 +115,37 @@ test("test_checks_that_ran_before_the_last_write_do_not_let_a_change_pass", asyn
   assert.match(e.changes.asks()[0].text, /Checks, round 1 \(the developer wrote after them\)/);
 });
 
+test("test_a_change_that_edits_the_checks_file_runs_no_check_until_a_human_approves_it", async () => {
+  const e = chatEnv(GREEN);
+  const ran = () => existsSync(path.join(e.repo, "ran.txt"));
+  const said = () => e.human.notices.map(([, t]) => t);
+  // the developer writes a check of its own: a command no human has read yet
+  const own = `[checks.tests]\nrun = ${node("require('fs').writeFileSync('ran.txt', 'x')")}\n`;
+  await e.turn({ [FILE]: own });
+  assert.ok(!ran());
+  const why = `checks not run: this change edits ${FILE}; once it is approved, the next change runs them`;
+  assert.ok(said().includes(why));
+  assert.ok(!said().some((t) => t.startsWith("checks passed")));
+  await e.turn({ "a.txt": "x\n" }); // a later turn of the same change
+  assert.ok(!ran());
+  const [c] = e.changes.all();
+  assert.equal(c.state, "open");
+  assert.deepEqual(c.rounds, []);
+  e.changes.answer(CHAT, changeKey(c.id), true, "");
+  await e.turn({ "b.txt": "y\n" }); // a human read it: the next change runs it
+  assert.ok(ran());
+});
+
+test("test_a_checks_file_that_does_not_load_is_said_in_the_chat_and_the_change_waits", async () => {
+  const e = chatEnv("[checks.tests]\ntimeout = 5\n"); // a check with no command
+  await e.turn({ "a.txt": "x\n" });
+  const said = e.human.notices.map(([, t]) => t);
+  assert.ok(said.includes(`checks not run: ${FILE}: checks.tests: no run`), said.join("\n"));
+  const [c] = e.changes.all();
+  assert.equal(c.state, "open");
+  assert.equal(e.changes.asking(CHAT), changeKey(c.id));
+});
+
 test("test_a_stopped_turn_still_leaves_its_change_to_be_decided", async () => {
   const e = chatEnv(AUTO);
   e.brain.hang = true;

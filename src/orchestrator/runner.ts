@@ -30,7 +30,7 @@ import {
   type Toolkit,
   type TraceEvent,
 } from "../domain.ts";
-import { type CheckResult, FILE, OLD_FILE, signals } from "../flow.ts";
+import { type CheckResult, checksFileIn, signals } from "../flow.ts";
 import { projectDir } from "../home.ts";
 import { type Graph, Who } from "../memory.ts";
 import { memoryTools } from "../memory_tools.ts";
@@ -424,7 +424,7 @@ export class AgentRunner {
   private async putBack(feature_id: string, task_id: string, kept: Undo): Promise<string> {
     const { put, left } = kept.restore();
     if (put.length === 0 && left.length === 0) {
-      // nothing kept: an editor's tools made it, or nothing changed
+      // nothing kept: no file tool wrote (only those are kept), or nothing changed
       return "\n\n(Your rejected change is still in the files: change what it asks for.)";
     }
     const said: string[] = [];
@@ -543,9 +543,9 @@ export class AgentRunner {
     if (declared instanceof ValueError) {
       return [[{ name: "checks", ok: null, output: declared.message }], false];
     }
-    const edited = files.map((f) => f.replaceAll("\\", "/").toLowerCase());
-    if (edited.some((f) => f === FILE || f === OLD_FILE)) {
-      const said = `this change edits ${FILE}: not run, the gate stays`;
+    const edited = checksFileIn(files);
+    if (edited !== null) {
+      const said = `this change edits ${edited}: not run, the gate stays`;
       return [[{ name: "checks", ok: null, output: said }], false];
     }
     if (declared.commands.size === 0) return [[], false];

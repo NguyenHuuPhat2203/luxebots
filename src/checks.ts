@@ -205,10 +205,15 @@ function changeGate(d: Json): ChangeGate {
   return new ChangeGate(paths, most);
 }
 
+/** The checks file the repo has (`FILE`, else hrstcrew's `OLD_FILE`), repo-relative; null: none. */
+export function fileOf(repo: string): string | null {
+  return [FILE, OLD_FILE].find((f) => isFile(path.join(repo, f))) ?? null;
+}
+
 /** What the repo declares; none when it has no file. A broken file raises ValueError. */
 export function load(repo: string): Checks {
-  const label = [FILE, OLD_FILE].find((f) => isFile(path.join(repo, f)));
-  if (label === undefined) return newChecks();
+  const label = fileOf(repo);
+  if (label === null) return newChecks();
   let d: Json;
   const commands = new Map<string, [string[], number]>();
   const flows = new Map<string, Flow>();

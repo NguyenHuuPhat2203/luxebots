@@ -1,9 +1,10 @@
 /**
  * The files a coder's task changed, as they were before it: kept on disk until a human
- * decides the change, so a Reject puts them back (after a restart too). Only writes made with
- * Claude Code's own file tools are seen (the brain's PreToolUse hook): an editor's tools have
- * their own undo, and a file a shell command changes is not seen at all, as with Claude
- * Code's checkpoints. What the change shows a reviewer is read from `diffs()` (`flow.signals`).
+ * decides the change, so a Reject puts them back (after a restart too). Writes made with
+ * Claude Code's own file tools (the brain's PreToolUse hook) and with an editor's file tools
+ * (`HarnessTool.writes`, before the editor gets the call) are seen; a file a shell command
+ * changes is not, as with Claude Code's checkpoints. What the change shows a reviewer is read
+ * from `diffs()` (`flow.signals`).
  */
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";

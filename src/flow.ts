@@ -11,6 +11,18 @@ export const FILE = ".luxebots/checks.toml";
 /** The file hrstcrew's repos have: read when there is no `FILE`. */
 export const OLD_FILE = ".hrstcrew/checks.toml";
 
+/**
+ * The checks file among `files` (repo-relative), or null. A change that edits it runs no
+ * check and waits for a human: a check is a command, so a person reads it before it runs.
+ */
+export function checksFileIn(files: readonly string[]): string | null {
+  for (const f of files) {
+    const p = f.replaceAll("\\", "/").toLowerCase();
+    if (p === FILE || p === OLD_FILE) return p;
+  }
+  return null;
+}
+
 export const STEPS = ["spec", "plan", "code", "qa", "security"] as const; // of the gated flow, in the order they run
 export const GATES = ["spec", "plan", "change", "bugs", "done"] as const; // where a human signs
 

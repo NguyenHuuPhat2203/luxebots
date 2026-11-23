@@ -6,6 +6,7 @@ import { test } from "node:test";
 import type {
   HookCallback,
   HookInput,
+  McpSdkServerConfigWithInstance,
   Options,
   PostToolUseHookInput,
   SDKMessage,
@@ -24,7 +25,7 @@ import {
   sdkServer,
   traceMessage,
 } from "../src/claude.ts";
-import type { BrainRequest, FollowUp, TraceEvent } from "../src/domain.ts";
+import type { BrainRequest, FollowUp, HarnessTool, TraceEvent } from "../src/domain.ts";
 import {
   INSTRUCTION,
   newBrainRequest,
@@ -662,6 +663,50 @@ test("the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", a
   const boom = await client.callTool({ name: "boom", arguments: {} });
   assert.deepEqual([boom.isError, boom.content], [true, [{ type: "text", text: "nope" }]]);
   await assert.rejects(client.callTool({ name: "missing", arguments: {} }), /not found/);
+  await client.close();
+});
+
+test("an_editor_tool_that_writes_hands_its_file_to_before_write_before_the_editor_gets_the_call", async () => {
+  const asked: Options[] = [];
+  const query = fakeQuery(async function* () {
+    yield resultMessage({ total_cost_usd: 0 });
+  }, asked);
+  const order: string[] = [];
+  const tool = (name: string, writes: HarnessTool["writes"]) =>
+    newHarnessTool({
+      name,
+      description: "d",
+      schema: { type: "object", properties: {} },
+      writes,
+      handler: async (args) => {
+        order.push(`${name} ${JSON.stringify(args)}`);
+        return "ok";
+      },
+    });
+  const named = (args: Record<string, unknown>) =>
+    typeof args.filePath === "string" ? args.filePath : null;
+  await new ClaudeBrain({ disk: false, query }).run(
+    newBrainRequest({
+      system_prompt: "s",
+      instruction: "go",
+      cwd: tmpDir(),
+      functions: [tool("create_file", named), tool("read_file", null)],
+      before_write: (file) => order.push(`kept ${file}`),
+    }),
+  );
+  const server = asked[0]?.mcpServers?.luxebots as McpSdkServerConfigWithInstance;
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" });
+  await Promise.all([server.instance.connect(b), client.connect(a)]);
+  await client.callTool({ name: "create_file", arguments: { filePath: "D:/repo/a.ts" } });
+  await client.callTool({ name: "read_file", arguments: { filePath: "D:/repo/b.ts" } });
+  await client.callTool({ name: "create_file", arguments: {} }); // names no file: nothing to keep
+  assert.deepEqual(order, [
+    "kept D:/repo/a.ts",
+    'create_file {"filePath":"D:/repo/a.ts"}',
+    'read_file {"filePath":"D:/repo/b.ts"}',
+    "create_file {}",
+  ]);
   await client.close();
 });
 

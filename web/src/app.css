@@ -71,6 +71,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 /* the chat view is wide: the workspace and chat pickers keep to their text; New chat and ⋯ stay at the right */
 .app[data-view=chat] .channel { align-items: flex-start; }
 .app[data-view=chat] .channel select { width: auto; max-width: 100%; }
+.app[data-view=chat] .channel input { width: min(480px, 100%); }
 .app[data-view=chat] .chat-pick { flex: 0 1 auto; max-width: 70%; }
 .app[data-view=chat] .chat-pick + button { margin-left: auto; }
 .stage { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xl); background: var(--sky); box-shadow: var(--shadow); }
@@ -174,6 +175,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .icon { display: inline-block; width: 1em; height: 1em; vertical-align: -.125em; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 .channel { display: flex; flex-direction: column; gap: 6px; padding-bottom: var(--s-2); }
 .channel select { width: 100%; height: 28px; font-size: var(--t-label); }
+.channel.repo input { width: 100%; height: 28px; font: var(--t-label) var(--mono); } /* above the base input rule */
 .who { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); padding-bottom: var(--s-1); font: var(--t-label) var(--mono); color: var(--muted); }
 .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who button { flex: none; height: 28px; padding: 0 var(--s-2); font-size: var(--t-label); }

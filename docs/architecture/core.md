@@ -254,7 +254,7 @@ Module mới so với hrstcrew:
 - `LUXEBOTS_EDITOR_TOOLS` mang giá trị không phải `mcp`, `wrap`, `native` thì dừng lúc khởi động với lỗi cách dùng (hrstcrew coi mọi từ lạ là `wrap`); giá trị rỗng coi như chưa đặt (mặc định `mcp`). Dòng `repo …` lúc khởi động in đường dẫn thật, cái khoá project được lưu theo.
 - Slack hai chiều (2026-11-23): hrstcrew chỉ đăng một chiều vào Slack bằng webhook (`slack.py`); luxebots thêm một bot Slack nhắn riêng (DM) như Telegram và Discord, dựng trên `ChatBridge`: `src/slack_bot.ts` (Web API, Socket Mode) và `src/ui/slack_chat.ts`. Khác hai app kia: hai token (`xapp-` cho Socket Mode, `xoxb-` cho bot, cùng nằm trong trường `token` của `slack.json`), lệnh `/` đi qua lệnh Slack `/lux` (Slack giữ tin bắt đầu bằng `/`), cài từ `docs/slack-app-manifest.json`; `secretRefusal` chặn thêm chữ có `xoxb-`, `xoxp-`, `xapp-` ở mọi đường vào trừ web. Webhook một chiều (`/inbox slack`, `slack` của routine) giữ nguyên. Chi tiết ở [chat-apps.md](chat-apps.md).
 - Giao diện web (2026-11-23), các chỗ luxebots đi xa hrstcrew: chi tiết ở [web-ui.md](web-ui.md), [agents.md](agents.md) và [office.md](office.md).
-  - Enter xếp tin vào hàng đợi khi agent đang làm, Ctrl/Cmd+Enter lái tin vào lượt đang chạy.
+  - Khi agent đang làm, Enter lái tin vào lượt đang chạy (như omp), còn Ctrl/Cmd+Enter hay Ctrl+Q xếp follow-up cho sau lượt.
   - Stop của web: `POST /api/lobby/stop` gọi `Lobby.stop(chat)`; Esc trong composer hoặc nút tròn dừng lượt.
   - Ảnh trong web: `POST /api/lobby` nhận `images` (tối đa 4, mỗi ảnh tối đa 5 MB, png, jpeg, gif, webp; 400 và 413 khi sai; không kèm lệnh `/`; không bao giờ được lái).
   - `@` file: `GET /api/files?q=` (`searchFiles` trong `repo.ts`, tối đa 30 đường dẫn) cho ô nhập của composer.
@@ -266,6 +266,11 @@ Module mới so với hrstcrew:
   - Kết quả tool lưu dài hơn (40 dòng hay 8 KB, kèm `total_lines`, `clip`, số liệu của Read, Grep, web, subagent, diff gọn, suy nghĩ) để khối vẽ đủ; chat app vẫn 400 ký tự và không thấy suy nghĩ ([agents.md](agents.md)).
   - Lệnh kiểm báo tiến độ sống: tin `job` và `GET /api/jobs`, bộ đọc CLI dựng sẵn `src/widgets.ts` ([harness-loop.md](harness-loop.md)); web có bảng job trên composer và bảng Agents.
   - Web mở vào view Chat: chỉ có chat, một khối ở giữa rộng tối đa 960px; văn phòng 3D chuyển sang view Office (công tắc `Chat | Office` ở đầu panel), bố cục cũ của hrstcrew: office bên trái, chat bên phải ([web-ui.md](web-ui.md)).
+  - Picker repo của bản cá nhân có mục "Open a folder…" để gõ đường dẫn đầy đủ của một thư mục bất kỳ; hrstcrew chỉ cho chọn các repo đã có project ([auth-and-settings.md](auth-and-settings.md)).
+- Thay đổi của developer (2026-11-23), các chỗ luxebots đi xa hrstcrew ([harness-loop.md](harness-loop.md), [vscode.md](vscode.md)):
+  - File do tool của VS Code ghi cũng được giữ cho Reject (`HarnessTool.writes`), cả cho coder của feature; hrstcrew để chúng cho Undo của editor.
+  - Lệnh kiểm của lobby không chạy khi thay đổi đang mở của chat sửa `checks.toml`, như cổng change của feature; hrstcrew vẫn chạy chúng.
+  - `checks.toml` không đọc được thì chat được báo `checks not run: <lỗi>`; hrstcrew lặng lẽ bỏ qua lệnh kiểm.
 
 Đã để lại có chủ ý (cùng danh sách với dòng "Trạng thái" của audit `docs/research/2026-11-22-audit2-clean-code-solid.md`): tên file test chưa đổi theo chủ đề (`*.t<N>.test.ts`); màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu (`ai-engineer` đã rời dải vàng sang xanh chanh, link dùng màu chữ, và `colorFor` bỏ dải vàng nên không agent nào khác mặc vàng); `toFixed` của web.
 

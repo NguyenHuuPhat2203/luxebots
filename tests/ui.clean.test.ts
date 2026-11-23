@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
+import { Changes, changeKey } from "../src/changes.ts";
+import { sdkServer } from "../src/claude.ts";
 import { resolveReal } from "../src/compat.ts";
 import { ALIASES, type BrainRequest, newBrainResult } from "../src/domain.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
+import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import type { ChatBridge } from "../src/ui/chat_bridge.ts";
 import { answered, asPicked, gateQuestion } from "../src/ui/editor_gates.ts";
 import { images } from "../src/ui/editor_messages.ts";
@@ -296,6 +301,100 @@ test("test_native_mode_lends_nothing_and_no_tools_offered_is_read_only", () => {
     const ask = toolkit(new Bridge(), [], mode);
     assert.ok(ask?.readonly && ask.functions.length === 0, mode); // Ask mode
   }
+});
+
+test("test_the_editors_file_tools_name_the_file_they_write_and_the_others_none", () => {
+  const writesIn = (mode: EditorTools, offered: string[]) => {
+    const kit = toolkit(new Bridge(), offered.map(fn), mode);
+    return (name: string) => kit?.functions.find((f) => f.name === name)?.writes ?? null;
+  };
+  const mcp = writesIn("mcp", [...OFFERED, "insert_edit_into_file", "create_directory"]);
+  for (const name of ["replace_string_in_file", "insert_edit_into_file", "create_file"]) {
+    assert.equal(mcp(name)?.({ filePath: "D:/repo/a.ts" }), "D:/repo/a.ts", name);
+  }
+  for (const name of ["read_file", "run_in_terminal", "create_directory"]) {
+    assert.equal(mcp(name), null, name);
+  }
+  const wrap = writesIn("wrap", OFFERED);
+  for (const name of ["vscode_edit", "vscode_write"]) {
+    assert.equal(wrap(name)?.({ file_path: "D:/repo/b.ts" }), "D:/repo/b.ts", name);
+  }
+});
+
+test("test_a_folder_typed_in_the_web_picker_must_be_a_full_path_and_may_keep_its_quotes", async () => {
+  const dir = realpathSync.native(tmpDir());
+  const other = path.join(dir, "other repo");
+  mkdirSync(other);
+  const { app } = personalApp(dir, new FakeBrain());
+  const server = await startServer(app);
+  const pick = (repo: string) =>
+    fetch(`${server.url}/api/project`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ repo }),
+    });
+  try {
+    const relative = await pick("other repo");
+    assert.equal(relative.status, 400);
+    assert.deepEqual(await relative.json(), { error: "not a full path: other repo" });
+    const missing = await pick(path.join(dir, "nowhere"));
+    assert.equal(missing.status, 400);
+    const driveless = await pick("\\other repo"); // on Windows, on whatever drive the server is
+    assert.deepEqual(await driveless.json(), { error: "not a full path: \\other repo" });
+    const pasted = await pick(` "${other}" `); // Explorer's "Copy as path"
+    assert.equal(pasted.status, 200);
+    const status = (await (await fetch(`${server.url}/api/status`)).json()) as {
+      repo: string;
+      repos: string[];
+    };
+    assert.equal(status.repo, other);
+    assert.ok(status.repos.includes(other)); // offered by the picker from now on
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_file_the_editor_writes_for_the_developer_is_in_its_change_and_a_reject_puts_it_back", async () => {
+  const dir = realpathSync.native(tmpDir());
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  const file = path.join(repo, "a.txt");
+  writeFileSync(file, "old\n");
+  const chat = "vscode:1";
+  const changes = new Changes(
+    path.join(dir, "events.db"),
+    path.join(dir, "state"),
+    repo,
+    new FakeHumanChannel(),
+  );
+  const bridge = new Bridge();
+  const kit = toolkit(bridge, OFFERED.map(fn), "wrap");
+  // what the developer's brain serves its tools from, with the lobby's `before_write`
+  const server = sdkServer(kit?.functions ?? [], (f) => changes.keep(chat, f));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" });
+  await Promise.all([server.instance.connect(b), client.connect(a)]);
+  changes.begin(chat);
+  const edit = client.callTool({
+    name: "vscode_edit",
+    arguments: { file_path: file, old_string: "old", new_string: "new" },
+  });
+  let sent = bridge.take(0);
+  for (let i = 0; sent.length === 0 && i < 400; i++) {
+    await sleep(5);
+    sent = bridge.take(0);
+  }
+  assert.equal(sent.length, 1); // the edit reached the editor, its file kept first
+  writeFileSync(file, "new\n"); // VS Code runs the edit it was sent
+  bridge.resolve({ [sent[0].id]: "edited" });
+  await edit;
+  await changes.end(chat, "done");
+  assert.deepEqual(changes.files(chat), ["a.txt"]);
+  const [c] = changes.all();
+  assert.equal(changes.asking(chat), changeKey(c.id)); // a slip, as on the web
+  assert.ok(changes.answer(chat, changeKey(c.id), false, "no")?.note.includes("put back: a.txt"));
+  assert.equal(readFileSync(file, "utf-8"), "old\n");
+  await client.close();
 });
 
 test("test_the_default_project_is_found_whatever_the_letter_case_of_its_folder", (t) => {

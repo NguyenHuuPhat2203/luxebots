@@ -136,18 +136,21 @@ test("test_a_developer_that_cannot_start_stops_listening_to_its_chat", async () 
   assert.equal(lobby.tell("web:1", "anyone there?"), false); // said, not queued for nobody
 });
 
-test("test_a_broken_checks_file_leaves_the_developer_with_no_checks_to_keep_to", async () => {
+test("test_a_broken_checks_file_runs_nothing_and_the_chat_is_told_why", async () => {
   const repo = tmpDir();
   declared(repo, "[checks.tests\nrun = 1");
   const brain = new Developer();
   const { lobby, human, orch } = lobbyIn(repo, brain);
   await lobby.say("fix it", { chat: "web:1" }).promise;
   await orch.waitIdle();
-  assert.equal(brain.stop, null); // no hook at all: nothing to keep it to
-  assert.deepEqual(human.notices, []);
+  assert.equal(brain.said, null); // the hook lets it stop: the file is the human's to fix
+  assert.equal(human.notices.length, 1);
+  const [[chat, text]] = human.notices;
+  assert.equal(chat, "web:1");
+  assert.match(text, /^checks not run: \.luxebots\/checks\.toml: /);
 });
 
-test("test_a_checks_file_broken_during_the_turn_is_not_the_turns_to_fix", async () => {
+test("test_a_checks_file_broken_during_the_turn_is_told_not_fixed_in_passing", async () => {
   const repo = tmpDir();
   const ok = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
   declared(repo, `[checks.tests]\nrun = ${ok}\n`);
@@ -156,7 +159,17 @@ test("test_a_checks_file_broken_during_the_turn_is_not_the_turns_to_fix", async 
   const { lobby, human, orch } = lobbyIn(repo, brain);
   await lobby.say("fix it", { chat: "web:1" }).promise;
   await orch.waitIdle();
-  assert.ok(brain.stop); // the file was fine when the turn began
-  assert.equal(brain.said, null); // and the hook let it stop
+  assert.equal(brain.said, null); // the hook let it stop, with nothing to fix
+  assert.equal(human.notices.length, 1);
+  assert.match(human.notices[0][1], /^checks not run: \.luxebots\/checks\.toml: /);
+});
+
+test("test_a_repo_without_a_checks_file_gives_the_developer_no_hook", async () => {
+  const repo = tmpDir();
+  const brain = new Developer();
+  const { lobby, human, orch } = lobbyIn(repo, brain);
+  await lobby.say("fix it", { chat: "web:1" }).promise;
+  await orch.waitIdle();
+  assert.equal(brain.stop, null);
   assert.deepEqual(human.notices, []);
 });

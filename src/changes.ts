@@ -5,14 +5,15 @@
  * the turns after it until it is decided; when a turn ends the shared rule of the change gate
  * (`flow.selfPass`) lets it pass on its own (`auto`) or puts a `change` slip to a human, and the
  * developer never waits for it. Each change is a row of `changes` in the project's `events.db`,
- * so an open one is back after a restart. Only writes made with Claude Code's own file tools are
- * seen (see `undo.ts`): a file a shell command wrote, or one outside the repo, is not put back.
+ * so an open one is back after a restart. Writes made with Claude Code's own file tools and an
+ * editor's file tools are seen (see `undo.ts`): a file a shell command wrote, or one outside the
+ * repo, is not put back.
  */
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as checks from "./checks.ts";
 import { unixNow } from "./compat.ts";
-import { type CheckResult, text as checksText, FILE, OLD_FILE, selfPass, signals } from "./flow.ts";
+import { type CheckResult, checksFileIn, text as checksText, selfPass, signals } from "./flow.ts";
 import { slug } from "./home.ts";
 import { Undo } from "./undo.ts";
 import type { AskMsg, ChangeData } from "./wire.ts";
@@ -168,6 +169,11 @@ export class Changes {
     return e?.asked ? changeKey(e.rec.id) : null;
   }
 
+  /** The files `chat`'s open change has changed so far (repo-relative), none when no change is open. */
+  files(chat: string): string[] {
+    return this.open.get(chat)?.undo.changed() ?? [];
+  }
+
   /** A developer turn of `chat` begins: its change, if one was waiting, is being added to. */
   begin(chat: string): void {
     const l = this.live.get(chat);
@@ -293,7 +299,7 @@ export class Changes {
     if (files.length === 0) return 0;
     const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
     const seen = signals([...diffs.values()]);
-    const edited = files.some((f) => [FILE, OLD_FILE].includes(f.toLowerCase()));
+    const edited = checksFileIn(files);
     const rec = e.rec;
     rec.files = files.map((file) => ({
       file,
@@ -303,7 +309,9 @@ export class Changes {
     rec.held = [
       ...(declared?.change_gate.held(files) ?? []),
       ...seen.held,
-      ...(edited ? [`edits ${FILE}: a check is a command, a person reads what it says first`] : []),
+      ...(edited !== null
+        ? [`edits ${edited}: a check is a command, a person reads what it says first`]
+        : []),
     ];
     rec.hints = seen.hints;
     this.save(rec);

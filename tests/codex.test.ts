@@ -206,6 +206,7 @@ test(
       schema: {},
       handler: async () => "",
       read_only: false,
+      writes: null,
     };
     await brain.run(
       req(dir, { model: "codex:gpt-x", effort: "high", session_id: "claude-abc", functions: [fn] }),

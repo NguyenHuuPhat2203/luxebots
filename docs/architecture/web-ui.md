@@ -32,7 +32,7 @@ Quay lại [core.md](core.md).
 
 ## Đầu panel
 
-Picker repo (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG pipeline của feature; 2026-11-23: thanh quota chuyển xuống dòng trạng thái), dưới đó **danh sách chat** (2026-11-11, `ChatList.tsx`):
+Picker repo (2026-11-10: bỏ ô chọn kênh Lead/feature và DAG pipeline của feature; 2026-11-23: thanh quota chuyển xuống dòng trạng thái). Ở bản cá nhân, mục cuối **Open a folder…** (2026-11-23, `Sidebar.tsx`) đổi picker thành ô gõ đường dẫn đầy đủ của một thư mục bất kỳ (font mono; `<datalist>` gợi ý các repo đã biết khi gõ; Enter mở, Esc hay bỏ trống rồi rời ô thì quay lại picker). Server nhận dấu ngoặc kép của "Copy as path" trong Explorer, từ chối đường dẫn tương đối (`not a full path: …`) và thư mục không có (`not a directory: …`); lời từ chối hiện ngay dưới ô (`role=alert`) và chữ đã gõ còn nguyên để sửa. Mở được thì trang tải lại vào repo đó, và repo ở lại trong picker từ đó về sau (kể cả sau restart, nhờ `repo.txt`). Server công ty không có mục này. Dưới đó là **danh sách chat** (2026-11-11, `ChatList.tsx`):
 
 - một `<select>` các chat trong khung `.chat-pick` có mũi tên (`GET /api/chats`: chữ của mục là tiêu đề = câu đầu, đầy đủ; CSS cắt bằng dấu `…` theo bề rộng của ô đóng; nguồn web/vscode, thời gian và chi phí nằm ở `title` của mục) + nút icon New chat (`web:<8hex>` tạo phía client, có `aria-label`).
 - Chọn chat → transcript của chat đó (`GET /api/log?channel=`), gửi tin/lệnh kèm `chat` để chat tiếp đúng session đó, kể cả chat bắt đầu từ VS Code.

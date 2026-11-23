@@ -1,5 +1,6 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import type { ServerResponse } from "node:http";
+import path from "node:path";
 import { isDir, type Json, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
@@ -55,13 +56,26 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     sendJson(res, body);
   }
 
+  /** A path that names its folder whatever the server's own is: on Windows with its drive (`\x` is on the server's). */
+  const isFull = (p: string): boolean =>
+    path.isAbsolute(p) && (process.platform !== "win32" || path.parse(p).root.length > 1);
+
+  /**
+   * The web UI's picker: on a company server one of the user's own workspaces; on a personal
+   * install any folder, typed as a full path (the quotes of Explorer's "Copy as path" are
+   * dropped). A relative path is refused: the server's folder is not where the user stands.
+   */
   async function switchProject(req: Req, res: ServerResponse): Promise<void> {
     const user = req.user.name;
-    let ws = field(await req.json(), "repo");
+    let ws = field(await req.json(), "repo")
+      .trim()
+      .replace(/^"(.*)"$/, "$1");
     if (projects.remote) {
       if (!projects.known(user).includes(ws)) {
         return sendJson(res, { error: `unknown workspace: ${ws}` }, 400);
       }
+    } else if (!isFull(ws)) {
+      return sendJson(res, { error: `not a full path: ${ws}` }, 400);
     } else if (!isDir(ws)) {
       return sendJson(res, { error: `not a directory: ${ws}` }, 400);
     } else {

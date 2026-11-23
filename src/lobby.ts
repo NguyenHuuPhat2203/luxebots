@@ -26,7 +26,7 @@ import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import type { Changes } from "./changes.ts";
 import * as checks from "./checks.ts";
-import { errorText } from "./compat.ts";
+import { errorText, ValueError } from "./compat.ts";
 import {
   ALIASES,
   type BrainRequest,
@@ -42,7 +42,7 @@ import {
   type Toolkit,
   type TraceEvent,
 } from "./domain.ts";
-import { text as checksText } from "./flow.ts";
+import { checksFileIn, text as checksText } from "./flow.ts";
 import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "./inbox.ts";
 import { type Graph, Who } from "./memory.ts";
 import { memoryTools } from "./memory_tools.ts";
@@ -500,10 +500,13 @@ export class Lobby {
     return { functions, task: block ? { ...task, instruction: `${words}\n\n${block}` } : task };
   }
 
-  /** The checks the repo declares, as the developer's `before_stop`; none: nothing to keep it to. */
+  /**
+   * The repo's checks, as the developer's `before_stop`; none when the repo has no checks file.
+   * Whatever the file holds when the turn ends is what counts: a turn that adds the first
+   * command, breaks the file or edits it is told so in the chat by `checker`.
+   */
   private async gate(task: Task, chat: string, signal: AbortSignal): Promise<BeforeStop> {
-    const declared = checks.loadOrNone(task.cwd); // a broken file: no checks to keep it to
-    if (declared === null || declared.commands.size === 0) return null;
+    if (checks.fileOf(task.cwd) === null) return null;
     return this.checker(task.cwd, chat, await fingerprint(task.cwd), signal);
   }
 
@@ -596,7 +599,9 @@ export class Lobby {
    * The developer's `before_stop`: once its turn changed the repo (its git
    * fingerprint moved from `start`; outside git: a file tool wrote), the repo's declared
    * checks run. Red sends it back with their output, `CHECK_ROUNDS` times or until the
-   * same failure comes twice; how it ended is said in the chat.
+   * same failure comes twice; how it ended is said in the chat. None runs while the chat's
+   * open change edits the checks file (a human reads a command before it runs, as at a
+   * feature's change gate), nor when the file does not load: the chat is told why, once.
    */
   private checker(
     cwd: string,
@@ -608,13 +613,29 @@ export class Lobby {
     let last = "";
     let seen = start;
     let passed = false;
+    let told = ""; // why the checks did not run, as last said: said once
+    const skip = async (why: string): Promise<null> => {
+      if (why !== told) await this.human.notify(chat, `checks not run: ${why}`);
+      told = why;
+      return null;
+    };
 
     return async (edited) => {
-      const declared = checks.loadOrNone(cwd); // a broken file is not this turn's to fix in passing
-      if (declared === null) return null;
       const now = await fingerprint(cwd);
       const changed = now !== null ? now !== seen : edited && !passed;
-      if (declared.commands.size === 0 || !changed) return null;
+      if (!changed) return null;
+      const own = checksFileIn(this.changes?.files(chat) ?? []);
+      if (own !== null) {
+        return skip(`this change edits ${own}; once it is approved, the next change runs them`);
+      }
+      let declared: checks.Checks;
+      try {
+        declared = checks.load(cwd);
+      } catch (e) {
+        if (!(e instanceof ValueError)) throw e;
+        return skip(e.message); // the human's to fix: not this turn's, in passing
+      }
+      if (declared.commands.size === 0) return null;
       const results = await this.orch.runChecks(cwd, declared, signal, (j) =>
         this.human.job(chat, j),
       );
