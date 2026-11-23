@@ -146,7 +146,8 @@ export const queuedOf = (m: QueuedMsg): Queued => ({
 });
 
 /** A turn of the chat ended. `done`: a steer still waiting stays, the server runs it as the next turn and says
- *  `delivered`. `stopped` or `failed`: the steers go (nobody will read them; the transcript has the lines). */
+ *  `delivered`. `stopped`, `failed` or `unseen` (an end missed while the stream was down): the steers go (nobody will
+ *  read them; the transcript has the lines). */
 export const endSteers = (q: Queue, ended: Ended): Queue =>
   ended === "done" || q.steer.length === 0 ? q : { ...q, steer: [] };
 
@@ -202,12 +203,12 @@ export function giveBack(
   follow: readonly QueuedMsg[],
 ): { queue: Queue; drafts: Queued[] } {
   const drafts: Queued[] = [
-    ...back.map((b) => ({
-      ...queuedOf(b),
-      images: b.images.length
-        ? queuedOf(b).images
-        : (snap.steer.find((s) => s.id === b.id)?.images ?? []),
-    })),
+    ...back.map((b) => {
+      const m = queuedOf(b);
+      return m.images.length
+        ? m
+        : { ...m, images: snap.steer.find((s) => s.id === b.id)?.images ?? [] };
+    }),
     ...follow.map(queuedOf),
   ];
   const gone = new Set(drafts.map((d) => d.id));

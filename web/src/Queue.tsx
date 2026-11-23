@@ -21,8 +21,9 @@ import type { Marks } from "./steer";
 
 /** The queues of messages typed while an agent worked. The follow-ups are the server's (`views`: one per chat, the same in
  *  every tab; it sends each when a turn ends and pauses on a stop, a failure or a restart). The steers are this tab's: each
- *  chat keeps the ones on their way into the running turn, until `marks` says the developer read them or the turn that
- *  ended (`ended`, `Turns.ended`) stopped or failed. State changes go through `change`, which reads the latest queue from a
+ *  chat keeps the ones on their way into the running turn, until `marks` says the developer read them or the turn
+ *  ended (`ended`, `Turns.ended`) otherwise than `done` (stopped, failed, or unseen across a reconnect). State changes go
+ *  through `change`, which reads the latest queue from a
  *  ref, so two events in one frame never act on a stale one. */
 export function useQueues(
   views: Readonly<Record<string, QueueView>>,

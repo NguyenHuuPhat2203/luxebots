@@ -143,7 +143,6 @@ export function useFeed(status: StatusBody | null) {
     refreshChats();
     refreshJobs(false);
     refreshQueues();
-    loadConns();
     let chatTimer = 0;
     const es = new EventSource("/api/stream"); // auto-reconnects natively
     // What the stream said while it was down is lost: after a reconnect the server's list says which chats run.
