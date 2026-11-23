@@ -13,12 +13,11 @@ import type { ServerResponse } from "node:http";
 import { abortable, isAbort, type Queue, sleep, spawn } from "../aio.ts";
 import { type Json, unixNow } from "../compat.ts";
 import { asEffort, Toolkit } from "../domain.ts";
-import { FLOWS_OFF } from "../orchestrator/service.ts";
-import { asGate } from "../orchestrator/state.ts";
 import type { User } from "../users.ts";
 import type { AskMsg, ChannelMsg } from "../wire.ts";
+import { answer, listAsks, told } from "./asks.ts";
 import { secretRefusal } from "./commands/table.ts";
-import { ASK_TOOL, answered, asPicked, gateQuestion } from "./editor_gates.ts";
+import { ASK_TOOL, answered, asPicked, gateQuestion, pickedVerb } from "./editor_gates.ts";
 import {
   chatId,
   type EditorMessage,
@@ -120,6 +119,15 @@ function together(jobs: Job[]): Job {
  */
 const NOT_RUN =
   "no result came back: the human sent a new message instead (the call may not have run)";
+
+/** What the chat is told when a picker left a slip unanswered: how else it is answered. */
+function still(ask: AskMsg): string {
+  const fid = ask.feature_id;
+  if (ask.kind === "tool") return "tool call still waiting: `/approve` or `/reject <why>`";
+  if (ask.kind === "change")
+    return "change still waiting: `/approve` or `/reject <what to change>`";
+  return `gate still waiting: \`/approve ${fid}\` or \`/reject ${fid} <what to change>\``;
+}
 
 /**
  * One editor turn across requests: its lines, tool bridge, running agent task, the calls it
@@ -360,42 +368,40 @@ export class EditorEndpoint {
   }
 
   /**
-   * The editor's question picker came back for a gate slip. A picked Approve decides
-   * it, with the human's answers to the spec's questions; a picked Reject puts one more
-   * picker to the editor (what should change): its text rejects, its skip goes back to
-   * Approve / Reject (Esc on the web card). Anything else (skipped, auto-reply) leaves
-   * it waiting.
+   * The editor's question picker came back for a slip. A picked Approve decides it, with the
+   * human's answers to the spec's questions; a tool call also has Approve for the chat, and
+   * Deny; a picked Reject puts one more picker to the editor (what should change): its text
+   * rejects, its skip goes back to the slip's options (Esc on the web card). Anything else
+   * (skipped, auto-reply) leaves it waiting. The answer goes through the funnel, by the slip's
+   * key.
    */
-  private async gateAnswer(t: EditorTurn, ask: AskMsg, answer: string): Promise<void> {
-    const fid = ask.feature_id;
-    const rejecting = Boolean(ask.rejecting);
-    const picked = asPicked(answer, ask);
+  private async gateAnswer(t: EditorTurn, ask: AskMsg, said: string): Promise<void> {
+    const picked = asPicked(said, ask);
     const { choice, why } = picked ?? { choice: null, why: "" };
-    if (rejecting) {
+    const verb = ask.rejecting ? "reject" : pickedVerb(ask, choice);
+    if (ask.rejecting) {
       if (!why) {
         t.lines.requeue({ ...ask, rejecting: false });
         return;
       }
-    } else if (choice === "Reject") {
+    } else if (verb === "reject") {
       t.lines.requeue({ ...ask, rejecting: true });
       return;
-    } else if (choice !== "Approve") {
-      const note = `gate still waiting: \`/approve ${fid}\` or \`/reject ${fid} <what to change>\``;
-      await t.project.channel.notify(t.chat, note);
+    } else if (verb === null) {
+      // a tool call waiting when the human typed instead is denied by that message, not told to wait
+      if (ask.kind !== "tool" || said !== NOT_RUN)
+        await t.project.channel.notify(t.chat, still(ask));
       return;
     }
-    const decided = await t.project.orch.decide(fid, !rejecting, {
+    const done = await answer(t.project, ask.feature_id, ask.key, {
+      approved: verb === "approve" || verb === "chat",
       reason: why,
-      at: [asGate(ask.gate), ask.task_id ?? null],
+      scope: verb === "chat" ? "chat" : "once",
+      output: picked && !ask.rejecting ? answered(ask, picked) : null,
       chat: t.chat,
-      editor: true,
-      output: picked && !rejecting ? answered(ask, picked) : null,
+      kit: this.kit(t.chat),
     });
-    const note =
-      decided === FLOWS_OFF
-        ? decided
-        : `feature ${fid} ${decided || "is not waiting at that gate"}`;
-    await t.project.channel.notify(t.chat, note);
+    await t.project.channel.notify(t.chat, told(ask, done));
   }
 
   /**
@@ -605,6 +611,7 @@ export class EditorEndpoint {
         : projects.for(c.user.name, ws);
     projects.use(p); // the web UI follows the editor's workspace
     const chat = chatId(c.messages, p.repo);
+    const fresh = !this.editors.has(chat);
     const editor = this.chatOf(chat, p, c);
     const stream = Boolean(c.body.stream);
     const kit = stream ? this.lend(editor, c.tools) : this.host.nothing; // this turn's
@@ -621,6 +628,12 @@ export class EditorEndpoint {
       editor.calls,
     );
     for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
+    if (fresh && box) {
+      // a chat this run never saw: what already waits in it was pushed to nobody, so it goes to the picker now
+      for (const ask of listAsks(p)) {
+        if (ask.feature_id === chat || p.links.chat(ask.feature_id) === chat) lines.requeue(ask);
+      }
+    }
     const t = new EditorTurn(
       editor.bridge,
       lines,

@@ -4,6 +4,7 @@
  * human's answers to the spec's open questions). The endpoint decides the gate.
  */
 import type { AskMsg, SpecData } from "../wire.ts";
+import { labelOf, type Verb, verbs } from "./lines.ts";
 
 export const ASK_TOOL = "vscode_askQuestions"; // VS Code's own question picker, offered in Agent mode
 
@@ -35,19 +36,51 @@ function specOf(ask: AskMsg): SpecData {
 }
 
 /**
- * A gate slip as the arguments of VS Code's question picker: the spec's open questions
- * first (the recommended option marked, free text allowed), then Approve or Reject (click,
- * or arrows + Enter). Only a picked option decides: free text is what the picker's
- * auto-reply/Autopilot answers with. A picked Reject comes back as one more picker
- * (`rejecting`): what should change.
+ * What the picker calls a slip's question. The answer is read back by it, so it follows the
+ * slip's `key` (a feature's gate: `<feature> · <gate>[:<task>]`; a chat's change or tool call:
+ * its key), never the gate alone: two slips of one feature or chat do not share one.
+ */
+function headerOf(ask: AskMsg): string {
+  return ask.kind === "gate" ? `${ask.feature_id} · ${ask.key.replace(/:$/, "")}` : ask.key;
+}
+
+/** The header of the picker that asks what a Reject should change. */
+function whyHeader(ask: AskMsg): string {
+  return `${ask.kind === "gate" ? ask.feature_id : ask.key} · what to change`;
+}
+
+/** The words of a slip's own question. */
+function questionOf(ask: AskMsg): string {
+  if (ask.kind === "gate") {
+    const task = ask.task_id ? ` of task ${ask.task_id}` : "";
+    return `Approve the ${ask.gate}${task} of feature ${ask.feature_id}?`;
+  }
+  const [head, ...rest] = ask.text.split("\n");
+  return ask.kind === "tool" ? [head, ...rest].join(" ") : `Approve ${head}?`;
+}
+
+/** The answer a picked option of the slip's question gives; null when it names none. */
+export function pickedVerb(ask: AskMsg, choice: string | null): Verb | null {
+  return verbs(ask).find((v) => labelOf(v, ask) === choice) ?? null;
+}
+
+/**
+ * A slip as the arguments of VS Code's question picker: for a gate, the spec's open questions
+ * first (the recommended option marked, free text allowed); then its options (`verbs`: Approve
+ * or Reject; a tool call's Approve, Approve <tool> for this chat or Deny), by click or arrows +
+ * Enter. Only a picked option decides: free text is what the picker's auto-reply/Autopilot
+ * answers with. A picked Reject comes back as one more picker (`rejecting`): what should change.
  */
 export function gateQuestion(ask: AskMsg): PickerArgs {
   const fid = ask.feature_id;
   const gate = ask.gate;
   const task = ask.task_id ? ` of task ${ask.task_id}` : "";
   if (ask.rejecting) {
-    const what = `Reject the ${gate}${task} of feature ${fid}: what should change?`;
-    return { questions: [{ header: `${fid} · what to change`, question: what.slice(0, 200) }] };
+    const what =
+      ask.kind === "gate"
+        ? `Reject the ${gate}${task} of feature ${fid}: what should change?`
+        : "Reject the change: what should change?";
+    return { questions: [{ header: whyHeader(ask), question: what.slice(0, 200) }] };
   }
   const open = gate === "spec" ? (specOf(ask).questions ?? []) : [];
   return {
@@ -61,9 +94,9 @@ export function gateQuestion(ask: AskMsg): PickerArgs {
         allowFreeformInput: true,
       })),
       {
-        header: `${fid} · ${gate}`,
-        question: `Approve the ${gate}${task} of feature ${fid}?`.slice(0, 200),
-        options: [{ label: "Approve" }, { label: "Reject" }],
+        header: headerOf(ask),
+        question: questionOf(ask).slice(0, 200),
+        options: verbs(ask).map((v) => ({ label: labelOf(v, ask) })),
         allowFreeformInput: false,
       },
     ],
@@ -97,9 +130,7 @@ export function asPicked(answer: string, ask: AskMsg): Picked | null {
   const given = isObject(reply) ? reply.answers : undefined;
   if (!isObject(given)) return null;
   const answers = given as PickerAnswers; // each entry is checked where it is read
-  const header = ask.rejecting
-    ? `${ask.feature_id} · what to change`
-    : `${ask.feature_id} · ${ask.gate}`;
+  const header = ask.rejecting ? whyHeader(ask) : headerOf(ask);
   const got = answers[header];
   if (!isObject(got) || !("selected" in got) || !("freeText" in got)) return null;
   if (got.freeText && typeof got.freeText !== "string") return null;

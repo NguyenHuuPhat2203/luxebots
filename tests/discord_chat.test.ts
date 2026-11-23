@@ -11,6 +11,7 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/discord_chat.ts";
 import type { Project } from "../src/ui/project.ts";
+import { BASH, EDIT, handApp, until } from "./hand.ts";
 import { personalApp, tmpDir } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 
@@ -620,7 +621,15 @@ test("test_a_failed_answer_leaves_the_slip_and_a_second_click_decides_once", asy
     return "done";
   }) as typeof p.orch.decide;
   const [dc, rest] = bridge(dir, p, [ME]);
-  const ask = { feature_id: "f1", gate: "spec", text: "t" };
+  const ask = {
+    type: "ask" as const,
+    kind: "gate" as const,
+    key: "spec:",
+    feature_id: "f1",
+    gate: "spec",
+    text: "t",
+    task_id: null,
+  };
   const out = Object.assign(dc.box(CHAT), { slips: [[p, ask]] as Out["slips"] });
   await dc.flush(CHAT, out);
   const approve = (rest.posts().at(-1) as Json).components[0].components[0].custom_id;
@@ -722,4 +731,120 @@ test("test_a_send_error_during_a_gateway_reconnect_still_shows", async () => {
   assert.ok(dc.error.startsWith("send: "), dc.error);
   stop.abort();
   await server;
+});
+
+/** The buttons of the slips posted so far: each slip's text and its buttons (label, style, id). */
+const slipsOf = (rest: FakeRest) =>
+  rest
+    .posts()
+    .filter((m) => m.components?.[0]?.components?.[0]?.custom_id)
+    .map((m) => ({
+      text: m.content as string,
+      buttons: m.components[0].components.map((b: Json) => ({
+        label: b.label as string,
+        style: b.style as number,
+        id: b.custom_id as string,
+      })),
+    }));
+
+const clicking = (custom_id: string): Json => ({
+  id: "i1",
+  token: "tok",
+  type: 3,
+  channel_id: CHANNEL,
+  user: { id: ME },
+  message: { id: "7", content: "slip" },
+  data: { custom_id },
+});
+
+const posted = (rest: FakeRest): string =>
+  rest
+    .posts()
+    .map((m) => m.content as string)
+    .join("\n");
+
+test("test_a_tool_slip_has_three_buttons_and_each_answers_its_call", async () => {
+  const { dir, project: p, brain, turn } = handApp("always-ask");
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
+  const done = await turn(CHAT);
+  await settle(dc);
+  const [bash, , edit] = slipsOf(rest);
+  assert.ok(bash.text.includes("Allow Bash?") && bash.text.includes("npm test"), bash.text);
+  assert.ok(!bash.text.includes("Gate"), bash.text);
+  assert.deepEqual(
+    bash.buttons.map((b: Json) => [b.label, b.style]),
+    [
+      ["Approve", 3],
+      ["Approve Bash for this chat", 2],
+      ["Deny", 4],
+    ],
+  );
+  await dc.interact(clicking(bash.buttons[1].id));
+  assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
+  await dc.interact(clicking(edit.buttons[2].id));
+  await done.promise;
+  assert.deepEqual(brain.told, [null, null, "the human denied it"]);
+  await settle(dc);
+  assert.ok(posted(rest).includes("approved Bash for this chat"), posted(rest));
+  assert.ok(posted(rest).includes("denied Edit"), posted(rest));
+});
+
+test("test_a_change_slip_is_rejected_through_the_modal_and_the_developer_goes_back", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(dc);
+  const [change] = slipsOf(rest);
+  assert.ok(change.text.includes("Change #1: 1 file"), change.text);
+  assert.deepEqual(
+    change.buttons.map((b: Json) => b.label),
+    ["Approve", "Reject"],
+  );
+  const key = change.buttons[1].id.slice(1);
+  await dc.interact(clicking(change.buttons[1].id));
+  const modal = rest.answers().at(-1) as Json;
+  assert.equal(modal.type, 9);
+  assert.equal(modal.data.title, "Reject the change");
+  const submit = {
+    ...clicking(`why${key}`),
+    type: 5,
+    data: { custom_id: `why${key}`, components: [{ components: [{ value: "keep the old one" }] }] },
+  };
+  await dc.interact(submit);
+  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old");
+  await until(() => brain.asked.length === 2);
+  assert.ok(brain.asked[1]?.includes("keep the old one"), brain.asked.join("\n"));
+  await settle(dc);
+  assert.ok(posted(rest).includes("change #1 rejected: keep the old one"), posted(rest));
+});
+
+test("test_a_message_typed_while_a_tool_call_waits_denies_it_and_steers", async () => {
+  const { dir, project: p, brain, turn } = handApp("always-ask");
+  const [dc] = bridge(dir, p, [ME]);
+  brain.plan = [BASH];
+  brain.hear = true;
+  const done = await turn(CHAT);
+  await dc.event("MESSAGE_CREATE", dm(ME, "use lint instead"));
+  await done.promise;
+  assert.deepEqual(brain.told, ["the human sent a message instead: use lint instead"]);
+  assert.deepEqual(brain.heard, ["use lint instead"]);
+});
+
+test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waiting", async () => {
+  const { dir, project: p, brain, turn } = handApp("always-ask");
+  brain.plan = [BASH];
+  const done = await turn(CHAT);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  await settle(dc);
+  const [call] = slipsOf(rest);
+  assert.ok(call.text.includes("Allow Bash?"), call.text);
+  await dc.interact(clicking(call.buttons[0].id));
+  await done.promise;
+  assert.deepEqual(brain.told, [null]);
 });

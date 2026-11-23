@@ -142,6 +142,53 @@ function agentState(status: string | undefined, r: TraceInput): State {
 /** The messages of the channel that no log keeps: the UI only needs to see them go by. */
 export const LIVE = ["state", "decision", "reset", "connections", "turn", "job", "delivered"];
 
+/** What a human answers a slip with: a gate or a change is approved or sent back, a tool call approved (once or for the chat) or denied. */
+export type Verb = "approve" | "chat" | "reject" | "deny";
+
+/** The answers a slip takes, in the order they are offered. */
+export function verbs(ask: AskMsg): Verb[] {
+  return ask.kind === "tool" ? ["approve", "chat", "deny"] : ["approve", "reject"];
+}
+
+/** What a button or an option of the picker says for `verb`. */
+export function labelOf(verb: Verb, ask: AskMsg): string {
+  const tool = ask.data?.tool;
+  const name = typeof tool === "string" ? tool : "tool";
+  return {
+    approve: "Approve",
+    chat: `Approve ${name} for this chat`,
+    reject: "Reject",
+    deny: "Deny",
+  }[verb];
+}
+
+/**
+ * A slip as a chat reads it. A gate is named by its gate and feature; a change and a tool call
+ * belong to the chat they are in, so they carry their own first line (`Change #2: ...`,
+ * `Allow Bash?`) and no feature id: `/approve <chat>` would not name them.
+ */
+export function slipText(ask: AskMsg): string {
+  if (ask.kind === "gate") {
+    const task = ask.task_id ? ` · task ${ask.task_id}` : "";
+    return `**Gate \`${ask.gate}\` · ${ask.feature_id}${task}**\n${ask.text}`;
+  }
+  const [head, ...rest] = ask.text.split("\n");
+  const more = rest.join("\n");
+  // a command is shown as it is, not read as markdown
+  const fenced = ask.kind === "tool" && more !== "" && !more.includes("```");
+  const shown = fenced ? `\`\`\`\n${more}\n\`\`\`` : more;
+  return `**${head}**${shown === "" ? "" : `\n${shown}`}`;
+}
+
+/** How a plain chat answers `ask` without buttons. */
+function reply(ask: AskMsg): string {
+  const fid = ask.feature_id;
+  if (ask.kind === "tool") return "`/approve` lets it run · `/reject <why>` denies it.";
+  if (ask.kind === "change")
+    return "`/approve` keeps it · `/reject <what to change>` sends it back.";
+  return `Reply here to approve it or say what to change, or \`/approve ${fid}\` · \`/reject ${fid} <what to change>\`.`;
+}
+
 /**
  * The calls a chat has under way: the state `Lines` keeps between a call's start and its end. One per chat, so a
  * call that ends in a later request (the editor sends a new one per round) still gets its line.
@@ -253,6 +300,11 @@ export class Lines {
   private line(msg: ChannelMsg): string | null {
     const fid = msg.feature_id;
     const own = fid === this.chat;
+    if (msg.type === "decision") {
+      // answered, or gone, before the picker took it: it is no longer to be put
+      const i = this.slips.findIndex((a) => a.feature_id === fid && a.key === msg.key);
+      if (i >= 0) this.slips.splice(i, 1);
+    }
     if (msg.type === "state" && msg.chat === this.chat) this.followed.add(fid);
     if (msg.type === "trace" && own && msg.kind === "result" && (msg.parent ?? null) === null) {
       this.last = msg.input ?? {};
@@ -266,13 +318,12 @@ export class Lines {
       return null;
     }
     if (msg.type === "ask") {
-      const task = msg.task_id ? ` · task ${msg.task_id}` : "";
-      const slip = `\n\n**Gate \`${msg.gate}\` · ${fid}${task}**\n${msg.text}\n`;
+      const slip = `\n\n${slipText(msg)}\n`;
       if (this.box) {
         this.slips.push(msg);
         return slip;
       }
-      return `${slip}\nReply here to approve it or say what to change, or \`/approve ${fid}\` · \`/reject ${fid} <what to change>\`.\n`;
+      return `${slip}\n${reply(msg)}\n`;
     }
     if (msg.type === "notify") {
       // a line in italics; a command's list stays markdown

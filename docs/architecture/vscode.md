@@ -69,6 +69,19 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 - Lệnh `/` gõ lúc lượt treo: các call vẫn nhận kết quả, lệnh chạy, response mới mang cả hai.
 - Đã chạy thật (2026-11-17, haiku, request dựng theo dạng Copilot qua endpoint thật): yêu cầu đọc ba file, response đầu dừng ở `read_file` a.ts; request Steer mang kết quả + "đừng đọc file nào nữa, trả lời một từ" → agent trả "HELLO", không gọi thêm tool, dòng tin có `told`. Chưa thử bằng chính VS Code.
 
+## Phiếu trong hộp chọn của VS Code
+
+(2026-11-23, `ui/editor_gates.ts`, `ui/editor_chat.ts`, `ui/lines.ts`; phiếu và phễu: [lobby-and-gates.md](lobby-and-gates.md)):
+
+Mọi phiếu của chat (cổng của feature, `change` của developer, lệnh `tool` đang chờ phép) ra cùng một đường: `Lines` (`box`) giữ phiếu, `EditorTurn` gửi mỗi phiếu thành một lời gọi `vscode_askQuestions`, kết quả quay về theo `tool_call_id` (`EditorTurn.gates` → `gateAnswer`).
+- **Câu hỏi và lựa chọn theo `kind`** (`gateQuestion`): gate như cũ (câu hỏi mở của spec rồi Approve/Reject); change: Approve, Reject (câu hỏi `Approve Change #n: …?`); tool: `Approve`, `Approve <tool> for this chat`, `Deny` (câu hỏi `Allow Bash? npm test`). `allowFreeformInput: false` ở mọi câu của phiếu: chỉ một lựa chọn được bấm mới quyết, free text là auto-reply nên không quyết gì.
+- **Đọc câu trả lời theo `key`, không theo cổng.** Tiêu đề của câu hỏi suy ra từ `key` của phiếu (`headerOf`): cổng là `<feature> · <gate>[:<task>]` (cổng spec: `f1 · spec`), change và tool là chính `key` (`change:2`, `tool:ab12cd34`); câu "cần sửa gì" của Reject là `<feature hay key> · what to change`. `asPicked` đọc đúng tiêu đề đó. Trước đây tiêu đề là `<feature> · <gate>`, nên hai phiếu của cùng một feature (hai cổng change của hai task) dùng chung một tiêu đề.
+- **Trả lời qua phễu** `answer` của `ui/asks.ts` với `{approved, reason, scope, output, chat, kit}` (`kit` = bộ tool editor cho mượn của chat; `reason` là chữ của hộp "cần sửa gì"), rồi `told(ask, kết quả)` nói với chat như các app chat. Approve cho chat là `scope: "chat"`. Reject (gate hoặc change) gửi thêm hộp "cần sửa gì": có chữ thì trả lời, bỏ qua thì quay lại hộp đầu. Bỏ qua hộp đầu, hay trả lời không là lựa chọn nào, thì phiếu còn chờ và chat nhắc cách khác (`/approve`, `/reject …`; phiếu change và tool không có id feature trong lời nhắc). Tool call chờ phép mà người gõ tin khác thì không có nhắc: chính tin đó từ chối lệnh.
+- **Tin gõ khi còn lệnh chờ phép**: "Steer with message" huỷ call đang chờ người cho phép (không kết quả), nên hộp chọn của lệnh nhận `NOT_RUN`; sau đó `startJobs` gọi `Lobby.tell` (hay `say`), nơi từ chối mọi lệnh chờ của chat với "the human sent a message instead: <tin>" rồi tin steer lượt đang chạy. Thứ tự này là của lobby; editor không từ chối lệnh nào riêng.
+- **Phiếu có sẵn khi editor lần đầu thấy một chat**: server khởi động lại (hay chat do nơi khác mở) thì không có gì đẩy phiếu nạp lại tới editor. Request đầu tiên của một chat mà lần chạy này chưa thấy (`EditorEndpoint.editors` chưa có chat đó) và có `vscode_askQuestions` đọc `listAsks(p)` và đưa các phiếu của chính chat đó (hay của feature thuộc chat đó) vào hộp chọn của lượt, kể cả khi request chỉ là một lệnh `/`. Các request sau của chat không đọc lại: phiếu mới tới theo channel như thường, và một lượt mới của developer rút phiếu change đang chờ rồi dựng lại khi lượt xong.
+- Phiếu đã trả lời ở nơi khác trước khi hộp chọn lấy nó (một `decision` cùng `key` đi qua `Lines`) thì bị bỏ; hộp đã hiện mà trả lời muộn thì phễu nói không còn chờ.
+- Giới hạn: không `native` hay Ask mode (không có `vscode_askQuestions`) thì phiếu chỉ còn là chữ trong chat kèm cách trả lời bằng lệnh (`Lines` không `box`: `/approve`, `/reject <…>`; phiếu cổng nêu id feature, change và tool thì không).
+
 ## Sửa sau lần chạy thật trong VS Code
 
 (2026-11-11):

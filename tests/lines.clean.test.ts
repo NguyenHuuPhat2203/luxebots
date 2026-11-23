@@ -66,3 +66,58 @@ test("test_a_result_trace_of_the_chat_sets_the_usage_the_editor_reports", () => 
   });
   assert.deepEqual([lines.usage.context_tokens, lines.usage.output_tokens], [120, 30]);
 });
+
+const CHANGE: AskMsg = {
+  type: "ask",
+  kind: "change",
+  key: "change:2",
+  feature_id: "vscode:1",
+  gate: "change",
+  text: "Change #2: 1 file (+1 -0), 1 turn\n- a.txt (+1 -0)",
+  task_id: null,
+};
+const TOOL: AskMsg = {
+  type: "ask",
+  kind: "tool",
+  key: "tool:ab12cd34",
+  feature_id: "vscode:1",
+  gate: "tool",
+  text: "Allow Bash?\nnpm test",
+  task_id: null,
+  data: { tool: "Bash", tier: "exec", detail: "npm test" },
+};
+
+test("test_a_change_and_a_tool_call_are_drawn_by_their_kind_and_never_as_a_feature_gate", () => {
+  const lines = new Lines([], "vscode:1");
+  const change = lines.call(CHANGE) ?? "";
+  assert.ok(change.includes("**Change #2: 1 file (+1 -0), 1 turn**\n- a.txt (+1 -0)"), change);
+  assert.ok(
+    change.includes("`/approve` keeps it") && change.includes("`/reject <what to change>`"),
+  );
+  const tool = lines.call(TOOL) ?? "";
+  assert.ok(tool.includes("**Allow Bash?**\n```\nnpm test\n```"), tool);
+  assert.ok(tool.includes("`/approve` lets it run") && tool.includes("`/reject <why>`"));
+  for (const text of [change, tool]) {
+    assert.ok(!text.includes("Gate"), text);
+    assert.ok(!text.includes("/approve vscode:1"), text); // `/approve <chat>` names no slip
+    assert.ok(!text.includes("Reply here"), text);
+  }
+  const boxed = new Lines([], "vscode:1", true);
+  assert.ok(!(boxed.call(TOOL) as string).includes("/approve")); // the picker asks instead
+  assert.deepEqual(boxed.asks, [TOOL]);
+});
+
+test("test_a_slip_answered_before_the_picker_took_it_is_not_put", () => {
+  const lines = new Lines([], "vscode:1", true);
+  lines.call(TOOL);
+  lines.call(CHANGE);
+  lines.call({
+    type: "decision",
+    key: TOOL.key,
+    feature_id: "vscode:1",
+    gate: "tool",
+    task_id: null,
+    approved: true,
+  });
+  assert.deepEqual(lines.takeAsks(), [CHANGE]);
+});

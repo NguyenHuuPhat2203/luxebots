@@ -9,9 +9,10 @@ import { newBrainResult } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
 import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
-import type { Hub } from "../src/ui/chat_bridge.ts";
+import type { Hub, Out } from "../src/ui/chat_bridge.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { BotApi } from "../src/ui/telegram_chat.ts";
+import { BASH, EDIT, handApp, until, waiting } from "./hand.ts";
 import { personalApp, tmpDir } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
@@ -294,4 +295,168 @@ test("test_a_gate_answered_while_the_flow_is_off_says_only_that_it_is_off", asyn
   assert.ok(said.some((t) => t.includes(FLOWS_OFF)));
   assert.ok(!said.some((t) => t.includes(`feature ${fid} ${FLOWS_OFF}`)));
   assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+});
+
+/** The slips sent so far: a message with a keyboard, its text and its buttons as `[label, callback data]`. */
+const slips = (bot: FakeBot): { text: string; buttons: [string, string][] }[] =>
+  bot
+    .sent()
+    .filter((m) => m.reply_markup?.inline_keyboard)
+    .map((m) => ({
+      text: m.text as string,
+      buttons: m.reply_markup.inline_keyboard.flat().map((b: Json) => [b.text, b.callback_data]),
+    }));
+
+const pressing = (data: string): Json => ({
+  callback_query: { id: "q", from: { id: ME }, data, message: { chat: { id: ME }, message_id: 7 } },
+});
+
+const told = (bot: FakeBot): string =>
+  bot
+    .sent()
+    .map((m) => m.text as string)
+    .join("\n");
+
+test("test_a_tool_slip_has_three_buttons_and_each_answers_its_call", async () => {
+  const { dir, project: p, brain, turn } = handApp("always-ask");
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
+  const done = await turn(CHAT);
+  await settle(tg);
+  const [bash, ls, edit] = slips(bot);
+  assert.ok(bash.text.includes("Allow Bash?") && bash.text.includes("npm test"), bash.text);
+  assert.ok(edit.text.includes("Allow Edit?"), edit.text);
+  assert.ok(!bash.text.includes("Gate"), bash.text);
+  assert.deepEqual(
+    bash.buttons.map(([label]) => label),
+    ["Approve", "Approve Bash for this chat", "Deny"],
+  );
+  assert.deepEqual(
+    bash.buttons.map(([, data]) => data[0]),
+    ["a", "c", "d"],
+  );
+
+  // Approve for this chat runs this call and the other Bash call that waits; Deny stops the Edit
+  await tg.handle(pressing(bash.buttons[1][1]));
+  await tg.handle(pressing(edit.buttons[2][1]));
+  await done.promise;
+  assert.deepEqual(brain.told, [null, null, "the human denied it"]);
+  await settle(tg);
+  assert.ok(told(bot).includes("approved Bash for this chat"), told(bot));
+  assert.ok(told(bot).includes("denied Edit"), told(bot));
+  // the chat has Bash now: the next call asks nothing
+  brain.plan = [BASH];
+  await (await turn(CHAT)).promise;
+  assert.deepEqual(brain.told, [null]);
+  assert.equal(slips(bot).length, 3);
+  // the button of a call that was answered meanwhile says so, and runs nothing
+  await tg.handle(pressing(ls.buttons[0][1]));
+  await settle(tg);
+  assert.ok(told(bot).includes("that slip is not waiting any more"), told(bot));
+});
+
+test("test_a_change_slip_has_approve_and_reject_and_a_reason_sends_the_developer_back", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(tg);
+  const [change] = slips(bot);
+  assert.ok(change.text.includes("Change #1: 1 file"), change.text);
+  assert.ok(!change.text.includes("Gate"), change.text);
+  assert.deepEqual(
+    change.buttons.map(([label]) => label),
+    ["Approve", "Reject"],
+  );
+
+  await tg.handle(pressing(change.buttons[1][1]));
+  assert.deepEqual(bot.sent().at(-1)?.reply_markup, { force_reply: true });
+  assert.ok(bot.sent().at(-1)?.text.includes("What should change in the change?"));
+  await tg.handle(msg(ME, "keep the old one"));
+  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old");
+  await until(() => brain.asked.length === 2); // the developer is sent back with the reason
+  assert.ok(brain.asked[1]?.includes("keep the old one"), brain.asked.join("\n"));
+  await settle(tg);
+  assert.ok(told(bot).includes("change #1 rejected: keep the old one"), told(bot));
+
+  // the next change is approved with its button
+  brain.writes = { "b.txt": "b" };
+  await (await turn(CHAT)).promise;
+  await settle(tg);
+  await tg.handle(pressing(slips(bot).at(-1)?.buttons[0][1] ?? ""));
+  await settle(tg);
+  assert.ok(told(bot).includes("change #2 approved"), told(bot));
+  assert.deepEqual(waiting(p, "change"), []);
+});
+
+test("test_a_message_typed_while_a_tool_call_waits_denies_it_and_steers", async () => {
+  const { dir, project: p, brain, turn } = handApp("always-ask");
+  const [tg] = bridge(dir, p, [ME]);
+  brain.plan = [BASH];
+  brain.hear = true;
+  const done = await turn(CHAT);
+  assert.equal(waiting(p, "tool").length, 1);
+  await tg.handle(msg(ME, "use lint instead"));
+  await done.promise;
+  assert.deepEqual(brain.told, ["the human sent a message instead: use lint instead"]);
+  assert.deepEqual(brain.heard, ["use lint instead"]);
+});
+
+test("test_a_reject_reason_denies_the_calls_that_wait_before_it_rejects", async () => {
+  const { dir, project: p, brain, turn } = handApp("always-ask");
+  const order: [string, boolean, string, string | null][] = [];
+  p.orch.decide = (async (fid: string, approved: boolean, opts?: { reason?: string }) => {
+    // the calls that wait are already denied when the gate is rejected
+    order.push([fid, approved, opts?.reason ?? "", p.lobby.asking(CHAT).tool]);
+    return "spec rejected";
+  }) as typeof p.orch.decide;
+  const [tg, bot] = bridge(dir, p, [ME]);
+  const gate = {
+    type: "ask" as const,
+    kind: "gate" as const,
+    key: "spec:",
+    feature_id: "f1",
+    gate: "spec",
+    text: "t",
+    task_id: null,
+  };
+  await tg.flush(CHAT, Object.assign(tg.box(CHAT), { slips: [[p, gate]] as Out["slips"] }));
+  await tg.handle(pressing(slips(bot)[0].buttons[1][1])); // Reject: its reason is the next message
+  brain.plan = [BASH];
+  const done = await turn(CHAT);
+  await tg.handle(msg(ME, "add logout"));
+  await done.promise;
+  assert.deepEqual(order, [["f1", false, "add logout", null]]);
+  assert.deepEqual(brain.told, ["the human sent a message instead: add logout"]);
+});
+
+test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waiting", async () => {
+  // a tool call waiting and a change left before the bridge looked: nothing pushed them
+  const { dir, repo, project: p, brain, turn } = handApp("always-ask");
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  brain.writes = { "a.txt": "new" };
+  brain.plan = [BASH];
+  const done = await turn(CHAT);
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.follow();
+  await settle(tg);
+  const [call] = slips(bot);
+  assert.ok(call.text.includes("Allow Bash?"), call.text);
+  assert.equal(call.buttons.length, 3);
+  await tg.handle(pressing(call.buttons[0][1]));
+  await done.promise;
+  assert.deepEqual(brain.told, [null]);
+
+  const [late, lateBot] = bridge(dir, p, [ME]); // another bridge, now that the turn left a change
+  late.follow();
+  await settle(late);
+  const [change] = slips(lateBot);
+  assert.ok(change.text.includes("Change #1: 1 file"), told(lateBot));
+  assert.deepEqual(
+    change.buttons.map(([label]) => label),
+    ["Approve", "Reject"],
+  );
 });

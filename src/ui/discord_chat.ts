@@ -16,7 +16,7 @@ import { sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import { asImageType, type Image } from "../domain.ts";
-import { ChatBridge, DIGITS, type Hub, RESTART } from "./chat_bridge.ts";
+import { ChatBridge, type Choice, DIGITS, type Hub, RESTART, verbOf } from "./chat_bridge.ts";
 
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
 
@@ -262,19 +262,21 @@ export class DiscordChat extends ChatBridge<string> {
   /** A button: Stop, Approve, or Reject (opens the modal that asks why). */
   private async button(d: Interaction, id: string): Promise<void> {
     const key = id.slice(1);
+    const verb = verbOf(id);
     if (id === "stop") {
       await this.answer(d, 6);
       this.stop(this.prefix + String(d.channel_id));
-    } else if (id[0] === "a") {
+    } else if (verb !== null && verb !== "reject") {
       if (await this.stale(d, key, 7)) return;
       await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
       this.taken.add(key);
-      await this.decide(slip[0], slip[1], slip[2], true, "");
-    } else if (id[0] === "r") {
+      await this.decide(slip[0], slip[1], slip[2], verb);
+    } else if (verb === "reject") {
       if (await this.stale(d, key, 7)) return;
-      const gate = this.slip(key)?.[2].gate;
+      const ask = this.slip(key)?.[2];
+      const gate = ask?.kind === "gate" ? ask.gate : "change";
       await this.answer(d, 9, {
         custom_id: `why${key}`,
         title: `Reject the ${gate}`,
@@ -311,7 +313,7 @@ export class DiscordChat extends ChatBridge<string> {
     const slip = this.takeSlip(key);
     if (slip === undefined) return; // another submit decided it meanwhile
     this.taken.add(key);
-    await this.decide(slip[0], slip[1], slip[2], false, reason);
+    await this.decide(slip[0], slip[1], slip[2], "reject", reason);
   }
 
   // -- out ------------------------------------------------------------------------------
@@ -393,14 +395,22 @@ export class DiscordChat extends ChatBridge<string> {
     }
   }
 
-  protected async sendSlip(chat: string, parts: string[], key: string): Promise<void> {
+  protected async sendSlip(
+    chat: string,
+    parts: string[],
+    _key: string,
+    choices: Choice[],
+  ): Promise<void> {
+    const style = { approve: 3, chat: 2, reject: 4, deny: 4 };
     const buttons = [
       {
         type: 1,
-        components: [
-          { type: 2, style: 3, label: "Approve", custom_id: `a${key}` },
-          { type: 2, style: 4, label: "Reject", custom_id: `r${key}` },
-        ],
+        components: choices.map((c) => ({
+          type: 2,
+          style: style[c.verb],
+          label: c.label,
+          custom_id: c.id,
+        })),
       },
     ];
     const last = parts.pop() as string;

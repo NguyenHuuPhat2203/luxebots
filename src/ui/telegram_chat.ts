@@ -16,7 +16,7 @@ import { abortable, isAbort, sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { Bot, html, LIMIT } from "../telegram.ts";
-import { ChatBridge, DIGITS, type Hub, RESTART } from "./chat_bridge.ts";
+import { ChatBridge, type Choice, DIGITS, type Hub, RESTART, verbOf } from "./chat_bridge.ts";
 
 const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
@@ -204,13 +204,15 @@ export class TelegramChat extends ChatBridge<number> {
       return;
     }
     const [p, chat, ask] = slip;
-    if (data.slice(0, 1) === "a") {
-      await this.decide(p, chat, ask, true, "");
+    const verb = verbOf(data);
+    if (verb === null) return;
+    if (verb !== "reject") {
+      await this.decide(p, chat, ask, verb);
       return;
     }
     this.expectReason(chat, p, ask);
     const [cid, topic] = this.where(chat);
-    const what = `What should change in the ${ask.gate} of feature ${ask.feature_id}?`;
+    const what = `What should change in ${this.what(ask)}?`;
     await this.call("sendMessage", 30, {
       chat_id: cid,
       text: what,
@@ -261,16 +263,18 @@ export class TelegramChat extends ChatBridge<number> {
     }
   }
 
-  protected async sendSlip(chat: string, parts: string[], key: string): Promise<void> {
-    const buttons = [
-      [
-        { text: "Approve", callback_data: `a${key}` },
-        { text: "Reject", callback_data: `r${key}` },
-      ],
-    ];
+  protected async sendSlip(
+    chat: string,
+    parts: string[],
+    _key: string,
+    choices: Choice[],
+  ): Promise<void> {
+    const buttons = choices.map((c) => ({ text: c.label, callback_data: c.id }));
+    // two answers share a row; three (a tool call's) have long names, one row each
+    const rows = buttons.length > 2 ? buttons.map((b) => [b]) : [buttons];
     const last = parts.pop() as string;
     for (const part of parts) await this.sendText(chat, part);
-    await this.send(chat, last, { inline_keyboard: buttons });
+    await this.send(chat, last, { inline_keyboard: rows });
   }
 
   protected sendText(chat: string, text: string): Promise<void> {

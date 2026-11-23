@@ -17,12 +17,11 @@ import { type Handle, isAbort, sleep } from "../aio.ts";
 import { errorText, isOSError, pieces, resolveReal, unixNow } from "../compat.ts";
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
-import { FLOWS_OFF } from "../orchestrator/service.ts";
-import type { Gate } from "../orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
 import type { AskMsg, BotStatus, ChannelMsg } from "../wire.ts";
+import { answer, listAsks, told } from "./asks.ts";
 import { APP_ARGS, secretRefusal } from "./commands/table.ts";
-import { Lines } from "./lines.ts";
+import { Lines, labelOf, slipText, type Verb, verbs } from "./lines.ts";
 import type { Project } from "./project.ts";
 
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
@@ -86,6 +85,25 @@ interface Incoming<Id extends string | number> {
 /** What a chat is told when it presses a slip that a restart made it forget. */
 export const RESTART =
   "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>.";
+
+/** A button of a slip: the answer it gives, what it says, and the id the app sends back (`<letter><key>`). */
+export interface Choice {
+  verb: Verb;
+  label: string;
+  id: string;
+}
+
+const LETTERS: Record<Verb, string> = { approve: "a", chat: "c", reject: "r", deny: "d" };
+
+/** The buttons of the slip `ask`, sent as `key`. */
+export function choices(ask: AskMsg, key: string): Choice[] {
+  return verbs(ask).map((verb) => ({ verb, label: labelOf(verb, ask), id: LETTERS[verb] + key }));
+}
+
+/** The answer a button id (`<letter><key>`) gives, or null for an id that is none. */
+export function verbOf(id: string): Verb | null {
+  return (Object.keys(LETTERS) as Verb[]).find((v) => LETTERS[v] === id[0]) ?? null;
+}
 
 /**
  * One bot's file, `<root>/<name>.json`: its token and name, on/off, the users allowed, the
@@ -336,8 +354,16 @@ export abstract class ChatBridge<Id extends string | number> {
     tail: string,
     running: boolean,
   ): Promise<void>;
-  /** A slip out (`parts` is never empty) with Approve / Reject buttons answered by `key`. */
-  protected abstract sendSlip(chat: string, parts: string[], key: string): Promise<void>;
+  /**
+   * A slip out (`parts` is never empty) with one button for each of `choices`: each answers by
+   * its `id` (`verbOf` reads the letter back).
+   */
+  protected abstract sendSlip(
+    chat: string,
+    parts: string[],
+    key: string,
+    choices: Choice[],
+  ): Promise<void>;
   /** The chat that takes `user`'s digests and reports (a DM may need to be opened first). */
   protected abstract reportChat(user: Id): string | Promise<string>;
   /** `/<name> allow|deny <text>`: the user id `text` names, or null. */
@@ -410,7 +436,9 @@ export abstract class ChatBridge<Id extends string | number> {
     const r = this.rejecting.get(chat);
     this.rejecting.delete(chat);
     if (r !== undefined) {
-      await this.decide(r[0], chat, r[1], false, text);
+      // the calls that wait are denied with these words first, as for any message typed here
+      await this.denyCalls(r[0], chat, text);
+      await this.decide(r[0], chat, r[1], "reject", text);
       return;
     }
     if (!(await this.hub.loggedIn())) {
@@ -445,7 +473,8 @@ export abstract class ChatBridge<Id extends string | number> {
     const r = this.rejecting.get(chat);
     this.rejecting.delete(chat);
     if (r !== undefined) {
-      await say(`not rejected: \`/reject ${r[1].feature_id} <what to change>\``);
+      const how = r[1].kind === "gate" ? ` ${r[1].feature_id}` : "";
+      await say(`not rejected: \`/reject${how} <what to change>\``);
     }
     const i = text.indexOf(" ");
     const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
@@ -502,23 +531,34 @@ export abstract class ChatBridge<Id extends string | number> {
     this.rejecting.set(chat, [p, ask]);
   }
 
-  /** Approve or reject the slip's gate, and tell the chat what came of it. */
+  /** The words a human typed instead of answering: the tool calls of `chat` that wait are denied with them. */
+  private async denyCalls(p: Project, chat: string, text: string): Promise<void> {
+    const reason = `the human sent a message instead: ${text}`;
+    for (let key = p.lobby.asking(chat).tool; key !== null; key = p.lobby.asking(chat).tool) {
+      if (!("note" in (await answer(p, chat, key, { approved: false, reason, chat })))) return;
+    }
+  }
+
+  /** Answer the slip with `verb` through the funnel (`reason`: what to change), and tell the chat what came of it. */
   protected async decide(
     p: Project,
     chat: string,
     ask: AskMsg,
-    approved: boolean,
-    reason: string,
+    verb: Verb,
+    reason = "",
   ): Promise<void> {
-    const fid: string = ask.feature_id;
-    const note = await p.orch.decide(fid, approved, {
+    const done = await answer(p, ask.feature_id, ask.key, {
+      approved: verb === "approve" || verb === "chat",
       reason,
-      at: [ask.gate as Gate, ask.task_id], // the wire carries the gate as text; `orch` names it
+      scope: verb === "chat" ? "chat" : "once",
       chat,
     });
-    const text =
-      note === FLOWS_OFF ? note : `feature ${fid} ${note || "is not waiting at that gate"}`;
-    await p.channel.notify(chat, text);
+    await p.channel.notify(chat, told(ask, done));
+  }
+
+  /** What a Reject asks the human: what should change, in the gate or in the change. */
+  protected what(ask: AskMsg): string {
+    return ask.kind === "gate" ? `the ${ask.gate} of feature ${ask.feature_id}` : "the change";
   }
 
   // -- out ------------------------------------------------------------------------------
@@ -556,6 +596,8 @@ export abstract class ChatBridge<Id extends string | number> {
   private async pump(p: Project, signal: AbortSignal): Promise<void> {
     const q = p.channel.subscribe();
     try {
+      // what waits already: nothing pushes a slip that was there before the bridge followed
+      for (const ask of listAsks(p)) await this.take(p, ask);
       while (true) {
         const msg = await q.get(signal);
         try {
@@ -595,7 +637,14 @@ export abstract class ChatBridge<Id extends string | number> {
     const asks = out.lines.asks.length;
     const line = out.lines.call(msg);
     if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
-    for (const ask of out.lines.takeAsks()) out.slips.push([p, ask]);
+    if (msg.type === "decision") {
+      out.slips = out.slips.filter(([, a]) => a.feature_id !== fid || a.key !== msg.key);
+    }
+    for (const ask of out.lines.takeAsks()) {
+      // a slip put up again replaces the one still waiting to go out
+      out.slips = out.slips.filter(([, a]) => a.feature_id !== ask.feature_id || a.key !== ask.key);
+      out.slips.push([p, ask]);
+    }
   }
 
   private async report(text: string): Promise<void> {
@@ -643,10 +692,9 @@ export abstract class ChatBridge<Id extends string | number> {
       const [p, ask] = s;
       const key = randomBytes(4).toString("hex");
       this.slips.set(key, [p, chat, ask]);
-      const task = ask.task_id ? ` · task ${ask.task_id}` : "";
-      const slip = `**Gate \`${ask.gate}\` · ${ask.feature_id}${task}**\n${ask.text}`;
+      const slip = slipText(ask);
       const cut = this.split(slip);
-      await this.sendSlip(chat, cut.length > 0 ? cut : [slip], key);
+      await this.sendSlip(chat, cut.length > 0 ? cut : [slip], key, choices(ask, key));
     }
   }
 

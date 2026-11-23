@@ -104,3 +104,16 @@ export async function answer(
   });
   return note === null ? nothing(channel, key) : { note };
 }
+
+/**
+ * What a chat is told of the answer it gave to `ask`: a gate's note names the feature; a change
+ * or a tool call that no longer waits (a restart, another answer, a new turn) says so, whatever
+ * the flow switch says.
+ */
+export function told(ask: AskMsg, done: Answered): string {
+  const gate = ask.kind === "gate";
+  if ("note" in done) return gate ? `feature ${ask.feature_id} ${done.note}` : done.note;
+  if (done.status === 409 && !gate) return "that slip is not waiting any more";
+  if (done.error === FLOWS_OFF) return done.error;
+  return done.status === 409 ? `feature ${ask.feature_id} is not waiting at that gate` : done.error;
+}

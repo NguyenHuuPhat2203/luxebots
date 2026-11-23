@@ -36,6 +36,7 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 - Reject gửi thêm một hộp chỉ có ô nhập "cần sửa gì" (`ask["rejecting"]`, giống web): có chữ thì reject kèm lý do đó, bỏ qua thì quay lại Approve/Reject như Esc trên web.
 - Chỉ một lựa chọn được bấm mới duyệt; bỏ qua (hoặc auto-reply/Autopilot, chỉ trả free text) thì cổng vẫn chờ và chat nhắc lệnh.
 - Không có tool đó (Ask mode, phiên bản khác) thì phiếu kết bằng gợi ý `/approve <fid>` · `/reject <fid> …`.
+- Phiếu `change` và `tool` của chat cũng ra hộp chọn (lựa chọn theo `kind`, trả lời theo `key` qua phễu): xem "Phiếu trong hộp chọn của VS Code" trong [vscode.md](vscode.md) và "Phiếu theo `kind`" trong [chat-apps.md](chat-apps.md).
 
 ## Gate popup
 

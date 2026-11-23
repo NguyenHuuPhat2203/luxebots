@@ -19,7 +19,7 @@ import { sleep } from "../aio.ts";
 import { errorText, isOSError, type Json, OSError } from "../compat.ts";
 import { asImageType, type Image } from "../domain.ts";
 import { LIMIT, Socket, Web } from "../slack_bot.ts";
-import { ChatBridge, type Hub, RESTART as RESTARTED } from "./chat_bridge.ts";
+import { ChatBridge, type Choice, type Hub, RESTART as RESTARTED, verbOf } from "./chat_bridge.ts";
 
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Slack rate limits)
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -383,18 +383,20 @@ export class SlackChat extends ChatBridge<string> {
     }
     const id = p.actions?.[0]?.action_id ?? "";
     const key = id.slice(1);
+    const verb = key ? verbOf(id) : null;
     if (id === "stop") {
       this.stop(this.prefix + channel);
-    } else if (id[0] === "a" && id.length > 1) {
+    } else if (verb !== null && verb !== "reject") {
       if (await this.stale(p, channel, user, key)) return;
       await this.unslip(key); // a failed edit leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
       this.decided(key);
-      await this.decide(slip[0], slip[1], slip[2], true, "");
-    } else if (id[0] === "r" && id.length > 1) {
+      await this.decide(slip[0], slip[1], slip[2], verb);
+    } else if (verb === "reject") {
       if (await this.stale(p, channel, user, key)) return;
-      const gate = this.slip(key)?.[2].gate;
+      const ask = this.slip(key)?.[2];
+      const gate = ask?.kind === "gate" ? ask.gate : "change";
       await this.api().call("views.open", {
         trigger_id: p.trigger_id,
         view: {
@@ -451,7 +453,7 @@ export class SlackChat extends ChatBridge<string> {
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another submit decided it meanwhile
       this.decided(key);
-      await this.decide(slip[0], slip[1], slip[2], false, reason);
+      await this.decide(slip[0], slip[1], slip[2], "reject", reason);
     });
     return undefined;
   }
@@ -528,14 +530,22 @@ export class SlackChat extends ChatBridge<string> {
     }
   }
 
-  protected async sendSlip(chat: string, parts: string[], key: string): Promise<void> {
+  protected async sendSlip(
+    chat: string,
+    parts: string[],
+    key: string,
+    choices: Choice[],
+  ): Promise<void> {
+    const style = { approve: "primary", chat: undefined, reject: "danger", deny: "danger" };
     const buttons = [
       {
         type: "actions",
-        elements: [
-          { type: "button", style: "primary", text: text("Approve"), action_id: `a${key}` },
-          { type: "button", style: "danger", text: text("Reject"), action_id: `r${key}` },
-        ],
+        elements: choices.map((c) => ({
+          type: "button",
+          ...(style[c.verb] ? { style: style[c.verb] } : {}),
+          text: text(c.label),
+          action_id: c.id,
+        })),
       },
     ];
     const channel = this.channel(chat);
