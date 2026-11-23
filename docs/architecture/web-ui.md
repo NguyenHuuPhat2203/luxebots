@@ -21,7 +21,7 @@ Quay lại [core.md](core.md).
 
 (2026-11-06, bo khối 2026-11-16, tối 2026-11-23):
 
-- Hai view (2026-11-23), đổi bằng công tắc `Chat | Office` ngay sau wordmark (`<fieldset class="views">`, hai nút `aria-pressed`); view chọn được nhớ trong `localStorage["view"]`, mặc định `chat`; `.app` mang `data-view`.
+- Hai view (2026-11-23), đổi bằng công tắc `Chat | Office` ngay sau wordmark (`<fieldset class="views">`, hai nút `aria-pressed`) hay phím **Ctrl+\\** ở bất cứ đâu, kể cả trong composer (bắt ở pha capture như Ctrl+O, chặn phím của trình duyệt nếu có); view chọn được nhớ trong `localStorage["view"]`, mặc định `chat`; `.app` mang `data-view`.
   - **Chat** (mặc định): chỉ có panel chat, một khối bo tròn ở giữa, rộng tối đa 960px. Ô chọn workspace và ô chọn chat co theo chữ của chúng; New chat và ⋯ vẫn ở mép phải. Settings và bảng Agents phủ lên chính panel này (`.panel` là `position: relative`).
   - **Office**: hai khối bo tròn trên nền, cách nhau 10px: văn phòng 3D là sân khấu bên trái (`.stage`, xem [office.md](office.md)), chat là panel phải (`minmax(400px, 30vw)`), như trước. Sân khấu chỉ dựng khi view này mở: chunk three tải lần đầu mở, rời view thì giải phóng (`Stage.dispose`).
   - Popover của hàng đầu (tìm, bộ nhớ, chuông) rộng tối đa 400px, bám mép phải, nên ở view Chat vẫn cỡ như panel cạnh office.
@@ -196,7 +196,7 @@ Composer không khoá khi agent đang làm: Enter xếp tin vào hàng đợi, C
 
 **Dòng trạng thái** (`StatusLine`, dưới composer, chữ 11px mờ): tên repo, vòng ngữ cảnh và `38%` (tooltip `84k of 200k tokens`; không có cửa sổ thì chỉ `84k`; cửa sổ lấy từ `context_window` của `result`), chi phí chat, `quota 42%` (đỏ `status-quota rejected` khi bị chặn; tooltip nói loại quota và giờ reset), và nút `?`. Đây là nơi thanh quota của đầu panel đã chuyển tới.
 
-**Bảng phím tắt** (`Shortcuts`): nút `?` hay phím `?` ngoài ô nhập mở một popover liệt kê phím của chat; Esc (`useDismiss`) đóng và focus về nút.
+**Bảng phím tắt** (`Shortcuts`): nút `?` hay phím `?` ngoài ô nhập mở một popover liệt kê phím của chat: phím composer đọc, rồi phím của trang (Ctrl+O mở hay gập mọi khối, Ctrl+\\ đổi view Chat và Office); Esc (`useDismiss`) đóng và focus về nút.
 
 ## Delta song song
 

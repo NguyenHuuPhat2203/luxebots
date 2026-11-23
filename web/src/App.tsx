@@ -87,6 +87,17 @@ export default function App(p: { status: StatusBody | null }) {
     localStorage.getItem("view") === "office" ? "office" : "chat",
   );
   useEffect(() => localStorage.setItem("view", view), [view]);
+  // Ctrl+\ switches the view from anywhere, the composer too: taken in the capture phase, like Ctrl+O.
+  useEffect(() => {
+    const flip = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === "\\") {
+        e.preventDefault();
+        setView((v) => (v === "chat" ? "office" : "chat"));
+      }
+    };
+    window.addEventListener("keydown", flip, true);
+    return () => window.removeEventListener("keydown", flip, true);
+  }, []);
   // The Settings sheet over the office (over the chat when the office is not shown): its tab, `null` = shut.
   // A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
@@ -292,13 +303,18 @@ export default function App(p: { status: StatusBody | null }) {
         <aside className="panel">
           <Sidebar me={me}>
             <fieldset className="views" aria-label="View">
-              <button type="button" aria-pressed={view === "chat"} onClick={() => setView("chat")}>
+              <button
+                type="button"
+                aria-pressed={view === "chat"}
+                title={"The chat alone (Ctrl+\\)"}
+                onClick={() => setView("chat")}
+              >
                 Chat
               </button>
               <button
                 type="button"
                 aria-pressed={view === "office"}
-                title="The 3D office beside the chat"
+                title={"The 3D office beside the chat (Ctrl+\\)"}
                 onClick={() => setView("office")}
               >
                 Office

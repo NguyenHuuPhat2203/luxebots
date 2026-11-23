@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
 import { useDismiss } from "./shared";
 
-/** Every key of the chat, as the composer reads them. */
+/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `App.tsx`). */
 const KEYS: readonly (readonly [keys: string[], does: string])[] = [
   [["Enter"], "Send; while the agent works, queue the message"],
   [["Shift", "Enter"], "New line"],
@@ -12,6 +12,8 @@ const KEYS: readonly (readonly [keys: string[], does: string])[] = [
   [["/"], "Commands"],
   [["@"], "Insert a file path"],
   [["Ctrl", "V"], "Paste an image"],
+  [["Ctrl", "O"], "Open every tool block, or fold them again"],
+  [["Ctrl", "\\"], "Switch between the chat and the office"],
   [["?"], "This list"],
 ];
 
