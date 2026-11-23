@@ -78,7 +78,7 @@ không lớp nào suy trạng thái từ câu chữ.
 | Route | Làm gì |
 |---|---|
 | `POST /api/lobby` | một tin gõ: lệnh `/` đi tới harness, còn lại tới lobby. Cần chữ hoặc ảnh (cả hai rỗng thì 400 `a message needs text or an image`); lệnh `/` kèm ảnh thì 400. `kind: "steer"` (mặc định) vào lượt đang chạy hay thành lượt mới và cho hàng đợi của chat chạy lại; `kind: "follow_up"` vào hàng đợi của server (trả `{ok: true}`: chạy ngay khi chat rảnh) |
-| `POST /api/lobby/stop {chat}` | dừng chat, trả `{stopped, back, follow}`: `back` là steer chưa được đọc, `follow` là cả hàng đợi follow-up (rút trước, để tin `stopped` thấy hàng đợi trống), kèm ảnh |
+| `POST /api/lobby/stop {chat}` | dừng chat, trả `{stopped, back, follow}`: `back` là steer chưa được đọc, `follow` là cả hàng đợi follow-up (rút trước, để tin `stopped` thấy hàng đợi trống); cả hai kèm ảnh (`{id, text, images}`) |
 | `GET /api/queues` | `Record<chat, QueueView>`: hàng đợi của mọi chat có thẻ (`follow`: id, chữ, số ảnh; `paused`: `stopped` · `failed` · `restart` · null) |
 | `POST /api/queue/next {chat}` | Send next: hàng đợi chạy lại; chat rảnh thì thẻ đầu đi ngay, không thì sau lượt đang chạy |
 | `POST /api/queue/take {chat, id}` | lấy nguyên một thẻ ra khỏi hàng đợi (Edit, Delete, Alt+Up, Steer now): `{item}` hoặc `{item: null}` khi thẻ đã được gửi hay lấy rồi |
