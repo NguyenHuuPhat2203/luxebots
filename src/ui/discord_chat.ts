@@ -16,7 +16,15 @@ import { sleep } from "../aio.ts";
 import { errorText, isOSError, type Json } from "../compat.ts";
 import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../discord.ts";
 import { asImageType, type Image } from "../domain.ts";
-import { ChatBridge, type Choice, DIGITS, type Hub, RESTART, verbOf } from "./chat_bridge.ts";
+import {
+  ChatBridge,
+  type Choice,
+  DIGITS,
+  type Hub,
+  RESTART,
+  STALE,
+  verbOf,
+} from "./chat_bridge.ts";
 
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
 
@@ -105,7 +113,7 @@ export class DiscordChat extends ChatBridge<string> {
   private token: string;
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
-  private readonly taken = new Set<string>(); // slip keys already answered
+  protected readonly taken = new Set<string>(); // slip keys already answered or gone: the last 200
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
     super(root, hub, "discord");
@@ -229,8 +237,14 @@ export class DiscordChat extends ChatBridge<string> {
     }
   }
 
-  protected override retired(key: string): void {
+  /** The slip `key` is answered or gone: remembered (the last 200) so a late press is not taken for a restart's. */
+  private answered(key: string): void {
     this.taken.add(key);
+    if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
+  }
+
+  protected override retired(key: string): void {
+    this.answered(key);
   }
 
   /**
@@ -275,7 +289,7 @@ export class DiscordChat extends ChatBridge<string> {
       await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
-      this.taken.add(key);
+      this.answered(key);
       await this.decide(slip[0], slip[1], slip[2], verb);
     } else if (verb === "reject") {
       if (await this.stale(d, key, 7)) return;
@@ -306,6 +320,11 @@ export class DiscordChat extends ChatBridge<string> {
 
   /** The modal's submit: the reason to reject the slip `key` with. */
   private async modal(d: Interaction, key: string): Promise<void> {
+    if (this.slip(key) === undefined && this.taken.has(key)) {
+      // the reason that was typed would be lost without a word: say so, to the user alone
+      await this.answer(d, 4, { content: STALE, flags: 64 });
+      return;
+    }
     if (await this.stale(d, key, 6)) return;
     const reason = d.data?.components?.[0]?.components?.[0]?.value ?? "";
     const refused = this.refused(reason); // a key must not reach the log or the coder's prompt
@@ -316,7 +335,7 @@ export class DiscordChat extends ChatBridge<string> {
     await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
     const slip = this.takeSlip(key);
     if (slip === undefined) return; // another submit decided it meanwhile
-    this.taken.add(key);
+    this.answered(key);
     await this.decide(slip[0], slip[1], slip[2], "reject", reason);
   }
 

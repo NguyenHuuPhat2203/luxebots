@@ -870,3 +870,41 @@ test("test_the_old_buttons_of_a_withdrawn_change_slip_do_not_approve_the_bigger_
   await settle(dc);
   assert.ok(posted(rest).includes("change #1 approved"), posted(rest));
 });
+
+test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not_dropped", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(dc);
+  const [first] = slipsOf(rest);
+  const key = first.buttons[1].id.slice(1);
+  await dc.interact(clicking(first.buttons[1].id)); // Reject opens the modal
+  brain.writes = { "b.txt": "b" };
+  await (await turn(CHAT)).promise; // meanwhile a new turn withdraws the slip
+  await settle(dc);
+  const submit = {
+    ...clicking(`why${key}`),
+    type: 5,
+    data: { custom_id: `why${key}`, components: [{ components: [{ value: "keep the old one" }] }] },
+  };
+  await dc.interact(submit);
+  assert.deepEqual(rest.answers().at(-1), {
+    type: 4,
+    data: {
+      content: "that slip is not waiting any more; /approve or /reject answers what waits now",
+      flags: 64,
+    },
+  });
+  assert.equal(waiting(p, "change").length, 1);
+  assert.equal(brain.asked.length, 2); // the reason did not send the developer back
+});
+
+test("test_the_answered_keys_are_the_last_two_hundred", () => {
+  const dir = tmpDir();
+  const [dc] = bridge(dir, repoProject(dir, new FakeBrain()), [ME]);
+  for (let i = 0; i < 250; i++) dc.markRetired(`k${i}`);
+  assert.equal(dc.remembered(), 200);
+});

@@ -86,6 +86,10 @@ interface Incoming<Id extends string | number> {
 export const RESTART =
   "This slip is from before a restart: /approve <feature> or /reject <feature> <what to change>.";
 
+/** What a button or a modal of a slip that is gone is answered with: answered elsewhere, or withdrawn. */
+export const STALE =
+  "that slip is not waiting any more; /approve or /reject answers what waits now";
+
 /** A button of a slip: the answer it gives, what it says, and the id the app sends back (`<letter><key>`). */
 export interface Choice {
   verb: Verb;

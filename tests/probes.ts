@@ -31,7 +31,16 @@ function probing<B extends Bridge>(Base: B) {
 }
 
 export class TelegramProbe extends probing(TelegramChat) {}
-export class DiscordProbe extends probing(DiscordChat) {}
+export class DiscordProbe extends probing(DiscordChat) {
+  /** How many answered keys the bridge remembers. */
+  remembered(): number {
+    return this.taken.size;
+  }
+  /** A sent slip was withdrawn or answered elsewhere. */
+  markRetired(key: string): void {
+    this.retired(key);
+  }
+}
 export class SlackProbe extends probing(SlackChat) {
   /** Waits for the work every envelope started (the ack went out first). */
   async settled(): Promise<void> {

@@ -19,7 +19,14 @@ import { sleep } from "../aio.ts";
 import { errorText, isOSError, type Json, OSError } from "../compat.ts";
 import { asImageType, type Image } from "../domain.ts";
 import { LIMIT, Socket, Web } from "../slack_bot.ts";
-import { ChatBridge, type Choice, type Hub, RESTART as RESTARTED, verbOf } from "./chat_bridge.ts";
+import {
+  ChatBridge,
+  type Choice,
+  type Hub,
+  RESTART as RESTARTED,
+  STALE,
+  verbOf,
+} from "./chat_bridge.ts";
 
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Slack rate limits)
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -89,6 +96,7 @@ interface Posted {
 
 // Slack keeps a message that starts with `/` for itself: the commands of the notice go through /lux
 const RESTART = RESTARTED.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
+const STALE_HERE = STALE.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
 const NOT_A_DM = "use /lux in a direct message with the bot";
 const text = (t: string) => ({ type: "plain_text", text: t });
 const STOP = [
@@ -444,9 +452,9 @@ export class SlackChat extends ChatBridge<string> {
       return undefined;
     }
     if (this.slip(key) === undefined) {
-      if (!this.taken.has(key)) {
-        this.now(async () => void (await this.ephemeral(channel, user, RESTART)));
-      }
+      // answered or withdrawn meanwhile: the field says so and keeps what was typed, not a silent close
+      if (this.taken.has(key)) return { response_action: "errors", errors: { why: STALE_HERE } };
+      this.now(async () => void (await this.ephemeral(channel, user, RESTART)));
       return undefined;
     }
     const reason = p.view?.state?.values?.why?.why?.value ?? "";

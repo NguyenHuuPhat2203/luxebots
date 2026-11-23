@@ -1225,3 +1225,28 @@ test("test_the_old_buttons_of_a_withdrawn_change_slip_do_not_approve_the_bigger_
   await settle(dc);
   assert.ok(rest.said().includes("change #1 approved"), rest.said());
 });
+
+test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not_dropped", async () => {
+  const { dir, repo, project: p, brain, turn } = handApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.follow();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(CHAT)).promise;
+  await settle(dc);
+  const [first] = slipsOf(rest);
+  const key = first.buttons[1].id.slice(1);
+  await feed(dc, "interactive", press(first.buttons[1].id)); // Reject opens the modal
+  brain.writes = { "b.txt": "b" };
+  await (await turn(CHAT)).promise; // meanwhile a new turn withdraws the slip
+  await settle(dc);
+  const ack = await feed(dc, "interactive", submit(key, "keep the old one"));
+  assert.deepEqual(ack, {
+    response_action: "errors",
+    errors: {
+      why: "that slip is not waiting any more; /lux approve or /lux reject answers what waits now",
+    },
+  });
+  assert.equal(waiting(p, "change").length, 1);
+  assert.equal(brain.asked.length, 2); // the reason did not send the developer back
+});
