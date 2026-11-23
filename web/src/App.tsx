@@ -155,13 +155,14 @@ export default function App(p: { status: StatusBody | null }) {
 
   // The one door: everything typed goes to the lobby (or, with "/", to the harness). A line that is no command starts a
   // turn when none runs, so the chat is busy from now on, before the server says so (`startTurn`); a refusal takes it back.
-  const deliver = (text: string, images: Pic[], chat: string) => {
+  const deliver = async (text: string, images: Pic[], chat: string) => {
     const began = !text.startsWith("/") && startTurn(chat);
-    post("/api/lobby", lobbyBody(text, chat, pick, images)).then((r) => {
-      if (r.ok) return;
+    const r = await post("/api/lobby", lobbyBody(text, chat, pick, images));
+    if (!r.ok) {
       if (began) abortTurn(chat);
       notify(chat, r.error);
-    });
+    }
+    return r.ok; // whether the server took it
   };
   const send = (text: string, chat = selected) => deliver(text, [], chat);
 
@@ -319,6 +320,7 @@ export default function App(p: { status: StatusBody | null }) {
           slips={slips}
           jump={jump}
           onJumped={clearJump}
+          running={busy}
         />
         <div className="dock">
           <RunningStrip rows={rows} onJump={(id) => setJump({ id })} />
@@ -331,7 +333,8 @@ export default function App(p: { status: StatusBody | null }) {
               setRefill((r) => ({ text, n: (r?.n ?? 0) + 1 }));
             }}
             onDelete={(id) => queue.drop(selected, id)}
-            onNext={() => queue.next(selected)}
+            onNext={() => queue.next(selected, busy)}
+            busy={busy}
           />
         </div>
         <Composer

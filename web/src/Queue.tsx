@@ -10,9 +10,13 @@ import {
   type Pic,
   pull,
   type Queue as QueueState,
+  type Queued,
+  release,
   remove,
+  restore,
   resume,
   saveQueue,
+  sendNext,
 } from "./dock";
 import Icon from "./Icon";
 
@@ -22,7 +26,7 @@ import Icon from "./Icon";
  *  first card or pauses its queue. State changes go through `change`, which reads the latest queue from a ref, so two
  *  events in one frame never act on a stale one, and a card is sent once (`claim` also keeps a second tab from sending it). */
 export function useQueues(
-  send: (text: string, images: Pic[], chat: string) => void,
+  send: (text: string, images: Pic[], chat: string) => Promise<boolean>, // whether the server took it
   ended: Readonly<Record<string, { ended: Ended; n: number }>>,
 ) {
   const [queues, setQueues] = useState(() => loadQueues(localStorage));
@@ -36,9 +40,18 @@ export function useQueues(
     saveQueue(localStorage, chat, next);
     return out;
   }, []);
-  const fire = useCallback((chat: string, item?: { id: string; text: string; images: Pic[] }) => {
-    if (item && claim(localStorage, item.id)) sender.current(item.text, item.images, chat);
-  }, []);
+  // A card the server refuses goes back first, and its queue waits for the human (the page has said why).
+  const fire = useCallback(
+    (chat: string, item?: Queued) => {
+      if (!item || !claim(localStorage, item.id)) return;
+      sender.current(item.text, item.images, chat).then((ok) => {
+        if (ok) return;
+        release(localStorage, item.id);
+        change(chat, (q) => [restore(q, item), 0]);
+      });
+    },
+    [change],
+  );
   const handled = useRef<Record<string, number>>({});
   useEffect(() => {
     for (const [chat, e] of Object.entries(ended)) {
@@ -74,13 +87,13 @@ export function useQueues(
         return [rest, item?.text ?? ""];
       }),
     drop: (chat: string, id: string) => change(chat, (q) => [remove(q, id), 0]),
-    /** The first card goes now; the queue runs again. */
-    next: (chat: string) =>
+    /** The first card goes now, or, while the chat's turn runs, waits for that turn's end; the queue runs again. */
+    next: (chat: string, busy: boolean) =>
       fire(
         chat,
         change(chat, (q) => {
-          const [item, rest] = q.items.length ? pull(q, q.items[0].id) : [undefined, q];
-          return [resume(rest), item];
+          const { queue, send } = sendNext(q, busy);
+          return [queue, send ?? undefined];
         }),
       ),
     /** The human sent a line of their own: a paused queue runs again. */
@@ -95,6 +108,7 @@ export default function Queue(p: {
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
   onNext: () => void;
+  busy: boolean; // the chat's turn runs: `Send next` then only runs the queue again
 }) {
   const { items, paused } = p.queue;
   if (!items.length) return null;
@@ -103,8 +117,14 @@ export default function Queue(p: {
       {paused && (
         <p className="queue-paused" role="status">
           <span>{PAUSE_TEXT[paused]}</span>
-          <button type="button" onClick={p.onNext}>
-            Send next
+          <button
+            type="button"
+            title={
+              p.busy ? "Run the queue again: the next message goes when this turn ends" : undefined
+            }
+            onClick={p.onNext}
+          >
+            {p.busy ? "Resume" : "Send next"}
           </button>
         </p>
       )}

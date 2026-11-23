@@ -22,12 +22,15 @@ import {
   type Queue,
   type Queued,
   readItems,
+  release,
   remove,
   repoName,
+  restore,
   resume,
   resync,
   saveQueue,
   seed,
+  sendNext,
   sentLines,
   showProgress,
   tokens,
@@ -416,4 +419,42 @@ test("test_a_line_goes_to_the_lobby_with_its_images_and_without_their_names", ()
   assert.deepEqual(lobbyBody("hi", "", pick, [img]).images, [
     { media_type: "image/png", data: "AAAA" },
   ]);
+});
+
+test("test_a_card_the_server_refused_goes_back_first_and_the_queue_waits", () => {
+  const [item, rest] = pull(queue("a", "b"), "a");
+  const back = restore(rest, item as Queued);
+  assert.deepEqual(
+    back.items.map((i) => i.id),
+    ["a", "b"],
+  );
+  assert.equal(back.paused, "refused");
+  assert.equal(afterEnd(back, "done").send, null); // a turn that ends does not send it on its own
+  assert.equal(restore(EMPTY_QUEUE, card("x")).items.length, 1);
+});
+
+test("test_a_refused_card_may_be_sent_again_once_its_claim_is_released", () => {
+  const s = store();
+  assert.equal(claim(s, "a"), true);
+  assert.equal(claim(s, "a"), false);
+  release(s, "a");
+  assert.equal(claim(s, "a"), true);
+  assert.doesNotThrow(() => release(store({}, true), "a"));
+});
+
+test("test_send_next_sends_the_first_card_when_idle_and_only_resumes_while_the_turn_runs", () => {
+  const paused = afterEnd(queue("a", "b"), "stopped").queue;
+  const idle = sendNext(paused, false);
+  assert.equal(idle.send?.id, "a");
+  assert.deepEqual(
+    idle.queue.items.map((i) => i.id),
+    ["b"],
+  );
+  assert.equal(idle.queue.paused, null);
+  const busy = sendNext(paused, true);
+  assert.equal(busy.send, null); // never told into the running turn
+  assert.equal(busy.queue.items.length, 2);
+  assert.equal(busy.queue.paused, null);
+  assert.equal(afterEnd(busy.queue, "done").send?.id, "a"); // it goes when that turn ends
+  assert.equal(sendNext(EMPTY_QUEUE, false).send, null);
 });

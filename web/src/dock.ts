@@ -78,14 +78,16 @@ export function resync(t: Turns, chats: readonly Chat[]): Turns {
 export type Pic = { media_type: string; data: string; name: string };
 /** A message typed while the chat's agent worked, waiting for its turn to end. `id` is unique across tabs. */
 export type Queued = { id: string; text: string; images: Pic[] };
-/** Why a queue waits for the human: the turn stopped or failed, or the page loaded a queue it did not see ending. */
-export type Pause = "stopped" | "failed" | "reload";
+/** Why a queue waits for the human: the turn stopped or failed, the server refused a card, or the page loaded a queue
+ *  it did not see ending. */
+export type Pause = "stopped" | "failed" | "refused" | "reload";
 export type Queue = { items: Queued[]; paused: Pause | null };
 export const EMPTY_QUEUE: Queue = { items: [], paused: null };
 
 export const PAUSE_TEXT: Record<Pause, string> = {
   stopped: "Queue paused: the turn stopped.",
   failed: "Queue paused: the turn failed.",
+  refused: "Queue paused: the server refused a message.",
   reload: "Queue paused: the page was reloaded.",
 };
 
@@ -119,6 +121,20 @@ export function afterEnd(q: Queue, ended: Ended): { queue: Queue; send: Queued |
   if (ended !== "done") return { queue: settle(q.items, ended), send: null };
   if (q.paused || q.items.length === 0) return { queue: q, send: null };
   return { queue: settle(q.items.slice(1), null), send: q.items[0] };
+}
+
+/** The server refused a card that had left the queue: it goes back first and the queue waits for the human. */
+export const restore = (q: Queue, item: Queued): Queue => ({
+  items: [item, ...q.items],
+  paused: "refused",
+});
+
+/** `Send next`. While the chat's turn runs the card is not told into it: the queue only runs again, and sends the
+ *  card when that turn ends. Otherwise the first card is taken out to be sent now. */
+export function sendNext(q: Queue, busy: boolean): { queue: Queue; send: Queued | null } {
+  const first = q.items[0];
+  if (busy || !first) return { queue: resume(q), send: null };
+  return { queue: resume(remove(q, first.id)), send: first };
 }
 
 export const queueKey = (chat: string) => `queue:${chat}`;
@@ -190,6 +206,15 @@ export function claim(store: Reading & Writing, id: string, now = Date.now()): b
     // an unwritable store cannot coordinate tabs
   }
   return true;
+}
+
+/** The claim of `id` taken back: its send was refused, so the card may be sent again. */
+export function release(store: Writing, id: string): void {
+  try {
+    store.removeItem(CLAIM + id);
+  } catch {
+    // nothing to take back from an unwritable store
+  }
 }
 
 // ---- what the chat shows ---------------------------------------------------------------------------------------
