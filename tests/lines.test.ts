@@ -9,7 +9,7 @@ import {
   images,
   lastUserText,
 } from "../src/ui/editor_messages.ts";
-import { fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
+import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
 import type { ChannelMsg as Channel } from "../src/wire.ts";
 import { fmtBytes as webBytes, fmtDur as webDur, fmtTok as webTok } from "../web/src/blocks.ts";
 import { tmpDir } from "./helpers.ts";
@@ -65,10 +65,11 @@ test("test_a_chat_app_gets_a_short_tool_line_and_none_of_the_blocks_long_text_or
     tr("text", { text: "secret thoughts, kept", input: { thinking: true, duration_ms: 900 } }),
     tr("tool_use", { tool: "Bash", text: long, call: "c1", input: { command: long } }),
     tr("tool_result", { text: long, call: "c1", input: { total_lines: 900, clip: "tail" } }),
+    tr("tool_use", { tool: "Edit", text: long, call: "c2", input: { file_path: "a.ts" } }),
     tr("diff", { text: long, call: "c2", input: { file: "a.ts", add: 1, del: 0 } }),
   ];
   const out = show(new Lines(new Set()), seq);
-  assert.equal(out, `\n\`[+] Bash ${"x".repeat(80)}\`\n`);
+  assert.equal(out, `\n\`[+] Bash ${"x".repeat(80)}\`\n\n\`[+] Edit a.ts - +1 -0\`\n`);
 });
 
 test("test_a_thinking_block_starting_after_open_text_sends_a_chat_app_nothing", () => {
@@ -576,4 +577,88 @@ test("test_the_server_formatters_equal_the_webs", () => {
   for (const n of toks) assert.equal(fmtTok(n), webTok(n), String(n));
   const bytes = [0, 1, 1023, 1024, 1536, 1_048_575, 1_048_576, 5_000_000];
   for (const n of bytes) assert.equal(fmtBytes(n), webBytes(n), String(n));
+});
+
+test("test_calls_kept_between_requests_still_end_in_a_line", () => {
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+  const calls = new Calls();
+  const first = new Lines(new Set(), "", false, new Set(), "", calls);
+  assert.equal(
+    show(first, [
+      tr({ kind: "tool_use", tool: "Bash", call: "b", input: { description: "Build" } }),
+      tr({
+        kind: "tool_use",
+        tool: "Agent",
+        call: "a",
+        input: { subagent_type: "scout", description: "Map" },
+      }),
+      tr({ kind: "tool_result", call: "a", text: "", input: { async: true } }),
+    ]),
+    "\n`[/] scout: Map - in background`\n",
+  );
+  // the next request: a new `Lines`, the same chat's calls
+  const second = new Lines(new Set(), "", false, new Set(), "", calls);
+  assert.equal(
+    show(second, [
+      tr({ kind: "tool_result", call: "b", text: "", input: { duration_ms: 90 } }),
+      tr({ kind: "task", call: "a", text: "", input: { status: "completed", tool_uses: 2 } }),
+    ]),
+    "\n`[+] Bash Build - 90ms`\n\n`[+] scout: Map - 2 tools`\n",
+  );
+});
+
+test("test_a_result_whose_call_was_never_seen_is_printed_from_the_result_alone", () => {
+  const tr = (k: Msg): Channel =>
+    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+  const lines = new Lines(new Set());
+  assert.equal(
+    show(lines, [
+      tr({
+        kind: "tool_result",
+        tool: "Read",
+        call: "z",
+        text: "",
+        input: { lines: 4, duration_ms: 12 },
+      }),
+    ]),
+    "\n`[+] Read - 4 lines - 12ms`\n",
+  );
+  assert.equal(
+    show(lines, [
+      tr({ kind: "tool_result", call: "y", text: "bad\nmore", input: { is_error: true } }),
+    ]),
+    "\n`[-] tool - bad`\n",
+  );
+  // a drawn call's result, in a request that did not see its start by name, is still not printed
+  const drawn = new Lines(new Set(), "", false, new Set(["read_file"]));
+  assert.equal(
+    show(drawn, [
+      tr({ kind: "tool_use", tool: "read_file", call: "r" }),
+      tr({ kind: "tool_result", call: "r", text: "", input: { lines: 3 } }),
+    ]),
+    "",
+  );
+});
+
+test("test_a_newline_in_a_description_does_not_break_the_inline_code", () => {
+  assert.equal(
+    call("Bash", { description: "Run\nthe tests" }, { duration_ms: 5 }),
+    "\n`[+] Bash Run the tests - 5ms`\n",
+  );
+  assert.equal(
+    call("Agent", { subagent_type: "scout", description: "a\r\nb" }, {}),
+    "\n`[+] scout: a b`\n",
+  );
+});
+
+test("test_a_codex_call_without_input_takes_its_target_from_the_tool_use_text", () => {
+  const tr = (k: Msg): Channel => loose({ type: "trace", feature_id: "", role: "reviewer", ...k });
+  const out = show(new Lines(new Set()), [
+    tr({ kind: "tool_use", tool: "Bash", call: "x", text: "ls -la\nmore" }),
+    tr({ kind: "tool_result", call: "x", text: "boom", input: { is_error: true, exit_code: 2 } }),
+    tr({ kind: "tool_use", tool: "WebSearch", call: "w", text: "node 24" }),
+    tr({ kind: "tool_result", call: "w", text: "", input: { duration_ms: 300 } }),
+  ]);
+  assert.equal(out, "\n`[-] Bash ls -la - exit 2 - boom`\n\n`[+] WebSearch node 24 - 300ms`\n");
 });

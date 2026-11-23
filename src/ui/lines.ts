@@ -113,7 +113,7 @@ type State = keyof typeof MARK;
 
 /** A line of text for a chat window: one inline-code paragraph, its parts joined with ` - `. */
 const para = (mark: State, head: string, ...rest: (string | undefined)[]) =>
-  `\n\`[${MARK[mark]}] ${[head, ...rest].filter(Boolean).join(" - ").replaceAll("`", "'")}\`\n`;
+  `\n\`[${MARK[mark]}] ${[head, ...rest].filter(Boolean).join(" - ").replace(/\r?\n/g, " ").replaceAll("`", "'")}\`\n`;
 
 /** A subagent's name and what it is for, as a row of the web's Task block. */
 function agentHead(args: TraceInput): string {
@@ -143,6 +143,17 @@ function agentState(status: string | undefined, r: TraceInput): State {
 export const LIVE = ["state", "decision", "reset", "connections", "turn", "job"];
 
 /**
+ * The calls a chat has under way: the state `Lines` keeps between a call's start and its end. One per chat, so a
+ * call that ends in a later request (the editor sends a new one per round) still gets its line.
+ */
+export class Calls {
+  readonly pending = new Map<string, { tool: string; args: TraceInput; text: string }>(); // call -> started, no result yet
+  readonly skipped = new Set<string>(); // calls of tools the editor draws itself
+  readonly tasks = new Map<string, TraceInput>(); // call of a pending Agent -> its latest `task` line
+  readonly background = new Map<string, { args: TraceInput; r: TraceInput }>(); // Agent call -> launched, not ended
+}
+
+/**
  * One chat's messages -> text for a plain chat window. Follows the chat plus every
  * feature that answers to it (`follow`; a `state` message names the chat a feature
  * belongs to, so one started or decided this turn joins in).
@@ -166,16 +177,18 @@ export class Lines {
   readonly chat: string;
   readonly box: boolean;
   readonly drawn: ReadonlySet<string>;
-  private readonly root: string;
+  /** The repo: a path inside it is written from there (set again whenever the project is known). */
+  root: string;
+  private readonly pending: Calls["pending"];
+  private readonly skipped: Calls["skipped"];
+  private readonly tasks: Calls["tasks"];
+  private readonly background: Calls["background"];
   private last: TraceInput = {};
   private readonly followed: Set<string>;
   private readonly slips: AskMsg[] = [];
   private streamed = false;
   private open = false; // the last emitted text left its line unterminated
   private runs = new Map<string, number>(); // running feature agent -> tool calls
-  private pending = new Map<string, { tool: string; args: TraceInput }>(); // call -> started, no result yet
-  private tasks = new Map<string, TraceInput>(); // call of a pending Agent -> its latest `task` line
-  private background = new Map<string, { args: TraceInput; r: TraceInput }>(); // Agent call -> launched, not ended
 
   constructor(
     fids: Iterable<string>,
@@ -183,12 +196,17 @@ export class Lines {
     box = false,
     drawn: ReadonlySet<string> = new Set(),
     root = "",
+    calls = new Calls(),
   ) {
     this.followed = new Set(fids);
     this.chat = chat;
     this.box = box;
     this.drawn = drawn;
     this.root = root;
+    this.pending = calls.pending;
+    this.skipped = calls.skipped;
+    this.tasks = calls.tasks;
+    this.background = calls.background;
   }
 
   /** The features it follows. */
@@ -269,29 +287,36 @@ export class Lines {
     this.streamed = false;
     if (kind === "text") return streamed ? null : `\n${msg.text}\n`;
     if (kind === "tool_use") {
-      if (msg.call && !this.drawn.has(msg.tool ?? "")) {
-        this.pending.set(msg.call, { tool: msg.tool ?? "", args: msg.input ?? {} });
+      if (!msg.call) return null;
+      if (this.drawn.has(msg.tool ?? "")) this.skipped.add(msg.call);
+      else {
+        this.pending.set(msg.call, {
+          tool: msg.tool ?? "",
+          args: msg.input ?? {},
+          text: msg.text ?? "",
+        });
       }
       return null;
     }
-    if ((kind === "tool_result" || kind === "diff") && msg.call)
+    if ((kind === "tool_result" || kind === "diff") && msg.call) {
       return this.finished(msg, msg.call);
+    }
     if (kind === "result") return `${this.stopped()}\n\n_${msg.role} · ${msg.text}_\n`;
     return null;
   }
 
   /** A call's line, now it has its result (or its diff). */
   private finished(msg: Trace, call: string): string | null {
-    const started = this.pending.get(call);
-    if (!started) return null;
+    if (this.skipped.delete(call)) return null;
+    const seen = this.pending.get(call);
+    const { tool, args, text } = seen ?? { tool: msg.tool ?? "tool", args: {}, text: "" }; // its start may be unseen
     this.pending.delete(call);
-    const { tool, args } = started;
     const r = (msg.input ?? {}) as TraceInput; // a `rate_limit` line is not a call's
-    if (tool === "Agent") return this.agentResult(call, args, r);
+    if (seen && tool === "Agent") return this.agentResult(call, args, r);
     const mark: State = r.is_error ? "failed" : r.interrupted ? "stopped" : "done";
     return para(
       mark,
-      `${tool} ${this.target(tool, args)}`.trim(),
+      `${tool} ${this.target(tool, args, text)}`.trim(),
       glanceOf(tool, msg.kind, r, args),
       r.is_error ? oneLine(msg.text ?? "") : undefined,
       typeof r.duration_ms === "number" ? fmtDur(r.duration_ms) : undefined,
@@ -336,10 +361,10 @@ export class Lines {
   /** The calls the turn ended on without a result: stopped. */
   private stopped(): string {
     let out = "";
-    for (const { tool, args } of this.pending.values()) {
+    for (const { tool, args, text } of this.pending.values()) {
       out += para(
         "stopped",
-        tool === "Agent" ? agentHead(args) : `${tool} ${this.target(tool, args)}`.trim(),
+        tool === "Agent" ? agentHead(args) : `${tool} ${this.target(tool, args, text)}`.trim(),
       );
     }
     this.pending.clear();
@@ -348,8 +373,8 @@ export class Lines {
   }
 
   /** A call's target: a path inside the repo is written from its root. */
-  private target(tool: string, args: TraceInput): string {
-    const t = targetOf(tool, args);
+  private target(tool: string, args: TraceInput, text: string): string {
+    const t = Object.keys(args).length > 0 ? targetOf(tool, args) : oneLine(text);
     return this.root && !Object.hasOwn(NOT_A_PATH, tool) ? (relativeTo(this.root, t) ?? t) : t;
   }
 

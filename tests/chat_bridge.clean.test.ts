@@ -178,3 +178,16 @@ test("test_an_app_with_one_token_word_refuses_a_second_and_a_third", async () =>
   }
   assert.ok((await bridge.command("token a")).startsWith("connected as"));
 });
+
+test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_does_not_reset_it", () => {
+  class Peek extends NullBridge {
+    outOf(chat: string, root?: string) {
+      return this.out(chat, root);
+    }
+  }
+  const bridge = new Peek(tmpDir(), hub());
+  assert.equal(bridge.outOf("c").lines.root, ""); // a report reached the user first: no repo yet
+  assert.equal(bridge.outOf("c", "/repo-a").lines.root, "/repo-a"); // their first message
+  assert.equal(bridge.outOf("c").lines.root, "/repo-a"); // a digest: the repo stays
+  assert.equal(bridge.outOf("c", "/repo-b").lines.root, "/repo-b"); // `/repo` switched the project
+});

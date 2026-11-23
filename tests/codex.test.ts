@@ -332,3 +332,38 @@ test("an_abort_signal_kills_the_codex_process_and_the_run_rejects_with_an_abort_
   setTimeout(() => ac.abort(), 300);
   await assert.rejects(run, (e) => isAbort(e));
 });
+
+test(
+  "test_codex_tool_calls_carry_their_input_and_every_call_gets_a_result",
+  fixture(async (play, _log, dir) => {
+    const brain = play(
+      THREAD,
+      item("command_execution", false, { id: "c", command: "ls -la" }),
+      item("web_search", false, { id: "w", query: "node 24" }),
+      item("web_search", true, { id: "w", query: "node 24" }),
+      item("file_change", false, { id: "f", changes: [{ path: "a.ts" }, { path: "b.ts" }] }),
+      item("file_change", true, { id: "f", changes: [{ path: "a.ts" }, { path: "b.ts" }] }),
+      item("mcp_tool_call", false, { id: "m", server: "s", tool: "t", arguments: '{"query":"q"}' }),
+      DONE,
+    );
+    const seen: TraceEvent[] = [];
+    await brain.run(req(dir), (e) => seen.push(e));
+    const uses = seen.filter((e) => e.kind === "tool_use");
+    assert.deepEqual(
+      uses.map((e) => [e.tool, e.input]),
+      [
+        ["Bash", { command: "ls -la" }],
+        ["WebSearch", { query: "node 24" }],
+        ["FileChange", { path: "a.ts, b.ts" }],
+        ["s.t", { query: "q" }],
+      ],
+    );
+    const results = seen.filter((e) => e.kind === "tool_result");
+    assert.equal(results.length, 2); // web_search and file_change end in a result, with their time
+    assert.ok(results.every((e) => typeof inp(e).duration_ms === "number"));
+    assert.deepEqual(
+      results.map((e) => e.call),
+      uses.slice(1, 3).map((e) => e.call),
+    );
+  }),
+);

@@ -521,11 +521,11 @@ export abstract class ChatBridge<Id extends string | number> {
   // -- out ------------------------------------------------------------------------------
 
   /** The chat's outbox, made when it has none. */
-  protected out(chat: string, root = ""): Out {
+  protected out(chat: string, root?: string): Out {
     let out = this.outs.get(chat);
     if (out === undefined) {
       out = {
-        lines: new Lines(new Set(), chat, true, new Set(), root),
+        lines: new Lines(new Set(), chat, true),
         text: "",
         turn: null,
         live: false,
@@ -533,6 +533,7 @@ export abstract class ChatBridge<Id extends string | number> {
       };
       this.outs.set(chat, out);
     }
+    if (root !== undefined) out.lines.root = root; // the project in view now (`/repo` switches it)
     return out;
   }
 

@@ -40,7 +40,7 @@ import {
   WAIT,
 } from "./editor_tools.ts";
 import { type Req, sendJson, sse } from "./http.ts";
-import { Lines } from "./lines.ts";
+import { Calls, Lines } from "./lines.ts";
 import type { Project } from "./project.ts";
 import type { Projects } from "./projects.ts";
 
@@ -71,6 +71,7 @@ const WORD = /\s*\S+|\s+/g; // a word with its leading space; keeps newlines int
  */
 class EditorChat {
   readonly bridge = new Bridge();
+  readonly calls = new Calls(); // the calls under way, kept from one request to the next
   private tools: ToolDef[] = [];
   private about = "";
 
@@ -607,7 +608,14 @@ export class EditorEndpoint {
     const stalled = await this.settleStalled(chat, p, c.messages);
     const { queue, jobs } = startJobs(c, p, chat, said, kit, stalled);
     const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);
-    const lines = new Lines(follow(p, chat, c.tools, stalled), chat, box, drawn, p.repo);
+    const lines = new Lines(
+      follow(p, chat, c.tools, stalled),
+      chat,
+      box,
+      drawn,
+      p.repo,
+      editor.calls,
+    );
     for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
     const t = new EditorTurn(
       editor.bridge,

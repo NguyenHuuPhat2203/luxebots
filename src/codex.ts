@@ -57,6 +57,21 @@ type Note = ((request: BrainRequest) => string | null) | null;
 
 const named = (name: string, set: boolean): string | null => (set ? name : null);
 
+/** An MCP call's arguments (an object, or JSON text of one) as the `input` of its `tool_use`; null when they are neither. */
+function argsOf(arguments_: unknown): Record<string, unknown> | null {
+  let a = arguments_;
+  if (typeof a === "string") {
+    try {
+      a = JSON.parse(a);
+    } catch {
+      return null;
+    }
+  }
+  return a !== null && typeof a === "object" && !Array.isArray(a)
+    ? (a as Record<string, unknown>)
+    : null;
+}
+
 /**
  * What the request asks of its engine that Codex cannot do here, field by field, as the
  * prompt names it, so the model does not plan with a team or a limit it does not have. The
@@ -303,7 +318,13 @@ class Run {
     } else if (kind === "command_execution") {
       if (!completed) {
         this.trace(
-          newTraceEvent({ kind: "tool_use", text: item.command || "", tool: "Bash", call }),
+          newTraceEvent({
+            kind: "tool_use",
+            text: item.command || "",
+            tool: "Bash",
+            input: { command: item.command || "" },
+            call,
+          }),
         );
       } else {
         const whole = String(item.aggregated_output || "").trim();
@@ -334,6 +355,8 @@ class Run {
       const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
       const input = { ...(failed ? { is_error: true } : {}), ...took(), ...clip };
       this.trace(newTraceEvent({ kind: "tool_result", text, input, call }));
+    } else if ((kind === "web_search" || kind === "file_change") && completed) {
+      this.trace(newTraceEvent({ kind: "tool_result", text: "", input: took(), call }));
     } else if (!completed) {
       if (kind === "mcp_tool_call") {
         const tool = `${item.server}.${item.tool}`;
@@ -342,16 +365,31 @@ class Run {
             kind: "tool_use",
             text: String(item.arguments || "").slice(0, SNIPPET),
             tool,
+            input: argsOf(item.arguments),
             call,
           }),
         );
       } else if (kind === "web_search") {
         this.trace(
-          newTraceEvent({ kind: "tool_use", text: item.query || "", tool: "WebSearch", call }),
+          newTraceEvent({
+            kind: "tool_use",
+            text: item.query || "",
+            tool: "WebSearch",
+            input: { query: item.query || "" },
+            call,
+          }),
         );
       } else if (kind === "file_change") {
         const files = (item.changes ?? []).map((c) => c.path ?? "").join(", ");
-        this.trace(newTraceEvent({ kind: "tool_use", text: files, tool: "FileChange", call }));
+        this.trace(
+          newTraceEvent({
+            kind: "tool_use",
+            text: files,
+            tool: "FileChange",
+            input: { path: files },
+            call,
+          }),
+        );
       }
     }
   }
