@@ -163,6 +163,11 @@ export default function Log(
               return (
                 <div key={m.id ?? i} className="human" data-row={m.id}>
                   <div className="bubble">{m.text}</div>
+                  {!!m.images && (
+                    <div className="told">
+                      <Icon name="image" /> {m.images === 1 ? "1 image" : `${m.images} images`}
+                    </div>
+                  )}
                   {m.told && <div className="told">steered into the running turn</div>}
                 </div>
               );

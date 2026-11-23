@@ -123,9 +123,10 @@ export function useFeed(status: StatusBody | null) {
       const m = JSON.parse(e.data) as ChannelMsg; // the stream sends nothing else
       // `connections`: a request or a user changed; it is no line of any transcript
       if (m.type === "connections") return void loadConns();
-      // `turn`: which chats run; it is no line either, and nothing else needs it
+      // `turn`: which chats run; it is no line of any transcript, but the office hears it (a Stop sends no tool_result)
       if (m.type === "turn") {
         setTurns((t) => applyTurns(t, [m]));
+        for (const fn of listeners.current) fn(m);
         if (!m.running) {
           clearTimeout(chatTimer);
           chatTimer = window.setTimeout(refreshChats, 500); // the chat's cost moved

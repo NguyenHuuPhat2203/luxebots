@@ -253,8 +253,16 @@ export type ChannelMsg =
   | { type: "project"; feature_id: string; repo: string; id?: number }
   /** a bot was connected, changed or removed: the Connections tab reloads */
   | { type: "connections"; feature_id: string; id?: number }
-  /** `told`: typed while the chat's developer worked, it read it then; `at`: unix s */
-  | { type: "human"; feature_id: string; text: string; at?: number; told?: boolean; id?: number }
+  /** `told`: typed while the chat's developer worked, it read it then; `images`: how many it carried; `at`: unix s */
+  | {
+      type: "human";
+      feature_id: string;
+      text: string;
+      at?: number;
+      told?: boolean;
+      images?: number;
+      id?: number;
+    }
   /** a gate slip; `rejecting`: the editor's picker asks what should change */
   | {
       type: "ask";

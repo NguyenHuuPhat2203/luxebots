@@ -336,3 +336,40 @@ test("test_seated_desk_roles_stand_up_after_a_quiet_start_and_acting_keeps_them_
     [[SE, "idle"]],
   );
 });
+
+test("test_a_stopped_turn_ends_its_chats_open_tools_and_thinking_and_leaves_other_chats_alone", () => {
+  const turn = (feature_id: string): ChannelMsg => ({ type: "turn", feature_id, running: false });
+  const d = new Director();
+  d.direct([t("tool_use", { tool: "Grep", text: "toCsv", call: "g1", feature_id: "web:1" })], 1);
+  d.direct([t("tool_use", { tool: "Read", text: "b.ts", call: "r1", feature_id: "web:2" })], 2);
+  // another chat's turn ends: the figure still shows the latest tool
+  assert.deepEqual(marks(d.direct([turn("web:3")], 3)), []);
+  // web:2's turn ends: its tool goes, the label falls back to web:1's open Grep
+  assert.deepEqual(marks(d.direct([turn("web:2")], 4)), [
+    [SE, "label", { text: "Grep toCsv", since: 1 }],
+  ]);
+  // web:1's turn ends: nothing open, no label, no marker
+  assert.deepEqual(marks(d.direct([turn("web:1")], 5)), [[SE, "label", null]]);
+  // a turn that starts is no end; a stalled "thinking" ends with its turn too
+  const e = new Director();
+  e.direct([t("delta", { feature_id: "web:1" })], 1);
+  assert.deepEqual(marks(e.direct([{ type: "turn", feature_id: "web:1", running: true }], 2)), []);
+  assert.deepEqual(marks(e.direct([turn("web:1")], 3)), [[SE, "icon", null]]);
+  // a subagent of that chat walks out
+  const s = new Director();
+  s.direct(
+    [
+      t("tool_use", {
+        tool: "Agent",
+        call: "c1",
+        feature_id: "web:1",
+        input: { subagent_type: "review" },
+      }),
+      t("tool_use", { tool: "Read", parent: "c1", feature_id: "web:1" }),
+    ],
+    1,
+  );
+  assert.ok(
+    s.direct([turn("web:1")], 2).some((c) => c.fig === "sub:c1" && c.action.kind === "leave"),
+  );
+});

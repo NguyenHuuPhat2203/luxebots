@@ -86,8 +86,9 @@ type Open = { fid: string; gate: string; task: string | null; role: string };
 type Fig = {
   role: string;
   sub: boolean;
-  inflight: Map<string, { tool: string; text: string; at: number }>; // tool_use without its tool_result yet
+  inflight: Map<string, { tool: string; text: string; at: number; fid: string }>; // tool_use without its tool_result yet
   thinking: boolean; // deltas stream
+  chat: string; // channel of its last trace: whose turn its "thinking" belongs to, where a subagent runs
   err: "tool" | "turn" | null; // "tool": until the next tool_use/diff; "turn": until the next trace
   done: boolean; // last turn ended fine
   summary: string | null; // `$0.04 · 31s` after a turn
@@ -125,6 +126,7 @@ export class Director {
       } else if (m.type === "state") {
         if (m.state === "halted") this.closeAll(m.feature_id, out, now); // nobody can decide its gates now
       } else if (m.type === "reset") this.closeAll(m.feature_id, out, now);
+      else if (m.type === "turn" && !m.running) this.endTurn(m.feature_id, out);
     }
     return out;
   }
@@ -168,6 +170,20 @@ export class Director {
     for (const g of this.open.filter((o) => o.fid === fid)) this.close(g, false, out, now);
   }
 
+  /** A chat's turn ended (done, stopped or failed). An aborted turn sends no `tool_result`, so what it left open on a
+   *  figure ends here, as a `result` would end it; the subagents of that chat walk out. */
+  private endTurn(chat: string, out: Cue[]) {
+    for (const [id, f] of [...this.figs]) {
+      if (f.sub) {
+        if (f.chat === chat) this.leave(id.slice(4), false, out);
+        continue;
+      }
+      for (const [call, c] of f.inflight) if (c.fid === chat) f.inflight.delete(call);
+      if (f.chat === chat) f.thinking = false;
+      this.sync(id, f, out);
+    }
+  }
+
   /** A gate opened or closed on a role: restart its quiet timer and refresh its marker. */
   private settle(role: string, now: number, out: Cue[]) {
     const f = this.fig(role, role, false);
@@ -184,6 +200,7 @@ export class Director {
         sub,
         inflight: new Map(),
         thinking: false,
+        chat: "",
         err: null,
         done: false,
         summary: null,
@@ -255,6 +272,7 @@ export class Director {
       else if (m.text) {
         // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
         const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
+        f.chat = m.feature_id;
         f.progress = m.text;
         out.push({
           fig: `sub:${m.call}`,
@@ -276,6 +294,7 @@ export class Director {
 
     // a trace is activity: sit back down, drop what the last turn left on the figure
     const f = this.fig(fig, role, sub);
+    f.chat = m.feature_id;
     f.last = now;
     if (f.idle) {
       f.idle = false;
@@ -299,7 +318,12 @@ export class Director {
         const tool = m.tool ?? "";
         f.thinking = false;
         f.err = null;
-        f.inflight.set(m.call ?? `#${f.inflight.size}`, { tool, text: short(m.text), at: now });
+        f.inflight.set(m.call ?? `#${f.inflight.size}`, {
+          tool,
+          text: short(m.text),
+          at: now,
+          fid: m.feature_id,
+        });
         if (tool === "Agent" && m.call) {
           const name = agentName(m);
           this.calls.set(m.call, name);

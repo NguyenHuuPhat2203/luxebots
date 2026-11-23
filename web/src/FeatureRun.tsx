@@ -11,7 +11,7 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
   const [open, setOpen] = useState(false);
   const [t0] = useState(Date.now);
   const result = run.rows.findLast((m) => m.kind === "result");
-  const now = useNow(!result);
+  const now = useNow(run.live);
   const from = run.rows[0]?.at ? run.rows[0].at * 1000 : t0;
   const info = resultInput(result);
   const failed = !!info.is_error;
@@ -19,7 +19,10 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
   const live = run.rows.findLast((m) => m.kind === "tool_use");
   const lines = run.rows.filter((m) => !(m.kind === "result" && slips.has(m.text)));
   return (
-    <div className={`agent ${result ? (failed ? "failed" : "done") : "running"}`} data-row={run.at}>
+    <div
+      className={`agent ${result ? (failed ? "failed" : "done") : run.live ? "running" : "ended"}`}
+      data-row={run.at}
+    >
       <button
         type="button"
         className="agent-head"
@@ -41,16 +44,16 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
             </>
           ) : (
             <>
-              <span className="spin">
-                <Icon name="loader-circle" />
+              <span className={run.live ? "spin" : "mark"}>
+                <Icon name={run.live ? "loader-circle" : "circle"} />
               </span>
               <span>{tools} tools</span>
-              <span>{fmtSecs(now - from)}</span>
+              {run.live && <span>{fmtSecs(now - from)}</span>}
             </>
           )}
         </span>
       </button>
-      {!result && live && (
+      {run.live && live && (
         <div className="agent-steps live-line">
           <b>{live.tool}</b> <span className="dim">{live.text}</span>
         </div>

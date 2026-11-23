@@ -61,7 +61,8 @@ Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `dire
 
 - tool đang chạy `Edit app.ts · 12s` (basename/lệnh cắt ngắn, đếm từ `tool_use` tới `tool_result`),
 - xong lượt `$0.04 · 31s` (`cost_usd`, `duration_ms`) rồi mờ;
-- subagent hiện text `task`.
+- subagent hiện text `task`;
+- khi lượt của một chat kết thúc (tin `turn` `running: false`: xong, bị Stop hay lỗi) thì tool đang bay, đồng hồ của nhãn và trạng thái "đang nghĩ" của mọi role có trace trong chat đó được kết thúc như một `result` sẽ làm (lượt bị huỷ không gửi `tool_result`), và subagent của chat đó đi ra. Tool và nghĩ của chat khác giữ nguyên. `useFeed` chuyển tin `turn` tới `subscribe`, `Office` đưa nó vào `Director`.
 
 **Rảnh = đứng**:
 

@@ -78,10 +78,18 @@ export class WebHumanChannel extends HumanChannel {
 
   /**
    * What a human typed in `chat`, as the log keeps it (`at`: when, default now). `told`: the
-   * chat's developer was at work and read it at its next step instead of a new turn.
+   * chat's developer was at work and read it at its next step instead of a new turn. `images`:
+   * how many it carried (kept only above 0).
    */
-  human(chat: string, text: string, told: boolean, at = unixNow()): void {
-    this.push({ type: "human", feature_id: chat, text, at, ...(told ? { told: true } : {}) });
+  human(chat: string, text: string, told: boolean, at = unixNow(), images = 0): void {
+    this.push({
+      type: "human",
+      feature_id: chat,
+      text,
+      at,
+      ...(told ? { told: true } : {}),
+      ...(images > 0 ? { images } : {}),
+    });
   }
 
   /**

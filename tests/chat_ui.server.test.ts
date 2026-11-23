@@ -297,6 +297,8 @@ test("images_are_checked_at_the_server_and_a_message_with_one_is_never_told", as
     );
     assert.equal(human.at(-1)?.text, "look");
     assert.equal(human.at(-1)?.told, undefined);
+    assert.equal(human.at(-1)?.images, 4); // the bubble shows how many came with the text
+    assert.equal(human.find((m) => m.text === "hang")?.images, undefined); // none: no field
     assert.equal(project.lobby.running(chat), true);
     project.lobby.stop(chat); // stops both; the image turn never ran
     await project.orch.waitIdle();

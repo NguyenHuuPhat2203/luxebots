@@ -88,7 +88,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     // The chat's developer is at work: it reads this as soon as its current step is done.
     // A message with images is never told (`tell` takes text only): it is the next turn.
     const told = images.length === 0 && p.lobby.tell(chat, text);
-    p.channel.human(chat, text, told);
+    p.channel.human(chat, text, told, undefined, images.length);
     if (!told) {
       p.lobby.say(text, {
         chat,

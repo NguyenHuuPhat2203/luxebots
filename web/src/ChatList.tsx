@@ -60,7 +60,7 @@ export default function ChatList(p: {
                 .filter(Boolean)
                 .join(", ")}
             >
-              {NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web")).slice(0, 28)}
+              {NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web"))}
             </option>
           ))}
         </select>

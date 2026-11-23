@@ -250,6 +250,39 @@ test("test_chat_view_puts_a_run_last_when_the_lines_have_no_later_row", () => {
   );
 });
 
+test("test_a_run_without_a_result_is_live_while_its_feature_is_working", () => {
+  const msgs: ChannelMsg[] = [
+    line(1, "F", "tool_use", { tool: "Read", call: "a", role: "business-analyst" }),
+    line(2, "F", "tool_use", { tool: "Read", call: "b", role: "software-engineer" }),
+    line(3, "G", "tool_use", { tool: "Read", call: "c", role: "software-engineer" }),
+    line(4, "H", "tool_use", { tool: "Read", call: "d", role: "software-engineer" }),
+    line(5, "H", "result", { role: "software-engineer" }),
+  ];
+  const live = (fs: FeatureSummary[]) =>
+    Object.fromEntries(
+      chatView(msgs, fs, "web:a")
+        .items.flatMap((m) => ("rows" in m ? [m] : []))
+        .map((r) => [`${r.fid}/${r.role}`, r.live]),
+    );
+  const mine = { chat: "web:a" };
+  const working = [
+    feature("F", mine),
+    feature("G", { ...mine, state: "halted" }),
+    feature("H", { ...mine, state: "executing" }),
+  ];
+  assert.deepEqual(live(working), {
+    "F/business-analyst": true, // two runs of one working feature go at once
+    "F/software-engineer": true,
+    "G/software-engineer": false, // halted: nobody runs
+    "H/software-engineer": false, // it has a result
+  });
+  // waiting at a gate, or deployed: every run of it is over
+  const waiting = { gate: "spec", task_id: null };
+  const over = { "F/business-analyst": false, "F/software-engineer": false };
+  assert.deepEqual(live([feature("F", { ...mine, waiting })]), over);
+  assert.deepEqual(live([feature("F", { ...mine, state: "deployed" })]), over);
+});
+
 test("test_chat_view_pairs_a_waiting_feature_with_its_newest_matching_ask", () => {
   const msgs: ChannelMsg[] = [
     asking(1, "F", "plan", "old plan"),

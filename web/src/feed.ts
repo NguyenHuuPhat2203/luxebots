@@ -164,11 +164,29 @@ export const fmtSecs = (ms: number) => {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 };
 
-/** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line. */
-export type Run = { key: string; fid: string; role: string; rows: Trace[]; at: number };
+/** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line.
+ *  `live`: still going (see `runLive`). */
+export type Run = {
+  key: string;
+  fid: string;
+  role: string;
+  rows: Trace[];
+  at: number;
+  live: boolean;
+};
 const SKIP: Record<string, true> = { delta: true, rate_limit: true, task: true };
 
-function featureRuns(rows: Trace[]): Run[] {
+/** A run with no `result` is live while its feature is still working, however many of its runs go at once (the execute
+ *  step runs a feature's coder tasks in parallel). A feature that waits at a gate, halted or deployed has no agent
+ *  running; one that crashed or was stopped spins until its feature next waits or halts. */
+export const runLive = (run: Run, f: FeatureSummary | undefined) =>
+  !run.rows.some((m) => m.kind === "result") &&
+  !!f &&
+  !f.waiting &&
+  f.state !== "halted" &&
+  f.state !== "deployed";
+
+function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] {
   const open = new Map<string, Run>();
   const runs: Run[] = [];
   for (const m of rows) {
@@ -182,12 +200,17 @@ function featureRuns(rows: Trace[]): Run[] {
         role: m.role,
         rows: [],
         at: m.id ?? Infinity,
+        live: false,
       };
       open.set(k, r);
       runs.push(r);
     }
     r.rows.push(m);
     if (m.kind === "result") open.delete(k);
+  }
+  for (const r of runs) {
+    const f = features.find((x) => x.id === r.fid);
+    r.live = runLive(r, f);
   }
   return runs;
 }
@@ -240,6 +263,7 @@ export function chatView(
   const fids = ownedFeatures(features, selected);
   const runs = featureRuns(
     msgs.filter((m): m is Trace => m.type === "trace" && fids.includes(m.feature_id)),
+    features,
   );
   const slips = new Set(
     msgs.flatMap((m) =>
