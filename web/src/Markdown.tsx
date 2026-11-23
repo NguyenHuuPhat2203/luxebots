@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
-import { type Block, type Inline, parse } from "./markdown";
+import { type Block, type Inline, parse } from "./md";
 
 /* The tree has no ids and never reorders under the reader: a node's place is its key. */
 

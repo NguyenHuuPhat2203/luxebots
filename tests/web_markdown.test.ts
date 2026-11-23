@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Block, type Inline, parse } from "../web/src/markdown.ts";
+import { type Block, type Inline, parse } from "../web/src/md.ts";
 
 const p = (md: string) => parse(md);
 const inl = (md: string): Inline[] => {
