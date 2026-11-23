@@ -21,7 +21,7 @@ import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
 import { Shadow } from "../src/shadow.ts";
 import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
 import { Undo } from "../src/undo.ts";
-import { tmpDir } from "./helpers.ts";
+import { tmpDir, withEnv } from "./helpers.ts";
 import { CHAT, chatEnv } from "./writer.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -422,8 +422,8 @@ test("test_a_shell_command_that_cannot_be_watched_is_said_in_each_chat_once", as
   assert.deepEqual(said.map(([chat]) => chat).sort(), ["a", "b"]);
 });
 
-test("test_a_file_git_cannot_read_is_left_out_and_the_rest_of_the_snapshot_is_kept", async (t) => {
-  if (process.platform !== "win32") return t.skip("locks a file the Windows way");
+/** A window over a repo with a file another process holds open: the file is left out, the rest is kept. */
+async function leavesOutALockedFile(): Promise<void> {
   const { repo, shadow } = shadowed(FILES);
   put(repo, "locked.txt", "held open by another process\n");
   const flag = path.join(path.dirname(repo), "locked.flag");
@@ -444,4 +444,18 @@ test("test_a_file_git_cannot_read_is_left_out_and_the_rest_of_the_snapshot_is_ke
   } finally {
     holder.kill();
   }
+}
+
+test("test_a_file_git_cannot_read_is_left_out_and_the_rest_of_the_snapshot_is_kept", async (t) => {
+  if (process.platform !== "win32") return t.skip("locks a file the Windows way");
+  await leavesOutALockedFile();
+});
+
+test("test_a_file_git_cannot_read_is_left_out_whatever_language_git_speaks", async (t) => {
+  if (process.platform !== "win32") return t.skip("locks a file the Windows way");
+  // a git that has translations (this machine's has none, so here it only guards) speaks German by these
+  await withEnv(
+    { LC_ALL: "de_DE.UTF-8", LANG: "de_DE.UTF-8", LANGUAGE: "de" },
+    leavesOutALockedFile,
+  );
 });

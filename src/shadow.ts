@@ -63,6 +63,9 @@ class GitError extends Error {
 /** What `add --ignore-errors` says of a file it could not read, before it exits 1. */
 const UNREADABLE = /error: open\(|unable to index file|unable to read/;
 
+/** Git's messages are read here (`UNREADABLE`): never translated, whatever the user's language. */
+const UNTRANSLATED = { LC_ALL: "C", LANGUAGE: "" };
+
 /** An open window: the tree of its first snapshot and the chat whose command it watches. */
 interface Window {
   tree: string;
@@ -209,7 +212,7 @@ export class Shadow {
   private async find(): Promise<Repo | null> {
     const exe = which("git");
     if (exe === null) return null;
-    const plain = { exe, env: process.env };
+    const plain = { exe, env: { ...process.env, ...UNTRANSLATED } };
     let said: string;
     try {
       const version = await run(plain, ["--version"], this.cwd);
@@ -245,6 +248,7 @@ export class Shadow {
       exclude: [path.join(commonDir, "info", "exclude"), path.join(gitDir, "info", "exclude")],
       env: {
         ...process.env,
+        ...UNTRANSLATED,
         GIT_DIR: slashed(gitDir),
         GIT_WORK_TREE: slashed(top),
         GIT_INDEX_FILE: slashed(path.join(this.folder, "index")),

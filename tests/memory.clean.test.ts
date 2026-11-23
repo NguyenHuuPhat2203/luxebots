@@ -541,11 +541,15 @@ test("test_a_forget_tool_with_a_replacement_closes_the_fact_and_keeps_the_histor
 
 test("test_the_tools_say_what_they_always_said", () => {
   const g = graph(tmpDir());
-  // what the model is told: not the handler, nor the file a call writes (none of these write one)
-  const spec = memoryTools(g.agents, DEV, true, null).map(({ handler: _, writes, ...rest }) => {
-    assert.equal(writes, null);
-    return rest;
-  });
+  // what the model is told: not the handler, nor the file a call writes or the shell command it
+  // runs (none of these do)
+  const spec = memoryTools(g.agents, DEV, true, null).map(
+    ({ handler: _, writes, shell, ...rest }) => {
+      assert.equal(writes, null);
+      assert.equal(shell, null);
+      return rest;
+    },
+  );
   const file = path.join(import.meta.dirname, "fixtures", "memory_tools.json");
   assert.deepEqual(spec, JSON.parse(readFileSync(file, "utf-8")));
   assert.deepEqual(
