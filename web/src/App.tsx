@@ -195,10 +195,14 @@ export default function App(p: { status: StatusBody | null }) {
   const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
 
   /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. A 409
-   *  says the slip is not there any more (answered elsewhere): the list is asked again. */
+   *  says the slip is not there any more (answered elsewhere): the list is asked again. A taken answer's note (what a
+   *  Reject put back, a gate's next step) is a line in the chat too, as the chat apps print it. */
   const answer = (m: AskMsg) => async (a: Answer) => {
-    const r = await post("/api/asks/answer", answerBody(m, a));
-    if (r.ok) return null;
+    const r = await post<{ note?: string }>("/api/asks/answer", answerBody(m, a));
+    if (r.ok) {
+      if (r.body.note) local(r.body.note);
+      return null;
+    }
     if (r.status === 409) refreshAsks();
     local(r.error);
     return r.error;
