@@ -6,15 +6,18 @@
  * (`flow.selfPass`) lets it pass on its own (`auto`) or puts a `change` slip to a human, and the
  * developer never waits for it. Each change is a row of `changes` in the project's `events.db`,
  * so an open one is back after a restart. Writes made with Claude Code's own file tools and an
- * editor's file tools are seen (see `undo.ts`): a file a shell command wrote, or one outside the
- * repo, is not put back.
+ * editor's file tools are seen as they happen (see `undo.ts`); what a shell command changes in
+ * a git work tree is found by snapshots around it (`shadow.ts`, `shellWatch`); a file outside
+ * the repo, or one `.gitignore` leaves out, is not put back.
  */
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import * as checks from "./checks.ts";
-import { unixNow } from "./compat.ts";
+import { errorText, unixNow } from "./compat.ts";
+import type { ShellWatch } from "./domain.ts";
 import { type CheckResult, checksFileIn, text as checksText, selfPass, signals } from "./flow.ts";
 import { slug } from "./home.ts";
+import { Shadow, type ShadowWindow } from "./shadow.ts";
 import { Undo } from "./undo.ts";
 import type { AskMsg, ChangeData } from "./wire.ts";
 
@@ -104,6 +107,14 @@ export class Changes {
   private readonly open = new Map<string, Entry>();
   /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, and what the change held before its first write */
   private readonly live = new Map<string, { depth: number; wrote: boolean; from: string }>();
+  private readonly shadow: Shadow;
+  /** shell command id -> its window, while it is watched (`from`: what the change held before the turn's first write, when this command is a turn's first) */
+  private readonly shells = new Map<
+    string,
+    { chat: string; win: ShadowWindow; background: boolean; from: string | undefined }
+  >();
+  /** the last thing said about a shell command that could not be watched: said once */
+  private told = "";
 
   /**
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
@@ -113,6 +124,7 @@ export class Changes {
     this.dir = dir;
     this.cwd = cwd;
     this.host = host;
+    this.shadow = new Shadow(path.join(dir, "shadow"), cwd);
     this.db = new DatabaseSync(file);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS changes (" +
@@ -191,8 +203,21 @@ export class Changes {
 
   /** The developer is about to write `file` (the brain's `before_write`): the first write opens the change. */
   keep(chat: string, file: string): void {
+    this.take(chat, [{ file }]);
+  }
+
+  /**
+   * Files the developer's turn wrote enter the change, each as it was before (`before`, for a
+   * file a shell command changed already; not given: as it is now). `from`: what the change held
+   * before the turn's first write, when the caller took it before the write happened.
+   */
+  private take(
+    chat: string,
+    files: readonly { file: string; before?: Buffer | null }[],
+    from?: string,
+  ): void {
     const e = this.open.get(chat) ?? this.opened(chat);
-    e.undo.keep(file);
+    for (const f of files) e.undo.keep(f.file, f.before);
     if (e.sealed) {
       e.sealed = false; // written since the undo was sealed: a restart must seal it
       this.db.prepare("UPDATE changes SET sealed = 0 WHERE id = ?").run(e.rec.id);
@@ -200,9 +225,55 @@ export class Changes {
     const l = this.live.get(chat);
     if (l !== undefined && !l.wrote) {
       l.wrote = true;
-      l.from = e.undo.stamp(); // what the change held before this turn's first write
+      l.from = from ?? e.undo.stamp(); // what the change held before this turn's first write
       e.rec.turns += 1; // taken back in `end` when no write took effect (saved now: a restart mid-turn keeps it)
       this.save(e.rec);
+    }
+  }
+
+  /**
+   * The shell commands of `chat`'s developer: `before` snapshots the repo, `after` snapshots it
+   * again and keeps each file that differs as it was before the command, so a Reject puts it
+   * back. A command run in the background goes on after its call returns: its window stays
+   * open until the turn ends (`end`). A repo git cannot watch (no git, not a work tree) keeps
+   * nothing; a snapshot that fails is said in the chat and the command runs on.
+   */
+  shellWatch(chat: string): ShellWatch {
+    return {
+      before: (id, background) =>
+        this.guarded(chat, async () => {
+          const l = this.live.get(chat);
+          const from =
+            l !== undefined && !l.wrote ? (this.open.get(chat)?.undo.stamp() ?? "") : undefined;
+          const win = await this.shadow.open();
+          if (win === null) return;
+          this.shells.set(id, { chat, win, background, from });
+          if (!this.live.has(chat)) await this.release(id); // the turn ended while it opened
+        }),
+      after: (id) =>
+        this.guarded(chat, async () => {
+          if (this.shells.get(id)?.background === false) await this.release(id);
+        }),
+    };
+  }
+
+  /** The window of shell command `id` closes: what changed is kept. */
+  private async release(id: string): Promise<void> {
+    const s = this.shells.get(id);
+    if (s === undefined) return;
+    this.shells.delete(id);
+    const files = await s.win.close();
+    if (files.length > 0) this.take(s.chat, files, s.from);
+  }
+
+  /** `fn` of a shell command's watch: a failure is said once, never thrown into the developer's call. */
+  private async guarded(chat: string, fn: () => Promise<void>): Promise<void> {
+    try {
+      await fn();
+    } catch (e) {
+      const why = `shell changes not kept: ${errorText(e)}`;
+      if (why !== this.told) await this.host.notify(chat, why);
+      this.told = why;
     }
   }
 
@@ -234,6 +305,9 @@ export class Changes {
     if (l === undefined) return;
     l.depth -= 1;
     if (l.depth > 0) return;
+    for (const [id, s] of [...this.shells]) {
+      if (s.chat === chat) await this.guarded(chat, () => this.release(id)); // a background command, or a call that never came back
+    }
     this.live.delete(chat);
     const e = this.open.get(chat);
     if (e === undefined) return;

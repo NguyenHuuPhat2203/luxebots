@@ -147,6 +147,8 @@ export interface AgentOptions {
   onDelivered?: BrainRequest["on_delivered"];
   /** see `BrainRequest.before_write` */
   beforeWrite?: BrainRequest["before_write"];
+  /** see `BrainRequest.watch_shell` */
+  watchShell?: BrainRequest["watch_shell"];
   /** see `BrainRequest.before_stop` */
   beforeStop?: BrainRequest["before_stop"];
   /** see `BrainRequest.approval` */
@@ -216,6 +218,7 @@ export abstract class Agent<T> {
   private readonly followUps: BrainRequest["follow_ups"];
   private readonly onDelivered: BrainRequest["on_delivered"];
   private readonly beforeWrite: BrainRequest["before_write"];
+  private readonly watchShell: BrainRequest["watch_shell"];
   private readonly beforeStop: BrainRequest["before_stop"];
   private readonly approval: BrainRequest["approval"];
   private readonly canUseTool: BrainRequest["can_use_tool"];
@@ -260,6 +263,7 @@ export abstract class Agent<T> {
     this.followUps = opts.followUps ?? null;
     this.onDelivered = opts.onDelivered ?? null;
     this.beforeWrite = opts.beforeWrite ?? null;
+    this.watchShell = opts.watchShell ?? null;
     this.beforeStop = opts.beforeStop ?? null;
     this.approval = opts.approval ?? "yolo";
     this.canUseTool = opts.canUseTool ?? null;
@@ -300,6 +304,7 @@ export abstract class Agent<T> {
       follow_ups: this.followUps,
       on_delivered: this.onDelivered,
       before_write: this.beforeWrite,
+      watch_shell: this.watchShell,
       before_stop: this.beforeStop,
       approval: this.approval,
       can_use_tool: this.canUseTool,

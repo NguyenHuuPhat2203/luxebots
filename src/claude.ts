@@ -39,6 +39,7 @@ import type {
   FollowUp,
   HarnessTool,
   Image,
+  ShellWatch,
   Trace,
   Ttl,
   Usage,
@@ -74,7 +75,9 @@ function unprefixed(name: string): string {
  * The in-process MCP server for `fns`: `tools/list` returns each `HarnessTool.schema` (JSON
  * Schema) as it is, `tools/call` validates the arguments against it and runs the handler.
  * A call of a tool that `writes` a file (an editor's file tools) hands that file to
- * `beforeWrite` first, as the PreToolUse hook does for Claude Code's own (`keep`).
+ * `beforeWrite` first, as the PreToolUse hook does for Claude Code's own (`keep`); one that
+ * runs a `shell` command (the editor's terminal) is wrapped in `watch.before` and `after`,
+ * as the Bash hooks do.
  * A handler that throws, bad arguments and an unknown tool all come back as error results
  * for the model. The TS SDK's `createSdkMcpServer` wants Zod, so the
  * server is built by hand; the SDK only needs `{type: "sdk", name, instance}` with an
@@ -83,6 +86,7 @@ function unprefixed(name: string): string {
 export function sdkServer(
   fns: readonly HarnessTool[],
   beforeWrite: ((path: string) => void) | null = null,
+  watch: ShellWatch | null = null,
 ): McpSdkServerConfigWithInstance {
   const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
   const byName = new Map(fns.map((f) => [f.name, f]));
@@ -110,7 +114,14 @@ export function sdkServer(
       if (!checked.valid) return failed(`Invalid arguments for ${f.name}: ${checked.errorMessage}`);
       const file = f.writes?.(args) ?? null;
       if (file !== null && beforeWrite !== null) beforeWrite(file);
-      return { content: [{ type: "text" as const, text: await f.handler(args) }] };
+      const background = watch !== null ? f.shell?.(args) : undefined; // undefined: no shell command
+      const id = randomUUID();
+      if (watch !== null && background !== undefined) await watch.before(id, background);
+      try {
+        return { content: [{ type: "text" as const, text: await f.handler(args) }] };
+      } finally {
+        if (watch !== null && background !== undefined) await watch.after(id);
+      }
     } catch (e) {
       return failed(errorText(e));
     }
@@ -221,13 +232,26 @@ export class ClaudeBrain extends Brain {
         tools: s.tools.map((t) => (fns.has(t) ? `${MCP_PREFIX}${t}` : t)),
       };
     }
-    const hooks: Partial<Record<"PostToolUse" | "PreToolUse" | "Stop", HookCallbackMatcher[]>> = {
+    const hooks: Partial<
+      Record<
+        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" | "PreToolUse" | "Stop",
+        HookCallbackMatcher[]
+      >
+    > = {
       PostToolUse: [{ hooks: [budget.hook, crew.tool] }],
       // Checks a `before_stop` runs take their time: the default is 60 s.
       Stop: [{ hooks: [stop(crew, request.before_stop)], timeout: 3600 }],
     };
     if (request.before_write !== null) {
       hooks.PreToolUse = [{ matcher: WRITES, hooks: [keep(request.before_write)] }];
+    }
+    if (request.watch_shell !== null) {
+      const shell = shellHooks(request.watch_shell);
+      const done = { matcher: SHELL, hooks: [shell.done] };
+      hooks.PreToolUse = [...(hooks.PreToolUse ?? []), { matcher: SHELL, hooks: [shell.start] }];
+      hooks.PostToolUse = [...(hooks.PostToolUse ?? []), done];
+      hooks.PostToolUseFailure = [done];
+      hooks.PermissionDenied = [done]; // a call that will not run is over too
     }
     // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
     // `always-ask` also leaves file edits to it (`default` mode); `write` keeps `acceptEdits`.
@@ -248,10 +272,10 @@ export class ClaudeBrain extends Brain {
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       mcpServers:
         request.functions.length > 0
-          ? { [SERVER]: sdkServer(request.functions, request.before_write) }
+          ? { [SERVER]: sdkServer(request.functions, request.before_write, request.watch_shell) }
           : {},
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
-      canUseTool: ask === null ? undefined : permit(ask),
+      canUseTool: ask === null ? undefined : permit(ask, request.watch_shell),
       maxTurns: request.max_turns + Math.floor(request.max_turns / 2), // hard stop: 1.5x the budget
       hooks: request.tools.length > 0 || request.functions.length > 0 ? hooks : undefined,
       includePartialMessages: trace !== undefined,
@@ -524,15 +548,49 @@ function keep(beforeWrite: (path: string) => void): HookCallback {
   };
 }
 
+const SHELL = "Bash"; // Claude Code's own shell tool
+
+/**
+ * Hooks around Claude Code's Bash: `start` (PreToolUse) opens the watch of the call, `done` (a
+ * result, a failure, or a denial) ends it. A command run in the background (`run_in_background`)
+ * returns at once: the watch keeps it until the turn ends. A subagent's commands are watched too.
+ * An editor's terminal is a harness tool: `sdkServer` does the same for it (`HarnessTool.shell`).
+ */
+function shellHooks(watch: ShellWatch): { start: HookCallback; done: HookCallback } {
+  return {
+    start: async (input) => {
+      if (input.hook_event_name === "PreToolUse") {
+        await watch.before(input.tool_use_id, inputOf(input.tool_input).run_in_background === true);
+      }
+      return {};
+    },
+    done: async (input) => {
+      if (
+        input.hook_event_name === "PostToolUse" ||
+        input.hook_event_name === "PostToolUseFailure" ||
+        input.hook_event_name === "PermissionDenied"
+      ) {
+        await watch.after(input.tool_use_id);
+      }
+      return {};
+    },
+  };
+}
+
 /**
  * The SDK's `canUseTool` over a request's `can_use_tool`. A call of a subagent passes (its
  * spawn was asked, as in omp) and so does a tool of the harness; any other waits for the
- * handler's answer: null runs it, a text denies it and is what the model reads.
+ * handler's answer: null runs it, a text denies it and is what the model reads. A shell
+ * command that is denied will not run: its watch ends.
  */
-function permit(ask: NonNullable<BrainRequest["can_use_tool"]>): CanUseTool {
-  return async (tool, input, { signal, agentID }) => {
+function permit(
+  ask: NonNullable<BrainRequest["can_use_tool"]>,
+  watch: ShellWatch | null,
+): CanUseTool {
+  return async (tool, input, { signal, agentID, toolUseID }) => {
     const why =
       agentID !== undefined || tool.startsWith(MCP_PREFIX) ? null : await ask(tool, input, signal);
+    if (why !== null && tool === SHELL) await watch?.after(toolUseID);
     return why === null
       ? { behavior: "allow", updatedInput: input }
       : { behavior: "deny", message: why };

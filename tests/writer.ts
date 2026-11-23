@@ -30,6 +30,17 @@ export const GREEN = `[checks.tests]\nrun = ${node("0")}\n`;
 export const AUTO = `auto_approve_change = true\n${GREEN}`;
 
 /**
+ * A shell command of the developer: `run` changes the repo; `background`: it goes on after its
+ * call returns; `denied`: it never runs; `later`: what happens in the repo after the call returned.
+ */
+export interface Shell {
+  run?: () => void;
+  background?: boolean;
+  denied?: boolean;
+  later?: () => void;
+}
+
+/**
  * The chat's developer as a script: each turn writes `script` the way Claude Code's file tools
  * do (`before_write`, then the write), runs its Stop hook, then writes `after` (a file written
  * once the checks have run). `hang`: it waits to be stopped. `script` null: a scripted
@@ -39,6 +50,8 @@ export class Writer extends FakeBrain {
   script: Record<string, string> | null = {};
   after: Record<string, string> = {};
   hang = false;
+  /** its shell commands, made after `script` is written, each watched as Claude Code's Bash is */
+  shells: Shell[] = [];
   readonly hanging = Promise.withResolvers<void>();
   cost = 0;
   /** what each developer turn was asked */
@@ -71,6 +84,13 @@ export class Writer extends FakeBrain {
     this.asked.push(request.instruction);
     this.write(request, this.script);
     this.script = {};
+    for (const [i, s] of this.shells.splice(0).entries()) {
+      const id = `shell-${i}`;
+      await request.watch_shell?.before(id, s.background === true);
+      if (s.denied !== true) s.run?.();
+      await request.watch_shell?.after(id);
+      s.later?.();
+    }
     if (this.hang) {
       this.hanging.resolve();
       await abortable(Promise.withResolvers<never>().promise, signal);

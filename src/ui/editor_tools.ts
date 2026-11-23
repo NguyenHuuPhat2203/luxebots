@@ -12,7 +12,9 @@
  * A call that writes a file names it (`HarnessTool.writes`): the file is kept as it was
  * before the editor gets the call, so the developer's change and a Reject see it too.
  * Bash is the editor's terminal (`run_in_terminal`): VS Code shows each command and runs it
- * once the human allows it (or its own auto-approve rules do). Reads (`READS`) carry MCP
+ * once the human allows it (or its own auto-approve rules do). It is a shell command
+ * (`HarnessTool.shell`): the files it changes are kept like a write's, snapshots taken around
+ * the call, a background one (`isBackground`) until the turn ends. Reads (`READS`) carry MCP
  * `readOnlyHint`, so Claude Code runs a message's reads at once and they reach VS Code in one
  * response; edits and the terminal go one call at a time, in order.
  *
@@ -63,6 +65,8 @@ const ALLOWED: ReadonlySet<string> = new Set([...Object.values(STANDS_IN).flat()
 const WRITERS: ReadonlySet<string> = new Set(
   [...STANDS_IN.Edit, ...STANDS_IN.Write].filter((n) => n !== "create_directory"),
 );
+/** The editor's tools that run a shell command: Copilot's `isBackground` leaves it running after the call. */
+const SHELLS: ReadonlySet<string> = new Set(STANDS_IN.Bash);
 /** `HarnessTool.writes` of a tool that names its file in `key`. */
 const fileIn =
   (key: string) =>
@@ -214,6 +218,7 @@ function passthrough(bridge: Bridge, f: EditorFunction): HarnessTool {
     handler: (args) => bridge.call(name, args),
     read_only: READS.has(name),
     writes: WRITERS.has(name) ? fileIn("filePath") : null,
+    shell: SHELLS.has(name) ? (args) => args.isBackground === true : null,
   });
 }
 

@@ -2,11 +2,17 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { HookCallback, HookInput, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  CanUseTool,
+  HookCallback,
+  HookInput,
+  Options,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { BrainError } from "../src/brain.ts";
 import { ClaudeBrain, type QueryFn } from "../src/claude.ts";
 import { ValueError } from "../src/compat.ts";
-import { type BrainRequest, newBrainRequest, newSubagent } from "../src/domain.ts";
+import { type BrainRequest, newBrainRequest, newSubagent, type ShellWatch } from "../src/domain.ts";
 import { tmpDir } from "./helpers.ts";
 
 const ask = () => newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
@@ -153,12 +159,12 @@ const run = (hook: HookCallback | undefined, input: HookInput) => {
   return hook(input, undefined, { signal });
 };
 
-const preTool = (tool_name: string, tool_input: unknown): HookInput => ({
+const preTool = (tool_name: string, tool_input: unknown, tool_use_id = "u"): HookInput => ({
   ...base,
   hook_event_name: "PreToolUse",
   tool_name,
   tool_input,
-  tool_use_id: "u",
+  tool_use_id,
 });
 
 const postTool = (tool_name: string, tool_input: unknown): HookInput => ({
@@ -224,4 +230,93 @@ test("test_the_crew_is_asked_for_before_before_stop_is", async () => {
 test("test_a_stop_without_before_stop_lets_the_agent_stop", async () => {
   const hooks = await hooksOf({});
   assert.deepEqual(await run(hooks.Stop?.[0]?.hooks[0], stopping), {});
+});
+
+/** A shell watch that writes down each call as `before <id> <background>` or `after <id>`. */
+function watching(): { calls: string[]; watch: ShellWatch } {
+  const calls: string[] = [];
+  return {
+    calls,
+    watch: {
+      before: async (id, background) => void calls.push(`before ${id} ${background}`),
+      after: async (id) => void calls.push(`after ${id}`),
+    },
+  };
+}
+
+test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_result_failure_or_denial", async () => {
+  const { calls, watch } = watching();
+  const hooks = await hooksOf({ before_write: () => undefined, watch_shell: watch });
+  const [, shell] = hooks.PreToolUse ?? [];
+  assert.equal(hooks.PreToolUse?.[0]?.matcher, "Edit|Write|MultiEdit|NotebookEdit"); // the file tools' hook stays first
+  assert.equal(shell?.matcher, "Bash");
+  const start = shell?.hooks[0];
+  await run(start, preTool("Bash", { command: "ls" }, "u1"));
+  await run(start, preTool("Bash", { command: "npm start", run_in_background: true }, "u2"));
+  const bash = (event: string) => ({
+    ...base,
+    hook_event_name: event,
+    tool_name: "Bash",
+    tool_input: {},
+  });
+  const done = hooks.PostToolUse?.[1];
+  assert.equal(done?.matcher, "Bash");
+  assert.equal(hooks.PostToolUse?.[0]?.matcher, undefined); // the budget and crew hooks stay first
+  await run(done?.hooks[0], {
+    ...bash("PostToolUse"),
+    tool_response: null,
+    tool_use_id: "u1",
+  } as HookInput);
+  assert.equal(hooks.PostToolUseFailure?.[0]?.matcher, "Bash");
+  await run(hooks.PostToolUseFailure?.[0]?.hooks[0], {
+    ...bash("PostToolUseFailure"),
+    error: "exit 1",
+    tool_use_id: "u2",
+  } as HookInput);
+  assert.equal(hooks.PermissionDenied?.[0]?.matcher, "Bash");
+  await run(hooks.PermissionDenied?.[0]?.hooks[0], {
+    ...bash("PermissionDenied"),
+    reason: "no",
+    tool_use_id: "u3",
+  } as HookInput);
+  await run(start, postTool("Bash", {})); // `start` takes only its own event
+  assert.deepEqual(calls, [
+    "before u1 false",
+    "before u2 true",
+    "after u1",
+    "after u2",
+    "after u3",
+  ]);
+});
+
+test("test_without_watch_shell_no_command_is_watched", async () => {
+  const hooks = await hooksOf({ before_write: () => undefined });
+  assert.equal(hooks.PreToolUse?.length, 1);
+  assert.equal(hooks.PostToolUse?.length, 1);
+  assert.equal(hooks.PostToolUseFailure, undefined);
+  assert.equal(hooks.PermissionDenied, undefined);
+});
+
+test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", async () => {
+  const { calls, watch } = watching();
+  let verdict: string | null = "no";
+  let options: Options | undefined;
+  const query: QueryFn = (params) => {
+    options = params.options;
+    return finished(params);
+  };
+  await new ClaudeBrain({ query }).run({
+    ...ask(),
+    tools: ["Read", "Bash"],
+    approval: "write",
+    can_use_tool: async () => verdict,
+    watch_shell: watch,
+  });
+  const can = options?.canUseTool as CanUseTool;
+  const extra = (toolUseID: string) => ({ signal, toolUseID, requestId: "r" });
+  assert.equal((await can("Bash", { command: "rm x" }, extra("t1")))?.behavior, "deny");
+  assert.equal((await can("Edit", {}, extra("t2")))?.behavior, "deny"); // not a command
+  verdict = null;
+  assert.equal((await can("Bash", { command: "ls" }, extra("t3")))?.behavior, "allow");
+  assert.deepEqual(calls, ["after t1"]); // t3 ends with its result, not here
 });

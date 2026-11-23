@@ -261,6 +261,11 @@ export interface BrainRequest {
    */
   readonly before_write: ((path: string) => void) | null;
   /**
+   * Around each shell command of the developer (Claude Code's Bash, an editor's terminal), so
+   * the files it changes are kept like a file tool's writes. null: no command is watched.
+   */
+  readonly watch_shell: ShellWatch | null;
+  /**
    * Called when the agent is about to end its turn (true: it wrote a file with a file
    * tool in this run): a text sends it back to work with that text, null lets it stop.
    */
@@ -279,6 +284,15 @@ export interface BrainRequest {
         signal: AbortSignal,
       ) => Promise<string | null>)
     | null;
+}
+
+/**
+ * Called around a shell command of the developer (Claude Code's Bash, an editor's terminal): `before` when it is about
+ * to run, `after` once it ran or will not run. A command run in the background is watched until the turn ends.
+ */
+export interface ShellWatch {
+  before(id: string, background: boolean): Promise<void>;
+  after(id: string): Promise<void>;
 }
 
 export function newBrainRequest(
@@ -302,6 +316,7 @@ export function newBrainRequest(
     follow_ups: null,
     on_delivered: null,
     before_write: null,
+    watch_shell: null,
     before_stop: null,
     approval: "yolo",
     can_use_tool: null,
@@ -336,6 +351,8 @@ export function newSubagent(
  * the same model message (MCP `readOnlyHint`); any other tool runs alone, in order.
  * `writes`: the file a call is about to write (an editor's file tools), handed to the
  * request's `before_write` before the handler runs; null: it writes no file.
+ * `shell`: a call runs a shell command (true: in the background), watched by the request's
+ * `watch_shell`; null: it runs none.
  * `schema` is a JSON Schema.
  */
 export interface HarnessTool {
@@ -345,12 +362,13 @@ export interface HarnessTool {
   readonly handler: (input: Record<string, unknown>) => Promise<string>;
   readonly read_only: boolean;
   readonly writes: ((input: Record<string, unknown>) => string | null) | null;
+  readonly shell: ((input: Record<string, unknown>) => boolean) | null;
 }
 
 export function newHarnessTool(
   init: Pick<HarnessTool, "name" | "description" | "schema" | "handler"> & Partial<HarnessTool>,
 ): HarnessTool {
-  return { read_only: false, writes: null, ...init };
+  return { read_only: false, writes: null, shell: null, ...init };
 }
 
 /**

@@ -558,6 +558,7 @@ export class Lobby {
         onDelivered: (id) => heard.delivered(id),
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
+        watchShell: changes ? changes.shellWatch(chat) : undefined,
         approval: mode,
         canUseTool: this.approvals.gate(chat, mode),
       });

@@ -2,9 +2,9 @@
  * The files a coder's task changed, as they were before it: kept on disk until a human
  * decides the change, so a Reject puts them back (after a restart too). Writes made with
  * Claude Code's own file tools (the brain's PreToolUse hook) and with an editor's file tools
- * (`HarnessTool.writes`, before the editor gets the call) are seen; a file a shell command
- * changes is not, as with Claude Code's checkpoints. What the change shows a reviewer is read
- * from `diffs()` (`flow.signals`).
+ * (`HarnessTool.writes`, before the editor gets the call) are seen as they are about to
+ * happen; what a shell command changed is handed in once it ran, with the content from before
+ * it (`shadow.ts`). What the change shows a reviewer is read from `diffs()` (`flow.signals`).
  */
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -43,24 +43,25 @@ export class Undo {
   }
 
   /**
-   * Before a write: the file as it is now, the first time the task writes it. A file
-   * outside the repo is not kept.
+   * Before a write: the file as it is now, the first time the task writes it. `before`: the
+   * content it had before a shell command changed it (null: it did not exist), when the file
+   * on disk no longer holds it. A file outside the repo is not kept.
    */
-  keep(file: string): void {
+  keep(file: string, before?: Buffer | null): void {
     const posix = relativeTo(resolveReal(this.cwd), resolveReal(path.resolve(this.cwd, file)));
     if (posix === null || posix === ".") return;
     const files = this.load();
     if (posix in files) return;
-    let before: string | null = null;
     const p = path.join(this.cwd, posix);
-    if (isFile(p)) {
-      const data = readFileSync(p);
-      before = sha256Hex(data);
+    const data = before !== undefined ? before : isFile(p) ? readFileSync(p) : null;
+    let hash: string | null = null;
+    if (data !== null) {
+      hash = sha256Hex(data);
       mkdirSync(path.join(this.folder, "blobs"), { recursive: true });
-      writeFileSync(path.join(this.folder, "blobs", before), data);
+      writeFileSync(path.join(this.folder, "blobs", hash), data);
     }
     mkdirSync(this.folder, { recursive: true });
-    this.save({ ...files, [posix]: { before, after: null } });
+    this.save({ ...files, [posix]: { before: hash, after: null } });
   }
 
   /**
@@ -93,7 +94,10 @@ export class Undo {
       }
       const p = path.join(this.cwd, rel);
       if (f.before === null) unlinkSync(p);
-      else writeFileSync(p, readFileSync(path.join(this.folder, "blobs", f.before)));
+      else {
+        mkdirSync(path.dirname(p), { recursive: true }); // a shell command may have removed the folder
+        writeFileSync(p, readFileSync(path.join(this.folder, "blobs", f.before)));
+      }
       put.push(rel);
     }
     this.drop();

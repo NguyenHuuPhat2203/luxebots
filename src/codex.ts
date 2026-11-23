@@ -95,6 +95,7 @@ const NOTES = {
   follow_ups: (r) => named("follow_ups", r.follow_ups !== null),
   on_delivered: null, // named with `follow_ups`: Codex reads no message typed meanwhile, so a steer waits for the next turn
   before_write: (r) => named("before_write", r.before_write !== null),
+  watch_shell: null, // Codex only reads: none of its commands changes a file
   before_stop: (r) => named("before_stop", r.before_stop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),
   can_use_tool: null,
