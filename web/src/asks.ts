@@ -53,10 +53,17 @@ export const shown = (asks: readonly AskMsg[], chat: string): AskMsg[] =>
     .filter((a) => a.kind === "gate" || a.feature_id === chat)
     .sort((a, b) => FIRST[a.kind] - FIRST[b.kind]);
 
-/** The slip in front: a tool call of the open chat first (it is the one the composer's keys answer, and the developer
- *  waits on it), else the one the bell opened (`front`, a `slipId`), else the first. A tool slip the bell picked is
- *  honoured among several. */
-export function frontOf(list: readonly AskMsg[], front: string): AskMsg | undefined {
+/** The slip in front: the card the human is answering (`answering`, a `slipId`) while it stays in the list (a tool call
+ *  coming up must not unmount it with a typed reason and its focus), else a tool call of the open chat (it is the one the
+ *  composer's keys answer, and the developer waits on it), else the one the bell opened (`front`, a `slipId`), else the
+ *  first. A tool slip the bell picked is honoured among several. */
+export function frontOf(
+  list: readonly AskMsg[],
+  front: string,
+  answering = "",
+): AskMsg | undefined {
+  const busy = answering === "" ? undefined : list.find((a) => slipId(a) === answering);
+  if (busy) return busy;
   const picked = list.find((a) => slipId(a) === front);
   if (picked?.kind === "tool") return picked;
   return list.find((a) => a.kind === "tool") ?? picked ?? list[0];

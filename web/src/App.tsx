@@ -178,7 +178,14 @@ export default function App(p: { status: StatusBody | null }) {
   const { items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
     useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
   const docked = useMemo(() => shown(asks, selected), [asks, selected]);
-  const slip = frontOf(docked, front);
+  // The card the human is answering (typing a reject reason, or an answer on its way) keeps the dock: a tool call that
+  // comes up meanwhile waits behind it, so its typed text and focus stay (`frontOf`).
+  const [answering, setAnswering] = useState("");
+  const reportAnswering = useCallback(
+    (id: string, on: boolean) => setAnswering((c) => (on ? id : c === id ? "" : c)),
+    [],
+  );
+  const slip = frontOf(docked, front, answering);
   // The bell's pick is for one slip: once that is answered or gone it is dropped, so a later slip is not held back.
   useEffect(() => setFront((f) => keepFront(asks, f)), [asks]);
   // The dock: what runs now, the agent's checklist, the lines sent (Up and Down in the composer).
@@ -306,9 +313,10 @@ export default function App(p: { status: StatusBody | null }) {
     markBack(r.body.back.map((b) => b.id));
     give(queue.giveBack(chat, snap, r.body.back));
   };
-  // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it (`useSlipKeys`).
+  // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it (`useSlipKeys`), also while a card being
+  // answered keeps the dock (the composer's note says it waits).
   const { slip: composerSlip, approve } = useSlipKeys(
-    slip?.kind === "tool" ? slip : undefined,
+    docked.find((a) => a.kind === "tool"),
     answer,
   );
 
@@ -472,6 +480,7 @@ export default function App(p: { status: StatusBody | null }) {
                 fid={headFeature(slip, fids)}
                 ask={slip}
                 composerBusy={composerBusy}
+                onBusy={reportAnswering}
                 onAnswer={answer(slip)}
               />
             </div>

@@ -10,6 +10,7 @@ import {
   oneLine,
   reasonHint,
   reasonRequired,
+  slipId,
   toolOf,
 } from "./asks";
 import { GateHead, GateShots, shotsOf } from "./GateRecord";
@@ -81,6 +82,8 @@ export default function AskCard(p: {
   ask: AskMsg;
   composerBusy: boolean; // the human has text in the composer
   fid?: string; // the feature the head names (`headFeature`): a gate docked from another chat's feature
+  /** Says the card is being answered (`true`) or no longer is: a card being answered keeps the dock (`frontOf`). */
+  onBusy: (slip: string, answering: boolean) => void;
   /** Resolves null when the server took the answer, else the reason it refused. */
   onAnswer: (a: Answer) => Promise<string | null>;
 }) {
@@ -105,6 +108,16 @@ export default function AskCard(p: {
   const [done, setDone] = useState<null | boolean>(null);
   const [sending, setSending] = useState(false); // the answer is on its way: a second click waits
   const [refused, setRefused] = useState(""); // why the server kept the last answer, until the next try
+  // While the human answers it (the reject box is open, or an answer is on its way) it asks to keep the dock, so a
+  // tool call that comes up does not unmount it with its typed reason; it lets go when done or unmounted.
+  const answeringNow = rejecting || sending;
+  const { onBusy } = p;
+  const slip = slipId(ask);
+  useEffect(() => {
+    if (!answeringNow) return;
+    onBusy(slip, true);
+    return () => onBusy(slip, false);
+  }, [answeringNow, slip, onBusy]);
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null); // null = not editing
   const parsed = (() => {

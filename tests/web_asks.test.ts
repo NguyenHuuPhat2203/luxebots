@@ -173,6 +173,19 @@ test("test_a_tool_call_of_the_open_chat_is_in_front_of_the_slip_the_bell_opened_
   assert.equal(frontOf(gates, "")?.feature_id, "F");
 });
 
+test("test_a_card_being_answered_keeps_the_dock_when_a_tool_call_comes_up_and_the_call_takes_it_once_the_card_is_done", () => {
+  const gateCard = gate("F", "plan");
+  const before = shown([gateCard], "web:a");
+  assert.equal(frontOf(before, "", "F|plan:")?.feature_id, "F");
+  // a tool call comes up while the human types the reject reason: the card stays, its text and focus with it
+  const list = shown([gateCard, tool("web:a", "tool:1")], "web:a");
+  assert.equal(frontOf(list, "", "F|plan:")?.kind, "gate");
+  assert.equal(frontOf(list, "G|x", "F|plan:")?.kind, "gate");
+  // not answering any more, or that card is gone from the list: the call takes the dock
+  assert.equal(frontOf(list, "", "")?.kind, "tool");
+  assert.equal(frontOf(list, "", "gone|x")?.kind, "tool");
+  assert.equal(frontOf(shown([tool("web:a", "tool:1")], "web:a"), "", "F|plan:")?.kind, "tool");
+});
 test("test_the_bells_pick_is_dropped_once_its_slip_is_gone_and_a_tool_call_takes_no_focus", () => {
   const asks = [gate("F", "plan"), tool("web:a", "tool:1")];
   assert.equal(keepFront(asks, "F|plan:"), "F|plan:");
