@@ -61,11 +61,14 @@
 .blk .row-toggle.params { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blk .params.open { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* literal ASCII: JetBrains Mono would join `|-` into a tee */
+.blk, .thought, .job { font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
+.job { font: var(--t-mono)/1.45 var(--mono); color: var(--muted); }
 /* what a known CLI's output says */
 .job-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .job-label { color: var(--dim); }
 .job-bar .on { color: var(--muted); }
-.job-bar .off { color: var(--dim); }
+.job-bar .off { color: var(--muted); }
 .job-stage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
 /* the model's thinking: grey italics while it streams, one folded line after */

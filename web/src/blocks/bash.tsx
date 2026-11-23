@@ -37,7 +37,7 @@ export default function Bash({ b }: { b: Block }) {
   const foot: ReactNode[] = [];
   if (took !== undefined) foot.push(`t: ${fmtDur(took)}${timeout ? `/${fmtDur(timeout)}` : ""}`);
   if (b.result) {
-    const note = r.exit_note ?? (r.exit_code !== undefined ? String(r.exit_code) : "");
+    const note = r.exit_note ?? (r.exit_code !== undefined ? `exit ${r.exit_code}` : "");
     foot.push(
       <>
         <Glyph state={b.state} />

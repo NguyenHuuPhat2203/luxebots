@@ -53,14 +53,10 @@ const still = () =>
 
 /** A state's mark (`[+]`, `[-]`, a spinner while running…); `sym` stands for `[+]` once the call is done (`$`, `~`, `+f`). */
 export function Glyph({ state, sym }: { state: BlockState | "info"; sym?: string }) {
-  const t = useClock(state === "running");
+  const spin = state === "running" && !still();
+  const t = useClock(spin);
   const m = MARK[state];
-  const text =
-    state === "done" && sym
-      ? sym
-      : state === "running" && !still()
-        ? SPIN[t % SPIN.length]
-        : m.text;
+  const text = state === "done" && sym ? sym : spin ? SPIN[t % SPIN.length] : m.text;
   return (
     <span
       className={sym && state === "done" ? "gl tool" : `gl ${state}`}

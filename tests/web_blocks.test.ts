@@ -21,6 +21,7 @@ import {
   readRange,
   rowIndex,
   sameBlock,
+  spoken,
   target,
   treeRows,
 } from "../web/src/blocks.ts";
@@ -380,8 +381,7 @@ test("test_meterBar_has_twelve_cells", () => {
   assert.deepEqual(meterBar(20, 10), { on: "████████████", off: "" });
 });
 
-test("test_thinking_is_never_read_out_to_a_screen_reader", async () => {
-  const { spoken } = await import("../web/src/blocks.ts");
+test("test_thinking_is_never_read_out_to_a_screen_reader", () => {
   assert.equal(spoken(trace("text", { text: "hello" })), "software-engineer: hello");
   assert.equal(spoken(trace("text", { text: "hmm", input: { thinking: true } })), undefined);
   assert.equal(spoken(trace("tool_use", { text: "x" })), undefined);
