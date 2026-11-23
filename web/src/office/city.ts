@@ -88,10 +88,17 @@ export function buildCity(
   const skyMap = new THREE.CanvasTexture(skyCanvas);
   skyMap.colorSpace = THREE.SRGBColorSpace;
   own(skyMap);
-  flat(
+  // the dome takes no depth and is drawn first: houses past its radius still show
+  const dome = flat(
     new THREE.SphereGeometry(400, 24, 16),
-    new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, fog: false }),
+    new THREE.MeshBasicMaterial({
+      map: skyMap,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    }),
   );
+  dome.renderOrder = -1;
 
   // city: streets, water, a block for each window style and colour
   const roads = document.createElement("canvas");
@@ -571,6 +578,7 @@ export function buildCity(
     c.height = 64;
     // biome-ignore lint/style/noNonNullAssertion: a canvas that has no other context always gives a 2d one
     const g = c.getContext("2d")!;
+    g.filter = "blur(1px)"; // soft edges
     xs.forEach((x, n) => {
       const col = cols[n % cols.length],
         fade = g.createLinearGradient(0, 0, 0, 64);
@@ -640,9 +648,8 @@ export function buildCity(
   const beaconOn = new THREE.Color("#ff3b3b"),
     beaconOff = new THREE.Color("#5a2020");
   const drift = (t: number) => {
-    clouds.forEach(({ g, x }, i) => {
-      g.position.x = x + 30 * Math.sin(t * (0.02 + i * 0.002));
-    });
+    for (let i = 0; i < clouds.length; i++)
+      clouds[i].g.position.x = clouds[i].x + 30 * Math.sin(t * (0.02 + i * 0.002));
     for (const c of cars) c.g.position.x = wrap(c.x0 + c.lane * t * c.speed + END, 2 * END) - END;
     for (let i = 0; i < N; i++) {
       const c = carLanes[i],
