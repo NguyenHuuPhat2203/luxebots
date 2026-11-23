@@ -151,7 +151,7 @@ UI chat (`src/ui/`): React + TS (Vite) trong `web/`, build ra `web/dist`, `node:
 
 - `npm start` trong `web/` = Vite :5173 hot reload (dev); `npm run build` trong `web/` ra `web/dist`, server `node src/cli.ts --port 8765` phục vụ thư mục đó. Biến môi trường `PORT`/`REPO` của Makefile cũ không còn: cổng là `--port`, project theo workspace (xem [auth-and-settings.md](auth-and-settings.md)).
 - Dark/light: nút ☀/☾ ở sidebar, nhớ qua `localStorage`, mặc định theo OS.
-- Hiệu năng: SSE gom theo `requestAnimationFrame` (một render/frame dù hàng trăm delta), dòng transcript `memo`.
+- Hiệu năng: SSE gom theo `requestAnimationFrame` (một render/frame dù hàng trăm delta); tab bị ẩn thì gom bằng timer, vì trình duyệt dừng frame ở tab ẩn mà phiếu mới vẫn phải tới chuông (2026-11-24). Dòng transcript `memo`.
 - Transcript: text, `⚙ tool`, `↳ result`, diff màu (từ `structuredPatch` của Edit/Write), `✔ result`, card cổng Approve/Reject.
 - Đã chạy thật 2026-11-05 end-to-end, $0.26–0.48/feature.
 
