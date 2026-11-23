@@ -5,7 +5,7 @@ import { AgentName, Nested, RunMark } from "./blocks/task";
 import { latestTool, type Run, resultInput } from "./feed";
 
 /** One agent run on a feature channel, drawn as one subagent row in a frame: `>>> role fid` while it runs (`[+]` or `[-]`
- *  once it is done), the tool it is at, and in the foot `N tools - $0.12 - 1m4s`. A click on the name opens the run's own
+ *  once it is done), the tool it is at, and in the foot `N tools - $0.12 - 1m04s`. A click on the name opens the run's own
  *  blocks. `slips` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
 function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
   const [open, setOpen] = useState(false);

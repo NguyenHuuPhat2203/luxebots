@@ -29,7 +29,7 @@ type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> &
 /** The open chat's transcript, one element per entry (App keys it by chat, so a chat switch starts it afresh): prose, the
  *  human's bubbles, one block per tool call (`entries`), cards. Ctrl+O opens every block or folds them again (`ExpandProvider`,
  *  there only while this is on screen). It keeps to the bottom while new lines arrive, unless the human scrolled up; a
- *  line the human just sent brings it back to the bottom. `jump` (a row id from a search hit or the running strip)
+ *  line the human just sent brings it back to the bottom. `jump` (a row id from a search hit or the jobs panel)
  *  scrolls to that line and flashes it once the line is on screen, then calls `onJumped`: a row inside a block lands on
  *  the block, which opens; a row inside a collapsed card has no element. A call is running while `running` (the chat's
  *  turn runs, as the server says) and the turn has no top-level `result`; a turn that ended without one (stopped,

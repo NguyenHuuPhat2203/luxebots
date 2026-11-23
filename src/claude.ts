@@ -569,8 +569,8 @@ type StreamEvent = Of<"stream_event">["event"];
 export interface RunTrace {
   /** tool call -> its tool, when the server saw it start, and a Bash call's command */
   calls: Map<string, { tool: string; t0: number; command?: string }>;
-  /** a task's id -> the call it belongs to (`task_updated` names only the task) */
-  tasks: Map<string, string>;
+  /** a task's id -> the call it belongs to and what `task_started` said of it (`task_updated` names only the task) */
+  tasks: Map<string, { call: string; kind?: Json }>;
   /** an Agent call -> the distinct model requests its subagent made, and its latest prompt's tokens */
   agents: Map<string, { requests: Set<string>; context_tokens: number }>;
   /** where a thinking block began, by the agent that thinks (`""`: the main one) */
@@ -874,14 +874,15 @@ function traceUser(
 function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
   if (message.subtype === "task_updated") {
     // names the task only; a killed or paused one has no other word
-    const call = run.tasks.get(message.task_id) ?? null;
+    const known = run.tasks.get(message.task_id);
+    const call = known?.call ?? null;
     const { status, description } = message.patch;
     if (call === null || !status) return;
     trace(
       newTraceEvent({
         kind: "task",
         text: description ?? "",
-        input: { status, ...agentStats(run, call) },
+        input: { status, ...known?.kind, ...agentStats(run, call) },
         call,
       }),
     );
@@ -895,7 +896,14 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
     return;
   }
   const call = message.tool_use_id ?? null;
-  if (call !== null) run.tasks.set(message.task_id, call);
+  if (call !== null) {
+    const said =
+      message.subtype === "task_started"
+        ? defined({ task_type: message.task_type, backgrounded: message.is_backgrounded })
+        : undefined;
+    run.tasks.set(message.task_id, { call, kind: said ?? run.tasks.get(message.task_id)?.kind });
+  }
+  const kind = run.tasks.get(message.task_id)?.kind;
   const notification = message.subtype === "task_notification";
   const status = notification ? message.status : "running";
   // The notification's and a progress line's own summary, else what the task is for.
@@ -906,13 +914,7 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
         ? (message.summary ?? message.description)
         : message.description;
   const last_tool = message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null;
-  let info: Json = { status, last_tool };
-  if (message.subtype === "task_started") {
-    info = {
-      ...info,
-      ...defined({ task_type: message.task_type, backgrounded: message.is_backgrounded }),
-    };
-  }
+  let info: Json = { status, last_tool, ...kind };
   if ("usage" in message && message.usage) info = { ...info, ...message.usage }; // tokens/tool_uses/duration_ms per subagent
   trace(newTraceEvent({ kind: "task", text, input: { ...info, ...agentStats(run, call) }, call }));
 }

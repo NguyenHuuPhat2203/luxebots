@@ -33,6 +33,7 @@ Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D 
   - Agent → subagent bước ra từ cửa chòi thang máy ở cuối lối ván (`world.door`), đứng trước bàn của role nó, `task` terminal → đi ra;
   - `ask` → cầm giấy ra bàn họp;
   - `state` sau review → `release` nod/shrug về bàn.
+  - suy nghĩ đã lưu (`text` có `input.thinking`) không bao giờ thành lời nói của figure.
 - `stage.ts`: `WebGLRenderer` + `OrbitControls` (xoay, zoom), và một canvas 2D phủ lên trên cho nhãn (chữ nét, không qua texture). Hàng đợi hành vi per figure (gộp cùng loại, tối đa 6); đường đi theo lối trống gần hơn trong hai lối (`AISLE` phía trước, `BACK` dọc tường sau) và cột trống bên phải mỗi bàn. `resize` lùi camera cho vừa phòng, giữ nguyên góc nhìn. `world` và `figures` là private: ngoài `Stage` chỉ có `dispatch`, `resize`, `setQuotaHit`, `setDusk(on)` và `dispose`. Nắp laptop sáng và cuốn sách trên bàn do `world.deskBusy(role, {laptop, book})` đổi, không phải `Stage` sờ vào vật liệu. Theme tối đi vào bằng `setDusk`: `Office.tsx` đọc `data-theme` của trang lúc mở và mỗi khi nó đổi (`MutationObserver`), không có vòng hỏi mỗi khung hình. `Chibi` nhận `still` (reduced motion) và `seated` làm tham số constructor; `walk(path)` không có callback.
 
 Office nhận **SSE thô** (`App.subscribe`), không phải transcript đã merge (tool_use thay dòng live tại chỗ nên không xuất hiện qua `msgs`).
@@ -84,7 +85,7 @@ Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `dire
 
 ## Khách và cổng
 
-Agent custom nhận bàn khách (`GUEST_AT`, 4 chỗ, cấp theo thứ tự xuất hiện), màu hash từ tên (`colorFor` trong `colors.ts`, bỏ dải vàng, hue 35 đến 55, là màu phía con người, và dải tím). Màu role (`ROLE_COLOR`, cùng hue với các `.r-*` của `app.css`): ai-engineer là xanh chanh `#84cc16`, không phải vàng; tech-lead còn vàng, chờ chủ repo quyết.
+Agent custom nhận bàn khách (`GUEST_AT`, 4 chỗ, cấp theo thứ tự xuất hiện), màu hash từ tên (`colorFor` trong `colors.ts`, bỏ dải vàng, hue 35 đến 55, là màu phía con người, dải tím, dải đỏ và dải xanh lá để tên không giống dấu trạng thái). Màu role (`ROLE_COLOR`, cùng hue với các `.r-*` của `app.css`): ai-engineer là xanh chanh `#84cc16`, không phải vàng; tech-lead còn vàng, chờ chủ repo quyết.
 Router không có figure.
 
 Tool của VS Code cũng có cue (2026-11-11, `director.ts`):

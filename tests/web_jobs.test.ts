@@ -118,6 +118,18 @@ const turn = (): ChannelMsg[] => [
   }),
 ];
 
+test("test_a_task_line_that_says_it_is_no_shell_is_not_listed_as_one", () => {
+  const msgs = [
+    trace("tool_use", { tool: "Foo", call: "x", id: 1, at: 100, text: "x" }),
+    trace("task", { call: "x", input: { status: "running", task_type: "local_agent" } }),
+  ];
+  const rows = jobRows(source(msgs));
+  assert.deepEqual(
+    rows.filter((r) => r.kind === "bash"),
+    [],
+  );
+});
+
 test("test_the_panel_lists_the_subagents_the_shells_the_feature_runs_and_the_checks_of_the_chat", () => {
   const meter = { label: "tests passed", done: 312, total: null };
   const checks = [

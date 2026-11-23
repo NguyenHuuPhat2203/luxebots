@@ -76,13 +76,13 @@ export default function Bash({ b }: { b: Block }) {
             {open && r.clip === "tail" && total > out.length && (
               <div className="ln dim">{KEPT.tail(total - out.length)}</div>
             )}
-            <Lines lines={outShown} cls={failed ? "ln err" : "ln"} />
             {outShown.length < out.length && (
               <More
                 text={moreTail(total - outShown.length, outShown.length, total)}
                 onOpen={expand}
               />
             )}
+            <Lines lines={outShown} cls={failed ? "ln err" : "ln"} />
             {r.view && <JobView view={r.view} />}
           </Body>
         </>

@@ -550,6 +550,30 @@ test("a_task_line_says_its_progress_kind_and_whether_it_runs_in_the_background",
   assert.equal(plain?.text, "run tests");
 });
 
+test("every_line_of_a_task_carries_its_kind_and_whether_it_is_in_the_background", () => {
+  const s = session();
+  s.feed(
+    system({
+      subtype: "task_started",
+      task_id: "k1",
+      tool_use_id: "c1",
+      description: "dev",
+      task_type: "local_bash",
+      is_backgrounded: true,
+    }),
+  );
+  const [progress] = s.feed(
+    system({ subtype: "task_progress", task_id: "k1", tool_use_id: "c1", description: "dev" }),
+  );
+  const [updated] = s.feed(
+    system({ subtype: "task_updated", task_id: "k1", patch: { status: "killed" } }),
+  );
+  for (const line of [progress, updated]) {
+    assert.equal(input(line).task_type, "local_bash");
+    assert.equal(input(line).backgrounded, true);
+  }
+});
+
 test("a_killed_task_ends_on_its_call_though_its_update_names_only_the_task", () => {
   const s = session();
   s.feed(

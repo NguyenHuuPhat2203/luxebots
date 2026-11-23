@@ -69,7 +69,7 @@ const EDITS: Record<string, true> = {
 /** How a call stands: failed on `is_error`; with a result done, unless it says it stopped (cancelled) or came back with a
  *  warning (a Grep or Glob without a hit, a cut answer, a timeout); without one pending while its arguments stream in,
  *  running while its turn runs (`running`), else cancelled. An `Agent` call stands as its subagent does (`subagentState`). */
-export function blockState(
+function blockState(
   b: Pick<Block, "tool" | "use" | "stream" | "result" | "task">,
   running: boolean,
 ): BlockState {
@@ -199,7 +199,7 @@ export const sameBlock = (a: Block, b: Block) =>
   a.task === b.task;
 
 /** Every row id inside an entry → the row the entry is drawn at (its `data-row`) and the blocks to open when a search
- *  hit or the running strip jumps to it. */
+ *  hit or the jobs panel jumps to it. */
 export function rowIndex(es: readonly Entry[]): Map<number, { at: number; keys: string[] }> {
   const out = new Map<number, { at: number; keys: string[] }>();
   const add = (bs: Block[], at: number | undefined) => {

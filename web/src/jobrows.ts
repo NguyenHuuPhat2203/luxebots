@@ -31,7 +31,7 @@ export interface JobRow {
 /** A finished job stays on the panel this long (s). */
 export const SHOW_DONE = 60;
 /** The panel's rows; the rest are counted (`… N more`). */
-export const MAX_ROWS = 8;
+const MAX_ROWS = 8;
 
 /** The states of a feature in which an agent works (the others wait for a gate, or are over). */
 const WORKING: Record<string, true> = {
@@ -173,7 +173,8 @@ export function jobRows(p: JobSource): JobRow[] {
     });
   }
   for (const [call, task] of tasks) {
-    if (calls.has(call)) continue;
+    const type = inp(task).task_type; // set on every line of a task; old logs have none: guess
+    if (type !== undefined ? type !== "local_bash" : calls.has(call)) continue;
     const use = at.get(call);
     const word = endOf(inp(task).status);
     const status: JobStatus =
@@ -312,7 +313,7 @@ const STOPPED: Record<Exclude<JobStatus, "running">, string> = {
 };
 
 /** `N tools`, or nothing when the job counts none. */
-export const toolsText = (r: JobRow) =>
+const toolsText = (r: JobRow) =>
   r.stats?.tools === undefined ? "" : `${r.stats.tools} tool${r.stats.tools === 1 ? "" : "s"}`;
 
 /** A row's line, without its mark: running `[agent] review: Review the export - 14 tools` and `0:41`; over
