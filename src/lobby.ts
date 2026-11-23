@@ -53,7 +53,7 @@ import { fingerprint } from "./repo.ts";
 import { IT, type Roster } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { Settings } from "./settings.ts";
-import { Steering } from "./steering.ts";
+import { Steering, type Unread } from "./steering.ts";
 import type { AskMsg } from "./wire.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
@@ -351,7 +351,7 @@ export class Lobby {
    * The messages told to the chat's developer that it has not been reported to read, taken out
    * so they go back to the human: call it before `stop`, whose abort would lose them.
    */
-  unread(chat: string): { id: string; text: string }[] {
+  unread(chat: string): Unread[] {
     return this.steering.unread(chat);
   }
 

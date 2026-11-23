@@ -492,7 +492,7 @@ export interface JobsBody {
  */
 export interface StopBody {
   stopped: boolean;
-  back: { id: string; text: string }[];
+  back: QueuedMsg[];
   follow: QueuedMsg[];
 }
 

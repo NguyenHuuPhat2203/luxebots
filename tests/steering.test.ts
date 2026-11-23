@@ -200,8 +200,8 @@ test("test_stop_gives_back_the_steers_the_developer_was_not_told_it_had_read", a
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: true,
       back: [
-        { id: "b", text: "second" },
-        { id: "c", text: "third" },
+        { id: "b", text: "second", images: [PNG] }, // its images come back too
+        { id: "c", text: "third", images: [] },
       ],
       follow: [],
     });
@@ -314,7 +314,7 @@ test("test_stop_during_the_turn_a_late_steer_became_gives_it_back_unread", async
     assert.deepEqual(await live("delivered"), []); // so it is not said read
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: true,
-      back: [{ id: "late", text: "late" }],
+      back: [{ id: "late", text: "late", images: [] }],
       follow: [],
     });
     await idle();

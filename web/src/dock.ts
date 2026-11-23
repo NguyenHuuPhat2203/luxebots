@@ -192,19 +192,21 @@ export function lastQueued(
 }
 
 /** Esc stopped the turn: `snap` is the queue as it stood when Stop was pressed, `back` what the server gave back of the
- *  steers and `follow` of the follow-ups. The messages for the composer are the steers of `back` (their images from
- *  `snap`, which the server never has), then every follow-up, whole; `queue` is `q` without the steers. */
+ *  steers and `follow` of the follow-ups, both whole. The messages for the composer are the steers of `back` (their
+ *  images the server's, else the ones of this tab's own card in `snap`), then every follow-up; `queue` is `q` without
+ *  the steers. */
 export function giveBack(
   q: Queue,
   snap: Queue,
-  back: readonly { id: string; text: string }[],
+  back: readonly QueuedMsg[],
   follow: readonly QueuedMsg[],
 ): { queue: Queue; drafts: Queued[] } {
   const drafts: Queued[] = [
     ...back.map((b) => ({
-      id: b.id,
-      text: b.text,
-      images: snap.steer.find((s) => s.id === b.id)?.images ?? [],
+      ...queuedOf(b),
+      images: b.images.length
+        ? queuedOf(b).images
+        : (snap.steer.find((s) => s.id === b.id)?.images ?? []),
     })),
     ...follow.map(queuedOf),
   ];

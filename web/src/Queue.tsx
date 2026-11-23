@@ -74,7 +74,7 @@ export function useQueues(
     giveBack: (
       chat: string,
       snap: QueueState,
-      back: readonly { id: string; text: string }[],
+      back: readonly QueuedMsg[],
       follow: readonly QueuedMsg[],
     ) =>
       change(chat, (q) => {

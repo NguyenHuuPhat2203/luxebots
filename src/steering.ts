@@ -14,6 +14,13 @@ export interface Reports {
   delivered(chat: string, id: string): void;
 }
 
+/** A steer given back to the human before a Stop: the sender's id, its text and its images (as `QueuedMsg` of `wire.ts`). */
+export interface Unread {
+  id: string;
+  text: string;
+  images: Image[];
+}
+
 /** What one developer run of a chat hears. */
 export class Heard {
   private readonly queue = new Queue<FollowUp>();
@@ -153,10 +160,10 @@ export class Steering {
    * The messages told to the chat's developer that it has not been reported to read, taken out
    * so they go back to the human: call it before a Stop, whose abort would lose them.
    */
-  unread(chat: string): { id: string; text: string }[] {
+  unread(chat: string): Unread[] {
     const held = this.carried.get(chat) ?? []; // drained into the next turn, not yet in its run
     this.carried.delete(chat);
     const back = [...(this.listening.get(chat)?.unread() ?? []), ...held];
-    return back.map(({ id, text }) => ({ id, text }));
+    return back.map(({ id, text, images }) => ({ id, text, images: [...images] }));
   }
 }

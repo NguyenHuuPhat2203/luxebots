@@ -297,11 +297,11 @@ test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow
     { id: "f2", text: "later", images: [wire] },
   ];
   const live: Queue = { ...snap, steer: [] }; // the live queue lost its steers already (a turn end)
-  const out = giveBack(live, snap, [{ id: "s1", text: "one" }], follow);
+  const out = giveBack(live, snap, [{ id: "s1", text: "one", images: [] }], follow);
   assert.deepEqual(
     out.drafts.map((d) => [d.id, d.text, d.images.length]),
     [
-      ["s1", "one", 1],
+      ["s1", "one", 1], // the server sent none: this tab's own card has them
       ["f1", "f1", 0],
       ["f2", "later", 1],
     ],
@@ -312,13 +312,18 @@ test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow
   });
   // the steers of `back` leave the live queue; the others stay
   assert.deepEqual(
-    giveBack(snap, snap, [{ id: "s1", text: "one" }], []).queue.steer.map((s) => s.id),
+    giveBack(snap, snap, [{ id: "s1", text: "one", images: [] }], []).queue.steer.map((s) => s.id),
     ["s2"],
   );
-  // a steer the page does not know (it reloaded) still comes back, without images
-  assert.deepEqual(giveBack(EMPTY_QUEUE, EMPTY_QUEUE, [{ id: "x", text: "t" }], []).drafts, [
-    { id: "x", text: "t", images: [] },
-  ]);
+  // a steer the page does not know (another tab sent it, or it reloaded) comes back with the server's images
+  assert.deepEqual(
+    giveBack(EMPTY_QUEUE, EMPTY_QUEUE, [{ id: "x", text: "", images: [wire] }], []).drafts,
+    [{ id: "x", text: "", images: [{ ...wire, name: "image" }] }],
+  );
+  assert.deepEqual(
+    giveBack(EMPTY_QUEUE, EMPTY_QUEUE, [{ id: "y", text: "t", images: [] }], []).drafts,
+    [{ id: "y", text: "t", images: [] }],
+  );
 });
 
 test("test_the_tab_shows_the_servers_follow_ups_and_pause_with_its_own_steers", () => {
