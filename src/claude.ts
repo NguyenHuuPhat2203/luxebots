@@ -43,7 +43,7 @@ import type {
   Ttl,
   Usage,
 } from "./domain.ts";
-import { describe, FILE_WRITERS, needsApproval, newTraceEvent } from "./domain.ts";
+import { describe, FILE_WRITERS, INSTRUCTION, needsApproval, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
 import { viewOf } from "./widgets.ts";
 
@@ -289,13 +289,13 @@ export class ClaudeBrain extends Brain {
     if (signal?.aborted) throw abortError(signal);
     signal?.addEventListener("abort", abort, { once: true });
     const done = new Event(); // a result is in: follow-ups typed later are the next turn's
-    const sent = new Map<string, string>(); // follow-up uuid -> its sender's id, until the model has read it
+    const reads: Reads = { sent: new Map(), frame: null, started: false };
     let result: BrainResult | null = null;
     let context = 0; // input tokens of the latest top-level model call = the context in use
     const hidden = new Set<string>(); // ids of the SDK's own StructuredOutput calls
     const calls = newRunTrace(); // what the trace remembers between this run's messages
     const stream = this.query({
-      prompt: prompt(request, done, sent),
+      prompt: prompt(request, done, reads),
       options: this.options(request, trace, spent, budget, crew, controller),
     });
     try {
@@ -323,17 +323,28 @@ export class ClaudeBrain extends Brain {
         if (message.type === "assistant") {
           // The model has read these follow-ups: tell their owner, once. A frame that carries the
           // list of consumed uuids (the first of a turn) says exactly which. One without it, from
-          // the main agent, comes after the model call that folded in everything pending, so
-          // what was yielded before it counts as read.
-          const listed = message.user_message_uuids;
-          const read =
-            listed ?? (message.parent_tool_use_id === null ? [...sent.keys()] : ([] as string[]));
-          for (const uuid of read) {
-            const id = sent.get(uuid);
-            if (id === undefined) continue;
-            sent.delete(uuid);
-            request.on_delivered?.(id);
+          // the main agent, counts what was yielded while an earlier API message was being
+          // written: the model sees input folded in at its next request, so a later frame of the
+          // message that was running then proves nothing, and the first of the next does. One
+          // yielded before any frame waits for the second message.
+          const main = message.parent_tool_use_id === null;
+          if (main && !reads.started) {
+            reads.started = true;
+            request.on_delivered?.(INSTRUCTION);
           }
+          const listed = message.user_message_uuids;
+          for (const [uuid, s] of reads.sent) {
+            const read = listed
+              ? listed.includes(uuid)
+              : main && s.frame !== null && s.frame !== message.message.id;
+            if (read) {
+              reads.sent.delete(uuid);
+              request.on_delivered?.(s.id);
+            } else if (main && s.frame === null) {
+              s.frame = message.message.id;
+            }
+          }
+          if (main) reads.frame = message.message.id;
         }
         if (message.type === "result") {
           done.set();
@@ -558,16 +569,28 @@ function repoSkills(cwd: string): string[] {
 type UserContent = SDKUserMessage["message"]["content"];
 
 /**
+ * What a run knows of the follow-ups it has yielded and the model has not yet been seen to
+ * read: by uuid, the sender's id and the API message the main agent was writing when it was
+ * yielded (null: none yet). `frame` is the latest such message; `started`: the main agent
+ * has answered, so the instruction was read.
+ */
+interface Reads {
+  sent: Map<string, { id: string; frame: string | null }>;
+  frame: string | null;
+  started: boolean;
+}
+
+/**
  * Plain text; or streamed user messages: the instruction (with any images), then each
  * follow-up the human types while the run works, until `done` (its result is in). Claude
  * Code reads one sent during tool calls once they finish; one sent as the run ends starts
  * a turn of its own, in the same run. Each follow-up carries a `uuid` of our own, kept in
- * `sent` with the client's id until an assistant message lists it as consumed (`run`).
+ * `reads` with the client's id until an assistant message shows it read (`run`).
  */
 function prompt(
   request: BrainRequest,
   done: Event,
-  sent: Map<string, string>,
+  reads: Reads,
 ): string | AsyncIterable<SDKUserMessage> {
   const more = request.follow_ups;
   if (request.images.length === 0 && more === null) return request.instruction;
@@ -591,7 +614,7 @@ function prompt(
       const f = got.next;
       if (f === undefined) return; // the run is over: what comes later is the chat's next turn
       const uuid = randomUUID();
-      sent.set(uuid, f.id);
+      reads.sent.set(uuid, { id: f.id, frame: reads.frame });
       yield user(f.images.length === 0 ? f.text : blocks(f.text, f.images), uuid);
     }
   }

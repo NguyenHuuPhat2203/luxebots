@@ -99,6 +99,9 @@ export interface FollowUp {
   readonly images: readonly Image[];
 }
 
+/** What `BrainRequest.on_delivered` is called with when the run's instruction was read, not a follow-up (no sender's id looks like this). */
+export const INSTRUCTION = "\u0000instruction";
+
 /**
  * Unit of work handed to one agent. `feature_id` = the session channel: a feature id
  * (ties PRs across repos, FEAT-123) or a lobby chat.
@@ -247,8 +250,9 @@ export interface BrainRequest {
   readonly follow_ups: ((signal?: AbortSignal) => Promise<FollowUp>) | null;
   /**
    * Called with the `id` of a follow-up once the model has read it (the message came back as
-   * consumed): a UI shows it delivered. Never called for one that was not read, and never by
-   * an engine that takes no follow-ups.
+   * consumed): a UI shows it delivered. `INSTRUCTION` instead of an id: the instruction itself
+   * has been read (the model answered it once). Never called for a follow-up that was not
+   * read, and never by an engine that takes no follow-ups.
    */
   readonly on_delivered: ((id: string) => void) | null;
   /**

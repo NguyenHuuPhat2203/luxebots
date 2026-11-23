@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { abortable, Event } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { type BrainRequest, type FollowUp, newBrainResult } from "../src/domain.ts";
+import { type BrainRequest, type FollowUp, INSTRUCTION, newBrainResult } from "../src/domain.ts";
 import { IT } from "../src/roster.ts";
 import type { ChannelMsg } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir } from "./helpers.ts";
@@ -44,6 +44,10 @@ class Listener extends FakeBrain {
   /** the turn with this instruction never ends by itself; `hung` is set when it starts */
   hangOn: string | null = null;
   hung = new Event();
+  /** the hanging turn first says its instruction was read, as Claude Code's first frame does */
+  readInstruction = false;
+  /** the turn with this instruction fails before it answers */
+  failOn: string | null = null;
 
   private async read(request: BrainRequest, signal?: AbortSignal): Promise<void> {
     const f = await request.follow_ups?.(signal);
@@ -57,7 +61,9 @@ class Listener extends FakeBrain {
       return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
     this.requests.push(request);
     this.turns.push(request.instruction);
+    if (request.instruction === this.failOn) throw new Error("provider down");
     if (request.instruction === this.hangOn) {
+      if (this.readInstruction) request.on_delivered?.(INSTRUCTION); // it has answered once
       this.hung.set();
       await abortable(new Promise<never>(() => {}), signal); // until Stop
     }
@@ -311,6 +317,46 @@ test("test_stop_during_the_turn_a_late_steer_became_gives_it_back_unread", async
     await idle();
     assert.deepEqual(await live("delivered"), []);
     assert.deepEqual(brain.turns, ["work", "late"]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_stop_after_the_model_read_the_carried_steers_does_not_give_them_back", async () => {
+  const { brain, project, server, send, post, live, idle } = await env();
+  try {
+    brain.hangOn = "late";
+    brain.readInstruction = true; // the model answered the instruction: it has read the steers
+    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.release.resolve();
+    await send({ text: "work" });
+    await brain.hung.wait();
+    assert.deepEqual(await live("delivered"), [
+      { type: "delivered", feature_id: CHAT, client: "late" },
+    ]); // said at the first answer, not when the run ends
+    assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
+      stopped: true,
+      back: [], // work already done is not sent back to be sent again
+    });
+    await idle();
+    assert.deepEqual(await live("delivered"), []); // and not said twice
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_carried_steer_is_reported_when_the_turn_that_took_it_fails", async () => {
+  const { brain, project, server, send, live, idle } = await env();
+  try {
+    brain.failOn = "late";
+    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.release.resolve();
+    await send({ text: "work" });
+    await idle();
+    assert.deepEqual(brain.turns, ["work", "late"]); // it ran, once
+    assert.deepEqual(await live("delivered"), [
+      { type: "delivered", feature_id: CHAT, client: "late" },
+    ]); // neither left waiting nor given back
   } finally {
     await server.close();
   }

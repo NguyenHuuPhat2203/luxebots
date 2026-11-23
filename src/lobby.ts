@@ -37,6 +37,7 @@ import {
   type FollowUp,
   type HarnessTool,
   type Image,
+  INSTRUCTION,
   newTask,
   Role,
   type Subagent,
@@ -575,6 +576,11 @@ export class Lobby {
       queue: new Queue<FollowUp>(),
       pending: new Map(carried.map((f) => [f.id, f])),
     };
+    // the steers that came in as the turn before ended are this run's instruction: the model
+    // has read them once it has answered (`INSTRUCTION`), and until then a Stop gives them back
+    const instructionRead = (): void => {
+      for (const f of carried) if (heard.pending.delete(f.id)) this.human.delivered(chat, f.id);
+    };
     try {
       this.listening.set(chat, heard);
       const beforeStop = await this.gate(task, chat, signal);
@@ -591,7 +597,8 @@ export class Lobby {
         functions: remembered.functions,
         followUps: (s) => heard.queue.get(s),
         onDelivered: (id) => {
-          if (heard.pending.delete(id)) this.human.delivered(chat, id);
+          if (id === INSTRUCTION) instructionRead();
+          else if (heard.pending.delete(id)) this.human.delivered(chat, id);
         },
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
@@ -606,10 +613,12 @@ export class Lobby {
         this.failures.add(signal);
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
-      // the steers that came in as the turn before ended were this run's instruction: read now
-      for (const f of carried) if (heard.pending.delete(f.id)) this.human.delivered(chat, f.id);
     } finally {
       this.listening.delete(chat);
+      // a brain that never says the instruction was read (or a run that failed before it
+      // started): the run is over, so the steers that were it were heard. Not after a Stop,
+      // which has given them back.
+      if (!signal.aborted) instructionRead();
     }
     const left: FollowUp[] = [];
     for (let n = heard.queue.size; n > 0; n--) left.push(await heard.queue.get());
