@@ -125,6 +125,8 @@ export interface SettingsStatus {
   cache: string | null;
   /** Whether the gated feature flow is on (`/settings flows on|off`). */
   flows: boolean;
+  /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
+  approval: "yolo" | "write" | "always-ask";
 }
 
 /** GET /api/inbox (personal install). `source`: "graph" (Microsoft), "mock" or "" (not set up). `slack`: whether a webhook is set, never its URL. */
@@ -442,6 +444,13 @@ export type ChangeData = {
   checks: { name: string; ok: boolean | null }[];
   rounds: number;
   turns: number;
+};
+
+/** The `data` of a tool slip: the call a chat's developer waits to make; `detail` is what it would do (the command, the file, the task). */
+export type ToolData = {
+  tool: string;
+  tier: "write" | "exec";
+  detail: string;
 };
 
 /** GET /api/asks: every slip waiting in the project (a feature's gate only while the flow is on). */

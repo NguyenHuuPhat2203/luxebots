@@ -3,6 +3,7 @@
  * or "" for the lobby. Nothing here touches feature state or cost.
  */
 import { isAbort } from "./aio.ts";
+import type { Approvals } from "./approvals.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import { errorText, fixed } from "./compat.ts";
@@ -18,7 +19,9 @@ export class Context {
   private readonly human: HumanChannel;
   private readonly background: Background;
   private readonly cwd: string;
+  private readonly approvals: Approvals | null;
 
+  /** `approvals`: the tool calls a chat approved for itself are forgotten with its session (`new`). */
   constructor(
     sessions: SessionStore,
     log: UiLog,
@@ -26,6 +29,7 @@ export class Context {
     human: HumanChannel,
     background: Background,
     cwd?: string,
+    approvals: Approvals | null = null,
   ) {
     this.sessions = sessions;
     this.log = log;
@@ -33,10 +37,12 @@ export class Context {
     this.human = human;
     this.background = background;
     this.cwd = cwd ?? process.cwd();
+    this.approvals = approvals;
   }
 
   /** Every role starts a fresh conversation next turn; history stays. */
   new(channel: string): Role[] {
+    this.approvals?.forget(channel);
     return this.sessions.clearAll(channel);
   }
 

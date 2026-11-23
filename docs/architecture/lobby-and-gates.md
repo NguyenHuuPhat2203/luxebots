@@ -80,7 +80,7 @@ Một phiếu là `(kênh, key)`: kênh là feature id hoặc chat id (như quy 
 |---|---|---|---|---|
 | `gate` | máy trạng thái (`ask_human` → `HumanChannel.ask`) | `<gate>:<task_id hoặc rỗng>` (`flow.gateKey`) | `Orchestrator.decide`, chỉ khi quy trình bật | có |
 | `change` | lượt developer để lại thay đổi chưa duyệt (`Changes`, xem [harness-loop.md](harness-loop.md)) | `change:<id>` | `Changes.answer` qua `Lobby.answerSlip` | có |
-| `tool` | `canUseTool` (Task duyệt tool; chưa có) | `tool:<call id>` | lobby (`answerSlip`; hiện không có phiếu nào chờ nên luôn trả "không còn chờ") | không: sống trong một lượt |
+| `tool` | `canUseTool` của developer, qua `Approvals` (xem "Duyệt tool trước khi chạy" trong [agents.md](agents.md)) | `tool:<id>` | `Approvals.answer` qua `Lobby.answerSlip` | không: sống trong RAM tới khi trả lời, Stop hay khởi động lại |
 
 - **Wire:** tin `ask` có `kind`, `key`; tin `decision` có `key` (và `withdrawn: true` khi phiếu biến mất mà không ai trả lời, `approved` là false). Log cũ thiếu `kind` đọc là `gate`, thiếu `key` dựng từ `gate` và `task_id` (`UiLog.row`). Gate `change` của feature (`change:<task>`) và phiếu change của chat (`change:<id>`) trùng dạng nhưng khác kênh.
 - **`HumanChannel`:** `ask` giữ cho cổng; thêm `slip(chat, kind, key, text, data)` và `settle(chat, key, approved | null)`, mặc định không làm gì. `WebHumanChannel` đẩy `ask` (phiếu `tool` là tin sống, không ghi log) và `decision`.

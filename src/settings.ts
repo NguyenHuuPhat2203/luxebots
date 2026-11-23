@@ -7,10 +7,26 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readJson } from "./compat.ts";
-import { asEffort, asTtl, type Effort, modelOf, type Ttl } from "./domain.ts";
+import {
+  type Approval,
+  asApproval,
+  asEffort,
+  asTtl,
+  type Effort,
+  modelOf,
+  type Ttl,
+} from "./domain.ts";
 
 const CACHE = "cache"; // the key holding {"ttl": ...}
-const FLOWS = "flows"; // the key holding {"on": "true"}; every other key is a role
+const FLOWS = "flows"; // the key holding {"on": "true"}
+const APPROVAL = "approval"; // the key holding {"mode": ...}; every other key is a role
+
+/** What an approval mode means, as `/settings` says it. */
+export const APPROVAL_NOTE: Record<Approval, string> = {
+  yolo: "every tool call runs without asking",
+  write: "the developer asks before it runs a command or starts a subagent",
+  "always-ask": "the developer asks before it writes a file, runs a command or starts a subagent",
+};
 
 interface RoleModel {
   readonly model: string | null;
@@ -68,20 +84,36 @@ export class Settings {
     this.save(data);
   }
 
+  /** Which tool calls of a chat's developer wait for a human: `yolo` (none) unless saved otherwise. */
+  approval(): Approval {
+    return asApproval(this.load()[APPROVAL]?.mode) ?? "yolo";
+  }
+
+  setApproval(mode: Approval): void {
+    const data = this.load();
+    if (mode === "yolo") delete data[APPROVAL];
+    else data[APPROVAL] = { mode };
+    this.save(data);
+  }
+
   describe(): string {
     const data = this.load();
     const lines = Object.entries(data)
-      .filter(([r]) => r !== FLOWS)
+      .filter(([r]) => r !== FLOWS && r !== APPROVAL)
       .map(([r, v]) =>
         r === CACHE
           ? `cache: conversations stay cached for ${v.ttl ?? "None"}`
           : `${r}: ${v.model || "-"} / ${v.effort || "-"}`,
       );
-    const flow = `flows: feature flow ${this.flows() ? "on" : "off"}`;
+    const mode = this.approval();
+    const tail = [
+      ...(mode === "yolo" ? [] : [`approval: ${mode}: ${APPROVAL_NOTE[mode]}`]),
+      `flows: feature flow ${this.flows() ? "on" : "off"}`,
+    ];
     if (lines.length === 0) {
-      return `no overrides: every role uses the model picked in the composer\n${flow}`;
+      return ["no overrides: every role uses the model picked in the composer", ...tail].join("\n");
     }
-    return [...lines, flow].join("\n");
+    return [...lines, ...tail].join("\n");
   }
 
   private save(data: Data): void {

@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { abortable, isAbort, Queue } from "../aio.ts";
+import { Approvals } from "../approvals.ts";
 import type { ClaudeAuth } from "../auth.ts";
 import { Background } from "../background.ts";
 import type { Brain } from "../brain.ts";
@@ -352,9 +353,11 @@ export function buildProject(
   );
   if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
   const changes = new Changes(path.join(project, "events.db"), project, repo, channel);
+  const approvals = new Approvals(channel);
   const lobby = new Lobby(orch, brain, sessions, channel, background, {
     settings,
     changes,
+    approvals,
     roster,
     memory,
     desk: shared.inbox?.desk ?? null,
@@ -363,7 +366,7 @@ export function buildProject(
     onTurn: (chat, running, ended) => channel.turn(chat, running, ended),
     said: (chat) => log.said(chat),
   });
-  const context = new Context(sessions, log, brain, channel, background, repo);
+  const context = new Context(sessions, log, brain, channel, background, repo, approvals);
   const routines = state
     ? null
     : new Routines(path.join(project, "routines.json"), repo, brain, orch, {

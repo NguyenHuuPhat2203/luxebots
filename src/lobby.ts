@@ -21,6 +21,7 @@ import {
   RouterAgent,
 } from "./agents.ts";
 import { abortable, type Handle, isAbort, Lock, Queue } from "./aio.ts";
+import { Approvals } from "./approvals.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import type { Changes } from "./changes.ts";
@@ -156,6 +157,8 @@ interface LobbyOptions {
   desk?: Desk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   changes?: Changes | null;
+  /** The tool calls waiting for a human; `Context` forgets a chat's grants through the same one. Default: its own. */
+  approvals?: Approvals;
   /** A chat's turn began (`running`) or its last one ended; called only when that changes. */
   onTurn?: (chat: string, running: boolean, ended?: "done" | "stopped" | "failed") => void;
 }
@@ -178,6 +181,8 @@ export class Lobby {
   private readonly turns = new Map<string, Lock>();
   /** The changes the developer's turns leave (null: this lobby keeps none). */
   private readonly changes: Changes | null;
+  /** The tool calls the chat's developer waits to make, and what the chat approved for itself. */
+  private readonly approvals: Approvals;
   /** A chat's developer at work, listening: what the human types goes to it (`tell`). */
   private readonly listening = new Map<string, Queue<string>>();
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
@@ -201,6 +206,7 @@ export class Lobby {
     opts: LobbyOptions,
   ) {
     this.changes = opts.changes ?? null;
+    this.approvals = opts.approvals ?? new Approvals(human);
     this.orch = orch;
     this.brain = brain;
     this.sessions = sessions;
@@ -225,6 +231,7 @@ export class Lobby {
   say(text: string, opts: SayOptions = {}): Handle<void> {
     const { chat = "", model = null, effort = null, kit = null, context = "", images = [] } = opts;
     const t: Turn = { text, chat, model, effort, kit, context, images };
+    this.denyWaiting(chat, text);
     return this.track(chat, () =>
       this.background.spawn((signal) => this.alone(chat, (s) => this.turn(t, s), signal)),
     );
@@ -278,6 +285,7 @@ export class Lobby {
    * they waited stay quiet (when none had begun, the first of them says it).
    */
   stop(chat: string): boolean {
+    this.approvals.denyAll(chat, "the human stopped the run");
     const mine = this.handles.get(chat);
     if (mine === undefined) return false;
     const all = [...mine];
@@ -325,13 +333,20 @@ export class Lobby {
    */
   tell(chat: string, text: string): boolean {
     const q = this.listening.get(chat);
-    if (q !== undefined) q.put(text);
-    return q !== undefined;
+    if (q === undefined) return false;
+    this.denyWaiting(chat, text);
+    q.put(text);
+    return true;
   }
 
-  /** The slips waiting in the lobby's chats: the developer's changes (tool calls too, once approvals hold them). */
+  /** The human typed `text` in `chat`: the tool calls that wait are denied with it, so the model learns why. */
+  private denyWaiting(chat: string, text: string): void {
+    this.approvals.denyAll(chat, `the human sent a message instead: ${text}`);
+  }
+
+  /** The slips waiting in the lobby's chats: the developer's changes and the tool calls it waits to make. */
   asks(): AskMsg[] {
-    return this.changes?.asks() ?? [];
+    return [...(this.changes?.asks() ?? []), ...this.approvals.asks()];
   }
 
   /** What `key` names in `chat`: the change it has up, a tool call (`tool:`), or null when no slip is up. */
@@ -342,7 +357,7 @@ export class Lobby {
 
   /** The keys of the slips `chat` has up, by kind: what `/approve` with no id picks from. */
   asking(chat: string): { tool: string | null; change: string | null } {
-    return { tool: null, change: this.changes?.asking(chat) ?? null };
+    return { tool: this.approvals.asking(chat), change: this.changes?.asking(chat) ?? null };
   }
 
   /**
@@ -358,9 +373,9 @@ export class Lobby {
     return done.note;
   }
 
-  /** A tool call's slip: answered by the chat's approvals, which no run holds yet, so none waits. */
-  private answerTool(_chat: string, _key: string, _a: Answer): string | null {
-    return null;
+  /** A tool call's slip: approved (once or for the chat) or denied with `a.reason` for the model. */
+  private answerTool(chat: string, key: string, a: Answer): string | null {
+    return this.approvals.answer(chat, key, a);
   }
 
   /**
@@ -518,6 +533,7 @@ export class Lobby {
       // Its own tools only: an editor's file tools write `.claude/` themselves (and show
       // the human the diff); a chat that lends none cannot write at all.
       const g = this.memory;
+      const mode = this.settings.approval();
       const dev = new DeveloperAgent(this.brain, this.sessions, {
         kit,
         skillsIn: kit ? null : this.cwd,
@@ -528,6 +544,8 @@ export class Lobby {
         followUps: (s) => heard.get(s),
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
+        approval: mode,
+        canUseTool: this.approvals.gate(chat, mode),
       });
       try {
         const done = await dev.run(remembered.task, trace, signal);

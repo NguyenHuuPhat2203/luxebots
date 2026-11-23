@@ -77,6 +77,14 @@ test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", as
   );
 });
 
+test("test_a_request_that_asks_before_tools_run_names_approval_in_the_unavailable_note", async () => {
+  const asks = async () => null;
+  const yolo = await sent({ can_use_tool: asks }); // yolo asks nothing: no note
+  assert.equal(yolo.stdin, "SYS\n\nINS");
+  const { stdin } = await sent({ approval: "write", can_use_tool: asks });
+  assert.equal(stdin.match(NOTE)?.[1], "approval");
+});
+
 test("test_the_effort_goes_into_codex_config", async () => {
   assert.ok((await sent({ effort: "low" })).argv.includes('model_reasoning_effort="low"'));
 });

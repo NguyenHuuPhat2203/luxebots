@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type {
   AgentDefinition,
+  CanUseTool,
   HookCallback,
   HookCallbackMatcher,
   HookJSONOutput,
@@ -32,7 +33,7 @@ import { abortError, Event } from "./aio.ts";
 import { Brain, BrainError, clipText, resultEvent, runCost, SNIPPET } from "./brain.ts";
 import { errorText, type Json, pyStr, readJson, splitLines } from "./compat.ts";
 import type { BrainRequest, BrainResult, HarnessTool, Trace, Ttl, Usage } from "./domain.ts";
-import { describe, FILE_WRITERS, newTraceEvent } from "./domain.ts";
+import { describe, FILE_WRITERS, needsApproval, newTraceEvent } from "./domain.ts";
 import { memoryDir } from "./home.ts";
 import { viewOf } from "./widgets.ts";
 
@@ -211,6 +212,9 @@ export class ClaudeBrain extends Brain {
     if (request.before_write !== null) {
       hooks.PreToolUse = [{ matcher: WRITES, hooks: [keep(request.before_write)] }];
     }
+    // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
+    // `always-ask` also leaves file edits to it (`default` mode); `write` keeps `acceptEdits`.
+    const ask = request.approval !== "yolo" ? request.can_use_tool : null;
     return {
       env: this.processEnv(request),
       // Claude Code's own prompt (tool use, scope, verifying work) with ours after it.
@@ -220,10 +224,14 @@ export class ClaudeBrain extends Brain {
       cwd: request.cwd,
       resume: request.session_id ?? undefined,
       tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
-      allowedTools: [...request.tools, ...request.functions.map((f) => `${MCP_PREFIX}${f.name}`)],
+      allowedTools: [
+        ...request.tools.filter((t) => ask === null || !needsApproval(request.approval, t)),
+        ...request.functions.map((f) => `${MCP_PREFIX}${f.name}`),
+      ],
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       mcpServers: request.functions.length > 0 ? { [SERVER]: sdkServer(request.functions) } : {},
-      permissionMode: "acceptEdits",
+      permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
+      canUseTool: ask === null ? undefined : permit(ask),
       maxTurns: request.max_turns + Math.floor(request.max_turns / 2), // hard stop: 1.5x the budget
       hooks: request.tools.length > 0 || request.functions.length > 0 ? hooks : undefined,
       includePartialMessages: trace !== undefined,
@@ -249,7 +257,7 @@ export class ClaudeBrain extends Brain {
             enabled: true,
             failIfUnavailable: true, // never silently fall back to unsandboxed
             allowUnsandboxedCommands: false, // no dangerouslyDisableSandbox retry
-            autoAllowBashIfSandboxed: true,
+            autoAllowBashIfSandboxed: ask === null, // asked: the sandbox does not allow a command ahead of the human
             network: { allowedDomains: [...request.sandbox.allowed_domains] },
           }
         : undefined,
@@ -465,6 +473,21 @@ function keep(beforeWrite: (path: string) => void): HookCallback {
     const file = args.file_path || args.notebook_path;
     if (WRITES.split("|").includes(input.tool_name) && file) beforeWrite(String(file));
     return {};
+  };
+}
+
+/**
+ * The SDK's `canUseTool` over a request's `can_use_tool`. A call of a subagent passes (its
+ * spawn was asked, as in omp) and so does a tool of the harness; any other waits for the
+ * handler's answer: null runs it, a text denies it and is what the model reads.
+ */
+function permit(ask: NonNullable<BrainRequest["can_use_tool"]>): CanUseTool {
+  return async (tool, input, { signal, agentID }) => {
+    const why =
+      agentID !== undefined || tool.startsWith(MCP_PREFIX) ? null : await ask(tool, input, signal);
+    return why === null
+      ? { behavior: "allow", updatedInput: input }
+      : { behavior: "deny", message: why };
   };
 }
 

@@ -1,9 +1,18 @@
 /** /settings /agents: which model each role runs on, and the custom agents. */
 import { CREW } from "../../agents.ts";
 import { isCodex } from "../../codex.ts";
-import { ALIASES, asEffort, asTtl, CODER_ROLES, EFFORTS, Role } from "../../domain.ts";
+import {
+  ALIASES,
+  APPROVALS,
+  asApproval,
+  asEffort,
+  asTtl,
+  CODER_ROLES,
+  EFFORTS,
+  Role,
+} from "../../domain.ts";
 import type { Roster } from "../../roster.ts";
-import type { Settings } from "../../settings.ts";
+import { APPROVAL_NOTE, type Settings } from "../../settings.ts";
 import type { SettingsStatus } from "../../wire.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
@@ -35,6 +44,17 @@ async function settingsCmd(
       s.setFlows(arg === "on");
       if (!was && arg === "on") await flowsOn(); // cut-off features go on without a restart
       await say(s.describe());
+    }
+  } else if (parts[0] === "approval") {
+    const mode = asApproval(parts[1]);
+    if (mode === null) {
+      await say(
+        `usage: /settings approval ${APPROVALS.join(" | ")} (which tool calls of the developer ` +
+          `wait for you; now ${s.approval()})`,
+      );
+    } else {
+      s.setApproval(mode);
+      await say(`approval: ${mode}: ${APPROVAL_NOTE[mode]}`);
     }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
     const crew = CREW.map((c) => c.name).join(", ");
@@ -89,5 +109,6 @@ export function settingsStatus(s: Settings): SettingsStatus {
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),
     flows: s.flows(),
+    approval: s.approval(),
   };
 }

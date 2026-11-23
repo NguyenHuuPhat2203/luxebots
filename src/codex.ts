@@ -79,7 +79,8 @@ function argsOf(arguments_: unknown): Record<string, unknown> | null {
  * note or null. The keys' order is the note's order. A field counts when the caller set
  * it: `max_turns`, `max_budget_usd` and `sandbox` when they differ from `newBrainRequest`'s.
  * `tools` is null (the read-only sandbox is the limit, and `run` refuses the writers) and
- * so is `claude_code` (Claude Code's repo settings: no meaning here).
+ * so is `claude_code` (Claude Code's repo settings: no meaning here). `approval` is named when
+ * it asks (not `yolo`); `can_use_tool` is its handler, so it is null.
  */
 const NOTES = {
   functions: (r) =>
@@ -94,6 +95,8 @@ const NOTES = {
   follow_ups: (r) => named("follow_ups", r.follow_ups !== null),
   before_write: (r) => named("before_write", r.before_write !== null),
   before_stop: (r) => named("before_stop", r.before_stop !== null),
+  approval: (r) => named("approval", r.approval !== PLAIN.approval),
+  can_use_tool: null,
   system_prompt: null,
   instruction: null,
   cwd: null,

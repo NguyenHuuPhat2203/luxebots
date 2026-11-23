@@ -97,6 +97,31 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 - Lượt kết thúc bằng `done`, `stopped` hoặc `failed`, và cái tệ nhất thắng khi một chat có nhiều lượt cùng xong (`failed` > `stopped` > `done`). `failed` là lượt mà brain báo lỗi (developer, phòng ban, thư), kể cả khi handle bị hủy trước lúc nó xong. `Lobby` báo `onTurn(chat, running, ended?)` khi lượt đầu của chat bắt đầu và khi lượt cuối xong; web nhận nó qua tin `turn` (live, không vào log) để biết lượt nào còn chạy và hàng đợi có được gửi tiếp không.
 - Đã chạy thật (2026-11-17, haiku): tin "kết thúc bằng PINEAPPLE" gửi lúc tool Glob đang chạy, agent làm theo ngay trong câu trả lời đó.
 
+### Duyệt tool trước khi chạy (approval)
+
+(2026-11-23, `src/approvals.ts`, `Settings.approval()`, `claude.ts`), như approval mode của omp, **chỉ cho developer của chat**; agent của feature có cổng riêng.
+
+| `/settings approval` | tự cho chạy | hỏi người |
+|---|---|---|
+| `yolo` (mặc định) | mọi tool | không hỏi |
+| `write` | đọc, ghi | `exec` |
+| `always-ask` | đọc | ghi, `exec` |
+
+- Bậc của tool (`domain.tierOf`): `exec` = Bash, PowerShell, KillShell (tên cũ KillBash), Agent/Task (sinh subagent); ghi = Edit, Write, MultiEdit, NotebookEdit (`FILE_WRITERS`); mọi thứ khác là đọc, kể cả tool của harness (`mcp__luxebots__*`) và tool lạ. Khác omp ở chỗ này: tool lạ là đọc, không phải `exec`.
+- Chế độ lưu ở khoá `approval` của `settings.json` (`{"mode": "write"}`), mặc định `yolo` khi file không nói gì hay ghi chế độ lạ. `describe()` chỉ có dòng `approval: ...` khi chế độ khác `yolo` (như dòng `cache`); `GET /api/settings` có `approval`.
+- `BrainRequest.approval` (mặc định `yolo`) và `BrainRequest.can_use_tool` (một hàm, như `before_write`, để giữ tầng): `Lobby.work` đưa chế độ hiện tại và `Approvals.gate(chat, mode)` cho `DeveloperAgent`. Hàm nhận `(tool, input, signal)` và trả `null` để cho chạy hay một câu từ chối mà model đọc.
+- `ClaudeBrain.options` chỉ hỏi khi `approval` khác `yolo` **và** có `can_use_tool`:
+  - `allowedTools` bỏ các tool phải hỏi (`needsApproval`), nên SDK không tự cho chúng chạy;
+  - `permissionMode` là `default` khi `always-ask` (để Edit cũng phải hỏi), `acceptEdits` khi `write`;
+  - `canUseTool` gọi `can_use_tool`; lệnh có `agentID` (do subagent gọi) và tool của harness được cho qua, như omp: việc sinh subagent đã được hỏi;
+  - `sandbox.autoAllowBashIfSandboxed` tắt, để sandbox không cho lệnh chạy trước người.
+- Mỗi lệnh chờ là một phiếu `tool:<id>` (`Approvals.ask`, `HumanChannel.slip`; `id` là 8 ký tự hex ngẫu nhiên, nên phiếu cũ của trình duyệt không trúng lệnh mới sau khi khởi động lại). `text` là `Allow <tool>?` + chi tiết, `data` là `ToolData` (`wire.ts`: `tool`, `tier`, `detail` = lệnh, file hoặc mô tả việc của subagent, cắt ở 2000 ký tự). Phiếu tool sống trong RAM, không vào log, và mất khi khởi động lại; `GET /api/asks` liệt kê chúng cùng phiếu thay đổi. Không có hạn giờ chờ.
+- Trả lời qua phễu chung (`ui/asks.ts`, xem "Phiếu chung (ask)" trong [lobby-and-gates.md](lobby-and-gates.md)): Approve; Approve `<tool>` cho chat này (`scope: "chat"`: chạy luôn các lệnh cùng tool đang chờ, và các lệnh sau của chat không hỏi nữa, tới `/new`, `/clear` hay khi khởi động lại; `Context.new` gọi `Approvals.forget`); Deny kèm lời nhắn (`reason`, mặc định "the human denied it"; `/reject <lời nhắn>` đi đường này). `/approve` không id lấy lệnh chờ lâu nhất trước, rồi tới phiếu thay đổi, rồi cổng.
+- Stop (`Lobby.stop`) từ chối mọi lệnh đang chờ của chat ("the human stopped the run"). Run bị hủy giữa lúc lệnh chờ (signal của SDK) thì phiếu rút lại, không có câu trả lời (`decision` có `withdrawn`).
+- Người gõ một tin vào chat khi còn lệnh chờ (`Lobby.say` hay `Lobby.tell`, nên mọi nơi nhận tin đều được, kể cả `POST /api/lobby`): mọi lệnh chờ của chat bị từ chối với "the human sent a message instead: <tin>", rồi tin đó steer lượt đang chạy như thường (như "Deny and send message" của omp). Tin của app chat có đường nhận riêng: nối ở Task 7.
+- Codex không có approval: `approval` khác `yolo` được nêu trong dòng "Unavailable on this engine".
+- Chưa chạy thật với Claude Code (kiểm bằng seam `QueryFn`, không mạng): Claude Code có hỏi `canUseTool` cho Agent/Task khi nó không nằm trong `allowedTools` hay không, và `acceptEdits` có cho một vài lệnh shell chạm file (mkdir, touch, mv, cp) chạy không hỏi hay không ở chế độ `write`. Đọc kết quả chạy thật trước khi tin `write` là rào chắn cho mọi lệnh.
+
 ## Codex: não thứ hai
 
 (2026-11-17, `src/codex.ts`), như "second opinion from another model" của OpenMausBot:
@@ -105,7 +130,7 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 - Chỉ role đọc: business-analyst, tech-lead, quality-assurance, devops-engineer, router. `/settings` từ chối coder và crew; `CodexBrain` từ chối request có tool ghi hoặc Bash. Luôn `-s read-only`.
 - `--ignore-user-config`: không nạp `config.toml` của người dùng (MCP server, sandbox của họ); login vẫn là của họ ở `~/.codex`.
 - Session: `codex:<thread>`, lượt sau `codex exec resume`. Đổi role qua lại giữa hai hãng thì hội thoại bắt đầu lại: không bên nào resume hội thoại của bên kia.
-- Lượt đầu: system prompt nối trước instruction (`codex exec` không có cờ cho nó). `output_schema` → `--output-schema`. Mọi trường của `BrainRequest` mà Codex không làm được và người gọi đã đặt (tool của harness như trình duyệt của QA và tool editor cho mượn, `subagents`, `after_edits`, `max_turns` và `max_budget_usd` khác mặc định, `sandbox` khác mặc định, `cache_ttl`, `follow_ups`, `before_write`, `before_stop`) được nêu tên trong một dòng cuối prompt: `(Unavailable on this engine: ...)`, để tech-lead trên Codex không lập plan với một team hay một giới hạn mà nó không có. `effort` ngoài `low|medium|high` không được đưa vào `-c` (bỏ cờ).
+- Lượt đầu: system prompt nối trước instruction (`codex exec` không có cờ cho nó). `output_schema` → `--output-schema`. Mọi trường của `BrainRequest` mà Codex không làm được và người gọi đã đặt (tool của harness như trình duyệt của QA và tool editor cho mượn, `subagents`, `after_edits`, `max_turns` và `max_budget_usd` khác mặc định, `sandbox` khác mặc định, `cache_ttl`, `follow_ups`, `before_write`, `before_stop`, `approval` khác `yolo`) được nêu tên trong một dòng cuối prompt: `(Unavailable on this engine: ...)`, để tech-lead trên Codex không lập plan với một team hay một giới hạn mà nó không có. `can_use_tool` là hàm hỏi của `approval` nên không có dòng riêng. `effort` ngoài `low|medium|high` không được đưa vào `-c` (bỏ cờ).
 - Chi phí $0: gói ChatGPT không báo giá; token vào `usage` (input gồm cả phần cache).
 - Server công ty không có Codex (`new WithCodex(brain, null)`): nó sẽ chạy trên đĩa của server.
 - Chưa chạy thật (2026-11-17): login Codex CLI trên máy này đã hết hạn (`refresh_token_invalidated`). Chưa kiểm: sandbox read-only có chặn ghi trên Windows không, Codex có nhận schema review chặt không, dạng sự kiện JSONL (`agent_message`, `command_execution`, `turn.completed`) có khớp test không. Kiểm những điều này trước khi đặt role nào sang Codex.

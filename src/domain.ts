@@ -159,6 +159,43 @@ export const FILE_WRITERS: ReadonlySet<string> = new Set([
   "apply_patch",
 ]);
 
+/**
+ * Which tool calls a human is asked about before they run (`/settings approval`), as omp's
+ * approval mode: `yolo` none, `write` the ones that execute (`exec`), `always-ask` those and
+ * the ones that write.
+ */
+export const APPROVALS = ["yolo", "write", "always-ask"] as const;
+export type Approval = (typeof APPROVALS)[number];
+
+export function asApproval(value: unknown): Approval | null {
+  return APPROVALS.find((a) => a === value) ?? null;
+}
+
+/** What a built-in tool may do: read, write files, or `exec` (run a command, spawn a subagent). */
+export type Tier = "read" | "write" | "exec";
+
+/** Tools that run commands or spawn subagents (KillBash is KillShell's older name). */
+const EXEC_TOOLS: ReadonlySet<string> = new Set([
+  "Bash",
+  "PowerShell",
+  "KillShell",
+  "KillBash",
+  "Agent",
+  "Task",
+]);
+
+/** The tier of a built-in tool; every other tool (the harness's own included) only reads. */
+export function tierOf(tool: string): Tier {
+  if (EXEC_TOOLS.has(tool)) return "exec";
+  return FILE_WRITERS.has(tool) ? "write" : "read";
+}
+
+/** Whether `mode` asks a human before `tool` runs. */
+export function needsApproval(mode: Approval, tool: string): boolean {
+  const tier = tierOf(tool);
+  return tier === "exec" ? mode !== "yolo" : tier === "write" && mode === "always-ask";
+}
+
 /** Provider-neutral request. `tools` both restricts and auto-approves the tool set. */
 export interface BrainRequest {
   readonly system_prompt: string;
@@ -208,6 +245,20 @@ export interface BrainRequest {
    * tool in this run): a text sends it back to work with that text, null lets it stop.
    */
   readonly before_stop: ((wroteFile: boolean) => Promise<string | null>) | null;
+  /**
+   * Which tool calls wait for a human (`approval`, see `needsApproval`) and how they are
+   * asked: `can_use_tool` gets the tool and its input and answers null to let it run, or why
+   * it may not. Only a chat's developer is given a handler. Calls of a subagent pass: the
+   * spawn was asked.
+   */
+  readonly approval: Approval;
+  readonly can_use_tool:
+    | ((
+        tool: string,
+        input: Record<string, unknown>,
+        signal: AbortSignal,
+      ) => Promise<string | null>)
+    | null;
 }
 
 export function newBrainRequest(
@@ -231,6 +282,8 @@ export function newBrainRequest(
     follow_ups: null,
     before_write: null,
     before_stop: null,
+    approval: "yolo",
+    can_use_tool: null,
     ...init,
   };
 }
