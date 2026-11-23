@@ -253,6 +253,8 @@ export class Orchestrator {
    * flight here is left alone. An agent is told it was cut off: its session is as its
    * last finished turn left it, and what it wrote since is still on disk. Not on a
    * company server: its agents work with an editor's tools, gone with the connection.
+   * Also when `/settings flows on` turns the flow back on: the actions held while it was
+   * off run first, even with a job in flight, and on a company server too.
    */
   async resume(): Promise<number> {
     if (!this.settings.flows()) return 0; // frozen while the flow is off
