@@ -25,36 +25,38 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
   if (info.cost_usd != null) meta.push(`$${info.cost_usd.toFixed(2)}`);
   if (ms !== undefined) meta.push(fmtDur(ms));
   return (
-    <div className={`blk st-${state}`} data-row={run.at}>
-      <Bar>
-        <RunMark state={state} />{" "}
-        <button
-          type="button"
-          className="row-toggle fg"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <AgentName name={run.role} /> {run.fid}
-        </button>
-      </Bar>
-      {at && (
-        <Body>
-          <div className="ln dim">
-            {"'- "}
-            {at.tool}
-            {what && `: ${what}`}
-          </div>
-        </Body>
-      )}
-      {open && (
-        <Body>
-          <Nested
-            rows={own.filter((m) => !(m.kind === "result" && slips.has(m.text)))}
-            live={run.live}
-          />
-        </Body>
-      )}
-      <Bar dim>{dash(meta)}</Bar>
+    <div className="blk-wrap" data-row={run.at}>
+      <div className={`blk st-${state}`}>
+        <Bar>
+          <RunMark state={state} />{" "}
+          <button
+            type="button"
+            className="row-toggle fg"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <AgentName name={run.role} /> {run.fid}
+          </button>
+        </Bar>
+        {at && (
+          <Body>
+            <div className="ln dim">
+              {"'- "}
+              {at.tool}
+              {what && `: ${what}`}
+            </div>
+          </Body>
+        )}
+        {open && (
+          <Body>
+            <Nested
+              rows={own.filter((m) => !(m.kind === "result" && slips.has(m.text)))}
+              live={run.live}
+            />
+          </Body>
+        )}
+        <Bar dim>{dash(meta)}</Bar>
+      </div>
     </div>
   );
 }

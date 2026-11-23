@@ -23,6 +23,8 @@ import { ReadGroupView } from "./read";
 
 const FOLD = 4; // subagent rows before the fold
 const OUT = { fold: 3, open: 12 }; // result lines under a finished row
+const ERR_FOLD = 1; // a failed row shows its first error line until opened
+const NO_STEPS: ReadonlyMap<string, Trace[]> = new Map();
 
 /** `>>>` while something runs under the bar (the Task block's mark), else the state's own mark. */
 export function RunMark({ state }: { state: "running" | "failed" | "cancelled" | "done" }) {
@@ -59,7 +61,13 @@ export function Nested({ rows, live }: { rows: readonly Trace[]; live: boolean }
             </div>
           );
         }
-        if (e.type === "tasks") return e.blocks.map((b) => <BlockView key={b.key} b={b} />);
+        if (e.type === "tasks") {
+          return (
+            <div key={e.key} className="blk-wrap">
+              <TaskView id={e.key} blocks={e.blocks} steps={NO_STEPS} live={live} />
+            </div>
+          );
+        }
         if (e.type === "thought") return <ThoughtView key={e.key} t={e} />;
         if (e.type !== "trace") return null;
         if (e.kind === "text") {
@@ -95,7 +103,7 @@ function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live
   const [shown, show] = useState(false);
   const { open, expand } = useExpand(row.key);
   const lines = row.state === "running" ? [] : linesOf(row.text);
-  const cut = clip(lines, open ? OUT.open : OUT.fold);
+  const cut = clip(lines, open ? OUT.open : row.state === "failed" ? ERR_FOLD : OUT.fold);
   const meta: ReactNode[] = [`${row.tools} ${row.tools === 1 ? "tool" : "tools"}`];
   if (row.req) meta.push(`${row.req} req`);
   if (row.tok) meta.push(`${fmtTok(row.tok)} tok`);

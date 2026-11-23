@@ -169,7 +169,7 @@ test("test_the_task_head_and_footer_say_what_ran", () => {
   assert.equal(taskState([mk("a", "done", 0, 1)]), "done");
   assert.equal(taskState([mk("a", "done", 0, 1), mk("b", "running", 0, 1)]), "running");
   assert.equal(taskState([mk("a", "done", 0, 1), mk("b", "stopped", 0, 1)]), "cancelled");
-  assert.equal(taskFooter(rows, 300_000), "[1 succeeded - 1 failed - 1 stopped - 12 req - 1m2s]");
+  assert.equal(taskFooter(rows, 300_000), "[1 succeeded - 1 failed - 1 stopped - 12 req - 1m02s]");
   // only what is not zero; a running block counts to now
   assert.equal(
     taskFooter([mk("a", "done", 100_000, 5_000), mk("b", "running", 100_000, 0)], 130_000),

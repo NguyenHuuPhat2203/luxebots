@@ -234,12 +234,12 @@ export function clip<T>(lines: readonly T[], max: number, edge: "head" | "tail" 
   };
 }
 
-/** 184 → `184ms`, 1200 → `1.2s`, 88000 → `1m28s`, 120000 → `2m0s`. */
+/** 184 → `184ms`, 1200 → `1.2s`, 88000 → `1m28s`, 120000 → `2m00s`. */
 export function fmtDur(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
   const s = Math.round(ms / 1000);
-  return `${Math.floor(s / 60)}m${s % 60}s`;
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
 /** 950 → `950`, 32100 → `32.1K`, 1200000 → `1.2M`. */
@@ -545,7 +545,7 @@ export function taskState(rows: readonly TaskRow[]): "running" | "failed" | "can
 export const taskTitle = (rows: readonly unknown[]) =>
   `Task ${rows.length} ${rows.length === 1 ? "agent" : "agents"}`;
 
-/** The Task block's bottom line: `[1 succeeded - 1 failed - 12 req - 1m2s]`, only what is not zero; the time runs from the
+/** The Task block's bottom line: `[1 succeeded - 1 failed - 12 req - 1m02s]`, only what is not zero; the time runs from the
  *  first call to the last end (to `now` while one runs). */
 export function taskFooter(rows: readonly TaskRow[], now: number): string {
   const n = (s: TaskState) => rows.filter((r) => r.state === s).length;

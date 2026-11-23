@@ -79,9 +79,15 @@ test("test_no_agent_role_but_the_tech_lead_wears_gold_and_none_wears_violet", ()
     assert.ok(hues[i][1] - hues[i - 1][1] >= 20, `${hues[i - 1][0]} and ${hues[i][0]}`);
 });
 
-test("test_a_custom_agent_never_gets_a_gold_or_violet_hue", () => {
+test("test_a_custom_agent_never_gets_a_gold_violet_or_status_hue", () => {
+  // gold and violet, and the bands of the status marks: red `[-]`, green `[+]`
+  const BANDS = [GOLD, VIOLET, [0, 20], [90, 160], [340, 360]];
   for (let i = 0; i < 3000; i++) {
     const h = hue(colorFor(`agent-${i}`));
-    assert.equal(within(h, GOLD) || within(h, VIOLET), false, `agent-${i} hue ${h}`);
+    assert.equal(
+      BANDS.some((b) => within(h, b)),
+      false,
+      `agent-${i} hue ${h}`,
+    );
   }
 });
