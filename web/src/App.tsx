@@ -9,12 +9,12 @@ import Connections from "./Connections";
 import { LeadDag } from "./Dag";
 import {
   contextOf,
-  EMPTY_QUEUE,
   gather,
   lastQueued,
   latestTodos,
   type Pic,
   type Queued,
+  queuedOf,
   repoName,
   sentLines,
   showProgress,
@@ -48,7 +48,7 @@ import Agents from "./Agents";
 import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
 import TodoPanel from "./TodoPanel";
-import type { AskMsg, StatusBody, StopBody, WithdrawBody } from "../../src/wire.ts";
+import type { AskMsg, QueuedMsg, StatusBody, StopBody, WithdrawBody } from "../../src/wire.ts";
 import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
 import "./dock.css";
@@ -68,6 +68,7 @@ export default function App(p: { status: StatusBody | null }) {
     chats,
     conns,
     checkJobs,
+    queues,
     turns,
     startTurn,
     abortTurn,
@@ -240,11 +241,7 @@ export default function App(p: { status: StatusBody | null }) {
   // follow-up that is sent when the turn ends (one per turn, `useQueues`), Alt+Up or Shift+Up takes the last queued
   // message back, Esc stops the chat's turns and brings every queued message back. What comes back lands in the
   // composer, before whatever is typed there.
-  const queue = useQueues(
-    (o) => deliver(o.text, o.images, o.chat, { kind: o.kind, id: o.id }),
-    turns.ended,
-    marks,
-  );
+  const queue = useQueues(queues, turns.ended, marks);
   const [refill, setRefill] = useState<{ text: string; images: Pic[]; n: number } | null>(null);
   const give = (drafts: readonly Queued[]) => {
     if (drafts.length) setRefill((r) => ({ ...gather(drafts), n: (r?.n ?? 0) + 1 }));
@@ -267,15 +264,25 @@ export default function App(p: { status: StatusBody | null }) {
   };
   const onSend = (d: Draft) => {
     if (!d.text.trim() && d.images.length === 0) return;
-    if (d.text.startsWith("/")) void deliver(d.text, d.images, selected);
-    else if (!busy) {
-      queue.resume(selected); // a new line of the human's own runs a paused queue again
-      void deliver(d.text, d.images, selected);
-    } else steer(selected, { id: crypto.randomUUID(), text: d.text, images: d.images });
+    if (d.text.startsWith("/") || !busy) void deliver(d.text, d.images, selected);
+    else steer(selected, { id: crypto.randomUUID(), text: d.text, images: d.images });
   };
+  // The server keeps the follow-up: it goes into the queue while a turn runs, and starts one when none does.
   const onFollowUp = (d: Draft) => {
-    if (busy && !d.text.startsWith("/")) queue.add(selected, d.text, d.images);
-    else onSend(d);
+    if (!d.text.trim() && d.images.length === 0) return;
+    if (busy && !d.text.startsWith("/")) {
+      void deliver(d.text, d.images, selected, { kind: "follow_up", id: crypto.randomUUID() });
+    } else onSend(d);
+  };
+  /** A follow-up, whole, out of the server's queue (Edit, Delete, Alt+Up, Steer now): null when it left already (it was
+   *  sent, or another tab took it). */
+  const takeCard = async (chat: string, id: string): Promise<Queued | null> => {
+    const r = await post<{ item: QueuedMsg | null }>("/api/queue/take", { chat, id });
+    if (!r.ok) {
+      notify(chat, r.error);
+      return null;
+    }
+    return r.body.item && queuedOf(r.body.item);
   };
   /** A steer back into the composer, if the developer has not got it (a withdraw wins only then). A second press while
    *  the withdraw is on its way does nothing (`taking`). */
@@ -302,16 +309,22 @@ export default function App(p: { status: StatusBody | null }) {
     const last = lastQueued(queue.now(selected));
     if (!last) return;
     if (last.kind === "steer") return void takeBack(selected, last.item);
-    queue.take(selected, last.item.id);
-    give([last.item]);
+    void takeCard(selected, last.id).then((m) => {
+      if (m) give([m]);
+    });
+  };
+  /** Send next: the server runs the chat's queue again, and sends its first card when no turn runs. */
+  const onNext = async () => {
+    const r = await post("/api/queue/next", { chat: selected });
+    if (!r.ok) local(r.error);
   };
   const onStop = async () => {
     const chat = selected;
-    const snap = queue.now(chat); // before the server answers: a turn end may empty the queue meanwhile
+    const snap = queue.now(chat); // before the server answers: the steers' images are only here
     const r = await post<StopBody>("/api/lobby/stop", { chat });
     if (!r.ok) return local(r.error);
     markBack(r.body.back.map((b) => b.id));
-    give(queue.giveBack(chat, snap, r.body.back));
+    give(queue.giveBack(chat, snap, r.body.back, r.body.follow));
   };
   // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it (`useSlipKeys`), also while a card being
   // answered keeps the dock (the composer's note says it waits).
@@ -501,27 +514,29 @@ export default function App(p: { status: StatusBody | null }) {
             onJumped={clearJump}
             running={busy}
             marks={marks}
-            waiting={new Set((queue.queues[selected] ?? EMPTY_QUEUE).steer.map((s) => s.id))}
+            waiting={new Set(queue.of(selected).steer.map((s) => s.id))}
           />
           <div className="dock">
             <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />
             {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
             <Queue
-              queue={queue.queues[selected] ?? EMPTY_QUEUE}
-              onPromote={(id) => {
-                const m = queue.promote(selected, id);
-                if (m) postSteer(selected, m);
-              }}
-              onEdit={(id) => {
-                const m = queue.take(selected, id);
-                if (m) give([m]);
-              }}
+              queue={queue.of(selected)}
+              onPromote={(id) =>
+                void takeCard(selected, id).then((m) => {
+                  if (m) steer(selected, m);
+                })
+              }
+              onEdit={(id) =>
+                void takeCard(selected, id).then((m) => {
+                  if (m) give([m]);
+                })
+              }
               onTakeBack={(id) => {
                 const m = queue.now(selected).steer.find((s) => s.id === id);
                 if (m) void takeBack(selected, m);
               }}
-              onDelete={(id) => queue.drop(selected, id)}
-              onNext={() => queue.next(selected, busy)}
+              onDelete={(id) => void takeCard(selected, id)}
+              onNext={onNext}
               busy={busy}
             />
           </div>
@@ -533,7 +548,7 @@ export default function App(p: { status: StatusBody | null }) {
             busy={busy}
             history={history}
             refill={refill}
-            queued={lastQueued(queue.queues[selected] ?? EMPTY_QUEUE) !== null}
+            queued={lastQueued(queue.of(selected)) !== null}
             slip={composerSlip}
             onSend={onSend}
             onFollowUp={onFollowUp}

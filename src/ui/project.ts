@@ -27,6 +27,7 @@ import {
   payloadOf,
 } from "../orchestrator/state.ts";
 import { EventStore, Links } from "../orchestrator/store.ts";
+import { FollowUpQueue } from "../queue.ts";
 import { Retro } from "../retro.ts";
 import { Roster } from "../roster.ts";
 import { ROUTINES_CHAT, Routines } from "../routines.ts";
@@ -243,6 +244,8 @@ export interface Project {
   readonly workspace: string;
   readonly retro: Retro;
   readonly routines: Routines | null;
+  /** The follow-ups waiting for each chat's turn to end. */
+  readonly queue: FollowUpQueue;
   /** What the project's agents remember; null: nothing. */
   readonly memory: Graph | null;
   /** The model each role runs on (`/settings`). */
@@ -395,8 +398,26 @@ export function buildProject(
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
     onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
-    onTurn: (chat, running, ended) => channel.turn(chat, running, ended),
+    onTurn: (chat, running, ended) => {
+      channel.turn(chat, running, ended);
+      if (ended !== undefined) queue.ended(chat, ended); // after the `turn` message: the card it sends is a new turn
+    },
     said: (chat) => log.said(chat),
+  });
+  const queue = new FollowUpQueue(path.join(project, "queue.json"), {
+    busy: (chat) => lobby.running(chat),
+    send: (chat, item) => {
+      channel.human(chat, item.text, false, undefined, item.images.length, item.id);
+      lobby.say(item.text, {
+        chat,
+        model: item.model,
+        effort: item.effort,
+        kit: shared.nothing,
+        images: item.images,
+        follow: true,
+      });
+    },
+    changed: (chat) => channel.push({ type: "queue", feature_id: chat, ...queue.view(chat) }),
   });
   const context = new Context(sessions, log, brain, channel, background, repo, approvals);
   const routines = state
@@ -419,6 +440,7 @@ export function buildProject(
     retro,
     changes,
     routines,
+    queue,
     memory,
     settings,
     roster,

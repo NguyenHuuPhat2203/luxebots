@@ -421,6 +421,17 @@ export type ChannelMsg =
    * live, never logged
    */
   | { type: "delivered"; feature_id: string; client: string; id?: number }
+  /**
+   * a chat's follow-up queue changed (`POST /api/lobby` with `follow_up`, a turn that ended, `Send next`, a take, Stop);
+   * live, never logged. Sent after the `turn` message of the end that caused it
+   */
+  | {
+      type: "queue";
+      feature_id: string;
+      follow: QueueCard[];
+      paused: QueuePause | null;
+      id?: number;
+    }
   /** a job the harness runs itself (a declared check): one message per change, at most one a second; live, never logged.
    *  `started`/`ended`: unix s */
   | {
@@ -477,11 +488,35 @@ export interface JobsBody {
 
 /**
  * The answer of `POST /api/lobby/stop`: `back` = the steers the developer was not reported to have read
- * (`id` the one the web UI sent), for the composer to have again.
+ * (`id` the one the web UI sent), for the composer to have again; `follow` = the chat's follow-up queue, drained by Stop.
  */
 export interface StopBody {
   stopped: boolean;
   back: { id: string; text: string }[];
+  follow: QueuedMsg[];
+}
+
+/** Why a chat's follow-up queue waits for the human: its turn stopped or failed, or the server restarted with cards in it. */
+export type QueuePause = "stopped" | "failed" | "restart";
+
+/** A card of a chat's follow-up queue, as the web shows it: its images only counted. */
+export interface QueueCard {
+  id: string;
+  text: string;
+  images: number;
+}
+
+/** A chat's follow-up queue as the web shows it (`GET /api/queues` holds one per chat that has cards). */
+export interface QueueView {
+  follow: QueueCard[];
+  paused: QueuePause | null;
+}
+
+/** A follow-up taken out of the queue, whole, for the composer (`POST /api/queue/take`, and `follow` of Stop). */
+export interface QueuedMsg {
+  id: string;
+  text: string;
+  images: { media_type: string; data: string }[];
 }
 
 /** The answer of `POST /api/lobby/withdraw`: false when the developer's stream already has the steer. */

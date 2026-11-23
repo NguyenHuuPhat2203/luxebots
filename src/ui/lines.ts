@@ -140,7 +140,16 @@ function agentState(status: string | undefined, r: TraceInput): State {
 }
 
 /** The messages of the channel that no log keeps: the UI only needs to see them go by. */
-export const LIVE = ["state", "decision", "reset", "connections", "turn", "job", "delivered"];
+export const LIVE = [
+  "state",
+  "decision",
+  "reset",
+  "connections",
+  "turn",
+  "job",
+  "delivered",
+  "queue",
+];
 
 /** What a human answers a slip with: a gate or a change is approved or sent back, a tool call approved (once or for the chat) or denied. */
 export type Verb = "approve" | "chat" | "reject" | "deny";

@@ -203,6 +203,7 @@ test("test_stop_gives_back_the_steers_the_developer_was_not_told_it_had_read", a
         { id: "b", text: "second" },
         { id: "c", text: "third" },
       ],
+      follow: [],
     });
     await idle();
     assert.deepEqual(brain.turns, ["work"]); // given back, not run as a turn of their own
@@ -213,6 +214,7 @@ test("test_stop_gives_back_the_steers_the_developer_was_not_told_it_had_read", a
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: false,
       back: [],
+      follow: [],
     });
   } finally {
     await server.close();
@@ -313,6 +315,7 @@ test("test_stop_during_the_turn_a_late_steer_became_gives_it_back_unread", async
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: true,
       back: [{ id: "late", text: "late" }],
+      follow: [],
     });
     await idle();
     assert.deepEqual(await live("delivered"), []);
@@ -337,6 +340,7 @@ test("test_stop_after_the_model_read_the_carried_steers_does_not_give_them_back"
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: true,
       back: [], // work already done is not sent back to be sent again
+      follow: [],
     });
     await idle();
     assert.deepEqual(await live("delivered"), []); // and not said twice

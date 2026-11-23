@@ -1,11 +1,12 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
+import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { isDir, type Json, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
 import { chatSource } from "../../uilog.ts";
-import type { Chat, JobsBody, StatusBody } from "../../wire.ts";
+import type { Chat, JobsBody, QueuedMsg, StatusBody } from "../../wire.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
 import { type Project, steer } from "../project.ts";
 import type { Server } from "../projects.ts";
@@ -118,11 +119,19 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
       images,
     };
     if (kind === "follow_up") {
-      // after the running turn, which holds the chat's lock; the calls that wait stay up
-      p.channel.human(chat, text, false, undefined, images.length, id);
-      p.lobby.say(text, { ...base, follow: true });
+      // after the running turn: the queue keeps it (and sends it at once when none runs)
+      p.queue.add(chat, {
+        id: id === "" ? randomUUID() : id,
+        text,
+        images,
+        model: base.model,
+        effort: base.effort,
+      });
     } else {
-      steer(p, chat, text, { ...base, ...(id === "" ? {} : { id }) }); // the running turn reads it, else it is a turn
+      // the running turn reads it, else it is a turn of its own, and a paused queue runs again
+      if (steer(p, chat, text, { ...base, ...(id === "" ? {} : { id }) }) !== null) {
+        p.queue.resume(chat);
+      }
     }
     sendJson(res, { ok: true });
   }
@@ -165,13 +174,35 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
 
   /**
    * Stop: abort every turn of the chat, the running one and those waiting in line. `back`: the
-   * steers the developer was not reported to have read, for the human to have again.
+   * steers the developer was not reported to have read, for the human to have again; `follow`:
+   * the follow-ups still queued (drained first: the `stopped` end must find the queue empty).
    */
   async function stop(req: Req, res: ServerResponse): Promise<void> {
-    const { lobby } = cur(req);
+    const { lobby, queue } = cur(req);
     const chat = chatOf(await req.json());
     const back = lobby.unread(chat); // before the abort, which would lose them
-    sendJson(res, { stopped: lobby.stop(chat), back });
+    const follow: QueuedMsg[] = queue
+      .drain(chat)
+      .map(({ id, text, images }) => ({ id, text, images }));
+    sendJson(res, { stopped: lobby.stop(chat), back, follow });
+  }
+
+  /** Every chat's follow-up queue. */
+  async function queues(req: Req, res: ServerResponse): Promise<void> {
+    sendJson(res, cur(req).queue.all());
+  }
+
+  /** Send next: the chat's queue runs again, its first card goes now when no turn runs. */
+  async function queueNext(req: Req, res: ServerResponse): Promise<void> {
+    cur(req).queue.next(chatOf(await req.json()));
+    sendJson(res, { ok: true });
+  }
+
+  /** A card, whole, out of the queue (Edit, Delete, Alt+Up, Steer now): null when it was sent or taken already. */
+  async function queueTake(req: Req, res: ServerResponse): Promise<void> {
+    const body = await req.json();
+    const item = cur(req).queue.take(chatOf(body), field(body, "id"));
+    sendJson(res, { item: item && { id: item.id, text: item.text, images: item.images } });
   }
 
   /** Take a steer back before it reached the developer: `removed` is false when it already has. */
@@ -192,6 +223,9 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     [["POST"], /^\/api\/lobby$/, say],
     [["POST"], /^\/api\/lobby\/stop$/, stop],
     [["POST"], /^\/api\/lobby\/withdraw$/, withdraw],
+    [["GET"], /^\/api\/queues$/, queues],
+    [["POST"], /^\/api\/queue\/next$/, queueNext],
+    [["POST"], /^\/api\/queue\/take$/, queueTake],
     [["GET"], /^\/api\/chats$/, chatList],
     [["GET"], /^\/api\/files$/, files],
     [["GET"], /^\/api\/jobs$/, jobs],

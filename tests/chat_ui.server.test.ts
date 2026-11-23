@@ -252,6 +252,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
       stopped: false,
       back: [],
+      follow: [],
     });
     await post("/api/lobby", { text: "hang", chat: "web:1" });
     await brain.began.wait();
@@ -261,6 +262,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
       stopped: true,
       back: [],
+      follow: [],
     });
     await project.orch.waitIdle();
     assert.equal((await row())?.running, false);
@@ -304,7 +306,7 @@ test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_ot
     assert.equal(await status({ text: "x", chat, images: [big] }), 413);
     assert.equal(brain.requests.length, 0); // none of them reached an agent
 
-    // the developer is at work: an image steers like text; a follow-up is the next turn
+    // the developer is at work: an image steers like text; a follow-up waits in the queue
     assert.equal(await status({ text: "hang", chat }), 200);
     await brain.began.wait();
     assert.equal(await status({ text: "look", chat, images: [PNG, PNG, PNG, PNG] }), 200);
@@ -315,15 +317,18 @@ test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_ot
     const said = (text: string) => human.find((m) => m.text === text);
     assert.equal(said("look")?.told, true);
     assert.equal(said("look")?.images, 4); // the bubble shows how many came with the text
-    assert.equal(said("later")?.told, undefined);
-    assert.equal(said("later")?.images, 1);
+    assert.equal(said("later"), undefined); // the server writes its line when it sends it
     assert.equal(said("hang")?.images, undefined); // none: no field
     assert.equal(project.lobby.running(chat), true);
     const stopped = (await (await post("/api/lobby/stop", { chat })).json()) as Json;
-    assert.equal(stopped.stopped, true); // both turns of the chat; the steer comes back
+    assert.equal(stopped.stopped, true); // both turns of the chat; the steer comes back, so does the follow-up
     assert.deepEqual(
       (stopped.back as Json[]).map((b) => b.text),
       ["look"],
+    );
+    assert.deepEqual(
+      (stopped.follow as Json[]).map((f) => [f.text, (f.images as Json[]).length]),
+      [["later", 1]],
     );
     await project.orch.waitIdle();
     assert.ok(!brain.requests.some((r) => ["look", "later"].includes(r.instruction)));

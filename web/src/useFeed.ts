@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyBatch, isNote, loadHistory, resets, withHistory } from "./feed";
-import { abort, applyTurns, begin, NO_TURNS, resync, seed, type Turns } from "./dock";
+import { abort, applyQueue, applyTurns, begin, NO_TURNS, resync, seed, type Turns } from "./dock";
 import { applyJob, type Checks, seedJobs } from "./jobrows";
 import { call } from "./api";
 import { applyAsks, fetchAsks, touchesAsks } from "./asks";
@@ -11,6 +11,7 @@ import type {
   Connections,
   FeatureSummary,
   JobsBody,
+  QueueView,
   RateLimit,
   StatusBody,
 } from "../../src/wire.ts";
@@ -27,7 +28,9 @@ import { FEEDS, type Me } from "./types";
  *  no lines of any transcript; `GET /api/chats` for the chats it has not spoken of, and again after the stream
  *  reconnects); `begin` says a chat starts a turn before the server does, `abort` takes it back when the send failed.
  *  `checkJobs` are the harness's own jobs (its checks), the latest `job` message of each (no line of any transcript;
- *  `GET /api/jobs` at the start, and again after the stream reconnects). */
+ *  `GET /api/jobs` at the start, and again after the stream reconnects). `queues` are the server's follow-up queues, one
+ *  per chat that has cards (the stream's `queue` messages, no line of any transcript; `GET /api/queues` at the start and
+ *  again after the stream reconnects). */
 export function useFeed(status: StatusBody | null) {
   const [features, setFeatures] = useState<FeatureSummary[]>([]);
   const [msgs, setMsgs] = useState<ChannelMsg[]>([]);
@@ -43,6 +46,7 @@ export function useFeed(status: StatusBody | null) {
   const [marks, setMarks] = useState<Marks>(NO_MARKS);
   const markBack = useCallback((ids: readonly string[]) => setMarks((p) => withBack(p, ids)), []);
   const [checks, setChecks] = useState<Checks>({});
+  const [queues, setQueues] = useState<Record<string, QueueView>>({});
   const turnsRef = useRef<Turns>(NO_TURNS);
   const [turns, setTurnsState] = useState<Turns>(NO_TURNS);
   const setTurns = useCallback((fn: (t: Turns) => Turns) => {
@@ -76,6 +80,10 @@ export function useFeed(status: StatusBody | null) {
   const refreshJobs = useCallback(async (replace: boolean) => {
     const r = await call<JobsBody>("/api/jobs");
     if (r.ok) setChecks((p) => seedJobs(p, r.body.jobs, replace));
+  }, []);
+  const refreshQueues = useCallback(async () => {
+    const r = await call<Record<string, QueueView>>("/api/queues");
+    if (r.ok) setQueues(r.body);
   }, []);
   const loadConns = useCallback(async () => {
     const r = await call<Connections>("/api/connections");
@@ -115,6 +123,7 @@ export function useFeed(status: StatusBody | null) {
     refreshChats();
     refreshJobs(false);
     refreshAsks();
+    refreshQueues();
     loadConns();
     let chatTimer = 0;
     const es = new EventSource("/api/stream"); // auto-reconnects natively
@@ -127,6 +136,7 @@ export function useFeed(status: StatusBody | null) {
       }
       refreshJobs(true);
       refreshAsks();
+      refreshQueues();
       const r = await call<Chat[]>("/api/chats");
       if (!r.ok) return;
       setChats(r.body);
@@ -161,6 +171,8 @@ export function useFeed(status: StatusBody | null) {
       if (m.type === "connections") return void loadConns();
       // `job`: a check's progress; it is no line of any transcript, the jobs panel reads it
       if (m.type === "job") return void setChecks((p) => applyJob(p, m, Date.now() / 1000));
+      // `queue`: a chat's follow-ups changed; it is no line of any transcript, the dock reads it
+      if (m.type === "queue") return void setQueues((p) => applyQueue(p, m));
       // `delivered`: the developer read a steer; it is no line of any transcript, the card and the line's note read it
       if (m.type === "delivered") return void setMarks((p) => markRead(p, m.client));
       // A human line the server did not tell to the developer became a turn of its own: no `delivered` follows, so its
@@ -191,7 +203,7 @@ export function useFeed(status: StatusBody | null) {
       cancelAnimationFrame(raf);
       clearTimeout(chatTimer);
     };
-  }, [refresh, refreshChats, refreshJobs, refreshAsks, loadConns, setTurns]);
+  }, [refresh, refreshChats, refreshJobs, refreshAsks, refreshQueues, loadConns, setTurns]);
 
   return {
     features,
@@ -202,6 +214,7 @@ export function useFeed(status: StatusBody | null) {
     chats,
     conns,
     checkJobs,
+    queues,
     turns,
     startTurn,
     abortTurn,

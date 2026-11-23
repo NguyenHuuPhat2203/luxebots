@@ -1,89 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { QueuedMsg, QueueView } from "../../src/wire.ts";
 import {
-  afterEnd,
-  claim,
   dropRead,
   dropSteer,
   EMPTY_QUEUE,
   type Ended,
-  enqueue,
+  endSteers,
   giveBack,
-  loadQueues,
   PAUSE_TEXT,
-  type Pic,
-  pull,
   type Queue as QueueState,
   type Queued,
   reached,
-  release,
-  remove,
-  restore,
-  resume,
-  saveQueue,
-  sendNext,
   sendSteer,
+  shownQueue,
   taking,
 } from "./dock";
 import Icon from "./Icon";
 import type { Marks } from "./steer";
 
-/** What a card is sent as. */
-export type Out = {
-  text: string;
-  images: Pic[];
-  chat: string;
-  kind: "follow_up" | "steer";
-  id: string;
-};
-
-/** The per-chat queues of messages typed while an agent worked. Every chat keeps its own, stored in `localStorage`
- *  (see `saveQueue`), so a queue sends on whichever chat's turn ends, open or not. `send` delivers a card (a follow-up
- *  here, a steer for `steer` and `promote`); `ended` says how each chat's last turn ended (`Turns.ended`), and a new end
- *  sends the chat's first follow-up or pauses its queue; `marks` says which steers the developer read, and their cards
- *  go. State changes go through `change`, which reads the latest queue from a ref, so two events in one frame never act on a
- *  stale one, and a follow-up is sent once (`claim` also keeps a second tab from sending it). */
+/** The queues of messages typed while an agent worked. The follow-ups are the server's (`views`: one per chat, the same in
+ *  every tab; it sends each when a turn ends and pauses on a stop, a failure or a restart). The steers are this tab's: each
+ *  chat keeps the ones on their way into the running turn, until `marks` says the developer read them or the turn that
+ *  ended (`ended`, `Turns.ended`) stopped or failed. State changes go through `change`, which reads the latest queue from a
+ *  ref, so two events in one frame never act on a stale one. */
 export function useQueues(
-  send: (out: Out) => Promise<boolean>, // whether the server took it
+  views: Readonly<Record<string, QueueView>>,
   ended: Readonly<Record<string, { ended: Ended; n: number }>>,
   marks: Marks,
 ) {
-  const [queues, setQueues] = useState(() => loadQueues(localStorage));
-  const ref = useRef(queues);
-  const sender = useRef(send);
-  sender.current = send;
+  const [local, setLocal] = useState<Record<string, QueueState>>({});
+  const ref = useRef(local);
+  const seen = useRef(views);
+  seen.current = views;
   const change = useCallback(<T,>(chat: string, fn: (q: QueueState) => [QueueState, T]): T => {
     const [next, out] = fn(ref.current[chat] ?? EMPTY_QUEUE);
     ref.current = { ...ref.current, [chat]: next };
-    setQueues(ref.current);
-    saveQueue(localStorage, chat, next);
+    setLocal(ref.current);
     return out;
   }, []);
-  // A follow-up the server refuses goes back first, and its queue waits for the human (the page has said why).
-  const fire = useCallback(
-    (chat: string, item?: Queued) => {
-      if (!item || !claim(localStorage, item.id)) return;
-      sender.current({ ...item, chat, kind: "follow_up" }).then((ok) => {
-        if (ok) return;
-        release(localStorage, item.id);
-        change(chat, (q) => [restore(q, item), 0]);
-      });
-    },
-    [change],
-  );
   const handled = useRef<Record<string, number>>({});
   useEffect(() => {
     for (const [chat, e] of Object.entries(ended)) {
       if ((handled.current[chat] ?? 0) >= e.n) continue;
       handled.current[chat] = e.n;
-      fire(
-        chat,
-        change(chat, (q) => {
-          const after = afterEnd(q, e.ended);
-          return [after.queue, after.send ?? undefined];
-        }),
-      );
+      change(chat, (q) => [endSteers(q, e.ended), 0]);
     }
-  }, [ended, change, fire]);
+  }, [ended, change]);
   // The developer read a steer: its card goes.
   useEffect(() => {
     for (const chat of Object.keys(ref.current)) {
@@ -94,50 +56,29 @@ export function useQueues(
     }
   }, [marks, change]);
   return {
-    queues,
-    /** What the open chat's queue holds now (not the render's copy): Stop reads it before it asks the server. */
-    now: (chat: string) => ref.current[chat] ?? EMPTY_QUEUE,
-    /** A follow-up goes last. */
-    add: (chat: string, text: string, images: Pic[]) =>
-      change(chat, (q) => [enqueue(q, { id: crypto.randomUUID(), text, images }), 0]),
+    /** What the chat's dock shows. */
+    of: (chat: string) => shownQueue(local[chat], views[chat]),
+    /** What the chat's queue holds now (not the render's copy): Stop reads it before it asks the server. */
+    now: (chat: string) => shownQueue(ref.current[chat], seen.current[chat]),
     /** A steer was sent (the caller does it): its card shows until the developer reads it. */
     steer: (chat: string, item: Queued) => change(chat, (q) => [sendSteer(q, item), 0]),
-    /** The follow-up becomes a steer, and the queue runs again; the caller sends it. */
-    promote: (chat: string, id: string) =>
-      change(chat, (q) => {
-        const [item, rest] = pull(q, id);
-        return [item ? sendSteer(resume(rest), item) : rest, item];
-      }),
     /** A steer left: the server refused it, or it was taken back. */
     dropSteer: (chat: string, id: string) => change(chat, (q) => [dropSteer(q, id), 0]),
     /** A withdraw found the steer with the developer already. */
     reached: (chat: string, id: string) => change(chat, (q) => [reached(q, id), 0]),
     /** A withdraw of the steer is on its way (`on`), or it got no answer. */
     taking: (chat: string, id: string, on: boolean) => change(chat, (q) => [taking(q, id, on), 0]),
-    /** The follow-up leaves the queue; it is returned to go back to the composer. */
-    take: (chat: string, id: string) =>
+    /** Stop gave messages back: the steers of `back` leave the queue, and every message is returned for the composer. */
+    giveBack: (
+      chat: string,
+      snap: QueueState,
+      back: readonly { id: string; text: string }[],
+      follow: readonly QueuedMsg[],
+    ) =>
       change(chat, (q) => {
-        const [item, rest] = pull(q, id);
-        return [rest, item];
-      }),
-    drop: (chat: string, id: string) => change(chat, (q) => [remove(q, id), 0]),
-    /** Stop gave steers back: they and every follow-up leave the queue, and are returned for the composer. */
-    giveBack: (chat: string, snap: QueueState, back: readonly { id: string; text: string }[]) =>
-      change(chat, (q) => {
-        const out = giveBack(q, snap, back);
+        const out = giveBack(q, snap, back, follow);
         return [out.queue, out.drafts];
       }),
-    /** The first follow-up goes now, or, while the chat's turn runs, waits for that turn's end; the queue runs again. */
-    next: (chat: string, busy: boolean) =>
-      fire(
-        chat,
-        change(chat, (q) => {
-          const { queue, send } = sendNext(q, busy);
-          return [queue, send ?? undefined];
-        }),
-      ),
-    /** The human sent a line of their own: a paused queue runs again. */
-    resume: (chat: string) => change(chat, (q) => [resume(q), 0]),
   };
 }
 
@@ -153,13 +94,13 @@ export default function Queue(p: {
 }) {
   const { follow, steer, paused } = p.queue;
   if (!follow.length && !steer.length) return null;
-  const body = (m: Queued) => (
+  const body = (text: string, images: number) => (
     <>
-      <span className="queue-text">{m.text || "(images only)"}</span>
-      {m.images.length > 0 && (
+      <span className="queue-text">{text || "(images only)"}</span>
+      {images > 0 && (
         <span className="queue-images">
           <Icon name="image" />
-          {m.images.length}
+          {images}
         </span>
       )}
     </>
@@ -183,7 +124,7 @@ export default function Queue(p: {
       <ul>
         {steer.map((m) => (
           <li key={m.id} className="steer">
-            {body(m)}
+            {body(m.text, m.images.length)}
             <span className="queue-tag">
               {m.reached ? "with the developer" : "waiting for the developer"}
             </span>
@@ -205,7 +146,7 @@ export default function Queue(p: {
         ))}
         {follow.map((m) => (
           <li key={m.id}>
-            {body(m)}
+            {body(m.text, m.images)}
             <span className="queue-tag">after this turn</span>
             <button
               type="button"

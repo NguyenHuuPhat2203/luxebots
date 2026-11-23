@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, Chat } from "../src/wire.ts";
+import type { ChannelMsg, Chat, QueueCard, QueueView } from "../src/wire.ts";
 import { lobbyBody } from "../web/src/api.ts";
 import {
   abort,
-  afterEnd,
+  applyQueue,
   applyTurns,
   begin,
-  claim,
   clock,
   contextOf,
   contextPct,
@@ -15,30 +14,23 @@ import {
   dropRead,
   dropSteer,
   EMPTY_QUEUE,
-  enqueue,
+  endSteers,
   gather,
   giveBack,
   lastQueued,
   latestTodos,
-  loadQueues,
   money,
   NO_TURNS,
-  pull,
   type Queue,
   type Queued,
+  queuedOf,
   reached,
-  readItems,
-  release,
-  remove,
   repoName,
-  restore,
-  resume,
   resync,
-  saveQueue,
   seed,
-  sendNext,
   sendSteer,
   sentLines,
+  shownQueue,
   showProgress,
   taking,
   tokens,
@@ -50,11 +42,8 @@ const card = (id: string, text = id, images: Queued["images"] = []): Queued => (
   text,
   images,
 });
-const queue = (...ids: string[]): Queue => ({
-  follow: ids.map((i) => card(i)),
-  steer: [],
-  paused: null,
-});
+/** A follow-up card of the server's queue. */
+const cardOf = (id: string, text = id, images = 0): QueueCard => ({ id, text, images });
 const turn = (
   chat: string,
   running: boolean,
@@ -75,23 +64,6 @@ const chat = (id: string, running: boolean): Chat => ({
 });
 const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
   ({ type: "trace", feature_id: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
-
-/** A Storage that holds strings in a Map; `full` makes every write throw, as a full quota does. */
-function store(initial: Record<string, string> = {}, full = false) {
-  const m = new Map(Object.entries(initial));
-  return {
-    get length() {
-      return m.size;
-    },
-    key: (i: number) => [...m.keys()][i] ?? null,
-    getItem: (k: string) => m.get(k) ?? null,
-    setItem(k: string, v: string) {
-      if (full) throw new DOMException("full", "QuotaExceededError");
-      m.set(k, v);
-    },
-    removeItem: (k: string) => void m.delete(k),
-  };
-}
 
 test("test_turn_messages_mark_a_chat_running_and_keep_how_its_last_turn_ended", () => {
   let t = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
@@ -127,101 +99,6 @@ test("test_a_reconnect_takes_the_servers_list_and_ends_the_chats_that_stopped_un
   assert.deepEqual([...r.running].sort(), ["b", "c"]);
   assert.deepEqual(r.ended.a, { ended: "failed", n: 1 });
   assert.equal(r.ended.b, undefined);
-});
-
-test("test_enqueue_adds_last_and_remove_and_pull_take_a_card_out", () => {
-  const q = enqueue(queue("a", "b"), card("c"));
-  assert.deepEqual(
-    q.follow.map((i) => i.id),
-    ["a", "b", "c"],
-  );
-  const [got, rest] = pull(q, "b");
-  assert.equal(got?.id, "b");
-  assert.deepEqual(
-    rest.follow.map((i) => i.id),
-    ["a", "c"],
-  );
-  assert.equal(pull(q, "zz")[0], undefined);
-  assert.deepEqual(remove(q, "a").follow.length, 2);
-});
-
-test("test_a_turn_that_is_done_sends_the_first_card_once_and_the_rest_wait", () => {
-  const first = afterEnd(queue("a", "b"), "done");
-  assert.equal(first.send?.id, "a");
-  assert.deepEqual(
-    first.queue.follow.map((i) => i.id),
-    ["b"],
-  );
-  assert.equal(first.queue.paused, null);
-  const second = afterEnd(first.queue, "done"); // the next end sends the next card
-  assert.equal(second.send?.id, "b");
-  assert.equal(afterEnd(second.queue, "done").send, null);
-});
-
-test("test_a_turn_that_stopped_or_failed_pauses_the_queue_and_sends_nothing", () => {
-  for (const how of ["stopped", "failed"] as const) {
-    const out = afterEnd(queue("a"), how);
-    assert.equal(out.send, null);
-    assert.equal(out.queue.paused, how);
-    assert.equal(out.queue.follow.length, 1);
-    // paused: a turn that ends well does not send either, until the human acts
-    assert.equal(afterEnd(out.queue, "done").send, null);
-    const [item, rest] = pull(out.queue, "a");
-    assert.equal(item?.id, "a");
-    assert.equal(rest.paused, null); // an empty queue waits for nothing
-    assert.equal(afterEnd(resume(out.queue), "done").send?.id, "a");
-  }
-  assert.equal(afterEnd(EMPTY_QUEUE, "stopped").queue.paused, null);
-});
-
-test("test_a_paused_queue_stays_paused_while_a_card_is_added", () => {
-  const q = enqueue(afterEnd(queue("a"), "stopped").queue, card("b"));
-  assert.equal(q.paused, "stopped");
-});
-
-test("test_stored_cards_are_read_back_and_what_is_not_a_card_is_dropped", () => {
-  const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
-  const raw = JSON.stringify([
-    card("a", "hi", [img]),
-    { id: 3 },
-    "x",
-    { id: "b", text: "t", images: [1, img] },
-  ]);
-  assert.deepEqual(
-    readItems(raw).map((i) => [i.id, i.images.length]),
-    [
-      ["a", 1],
-      ["b", 1],
-    ],
-  );
-  assert.deepEqual(readItems("{broken"), []);
-  assert.deepEqual(readItems(null), []);
-  assert.deepEqual(readItems('{"a":1}'), []);
-});
-
-test("test_saved_queues_load_for_every_chat_and_wait_for_the_human", () => {
-  const s = store({ other: "1" });
-  saveQueue(s, "", queue("a"));
-  saveQueue(s, "web:1f", queue("b", "c"));
-  saveQueue(s, "web:2e", queue("d"));
-  saveQueue(s, "web:2e", EMPTY_QUEUE); // an empty queue is removed
-  const loaded = loadQueues(s);
-  assert.deepEqual(Object.keys(loaded).sort(), ["", "web:1f"]);
-  assert.equal(loaded["web:1f"].follow.length, 2);
-  assert.equal(loaded["web:1f"].paused, "reload");
-});
-
-test("test_a_full_store_is_no_error", () => {
-  assert.doesNotThrow(() => saveQueue(store({}, true), "x", queue("a")));
-});
-
-test("test_a_card_is_claimed_by_one_tab_and_old_claims_are_swept", () => {
-  const s = store();
-  assert.equal(claim(s, "a", 1000), true);
-  assert.equal(claim(s, "a", 2000), false); // the other tab came second
-  assert.equal(claim(s, "b", 1000 + 61_000), true);
-  assert.equal(s.getItem("queue-sent:a"), null); // swept
-  assert.equal(claim(store({}, true), "a"), true); // an unwritable store cannot coordinate: send
 });
 
 test("test_the_lines_sent_in_a_chat_oldest_first_without_a_line_twice_in_a_row", () => {
@@ -327,61 +204,20 @@ test("test_a_line_goes_to_the_lobby_with_its_images_and_without_their_names", ()
   ]);
 });
 
-test("test_a_card_the_server_refused_goes_back_first_and_the_queue_waits", () => {
-  const [item, rest] = pull(queue("a", "b"), "a");
-  const back = restore(rest, item as Queued);
-  assert.deepEqual(
-    back.follow.map((i) => i.id),
-    ["a", "b"],
-  );
-  assert.equal(back.paused, "refused");
-  assert.equal(afterEnd(back, "done").send, null); // a turn that ends does not send it on its own
-  assert.equal(restore(EMPTY_QUEUE, card("x")).follow.length, 1);
-});
+const steers = (...ids: string[]): Queue =>
+  ids.reduce((q, id) => sendSteer(q, card(id)), EMPTY_QUEUE);
+/** The id Alt+Up takes back when only steers are left. */
+const steerOf = (q: Queue) => {
+  const last = lastQueued(q);
+  return last?.kind === "steer" ? last.item.id : null;
+};
 
-test("test_a_refused_card_may_be_sent_again_once_its_claim_is_released", () => {
-  const s = store();
-  assert.equal(claim(s, "a"), true);
-  assert.equal(claim(s, "a"), false);
-  release(s, "a");
-  assert.equal(claim(s, "a"), true);
-  assert.doesNotThrow(() => release(store({}, true), "a"));
-});
-
-test("test_send_next_sends_the_first_card_when_idle_and_only_resumes_while_the_turn_runs", () => {
-  const paused = afterEnd(queue("a", "b"), "stopped").queue;
-  const idle = sendNext(paused, false);
-  assert.equal(idle.send?.id, "a");
-  assert.deepEqual(
-    idle.queue.follow.map((i) => i.id),
-    ["b"],
-  );
-  assert.equal(idle.queue.paused, null);
-  const busy = sendNext(paused, true);
-  assert.equal(busy.send, null); // never told into the running turn
-  assert.equal(busy.queue.follow.length, 2);
-  assert.equal(busy.queue.paused, null);
-  assert.equal(afterEnd(busy.queue, "done").send?.id, "a"); // it goes when that turn ends
-  assert.equal(sendNext(EMPTY_QUEUE, false).send, null);
-});
-
-const steers = (...ids: string[]): Queue => ids.reduce((q, id) => sendSteer(q, card(id)), queue());
-
-test("test_a_steer_card_shows_until_the_developer_read_it_and_is_not_stored", () => {
-  const q = sendSteer(queue("f"), card("s1"));
+test("test_a_steer_card_shows_until_the_developer_read_it", () => {
+  const q = sendSteer(EMPTY_QUEUE, card("s1"));
   assert.deepEqual(
     q.steer.map((s) => [s.id, s.reached]),
     [["s1", false]],
   );
-  const s = store();
-  saveQueue(s, "c", q);
-  const kept = JSON.parse(s.getItem("queue:c") as string) as Queued[];
-  assert.deepEqual(
-    kept.map((i) => i.id),
-    ["f"],
-  ); // the follow-up only
-  saveQueue(s, "d", steers("s1")); // a steer alone leaves nothing to store
-  assert.equal(s.getItem("queue:d"), null);
   const read = dropRead(steers("s1", "s2"), (id) => id === "s1");
   assert.deepEqual(
     read.steer.map((x) => x.id),
@@ -395,45 +231,47 @@ test("test_a_steer_card_shows_until_the_developer_read_it_and_is_not_stored", ()
 });
 
 test("test_a_turn_that_ends_well_keeps_the_waiting_steers_and_one_that_stopped_or_failed_drops_them", () => {
-  const q = { ...steers("s1"), follow: [card("f")] };
-  const done = afterEnd(q, "done");
-  assert.equal(done.queue.steer.length, 1); // the server runs it as the next turn and says `delivered`
-  assert.equal(done.send?.id, "f");
+  const q = { ...steers("s1"), follow: [cardOf("f")], paused: null };
+  const done = endSteers(q, "done");
+  assert.equal(done.steer.length, 1); // the server runs it as the next turn and says `delivered`
   for (const how of ["stopped", "failed"] as const) {
-    const out = afterEnd(q, how);
-    assert.equal(out.queue.steer.length, 0);
-    assert.equal(out.queue.follow.length, 1);
-    assert.equal(out.queue.paused, how);
+    const out = endSteers(q, how);
+    assert.equal(out.steer.length, 0);
+    assert.equal(out.follow.length, 1); // the follow-ups are the server's: this does not touch them
   }
 });
 
 test("test_alt_up_takes_the_last_follow_up_first_then_the_last_steer_that_can_still_be_withdrawn", () => {
-  const q = { ...steers("s1", "s2"), follow: [card("f1"), card("f2")] };
-  assert.deepEqual(lastQueued(q), { kind: "follow", item: card("f2") });
-  const rest = remove(remove(q, "f2"), "f1");
-  assert.equal(lastQueued(rest)?.kind, "steer");
-  assert.equal(lastQueued(rest)?.item.id, "s2");
+  const q = { ...steers("s1", "s2"), follow: [cardOf("f1"), cardOf("f2")] };
+  assert.deepEqual(lastQueued(q), { kind: "follow", id: "f2" });
+  const rest = { ...q, follow: [] };
+  assert.equal(steerOf(rest), "s2");
   // a withdraw that found s2 with the developer: it stays, shown as reached, and Alt+Up goes to s1
   const reach = reached(rest, "s2");
   assert.equal(reach.steer[1].reached, true);
-  assert.equal(lastQueued(reach)?.item.id, "s1");
+  assert.equal(steerOf(reach), "s1");
   assert.equal(lastQueued(reached(reach, "s1")), null);
   assert.equal(lastQueued(EMPTY_QUEUE), null);
 });
 
-test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow_up", () => {
+test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow_up_whole", () => {
   const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
   const snap: Queue = {
-    follow: [card("f1"), card("f2", "later", [img])],
+    follow: [],
     steer: [
       { ...card("s1", "one", [img]), reached: false, taking: false },
       { ...card("s2", "two"), reached: false, taking: false },
     ],
     paused: null,
   };
-  // the server gave back only s1 (the developer read s2); the live queue lost its steers already (a turn end)
-  const live: Queue = { ...snap, steer: [], paused: "stopped" };
-  const out = giveBack(live, snap, [{ id: "s1", text: "one" }]);
+  // the server gave back only s1 (the developer read s2), and its follow-ups with their images
+  const wire = { media_type: "image/png", data: "AAAA" };
+  const follow = [
+    { id: "f1", text: "f1", images: [] },
+    { id: "f2", text: "later", images: [wire] },
+  ];
+  const live: Queue = { ...snap, steer: [] }; // the live queue lost its steers already (a turn end)
+  const out = giveBack(live, snap, [{ id: "s1", text: "one" }], follow);
   assert.deepEqual(
     out.drafts.map((d) => [d.id, d.text, d.images.length]),
     [
@@ -442,30 +280,77 @@ test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow
       ["f2", "later", 1],
     ],
   );
-  assert.equal(out.queue.follow.length, 0);
-  assert.equal(out.queue.paused, null);
-  // a follow-up typed while Stop was on its way stays queued
-  const typed = giveBack({ ...live, follow: [...live.follow, card("f3")] }, snap, []);
+  assert.deepEqual(gather(out.drafts), {
+    text: "one\n\nf1\n\nlater",
+    images: [img, { ...wire, name: "image" }],
+  });
+  // the steers of `back` leave the live queue; the others stay
   assert.deepEqual(
-    typed.queue.follow.map((f) => f.id),
-    ["f3"],
+    giveBack(snap, snap, [{ id: "s1", text: "one" }], []).queue.steer.map((s) => s.id),
+    ["s2"],
   );
-  assert.deepEqual(gather(out.drafts), { text: "one\n\nf1\n\nlater", images: [img, img] });
   // a steer the page does not know (it reloaded) still comes back, without images
-  assert.deepEqual(giveBack(EMPTY_QUEUE, EMPTY_QUEUE, [{ id: "x", text: "t" }]).drafts, [
+  assert.deepEqual(giveBack(EMPTY_QUEUE, EMPTY_QUEUE, [{ id: "x", text: "t" }], []).drafts, [
     { id: "x", text: "t", images: [] },
   ]);
 });
 
-test("test_a_queue_stored_before_steering_loads_as_follow_ups", () => {
-  const old = JSON.stringify([card("a", "first"), card("b", "second")]); // what `queue:<chat>` held
-  const loaded = loadQueues(store({ "queue:web:9": old }));
+test("test_the_tab_shows_the_servers_follow_ups_and_pause_with_its_own_steers", () => {
+  const view = { follow: [cardOf("f1"), cardOf("f2", "later", 2)], paused: "restart" } as const;
+  const own = steers("s1", "s2");
+  const shown = shownQueue(own, { follow: [...view.follow], paused: view.paused });
   assert.deepEqual(
-    loaded["web:9"].follow.map((i) => i.text),
-    ["first", "second"],
+    shown.follow.map((f) => [f.id, f.images]),
+    [
+      ["f1", 0],
+      ["f2", 2],
+    ],
   );
-  assert.deepEqual(loaded["web:9"].steer, []);
-  assert.equal(loaded["web:9"].paused, "reload");
+  assert.equal(shown.paused, "restart");
+  assert.deepEqual(
+    shown.steer.map((s) => s.id),
+    ["s1", "s2"],
+  ); // the steers are this tab's, whatever the server says
+  // another tab sees the same follow-ups and none of these steers
+  const other = shownQueue(undefined, { follow: [...view.follow], paused: view.paused });
+  assert.deepEqual(other.follow, shown.follow);
+  assert.deepEqual(other.steer, []);
+  // a chat the server holds nothing for shows an empty queue that waits for nothing
+  assert.deepEqual(shownQueue(undefined, undefined), EMPTY_QUEUE);
+});
+
+test("test_a_queue_message_replaces_that_chats_view_and_an_empty_one_removes_it", () => {
+  const msg = (chat: string, ids: string[], paused: QueueView["paused"] = null) =>
+    ({
+      type: "queue",
+      feature_id: chat,
+      follow: ids.map((i) => cardOf(i)),
+      paused,
+    }) as Extract<ChannelMsg, { type: "queue" }>;
+  let views = applyQueue({}, msg("a", ["x", "y"], "stopped"));
+  views = applyQueue(views, msg("b", ["z"]));
+  assert.deepEqual(Object.keys(views).sort(), ["a", "b"]);
+  assert.equal(views.a.paused, "stopped");
+  views = applyQueue(views, msg("a", ["y"])); // the next message replaces the view
+  assert.deepEqual(
+    views.a.follow.map((f) => f.id),
+    ["y"],
+  );
+  assert.equal(views.a.paused, null);
+  views = applyQueue(views, msg("a", [])); // an emptied queue is none
+  assert.deepEqual(Object.keys(views), ["b"]);
+});
+
+test("test_a_follow_up_taken_from_the_server_comes_whole_with_its_images", () => {
+  const wire = { media_type: "image/png", data: "AAAA" };
+  assert.deepEqual(queuedOf({ id: "f", text: "later", images: [wire, wire] }), {
+    id: "f",
+    text: "later",
+    images: [
+      { ...wire, name: "image" },
+      { ...wire, name: "image" },
+    ],
+  });
 });
 
 test("test_a_line_goes_to_the_lobby_as_a_steer_or_a_follow_up_with_its_id", () => {
@@ -485,9 +370,9 @@ test("test_a_line_goes_to_the_lobby_as_a_steer_or_a_follow_up_with_its_id", () =
 test("test_a_steer_being_taken_back_is_skipped_by_a_second_alt_up_until_the_request_fails", () => {
   const q = steers("s1", "s2");
   const taken = taking(q, "s2", true);
-  assert.equal(lastQueued(taken)?.item.id, "s1"); // not s2 again: its withdraw is on its way
+  assert.equal(steerOf(taken), "s1"); // not s2 again: its withdraw is on its way
   assert.equal(lastQueued(taking(taken, "s1", true)), null);
-  assert.equal(lastQueued(taking(taken, "s2", false))?.item.id, "s2"); // no answer: it can be tried again
+  assert.equal(steerOf(taking(taken, "s2", false)), "s2"); // no answer: it can be tried again
   const found = reached(taken, "s2"); // the withdraw found it with the developer
   assert.deepEqual(
     found.steer.map((s) => [s.reached, s.taking]),
