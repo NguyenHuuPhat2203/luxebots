@@ -34,6 +34,25 @@ test("test_undo_puts_back_what_the_task_wrote_and_leaves_what_changed_after_it",
   assert.deepEqual(kept.restore(), { put: [], left: [] });
 });
 
+test("test_a_rejected_new_file_takes_the_folders_it_left_empty_and_no_other", () => {
+  const tmp = tmpDir();
+  const repo = path.join(tmp, "repo");
+  mkdirSync(path.join(repo, "gen", "deep"), { recursive: true });
+  mkdirSync(path.join(repo, "src"));
+  write(path.join(repo, "src", "old.ts"), "old\n");
+  const kept = new Undo(path.join(tmp, "undo"), repo);
+  kept.keep(path.join(repo, "gen", "deep", "new.txt"), null); // a shell command made it, and its folders
+  kept.keep(path.join(repo, "src", "made.ts"), null);
+  write(path.join(repo, "gen", "deep", "new.txt"), "new\n");
+  write(path.join(repo, "src", "made.ts"), "made\n");
+  kept.seal();
+
+  assert.deepEqual([...kept.restore().put].sort(), ["gen/deep/new.txt", "src/made.ts"]);
+  assert.ok(!existsSync(path.join(repo, "gen"))); // left empty by the Reject: gone
+  assert.equal(read(path.join(repo, "src", "old.ts")), "old\n"); // a folder that holds a file stays
+  assert.ok(existsSync(repo)); // and the repo itself, always
+});
+
 test("test_signals_point_at_an_edited_test_a_silenced_check_and_check_config", () => {
   const tmp = tmpDir();
   const repo = path.join(tmp, "repo");

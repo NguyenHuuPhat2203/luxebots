@@ -6,7 +6,7 @@
  * happen; what a shell command changed is handed in once it ran, with the content from before
  * it (`shadow.ts`). What the change shows a reviewer is read from `diffs()` (`flow.signals`).
  */
-import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isFile, readJson, relativeTo, resolveReal, sha256Hex, splitLines } from "./compat.ts";
 import { type FileDiff, SequenceMatcher } from "./difflib.ts";
@@ -80,7 +80,8 @@ export class Undo {
 
   /**
    * Every kept file back as it was before the task -> `put`: put back; `left`: left as they
-   * are because they changed after the task's last run. The kept copies are dropped.
+   * are because they changed after the task's last run. A file the task made is removed, and so
+   * are the folders it leaves empty. The kept copies are dropped.
    */
   restore(): { put: string[]; left: string[] } {
     const put: string[] = [];
@@ -93,8 +94,10 @@ export class Undo {
         continue;
       }
       const p = path.join(this.cwd, rel);
-      if (f.before === null) unlinkSync(p);
-      else {
+      if (f.before === null) {
+        unlinkSync(p);
+        pruneEmpty(path.dirname(p), this.cwd);
+      } else {
         mkdirSync(path.dirname(p), { recursive: true }); // a shell command may have removed the folder
         writeFileSync(p, readFileSync(path.join(this.folder, "blobs", f.before)));
       }
@@ -159,5 +162,23 @@ export class Undo {
       out.push({ file: rel, removed, added });
     }
     return out;
+  }
+}
+
+/**
+ * `dir` and the folders above it, up to `root` (not included), removed while they are empty:
+ * what a task made for a new file goes with it. A folder that holds anything stops the walk.
+ */
+function pruneEmpty(dir: string, root: string): void {
+  for (
+    let d = dir;
+    relativeTo(root, d) !== null && relativeTo(root, d) !== ".";
+    d = path.dirname(d)
+  ) {
+    try {
+      rmdirSync(d);
+    } catch {
+      return; // not empty, or gone already
+    }
   }
 }

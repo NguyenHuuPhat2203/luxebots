@@ -174,12 +174,20 @@ function LogBody(p: Props) {
               );
             }
             if (m.type === "human") {
+              const pics = m.images ? (m.images === 1 ? "1 image" : `${m.images} images`) : "";
               return (
                 <div key={m.id ?? i} className="human" data-row={m.id}>
-                  <div className="bubble">{m.text}</div>
-                  {!!m.images && (
+                  {/* a message of images only shows its count in the bubble, not an empty bubble */}
+                  <div className="bubble">
+                    {m.text || (
+                      <>
+                        <Icon name="image" /> {pics}
+                      </>
+                    )}
+                  </div>
+                  {!!m.images && !!m.text && (
                     <div className="told">
-                      <Icon name="image" /> {m.images === 1 ? "1 image" : `${m.images} images`}
+                      <Icon name="image" /> {pics}
                     </div>
                   )}
                   {m.told && <div className="told">{steerNote(m, p.marks, p.waiting)}</div>}
