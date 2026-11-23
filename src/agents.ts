@@ -307,7 +307,8 @@ export abstract class Agent<T> {
 
   /**
    * `brain.run`, stopped with an AgentError once it shows no sign of work for `idleS`
-   * (the clock waits while `before_stop` runs: checks print nothing to it), or has run
+   * (the clock waits while `before_stop` runs: checks print nothing to it, and while a tool
+   * call waits for a human to approve it), or has run
    * for `runS`. The brain is stopped through the signal it is given; `signal` (the
    * caller's) stops it too.
    */
@@ -320,6 +321,7 @@ export abstract class Agent<T> {
     const start = now();
     let last = start;
     let busy = false;
+    let waiting = 0; // calls waiting for a human (`can_use_tool`)
 
     const seen = (ev: TraceEvent): void => {
       last = now();
@@ -338,6 +340,20 @@ export abstract class Agent<T> {
         }
       };
       request = { ...request, before_stop: checking };
+    }
+    const ask = request.can_use_tool;
+    if (ask !== null) {
+      // a call waits for a human, who may take hours: the run is not idle meanwhile (`runS` still caps it)
+      const asking: typeof ask = async (tool, input, s) => {
+        waiting += 1;
+        try {
+          return await ask(tool, input, s);
+        } finally {
+          waiting -= 1;
+          last = now();
+        }
+      };
+      request = { ...request, can_use_tool: asking };
     }
     const controller = new AbortController();
     const sig = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
@@ -368,8 +384,9 @@ export abstract class Agent<T> {
         if (finished) break;
         let why: string;
         if (t - start > this.runS) why = `still running after ${span(this.runS)}`;
-        else if (!busy && t - last > this.idleS) why = `no sign of work for ${span(this.idleS)}`;
-        else continue;
+        else if (!busy && waiting === 0 && t - last > this.idleS) {
+          why = `no sign of work for ${span(this.idleS)}`;
+        } else continue;
         throw this.failure(`${why}: stopped`);
       }
       return await run;

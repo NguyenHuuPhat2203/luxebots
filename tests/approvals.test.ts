@@ -4,7 +4,10 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { CanUseTool, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { AgentError, DeveloperAgent } from "../src/agents.ts";
+import { sleep } from "../src/aio.ts";
 import { Approvals } from "../src/approvals.ts";
+import { FakeBrain } from "../src/brain.ts";
 import { ClaudeBrain, MCP_PREFIX, type QueryFn } from "../src/claude.ts";
 import {
   APPROVALS,
@@ -12,8 +15,12 @@ import {
   type BrainRequest,
   needsApproval,
   newBrainRequest,
+  newBrainResult,
+  newTask,
+  type Trace,
   tierOf,
 } from "../src/domain.ts";
+import { InMemorySessionStore } from "../src/sessions.ts";
 import { Settings } from "../src/settings.ts";
 import type { ToolData } from "../src/wire.ts";
 import { tmpDir } from "./helpers.ts";
@@ -150,6 +157,61 @@ test("test_a_run_stopped_while_a_call_waits_withdraws_its_slip", async () => {
     await a.gate("c", "write")("Bash", { command: "b" }, late.signal),
     "the run was stopped",
   );
+});
+
+test("test_a_denial_that_says_the_run_was_stopped_is_still_a_denial_not_a_withdrawn_slip", async () => {
+  const h = host();
+  const a = new Approvals(h);
+  const call = a.gate("c", "write")("Bash", { command: "a" }, never);
+  a.answer("c", h.slips[0]?.key ?? "", { approved: false, reason: "the run was stopped" });
+  assert.equal(await call, "the run was stopped");
+  assert.deepEqual(h.log, ["slip c", "settle c false"]); // answered, so not `null` (withdrawn)
+});
+
+test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_it", async () => {
+  const tmp = tmpDir();
+
+  /** Makes one call that waits for a human, then answers. */
+  class Asking extends FakeBrain {
+    told: string | null | undefined;
+    constructor() {
+      super(newBrainResult({ session_id: "s", text: "done" }));
+    }
+    override async run(request: BrainRequest, _trace?: Trace, signal?: AbortSignal) {
+      this.told = await request.can_use_tool?.("Bash", { command: "ls" }, signal ?? never);
+      await sleep(100, signal); // the run goes on after the answer
+      return super.run(request);
+    }
+  }
+
+  const developer = (brain: Asking, a: Approvals, idleS: number, runS: number) =>
+    new DeveloperAgent(brain, new InMemorySessionStore(), {
+      skillsIn: tmp,
+      idleS,
+      runS,
+      approval: "write",
+      canUseTool: a.gate("c", "write"),
+    });
+  const task = newTask({ feature_id: "c", instruction: "go", cwd: tmp });
+
+  // waits 1 s for the human against an idle limit of 0.3 s
+  const h = host();
+  const a = new Approvals(h);
+  const brain = new Asking();
+  const run = developer(brain, a, 0.3, 30).run(task);
+  await sleep(1000);
+  assert.equal(a.asks().length, 1); // still waiting, and the run is still alive
+  a.answer("c", h.slips[0]?.key ?? "", { approved: true });
+  assert.equal((await run).output, "done");
+  assert.equal(brain.told, null);
+
+  // never answered: only the total limit can stop it
+  const b = new Approvals(host());
+  await assert.rejects(
+    developer(new Asking(), b, 0.3, 0.6).run(task),
+    (e) => e instanceof AgentError && /still running after 0\.6 s: stopped/.test(e.message),
+  );
+  b.denyAll("c", "end");
 });
 
 /** The options `ClaudeBrain` hands the SDK for `request`. */

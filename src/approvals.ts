@@ -28,8 +28,11 @@ interface Waiting {
   chat: string;
   tool: string;
   ask: AskMsg;
-  /** null lets the call run; a text denies it with that text */
-  settle: (verdict: string | null) => void;
+  /**
+   * null lets the call run; a text denies it with that text. `withdrawn`: the run stopped and
+   * nobody answered (the slip goes away).
+   */
+  settle: (verdict: string | null, withdrawn?: boolean) => void;
 }
 
 const SHOWN = 2000; // characters of a call's detail the slip carries
@@ -76,13 +79,13 @@ export class Approvals {
     };
     const text = `Allow ${tool}?\n${data.detail}`;
     const done = Promise.withResolvers<string | null>();
-    const settle = (verdict: string | null): void => {
+    const settle = (verdict: string | null, withdrawn = false): void => {
       if (!this.waiting.delete(key)) return;
       signal.removeEventListener("abort", stopped);
-      this.host.settle(chat, key, verdict === null ? true : verdict === STOPPED ? null : false);
+      this.host.settle(chat, key, withdrawn ? null : verdict === null);
       done.resolve(verdict);
     };
-    const stopped = (): void => settle(STOPPED);
+    const stopped = (): void => settle(STOPPED, true);
     const ask: AskMsg = {
       type: "ask",
       kind: "tool",
