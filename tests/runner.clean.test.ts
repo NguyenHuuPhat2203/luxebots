@@ -11,7 +11,7 @@ import {
   Role,
   type Trace,
 } from "../src/domain.ts";
-import { FILE, OLD_FILE } from "../src/flow.ts";
+import { FILE } from "../src/flow.ts";
 import { Graph } from "../src/memory.ts";
 import { AgentRunner, type RunnerDeps } from "../src/orchestrator/runner.ts";
 import { By, EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
@@ -177,8 +177,8 @@ class Writing extends FakeBrain {
 }
 
 test("test_a_change_that_edits_the_checks_file_gets_none_run_and_keeps_its_gate", async () => {
-  // The repo's own file, the one hrstcrew's repos have, and the same path written with backslashes.
-  for (const file of [FILE, OLD_FILE, FILE.replaceAll("/", "\\")]) {
+  // The repo's own file, and the same path written with backslashes.
+  for (const file of [FILE, FILE.replaceAll("/", "\\")]) {
     const brain = new Writing(result(CHANGE));
     brain.file = file;
     const { runner, signal, repo } = runnerOn(brain);

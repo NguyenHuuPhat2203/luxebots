@@ -18,7 +18,7 @@ run = ".venv/Scripts/python -m pytest -q"   # hoặc danh sách: ["npm", "test"]
 timeout = 300                               # giây, mặc định 300
 ```
 
-- Repo của hrstcrew chỉ có `<repo>/.hrstcrew/checks.toml`: luxebots đọc file đó khi không có `.luxebots/checks.toml` (chép sang đường mới khi muốn, không cần làm ngay).
+- Chỉ đọc `<repo>/.luxebots/checks.toml`. Repo chỉ có `<repo>/.hrstcrew/checks.toml` của hrstcrew thì không có check nào cho tới khi chép file sang `.luxebots/` (2026-11-24: luxebots không còn đọc file của hrstcrew, và sửa file đó cũng không còn giữ thay đổi ở cổng).
 - Dùng TOML; Node không có bộ đọc sẵn (hrstcrew dùng `tomllib`) nên `src/toml.ts` đọc đúng phần `checks.toml` dùng (xem [core.md](core.md)); kế hoạch cũ ghi `checks.yaml`.
 - Mã chia ba module: `src/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `ChangeGate`, `CheckResult`, `text`; `state.ts` chỉ import file này), `src/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
 - `checks.toml` sai thì báo bằng câu rõ, kèm tên file: `.luxebots/checks.toml: checks.tests: no run`, `staging: no run`, `staging: no url`; `timeout` của check và của staging phải là số (giây), sai thì `checks.tests.timeout: a number of seconds, not "5"` (TOML đã trả về số, không đổi chuỗi thành số).

@@ -50,7 +50,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
 - `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
-- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`, falls back to `.hrstcrew/checks.toml`); each check runs as a live job that reports `job` updates (`JobUpdate`).
+- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml` only; hrstcrew's `.hrstcrew/checks.toml` is never read); each check runs as a live job that reports `job` updates (`JobUpdate`).
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `mailbox.ts`: where mail comes from: `MailSource` (Outlook through Graph, Gmail, a mock one, an MCP server for Outlook), `Mail`, `Meeting`, `InboxError`; no service.
 - `mailboxes.ts`: `Mailboxes`, the inbox's registry: which mailboxes exist (at most one of each kind; the mock stands alone), each one's sign-in and source, whose mail it is.
@@ -87,7 +87,7 @@ Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `
 
 - Personal install: `node src/cli.ts --port 8765` (`npm start`). A VS Code chat works in the workspace it has open; anything else works in `workspaces/` under the folder the server starts in (git-ignored).
 - Company server: `node src/cli.ts serve`; add a user with `node src/cli.ts user add <name> [--admin]`.
-- Data from hrstcrew: `node src/cli.ts import <hrstcrew home>` (copies, never modifies the source); the folder is required unless `HRSTCREW_HOME` is set.
+- Data from hrstcrew: `node src/cli.ts import <hrstcrew home>` (copies, never modifies the source); the folder is always given (`HRSTCREW_HOME` is not read).
 
 ## Rules
 

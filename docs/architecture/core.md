@@ -196,7 +196,7 @@ Module mới so với hrstcrew:
 - `src/importer.ts` (tầng ngay trong `ui`): `importHome(source, target, { force })`.
 - `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `import`): `main(argv)` trả mã thoát, `UsageError` in cách dùng rồi thoát 2; `compose(parts)` dựng mọi thứ cả process dùng chung.
 
-**Lệnh `import`**: `node src/cli.ts import <hrstcrew home> [--force]` chép state của hrstcrew sang home của luxebots; nguồn chỉ được đọc. Nguồn bắt buộc: đường dẫn trên dòng lệnh, hoặc `HRSTCREW_HOME` nếu không gõ; không có cả hai thì in cách dùng và thoát 2 (không còn thư mục mặc định). Từ chối nếu đích đã có (trừ `--force`) hoặc nguồn trùng đích.
+**Lệnh `import`**: `node src/cli.ts import <hrstcrew home> [--force]` chép state của hrstcrew sang home của luxebots; nguồn chỉ được đọc. Nguồn bắt buộc gõ trên dòng lệnh; không có thì in cách dùng và thoát 2 (không đọc `HRSTCREW_HOME`, không có thư mục mặc định). Từ chối nếu đích đã có (trừ `--force`) hoặc nguồn trùng đích.
 
 - Chép: `settings.json`, `agents/`, `users.json`, `anthropic_api_key`, `session_costs.json`, `inbox.json` (dạng một hộp của hrstcrew, `source`/`client_id`/`tenant_id`/`owner` ở gốc, được inbox đọc thành `mailboxes` và ghi lại), `inbox-mock/` (hộp thư giả), `inbox.db` (kho thư của inbox, bản chụp `VACUUM INTO` như `events.db`: không có nó vòng đầu tóm tắt lại cả hộp thư và digest 09:00 có thể gửi hai lần; kho cũ chưa có cột `box` được inbox nâng lên khi mở); mỗi project, cả dưới `projects/` lẫn `users/<tên>/projects/<slug>/` của server công ty: `events.db` và `memory.db` (bản chụp bằng `VACUUM INTO` trên kết nối chỉ đọc, chờ khoá tối đa 5 giây, nên an toàn khi hrstcrew đang ghi), `sessions.json`, `links.json`, `routines.json`, `repo.txt`, `memory/`, `undo/`, `shots/`, `cwd/`; `claude/` trừ file có `credential` hoặc `token` trong tên.
 - Chép nhưng tắt: `telegram.json` (`on=false`; một bot chỉ poll từ một nơi).
@@ -224,7 +224,7 @@ Module mới so với hrstcrew:
   - hàng đợi follow-up là của server (`queue.ts`): một thẻ cho mỗi lượt kết thúc `done`, mọi tab thấy cùng hàng đợi, dừng khi lượt `stopped`/`failed` và sau khi khởi động lại; hrstcrew giữ hàng đợi trong trình duyệt. Xem [lobby-and-gates.md](lobby-and-gates.md) và [web-ui.md](web-ui.md);
   - tin chỉ có ảnh gửi được: route nhận khi có chữ hoặc ảnh, lobby bỏ qua router, model không nhận khối text rỗng, tiêu đề chat là `N image(s)` (cả app chat, xem [chat-apps.md](chat-apps.md));
   - thông báo của hệ điều hành: chuông có nút "Desktop alerts" (mặc định tắt) báo phiếu mới và lượt xong hay lỗi khi trang không được nhìn (`web/src/alerts.ts`). Xem [web-ui.md](web-ui.md).
-- `checks.toml` của repo đọc ở `<repo>/.luxebots/checks.toml`; repo chỉ có `<repo>/.hrstcrew/checks.toml` thì đọc file đó (và cổng change coi cả hai file là file cấu hình của lệnh kiểm). Chi tiết ở [harness-loop.md](harness-loop.md).
+- `checks.toml` của repo chỉ đọc ở `<repo>/.luxebots/checks.toml` (2026-11-24: bỏ việc đọc `<repo>/.hrstcrew/checks.toml` khi thiếu; repo của hrstcrew muốn có check thì chép file sang `.luxebots/`). Chi tiết ở [harness-loop.md](harness-loop.md).
 - `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`, như `asyncio.to_thread` của hrstcrew): git chạy lâu không chặn event loop.
 - Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
 - Mọi chỗ Python `sorted(Path…)` dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch so với hrstcrew.

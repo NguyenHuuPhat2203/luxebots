@@ -49,7 +49,7 @@ test("test_wrong_arguments_print_the_usage_and_exit_2", async () => {
     [["import"], /import needs the hrstcrew home/],
   ];
   for (const [argv, message] of cases) {
-    const r = await withEnv({ HRSTCREW_HOME: undefined }, () => run(...argv));
+    const r = await run(...argv);
     assert.equal(r.code, 2, argv.join(" "));
     assert.match(r.err, /^usage: luxebots/, argv.join(" "));
     assert.match(r.err, message, argv.join(" "));
@@ -63,7 +63,7 @@ test("test_help_prints_the_usage_and_exits_0", async () => {
   assert.match(r.out, /^usage: luxebots/);
 });
 
-test("test_import_reads_the_source_it_is_given_or_HRSTCREW_HOME_and_reports_what_it_copied", async () => {
+test("test_import_reads_only_the_source_it_is_given_and_reports_what_it_copied", async () => {
   const source = tmpDir();
   writeFileSync(path.join(source, "settings.json"), "{}");
   writeFileSync(path.join(source, "stray.txt"), "x");
@@ -78,13 +78,15 @@ test("test_import_reads_the_source_it_is_given_or_HRSTCREW_HOME_and_reports_what
   assert.match(given.out, /^copied 1\n {2}settings\.json\nskipped 1\n {2}stray\.txt\nnote: /);
   assert.ok(existsSync(path.join(home(), "settings.json")));
 
+  // an hrstcrew variable is never read: without a folder there is nothing to import
   const target = path.join(tmpDir(), "elsewhere");
   mkdirSync(target);
   const viaEnv = await withEnv({ HRSTCREW_HOME: source, LUXEBOTS_HOME: target }, () =>
     run("import", "--force"),
   );
-  assert.equal(viaEnv.code, 0);
-  assert.ok(existsSync(path.join(target, "settings.json")));
+  assert.equal(viaEnv.code, 2);
+  assert.match(viaEnv.err, /import needs the hrstcrew home: pass its folder/);
+  assert.ok(!existsSync(path.join(target, "settings.json")));
 });
 
 test("test_import_of_a_folder_that_is_not_there_exits_1_not_2", () => {

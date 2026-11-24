@@ -430,7 +430,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>repo có những flow nào;</li>
   <li>thay đổi kiểu gì luôn phải có người xem.</li>
 </ul>
-<p>Model không tự chọn lệnh check: lệnh nó viết vào <code>checks.toml</code> chỉ chạy sau khi bạn duyệt thay đổi đó. Không có file thì không có check nào. Repo chỉ có <code>.hrstcrew/checks.toml</code> cũ vẫn được đọc.</p>
+<p>Model không tự chọn lệnh check: lệnh nó viết vào <code>checks.toml</code> chỉ chạy sau khi bạn duyệt thay đổi đó. Không có file thì không có check nào. luxebots không đọc <code>.hrstcrew/checks.toml</code> của hrstcrew: repo cũ muốn có check thì chép file đó sang <code>.luxebots/checks.toml</code>.</p>
 <pre><code>auto_approve_change = false   <span class="c"># true: thay đổi có mọi check xanh thì tự qua</span>
 
 [checks.tests]
@@ -737,7 +737,7 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
 
 <section id="hrstcrew">
 <h2>Chuyển từ hrstcrew</h2>
-<pre><code>npm run import -- D:/Work/hrst-ai-multi-agent-coding/.hrstcrew   <span class="c"># hoặc đặt HRSTCREW_HOME</span>
+<pre><code>npm run import -- D:/Work/hrst-ai-multi-agent-coding/.hrstcrew   <span class="c"># bắt buộc gõ thư mục</span>
 npm run import -- &lt;thư mục&gt; --force                          <span class="c"># ghi đè dữ liệu luxebots đã có</span></code></pre>
 <ul>
   <li>Lệnh này chép settings, API key Anthropic, agent tuỳ chỉnh, user, hộp thư (cấu hình và thư đã lưu), lịch sử, routine và bộ nhớ của từng repo. Bên hrstcrew chỉ bị đọc.</li>

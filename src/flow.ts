@@ -8,8 +8,6 @@ import { splitLines } from "./compat.ts";
 import type { FileDiff } from "./difflib.ts";
 
 export const FILE = ".luxebots/checks.toml";
-/** The file hrstcrew's repos have: read when there is no `FILE`. */
-export const OLD_FILE = ".hrstcrew/checks.toml";
 
 /**
  * The checks file among `files` (repo-relative), or null. A change that edits it runs no
@@ -18,7 +16,7 @@ export const OLD_FILE = ".hrstcrew/checks.toml";
 export function checksFileIn(files: readonly string[]): string | null {
   for (const f of files) {
     const p = f.replaceAll("\\", "/").toLowerCase();
-    if (p === FILE || p === OLD_FILE) return p;
+    if (p === FILE) return p;
   }
   return null;
 }

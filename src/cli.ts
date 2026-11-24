@@ -13,7 +13,7 @@
  *
  * `luxebots import <hrstcrew home> [--force]` copies what a hrstcrew install kept
  * (features, chats, memory, settings, agents, the inbox) into this home; the Claude login
- * is not copied: /login again in the web UI. Without the folder, HRSTCREW_HOME names it.
+ * is not copied: /login again in the web UI. The hrstcrew home is always given.
  */
 import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -43,7 +43,7 @@ const USAGE =
   "usage: luxebots [-h] [--port PORT] {serve,user,import} ...\n" +
   "       luxebots serve [--port PORT]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
-  "       luxebots import [hrstcrew-home] [--force]";
+  "       luxebots import <hrstcrew-home> [--force]";
 
 /** Wrong arguments: `main` prints the usage and the message, and exits 2 (argparse's `ap.error`). */
 class UsageError extends Error {}
@@ -150,9 +150,7 @@ function realParts(serve: boolean, users: Users): Parts {
 
 /** `luxebots import`: copy `source` into this home and report; exit code 1 when that fails. */
 export function runImport(source: string | undefined, force: boolean): number {
-  if (source === undefined) {
-    throw new UsageError("import needs the hrstcrew home: pass it, or set HRSTCREW_HOME");
-  }
+  if (source === undefined) throw new UsageError("import needs the hrstcrew home: pass its folder");
   try {
     const report = importHome(source, home(), { force });
     console.log(`copied ${report.copied.length}`);
@@ -239,7 +237,7 @@ async function run(argv: string[]): Promise<number> {
     throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
   }
 
-  if (cmd === "import") return runImport(rest[0] ?? process.env.HRSTCREW_HOME, values.force);
+  if (cmd === "import") return runImport(rest[0], values.force);
   const root = home();
   const users = new Users(path.join(root, "users.json"));
   if (cmd === "user") {

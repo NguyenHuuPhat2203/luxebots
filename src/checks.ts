@@ -1,9 +1,8 @@
 /**
- * What a repo declares for the harness, in `<repo>/.luxebots/checks.toml` (a repo that has only
- * the older `<repo>/.hrstcrew/checks.toml` is read from that): checks to run on every change
- * (its tests, its linter), how to start its app for QA, its flows (which steps a feature runs
- * and where a human signs), and what a human always looks at. The model neither picks a command
- * nor can skip it, and a change that edits this file always keeps its gate.
+ * What a repo declares for the harness, in `<repo>/.luxebots/checks.toml`: checks to run on
+ * every change (its tests, its linter), how to start its app for QA, its flows (which steps a
+ * feature runs and where a human signs), and what a human always looks at. The model neither
+ * picks a command nor can skip it, and a change that edits this file always keeps its gate.
  *
  *     auto_approve_change = false   # true: a change whose checks all pass skips its gate
  *
@@ -36,16 +35,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isAbort, sleep } from "./aio.ts";
 import { errorText, isFile, type Json, pyRepr, unixNow, ValueError, which } from "./compat.ts";
-import {
-  ChangeGate,
-  type CheckResult,
-  FILE,
-  Flow,
-  fnmatch,
-  GATES,
-  OLD_FILE,
-  STEPS,
-} from "./flow.ts";
+import { ChangeGate, type CheckResult, FILE, Flow, fnmatch, GATES, STEPS } from "./flow.ts";
 import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
@@ -205,9 +195,9 @@ function changeGate(d: Json): ChangeGate {
   return new ChangeGate(paths, most);
 }
 
-/** The checks file the repo has (`FILE`, else hrstcrew's `OLD_FILE`), repo-relative; null: none. */
+/** The checks file the repo has (`FILE`), repo-relative; null: none. */
 export function fileOf(repo: string): string | null {
-  return [FILE, OLD_FILE].find((f) => isFile(path.join(repo, f))) ?? null;
+  return isFile(path.join(repo, FILE)) ? FILE : null;
 }
 
 /** What the repo declares; none when it has no file. A broken file raises ValueError. */
