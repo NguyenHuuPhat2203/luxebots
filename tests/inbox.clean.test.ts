@@ -5,8 +5,9 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GraphAuth } from "../src/graph.ts";
-import { Inbox, type Mailbox } from "../src/inbox.ts";
+import { Inbox } from "../src/inbox.ts";
 import { type Mail, MOCK_OWNER } from "../src/mailbox.ts";
+import type { Mailbox } from "../src/mailboxes.ts";
 import type { MailboxKind } from "../src/wire.ts";
 import { Box, homeWith, tmpDir } from "./helpers.ts";
 

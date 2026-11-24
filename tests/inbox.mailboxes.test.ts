@@ -3,12 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { FakeBrain } from "../src/brain.ts";
+import { BrainError, FakeBrain } from "../src/brain.ts";
 import { type Json, readJson } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GoogleAuth } from "../src/google.ts";
-import { Inbox, type Mailbox } from "../src/inbox.ts";
+import { Inbox } from "../src/inbox.ts";
 import { InboxError, type Mail, type Meeting, utc } from "../src/mailbox.ts";
+import type { Mailbox } from "../src/mailboxes.ts";
 import type { OAuth } from "../src/oauth.ts";
 import { Box, homeWith, tmpDir } from "./helpers.ts";
 
@@ -274,8 +275,29 @@ test("test_the_model_failing_to_sum_up_still_throws_whatever_the_mailboxes_do", 
     sources: { gmail: box },
     now: NOW,
   });
-  await assert.rejects(inbox.sync());
+  await assert.rejects(
+    inbox.sync(),
+    (e) => e instanceof BrainError && e.message === "FakeBrain: no scripted result left",
+  );
   assert.deepEqual(inbox.status().mailboxes[0]?.error, "");
+});
+
+test("test_a_store_failure_during_a_fetch_throws_and_is_not_a_mailbox_failure", async () => {
+  const box = new Box();
+  // a mail the store cannot keep: SQLite refuses to bind its missing body
+  box.inbox = [{ ...OUT, body: undefined } as unknown as Mail];
+  const notes: string[] = [];
+  const inbox = new Inbox(homeWith(["outlook"]), new FakeBrain(), (t) => notes.push(t), {
+    sources: { outlook: box },
+    now: NOW,
+  });
+  await assert.rejects(inbox.sync(), (e) => {
+    assert.ok(!(e instanceof BrainError));
+    assert.match((e as Error).message, /cannot be bound to SQLite parameter/);
+    return true;
+  });
+  assert.deepEqual(notes, []); // no `inbox: could not fetch Outlook: ...`
+  assert.equal(inbox.status().mailboxes[0]?.error, "");
 });
 
 test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alone", async () => {

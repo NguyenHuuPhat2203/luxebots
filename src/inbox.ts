@@ -57,11 +57,10 @@ import {
   newBrainRequest,
   newHarnessTool,
 } from "./domain.ts";
-import { GoogleAuth, GoogleError, googleGet } from "./google.ts";
-import { GraphAuth, GraphError, graphGet } from "./graph.ts";
+import { GoogleError } from "./google.ts";
+import { GraphError } from "./graph.ts";
 import {
   DAY_MS,
-  GmailSource,
   GraphSource,
   InboxError,
   type Mail,
@@ -73,7 +72,7 @@ import {
   utc,
   via,
 } from "./mailbox.ts";
-import type { OAuth } from "./oauth.ts";
+import { KINDS, LABEL, type Mailbox, Mailboxes, type SignIn } from "./mailboxes.ts";
 import * as slack from "./slack.ts";
 import type { InboxStatus, MailboxKind } from "./wire.ts";
 
@@ -96,10 +95,6 @@ const BODY = 3000; // characters of a mail the model reads
 const EARLIER = 8; // earlier mails of a conversation shown to the model
 const LINES = 15; // mails listed in one note or digest
 const THREADS = 20; // conversations whose history one fetch looks up
-/** The order of mailboxes everywhere: fetch, status, calendar. */
-const KINDS: readonly MailboxKind[] = ["outlook", "gmail", "mock"];
-/** How a mailbox is named to the human and to the model. */
-const LABEL: Record<MailboxKind, string> = { outlook: "Outlook", gmail: "Gmail", mock: "mock" };
 
 /** A row of `mail`. `n` is its rowid: the number a human names a mail by. */
 interface MailRow {
@@ -294,18 +289,6 @@ class Store {
   }
 }
 
-/**
- * One mailbox as inbox.json keeps it: Outlook uses `client_id` and `tenant_id`, Gmail `client_id`
- * and `client_secret`, the mock only `owner`. `owner`: the address that signed in; whether a mail
- * is theirs to answer.
- */
-export interface Mailbox {
-  client_id: string;
-  tenant_id: string;
-  client_secret: string;
-  owner: string;
-}
-
 interface Config {
   /** the mailboxes read: at most one of each kind, and the mock only alone */
   mailboxes: Partial<Record<MailboxKind, Mailbox>>;
@@ -382,17 +365,6 @@ function readConfig(file: string): { config: Config; old: boolean; graph: boolea
     }
   }
   return { config, old, graph: source === "graph" && rest.mailboxes === undefined };
-}
-
-/** The kinds of the mailboxes set up, in the order of `KINDS`. */
-const kindsOf = (c: Config): MailboxKind[] => KINDS.filter((k) => c.mailboxes[k]);
-
-/** Whose mail it is, as the model reads it: one address, or each with its mailbox. */
-function owners(c: Config): string {
-  const kinds = kindsOf(c);
-  if (kinds.length === 1) return c.mailboxes[kinds[0] as MailboxKind]?.owner || "unknown";
-  const known = kinds.filter((k) => c.mailboxes[k]?.owner);
-  return known.map((k) => `${c.mailboxes[k]?.owner} (${LABEL[k]})`).join(", ") || "unknown";
 }
 
 /** One mail of the model's answer to `SCHEMA`. */
@@ -500,13 +472,12 @@ function sinceDigest(store: Store): [head: string, rows: MailRow[]] {
 /** What the `Desk` shares with the `Inbox` that builds it: the live config and the stored mail. */
 interface DeskParts {
   config: Config;
+  mailboxes: Mailboxes;
   store: Store;
   notify: (text: string) => void;
   now: () => Date;
   /** one fetch (the inbox's, under its lock) */
   sync: () => Promise<number>;
-  /** the source of a configured mailbox */
-  source: (kind: MailboxKind) => MailSource;
   /** `(could not fetch <mailbox>: <why>)` for each mailbox that fails now */
   failures: () => string[];
 }
@@ -526,7 +497,7 @@ export class Desk {
 
   /** Whether a mailbox is chosen: until then mail questions are ordinary messages. */
   ready(): boolean {
-    return kindsOf(this.parts.config).length > 0;
+    return this.parts.mailboxes.kinds().length > 0;
   }
 
   /**
@@ -539,15 +510,15 @@ export class Desk {
     day.setHours(0, 0, 0, 0);
     const end = new Date(day);
     end.setDate(end.getDate() + 1);
-    const kinds = kindsOf(this.parts.config);
-    const many = kinds.length > 1;
+    const kinds = this.parts.mailboxes.kinds();
+    const many = this.parts.mailboxes.many();
     const found: [Meeting, MailboxKind][] = [];
     const failed: string[] = [];
     for (const kind of kinds) {
       try {
         const through =
           server && kind === "outlook" ? await this.server((s) => s.events(day, end)) : null;
-        for (const m of through ?? (await this.parts.source(kind).events(day, end)))
+        for (const m of through ?? (await this.parts.mailboxes.source(kind).events(day, end)))
           found.push([m, kind]);
       } catch (e) {
         // the mail still gets its digest, and the other mailbox its meetings
@@ -588,7 +559,7 @@ export class Desk {
 
   /** `inbox_list`: fetch, then list what the human was shown. */
   private async listTool(args: Json): Promise<string> {
-    const { store, now, config } = this.parts;
+    const { store, now, mailboxes } = this.parts;
     let failed = "";
     try {
       await this.parts.sync();
@@ -609,7 +580,7 @@ export class Desk {
     } else {
       [head, rows] = sinceDigest(store);
     }
-    const listing = list(store, head, rows, kindsOf(config).length > 1, Boolean(args.needs_reply));
+    const listing = list(store, head, rows, mailboxes.many(), Boolean(args.needs_reply));
     return failed + fenced("mail list, data from outside the team", listing);
   }
 
@@ -629,7 +600,7 @@ export class Desk {
       Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
       shown.body = now.body;
     }
-    const many = kindsOf(this.parts.config).length > 1;
+    const many = this.parts.mailboxes.many();
     return fenced("mail, data from outside the team", quote(this.parts.store, r.n, shown, many));
   }
 
@@ -689,7 +660,7 @@ export class Desk {
 
   /** The system prompt of the inbox's agent. */
   persona(): string {
-    return `${loadPersona(path.join(PERSONAS, "inbox-desk"))}\n\nMailbox owner: ${owners(this.parts.config)}`;
+    return `${loadPersona(path.join(PERSONAS, "inbox-desk"))}\n\nMailbox owner: ${this.parts.mailboxes.owners()}`;
   }
 
   /**
@@ -728,32 +699,30 @@ interface InboxOptions {
   /** sends to Slack (tests replace it) */
   post?: slack.Post;
   /** builds the owner's sign-in to a mailbox over its token file (tests replace it: no browser) */
-  signIn?: (kind: "outlook" | "gmail", file: string, box: Mailbox) => OAuth;
+  signIn?: SignIn;
 }
 
-function signInTo(kind: "outlook" | "gmail", file: string, box: Mailbox): OAuth {
-  return kind === "outlook"
-    ? new GraphAuth(file, box.client_id, box.tenant_id)
-    : new GoogleAuth(file, box.client_id, box.client_secret);
-}
+/** A mailbox's source failed: what its fetch says, as opposed to the inbox's own store or model failing. */
+class Unreachable extends Error {}
 
+/**
+ * The inbox: the schedule, the store, the notes and the commands. Which mailboxes there are,
+ * their sign-ins and sources are `Mailboxes`'.
+ */
 export class Inbox {
   /** What the lobby holds: the inbox's agent. */
   readonly desk: Desk;
-  /** The one config object: the `Desk` holds it too, so a mailbox changes in place. */
+  /** The one config object: the `Desk` holds it too. */
   private readonly config: Config;
+  private readonly mailboxes: Mailboxes;
   private readonly root: string;
   private readonly brain: Brain;
   private readonly notify: (text: string) => void;
-  private readonly sources: NonNullable<InboxOptions["sources"]>;
   private readonly now: () => Date;
   private readonly post: slack.Post;
   private readonly store: Store;
   private readonly file: string;
   private readonly busy = new Lock(); // the scheduled fetch, /inbox and a mailbox change never overlap
-  /** each real mailbox's sign-in, kept: each use of it unseals the token file */
-  private readonly auths: Partial<Record<"outlook" | "gmail", OAuth>> = {};
-  private readonly makeAuth: NonNullable<InboxOptions["signIn"]>;
   /** why each mailbox's fetch fails now, said once per reason */
   private readonly errors = new Map<MailboxKind, string>();
   private failed = ""; // the last scheduled failure that is no mailbox's, said once
@@ -761,12 +730,10 @@ export class Inbox {
 
   /** `notify(text)` posts to the inbox chat. */
   constructor(root: string, brain: Brain, notify: (text: string) => void, opts: InboxOptions = {}) {
-    this.makeAuth = opts.signIn ?? signInTo;
     mkdirSync(root, { recursive: true });
     this.root = root;
     this.brain = brain;
     this.notify = notify;
-    this.sources = opts.sources ?? {};
     this.now = opts.now ?? (() => new Date());
     this.post = opts.post ?? slack.post;
     this.store = new Store(path.join(root, "inbox.db"));
@@ -778,16 +745,15 @@ export class Inbox {
       if (graph && existsSync(was) && !existsSync(now)) renameSync(was, now);
       this.save();
     }
-    const kinds = kindsOf(config);
-    this.store.adopt(kinds);
-    for (const kind of kinds) this.dial(kind);
+    this.mailboxes = new Mailboxes(config.mailboxes, root, opts.sources, opts.signIn);
+    this.store.adopt(this.mailboxes.kinds());
     this.desk = new Desk({
       config: this.config,
+      mailboxes: this.mailboxes,
       store: this.store,
       notify,
       now: this.now,
       sync: () => this.sync(),
-      source: (kind) => this.source(kind),
       failures: () => this.failures(),
     });
   }
@@ -800,9 +766,9 @@ export class Inbox {
   status(): InboxStatus {
     const c = this.config;
     return {
-      mailboxes: kindsOf(c).map((kind) => ({
+      mailboxes: this.mailboxes.kinds().map((kind) => ({
         kind,
-        owner: c.mailboxes[kind]?.owner ?? "",
+        owner: this.mailboxes.owner(kind),
         error: this.errors.get(kind) ?? "",
       })),
       on: c.on,
@@ -825,33 +791,9 @@ export class Inbox {
     return Number(this.store.get("cost_usd") || 0);
   }
 
-  /** More than one mailbox: the mails and meetings name theirs. */
-  private many(): boolean {
-    return kindsOf(this.config).length > 1;
-  }
-
-  /** The sign-in of a real mailbox, over its token file. */
-  private dial(kind: MailboxKind): void {
-    const box = this.config.mailboxes[kind];
-    if (box && kind !== "mock") {
-      this.auths[kind] = this.makeAuth(kind, path.join(this.root, `${kind}.token`), box);
-    }
-  }
-
-  private source(kind: MailboxKind): MailSource {
-    const fixed = this.sources[kind];
-    if (fixed) return fixed;
-    if (kind === "mock") return new MockSource(path.join(this.root, "inbox-mock"));
-    const auth = this.auths[kind];
-    if (!auth) throw new InboxError(`no ${LABEL[kind]} mailbox. ${USAGE}`);
-    return kind === "outlook"
-      ? new GraphSource(async (url) => graphGet(url, await auth.token()))
-      : new GmailSource(async (url) => googleGet(url, await auth.token()));
-  }
-
   /** `(could not fetch <mailbox>: <why>)` for each mailbox that fails now. */
   private failures(): string[] {
-    return kindsOf(this.config).flatMap((kind) => {
+    return this.mailboxes.kinds().flatMap((kind) => {
       const why = this.errors.get(kind);
       return why ? [`(could not fetch ${LABEL[kind]}: ${why})`] : [];
     });
@@ -860,12 +802,13 @@ export class Inbox {
   /**
    * One fetch: ask each mailbox's source what changed, keep and sum up what is new, look up
    * the earlier mails of a conversation seen for the first time, and post a note. A mailbox
-   * that fails is said once per reason and the others go on. Returns how many mails were new.
-   * A failed summary leaves them pending for the next fetch.
+   * whose source fails is said once per reason and the others go on; a failure of the store
+   * or the model is not a mailbox's and throws. Returns how many mails were new. A failed
+   * summary leaves them pending for the next fetch.
    */
   async sync(): Promise<number> {
     return this.busy.run(async () => {
-      const kinds = kindsOf(this.config);
+      const kinds = this.mailboxes.kinds();
       if (kinds.length === 0) throw new InboxError(`no mailbox yet. ${USAGE}`);
       this.store.forget(utc(new Date(this.now().getTime() - this.config.keep_days * DAY_MS)));
       const seen = utc(this.now());
@@ -874,10 +817,10 @@ export class Inbox {
           await this.fetch(kind, seen);
           this.errors.delete(kind);
         } catch (e) {
-          const why = errorText(e);
-          if (this.errors.get(kind) !== why) {
-            this.errors.set(kind, why);
-            this.notify(`inbox: could not fetch ${LABEL[kind]}: ${why}`);
+          if (!(e instanceof Unreachable)) throw e;
+          if (this.errors.get(kind) !== e.message) {
+            this.errors.set(kind, e.message);
+            this.notify(`inbox: could not fetch ${LABEL[kind]}: ${e.message}`);
           }
         }
       }
@@ -885,16 +828,27 @@ export class Inbox {
       for (let i = 0; i < pending.length; i += CHUNK) await this.sumUp(pending.slice(i, i + CHUNK));
       if (pending.length > 0) {
         const rows = this.store.byIds(pending.map((r) => r.id));
-        this.notify(list(this.store, "inbox, new", rows, this.many()));
+        this.notify(list(this.store, "inbox, new", rows, this.mailboxes.many()));
       }
       return pending.length;
     });
   }
 
+  /** A call of a mailbox's source: what it throws is that mailbox's failure. */
+  private async reach<T>(call: () => T | Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (e) {
+      throw new Unreachable(errorText(e));
+    }
+  }
+
   /** One mailbox's part of a fetch: what changed since its cursor, and the history of new conversations. */
   private async fetch(kind: MailboxKind, seen: string): Promise<void> {
-    const source = this.source(kind);
-    const [mails, cursor] = await source.changes(this.store.get(`cursor:${kind}`));
+    const source = await this.reach(() => this.mailboxes.source(kind));
+    const [mails, cursor] = await this.reach(() =>
+      source.changes(this.store.get(`cursor:${kind}`)),
+    );
     const known = this.store.threads(kind);
     const fresh = this.store.add(
       mails.filter((m) => this.wanted(m)),
@@ -909,7 +863,7 @@ export class Inbox {
     }
     for (const [thread, at] of [...first].slice(0, THREADS)) {
       // Only what came before: a later mail must still arrive as new.
-      const history = await source.thread(thread);
+      const history = await this.reach(() => source.thread(thread));
       const before = history.filter((h) => h.received < at && this.wanted(h));
       this.store.add(before, seen, false, kind);
     }
@@ -933,7 +887,7 @@ export class Inbox {
     const result = await this.brain.run(
       newBrainRequest({
         system_prompt: personaPrompt(persona),
-        instruction: `Mailbox owner: ${owners(this.config)}\n\n${mails}`,
+        instruction: `Mailbox owner: ${this.mailboxes.owners()}\n\n${mails}`,
         cwd: this.root,
         model: ALIASES.haiku,
         effort: "low",
@@ -950,7 +904,7 @@ export class Inbox {
   }
 
   private async sumUp(rows: MailRow[]): Promise<void> {
-    const many = this.many();
+    const many = this.mailboxes.many();
     const mails = rows.map((r, i) => quote(this.store, i + 1, r, many)).join("\n\n");
     const result = await this.ask("inbox", mails, SCHEMA);
     const answered = (result.structured as { mails?: Summary[] } | null)?.mails ?? [];
@@ -965,7 +919,7 @@ export class Inbox {
   /** What came in since the last daily digest, and the mailboxes that cannot be fetched. */
   digest(): string {
     const [head, rows] = sinceDigest(this.store);
-    return [list(this.store, head, rows, this.many()), ...this.failures()].join("\n");
+    return [list(this.store, head, rows, this.mailboxes.many()), ...this.failures()].join("\n");
   }
 
   /**
@@ -1027,27 +981,17 @@ export class Inbox {
     }
   }
 
-  /** Forgets a mailbox: its sign-in, mail, cursor and failure. The inbox's own state stays. */
-  private forget(kind: MailboxKind): void {
-    if (kind !== "mock") this.auths[kind]?.retire(); // its token is not for the next one
-    if (kind !== "mock") delete this.auths[kind];
-    delete this.config.mailboxes[kind];
-    this.errors.delete(kind);
-    this.store.clearBox(kind);
-  }
-
   /**
-   * Sets, replaces or (`box` null) removes a mailbox: what the old one left must not mix
-   * with the new. The mock stands alone: it takes the real ones away, and they take it. Under
-   * the lock, so a fetch in flight ends in the old mailbox before it is swapped.
+   * Sets, replaces or (`box` null) removes a mailbox: what the old one left (mail, cursor,
+   * failure) must not mix with the new; the inbox's own cost and digest marks stay. Under the
+   * lock, so a fetch in flight ends in the old mailbox before it is swapped.
    */
   private async change(kind: MailboxKind, box: Mailbox | null): Promise<void> {
     await this.busy.run(async () => {
-      const others: MailboxKind[] = kind === "mock" ? ["outlook", "gmail"] : ["mock"];
-      for (const k of box ? [kind, ...others] : [kind]) this.forget(k);
-      if (box) {
-        this.config.mailboxes[kind] = box;
-        this.dial(kind);
+      const gone = box ? this.mailboxes.set(kind, box) : this.mailboxes.remove(kind);
+      for (const k of gone) {
+        this.errors.delete(k);
+        this.store.clearBox(k);
       }
       this.save();
     });
@@ -1099,7 +1043,7 @@ export class Inbox {
       case "remove": {
         const kind = KINDS.find((k) => k === rest[0]);
         if (rest.length !== 1 || kind === undefined) return USAGE;
-        if (!this.config.mailboxes[kind]) return `inbox: no ${LABEL[kind]} mailbox`;
+        if (!this.mailboxes.has(kind)) return `inbox: no ${LABEL[kind]} mailbox`;
         await this.change(kind, null);
         return `inbox: ${LABEL[kind]} removed; its mail and sign-in are forgotten.`;
       }
@@ -1141,17 +1085,12 @@ export class Inbox {
 
   /** `/inbox login [outlook|gmail]`: the browser opens; bare, when only one real mailbox is set up. */
   private async login(rest: string[]): Promise<string> {
-    const real = (["outlook", "gmail"] as const).filter((k) => this.config.mailboxes[k]);
+    const real = this.mailboxes.real();
     const kind = rest.length === 0 && real.length === 1 ? real[0] : real.find((k) => k === rest[0]);
     if (rest.length > 1 || kind === undefined) return USAGE;
-    const auth = this.auths[kind];
-    const box = this.config.mailboxes[kind];
-    if (!auth || !box) return USAGE;
-    const who = await auth.login();
+    const who = await this.mailboxes.signIn(kind);
     // another mailbox of this kind, or none, may have come while the owner was in the browser
-    if (auth !== this.auths[kind])
-      return "inbox: the mailbox changed during the sign-in; not saved.";
-    box.owner = who;
+    if (who === null) return "inbox: the mailbox changed during the sign-in; not saved.";
     this.save();
     const provider = kind === "outlook" ? "Microsoft" : "Google";
     return `inbox: signed in to ${provider} as ${who || "this account"}.`;

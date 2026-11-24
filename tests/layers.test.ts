@@ -37,7 +37,7 @@ const LAYERS: Set<string>[] = [
     "queue",
   ]),
   new Set(["codex", "claude", "memory_tools", "memory_export", "mailbox"]),
-  new Set(["agents"]),
+  new Set(["agents", "mailboxes"]),
   new Set(["roster", "inbox"]),
   new Set(["orchestrator"]),
   new Set(["lobby", "context", "routines", "retro", "stats"]),
