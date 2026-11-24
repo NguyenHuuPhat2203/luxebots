@@ -109,8 +109,9 @@ export function usePanes(): PanesApi {
         to = "chat";
         setLayout((l) => closePane(l, id));
       } else show(id);
-      if (document.activeElement?.closest(".pbody, #pkeep, [role=tab]"))
-        focusAfter.current = { id: to, lost: true };
+      // anything of the pane area can hold the focus that the change takes away: a pane's body, its tab, its menu
+      // button, a splitter beside it
+      if (document.activeElement?.closest(".panes")) focusAfter.current = { id: to, lost: true };
     },
     [show],
   );
@@ -561,7 +562,6 @@ function TabView(p: { id: PaneId; g: Group; c: Ctx; onMenu: (m: TabMenuAt) => vo
           }
         }}
         onContextMenu={(e) => {
-          if (api.narrow) return;
           e.preventDefault();
           p.onMenu(menuAt(id, e.currentTarget));
         }}
@@ -588,7 +588,7 @@ function TabMenu(p: {
 }) {
   const { g, c, setMenu } = p;
   const { api } = c;
-  const menu = api.narrow ? null : p.menu;
+  const { menu } = p;
   const id = menu?.id ?? g.active;
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -598,7 +598,8 @@ function TabMenu(p: {
   }, [setMenu]);
   useDismiss(menu !== null, box, shut);
   const keys = useMenuKeys(menu !== null, shut);
-  if (api.narrow) return null;
+  // one group holds every pane on a narrow screen: nowhere to move or join, a pane can only be closed
+  if (api.narrow && id === "chat") return null;
   const act =
     (fn: (l: Layout) => Layout, focus: PaneId = id) =>
     () => {
@@ -606,18 +607,20 @@ function TabMenu(p: {
       api.focusAfter.current = { id: focus };
       api.edit(fn);
     };
-  const items: { label: string; run: () => void }[] = [
-    ...(["left", "right", "top", "bottom"] as const).map((side) => ({
-      label: `Move ${SIDE_NAME[side]}`,
-      run: act((l) => moveToEdge(l, id, side)),
-    })),
-    ...groups(api.view.root)
-      .filter((x) => x !== g)
-      .map((x) => ({
-        label: `Join ${x.ids.map((i) => PANES[i].title).join(" / ")}`,
-        run: act((l) => move(l, id, x.active, "center")),
-      })),
-  ];
+  const items: { label: string; run: () => void }[] = api.narrow
+    ? []
+    : [
+        ...(["left", "right", "top", "bottom"] as const).map((side) => ({
+          label: `Move ${SIDE_NAME[side]}`,
+          run: act((l) => moveToEdge(l, id, side)),
+        })),
+        ...groups(api.view.root)
+          .filter((x) => x !== g)
+          .map((x) => ({
+            label: `Join ${x.ids.map((i) => PANES[i].title).join(" / ")}`,
+            run: act((l) => move(l, id, x.active, "center")),
+          })),
+      ];
   if (id !== "chat") items.push({ label: "Close", run: act((l) => closePane(l, id), "chat") });
   return (
     <div className="ptab-tools" ref={box}>
