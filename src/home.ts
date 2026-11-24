@@ -9,7 +9,7 @@
  *   projects/<slug>/    events.db + sessions.json of one repo; routines.json (src/routines.ts);
  *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
  *                       shots/<feature>/ QA's screenshots of the running app (src/browser.ts)
- *   inbox.json, inbox.db, inbox.token, inbox-mock/   the Outlook inbox (see src/inbox.ts)
+ *   inbox.json, inbox.db, outlook.token, gmail.token, inbox-mock/   the Outlook and Gmail inbox (see src/inbox.ts)
  *   users.json          company server (`luxebots serve`): who may use it, keys hashed
  *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty
  */

@@ -66,7 +66,7 @@ const GENERIC: (typeof APPS)[string] = {
 };
 
 /** The Connections tab: each chat app card connects a bot, shows how to reach it, and lists who waits for the owner's
- *  Allow and who can talk; then the Outlook inbox card. `conns` is App's copy of GET /api/connections; while the tab
+ *  Allow and who can talk; then the Inbox card. `conns` is App's copy of GET /api/connections; while the tab
  *  is open it asks `reload` every 2 s. `fetchInbox` sends `/inbox` into the Inbox chat and opens it. */
 export default function Connections(p: {
   conns: Conns;

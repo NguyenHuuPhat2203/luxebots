@@ -25,7 +25,10 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `memory/`: `model` types and constants, `store` the SQL, `entities`, `notes`, `facts` (the only writer of a fact), `harness` what the gates write, `agent` what an agent recalls, remembers and is briefed with, `human` what a human sees and changes, `cleanup` lint, propose and apply.
 - `memory_tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `AgentMemory`.
 - `memory_export.ts`: the graph written as an Obsidian vault (`exportVault`).
-- `graph.ts`: Microsoft Graph without the mail: the owner's sign-in (PKCE in the system browser) and the authenticated GET; the inbox builds its mail source on it.
+- `oauth.ts`: the owner's sign-in to a mail provider as far as it is the same for all: authorization code with PKCE in the system browser, DPAPI-sealed token file, refresh (`OAuth`).
+- `graph.ts`: Microsoft Graph without the mail: `GraphAuth` (Outlook's sign-in on `OAuth`) and the authenticated GET; the inbox builds its Outlook source on it.
+- `google.ts`: Google without the mail: `GoogleAuth` (Gmail's sign-in on `OAuth`) and the authenticated GET; the Gmail source builds on it.
+- `mime.ts`: the MIME text of a Gmail message: encoded words, charsets, HTML to text, address lists; pure.
 - `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
 - `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
 - `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them.
@@ -49,8 +52,9 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
 - `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`, falls back to `.hrstcrew/checks.toml`); each check runs as a live job that reports `job` updates (`JobUpdate`).
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
-- `mailbox.ts`: where mail comes from: `MailSource` (Graph, a mock one, an MCP server), `Mail`, `Meeting`, `InboxError`; no service.
-- `inbox.ts`: the service over `mailbox.ts`: reads the owner's Outlook Inbox read-only (Microsoft sign-in in the browser, PKCE) and sums mail up; `Desk` is its agent's side (desk tools, persona, MCP fallback) and answers mail questions.
+- `mailbox.ts`: where mail comes from: `MailSource` (Outlook through Graph, Gmail, a mock one, an MCP server for Outlook), `Mail`, `Meeting`, `InboxError`; no service.
+- `mailboxes.ts`: `Mailboxes`, the inbox's registry: which mailboxes exist (at most one of each kind; the mock stands alone), each one's sign-in and source, whose mail it is.
+- `inbox.ts`: the service over `mailboxes.ts`: reads the owner's Outlook and Gmail inboxes read-only (sign-in in the browser, PKCE) and sums mail up; a mailbox that fails does not stop the other; `Desk` is its agent's side (desk tools, persona, MCP fallback) and answers mail questions.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
 - `retro.ts`: what keeps going wrong across the developer's changes and the features, with a rule or a check proposed for each (`/retro`).
 - `stats.ts`: the scorecard: how the chat developer's changes and a project's features went, in numbers from its event logs.
@@ -66,7 +70,7 @@ Elsewhere:
 
 ## Layers
 
-`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets → domain/home/users/background/checks/auth/shadow → brain/sessions/settings/browser/memory/graph/uilog/changes/approvals/steering/queue → codex/claude/memory_tools/memory_export/mailbox → agents → roster/inbox → orchestrator → lobby/context/routines/retro/stats → importer → ui (with cli)`.
+`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets/oauth/mime → domain/home/users/background/checks/auth/shadow → brain/sessions/settings/browser/memory/graph/google/uilog/changes/approvals/steering/queue → codex/claude/memory_tools/memory_export/mailbox → agents/mailboxes → roster/inbox → orchestrator → lobby/context/routines/retro/stats → importer → ui (with cli)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks

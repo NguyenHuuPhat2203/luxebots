@@ -504,7 +504,7 @@ max_files = 10</code></pre>
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Đăng nhập bằng gói hay API key, và đăng xuất.</td></tr>
     <tr><td><strong>Models</strong></td><td class="wrap">Model và effort riêng cho từng role; chọn <code>default</code> thì role đó theo ô model của bạn. Ngoài ra: thời gian cache prompt (<code>default</code>, <code>5m</code>, <code>1h</code>), <strong>Feature flow</strong> bật/tắt, <strong>Tool approval</strong> (<code>yolo</code>, <code>write</code>, <code>always-ask</code>).</td></tr>
-    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, hộp thư Outlook và webhook Slack của hộp thư.</td></tr>
+    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, thẻ <strong>Inbox</strong> (hộp thư Outlook và Gmail, webhook Slack của hộp thư).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Thêm, chạy, tạm dừng, xoá routine; webhook Slack cho từng routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">Số liệu của <code>/stats</code> và đề xuất của <code>/retro</code>. <strong>Refresh</strong> hỏi lại model và tốn một chút tiền.</td></tr>
   </tbody>
@@ -555,7 +555,7 @@ max_files = 10</code></pre>
     <tr><td><code>/learn</code></td><td class="wrap"><code>[&lt;what&gt;]</code></td><td class="wrap">Biến điều chat này dạy thành một skill của repo.</td></tr>
     <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Tìm trong mọi chat và feature của repo.</td></tr>
     <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">Các fact team đã ghi (kèm nguồn) và file auto-memory; export cho Obsidian.</td></tr>
-    <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | setup &lt;client-id&gt; &lt;tenant-id&gt; | login | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">Hộp thư Outlook, tóm tắt lúc 09:00 (cả Slack).</td></tr>
+    <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | outlook &lt;client-id&gt; &lt;tenant-id&gt; | gmail &lt;client-id&gt; &lt;client-secret&gt; | login [outlook|gmail] | remove &lt;outlook|gmail|mock&gt; | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">Hộp thư Outlook và Gmail, tóm tắt lúc 09:00 (cả Slack). Client secret của Gmail chỉ nhập trên web.</td></tr>
     <tr><td><code>/routine</code></td><td class="wrap"><code>[add &lt;when&gt; [model] &lt;what&gt; | cleanup &lt;when&gt; | report &lt;when&gt; [how to write it] | news &lt;when&gt; &lt;topic&gt; | memory &lt;when&gt; [model] | slack &lt;id&gt; &lt;webhook url&gt;|off | pause &lt;id&gt; | resume &lt;id&gt; | run &lt;id&gt; | rm &lt;id&gt;]</code></td><td class="wrap">Việc chạy theo lịch, chỉ đọc.</td></tr>
     <tr><td><code>/telegram</code><br><code>/discord</code><br><code>/slack</code></td><td class="wrap"><code>[token &lt;bot token&gt; | allow &lt;user id&gt; | deny &lt;user id&gt; | ignore &lt;user id&gt; | disconnect | on | off | reports on|off]</code></td><td class="wrap">Chat qua app đó; token chỉ nhập trên web.</td></tr>
   </tbody>
@@ -654,16 +654,25 @@ max_files = 10</code></pre>
 </section>
 
 <section id="inbox">
-<h2>Hộp thư Outlook và routine</h2>
+<h2>Hộp thư Outlook, Gmail và routine</h2>
 <h3>Hộp thư</h3>
 <ul>
-  <li><strong>Cài đặt</strong>:
+  <li><strong>Cài đặt</strong>: nhiều nhất một hộp Outlook và một hộp Gmail, đọc cùng lúc vào một hộp thư chung; luxebots chỉ đọc, không gửi, xoá hay đánh dấu gì.
     <ul>
-      <li>Thử trước với thư giả: <code>/inbox mock</code>.</li>
-      <li>Thư thật: <code>/inbox setup &lt;client-id&gt; &lt;tenant-id&gt;</code>, rồi <code>/inbox login</code>. Lệnh login mở trình duyệt trên máy chạy server.</li>
+      <li>Thử trước với thư giả: <code>/inbox mock</code> (thư giả đứng một mình, thay các hộp thật).</li>
+      <li>Outlook: <code>/inbox outlook &lt;client-id&gt; &lt;tenant-id&gt;</code>, rồi <code>/inbox login outlook</code>.</li>
+      <li>Gmail: lấy client ở Google Cloud, rồi nhập trên web, ở Settings › Connections › <strong>Inbox</strong> (gõ lệnh <code>/inbox gmail</code> ở VS Code hay app chat bị từ chối, vì client secret là bí mật). Ba bước:
+        <ol>
+          <li>Mở Google Cloud personal setup (<code>console.cloud.google.com/auth/overview/personal</code>), chọn <strong>Desktop app</strong>, chép Client ID và Client secret (secret chỉ hiện một lần).</li>
+          <li>Bật <strong>Gmail API</strong> và <strong>Google Calendar API</strong> cho project đó.</li>
+          <li>Dán hai giá trị vào form <strong>Add Gmail</strong>, rồi bấm <strong>Sign in</strong> ở hàng Gmail. Trình duyệt mở trên máy chạy server; tick cả hai quyền (đọc thư và đọc lịch).</li>
+        </ol>
+      </li>
+      <li>Các lệnh login mở trình duyệt trên máy chạy server. <code>/inbox login</code> trơn chỉ dùng được khi có đúng một hộp thật. <code>/inbox remove &lt;outlook|gmail|mock&gt;</code> bỏ một hộp, kèm thư và đăng nhập của nó.</li>
     </ul>
   </li>
-  <li><strong>Tóm tắt hằng ngày</strong>: luxebots kiểm tra thư mỗi 5 phút. Mỗi ngày lúc 09:00 nó viết một bản tóm tắt (cuộc họp hôm nay, rồi thư cần chú ý) vào chat <strong>Inbox</strong>, và vào Slack nếu đã đặt webhook.</li>
+  <li><strong>Tóm tắt hằng ngày</strong>: luxebots kiểm tra thư mỗi 5 phút. Mỗi ngày lúc 09:00 nó viết một bản tóm tắt (cuộc họp hôm nay của cả hai lịch, rồi thư cần chú ý) vào chat <strong>Inbox</strong>, và vào Slack nếu đã đặt webhook. Khi có hai hộp, mỗi thư và cuộc họp ghi rõ Outlook hay Gmail.</li>
+  <li><strong>Một hộp lỗi</strong> (hết đăng nhập, API chưa bật...) thì luxebots báo một lần <code>inbox: could not fetch &lt;hộp&gt;: &lt;lý do&gt;</code>; hộp kia vẫn được đọc và bản tóm tắt vẫn ra đúng giờ.</li>
   <li><strong>Hỏi về thư</strong> trong chat Inbox. Agent chỉ đọc: nó soạn được nháp trả lời nhưng không gửi và không đổi gì trong hộp thư.</li>
   <li><strong>Lệnh khác</strong>:
     <ul>
@@ -676,7 +685,7 @@ max_files = 10</code></pre>
 </ul>
 <h3>Webhook Slack</h3>
 <ul>
-  <li>Nhập trên web, ở Connections › Outlook inbox › <strong>Set Slack</strong>, hoặc ở tab Routines cho từng routine.</li>
+  <li>Nhập trên web, ở Connections › Inbox › <strong>Set Slack</strong>, hoặc ở tab Routines cho từng routine.</li>
   <li>URL phải bắt đầu bằng <code>https://hooks.slack.com/services/</code>. Đặt xong, luxebots gửi một tin thử.</li>
   <li>Chỉ gửi bản tóm tắt và báo cáo. Hãy dùng kênh chỉ mình bạn đọc.</li>
 </ul>
@@ -748,7 +757,7 @@ npm run import -- &lt;thư mục&gt; --force                          <span clas
 <h3>Chưa chạy thử thật</h3>
 <ul>
   <li>Telegram, Discord và Slack chưa chạy thử với bot thật.</li>
-  <li>Đăng nhập Outlook thật chưa chạy thử; bản thư giả (<code>/inbox mock</code>) thì đã thử.</li>
+  <li>Đăng nhập Outlook thật, Gmail thật và đăng nhập Google thật chưa chạy thử; chúng mới chạy với endpoint giả. Bản thư giả (<code>/inbox mock</code>) thì đã thử.</li>
   <li>Phiếu thay đổi cho file sửa qua tool của VS Code chưa chạy thử với VS Code thật.</li>
   <li>Việc theo dõi lệnh shell mới chạy qua hook của Claude Code trong test (SDK giả lập), chưa chạy với một phiên Claude Code thật.</li>
   <li>Thông báo trên máy mới thấy trong trình duyệt không giao diện, qua một <code>Notification</code> được ghi lại, chưa thấy trên màn hình thật.</li>

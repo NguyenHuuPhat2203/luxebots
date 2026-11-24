@@ -452,7 +452,7 @@ export default function App(p: { status: StatusBody | null }) {
               <div className="pop">
                 <button
                   type="button"
-                  title="Connect the chat apps and the Outlook inbox"
+                  title="Connect the chat apps and the inbox"
                   aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
                   aria-expanded={sheet === "connections"}
                   onClick={() => setSheet(sheet === "connections" ? null : "connections")}
