@@ -419,7 +419,7 @@ function partText(part: GmailPart, type: string): string | null {
   return null;
 }
 
-function gmailMail(m: GmailMessage): Mail {
+function gmailMail(m: GmailMessage, now: Date): Mail {
   const top = m.payload;
   const to = (
     [
@@ -436,7 +436,12 @@ function gmailMail(m: GmailMessage): Mail {
     thread: m.threadId ?? m.id,
     subject: decodeWords(headerOf(top, "Subject")) || "(no subject)",
     sender: decodeWords(headerOf(top, "From")),
-    received: utc(new Date(Number(m.internalDate))),
+    // one odd mail must not stop a fetch: internalDate, else the Date header, else now
+    received: utc(
+      [new Date(Number(m.internalDate)), new Date(headerOf(top, "Date"))].find(
+        (d) => !Number.isNaN(d.getTime()),
+      ) ?? now,
+    ),
     body: (top && partText(top, "text/plain")) ?? (html ? htmlText(html) : ""),
     to,
   };
@@ -477,7 +482,7 @@ export class GmailSource extends MailSource {
     for (const id of ids) {
       try {
         const m = await this.read<GmailMessage>(`${GMAIL}/messages/${quote(id, "")}?format=full`);
-        if (!inboxOnly || m.labelIds?.includes("INBOX")) mails.push(gmailMail(m));
+        if (!inboxOnly || m.labelIds?.includes("INBOX")) mails.push(gmailMail(m, this.now()));
       } catch (e) {
         if (!(e instanceof GoogleError && e.status === 404)) throw e;
       }
@@ -524,7 +529,10 @@ export class GmailSource extends MailSource {
     const t = await this.read<{ messages?: GmailMessage[] }>(
       `${GMAIL}/threads/${quote(thread, "")}?format=full`,
     );
-    return (t.messages ?? []).filter((m) => !m.labelIds?.includes("DRAFT")).map(gmailMail);
+    const now = this.now();
+    return (t.messages ?? [])
+      .filter((m) => !m.labelIds?.includes("DRAFT"))
+      .map((m) => gmailMail(m, now));
   }
 
   override async events(start: Date, end: Date): Promise<Meeting[]> {

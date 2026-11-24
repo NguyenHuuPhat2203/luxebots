@@ -297,3 +297,24 @@ test("test_events_read_the_primary_calendar_and_leave_out_the_cancelled", async 
     },
   ]);
 });
+
+test("test_a_mail_without_internal_date_takes_the_date_header_then_now", async () => {
+  const bare = (headers: { name: string; value: string }[]) => {
+    const { internalDate: _, ...m } = msg("m", { headers });
+    return { ...m, payload: { ...m.payload, headers } };
+  };
+  const read = async (m: object) => {
+    const { gmail } = source((u) =>
+      path(u) === "/profile"
+        ? { historyId: "1" }
+        : path(u) === "/messages"
+          ? { messages: [{ id: "m" }] }
+          : (m as Json),
+    );
+    return (await gmail.changes(null))[0][0]?.received;
+  };
+  const dated = bare([header("Date", "Mon, 23 Nov 2026 08:09:10 +0700")]);
+  assert.equal(await read(dated), "2026-11-23T01:09:10Z");
+  assert.equal(await read(bare([header("Date", "garbage")])), "2026-11-24T10:00:00Z");
+  assert.equal(await read(bare([])), "2026-11-24T10:00:00Z");
+});

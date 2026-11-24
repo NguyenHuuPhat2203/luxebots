@@ -22,7 +22,12 @@ function qBytes(text: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
-/** A header with its RFC 2047 words (`=?utf-8?B?...?=`, `=?iso-8859-1?Q?...?=`) decoded. */
+/**
+ * A header with its RFC 2047 words (`=?utf-8?B?...?=`, `=?iso-8859-1?Q?...?=`) decoded.
+ * ponytail: each encoded word is decoded on its own, so a character split across two words
+ * (RFC 2047 §5 forbids it) comes out garbled; rejoin the bytes of adjacent words of one
+ * charset if a mailer ever does it.
+ */
 export function decodeWords(header: string): string {
   return header
     .replace(/(\?=)\s+(?==\?)/g, "$1") // words side by side are one text
