@@ -45,7 +45,8 @@ test("google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_r
       id_token: `h.${claims}.s`,
       scope: `openid email ${GMAIL_SCOPE} ${CAL_SCOPE}`,
     },
-    { access_token: "at2", expires_in: 3600 },
+    { access_token: "at2", expires_in: 0 },
+    { access_token: "at3", expires_in: 3600 },
   ];
   const http = (async (url: string, init: RequestInit) => {
     sent.push([url, String(init.body)]);
@@ -75,7 +76,9 @@ test("google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_r
   const verifier = body.get("code_verifier") as string;
   assert.equal(createHash("sha256").update(verifier).digest("base64url"), q.get("code_challenge"));
   assert.ok(existsSync(file));
-  assert.ok(!readFileSync(file).toString("latin1").includes("rt1") || process.platform !== "win32");
+  if (process.platform === "win32") {
+    assert.ok(!readFileSync(file).toString("latin1").includes("rt1"));
+  }
   // expired: refreshed with the sealed refresh token, and the secret
   const later = new GoogleAuth(file, "client-1", "secret-1", http, browser([]));
   assert.equal(await later.token(), "at2");
@@ -85,6 +88,9 @@ test("google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_r
   assert.equal(refresh.get("client_id"), "client-1");
   assert.equal(refresh.get("client_secret"), "secret-1");
   assert.equal(refresh.get("refresh_token"), "rt1");
+  // Google sent no new refresh token: the next refresh still uses the first
+  assert.equal(await later.token(), "at3");
+  assert.equal(new URLSearchParams(sent[2]?.[1]).get("refresh_token"), "rt1");
 });
 
 test("google_auth_without_the_gmail_permission_is_refused_and_writes_no_token", async () => {

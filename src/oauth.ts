@@ -41,7 +41,7 @@ async function unseal(blob: Buffer): Promise<Buffer> {
 }
 
 /** The system browser, as Python's `webbrowser.open` does it. */
-export async function openBrowser(url: string): Promise<void> {
+async function openBrowser(url: string): Promise<void> {
   const [cmd, args]: [string, string[]] =
     process.platform === "win32"
       ? ["explorer.exe", [url]]
