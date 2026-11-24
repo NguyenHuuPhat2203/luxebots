@@ -161,11 +161,15 @@ export class Undo {
     return { old, now: isFile(p) ? readFileSync(p) : Buffer.alloc(0) };
   }
 
-  /** The kept files that changed after the task's last run: `restore` leaves them as they are. None are named before a run has been sealed (a file's `after` is not known then). */
+  /**
+   * The kept files `restore` would leave as they are: they hold neither what they held before the
+   * task nor what the task's last run left (a file that run deleted counts as holding nothing, so
+   * one recreated since is named). Before a run is sealed a file's `after` is not known and every
+   * changed file is named: the caller asks once the run is over.
+   */
   edited(): string[] {
     return Object.entries(this.load())
       .filter(([rel, f]) => {
-        if (f.after === null) return false;
         const h = this.hash(rel);
         return h !== f.before && h !== f.after;
       })

@@ -1,10 +1,45 @@
 import assert from "node:assert/strict";
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { SequenceMatcher } from "../src/difflib.ts";
 import { endingLines, endingsText, Undo } from "../src/undo.ts";
 import { tmpDir } from "./helpers.ts";
+
+/** What `edited()` names must be exactly what `restore()` leaves as it is. */
+function parity(undo: Undo, expected: string[]) {
+  const named = undo.edited();
+  assert.deepEqual(named, expected);
+  assert.deepEqual(undo.restore().left, expected);
+}
+
+test("test_edited_names_what_a_reject_leaves_also_for_a_file_the_task_deleted", () => {
+  const setup = (human: (file: string) => void) => {
+    const tmp = tmpDir();
+    const repo = path.join(tmp, "repo");
+    mkdirSync(repo);
+    const file = path.join(repo, "a.txt");
+    writeFileSync(file, "was here\n");
+    const undo = new Undo(path.join(tmp, "undo"), repo);
+    undo.keep(file);
+    rmSync(file); // the task deletes it
+    undo.seal(); // the run left nothing there
+    human(file);
+    return undo;
+  };
+  parity(
+    setup(() => {}),
+    [],
+  ); // still gone: a Reject puts it back
+  parity(
+    setup((f) => writeFileSync(f, "human\n")),
+    ["a.txt"],
+  ); // recreated since: a Reject leaves it
+  parity(
+    setup((f) => writeFileSync(f, "was here\n")),
+    [],
+  ); // recreated as it was: nothing to put back
+});
 
 /** A repo with `a.txt` as it was, kept, then written as `after`; returns what the Undo says of it. */
 function rewrite(before: string, after: string) {
@@ -87,7 +122,7 @@ test("test_a_file_whose_endings_did_not_change_has_none_and_counts_as_before", (
 
 test("test_a_file_the_human_changed_after_the_run_is_the_one_a_reject_leaves", () => {
   const { undo, file } = rewrite("one\n", "two\n");
-  assert.deepEqual(undo.edited(), []); // the run is not sealed: what it left is not known yet
+  assert.deepEqual(undo.edited(), ["a.txt"]); // not sealed: what the run left is not known, so a Reject would leave it
   undo.seal();
   assert.deepEqual(undo.edited(), []); // as the run left it
   writeFileSync(file, "human\n");

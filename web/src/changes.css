@@ -14,6 +14,7 @@
 .cf-name .fg { color: var(--fg); }
 .cf-n { flex: none; white-space: nowrap; color: var(--dim); }
 .cf-note { margin-left: var(--s-2); color: var(--dim); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
+.ask-files .ask-note { margin-left: var(--s-2); color: var(--paper-muted); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 /* the open file's diff, under the list */
 .cdiff { margin-top: var(--s-2); padding: var(--s-2); overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); font: 400 var(--t-mono)/1.45 var(--mono); }
 .cdiff .ln { white-space: pre; overflow-wrap: normal; }

@@ -208,8 +208,9 @@ export class Changes {
     const m = this.measure(e, checks.loadOrNone(this.cwd));
     if (m.files.length === 0) return null;
     const last = e.rec.rounds.at(-1)?.results ?? [];
-    // a file the human changed after the turn is one a Reject leaves as it is (known once the turn has sealed the undo)
-    const edited = e.sealed ? e.undo.edited() : [];
+    // a file the human changed after the turn is one a Reject leaves as it is: known once the turn has sealed the undo, and
+    // only while no turn runs (a later turn's shell command changes files that stay sealed until its window is released)
+    const edited = e.sealed && !this.live.has(chat) ? e.undo.edited() : [];
     return {
       id: e.rec.id,
       waiting: e.asked,

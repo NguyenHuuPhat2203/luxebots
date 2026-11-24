@@ -13,6 +13,7 @@ import {
   slipId,
   toolOf,
 } from "./asks";
+import { fileNotes } from "./changes";
 import { GateHead, GateShots, shotsOf } from "./GateRecord";
 
 /** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
@@ -25,7 +26,14 @@ function ChangeBody({ ask }: { ask: AskMsg }) {
       <ul className="ask-files">
         {d.files.map((f) => (
           <li key={f.file}>
-            <span>{f.file}</span>
+            <span>
+              {f.file}
+              {fileNotes(f).map((n) => (
+                <small key={n.word} className="ask-note" title={n.title}>
+                  {n.word}
+                </small>
+              ))}
+            </span>
             <span>
               +{f.added} −{f.removed}
             </span>

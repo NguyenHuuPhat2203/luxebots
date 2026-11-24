@@ -35,13 +35,17 @@ export const checkText = (c: Change["checks"][number]) =>
 
 /** What a file's `+A -R` does not say, as a quiet word on its row and the sentence that explains it (its title): lines
  *  whose ending changed (CRLF to LF) count in neither number, and a file the human changed after the turn is left as it
- *  is by a Reject. */
-export function fileNotes(f: Change["files"][number]): { word: string; title: string }[] {
+ *  is by a Reject. Both the pane's rows and the change slip's (`ChangeData`, which has no `edited`) read it. */
+export function fileNotes(f: {
+  endings?: number;
+  edited?: boolean;
+}): { word: string; title: string }[] {
   const out: { word: string; title: string }[] = [];
-  if (f.endings > 0)
+  const lines = f.endings ?? 0;
+  if (lines > 0)
     out.push({
       word: "line endings",
-      title: `The line endings of ${f.endings} line${f.endings === 1 ? "" : "s"} changed`,
+      title: `The line endings of ${lines} line${lines === 1 ? "" : "s"} changed`,
     });
   if (f.edited)
     out.push({

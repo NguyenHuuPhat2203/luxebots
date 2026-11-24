@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { AskMsg, ChannelMsg } from "../src/wire.ts";
+import type { AskMsg, ChangeData, ChannelMsg } from "../src/wire.ts";
 import {
   type Change,
   changeSlip,
@@ -102,6 +102,18 @@ test("test_a_file_row_says_what_its_counts_leave_out", () => {
     fileNotes(file({ endings: 3, edited: true })).map((n) => n.word),
     ["line endings", "edited since"],
   );
+});
+
+test("test_the_change_slips_file_rows_get_the_same_notes_as_the_pane", () => {
+  // a row of `ChangeData.files`: no `edited`, and no `endings` unless some ending changed
+  const row: ChangeData["files"][number] = { file: "crlf.txt", added: 0, removed: 0, endings: 3 };
+  assert.deepEqual(fileNotes(row), fileNotes(file({ endings: 3 })));
+  assert.equal(fileNotes(row)[0].word, "line endings");
+  assert.deepEqual(
+    fileNotes({ file: "a.txt", added: 1, removed: 0 } as ChangeData["files"][number]),
+    [],
+  );
+  assert.deepEqual(fileNotes({}), []);
 });
 
 test("test_the_row_that_leads_to_the_slip_needs_the_slip_to_be_there", () => {

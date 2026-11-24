@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -317,6 +318,38 @@ test("test_a_file_is_not_marked_edited_while_the_turn_still_writes_into_the_chan
     s.project.lobby.stop(CHAT);
     await running.promise.catch(() => {});
     await s.project.orch.waitIdle();
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_shell_command_of_a_later_turn_does_not_make_the_developers_own_file_look_edited", async () => {
+  const s = await serve();
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], {
+        cwd: s.repo,
+        stdio: "ignore",
+      });
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init", "--allow-empty");
+    await s.turn({ "a.txt": "x\n" }); // the first turn wrote it and sealed the change
+    s.brain.hang = true;
+    s.brain.shells = [
+      { background: true, run: () => writeFileSync(path.join(s.repo, "a.txt"), "formatted\n") },
+    ];
+    const running = s.project.lobby.say("format it", { chat: CHAT });
+    await s.brain.hanging.promise; // the command ran; its window stays open until the turn ends
+    const marked = async () =>
+      (await s.change()).body.change?.files.filter((f) => f.edited).map((f) => f.file);
+    assert.deepEqual(await marked(), []); // the developer's command, not the human
+    s.brain.hang = false;
+    s.project.lobby.stop(CHAT);
+    await running.promise.catch(() => {});
+    await s.project.orch.waitIdle();
+    assert.deepEqual(await marked(), []); // and not once the turn is over either
+    assert.ok((await s.diff("a.txt")).body.diff.includes("+formatted"));
   } finally {
     await s.server.close();
   }
