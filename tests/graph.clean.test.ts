@@ -26,7 +26,7 @@ test("graph_get_says_a_network_error_a_refused_sign_in_and_a_server_error", asyn
   await withFetch((async () => new Response("", { status: 401 })) as unknown as typeof fetch, () =>
     assert.rejects(
       graphGet("https://graph.example/x", "t"),
-      new GraphError("Microsoft no longer accepts the sign-in: /inbox login"),
+      new GraphError("Microsoft no longer accepts the sign-in: /inbox login outlook"),
     ),
   );
   await withFetch((async () => new Response("", { status: 500 })) as unknown as typeof fetch, () =>
@@ -55,7 +55,7 @@ test("graph_auth_with_nothing_kept_says_to_sign_in", async () => {
   const auth = new GraphAuth(path.join(tmpDir(), "none"), "c", "t");
   await assert.rejects(
     auth.token(),
-    new GraphError("not signed in to Microsoft: sign in with /inbox login"),
+    new GraphError("not signed in to Microsoft: sign in with /inbox login outlook"),
   );
 });
 
@@ -110,4 +110,14 @@ test("graph_auth_retired_hands_out_no_token_even_one_it_holds", async () => {
   assert.equal(await auth.token(), "at");
   auth.retire();
   await assert.rejects(auth.token(), /not signed in to Microsoft/);
+});
+
+test("graph_auth_says_the_error_of_a_redirect_that_has_no_description", async () => {
+  const open = async (url: string) => {
+    const q = new URL(url).searchParams;
+    const port = new URL(q.get("redirect_uri") as string).port;
+    await fetch(`http://127.0.0.1:${port}/?state=${q.get("state")}&error=access_denied`);
+  };
+  const auth = new GraphAuth(path.join(tmpDir(), "t"), "c", "t", fetch, open);
+  await assert.rejects(auth.login(), new GraphError("not signed in to Microsoft: access_denied"));
 });
