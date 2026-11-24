@@ -138,6 +138,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .card-list time { color: var(--muted); font: var(--t-meta) var(--mono); }
 .card-list .none { color: var(--muted); }
 .card-list div { display: flex; gap: var(--s-2); }
+.steps { margin: var(--s-2) 0; padding-left: 1.2em; color: var(--muted); font-size: var(--t-label); }
 .card > button { align-self: flex-start; }
 .settings a { color: var(--fg); text-decoration: underline; } /* the text colour, underlined: not the browser's blue, nor its visited violet, nor the human's gold */
 /* Settings: a sheet over the office (the chat beside it stays usable), or over the chat in the chat view */

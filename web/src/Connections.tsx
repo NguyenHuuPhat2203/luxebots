@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import FieldForm from "./FieldForm";
 import { ago, TabStatus, useLock, useResource, useRun } from "./shared";
-import type { BotStatus, Connections as Conns, InboxStatus } from "../../src/wire.ts";
+import type { BotStatus, Connections as Conns, InboxStatus, MailboxKind } from "../../src/wire.ts";
 
 /** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on, and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
 const APPS: Record<
@@ -214,38 +214,66 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
   );
 }
 
+const NAMES: Record<MailboxKind, string> = { outlook: "Outlook", gmail: "Gmail", mock: "mock" };
+
 /** Outlook inbox: its state (never the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
 function InboxCard(p: { fetchInbox: () => void }) {
   const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
   const [locked, lock] = useLock();
+  const has = (k: MailboxKind) => !!data?.mailboxes.some((m) => m.kind === k);
   const source = !data
     ? ""
-    : data.source === "graph"
-      ? "Microsoft"
-      : data.source === "mock"
-        ? "mock"
-        : "not set up";
+    : data.mailboxes.length
+      ? data.mailboxes.map((m) => NAMES[m.kind]).join(", ")
+      : "not set up";
   return (
     <section className="card">
       <h3>
-        Outlook inbox{" "}
+        Inbox{" "}
         {data && (
           <small>
             {source}
-            {data.source && !data.on ? ", off" : ""}
+            {data.mailboxes.length && !data.on ? ", off" : ""}
           </small>
         )}
       </h3>
       {data && (
         <>
+          <h4>Mailboxes</h4>
+          <ul className="card-list">
+            {data.mailboxes.length === 0 && <li className="none">None.</li>}
+            {data.mailboxes.map((m) => (
+              <li key={m.kind}>
+                <span>{NAMES[m.kind]}</span>
+                <small>{m.kind === "mock" ? "mock mailbox" : m.owner || "not signed in"}</small>
+                {m.error && <small>{m.error}</small>}
+                <div>
+                  {m.kind !== "mock" && (
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() => run(`/inbox login ${m.kind}`, `login ${m.kind}`)}
+                      title="Opens the browser on the machine that runs the server"
+                    >
+                      {label(`login ${m.kind}`, "Sign in")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() =>
+                      confirm(`Remove ${NAMES[m.kind]}? Its mail and sign-in are forgotten.`) &&
+                      run(`/inbox remove ${m.kind}`, `remove ${m.kind}`)
+                    }
+                  >
+                    {label(`remove ${m.kind}`, "Remove")}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
           <dl className="facts">
-            {data.owner && (
-              <>
-                <dt>Mailbox</dt>
-                <dd>{data.owner}</dd>
-              </>
-            )}
             <dt>Digest</dt>
             <dd>
               {data.digest_at}, checked every {Math.round(data.interval_s / 60)} min
@@ -260,14 +288,6 @@ function InboxCard(p: { fetchInbox: () => void }) {
           <div className="row">
             <button type="button" disabled={!!busy} onClick={() => run("/inbox mock", "mock")}>
               {label("mock", "Use mock")}
-            </button>
-            <button
-              type="button"
-              disabled={!!busy}
-              onClick={() => run("/inbox login", "login")}
-              title="Opens the browser on the machine that runs the server"
-            >
-              {label("login", "Sign in")}
             </button>
             <button
               type="button"
@@ -293,9 +313,54 @@ function InboxCard(p: { fetchInbox: () => void }) {
               { label: "Microsoft client id", placeholder: "Client id" },
               { label: "Microsoft tenant id", placeholder: "Tenant id" },
             ]}
-            submit={label("setup", "Setup")}
+            submit={label("outlook", has("outlook") ? "Replace Outlook" : "Add Outlook")}
             busy={!!busy}
-            send={([client, tenant]) => run(`/inbox setup ${client} ${tenant}`, "setup")}
+            send={([client, tenant]) => run(`/inbox outlook ${client} ${tenant}`, "outlook")}
+          />
+          <ol className="steps">
+            <li>
+              Open{" "}
+              <a
+                href="https://console.cloud.google.com/auth/overview/personal"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Google Cloud personal setup
+              </a>
+              , choose Desktop app, copy the Client ID and Client secret (the secret shows once).
+            </li>
+            <li>
+              Enable the{" "}
+              <a
+                href="https://console.cloud.google.com/apis/library/gmail.googleapis.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Gmail API
+              </a>{" "}
+              and the{" "}
+              <a
+                href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Google Calendar API
+              </a>{" "}
+              for that project.
+            </li>
+            <li>
+              Paste both below, then press Sign in on the Gmail row. The browser opens on the
+              machine that runs the server; tick both permissions.
+            </li>
+          </ol>
+          <FieldForm
+            fields={[
+              { label: "Google client id", placeholder: "Google client id" },
+              { label: "Google client secret", placeholder: "Client secret", type: "password" },
+            ]}
+            submit={label("gmail", has("gmail") ? "Replace Gmail" : "Add Gmail")}
+            busy={!!busy}
+            send={([id, secret]) => run(`/inbox gmail ${id} ${secret}`, "gmail")}
           />
           <h4>Skipped senders</h4>
           <ul className="card-list">
