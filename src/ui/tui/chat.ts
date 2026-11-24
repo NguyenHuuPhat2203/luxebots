@@ -503,7 +503,7 @@ export class TuiChat {
   }
 
   /** What the messages mean to this chat: text, a slip, a turn that starts or ends. */
-  protected step(msg: ChannelMsg): void {
+  private step(msg: ChannelMsg): void {
     const own = msg.feature_id === this.chat;
     if (msg.type === "human") {
       if (!own || !this.echoes()) return;
@@ -556,11 +556,12 @@ export class TuiChat {
   /** The stream is up (again): read what it may have missed, the turn that runs, the slips that wait and the queue. */
   private async resync(again: boolean): Promise<void> {
     try {
+      // first: a gate that goes up while the rest is read is then a followed feature's, so its live message is kept
+      await this.follows();
       const [rows, asks, queues] = await Promise.all([
         this.client.chats(),
         this.client.asks(),
         this.client.queues(),
-        this.follows(),
       ]);
       this.setBusy(rows.find((c) => c.id === this.chat)?.running ?? false);
       this.queued = queues[this.chat]?.follow.length ?? 0;

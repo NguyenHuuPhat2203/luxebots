@@ -76,8 +76,11 @@ export function holder(held: Held): string {
   return `${held.kind === "chat" ? "a terminal chat" : "a server"} (pid ${held.pid}) on port ${held.port}`;
 }
 
+/** The home could not be claimed: the caller refuses to start, in one line. */
+export class ClaimError extends Error {}
+
 /** Another process holds the home. */
-export class HeldElsewhere extends Error {
+export class HeldElsewhere extends ClaimError {
   readonly held: Held;
 
   constructor(held: Held) {
@@ -105,7 +108,7 @@ export async function claimHeld(held: Held): Promise<void> {
       if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
     }
     if (tries === 3) {
-      throw new Error(
+      throw new ClaimError(
         `cannot claim this home: ${file()} was taken again and again by other starters`,
       );
     }

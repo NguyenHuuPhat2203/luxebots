@@ -14,7 +14,7 @@ import { resolveReal } from "../src/compat.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
 import { home, projectDir } from "../src/home.ts";
 import { IT } from "../src/roster.ts";
-import { claimHeld, dropHeld, readHeld, writeHeld } from "../src/ui/held.ts";
+import { ClaimError, claimHeld, dropHeld, readHeld, writeHeld } from "../src/ui/held.ts";
 import type { App } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
 import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
@@ -606,7 +606,12 @@ test("test_a_record_that_other_starters_keep_changing_is_never_written_over_afte
   await once(other.listen(port, "127.0.0.1"), "listening");
   try {
     writeHeld({ pid: process.ppid, port, kind: "server" });
-    await assert.rejects(claimHeld({ pid: process.pid, port: 1, kind: "chat" }), /server\.json/);
+    // a claim error, which the default command answers with one line and exit 1, not a stack trace
+    await assert.rejects(claimHeld({ pid: process.pid, port: 1, kind: "chat" }), (e) => {
+      assert.ok(e instanceof ClaimError);
+      assert.match(e.message, /server\.json/);
+      return true;
+    });
     assert.equal(readHeld()?.pid, process.ppid); // theirs, not ours
     assert.ok(n >= 3);
   } finally {

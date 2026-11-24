@@ -30,7 +30,7 @@ import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
 import { DiscordChat } from "./ui/discord_chat.ts";
 import { EditorEndpoint } from "./ui/editor_chat.ts";
 import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
-import { claimHeld, dropHeld, type Held, HeldElsewhere, holder, liveHeld } from "./ui/held.ts";
+import { ClaimError, claimHeld, dropHeld, type Held, holder, liveHeld } from "./ui/held.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
@@ -497,8 +497,8 @@ async function run(argv: string[]): Promise<number> {
   try {
     await listen(app, port);
   } catch (e) {
-    if (!(e instanceof HeldElsewhere)) throw e;
-    console.error(`luxebots: ${e.message}`); // another process claimed the home while this one started
+    if (!(e instanceof ClaimError)) throw e;
+    console.error(`luxebots: ${e.message}`); // another process claimed the home, or kept taking it, while this one started
     return 1;
   }
   return 0;
