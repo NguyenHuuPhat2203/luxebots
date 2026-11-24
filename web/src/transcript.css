@@ -1,6 +1,6 @@
 /* transcript: the agents' prose has no box; tool calls are blocks (blocks.css); the human's words are a gold-tinted bubble */
 .log-wrap { flex: 1; min-height: 0; display: flex; }
-.log { position: relative; flex: 1; min-width: 0; overflow-y: auto; padding: var(--s-3) var(--s-4) var(--s-5); font: var(--t-prose)/1.625 var(--sans); }
+.log { position: relative; flex: 1; min-width: 0; overflow-y: auto; padding: var(--s-3) max(var(--s-4), calc((100% - var(--col)) / 2)) var(--s-5); font: var(--t-prose)/1.625 var(--sans); } /* the reading column: --col wide, centred in the pane */
 .line { white-space: pre-wrap; word-break: break-word; margin: 2px 0; }
 .line.prose { font: var(--t-prose)/1.625 var(--sans); color: var(--prose); margin: var(--s-2) 0; }
 .dim { color: var(--dim); padding-left: 20px; font: var(--t-label)/1.5 var(--mono); }

@@ -1,0 +1,434 @@
+import {
+  Fragment,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import Icon from "./Icon";
+import {
+  close as closePane,
+  even,
+  flatten,
+  type Group,
+  groups,
+  initial,
+  isOpen,
+  type Layout,
+  MIN_SHARE,
+  move,
+  moveToEdge,
+  onScreen,
+  open as openPane,
+  PANES,
+  type PaneId,
+  paneIds,
+  parse,
+  resize,
+  type Side,
+  type Split,
+  type Tree,
+  type Zone,
+  zoneAt,
+} from "./panes";
+import { useDismiss, useMenuKeys, useTablist } from "./shared";
+import "./panes.css";
+
+/** Under this width the panes are one group of tabs. */
+const NARROW = "(max-width: 900px)";
+const watchNarrow = (fn: () => void) => {
+  const m = matchMedia(NARROW);
+  m.addEventListener("change", fn);
+  return () => m.removeEventListener("change", fn);
+};
+const isNarrow = () => matchMedia(NARROW).matches;
+
+/** What App holds of the layout: what is drawn, which panes are on screen, and the ways to change it. */
+export type PanesApi = {
+  /** what is drawn: the saved layout, or on a narrow screen one group of every open pane */
+  view: Layout;
+  narrow: boolean;
+  /** the panes the human sees now: the shown tab of each group */
+  visible: ReadonlySet<PaneId>;
+  /** a pane open (shown or behind another tab) */
+  isOpen: (id: PaneId) => boolean;
+  /** open it if closed, bring its tab forward either way */
+  show: (id: PaneId) => void;
+  /** a key's toggle: a pane on screen closes, one behind a tab or closed comes to the front */
+  toggle: (id: PaneId) => void;
+  /** the menu's toggle: an open pane closes, a closed one opens */
+  setOpen: (id: PaneId, on: boolean) => void;
+  reset: () => void;
+  edit: (fn: (l: Layout) => Layout) => void;
+};
+
+/** The layout, kept in `localStorage["panes"]`, and what follows from it. The narrow screen's shown tab is not saved. */
+export function usePanes(): PanesApi {
+  const [layout, setLayout] = useState(() => parse(localStorage.getItem("panes")));
+  const [pick, setPick] = useState<PaneId>("chat");
+  const narrow = useSyncExternalStore(watchNarrow, isNarrow);
+  useEffect(() => localStorage.setItem("panes", JSON.stringify(layout)), [layout]);
+  const view = useMemo(() => (narrow ? flatten(layout, pick) : layout), [narrow, layout, pick]);
+  const visible = useMemo(() => onScreen(view), [view]);
+  const seen = useRef(visible);
+  seen.current = visible;
+  const show = useCallback((id: PaneId) => {
+    setLayout((l) => openPane(l, id));
+    setPick(id);
+  }, []);
+  const toggle = useCallback(
+    (id: PaneId) =>
+      id !== "chat" && seen.current.has(id) ? setLayout((l) => closePane(l, id)) : show(id),
+    [show],
+  );
+  const setOpen = useCallback(
+    (id: PaneId, on: boolean) => (on ? show(id) : setLayout((l) => closePane(l, id))),
+    [show],
+  );
+  const reset = useCallback(() => {
+    setLayout(initial());
+    setPick("chat");
+  }, []);
+  return useMemo(
+    () => ({
+      view,
+      narrow,
+      visible,
+      isOpen: (id: PaneId) => isOpen(layout, id),
+      show,
+      toggle,
+      setOpen,
+      reset,
+      edit: setLayout,
+    }),
+    [view, narrow, visible, layout, show, toggle, setOpen, reset],
+  );
+}
+
+const MIME = "application/x-luxebots-pane";
+const tabId = (id: PaneId) => `ptab-${id}`;
+const panelId = (id: PaneId) => `ppanel-${id}`;
+
+type Ctx = {
+  api: PanesApi;
+  body: Record<PaneId, () => ReactNode>;
+  /** the pane being dragged */
+  drag: PaneId | null;
+  setDrag: (id: PaneId | null) => void;
+  /** the pane whose tab takes the focus once the layout has changed (a keyboard move leaves it behind) */
+  focusAfter: RefObject<PaneId | null>;
+};
+
+/** The panes, drawn from the layout `api` holds: `body` gives each pane's content (called only for the tab shown, so
+ *  a tab that is not shown is not mounted); `children` are the sheets over the pane area. */
+export default function PaneArea(p: {
+  api: PanesApi;
+  body: Record<PaneId, () => ReactNode>;
+  children?: ReactNode;
+}) {
+  const [drag, setDrag] = useState<PaneId | null>(null);
+  const focusAfter = useRef<PaneId | null>(null);
+  useLayoutEffect(() => {
+    if (focusAfter.current === null) return;
+    document.getElementById(tabId(focusAfter.current))?.focus();
+    focusAfter.current = null;
+  });
+  const c: Ctx = { api: p.api, body: p.body, drag, setDrag, focusAfter };
+  return (
+    <div className="panes">
+      <TreeView t={p.api.view.root} path={[]} c={c} />
+      {p.children}
+    </div>
+  );
+}
+
+function TreeView(p: { t: Tree; path: number[]; c: Ctx }) {
+  return p.t.kind === "tabs" ? (
+    <GroupView g={p.t} c={p.c} />
+  ) : (
+    <SplitView t={p.t} path={p.path} c={p.c} />
+  );
+}
+
+function SplitView(p: { t: Split; path: number[]; c: Ctx }) {
+  const host = useRef<HTMLDivElement>(null);
+  return (
+    <div className="psplit" data-dir={p.t.dir} ref={host}>
+      {p.t.kids.map((k, i) => (
+        <Fragment key={paneIds(k)[0]}>
+          {i > 0 && <Splitter t={p.t} path={p.path} at={i - 1} host={host} c={p.c} />}
+          <div className="pcell" style={{ flexGrow: p.t.sizes[i] }}>
+            <TreeView t={k} path={[...p.path, i]} c={p.c} />
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+const STEP = 0.02;
+
+/** The line between kid `at` and the next: drag it, or move it with the arrow keys (Shift for bigger steps); a double
+ *  click or Enter evens the kids out. */
+function Splitter(p: {
+  t: Split;
+  path: number[];
+  at: number;
+  host: RefObject<HTMLDivElement | null>;
+  c: Ctx;
+}) {
+  const { t, at } = p;
+  const row = t.dir === "row";
+  const start = useRef<{ pos: number; first: number; room: number } | null>(null);
+  const [held, setHeld] = useState(false);
+  const set = (first: number) => p.c.api.edit((l) => resize(l, p.path, at, first));
+  const name = (i: number) => PANES[paneIds(t.kids[i])[0]].title;
+  const first = Math.round(t.sizes[at] * 100);
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const less = row ? "ArrowLeft" : "ArrowUp";
+    const more = row ? "ArrowRight" : "ArrowDown";
+    const step = e.shiftKey ? STEP * 5 : STEP;
+    if (e.key === less) set(t.sizes[at] - step);
+    else if (e.key === more) set(t.sizes[at] + step);
+    else if (e.key === "Enter") p.c.api.edit((l) => even(l, p.path));
+    else return;
+    e.preventDefault();
+  };
+  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const box = p.host.current?.getBoundingClientRect();
+    if (e.button !== 0 || !box) return;
+    e.preventDefault(); // no text selection while dragging
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start.current = {
+      pos: row ? e.clientX : e.clientY,
+      first: t.sizes[at],
+      room: row ? box.width : box.height,
+    };
+    setHeld(true);
+  };
+  const dragTo = (e: ReactPointerEvent) => {
+    const s = start.current;
+    if (s) set(s.first + ((row ? e.clientX : e.clientY) - s.pos) / s.room);
+  };
+  const up = () => {
+    start.current = null;
+    setHeld(false);
+  };
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a splitter is a focusable separator (the WAI-ARIA pattern); <hr> is not focusable
+    <div
+      className="psep"
+      role="separator"
+      tabIndex={0}
+      data-held={held || undefined}
+      aria-orientation={row ? "vertical" : "horizontal"}
+      aria-label={`Resize ${name(at)} and ${name(at + 1)}`}
+      aria-valuenow={first}
+      aria-valuemin={Math.round(MIN_SHARE * 100)}
+      aria-valuemax={100 - Math.round(MIN_SHARE * 100)}
+      title="Drag to resize; double click to even out"
+      onKeyDown={onKeyDown}
+      onPointerDown={down}
+      onPointerMove={dragTo}
+      onPointerUp={up}
+      onPointerCancel={up}
+      onDoubleClick={() => p.c.api.edit((l) => even(l, p.path))}
+    />
+  );
+}
+
+const SIDE_NAME: Record<Side, string> = { left: "left", right: "right", top: "up", bottom: "down" };
+
+function GroupView(p: { g: Group; c: Ctx }) {
+  const { g, c } = p;
+  const tabs = useTablist(g.ids, g.active, c.api.show, tabId);
+  const [zone, setZone] = useState<Zone | null>(null);
+  // the pane a drop here moves: not offered on the group that is the dragged pane alone
+  const onto =
+    c.drag === null || (g.ids.length === 1 && g.ids[0] === c.drag)
+      ? null
+      : (g.ids.find((x) => x !== c.drag) ?? null);
+  const drop = (z: Zone) => {
+    const id = c.drag;
+    setZone(null);
+    c.setDrag(null);
+    if (id === null || onto === null) return;
+    c.focusAfter.current = id;
+    c.api.edit((l) => move(l, id, onto, z));
+  };
+  const over = (e: ReactDragEvent, z: Zone) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    setZone(z);
+  };
+  const leave = (e: ReactDragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setZone(null);
+  };
+  const dropOnTabs = (e: ReactDragEvent) => {
+    e.preventDefault();
+    drop("center");
+  };
+  return (
+    <section className="pgroup" aria-label={`${PANES[g.active].title} group`}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the tab menu's Join items are the keyboard way */}
+      <div
+        className="ptabs"
+        onDragOver={onto === null ? undefined : (e) => over(e, "center")}
+        onDragLeave={onto === null ? undefined : leave}
+        onDrop={onto === null ? undefined : dropOnTabs}
+      >
+        <div className="ptablist" role="tablist" aria-label="Panes" {...tabs}>
+          {g.ids.map((id) => (
+            <TabView key={id} id={id} g={g} c={c} />
+          ))}
+        </div>
+      </div>
+      <div
+        className="pbody"
+        key={g.active}
+        role="tabpanel"
+        id={panelId(g.active)}
+        aria-labelledby={tabId(g.active)}
+      >
+        {c.body[g.active]()}
+      </div>
+      {onto !== null && (
+        // biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the tab menu's Move items are the keyboard way
+        <div
+          className="pdrop"
+          onDragOver={(e) => over(e, zoneUnder(e))}
+          onDragLeave={leave}
+          onDrop={(e) => {
+            e.preventDefault();
+            drop(zoneUnder(e));
+          }}
+        >
+          {zone !== null && <div className="pzone" data-zone={zone} />}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The zone of the layer a drag is over, from where the pointer is in it. */
+const zoneUnder = (e: ReactDragEvent<HTMLElement>) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  return zoneAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+};
+
+/** One tab: click or Enter shows it, drag moves it, the ⋯ button (and the context menu key) opens its menu. */
+function TabView(p: { id: PaneId; g: Group; c: Ctx }) {
+  const { id, g, c } = p;
+  const { api } = c;
+  const active = id === g.active;
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const shut = useCallback(() => {
+    setMenu(null);
+    button.current?.focus();
+  }, []);
+  useDismiss(menu !== null, box, shut);
+  const keys = useMenuKeys(menu !== null, () => setMenu(null));
+  const act =
+    (fn: (l: Layout) => Layout, focus: PaneId = id) =>
+    () => {
+      setMenu(null);
+      c.focusAfter.current = focus;
+      api.edit(fn);
+    };
+  const items: { label: string; run: () => void }[] = api.narrow
+    ? []
+    : [
+        ...(["left", "right", "top", "bottom"] as const).map((side) => ({
+          label: `Move ${SIDE_NAME[side]}`,
+          run: act((l) => moveToEdge(l, id, side)),
+        })),
+        ...groups(api.view.root)
+          .filter((x) => x !== g)
+          .map((x) => ({
+            label: `Join ${x.ids.map((i) => PANES[i].title).join(" / ")}`,
+            run: act((l) => move(l, id, x.active, "center")),
+          })),
+      ];
+  if (id !== "chat") items.push({ label: "Close", run: act((l) => closePane(l, id), "chat") });
+  const pop = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setMenu({ x: Math.min(r.left, window.innerWidth - 208), y: r.bottom + 4 });
+  };
+  const choose = () => api.show(id);
+  return (
+    <div className="ptab" role="presentation" data-active={active || undefined} ref={box}>
+      <div
+        role="tab"
+        id={tabId(id)}
+        aria-selected={active}
+        aria-controls={active ? panelId(id) : undefined}
+        tabIndex={active ? 0 : -1}
+        draggable={!api.narrow}
+        onClick={choose}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            choose();
+          }
+        }}
+        onContextMenu={(e) => {
+          if (items.length === 0) return;
+          e.preventDefault();
+          pop(e.currentTarget);
+        }}
+        onDragStart={(e) => {
+          e.dataTransfer.setData(MIME, id);
+          e.dataTransfer.effectAllowed = "move";
+          setTimeout(() => c.setDrag(id), 0); // the page changes after the drag has begun, or some browsers cancel it
+        }}
+        onDragEnd={() => c.setDrag(null)}
+      >
+        {PANES[id].title}
+      </div>
+      {items.length > 0 && (
+        <button
+          type="button"
+          ref={button}
+          className="ptab-menu"
+          tabIndex={active ? 0 : -1}
+          title={`${PANES[id].title} pane menu`}
+          aria-label={`${PANES[id].title} pane menu`}
+          aria-haspopup="menu"
+          aria-expanded={menu !== null}
+          onClick={(e) => (menu ? shut() : pop(e.currentTarget))}
+        >
+          <Icon name="ellipsis" />
+        </button>
+      )}
+      {menu && (
+        <div
+          className="pmenu"
+          role="menu"
+          aria-label={`${PANES[id].title} pane`}
+          style={{ left: menu.x, top: menu.y }}
+          ref={keys.ref}
+          onKeyDown={(e) => {
+            e.stopPropagation(); // the tablist above would take Home, End and the arrows as a move between tabs
+            keys.onKeyDown(e);
+          }}
+        >
+          {items.map((i) => (
+            <button type="button" role="menuitem" key={i.label} onClick={i.run}>
+              {i.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

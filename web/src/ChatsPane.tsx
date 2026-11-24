@@ -1,0 +1,60 @@
+import { type ChatRow, groupChats, waitingChats } from "./chats";
+import Icon from "./Icon";
+import { ago } from "./shared";
+import type { AskMsg, Chat, FeatureSummary } from "../../src/wire.ts";
+
+/** The Chats pane: New chat, then the chats of every source (web, VS Code, the chat apps, the terminal) grouped by what
+ *  needs you, what runs and the day (`groupChats`), Inbox and Routines last. A row says where the chat lives when that is
+ *  not the web, has a gold dot while a slip waits in it and a pulse while it runs, and the time of its last line. */
+export default function ChatsPane(p: {
+  chats: Chat[];
+  selected: string;
+  asks: readonly AskMsg[];
+  features: readonly FeatureSummary[];
+  running: ReadonlySet<string>;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+}) {
+  const { sections, pinned } = groupChats({
+    chats: p.chats,
+    selected: p.selected,
+    waiting: waitingChats(p.asks, p.features),
+    running: p.running,
+    now: Date.now() / 1000,
+  });
+  const row = (r: ChatRow) => (
+    <li key={r.id}>
+      <button
+        type="button"
+        className="chat-row"
+        aria-current={r.selected || undefined}
+        onClick={() => p.onSelect(r.id)}
+      >
+        <span className="cr-title">{r.name}</span>
+        <span className="cr-side">
+          {r.waiting && <i className="need-dot" role="img" aria-label="Waiting for you" />}
+          {r.running && <i className="dot" role="img" aria-label="Running" />}
+          {r.at > 0 && <time>{ago(r.at)}</time>}
+        </span>
+        {r.source && <small className="cr-source">{r.source}</small>}
+      </button>
+    </li>
+  );
+  return (
+    <nav className="chats-pane" aria-label="Chats">
+      <button type="button" className="new-chat" onClick={p.onNew}>
+        <Icon name="plus" />
+        New chat
+      </button>
+      <div className="chats-scroll">
+        {sections.map((s) => (
+          <section key={s.key} aria-label={s.label}>
+            <h2>{s.label}</h2>
+            <ul>{s.rows.map(row)}</ul>
+          </section>
+        ))}
+      </div>
+      {pinned.length > 0 && <ul className="chats-pinned">{pinned.map(row)}</ul>}
+    </nav>
+  );
+}

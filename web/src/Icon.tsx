@@ -41,7 +41,8 @@ export type IconName =
   | "clock"
   | "triangle-alert"
   | "git-branch"
-  | "eye";
+  | "eye"
+  | "layout-panel-left";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

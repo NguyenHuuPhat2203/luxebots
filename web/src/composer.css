@@ -1,5 +1,5 @@
 /* composer: Orca's box (radius 14, a faint fill, a hairline border): thumbnails, the textarea, then the bar (attach, model pill, the round button) */
-.composer-wrap { margin: 0 var(--s-3) var(--s-3); }
+.composer-wrap { width: min(var(--col), calc(100% - 2 * var(--s-3))); margin: 0 auto var(--s-3); }
 .composer-wrap > .composer { margin: 0; }
 .composer { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: var(--r-lg); background: color-mix(in srgb, var(--fg) 4%, transparent); transition: border-color var(--m-in) var(--m-ease); }
 .composer:focus-within, .composer.over { border-color: var(--accent-ink); }

@@ -1,9 +1,20 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Account from "./Account";
 import AskCard from "./AskCard";
 import Bell from "./Bell";
 import { RepoRoot } from "./blocks/Frame";
-import ChatList from "./ChatList";
+import ChatHead from "./ChatHead";
+import ChatsPane from "./ChatsPane";
+import { needsYou } from "./chats";
 import Composer, { type Draft } from "./Composer";
 import Connections from "./Connections";
 import { LeadDag } from "./Dag";
@@ -43,8 +54,10 @@ import Queue, { useQueues } from "./Queue";
 import { useSlipKeys } from "./useSlipKeys";
 import Jobs from "./Jobs";
 import { agentsOf, jobRows } from "./jobrows";
-import Sidebar from "./Sidebar";
-import Agents from "./Agents";
+import PaneArea, { usePanes } from "./PaneArea";
+import type { PaneId } from "./panes";
+import TopBar from "./TopBar";
+import Work from "./Work";
 import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
 import TodoPanel from "./TodoPanel";
@@ -56,7 +69,8 @@ import "./dock.css";
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
 
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
- *  App holds the navigation (the open chat, the gate in front, the Settings sheet), the actions (send, decide) and the layout;
+ *  App holds the navigation (the open chat, the gate in front, the Settings sheet), the actions (send, decide) and what
+ *  each pane shows (`body`; where the panes sit is `usePanes`);
  *  what the open chat shows is `chatView`, how it scrolls is `Log`. */
 export default function App(p: { status: StatusBody | null }) {
   const {
@@ -83,43 +97,64 @@ export default function App(p: { status: StatusBody | null }) {
     marks,
     markBack,
   } = useFeed(p.status);
-  // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads.
-  const [selected, setSelected] = useState(() => localStorage.getItem("chat") ?? "");
+  const panes = usePanes();
+  const { show, toggle, visible } = panes;
+  // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads. Picking one brings the Chat
+  // pane to the front (on a narrow screen it is one tab among the panes).
+  const [selected, pickChat] = useState(() => localStorage.getItem("chat") ?? "");
   useEffect(() => localStorage.setItem("chat", selected), [selected]);
+  const setSelected = useCallback(
+    (chat: string) => {
+      pickChat(chat);
+      show("chat");
+    },
+    [show],
+  );
   const newChat = () =>
     setSelected(
       `web:${Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("")}`,
     );
   // The slip picked in the bell (a `slipId`): it comes to the front, in the chat that owns it.
   const [front, setFront] = useState("");
-  const openAsk = useCallback((id: string, chat: string | null) => {
-    setFront(id);
-    if (chat !== null) setSelected(chat);
-  }, []);
-  // A search hit: its chat opens; once its line is on screen (collapsed cards have none) it scrolls into view and flashes.
-  const [jump, setJump] = useState<{ id: number } | null>(null);
-  const openHit = useCallback((chat: string, id: number) => {
-    setSelected(chat);
-    setJump({ id });
-  }, []);
-  const clearJump = useCallback(() => setJump(null), []);
-  // The main view: the chat alone (the default), or the office with the chat beside it. Survives reloads.
-  const [view, setView] = useState<"chat" | "office">(() =>
-    localStorage.getItem("view") === "office" ? "office" : "chat",
+  const openAsk = useCallback(
+    (id: string, chat: string | null) => {
+      setFront(id);
+      if (chat !== null) setSelected(chat);
+      else show("chat");
+    },
+    [setSelected, show],
   );
-  useEffect(() => localStorage.setItem("view", view), [view]);
-  // Ctrl+\ switches the view from anywhere, the composer too: taken in the capture phase, like Ctrl+O.
+  // A search hit, or a row of the jobs and the agents: the line scrolls into view and flashes once it is on screen (collapsed cards have none).
+  const [jump, setJump] = useState<{ id: number } | null>(null);
+  const jumpTo = useCallback(
+    (id: number) => {
+      setJump({ id });
+      show("chat");
+    },
+    [show],
+  );
+  const openHit = useCallback(
+    (chat: string, id: number) => {
+      setSelected(chat);
+      setJump({ id });
+    },
+    [setSelected],
+  );
+  const clearJump = useCallback(() => setJump(null), []);
+  // Ctrl+\ opens or closes the Office pane and Ctrl+B the Chats pane, from anywhere, the composer too: taken in the
+  // capture phase, like Ctrl+O.
   useEffect(() => {
     const flip = (e: KeyboardEvent) => {
-      if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === "\\") {
-        e.preventDefault();
-        setView((v) => (v === "chat" ? "office" : "chat"));
-      }
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      const pane = e.key === "\\" ? "office" : e.key.toLowerCase() === "b" ? "chats" : null;
+      if (pane === null) return;
+      e.preventDefault();
+      toggle(pane);
     };
     window.addEventListener("keydown", flip, true);
     return () => window.removeEventListener("keydown", flip, true);
-  }, []);
-  // The Settings sheet over the office (over the chat when the office is not shown): its tab, `null` = shut.
+  }, [toggle]);
+  // The Settings sheet over the panes: its tab, `null` = shut.
   // A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
@@ -127,18 +162,6 @@ export default function App(p: { status: StatusBody | null }) {
   const closeSheet = useCallback(() => {
     setSheet(null);
     gear.current?.focus(); // the sheet took the focus when it opened: it goes back to the button
-  }, []);
-  // The Agents table, where the Settings sheet goes, opened from the jobs panel. The Settings sheet and another chat close it.
-  const [agentsOpen, setAgentsOpen] = useState(false);
-  const closeAgents = useCallback(() => setAgentsOpen(false), []);
-  useEffect(() => {
-    if (sheet) setAgentsOpen(false);
-  }, [sheet]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the chat changes, whatever it reads
-  useEffect(() => setAgentsOpen(false), [selected]);
-  const openAgents = useCallback(() => {
-    setSheet(null);
-    setAgentsOpen(true);
   }, []);
   // Tabs the server does not offer: the admin's and Routines (`admin`, `routines` of the one /api/status); Connections is `conns` null.
   const gone = useMemo(
@@ -374,209 +397,207 @@ export default function App(p: { status: StatusBody | null }) {
   };
 
   const connsWaiting = Object.values(conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
-  // The sheets sit over the office, or over the chat when the office is not shown.
-  const sheets = (
-    <>
-      {sheet && (
-        <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
-          {panel}
-        </Settings>
-      )}
-      {agentsOpen && (
-        <Agents
-          rows={agentsOf(rows)}
-          onPick={(id) => {
-            setJump({ id });
-            closeAgents();
-          }}
-          close={closeAgents}
+  const needs = useMemo(() => needsYou(asks, features, chats), [asks, features, chats]);
+  const progress = todos && showProgress(todos, busy) ? todos : null;
+  // What each pane shows (a pane is built only while its tab is shown). The Work pane has the jobs and the checklist, so
+  // the dock above the composer leaves them out while it is on screen.
+  const body: Record<PaneId, () => ReactNode> = {
+    chats: () => (
+      <ChatsPane
+        chats={chats}
+        selected={selected}
+        asks={asks}
+        features={features}
+        running={turns.running}
+        onSelect={setSelected}
+        onNew={newChat}
+      />
+    ),
+    chat: () => (
+      <>
+        <ChatHead
+          chats={chats}
+          selected={selected}
+          list={visible.has("chats")}
+          onSelect={setSelected}
+          onNew={newChat}
+          onSend={send}
         />
-      )}
-    </>
-  );
+        {slip && (
+          <div className="gate-dock">
+            <AskCard
+              key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
+              fid={headFeature(slip, fids)}
+              ask={slip}
+              composerBusy={composerBusy}
+              onBusy={reportAnswering}
+              onAnswer={answer(slip)}
+            />
+          </div>
+        )}
+        <p className="sr-only" role="status">
+          {slip ? slipSays(slip, features.find((f) => f.id === slip.feature_id)?.title) : ""}
+        </p>
+        <Log
+          key={selected}
+          chat={selected}
+          subscribe={subscribe}
+          items={items}
+          steps={steps}
+          tasks={tasks}
+          results={results}
+          slips={slips}
+          jump={jump}
+          onJumped={clearJump}
+          running={busy}
+          marks={marks}
+          waiting={new Set(queue.of(selected).steer.map((s) => s.id))}
+        />
+        <div className="dock">
+          {!visible.has("work") && (
+            <Jobs rows={rows} onJump={jumpTo} onAgents={() => show("work")} />
+          )}
+          {!visible.has("work") && progress && <TodoPanel todos={progress} />}
+          <Queue
+            queue={queue.of(selected)}
+            onPromote={(id) =>
+              void takeCard(selected, id).then((m) => {
+                if (m) steer(selected, m);
+              })
+            }
+            onEdit={(id) =>
+              void takeCard(selected, id).then((m) => {
+                if (m) give([m]);
+              })
+            }
+            onTakeBack={(id) => {
+              const m = queue.now(selected).steer.find((s) => s.id === id);
+              if (m) void takeBack(selected, m);
+            }}
+            onDelete={(id) => void takeCard(selected, id)}
+            onNext={onNext}
+            busy={busy}
+          />
+        </div>
+        <Composer
+          features={features.map((f) => f.id)}
+          waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
+          pick={pick}
+          onPick={setPick}
+          busy={busy}
+          history={history}
+          refill={refill}
+          queued={lastQueued(queue.of(selected)) !== null}
+          slip={composerSlip}
+          onSend={onSend}
+          onFollowUp={onFollowUp}
+          onDequeue={onDequeue}
+          onApprove={(ok) => void approve(ok)}
+          onStop={onStop}
+          onOpen={open}
+          onTyping={setComposerBusy}
+        />
+        <StatusLine
+          repo={me ? repoName(me.repo) : ""}
+          context={contextOf(msgs, selected)}
+          cost={chats.find((c) => c.id === selected)?.cost_usd ?? 0}
+          rate={rate}
+          agents={agentCount}
+          onAgents={() => show("work")}
+        />
+      </>
+    ),
+    work: () => (
+      <Work
+        needs={needs}
+        onOpen={(n) => openAsk(n.id, n.chat)}
+        todos={progress}
+        rows={rows}
+        onJump={jumpTo}
+      />
+    ),
+    office: () => (
+      <section className="stage">
+        <Suspense fallback={null}>
+          <Office subscribe={subscribe} rate={rate} />
+        </Suspense>
+        <div className="hud">
+          <TeamStrip activity={activity} leadBusy={leadBusy} />
+          {turnCalls.length > 0 && (
+            <LeadDag
+              calls={turnCalls}
+              tasks={tasks}
+              results={results}
+              turn={turnResult}
+              busy={leadBusy}
+            />
+          )}
+          {rate?.status === "rejected" && (
+            <span className="chip failed">Quota hit, waiting for the reset</span>
+          )}
+        </div>
+      </section>
+    ),
+  };
 
   return (
     <RepoRoot value={me?.repo ?? ""}>
-      <div className="app" data-view={view}>
-        {view === "office" && (
-          <section className="stage">
-            <Suspense fallback={null}>
-              <Office subscribe={subscribe} rate={rate} />
-            </Suspense>
-            <div className="hud">
-              <TeamStrip activity={activity} leadBusy={leadBusy} />
-              {turnCalls.length > 0 && (
-                <LeadDag
-                  calls={turnCalls}
-                  tasks={tasks}
-                  results={results}
-                  turn={turnResult}
-                  busy={leadBusy}
-                />
-              )}
-              {rate?.status === "rejected" && (
-                <span className="chip failed">Quota hit, waiting for the reset</span>
-              )}
-            </div>
-            {sheets}
-          </section>
-        )}
-        <aside className="panel">
-          <Sidebar me={me}>
-            <fieldset className="views" aria-label="View">
-              <button
-                type="button"
-                aria-pressed={view === "chat"}
-                title={"The chat alone (Ctrl+\\)"}
-                onClick={() => setView("chat")}
-              >
-                Chat
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "office"}
-                title={"The 3D office beside the chat (Ctrl+\\)"}
-                onClick={() => setView("office")}
-              >
-                Office
-              </button>
-            </fieldset>
-            <Search
-              chats={chats}
-              features={features}
-              open={openHit}
-              ping={ping?.to === "search" ? ping : null}
-            />
-            <Memory ping={ping?.to === "memory" ? ping : null} />
-            {conns && (
-              <div className="pop">
-                <button
-                  type="button"
-                  title="Connect the chat apps and the inbox"
-                  aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
-                  aria-expanded={sheet === "connections"}
-                  onClick={() => setSheet(sheet === "connections" ? null : "connections")}
-                >
-                  <Icon name="plug" />
-                  {connsWaiting > 0 && <b>{connsWaiting > 9 ? "9+" : connsWaiting}</b>}
-                </button>
-              </div>
-            )}
+      <div className="app">
+        <TopBar me={me} panes={panes}>
+          <Search
+            chats={chats}
+            features={features}
+            open={openHit}
+            ping={ping?.to === "search" ? ping : null}
+          />
+          <Memory ping={ping?.to === "memory" ? ping : null} />
+          {conns && (
             <div className="pop">
               <button
                 type="button"
-                ref={gear}
-                title="Settings"
-                aria-label="Settings"
-                aria-expanded={sheet !== null}
-                onClick={() => setSheet(sheet ? null : "account")}
+                title="Connect the chat apps and the inbox"
+                aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
+                aria-expanded={sheet === "connections"}
+                onClick={() => setSheet(sheet === "connections" ? null : "connections")}
               >
-                <Icon name="settings" />
+                <Icon name="plug" />
+                {connsWaiting > 0 && <b>{connsWaiting > 9 ? "9+" : connsWaiting}</b>}
               </button>
             </div>
-            <Bell
-              notes={notes}
-              features={features}
-              asks={asks}
-              selected={selected}
-              onChat={setSelected}
-              onAsk={openAsk}
-              conns={conns}
-              setSheet={setSheet}
-              ended={turns.ended}
-              titles={titles}
-              ready={ready}
-            />
-          </Sidebar>
-          <ChatList
-            chats={chats}
-            selected={selected}
-            onSelect={setSelected}
-            onNew={newChat}
-            onSend={send}
-          />
-          {slip && (
-            <div className="gate-dock">
-              <AskCard
-                key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
-                fid={headFeature(slip, fids)}
-                ask={slip}
-                composerBusy={composerBusy}
-                onBusy={reportAnswering}
-                onAnswer={answer(slip)}
-              />
-            </div>
           )}
-          <p className="sr-only" role="status">
-            {slip ? slipSays(slip, features.find((f) => f.id === slip.feature_id)?.title) : ""}
-          </p>
-          <Log
-            key={selected}
-            chat={selected}
-            subscribe={subscribe}
-            items={items}
-            steps={steps}
-            tasks={tasks}
-            results={results}
-            slips={slips}
-            jump={jump}
-            onJumped={clearJump}
-            running={busy}
-            marks={marks}
-            waiting={new Set(queue.of(selected).steer.map((s) => s.id))}
-          />
-          <div className="dock">
-            <Jobs rows={rows} onJump={(id) => setJump({ id })} onAgents={openAgents} />
-            {todos && showProgress(todos, busy) && <TodoPanel todos={todos} />}
-            <Queue
-              queue={queue.of(selected)}
-              onPromote={(id) =>
-                void takeCard(selected, id).then((m) => {
-                  if (m) steer(selected, m);
-                })
-              }
-              onEdit={(id) =>
-                void takeCard(selected, id).then((m) => {
-                  if (m) give([m]);
-                })
-              }
-              onTakeBack={(id) => {
-                const m = queue.now(selected).steer.find((s) => s.id === id);
-                if (m) void takeBack(selected, m);
-              }}
-              onDelete={(id) => void takeCard(selected, id)}
-              onNext={onNext}
-              busy={busy}
-            />
+          <div className="pop">
+            <button
+              type="button"
+              ref={gear}
+              title="Settings"
+              aria-label="Settings"
+              aria-expanded={sheet !== null}
+              onClick={() => setSheet(sheet ? null : "account")}
+            >
+              <Icon name="settings" />
+            </button>
           </div>
-          <Composer
-            features={features.map((f) => f.id)}
-            waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
-            pick={pick}
-            onPick={setPick}
-            busy={busy}
-            history={history}
-            refill={refill}
-            queued={lastQueued(queue.of(selected)) !== null}
-            slip={composerSlip}
-            onSend={onSend}
-            onFollowUp={onFollowUp}
-            onDequeue={onDequeue}
-            onApprove={(ok) => void approve(ok)}
-            onStop={onStop}
-            onOpen={open}
-            onTyping={setComposerBusy}
+          <Bell
+            notes={notes}
+            features={features}
+            asks={asks}
+            selected={selected}
+            onChat={setSelected}
+            onAsk={openAsk}
+            conns={conns}
+            setSheet={setSheet}
+            ended={turns.ended}
+            titles={titles}
+            ready={ready}
           />
-          <StatusLine
-            repo={me ? repoName(me.repo) : ""}
-            context={contextOf(msgs, selected)}
-            cost={chats.find((c) => c.id === selected)?.cost_usd ?? 0}
-            rate={rate}
-            agents={agentCount}
-            onAgents={openAgents}
-          />
-          {view === "chat" && sheets}
-        </aside>
+        </TopBar>
+        <PaneArea api={panes} body={body}>
+          {sheet && (
+            <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
+              {panel}
+            </Settings>
+          )}
+        </PaneArea>
       </div>
     </RepoRoot>
   );

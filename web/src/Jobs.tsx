@@ -3,15 +3,17 @@ import { Glyph, useClock, useRepoRoot } from "./blocks/Frame";
 import JobView from "./JobView";
 import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "./jobrows";
 
-/** The jobs of the open chat above the composer, as the lines of a terminal (see `jobrows.ts` for what each says):
+/** The jobs of the open chat, as the lines of a terminal (see `jobrows.ts` for what each says): above the composer, or in
+ *  the Work pane:
  *  `[~] [agent] review: Review the export - 14 tools    0:41` with its step under it, a check with its meter, and the
  *  ones that ended a minute ago as `[+] review done    1m26s`. Hidden when there is nothing to show. A row jumps to its
- *  card in the transcript (`onJump`); `Agents` opens the table of agents (`onAgents`). `rows` are all the chat's jobs: the
- *  panel picks what it shows, and drops a finished one when its minute is over. */
+ *  card in the transcript (`onJump`); `Agents` (`onAgents`, absent where the table of agents is already beside it)
+ *  opens that table. `rows` are all the chat's jobs: the panel picks what it shows, and drops a finished one when its
+ *  minute is over. */
 export default function Jobs(p: {
   rows: readonly JobRow[];
   onJump: (row: number) => void;
-  onAgents: () => void;
+  onAgents?: () => void;
 }) {
   const now = Date.now() / 1000;
   const shown = jobs(p.rows, now);
@@ -38,9 +40,11 @@ export default function Jobs(p: {
       <header>
         <span className="jobs-title">Jobs</span>
         <span className="jobs-count">{summary(shown)}</span>
-        <button type="button" onClick={p.onAgents}>
-          Agents
-        </button>
+        {p.onAgents && (
+          <button type="button" onClick={p.onAgents}>
+            Agents
+          </button>
+        )}
       </header>
       <ul>
         {rows.map((r) => (

@@ -182,3 +182,34 @@ export function useTablist<T extends string>(
   };
   return { ref, onKeyDown };
 }
+
+/** The keyboard pattern of a `role="menu"`: while `open` the first item takes the focus; ArrowDown and ArrowUp move to
+ *  the next and the previous item, wrapping round, Home and End to the first and the last; Tab calls `leave` (the focus
+ *  then goes on past the menu). Spread `onKeyDown` and `ref` on the menu element; its items are `role="menuitem*"`. */
+export function useMenuKeys(open: boolean, leave: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const items = () =>
+    Array.from(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+  useEffect(() => {
+    if (open) ref.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+  }, [open]);
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key === "Tab") return leave();
+    const all = items();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const to =
+      e.key === "ArrowDown"
+        ? at + 1
+        : e.key === "ArrowUp"
+          ? at - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? all.length - 1
+              : null;
+    if (to === null) return;
+    e.preventDefault();
+    all[(to + all.length) % all.length]?.focus();
+  };
+  return { ref, onKeyDown };
+}

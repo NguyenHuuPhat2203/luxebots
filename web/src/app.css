@@ -1,9 +1,11 @@
-/* Design (2026-11-23): the chat of Orca Bot in a neutral dark grey, and beside it the office (a rooftop in a city).
+/* Design (2026-11-23): the chat of Orca Bot in a neutral dark grey; since 2026-11-24 the screen is panes (panes.css: the
+   chat list, the chat, the work rail, the office, a rooftop in a city) that the human arranges.
    Dark is the default theme, `[data-theme=light]` the other. Inter for text, JetBrains Mono for data (ids, costs,
    tool calls, code). The agents' prose has no box. The one bold element: the gate slip, a yellow note where the human
    signs. Sunflower gold only marks the human side (their bubble, Send, focus, "needs you"); `--accent-ink` is the same
    gold where it is text. "Running" is neutral (the text colour). No violet.
-   This file holds what every view shares; composer.css, transcript.css (and dock.css) hold their own area. */
+   This file holds what every pane shares (the top bar, the sheets, the pickers); composer.css, transcript.css, panes.css
+   (and dock.css) hold their own area. */
 :root {
   color-scheme: dark;
   --bg: #0b0c0d; --surface: #151515; --surface-2: #1c1c1c; --raised: #242424; --sidebar: var(--surface);
@@ -64,17 +66,11 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
   .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--fg) 12%, var(--accent)); border-color: transparent; }
 }
 
-/* layout: rounded blocks on the ground. The chat view (the default) is the chat alone, in the middle; the office view
-   puts the office (the stage) on the left and the chat beside it, a panel on the right. */
-.app { display: grid; grid-template-columns: 1fr minmax(400px, 30vw); grid-template-rows: minmax(0, 1fr); gap: 10px; padding: 10px; height: 100%; }
-.app[data-view=chat] { grid-template-columns: minmax(0, 960px); justify-content: center; }
-/* the chat view is wide: the workspace and chat pickers keep to their text; New chat and ⋯ stay at the right */
-.app[data-view=chat] .channel { align-items: flex-start; }
-.app[data-view=chat] .channel select { width: auto; max-width: 100%; }
-.app[data-view=chat] .channel input { width: min(480px, 100%); }
-.app[data-view=chat] .chat-pick { flex: 0 1 auto; max-width: 70%; }
-.app[data-view=chat] .chat-pick + button { margin-left: auto; }
-.stage { position: relative; min-width: 0; overflow: hidden; border-radius: var(--r-xl); background: var(--sky); box-shadow: var(--shadow); }
+/* layout: the top bar, and under it the panes (panes.css) filling the window edge to edge. The chat's reading column and
+   the composer keep to --col, centred in their pane, so a wide pane has air at the sides of the words, not empty gutters
+   of the window. The office is a pane like the others: the stage fills it. */
+.app { display: flex; flex-direction: column; height: 100%; --col: 760px; }
+.stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--sky); }
 .office-canvas { position: absolute; inset: 0; }
 .office-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 .office-canvas canvas + canvas { pointer-events: none; } /* the labels: drags go through to the scene */
@@ -83,22 +79,23 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .hud .team, .hud .dag { background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--border); box-shadow: 0 4px 14px rgba(0,0,0,.18); }
 .hud .team { padding: 5px; border-radius: 999px; }
 .hud .dag { padding: var(--s-2); border-radius: var(--r-md); }
-.panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--surface); box-shadow: var(--shadow); } /* relative: the sheets sit over it in the chat view */
 
-/* the panel's head: the wordmark, the view switch and the ghost icon buttons, then the workspace, then (ChatList) the chat */
-.panel-head { padding: var(--s-3) var(--s-3) 0; background: var(--sidebar); display: flex; flex-direction: column; gap: var(--s-2); }
-.panel-top { position: relative; display: flex; align-items: center; gap: 2px; }
-.panel-top h1 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/1 var(--sans); letter-spacing: -.01em; color: var(--fg); margin: 0 0 0 var(--s-1); } /* on a phone it gives way to the buttons */
-/* the view switch after the wordmark: the chat alone, or the office beside it */
-.views { display: flex; gap: 2px; margin: 0 auto 0 var(--s-3); padding: 2px; border: 1px solid var(--border); border-radius: var(--r-sm); }
-.views button { height: 22px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-xs); font-size: var(--t-label); color: var(--muted); }
-.views button[aria-pressed=true] { color: var(--fg); background: var(--raised); }
-.panel-top > button, .pop > button, .chats > button { position: relative; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; font-size: 16px; border-color: transparent; color: var(--muted); }
+/* the top bar: the wordmark, who is signed in, the workspace, then the ghost icon buttons (search, memory, chat apps,
+   settings, the bell, theme, panes) at the right */
+.topbar { position: relative; z-index: 5; flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 var(--s-3); background: var(--sidebar); }
+.topbar h1 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/1 var(--sans); letter-spacing: -.01em; color: var(--fg); margin: 0 var(--s-3) 0 var(--s-1); }
+.topbar-gap { flex: 1; }
+.topbar .repo { flex: 0 1 auto; min-width: 0; margin: 0 var(--s-1); }
+.topbar .repo select { width: 100%; max-width: 260px; height: 28px; font-size: var(--t-label); }
+@media (max-width: 520px) { .topbar h1 { display: none; } } /* on a phone the buttons and the workspace need the room */
+.topbar form.repo input { width: min(420px, 50vw); height: 28px; font: var(--t-label) var(--mono); }
+.topbar .refused { max-width: 40ch; margin: 0 var(--s-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--danger); }
+.topbar > button, .pop > button, .chat-head > button { position: relative; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; font-size: 16px; border-color: transparent; color: var(--muted); }
 /* a popover: the button in the top row (search, memory, chats, settings, the bell) and the panel under it */
 .pop > button[aria-expanded=true] { color: var(--fg); background: var(--pill-bg); }
 .pop > button b { position: absolute; top: 0; right: -2px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font: 500 10px/15px var(--mono); }
 .pop-panel { position: absolute; z-index: 3; left: 0; right: 0; top: calc(100% + var(--s-1)); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
-.panel-top .pop-panel { left: auto; width: min(400px, 100%); } /* as wide as the chat panel beside the office, at the right */
+.topbar .pop-panel { left: auto; right: var(--s-2); width: min(400px, calc(100vw - 2 * var(--s-2))); }
 .bell-tabs { display: flex; gap: 2px; padding: var(--s-1) var(--s-1) 0; border-bottom: 1px solid var(--border); }
 .bell-tabs button { height: 30px; padding: 0 var(--s-2); border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; font: var(--t-label) var(--sans); color: var(--muted); }
 .bell-tabs button[aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
@@ -141,8 +138,8 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .steps { margin: var(--s-2) 0; padding-left: 1.2em; color: var(--muted); font-size: var(--t-label); }
 .card > button { align-self: flex-start; }
 .settings a { color: var(--fg); text-decoration: underline; } /* the text colour, underlined: not the browser's blue, nor its visited violet, nor the human's gold */
-/* Settings: a sheet over the office (the chat beside it stays usable), or over the chat in the chat view */
-.settings { position: absolute; inset: var(--s-3); z-index: 4; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--r-lg); box-shadow: var(--pop); animation: rise var(--m-out); }
+/* Settings: a sheet over the panes, centred, at most 720px wide */
+.settings { position: absolute; inset: var(--s-3); width: min(720px, calc(100% - 2 * var(--s-3))); margin-inline: auto; z-index: 4; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--r-lg); box-shadow: var(--pop); animation: rise var(--m-out); }
 @media (prefers-reduced-motion: reduce) { .settings { animation: none; } }
 .settings > header { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-3) var(--s-4) 0; border-bottom: 1px solid var(--border); }
 .settings h2 { margin: 0; font: 600 15px/1 var(--sans); letter-spacing: -.01em; }
@@ -179,10 +176,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .pop-list .fact button { display: inline-block; width: auto; padding: 2px var(--s-2); text-align: center; }
 .pop-list .fact .chip { justify-self: start; padding: 0 var(--s-2); border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); }
 .icon { display: inline-block; width: 1em; height: 1em; vertical-align: -.125em; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
-.channel { display: flex; flex-direction: column; gap: 6px; padding-bottom: var(--s-2); }
-.channel select { width: 100%; height: 28px; font-size: var(--t-label); }
-.channel.repo input { width: 100%; height: 28px; font: var(--t-label) var(--mono); } /* above the base input rule */
-.who { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); padding-bottom: var(--s-1); font: var(--t-label) var(--mono); color: var(--muted); }
+.who { display: flex; align-items: center; gap: var(--s-2); margin: 0 var(--s-2); font: var(--t-label) var(--mono); color: var(--muted); }
 .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who button { flex: none; height: 28px; padding: 0 var(--s-2); font-size: var(--t-label); }
 
@@ -194,14 +188,39 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .login p { margin: 0 0 var(--s-2); min-height: 3em; }
 .login p.bad { color: var(--danger); }
 
-/* the chat row: a select that looks like a "title v" button, New chat, the ... menu */
-.chats { position: relative; display: flex; align-items: center; gap: 2px; padding: var(--s-1) var(--s-3) var(--s-2); background: var(--sidebar); border-bottom: 1px solid var(--border); }
-.chat-pick { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; border-radius: var(--r-sm); color: var(--fg); }
+/* the Chat pane's head: the chat's title (a select of the chats while the Chats pane is not on screen), New chat, the ... menu */
+.chat-head { position: relative; flex: none; display: flex; align-items: center; gap: 2px; min-height: 40px; padding: var(--s-1) var(--s-3); }
+.chat-title { flex: 1; min-width: 0; margin: 0; padding: 0 var(--s-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--t-ui) var(--sans); color: var(--fg); }
+.chat-pick { position: relative; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 64px); margin-right: auto; display: flex; align-items: center; border-radius: var(--r-sm); color: var(--fg); }
 .chat-pick:hover { background: var(--pill-bg); }
 .chat-pick select { flex: 1; min-width: 0; height: 28px; padding: 0 26px 0 var(--s-2); appearance: none; border-color: transparent; background: transparent; font: 500 var(--t-ui) var(--sans); text-overflow: ellipsis; cursor: pointer; }
 .chat-pick select option { font-weight: 400; background: var(--raised); }
 .chat-pick .icon { position: absolute; right: var(--s-2); pointer-events: none; color: var(--muted); }
-.chats .pop-panel { left: auto; right: 0; width: 220px; }
+.chat-head .pop-panel { left: auto; right: var(--s-2); width: 220px; }
+
+/* the Panes menu of the top bar: boxes to tick, then Reset layout */
+.panes-menu { position: relative; }
+.panes-menu .pop-panel { left: auto; right: 0; width: 200px; display: flex; flex-direction: column; padding: var(--s-1); }
+.panes-menu .pop-panel button { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-label) var(--sans); text-align: left; }
+.panes-menu .pop-panel button:hover:not(:disabled), .panes-menu .pop-panel button:focus-visible { background: var(--pill-bg); }
+.panes-menu .pop-panel button:focus-visible { outline-offset: -2px; }
+.panes-menu .pop-panel button[aria-disabled=true] { color: var(--muted); cursor: default; }
+.panes-menu .pop-panel .reset { margin-top: var(--s-1); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-sm) var(--r-sm); }
+
+/* the Chats pane: New chat, the groups of chats, Inbox and Routines last. A gold dot is a slip waiting for the human. */
+.chats-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: var(--s-2) var(--s-2) 0; }
+.new-chat { flex: none; display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 30px; padding: 0 var(--s-2); color: var(--muted); font-weight: 400; }
+.chats-scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--s-1)); padding: 0 var(--s-1); }
+.chats-pane h2 { margin: var(--s-3) var(--s-2) var(--s-1); font: 400 var(--t-meta)/1.4 var(--sans); color: var(--muted); }
+.chats-pane ul { margin: 0; padding: 0; list-style: none; }
+.chat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-2); width: 100%; height: auto; min-height: 30px; padding: 5px var(--s-2); border: 0; border-radius: var(--r-sm); color: var(--prose); font: 400 var(--t-label)/1.4 var(--sans); text-align: left; }
+.chat-row[aria-current] { background: var(--pill-bg); color: var(--fg); }
+.cr-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-side { display: inline-flex; align-items: center; color: var(--dim); font: var(--t-meta) var(--mono); }
+.cr-side .dot { margin: 0 6px 0 2px; }
+.cr-source { grid-column: 1 / -1; color: var(--dim); font: var(--t-meta) var(--sans); }
+.need-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 4px; border-radius: 50%; background: var(--accent); }
+.chats-pinned { flex: none; margin: 0 calc(-1 * var(--s-1)); padding: var(--s-1) var(--s-1) var(--s-2); border-top: 1px solid var(--border); }
 
 /* the same line of text everywhere: one muted colour, one size */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; } /* announced by screen readers, never seen */
@@ -301,8 +320,8 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
   * { transition-property: opacity, color, background-color, border-color !important; }
 }
 
-/* gate dock: the slip pins at the top of the chat panel until the human signs it */
-.gate-dock { flex: none; max-height: 45%; display: flex; flex-direction: column; padding: var(--s-3) var(--s-3) 0; border-bottom: 1px solid var(--border); background: var(--sidebar); animation: rise var(--m-out); }
+/* gate dock: the slip pins at the top of the chat pane until the human signs it; the slip keeps to the reading column */
+.gate-dock { flex: none; max-height: 45%; display: flex; flex-direction: column; padding: var(--s-3) max(var(--s-3), calc((100% - var(--col)) / 2)) 0; border-bottom: 1px solid var(--border); background: var(--sidebar); animation: rise var(--m-out); }
 .gate-dock .ask { margin: 0 0 var(--s-3); display: flex; flex-direction: column; min-height: 0; }
 @media (prefers-reduced-motion: reduce) { .gate-dock { animation: none; } }
 .gate-dock .ask-text, .gate-dock .ask-edit { flex: 1; min-height: 4.5em; overflow: auto; }

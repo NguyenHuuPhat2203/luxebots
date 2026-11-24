@@ -8,9 +8,10 @@ const ICON: Record<Todo["status"], IconName> = {
   completed: "circle-check",
 };
 
-/** The agent's checklist (its latest `TodoWrite`): `Progress 2/4`, and open, each item with its state. */
-export default function TodoPanel(p: { todos: readonly Todo[] }) {
-  const [open, setOpen] = useState(false);
+/** The agent's checklist (its latest `TodoWrite`): `Progress 2/4`, and open, each item with its state. It starts shut
+ *  above the composer and `startOpen` in the Work pane, which has the room. */
+export default function TodoPanel(p: { todos: readonly Todo[]; startOpen?: boolean }) {
+  const [open, setOpen] = useState(p.startOpen ?? false);
   return (
     <section className="progress">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>

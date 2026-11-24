@@ -1,10 +1,8 @@
 import { useRef, useState } from "react";
+import { chatName, sourceLabel } from "./chats";
 import Icon from "./Icon";
 import { ago, useDismiss } from "./shared";
 import type { Chat } from "../../src/wire.ts";
-import { INBOX, ROUTINES } from "./types";
-
-const NAMES: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines" };
 
 /** What the ⋯ menu sends into the open chat, as if typed there (`sure`: asks first). */
 const MENU = [
@@ -18,11 +16,13 @@ const MENU = [
   { label: "Save as skill", text: "/learn" },
 ] as const;
 
-/** Chat picker: every web / VS Code conversation as one compact select, a new-chat button, and the ⋯ menu of the open
- *  chat: each item goes through `onSend` like text typed in that chat. */
-export default function ChatList(p: {
+/** The head of the Chat pane: the open chat's title, and the ⋯ menu of that chat (each item goes through `onSend` like
+ *  text typed in it). While the Chats pane is not on screen the title is a select of every chat and New chat is a
+ *  button here (`list`: the Chats pane is there to do both). */
+export default function ChatHead(p: {
   chats: Chat[];
   selected: string;
+  list: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
   onSend: (text: string) => void;
@@ -31,7 +31,7 @@ export default function ChatList(p: {
   const box = useRef<HTMLDivElement>(null);
   useDismiss(menu, box, () => setMenu(false));
   // A brand-new chat is not on the server until its first message.
-  const rows = p.chats.some((c) => c.id === p.selected)
+  const rows: Chat[] = p.chats.some((c) => c.id === p.selected)
     ? p.chats
     : [
         {
@@ -39,36 +39,50 @@ export default function ChatList(p: {
           title: "New chat",
           updated: Date.now() / 1000,
           cost_usd: 0,
-          source: "web" as const,
+          source: "web",
+          running: false,
         },
         ...p.chats,
       ];
+  const current = rows.find((c) => c.id === p.selected);
   return (
-    <div className="chats">
-      <div className="chat-pick">
-        <select
-          value={p.selected}
-          onChange={(e) => p.onSelect(e.target.value)}
-          title="Chat"
-          aria-label="Chat"
-        >
-          {rows.map((c) => (
-            <option
-              key={c.id}
-              value={c.id}
-              title={[c.source, c.updated ? ago(c.updated) : "", `$${c.cost_usd.toFixed(2)}`]
-                .filter(Boolean)
-                .join(", ")}
-            >
-              {NAMES[c.id] ?? (c.title || (c.id ? "Untitled" : "Web"))}
-            </option>
-          ))}
-        </select>
-        <Icon name="chevron-down" />
-      </div>
-      <button type="button" title="New chat" aria-label="New chat" onClick={p.onNew}>
-        <Icon name="plus" />
-      </button>
+    <div className="chat-head">
+      {p.list ? (
+        <h2 className="chat-title" title={current ? chatName(current) : ""}>
+          {current ? chatName(current) : ""}
+        </h2>
+      ) : (
+        <div className="chat-pick">
+          <select
+            value={p.selected}
+            onChange={(e) => p.onSelect(e.target.value)}
+            title="Chat"
+            aria-label="Chat"
+          >
+            {rows.map((c) => (
+              <option
+                key={c.id}
+                value={c.id}
+                title={[
+                  sourceLabel(c.source),
+                  c.updated ? ago(c.updated) : "",
+                  `$${c.cost_usd.toFixed(2)}`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              >
+                {chatName(c)}
+              </option>
+            ))}
+          </select>
+          <Icon name="chevron-down" />
+        </div>
+      )}
+      {!p.list && (
+        <button type="button" title="New chat" aria-label="New chat" onClick={p.onNew}>
+          <Icon name="plus" />
+        </button>
+      )}
       <div className="pop" ref={box}>
         <button
           type="button"

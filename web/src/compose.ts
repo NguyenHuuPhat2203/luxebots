@@ -122,7 +122,7 @@ export const isTyping = (text: string, images: number) => text !== "" || images 
 export const joinDraft = (restored: string, typed: string) =>
   restored && typed ? `${restored}\n\n${typed}` : restored || typed;
 
-/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `App.tsx`).
+/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ and Ctrl+B in `App.tsx`).
  *  `keys` are alternatives; each is a chord of keys pressed together. */
 export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string }[] = [
   {
@@ -170,6 +170,7 @@ export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string
   { keys: [["@"]], does: "Insert a file path" },
   { keys: [["Ctrl", "V"]], does: "Paste an image" },
   { keys: [["Ctrl", "O"]], does: "Open every tool block, or fold them again" },
-  { keys: [["Ctrl", "\\"]], does: "Switch between the chat and the office" },
+  { keys: [["Ctrl", "\\"]], does: "Open or close the Office pane" },
+  { keys: [["Ctrl", "B"]], does: "Open or close the Chats pane" },
   { keys: [["?"]], does: "This list" },
 ];

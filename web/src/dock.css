@@ -1,6 +1,7 @@
 /* The dock between the transcript and the composer (jobs panel, progress, queued messages) and the status line under
-   the composer. Quiet: neutral surfaces, 12px text; gold stays with the human side. */
-.dock { flex: none; display: flex; flex-direction: column; gap: var(--s-2); margin: 0 var(--s-3) var(--s-2); max-height: 40%; overflow-y: auto; }
+   the composer, both in the chat's reading column (--col, centred in the pane). Quiet: neutral surfaces, 12px text; gold
+   stays with the human side. */
+.dock { flex: none; display: flex; flex-direction: column; gap: var(--s-2); width: min(var(--col), calc(100% - 2 * var(--s-3))); margin: 0 auto var(--s-2); max-height: 40%; overflow-y: auto; }
 .dock:empty { display: none; }
 
 /* the progress panel: one header line, open for the rows */
@@ -33,11 +34,17 @@
 .jobs li > .job { padding: 0 var(--s-2) 0 calc(var(--s-2) + 4ch); }
 .jobs-more { margin: 0; padding: 0 var(--s-3) var(--s-2); color: var(--dim); }
 
-/* the Agents sheet: the settings frame over the stage, a table in it */
-.agents > header { align-items: center; }
-.agents h2 { flex: 1; }
-.agents-body { flex: 1; min-height: 0; overflow: auto; padding: var(--s-3) var(--s-4); }
-.agents-none { margin: 0; color: var(--muted); }
+/* the Work pane: what needs the human across the project, then this chat's progress, jobs and agents' table. Its own
+   width decides what the table shows, not the window's. */
+.work { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-3); container-type: inline-size; }
+.work h2 { display: flex; align-items: baseline; gap: var(--s-2); margin: 0 0 var(--s-2); font: 500 var(--t-label) var(--sans); color: var(--muted); }
+.work h2 small { font: 400 var(--t-meta) var(--mono); color: var(--dim); }
+.work-none { margin: 0; color: var(--dim); font-size: var(--t-label); }
+.needs { margin: 0; padding: 0; list-style: none; }
+.needs button { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 var(--s-2); width: 100%; height: auto; padding: 6px var(--s-2); border: 0; border-radius: var(--r-sm); font: 400 var(--t-label)/1.4 var(--sans); text-align: left; }
+.needs .need-dot { grid-row: 1 / span 2; margin: 0 2px; }
+.needs small { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--t-meta); }
+.agents { overflow-x: auto; }
 .agents table { width: 100%; border-collapse: collapse; font: var(--t-mono)/1.45 var(--mono); font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
 .agents th { padding: 0 var(--s-4) var(--s-2) 0; color: var(--dim); font: 500 var(--t-meta)/1 var(--sans); text-align: left; white-space: nowrap; }
 .agents td { padding: 5px var(--s-4) 5px 0; border-top: 1px solid var(--border); color: var(--muted); vertical-align: baseline; white-space: nowrap; }
@@ -47,7 +54,7 @@
 .agents td.name button { height: auto; padding: 0; border: 0; font: inherit; font-weight: 400; text-align: left; }
 .agents tr.go { cursor: pointer; }
 @media (hover: hover) { .agents tr.go:hover td { background: var(--pill-bg); } }
-@media (max-width: 640px) { .agents .opt { display: none; } }
+@container (max-width: 560px) { .agents .opt { display: none; } }
 
 /* queued messages: a card each, its text cut at two lines, then Steer now, Edit, Delete */
 .queue { flex: none; display: flex; flex-direction: column; gap: var(--s-1); }
@@ -63,7 +70,7 @@
 .queue li.steer { border-style: dashed; }
 
 /* status line: 11px, muted, parts apart by a middle dot */
-.status { flex: none; display: flex; align-items: center; gap: var(--s-2); min-height: 24px; margin: calc(-1 * var(--s-1)) var(--s-3) var(--s-2) var(--s-4); color: var(--muted); font: var(--t-meta)/1 var(--sans); }
+.status { flex: none; display: flex; align-items: center; gap: var(--s-2); min-height: 24px; width: min(var(--col), calc(100% - 2 * var(--s-3))); margin: calc(-1 * var(--s-1)) auto var(--s-2); padding-left: var(--s-2); color: var(--muted); font: var(--t-meta)/1 var(--sans); }
 .status > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
 .status > span + span::before { content: "\00b7"; margin-right: var(--s-1); color: var(--dim); }
 .status-repo { overflow: hidden; text-overflow: ellipsis; }
