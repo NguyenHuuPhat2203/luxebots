@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="channel-listeners-title channel-listeners-desc">
         <title id="channel-listeners-title">Bên phát và bên nghe của một project</title>
-        <desc id="channel-listeners-desc">Orchestrator, Lobby và Context nói vào ProjectChannel duy nhất của project; HTTP API, ChatBridge và EditorEndpoint nghe kênh đó và chuyển tin tới Web, TUI, app nhắn tin và VS Code; tin người gõ và câu trả lời phiếu đi thẳng về hệ thống, không qua kênh.</desc>
+        <desc id="channel-listeners-desc">Orchestrator, Lobby và Context nói vào ProjectHumanChannel duy nhất của project; HTTP API, ChatBridge và EditorEndpoint nghe kênh đó và chuyển tin tới Web, TUI, app nhắn tin và VS Code; tin người gõ và câu trả lời phiếu đi thẳng về hệ thống, không qua kênh.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -120,7 +120,7 @@
         <rect x="312" y="240" width="180" height="96" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
         <rect x="320" y="246" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="342" y="255" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHANNEL</text>
-        <text x="402" y="286" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ProjectChannel</text>
+        <text x="402" y="286" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ProjectHumanChannel</text>
         <text x="402" y="302" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/project.ts</text>
         <text x="402" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">log → events.db</text>
 

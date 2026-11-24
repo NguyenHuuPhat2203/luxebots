@@ -23,7 +23,7 @@ export function chatSource(channel: string, apps: Iterable<string>): string | nu
 export const SEARCH = "/search ";
 
 /**
- * A log row's message: what `ProjectChannel.push` wrote, given the row's `id` when it is known.
+ * A log row's message: what `ProjectHumanChannel.push` wrote, given the row's `id` when it is known.
  * An `ask` logged before slips had kinds is a gate's (`kind` missing), and its `key` is
  * built from its gate and task.
  */

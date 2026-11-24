@@ -57,7 +57,7 @@ const JOB_KEPT_S = 60;
  * (with its row id) so a UI can reload. A new surface subscribes; it is not a second channel.
  * No consumer reads a message's text for meaning: what happened is in fields.
  */
-export class ProjectChannel extends HumanChannel {
+export class ProjectHumanChannel extends HumanChannel {
   private readonly log: UiLog | null;
   private readonly subs = new Set<Queue<ChannelMsg>>();
   /** feature/job -> its latest message: running, or ended within `JOB_KEPT_S` */
@@ -243,7 +243,7 @@ export interface Project {
   readonly log: UiLog;
   /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
   readonly changes: Changes;
-  readonly channel: ProjectChannel;
+  readonly channel: ProjectHumanChannel;
   readonly user: string;
   readonly workspace: string;
   readonly retro: Retro;
@@ -365,7 +365,7 @@ export function buildProject(
   writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
   const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
   const log = new UiLog(path.join(project, "events.db"));
-  const channel = new ProjectChannel(log);
+  const channel = new ProjectHumanChannel(log);
   const background = new Background();
   const links = new Links(path.join(project, "links.json"));
   const memory = new Graph(path.join(project, "memory.db"), state ? null : repo, memoryDir(repo));

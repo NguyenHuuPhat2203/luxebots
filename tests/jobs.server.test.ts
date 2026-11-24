@@ -16,7 +16,7 @@ import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { LIVE, Lines } from "../src/ui/lines.ts";
-import { ProjectChannel } from "../src/ui/project.ts";
+import { ProjectHumanChannel } from "../src/ui/project.ts";
 import { UiLog } from "../src/uilog.ts";
 import type { JobMsg, JobsBody } from "../src/wire.ts";
 import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./helpers.ts";
@@ -127,7 +127,7 @@ test("test_a_check_that_passed_on_the_same_files_reports_done_at_once", async ()
 test("test_a_job_is_live_so_no_log_keeps_it_and_a_chat_window_never_sees_it", () => {
   assert.ok(LIVE.includes("job"));
   const log = new UiLog();
-  const channel = new ProjectChannel(log);
+  const channel = new ProjectHumanChannel(log);
   const q = channel.subscribe();
   channel.job("web:1", { job: "j1", kind: "check", label: "tests", status: "running", started: 5 });
   assert.deepEqual(log.load("web:1"), []);
@@ -146,7 +146,7 @@ test("test_a_job_is_live_so_no_log_keeps_it_and_a_chat_window_never_sees_it", ()
 });
 
 test("test_the_jobs_list_keeps_running_ones_and_those_done_within_a_minute", () => {
-  const channel = new ProjectChannel();
+  const channel = new ProjectHumanChannel();
   const at = unixNow();
   const job = (id: string, status: JobMsg["status"], ended?: number) =>
     channel.job("web:1", {

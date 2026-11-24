@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="channel-classes-title channel-classes-desc">
         <title id="channel-classes-title">Kênh ra người và các bridge của luxebots</title>
-        <desc id="channel-classes-desc">Hai họ lớp tách nhau: HumanChannel trừu tượng với hai lớp con ProjectChannel và FakeHumanChannel, và ChatBridge trừu tượng với TelegramChat, DiscordChat và SlackChat; ChatBridge chỉ phụ thuộc vào ProjectChannel qua subscribe(), không kế thừa nó.</desc>
+        <desc id="channel-classes-desc">Hai họ lớp tách nhau: HumanChannel trừu tượng với hai lớp con ProjectHumanChannel và FakeHumanChannel, và ChatBridge trừu tượng với TelegramChat, DiscordChat và SlackChat; ChatBridge chỉ phụ thuộc vào ProjectHumanChannel qua subscribe(), không kế thừa nó.</desc>
         <defs>
           <marker id="uml-triangle" markerWidth="16" markerHeight="12" refX="15" refY="6" orient="auto" markerUnits="userSpaceOnUse">
             <polygon points="0 0, 16 6, 0 12" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
@@ -86,7 +86,7 @@
         <rect width="100%" height="100%" fill="#f5f5f5"/>
 
         <!-- Relationships (before the boxes) -->
-        <!-- FakeHumanChannel and ProjectChannel extend HumanChannel (the focal group) -->
+        <!-- FakeHumanChannel and ProjectHumanChannel extend HumanChannel (the focal group) -->
         <line x1="160" y1="380" x2="160" y2="300" stroke="#bf4520" stroke-width="1" marker-end="url(#uml-triangle)"/>
         <line x1="440" y1="380" x2="440" y2="300" stroke="#bf4520" stroke-width="1" marker-end="url(#uml-triangle)"/>
         <!-- the three bridges extend ChatBridge -->
@@ -139,11 +139,11 @@
         <text x="56" y="500" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ settled: [chat, key, approved][]</text>
         <text x="56" y="520" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ read: [chat, id][]</text>
 
-        <!-- Class: ProjectChannel -->
+        <!-- Class: ProjectHumanChannel -->
         <rect x="320" y="380" width="240" height="240" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <line x1="320" y1="420" x2="560" y2="420" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
         <line x1="320" y1="480" x2="560" y2="480" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
-        <text x="440" y="404" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ProjectChannel</text>
+        <text x="440" y="404" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ProjectHumanChannel</text>
         <text x="336" y="440" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- log: UiLog | null</text>
         <text x="336" y="460" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- subs: Set&lt;Queue&lt;ChannelMsg&gt;&gt;</text>
         <text x="336" y="500" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ push(msg: ChannelMsg, keep): void</text>

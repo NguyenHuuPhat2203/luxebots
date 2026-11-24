@@ -8,7 +8,7 @@ import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { answer, listAsks } from "../src/ui/asks.ts";
 import type { Project } from "../src/ui/project.ts";
-import { ProjectChannel } from "../src/ui/project.ts";
+import { ProjectHumanChannel } from "../src/ui/project.ts";
 import { UiLog } from "../src/uilog.ts";
 import type { AsksBody, ChannelMsg } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
@@ -232,7 +232,7 @@ async function drain(q: Queue<ChannelMsg>): Promise<ChannelMsg[]> {
 
 test("test_the_channel_logs_a_change_slip_but_not_a_tool_slip_and_settles_by_key", async () => {
   const log = new UiLog();
-  const channel = new ProjectChannel(log);
+  const channel = new ProjectHumanChannel(log);
   const seen = channel.subscribe();
   channel.slip(CHAT, "change", "change:1", "a change", { id: 1 });
   channel.slip(CHAT, "tool", "tool:9", "Bash: ls", { tool: "Bash" });
