@@ -61,7 +61,7 @@ Chỉ thư mục Inbox được fetch, nên không cần bỏ qua theo thư mụ
 
 `<home>/inbox.json` giữ `mailboxes: {outlook?, gmail?, mock?}`, mỗi hộp `{client_id, tenant_id, client_secret, owner}` (Outlook dùng `client_id` và `tenant_id`, Gmail dùng `client_id` và `client_secret`, mock chỉ có `owner`), cùng `on`, `interval_s`, `digest_at`, `skip`, `keep_days`, `mcp`, `slack`.
 
-- file dạng cũ (`source`, `client_id`, `tenant_id`, `owner` ở gốc; cũng là dạng `luxebots import` chép từ hrstcrew) vẫn đọc được: thành `mailboxes` và được ghi lại ở lần lưu đầu; nếu `source` là `graph` thì file `inbox.token` đổi tên thành `outlook.token`;
+- file dạng cũ của chính luxebots (trước 2026-11-24: một hộp, `source`, `client_id`, `tenant_id`, `owner` ở gốc) vẫn đọc được: thành `mailboxes` và được ghi lại ở lần lưu đầu; nếu `source` là `graph` thì file `inbox.token` đổi tên thành `outlook.token`;
 - token: `<home>/outlook.token`, `<home>/gmail.token`;
 - `client_secret` của Gmail nằm trong `inbox.json` (thư mục home của máy chủ), không bao giờ ra `GET /api/inbox` và không được nhận ở VS Code hay app chat (xem "Lệnh").
 

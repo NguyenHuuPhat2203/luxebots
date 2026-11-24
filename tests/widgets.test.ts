@@ -119,7 +119,7 @@ test("test_ruff_all_passed_and_found_errors", () => {
   const noCommand = viewOf("", fixture("ruff-errors.txt"));
   assert.equal(stat(noCommand, "ruff errors"), "2");
   assert.equal(stat(noCommand, "errors"), undefined);
-  assert.equal(viewOf("ruff check .", "hrstcrew/a.py:1:1: F401 x\n")?.stats?.[0]?.value, "1");
+  assert.equal(viewOf("ruff check .", "app/a.py:1:1: F401 x\n")?.stats?.[0]?.value, "1");
 });
 
 test("test_a_bare_found_line_with_no_known_cli_is_not_a_view", () => {

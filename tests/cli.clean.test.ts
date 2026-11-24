@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { editorToolsOf, main, runImport } from "../src/cli.ts";
+import { editorToolsOf, main } from "../src/cli.ts";
 import { home } from "../src/home.ts";
 import { Users } from "../src/users.ts";
-import { tmpDir, withEnv } from "./helpers.ts";
+import { withEnv } from "./helpers.ts";
 
 /** What `main` printed (stdout, stderr) and the exit code it answered, with the console held. */
 async function run(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
@@ -46,7 +45,7 @@ test("test_wrong_arguments_print_the_usage_and_exit_2", async () => {
     [["launch"], /argument cmd: invalid choice: 'launch'/],
     [["--nope"], /nope/],
     [["serve"], /no users yet: luxebots user add <name> --admin/],
-    [["import"], /import needs the hrstcrew home/],
+    [["import"], /argument cmd: invalid choice: 'import' \(choose from 'serve', 'user'\)/],
   ];
   for (const [argv, message] of cases) {
     const r = await run(...argv);
@@ -61,42 +60,6 @@ test("test_help_prints_the_usage_and_exits_0", async () => {
   const r = await run("--help");
   assert.equal(r.code, 0);
   assert.match(r.out, /^usage: luxebots/);
-});
-
-test("test_import_reads_only_the_source_it_is_given_and_reports_what_it_copied", async () => {
-  const source = tmpDir();
-  writeFileSync(path.join(source, "settings.json"), "{}");
-  writeFileSync(path.join(source, "stray.txt"), "x");
-
-  // home() already exists (a fresh temp home): copying over it needs --force
-  const refused = await run("import", source);
-  assert.equal(refused.code, 1);
-  assert.match(refused.err, /^luxebots: .* already exists \(use --force to copy over it\)/);
-
-  const given = await run("import", source, "--force");
-  assert.equal(given.code, 0);
-  assert.match(given.out, /^copied 1\n {2}settings\.json\nskipped 1\n {2}stray\.txt\nnote: /);
-  assert.ok(existsSync(path.join(home(), "settings.json")));
-
-  // an hrstcrew variable is never read: without a folder there is nothing to import
-  const target = path.join(tmpDir(), "elsewhere");
-  mkdirSync(target);
-  const viaEnv = await withEnv({ HRSTCREW_HOME: source, LUXEBOTS_HOME: target }, () =>
-    run("import", "--force"),
-  );
-  assert.equal(viaEnv.code, 2);
-  assert.match(viaEnv.err, /import needs the hrstcrew home: pass its folder/);
-  assert.ok(!existsSync(path.join(target, "settings.json")));
-});
-
-test("test_import_of_a_folder_that_is_not_there_exits_1_not_2", () => {
-  const err = mock.method(console, "error", () => {});
-  try {
-    assert.equal(runImport(path.join(tmpDir(), "nowhere"), false), 1);
-    assert.match(String(err.mock.calls[0].arguments[0]), /no hrstcrew home at/);
-  } finally {
-    err.mock.restore();
-  }
 });
 
 test("test_an_editor_tools_mode_that_is_none_of_the_three_is_a_usage_error_naming_them", async () => {

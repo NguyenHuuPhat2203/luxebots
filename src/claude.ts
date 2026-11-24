@@ -1095,7 +1095,7 @@ function traceResult(m: SDKResultMessage, trace: Trace, context: number, spent: 
   trace(resultEvent(cost, shown));
 }
 
-/** camelCase in the TS SDK; the trace keeps the names hrstcrew wrote. */
+/** camelCase in the TS SDK; the trace keeps its own snake_case field names. */
 function traceRateLimit(message: Of<"rate_limit_event">, trace: Trace): void {
   const i = message.rate_limit_info;
   const info = {

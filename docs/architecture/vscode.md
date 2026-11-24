@@ -56,7 +56,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 - **Stop**:
   - Copilot đóng response giữa lượt → `stop()` huỷ lượt (`AbortSignal`) (claude dừng, session giữ lượt trước đó, chat ghi `stopped`);
   - lượt treo chờ tool mà không quay lại sau `WAIT` cũng bị huỷ.
-- Với hrstcrew (uvicorn) đã thử thật: đóng socket → agent bị huỷ sau ~1 ms; bản `node:http` bắt `close` của response và abort cùng đường đó.
+  - đóng socket của response → `node:http` bắt `close` của response và abort lượt cùng đường đó.
 
 ## Lái khi đang làm
 

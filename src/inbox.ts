@@ -334,8 +334,8 @@ interface Legacy {
 }
 
 /**
- * inbox.json as it is now, or in the old shape (the one `luxebots import` copies from
- * hrstcrew): the old keys become `mailboxes`. `old`: the file has to be written back;
+ * inbox.json as it is now, or in luxebots's older one-mailbox shape (before Gmail, 2026-11-24):
+ * the old keys become `mailboxes`. `old`: the file has to be written back;
  * `graph`: its mailbox was Outlook, so its token file is Outlook's.
  */
 function readConfig(file: string): { config: Config; old: boolean; graph: boolean } {

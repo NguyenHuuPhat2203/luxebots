@@ -10,10 +10,6 @@
  * each with a personal key from `luxebots user add <name> [--admin]` (also `user remove <name>`,
  * `user list`). Nothing of theirs is on the server: agents work through the tools their VS Code
  * lends, and never get a tool that touches the server's disk.
- *
- * `luxebots import <hrstcrew home> [--force]` copies what a hrstcrew install kept
- * (features, chats, memory, settings, agents, the inbox) into this home; the Claude login
- * is not copied: /login again in the web UI. The hrstcrew home is always given.
  */
 import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -26,7 +22,6 @@ import { ClaudeBrain } from "./claude.ts";
 import { CodexBrain, WithCodex } from "./codex.ts";
 import { errorText, resolveReal, ValueError } from "./compat.ts";
 import { home } from "./home.ts";
-import { importHome } from "./importer.ts";
 import { INBOX_CHAT, Inbox } from "./inbox.ts";
 import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
 import { DiscordChat } from "./ui/discord_chat.ts";
@@ -40,10 +35,9 @@ import { TelegramChat } from "./ui/telegram_chat.ts";
 import { Users } from "./users.ts";
 
 const USAGE =
-  "usage: luxebots [-h] [--port PORT] {serve,user,import} ...\n" +
+  "usage: luxebots [-h] [--port PORT] {serve,user} ...\n" +
   "       luxebots serve [--port PORT]\n" +
-  "       luxebots user {add,remove,list} [name] [--admin]\n" +
-  "       luxebots import <hrstcrew-home> [--force]";
+  "       luxebots user {add,remove,list} [name] [--admin]";
 
 /** Wrong arguments: `main` prints the usage and the message, and exits 2 (argparse's `ap.error`). */
 class UsageError extends Error {}
@@ -148,23 +142,6 @@ function realParts(serve: boolean, users: Users): Parts {
   return { auth, brain, users: null, personal, editorTools };
 }
 
-/** `luxebots import`: copy `source` into this home and report; exit code 1 when that fails. */
-export function runImport(source: string | undefined, force: boolean): number {
-  if (source === undefined) throw new UsageError("import needs the hrstcrew home: pass its folder");
-  try {
-    const report = importHome(source, home(), { force });
-    console.log(`copied ${report.copied.length}`);
-    for (const f of report.copied) console.log(`  ${f}`);
-    console.log(`skipped ${report.skipped.length}`);
-    for (const f of report.skipped) console.log(`  ${f}`);
-    for (const n of report.notes) console.log(`note: ${n}`);
-    return 0;
-  } catch (e) {
-    console.error(`luxebots: ${errorText(e)}`);
-    return 1;
-  }
-}
-
 /** `luxebots user ...`: what it prints. */
 function runUser(
   users: Users,
@@ -227,17 +204,14 @@ async function run(argv: string[]): Promise<number> {
     return 0;
   }
   const [cmd, ...rest] = positionals;
-  if (cmd !== undefined && !["serve", "user", "import"].includes(cmd)) {
-    throw new UsageError(
-      `argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user', 'import')`,
-    );
+  if (cmd !== undefined && !["serve", "user"].includes(cmd)) {
+    throw new UsageError(`argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user')`);
   }
   const port = values.port === undefined ? 8765 : Number(values.port);
   if (!Number.isInteger(port)) {
     throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
   }
 
-  if (cmd === "import") return runImport(rest[0], values.force);
   const root = home();
   const users = new Users(path.join(root, "users.json"));
   if (cmd === "user") {
@@ -286,7 +260,6 @@ export async function shutdown(
 const OPTIONS = {
   port: { type: "string" },
   admin: { type: "boolean", default: false },
-  force: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 

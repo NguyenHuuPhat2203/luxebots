@@ -3,11 +3,9 @@
 `luxebots` is a human-gated multi-agent software team harness: AI agents with roles (business analyst, tech lead, coders, QA, ...) run on a model provider, and a human approves each gate.
 TypeScript on Node 24 (run directly, no build step for the server), source in `src/`, React web UI in `web/`, tests in `tests/`.
 
-It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Python, frozen: bug fixes only). Spec `docs/plans/2026-11-22-luxebots-port.md`, plan `docs/plans/2026-11-22-luxebots-port-plan.md`, porting rules `docs/plans/2026-11-22-luxebots-porting-rules.md` (read them before touching `src/`).
-
 ## Map
 
-`src/` (one line per module, from its JSDoc; `src/x.ts` ports `hrstcrew/x.py`):
+`src/` (one line per module, from its JSDoc):
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
 - `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates and `unixNow`, `splitLines`, `byCodePoint`, `pyRepr`/`pyReprJson`/`pyStr`/`pyType`/`pyInt`, `fixed` (an f-string's rounding, half-to-even) and `pyG`, `relativeTo`, `readJson` (a broken file's error names it), `readText`, `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
@@ -50,7 +48,7 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
 - `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
-- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml` only; hrstcrew's `.hrstcrew/checks.toml` is never read); each check runs as a live job that reports `job` updates (`JobUpdate`).
+- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`); each check runs as a live job that reports `job` updates (`JobUpdate`).
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `mailbox.ts`: where mail comes from: `MailSource` (Outlook through Graph, Gmail, a mock one, an MCP server for Outlook), `Mail`, `Meeting`, `InboxError`; no service.
 - `mailboxes.ts`: `Mailboxes`, the inbox's registry: which mailboxes exist (at most one of each kind; the mock stands alone), each one's sign-in and source, whose mail it is.
@@ -58,19 +56,18 @@ It is the TypeScript port of hrstcrew (`D:/Work/hrst-ai-multi-agent-coding`, Pyt
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
 - `retro.ts`: what keeps going wrong across the developer's changes and the features, with a rule or a check proposed for each (`/retro`).
 - `stats.ts`: the scorecard: how the chat developer's changes and a project's features went, in numbers from its event logs.
-- `importer.ts`: `luxebots import`, a copy of an hrstcrew home that leaves the source untouched.
 - `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` the human channel and its fake, `record.ts` the record a deployed feature leaves in its repo.
 - `ui/`: `server.ts` node:http app (`createApp`: routes, lifespan), `projects.ts` `Projects` (the registry of projects), `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `asks`, `memory`, `settings`, `static`), `http.ts` request/reply/SSE plumbing and `router`/`authed`, `project.ts` `Project`, `buildProject` and `WebHumanChannel` (the SSE hub channel: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`), `asks.ts` the slips waiting for a human and the one funnel every answer goes through (`GET /api/asks`, `POST /api/asks/answer`, `/approve`, `/reject`, buttons, the picker), `lines.ts` `Lines` (a chat window's text; its messages are `ChannelMsg` of `wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's ask are live and never logged), `editor_chat.ts` the VS Code endpoint, `editor_messages.ts` how it reads an editor request's messages and `editor_gates.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `commands/` slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `retro`, `memory`, `apps`), `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`) on it; `cli.ts` is the entry point (`main`) and `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
 Elsewhere:
 - `web/`: React + TS (Vite) web UI, dark theme by default; it opens on the chat alone (the Chat view), the Office view puts the 3D office beside it. `web/src/office/` is the 3D office (three.js, every shape built in code, no asset files; `city.ts` the rooftop city around it). Pure modules checked by node tests: `md.ts` (the markdown reader; `Markdown.tsx` draws it), `compose.ts` (composer), `dock.ts` (the queue: the server's follow-up cards with this tab's steers; progress, status line), `steer.ts` (the steering queue: what was steered into a running turn, `delivered`, giving it back on Esc), `asks.ts` (the slips waiting for the human, from `GET /api/asks` and the stream), `alerts.ts` (what is new to raise as a desktop notification: new "Needs you" rows and turn ends), `feed.ts` (transcript view), `blocks.ts` (the omp-style tool blocks: `entries` makes them from the chat's lines; `blocks/` draws them: `Frame` and the renderers, the Task block, folded thinking), `jobrows.ts` (the rows of the jobs panel, `Jobs.tsx`, and of the `Agents` table, `Agents.tsx`).
-- `tests/`: `node:test` suite; `FakeBrain`, no network; test names are the Python test names (`tests/setup.ts` isolates `LUXEBOTS_HOME`).
+- `tests/`: `node:test` suite; `FakeBrain`, no network; test names are `test_` sentences (`tests/setup.ts` isolates `LUXEBOTS_HOME`).
 - `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules; `docs/research/`: audits and research reports; `docs/guide.html`: the user guide (Vietnamese, one page).
 
 ## Layers
 
-`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets/oauth/mime → domain/home/users/background/checks/auth/shadow → brain/sessions/settings/browser/memory/graph/google/uilog/changes/approvals/steering/queue → codex/claude/memory_tools/memory_export/mailbox → agents/mailboxes → roster/inbox → orchestrator → lobby/context/routines/retro/stats → importer → ui (with cli)`.
+`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets/oauth/mime → domain/home/users/background/checks/auth/shadow → brain/sessions/settings/browser/memory/graph/google/uilog/changes/approvals/steering/queue → codex/claude/memory_tools/memory_export/mailbox → agents/mailboxes → roster/inbox → orchestrator → lobby/context/routines/retro/stats → ui (with cli)`.
 An inner layer never imports an outer one. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Modules of one package (`orchestrator`, `ui`) may import each other.
 
 ## Checks
@@ -87,7 +84,6 @@ Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `
 
 - Personal install: `node src/cli.ts --port 8765` (`npm start`). A VS Code chat works in the workspace it has open; anything else works in `workspaces/` under the folder the server starts in (git-ignored).
 - Company server: `node src/cli.ts serve`; add a user with `node src/cli.ts user add <name> [--admin]`.
-- Data from hrstcrew: `node src/cli.ts import <hrstcrew home>` (copies, never modifies the source); the folder is always given (`HRSTCREW_HOME` is not read).
 
 ## Rules
 
@@ -104,4 +100,4 @@ Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `
 
 ## Architecture docs
 
-Start at `docs/architecture/core.md` (layers, patterns, invariants, what differs from hrstcrew, index). Topic files: `agents.md`, `harness-loop.md`, `lobby-and-gates.md`, `vscode.md`, `chat-apps.md`, `web-ui.md`, `office.md`, `auth-and-settings.md`, `company-server.md`, `inbox.md`, `orchestrator.md`.
+Start at `docs/architecture/core.md` (layers, patterns, invariants, deliberate design decisions, index). Topic files: `agents.md`, `harness-loop.md`, `lobby-and-gates.md`, `vscode.md`, `chat-apps.md`, `web-ui.md`, `office.md`, `auth-and-settings.md`, `company-server.md`, `inbox.md`, `orchestrator.md`.

@@ -15,7 +15,7 @@ import { byCodePoint, which } from "./compat.ts";
 const execFileAsync = promisify(execFile);
 
 const SKIP = new Set([
-  ".git", ".luxebots", ".hrstcrew", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
+  ".git", ".luxebots", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
   ".pytest_cache", ".ruff_cache", "dist", "build", ".next", "target", ".idea", ".vs",
 ]); // biome-ignore format: one line per few names
 const WALK_LIMIT = 20_000; // files listed outside git before the walk stops

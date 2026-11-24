@@ -440,7 +440,7 @@ test("test_a_later_frame_of_the_message_being_written_when_a_follow_up_was_yield
 
 // --- TS-only seams: the SDK's shapes, the in-process MCP server, abort, env ---------------
 
-test("rate_limit_and_task_messages_keep_the_field_names_hrstcrew_wrote", () => {
+test("rate_limit_and_task_messages_keep_the_traces_snake_case_field_names", () => {
   const rate = asMessage({
     type: "rate_limit_event",
     rate_limit_info: {

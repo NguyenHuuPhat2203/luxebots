@@ -73,12 +73,8 @@ test("test_a_check_that_passed_is_not_run_again_on_the_same_files", async () => 
   appendFileSync(runs, "");
 });
 
-test("checks_reads_only_the_luxebots_file_never_hrstcrews", () => {
+test("checks_reads_the_luxebots_file", () => {
   const dir = tmpDir();
-  mkdirSync(path.join(dir, ".hrstcrew"));
-  writeFileSync(path.join(dir, ".hrstcrew", "checks.toml"), '[checks.t]\nrun = "npm test"\n');
-  assert.equal(checks.fileOf(dir), null);
-  assert.equal(checks.load(dir).commands.size, 0);
   mkdirSync(path.join(dir, ".luxebots"));
   writeFileSync(path.join(dir, FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
   assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);

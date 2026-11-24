@@ -8,7 +8,6 @@
   "scripts": {
     "start": "node src/cli.ts",
     "serve": "node src/cli.ts serve",
-    "import": "node src/cli.ts import",
     "user": "node src/cli.ts user",
     "test": "node --test --import ./tests/setup.ts \"tests/**/*.test.ts\"",
     "check": "tsc --noEmit -p .",

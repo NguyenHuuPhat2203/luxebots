@@ -8,11 +8,8 @@ import { Settings } from "../src/settings.ts";
 import { LOCAL, Users } from "../src/users.ts";
 import { tmpDir, withEnv } from "./helpers.ts";
 
-test("slug_matches_hrstcrew", () => {
-  assert.equal(
-    slug("D:\\Work\\hrst-ai-multi-agent-coding\\workspaces"),
-    "D-Work-hrst-ai-multi-agent-coding-workspaces",
-  );
+test("slug_turns_a_path_into_one_folder_name", () => {
+  assert.equal(slug("D:\\Work\\my-app\\workspaces"), "D-Work-my-app-workspaces");
   assert.equal(slug("D:\\tmp\\memlive\\repo"), "D-tmp-memlive-repo");
 });
 
