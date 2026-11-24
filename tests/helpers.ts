@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,6 +27,7 @@ import type { App } from "../src/ui/server.ts";
 import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
 import { UiLog } from "../src/uilog.ts";
 import type { Users } from "../src/users.ts";
+import type { MailboxKind } from "../src/wire.ts";
 
 const made: string[] = [];
 
@@ -45,6 +46,23 @@ export function tmpDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "luxebots-"));
   made.push(dir);
   return dir;
+}
+
+/** A home whose inbox.json has these mailboxes (their owners, or none) and what else `extra` says. */
+export function homeWith(
+  kinds: Partial<Record<MailboxKind, string>> | MailboxKind[],
+  extra: object = {},
+): string {
+  const owners = Array.isArray(kinds) ? Object.fromEntries(kinds.map((k) => [k, ""])) : kinds;
+  const mailboxes = Object.fromEntries(
+    Object.entries(owners).map(([k, owner]) => [
+      k,
+      { client_id: "", tenant_id: "", client_secret: "", owner },
+    ]),
+  );
+  const root = tmpDir();
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, ...extra }), "utf-8");
+  return root;
 }
 
 /** Run `fn` with env vars set (`undefined` unsets), then put them back (`monkeypatch.setenv`). */

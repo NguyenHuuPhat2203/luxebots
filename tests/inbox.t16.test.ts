@@ -47,9 +47,9 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   const notes: string[] = [];
   box.inbox = [OFFER];
   const brain = new FakeBrain(
-    summed(["Minh offers 3% off", true, ""]),
     routed(ROUTE),
     newBrainResult({ session_id: "s-dev", text: "no mailbox yet" }),
+    summed(["Minh offers 3% off", true, ""]),
     newBrainResult({ session_id: "s-desk", text: "#1 needs a reply" }),
     routed({ ...ROUTE, department: "inbox", model: "haiku" }),
     newBrainResult({ session_id: "s-desk2", text: "one mail" }),
@@ -57,7 +57,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   const root = tmpDir();
   const inboxOf = (): Inbox =>
     new Inbox(root, brain, (t) => notes.push(t), {
-      source: box,
+      sources: { mock: box },
       now: () => new Date(2026, 10, 16, 8),
     });
   const sessions = new InMemorySessionStore();
@@ -73,12 +73,14 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
     await orch.waitIdle();
   }
 
-  await first.sync();
   await ask("mail?", "web:inbox"); // no mailbox set up: an ordinary message
   assert.ok(brain.requests.at(-1)?.tools.includes("Edit"));
-  // inbox.json now names the mock mailbox (`/inbox mock` would clear the mails synced above)
-  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ source: "mock" }));
-  lobby = lobbyOf(inboxOf());
+  // inbox.json now names the mock mailbox (`/inbox mock` would seed its own mails)
+  const mock = { client_id: "", tenant_id: "", client_secret: "", owner: "" };
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes: { mock } }));
+  const second = inboxOf();
+  await second.sync();
+  lobby = lobbyOf(second);
   await ask("mail nào cần trả lời?", "web:inbox");
   const desk = brain.requests.at(-1);
   assert.ok(desk); // no router call came before it

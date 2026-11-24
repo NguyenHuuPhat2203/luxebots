@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GraphAuth } from "../src/graph.ts";
-import { Inbox } from "../src/inbox.ts";
+import { Inbox, type Mailbox } from "../src/inbox.ts";
 import { type Mail, MOCK_OWNER } from "../src/mailbox.ts";
-import { Box, tmpDir } from "./helpers.ts";
+import type { MailboxKind } from "../src/wire.ts";
+import { Box, homeWith, tmpDir } from "./helpers.ts";
 
 const MAIL: Mail = {
   id: "a",
@@ -25,13 +26,17 @@ function summed(cost_usd = 0): BrainResult {
 }
 
 /** An inbox set up as inbox.json says (a mailbox chosen), with a clock the test moves. */
-function scheduled(settings: object, box: Box, brain = new FakeBrain(summed())) {
-  const root = tmpDir();
-  writeFileSync(path.join(root, "inbox.json"), JSON.stringify(settings), "utf-8");
+function scheduled(
+  settings: object,
+  box: Box,
+  brain = new FakeBrain(summed()),
+  kind: MailboxKind | null = "mock",
+) {
+  const root = homeWith(kind ? [kind] : [], settings);
   const notes: string[] = [];
   const clock = { at: new Date(2026, 10, 16, 8) };
   const inbox = new Inbox(root, brain, (t) => notes.push(t), {
-    source: box,
+    sources: { [kind ?? "mock"]: box },
     now: () => clock.at,
   });
   const after = (seconds: number) => {
@@ -42,7 +47,7 @@ function scheduled(settings: object, box: Box, brain = new FakeBrain(summed())) 
 
 test("test_round_runs_once_per_interval_of_the_injected_clock", async () => {
   const box = new Box();
-  const { inbox, after } = scheduled({ source: "mock", interval_s: 60, digest_at: "23:59" }, box);
+  const { inbox, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
   await inbox.round();
   assert.equal(box.fetches, 1);
   after(59);
@@ -57,22 +62,19 @@ test("test_round_runs_once_per_interval_of_the_injected_clock", async () => {
 
 test("test_round_waits_for_a_mailbox_and_for_on", async () => {
   const none = new Box();
-  await scheduled({ interval_s: 60 }, none).inbox.round();
+  await scheduled({ interval_s: 60 }, none, undefined, null).inbox.round();
   assert.equal(none.fetches, 0); // no mailbox chosen
   const off = new Box();
-  await scheduled({ source: "mock", on: false }, off).inbox.round();
+  await scheduled({ on: false }, off).inbox.round();
   assert.equal(off.fetches, 0); // the schedule is off
 });
 
 test("test_round_says_a_failure_once_until_a_round_works", async () => {
   const box = new Box();
   box.fails = "Microsoft is down";
-  const { inbox, notes, after } = scheduled(
-    { source: "mock", interval_s: 60, digest_at: "23:59" },
-    box,
-  );
+  const { inbox, notes, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
   await inbox.round();
-  assert.deepEqual(notes, ["inbox: could not fetch: Microsoft is down"]);
+  assert.deepEqual(notes, ["inbox: could not fetch mock: Microsoft is down"]);
   after(60);
   await inbox.round();
   assert.equal(box.fetches, 2);
@@ -81,7 +83,7 @@ test("test_round_says_a_failure_once_until_a_round_works", async () => {
   after(60);
   await inbox.round();
   assert.equal(notes.length, 2); // another reason is
-  assert.equal(notes[1], "inbox: could not fetch: the token expired");
+  assert.equal(notes[1], "inbox: could not fetch mock: the token expired");
   box.fails = "";
   box.inbox = [MAIL];
   after(60);
@@ -107,7 +109,7 @@ test("test_ready_once_a_mailbox_is_chosen_and_after_a_restart", async () => {
 test("test_the_cost_line_rounds_half_to_even", async () => {
   const box = new Box();
   box.inbox = [MAIL];
-  const { inbox } = scheduled({ source: "mock" }, box, new FakeBrain(summed(0.0625)));
+  const { inbox } = scheduled({}, box, new FakeBrain(summed(0.0625)));
   const reply = await inbox.command("");
   assert.ok(reply.endsWith("(model cost of the inbox so far: $0.062)"), reply); // not 0.063
   assert.equal(inbox.status().cost_usd, 0.0625);
@@ -128,10 +130,10 @@ class Slow extends Box {
 test("test_switching_mailboxes_waits_for_the_fetch_in_flight", async () => {
   const box = new Slow();
   box.inbox = [MAIL];
-  const { inbox } = scheduled({ source: "mock" }, box);
+  const { inbox } = scheduled({}, box, undefined, "outlook");
   const fetching = inbox.sync();
   await box.entered.promise; // the fetch holds the mailbox
-  const switching = inbox.command("setup c t");
+  const switching = inbox.command("outlook c t");
   box.release.resolve();
   await fetching;
   await switching;
@@ -161,8 +163,8 @@ function microsoft() {
     );
   };
   const auths: GraphAuth[] = [];
-  const signIn = (file: string, clientId: string, tenantId: string) => {
-    const auth = new GraphAuth(file, clientId, tenantId, http, open);
+  const signIn = (_kind: "outlook" | "gmail", file: string, box: Mailbox) => {
+    const auth = new GraphAuth(file, box.client_id, box.tenant_id, http, open);
     auths.push(auth);
     return auth;
   };
@@ -173,13 +175,13 @@ test("test_a_new_microsoft_app_does_not_use_the_old_apps_token", async () => {
   const ms = microsoft();
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(summed()), () => {}, { signIn: ms.signIn });
-  await inbox.command("setup a t");
+  await inbox.command("outlook a t");
   const login = inbox.command("login");
   await ms.opened;
   ms.arrive();
   assert.match(await login, /signed in to Microsoft as me@x/);
   assert.equal(await ms.auths.at(-1)?.token(), "at");
-  await inbox.command("setup b c");
+  await inbox.command("outlook b c");
   await assert.rejects(ms.auths.at(-1)?.token() as Promise<string>, /not signed in/);
 });
 
@@ -187,12 +189,12 @@ test("test_a_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", async (
   const ms = microsoft();
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(summed()), () => {}, { signIn: ms.signIn });
-  await inbox.command("setup a t");
+  await inbox.command("outlook a t");
   const login = inbox.command("login");
   await ms.opened;
   await inbox.command("mock");
   ms.arrive();
   assert.match(await login, /changed during the sign-in/);
-  assert.equal(inbox.status().owner, MOCK_OWNER);
-  assert.equal(existsSync(path.join(root, "inbox.token")), false);
+  assert.deepEqual(inbox.status().mailboxes, [{ kind: "mock", owner: MOCK_OWNER, error: "" }]);
+  assert.equal(existsSync(path.join(root, "outlook.token")), false);
 });

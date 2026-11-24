@@ -59,9 +59,10 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   [
     "/inbox",
-    "[mock | setup <client-id> <tenant-id> | login | on | off | skip [<sender>] | unskip <sender>" +
+    "[mock | outlook <client-id> <tenant-id> | gmail <client-id> <client-secret> | login [outlook|gmail]" +
+      " | remove <outlook|gmail|mock> | on | off | skip [<sender>] | unskip <sender>" +
       " | keep <days> | slack <webhook url>|off]",
-    "Outlook inbox, summed up, a digest at 09:00 (in Slack too); ask the rest in the Inbox chat",
+    "Outlook and Gmail inbox, summed up, a digest at 09:00 (in Slack too); ask the rest in the Inbox chat",
   ],
   [
     "/routine",
@@ -113,7 +114,8 @@ export const ROUTE = "type it in the web UI";
 
 /**
  * Why `said` may not come in `via`, or null: the secrets that never go through a chat, the
- * editor's included: a key, an OAuth code, a bot's token (Slack's too) or a Slack webhook URL. Every way in
+ * editor's included: a key, an OAuth code, a bot's token (Slack's too), a Slack webhook URL or a
+ * Google client secret. Every way in
  * asks this, and ends its own refusal with where it was (the editor adds why a title may
  * already have leaked it). The web UI is the owner's: nothing is refused there.
  */
@@ -135,6 +137,9 @@ export function secretRefusal(said: string, via: Via): string | null {
   }
   if (["xoxb-", "xoxp-", "xapp-"].some((t) => said.includes(t))) {
     return "Slack tokens go in the web UI (Settings)";
+  }
+  if (said.includes("GOCSPX-") || (word === "/inbox" && sub === "gmail")) {
+    return "Google client secrets go in the web UI (Settings › Connections)";
   }
   return null;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { BrainError, FakeBrain } from "../src/brain.ts";
@@ -14,8 +14,10 @@ import {
   type Mail,
   type McpServer,
   type Meeting,
+  MOCK_OWNER,
+  MockSource,
 } from "../src/mailbox.ts";
-import { Box, tmpDir } from "./helpers.ts";
+import { Box, homeWith, tmpDir } from "./helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({
@@ -59,8 +61,8 @@ test("test_a_fetch_sums_up_new_mail_and_links_a_reply_to_its_conversation", asyn
   const brain = new FakeBrain(
     summed(["Minh offers 3% off", true, "Answers the 285m quote"], ["Office closed", false, ""]),
   );
-  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
-    source: box,
+  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+    sources: { mock: box },
     now: () => new Date(2026, 10, 16, 8),
   });
 
@@ -98,8 +100,8 @@ test("test_a_failed_summary_is_retried_and_the_digest_comes_once_a_day", async (
   let clock = new Date(2026, 10, 16, 8, 0);
   box.inbox = [NOTICE];
   const brain = new FakeBrain();
-  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
-    source: box,
+  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+    sources: { mock: box },
     now: () => clock,
   });
 
@@ -147,10 +149,14 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   let clock = new Date(2026, 10, 16, 8, 0);
   box.inbox = [NOTICE];
   const brain = new FakeBrain(summed(["Office closed", false, ""]));
-  const root = tmpDir();
+  const root = homeWith(["mock"]);
   const file = path.join(root, "inbox.json");
   const open = (): Inbox =>
-    new Inbox(root, brain, (t) => notes.push(t), { source: box, now: () => clock, post });
+    new Inbox(root, brain, (t) => notes.push(t), {
+      sources: { mock: box },
+      now: () => clock,
+      post,
+    });
   let inbox = open();
 
   await assert.rejects(inbox.command("slack https://example.com/hook"), (e) => {
@@ -214,11 +220,14 @@ test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
   await again.command("");
   const last = notes.at(-1) as string;
   assert.ok(last.includes("2 earlier in this conversation") && last.includes("Hà xin giảm 5%"));
-  assert.ok((await again.command("setup client-1 tenant-1")).includes("saved"));
+  assert.ok((await again.command("outlook client-1 tenant-1")).includes("saved"));
   assert.ok(again.digest().endsWith("no mail"));
   assert.ok((await again.command("off")).includes("off"));
   const saved = JSON.parse(readFileSync(path.join(root, "inbox.json"), "utf-8"));
-  assert.deepEqual([saved.source, saved.client_id, saved.on], ["graph", "client-1", false]);
+  assert.deepEqual(
+    [saved.mailboxes.outlook.client_id, saved.mailboxes.mock, saved.on],
+    ["client-1", undefined, false],
+  );
 });
 
 test("test_graph_source_pages_through_the_delta_and_keeps_its_cursor", async () => {
@@ -275,8 +284,8 @@ test("test_a_skipped_sender_is_never_kept_and_a_mail_is_forgotten_after_its_days
   box.inbox = [OFFER, NOTICE];
   box.history = { q: [QUOTE, OFFER] };
   const brain = new FakeBrain(summed(["Minh offers 3% off", true, ""]));
-  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
-    source: box,
+  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+    sources: { mock: box },
     now: () => clock,
   });
 
@@ -304,8 +313,15 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
     summed(...Array.from({ length: 4 }, () => ["s", false, ""] as [string, boolean, string])),
   );
   const home = path.join(tmp, "home");
+  mkdirSync(home);
+  const outlook = { client_id: "c", tenant_id: "t", client_secret: "", owner: MOCK_OWNER };
+  writeFileSync(path.join(home, "inbox.json"), JSON.stringify({ mailboxes: { outlook } }), "utf-8");
+  const folder = path.join(home, "inbox-mock");
   const open = () =>
-    new Inbox(home, brain, (t) => notes.push(t), { now: () => new Date(2026, 10, 16, 8) });
+    new Inbox(home, brain, (t) => notes.push(t), {
+      now: () => new Date(2026, 10, 16, 8),
+      sources: { outlook: new MockSource(folder) },
+    });
   // inbox.json names the MCP server: a test edits the file and opens the inbox again
   const withMcp = (mcp: McpServer): Inbox => {
     const file = path.join(home, "inbox.json");
@@ -319,7 +335,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   let inbox = open();
   const script = path.join(import.meta.dirname, "mailbox_server.ts");
 
-  await inbox.command("mock");
+  new MockSource(folder).seed(new Date(2026, 10, 16, 8));
   await inbox.sync();
   let fns = Object.fromEntries(inbox.desk.tools().map((f) => [f.name, f.handler]));
   const names = Object.keys(fns);
@@ -391,8 +407,8 @@ test("test_the_digest_opens_with_the_days_meetings", async () => {
   const notes: string[] = [];
   let clock = new Date(2026, 10, 16, 9, 5);
   const brain = new FakeBrain(summed(["Office closed", false, ""]));
-  const inbox = new Inbox(tmpDir(), brain, (t) => notes.push(t), {
-    source: box,
+  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+    sources: { mock: box },
     now: () => clock,
   });
 

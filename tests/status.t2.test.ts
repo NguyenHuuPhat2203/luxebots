@@ -80,17 +80,32 @@ test("test_retro_status_lists_the_last_proposals_by_number", async () => {
   assert.deepEqual(retro.status(), [{ n: 1, ...pattern }]);
 });
 
-test("test_inbox_status_has_no_slack_url_or_mcp_headers", () => {
+test("test_inbox_status_names_the_mailboxes_and_has_no_secret_nor_slack_url_nor_mcp_headers", () => {
   const url = "https://hooks.slack.com/services/T0/B0/secret";
   const root = tmpDir();
   const mcp = { type: "http", url: "https://mcp.example/x", headers: { a: "tok" } };
-  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ slack: url, mcp }), "utf-8");
+  const box = (owner: string, more: object) => ({ client_id: "cid-77", owner, ...more });
+  const mailboxes = {
+    gmail: box("me@gmail.com", { client_secret: "GOCSPX-hidden" }),
+    outlook: box("", { tenant_id: "tenant-77" }),
+  };
+  writeFileSync(
+    path.join(root, "inbox.json"),
+    JSON.stringify({ mailboxes, slack: url, mcp }),
+    "utf-8",
+  );
   const inbox = new Inbox(root, new FakeBrain(), () => {});
   const s = inbox.status();
+  assert.deepEqual(s.mailboxes, [
+    { kind: "outlook", owner: "", error: "" },
+    { kind: "gmail", owner: "me@gmail.com", error: "" },
+  ]);
   assert.equal(s.slack, true);
   assert.equal(s.cost_usd, 0);
   const text = JSON.stringify(s);
-  assert.ok(!text.includes("secret") && !text.includes("tok") && !text.includes("mcp"));
+  for (const hidden of ["secret", "GOCSPX", "tok", "mcp", "cid-77", "tenant-77"]) {
+    assert.ok(!text.includes(hidden), hidden);
+  }
 });
 
 test("test_using_api_key_follows_set_and_drop", async () => {

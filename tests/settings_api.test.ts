@@ -66,8 +66,7 @@ test("test_get_of_each_area_has_its_shape", async () => {
 
     const inbox = await get(server.url, "/api/inbox");
     assert.deepEqual(Object.keys(inbox), [
-      "source",
-      "owner",
+      "mailboxes",
       "on",
       "digest_at",
       "interval_s",

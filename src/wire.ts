@@ -129,10 +129,19 @@ export interface SettingsStatus {
   approval: "yolo" | "write" | "always-ask";
 }
 
-/** GET /api/inbox (personal install). `source`: "graph" (Microsoft), "mock" or "" (not set up). `slack`: whether a webhook is set, never its URL. */
-export interface InboxStatus {
-  source: "graph" | "mock" | "";
+/** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
+export type MailboxKind = "outlook" | "gmail" | "mock";
+
+/** One mailbox of the inbox. `owner`: "" until signed in; `error`: why its fetch fails now, or "". */
+export interface InboxMailbox {
+  kind: MailboxKind;
   owner: string;
+  error: string;
+}
+
+/** GET /api/inbox (personal install). `mailboxes`: in the order outlook, gmail, mock; no client id or secret. `slack`: whether a webhook is set, never its URL. */
+export interface InboxStatus {
+  mailboxes: InboxMailbox[];
   on: boolean;
   digest_at: string;
   interval_s: number;

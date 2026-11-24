@@ -7,7 +7,7 @@
  * links.json, routines.json, repo.txt, memory/, undo/, shots/, cwd/) and claude/ without its
  * credential files: the Claude login is not copied, /login again in the web UI.
  * Copied but off: telegram.json (one bot is polled from one place only).
- * Not copied: inbox.token (log in again with /inbox login) and anything else, which is listed.
+ * Not copied: inbox.token (log in again with /inbox login outlook) and anything else, which is listed.
  */
 import {
   copyFileSync,
@@ -167,7 +167,9 @@ export function importHome(
 
   const done = new Set(r.copied.map((c) => c.split("/")[0]));
   for (const e of readdirSync(source)) if (!done.has(e)) r.skipped.push(e);
-  if (copy.has("inbox.token")) r.notes.push("inbox.token not copied: run /inbox login again.");
+  if (copy.has("inbox.token")) {
+    r.notes.push("inbox.token not copied: run /inbox login outlook again.");
+  }
   if (r.skipped.includes("claude/.credentials.json")) {
     r.notes.push("claude/.credentials.json not copied: /login again in the web UI");
   }

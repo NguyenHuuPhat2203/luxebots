@@ -9,6 +9,7 @@ import { CODER_ROLES, EFFORTS, newBrainResult, Role } from "../src/domain.ts";
 import { memoryDir } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
 import { Graph } from "../src/memory.ts";
+import type { OAuth } from "../src/oauth.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { appCommands } from "../src/ui/commands/apps.ts";
 import { authCommands } from "../src/ui/commands/auth.ts";
@@ -48,6 +49,12 @@ test("test_secret_refusal_names_every_secret_and_lets_the_rest_through", () => {
     const slack = web("Slack webhook URLs").concat(" (Settings)");
     assert.equal(secretRefusal(`/inbox slack ${SLACK}`, via), slack);
     assert.equal(secretRefusal(`note ${SLACK}`, via), slack);
+    const google = "Google client secrets go in the web UI (Settings › Connections)";
+    assert.equal(secretRefusal("/inbox gmail a b", via), google);
+    assert.equal(secretRefusal("/inbox  gmail", via), google);
+    assert.equal(secretRefusal("here is GOCSPX-abc ok", via), google);
+    assert.equal(secretRefusal("/inbox outlook a b", via), null); // ids are no secrets
+    assert.equal(secretRefusal("/inbox login gmail", via), null);
     for (const fine of ["/status", "/telegram allow 7", "/discord on", "xin chào", "/logout"]) {
       assert.equal(secretRefusal(fine, via), null, fine);
     }
@@ -55,7 +62,8 @@ test("test_secret_refusal_names_every_secret_and_lets_the_rest_through", () => {
 });
 
 test("test_the_web_ui_is_the_owners_and_is_refused_nothing", () => {
-  for (const said of ["/login api sk-ant-x", "/telegram token 1:a", `/inbox slack ${SLACK}`]) {
+  const typed = ["/login api sk-ant-x", "/telegram token 1:a", `/inbox slack ${SLACK}`];
+  for (const said of [...typed, "/inbox gmail a b", "key GOCSPX-abc"]) {
     assert.equal(secretRefusal(said, "web"), null, said);
   }
 });
@@ -222,6 +230,21 @@ test("test_the_inbox_states_facts_and_commands_add_where_to_fetch", async () => 
   const usage: string[] = []; // a refusal to act is no success: no hint
   await commands(usage, inboxCommands(make(), [])).run("/inbox mock extra", WEB);
   assert.ok(usage[0].startsWith("usage:") && !usage[0].includes("Fetch now"));
+});
+
+test("test_a_login_that_signed_in_says_where_to_fetch_and_one_that_did_not_does_not", async () => {
+  const signIn = () => ({ login: async () => "me@gmail.com", retire() {} }) as unknown as OAuth;
+  const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
+  await inbox.command("gmail client-id GOCSPX-x");
+  const said: string[] = [];
+  const run = (line: string) => commands(said, inboxCommands(inbox, [])).run(line, WEB);
+  await run("/inbox login gmail");
+  assert.ok(said[0].startsWith("inbox: signed in to Google as me@gmail.com"), said[0]);
+  assert.ok(said[0].endsWith("Fetch now in Settings › Connections."), said[0]);
+  await run("/inbox login outlook"); // no Outlook mailbox: the usage, and no hint
+  assert.ok(said[1].startsWith("usage:") && !said[1].includes("Fetch now"), said[1]);
+  await run("/inbox setup a b"); // setup is gone
+  assert.ok(said[2].startsWith("usage:") && !said[2].includes("Fetch now"), said[2]);
 });
 
 /** The names of the commands that are in `COMMANDS` and no part holds, and the other way round. */
