@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import FieldForm from "./FieldForm";
 import { ago, TabStatus, useLock, useResource, useRun } from "./shared";
+import { MAILBOX_NAMES as NAMES } from "./types";
 import type { BotStatus, Connections as Conns, InboxStatus, MailboxKind } from "../../src/wire.ts";
 
 /** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on, and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
@@ -214,9 +215,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
   );
 }
 
-const NAMES: Record<MailboxKind, string> = { outlook: "Outlook", gmail: "Gmail", mock: "mock" };
-
-/** Outlook inbox: its state (never the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
+/** The inbox's mailboxes and settings (never a secret or the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
 function InboxCard(p: { fetchInbox: () => void }) {
   const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);

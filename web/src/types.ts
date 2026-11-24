@@ -1,4 +1,4 @@
-import type { ChannelMsg, StatusBody } from "../../src/wire.ts";
+import type { ChannelMsg, MailboxKind, StatusBody } from "../../src/wire.ts";
 
 export type Role =
   | "business-analyst"
@@ -67,6 +67,12 @@ export type Me = Pick<StatusBody, "repo" | "repos" | "user">;
 export const INBOX = "web:inbox";
 /** The chat the routines post to (= src/routines.ts ROUTINES_CHAT). */
 export const ROUTINES = "web:routines";
+/** What each mailbox is called (= src/mailboxes.ts LABEL). */
+export const MAILBOX_NAMES: Readonly<Record<MailboxKind, string>> = {
+  outlook: "Outlook",
+  gmail: "Gmail",
+  mock: "mock",
+};
 /** Chats whose dated notes are notifications (the bell lists them). */
 export const FEEDS: readonly string[] = [INBOX, ROUTINES];
 /** Subagents the lobby's developer may spawn (= agents.CREW). */

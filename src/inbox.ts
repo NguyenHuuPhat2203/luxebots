@@ -846,9 +846,8 @@ export class Inbox {
   /** One mailbox's part of a fetch: what changed since its cursor, and the history of new conversations. */
   private async fetch(kind: MailboxKind, seen: string): Promise<void> {
     const source = await this.reach(() => this.mailboxes.source(kind));
-    const [mails, cursor] = await this.reach(() =>
-      source.changes(this.store.get(`cursor:${kind}`)),
-    );
+    const since = this.store.get(`cursor:${kind}`); // the store's own errors are not the mailbox's
+    const [mails, cursor] = await this.reach(() => source.changes(since));
     const known = this.store.threads(kind);
     const fresh = this.store.add(
       mails.filter((m) => this.wanted(m)),

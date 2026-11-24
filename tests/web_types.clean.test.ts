@@ -9,6 +9,7 @@ import {
   TTLS,
 } from "../src/domain.ts";
 import { INBOX_CHAT } from "../src/inbox.ts";
+import { LABEL } from "../src/mailboxes.ts";
 import { PENDING_HEAD as SERVER_PENDING_HEAD } from "../src/memory/model.ts";
 import { Gate } from "../src/orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../src/routines.ts";
@@ -21,6 +22,7 @@ import {
   EFFORTS,
   hiddenTabs,
   INBOX,
+  MAILBOX_NAMES,
   MODELS,
   OPENS,
   ROLES,
@@ -53,6 +55,7 @@ test("test_the_values_the_page_copies_from_the_server_match_the_servers", () => 
   );
   assert.equal(INBOX, INBOX_CHAT);
   assert.equal(ROUTINES, ROUTINES_CHAT);
+  assert.deepEqual(MAILBOX_NAMES, LABEL);
   assert.deepEqual(
     [...WEB_CREW],
     CREW.map((c) => c.name),
