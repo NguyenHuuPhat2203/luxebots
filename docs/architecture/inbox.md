@@ -23,7 +23,7 @@ Không có mail mới: không gọi model, không ghi chú.
 
 Hộp nào lỗi thì chỉ hộp đó (2026-11-24): chỉ lời gọi nguồn của hộp (`changes`, `thread`, tạo nguồn) tính là hộp lỗi; hộp kia vẫn được fetch và tóm tắt. Lỗi lưu vào kho hay lỗi model không phải lỗi của hộp: chúng vẫn ném lên như trước.
 
-- ghi chú vào chat Inbox `inbox: could not fetch <Nhãn>: <lý do>`, một lần cho mỗi lý do;
+- ghi chú vào chat Inbox `inbox: could not fetch <Nhãn>: <lý do>` khi lý do khác lần trước của hộp đó (một lần fetch thành công xoá lý do đã lưu, nên lỗi cũ quay lại thì được báo lại);
 - dòng `(could not fetch <Nhãn>: <lý do>)` có mặt ở `inbox_list`, ở `/inbox` trơn và ở bản tổng hợp;
 - bản tổng hợp vẫn ra đúng giờ khi một hộp lỗi, chỉ thêm dòng lỗi (khi ghi chú của chính lần fetch đó đã nói hết mail thì bản tổng hợp chỉ còn dòng lỗi).
 
