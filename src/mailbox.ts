@@ -419,6 +419,22 @@ function partText(part: GmailPart, type: string): string | null {
   return null;
 }
 
+/** A From header in Graph's form, `Name <address>`: the name unquoted, a bare address as it is. */
+function gmailSender(header: string): string {
+  const from = decodeWords(header).trim();
+  const open = from.lastIndexOf("<");
+  if (open < 0) return from;
+  let name = from.slice(0, open).trim();
+  if (name.length > 1 && name.startsWith('"') && name.endsWith('"')) {
+    name = name.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  const address = from
+    .slice(open + 1)
+    .replace(/>.*$/, "")
+    .trim();
+  return name ? `${name} <${address}>` : address;
+}
+
 function gmailMail(m: GmailMessage, now: Date): Mail {
   const top = m.payload;
   const to = (
@@ -435,7 +451,7 @@ function gmailMail(m: GmailMessage, now: Date): Mail {
     id: m.id,
     thread: m.threadId ?? m.id,
     subject: decodeWords(headerOf(top, "Subject")) || "(no subject)",
-    sender: decodeWords(headerOf(top, "From")),
+    sender: gmailSender(headerOf(top, "From")),
     // one odd mail must not stop a fetch: internalDate, else the Date header, else now
     received: utc(
       [new Date(Number(m.internalDate)), new Date(headerOf(top, "Date"))].find(

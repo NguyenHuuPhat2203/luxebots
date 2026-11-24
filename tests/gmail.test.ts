@@ -318,3 +318,22 @@ test("test_a_mail_without_internal_date_takes_the_date_header_then_now", async (
   assert.equal(await read(bare([header("Date", "garbage")])), "2026-11-24T10:00:00Z");
   assert.equal(await read(bare([])), "2026-11-24T10:00:00Z");
 });
+
+test("test_a_quoted_display_name_in_from_reads_as_graph_writes_a_sender", async () => {
+  const from = async (value: string) => {
+    const { gmail } = source((u) =>
+      path(u) === "/profile"
+        ? { historyId: "1" }
+        : path(u) === "/messages"
+          ? { messages: [{ id: "m" }] }
+          : msg("m", { headers: [header("From", value)] }),
+    );
+    return (await gmail.changes(null))[0][0]?.sender;
+  };
+  assert.equal(await from('"Nguyễn An" <an@gmail.example>'), "Nguyễn An <an@gmail.example>");
+  assert.equal(await from('"Doe, \\"JD\\" J" <j@x.com>'), 'Doe, "JD" J <j@x.com>');
+  assert.equal(await from("Ann <a@x.com>"), "Ann <a@x.com>");
+  assert.equal(await from("=?UTF-8?B?IkjDoCBO4buZaSIgPGhhQHguY29tPg==?="), "Hà Nội <ha@x.com>");
+  assert.equal(await from("<b@x.com>"), "b@x.com");
+  assert.equal(await from("b@x.com"), "b@x.com");
+});
