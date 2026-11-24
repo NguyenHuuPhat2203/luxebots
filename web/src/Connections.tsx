@@ -220,6 +220,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
   const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
   const [locked, lock] = useLock();
+  const forget = (q: string) => `${q} Its mail and sign-in are forgotten.`;
   const has = (k: MailboxKind) => !!data?.mailboxes.some((m) => m.kind === k);
   const source = !data
     ? ""
@@ -246,7 +247,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
               <li key={m.kind}>
                 <span>{NAMES[m.kind]}</span>
                 <small>{m.kind === "mock" ? "mock mailbox" : m.owner || "not signed in"}</small>
-                {m.error && <small>{m.error}</small>}
+                {m.error && <small>{`error: ${m.error}`}</small>}
                 <div>
                   {m.kind !== "mock" && (
                     <button
@@ -262,8 +263,11 @@ function InboxCard(p: { fetchInbox: () => void }) {
                     type="button"
                     disabled={!!busy}
                     onClick={() =>
-                      confirm(`Remove ${NAMES[m.kind]}? Its mail and sign-in are forgotten.`) &&
-                      run(`/inbox remove ${m.kind}`, `remove ${m.kind}`)
+                      confirm(
+                        m.kind === "mock"
+                          ? "Remove the mock mailbox? Its mail is forgotten."
+                          : forget(`Remove ${NAMES[m.kind]}?`),
+                      ) && run(`/inbox remove ${m.kind}`, `remove ${m.kind}`)
                     }
                   >
                     {label(`remove ${m.kind}`, "Remove")}
@@ -285,7 +289,23 @@ function InboxCard(p: { fetchInbox: () => void }) {
             <dd>${data.cost_usd.toFixed(3)}</dd>
           </dl>
           <div className="row">
-            <button type="button" disabled={!!busy} onClick={() => run("/inbox mock", "mock")}>
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => {
+                const real = data.mailboxes
+                  .filter((m) => m.kind !== "mock")
+                  .map((m) => NAMES[m.kind]);
+                if (
+                  real.length &&
+                  !confirm(
+                    `Use the mock mailbox? ${real.join(" and ")}, their mail and sign-in are forgotten.`,
+                  )
+                )
+                  return;
+                run("/inbox mock", "mock");
+              }}
+            >
               {label("mock", "Use mock")}
             </button>
             <button
@@ -314,7 +334,10 @@ function InboxCard(p: { fetchInbox: () => void }) {
             ]}
             submit={label("outlook", has("outlook") ? "Replace Outlook" : "Add Outlook")}
             busy={!!busy}
-            send={([client, tenant]) => run(`/inbox outlook ${client} ${tenant}`, "outlook")}
+            send={async ([client, tenant]) =>
+              (!has("outlook") || confirm(forget("Replace Outlook?"))) &&
+              (await run(`/inbox outlook ${client} ${tenant}`, "outlook"))
+            }
           />
           <ol className="steps">
             <li>
@@ -359,7 +382,10 @@ function InboxCard(p: { fetchInbox: () => void }) {
             ]}
             submit={label("gmail", has("gmail") ? "Replace Gmail" : "Add Gmail")}
             busy={!!busy}
-            send={([id, secret]) => run(`/inbox gmail ${id} ${secret}`, "gmail")}
+            send={async ([id, secret]) =>
+              (!has("gmail") || confirm(forget("Replace Gmail?"))) &&
+              (await run(`/inbox gmail ${id} ${secret}`, "gmail"))
+            }
           />
           <h4>Skipped senders</h4>
           <ul className="card-list">
