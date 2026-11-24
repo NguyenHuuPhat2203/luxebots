@@ -61,6 +61,7 @@ function pretend(who = "me@x") {
   const retired: string[] = [];
   const signIn = (kind: "outlook" | "gmail", _file: string, _box: Mailbox): OAuth =>
     ({
+      provider: kind === "outlook" ? "Microsoft" : "Google",
       login: async () => who,
       retire: () => retired.push(kind),
       token: async () => "t",

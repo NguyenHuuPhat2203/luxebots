@@ -1082,13 +1082,12 @@ export class Inbox {
     const real = this.mailboxes.real();
     const kind = rest.length === 0 && real.length === 1 ? real[0] : real.find((k) => k === rest[0]);
     if (rest.length > 1 || kind === undefined) return USAGE;
-    const who = await this.mailboxes.signIn(kind);
+    const signed = await this.mailboxes.signIn(kind);
     // another mailbox of this kind, or none, may have come while the owner was in the browser
-    if (who === null) return "inbox: the mailbox changed during the sign-in; not saved.";
+    if (signed === null) return "inbox: the mailbox changed during the sign-in; not saved.";
     this.errors.delete(kind); // it signed in: what the last fetch said is stale
     this.save();
-    const provider = kind === "outlook" ? "Microsoft" : "Google";
-    return `inbox: signed in to ${provider} as ${who || "this account"}.`;
+    return `inbox: signed in to ${signed.provider} as ${signed.who || "this account"}.`;
   }
 
   private skipping(): string {

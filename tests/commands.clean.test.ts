@@ -233,7 +233,8 @@ test("test_the_inbox_states_facts_and_commands_add_where_to_fetch", async () => 
 });
 
 test("test_a_login_that_signed_in_says_where_to_fetch_and_one_that_did_not_does_not", async () => {
-  const signIn = () => ({ login: async () => "me@gmail.com", retire() {} }) as unknown as OAuth;
+  const signIn = () =>
+    ({ provider: "Google", login: async () => "me@gmail.com", retire() {} }) as unknown as OAuth;
   const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
   await inbox.command("gmail client-id GOCSPX-x");
   const said: string[] = [];

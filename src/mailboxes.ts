@@ -146,16 +146,17 @@ export class Mailboxes {
   }
 
   /**
-   * Signs in to a real mailbox (the browser opens) and notes who. null: the mailbox was
-   * replaced or removed while the owner was in the browser, and nothing is kept.
+   * Signs in to a real mailbox (the browser opens): who signed in, and with which provider.
+   * null: the mailbox was replaced or removed while the owner was in the browser, and nothing
+   * is kept.
    */
-  async signIn(kind: Real): Promise<string | null> {
+  async signIn(kind: Real): Promise<{ who: string; provider: string } | null> {
     const auth = this.auths[kind];
     const box = this.boxes[kind];
     if (!auth || !box) throw new InboxError(`no ${LABEL[kind]} mailbox`);
     const who = await auth.login();
     if (auth !== this.auths[kind]) return null;
     box.owner = who;
-    return who;
+    return { who, provider: auth.provider };
   }
 }
