@@ -50,16 +50,18 @@ import { LIVE } from "./lines.ts";
 /** How long a job that ended stays in the list of jobs. */
 const JOB_KEPT_S = 60;
 
-export class WebHumanChannel extends HumanChannel {
+/**
+ * A project's channel to its humans, and the only one: what the orchestrator, the lobby and the
+ * contexts say goes to every subscriber (the stream of the web UI and the terminal chat, the chat
+ * apps, the editor endpoint), and everything but the live messages is also kept in the UI log
+ * (with its row id) so a UI can reload. A new surface subscribes; it is not a second channel.
+ * No consumer reads a message's text for meaning: what happened is in fields.
+ */
+export class ProjectChannel extends HumanChannel {
   private readonly log: UiLog | null;
   private readonly subs = new Set<Queue<ChannelMsg>>();
   /** feature/job -> its latest message: running, or ended within `JOB_KEPT_S` */
   private readonly latest = new Map<string, JobMsg>();
-  /**
-   * Broadcast hub: every message goes to all SSE subscribers; everything but `delta`,
-   * `state` and `decision` is also persisted in the UI log (with its row id) so the UI can
-   * reload. No consumer reads a message's text for meaning: what happened is in fields.
-   */
   constructor(log: UiLog | null = null) {
     super();
     this.log = log;
@@ -241,7 +243,7 @@ export interface Project {
   readonly log: UiLog;
   /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
   readonly changes: Changes;
-  readonly channel: WebHumanChannel;
+  readonly channel: ProjectChannel;
   readonly user: string;
   readonly workspace: string;
   readonly retro: Retro;
@@ -363,7 +365,7 @@ export function buildProject(
   writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
   const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
   const log = new UiLog(path.join(project, "events.db"));
-  const channel = new WebHumanChannel(log);
+  const channel = new ProjectChannel(log);
   const background = new Background();
   const links = new Links(path.join(project, "links.json"));
   const memory = new Graph(path.join(project, "memory.db"), state ? null : repo, memoryDir(repo));

@@ -111,7 +111,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 
 ### Ghi chú vào chat Inbox
 
-- Ghi chú đi vào chat `web:inbox` của project đang mở (`WebHumanChannel.note`; trường `at` đánh dấu nó là thông báo và để `UiLog.chats()` đưa chat lên đầu);
+- Ghi chú đi vào chat `web:inbox` của project đang mở (`ProjectChannel.note`; trường `at` đánh dấu nó là thông báo và để `UiLog.chats()` đưa chat lên đầu);
 - web hiện chat tên "Inbox", chữ màu thường (`.note.mail`).
 
 ### Thông báo chỉ trong trang web

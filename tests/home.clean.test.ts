@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { home, memoryDir, projectsOf, removeMemoryFile, userProjectDir } from "../src/home.ts";
-import { WebHumanChannel } from "../src/ui/project.ts";
+import { ProjectChannel } from "../src/ui/project.ts";
 import { tmpDir } from "./helpers.ts";
 
 test("test_a_users_projects_live_under_the_one_home", () => {
@@ -31,7 +31,7 @@ test("test_removing_a_memory_file_says_bad_missing_or_deleted", () => {
 });
 
 test("test_a_note_is_a_notify_the_bell_lists_with_its_time", async () => {
-  const channel = new WebHumanChannel();
+  const channel = new ProjectChannel();
   const q = channel.subscribe();
   const before = Math.trunc(Date.now() / 1000);
   channel.note("routines", "report ready");

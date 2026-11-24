@@ -22,7 +22,7 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { searchFiles } from "../src/repo.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { LIVE } from "../src/ui/lines.ts";
-import { WebHumanChannel } from "../src/ui/project.ts";
+import { ProjectChannel } from "../src/ui/project.ts";
 import { UiLog } from "../src/uilog.ts";
 import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./helpers.ts";
 
@@ -157,7 +157,7 @@ test("the_worst_end_of_the_turns_in_line_is_what_the_chat_is_told", async () => 
 test("a_turn_message_is_live_so_no_log_keeps_it_and_a_trace_carries_at", () => {
   assert.ok(LIVE.includes("turn"));
   const log = new UiLog();
-  const channel = new WebHumanChannel(log);
+  const channel = new ProjectChannel(log);
   const q = channel.subscribe();
   channel.turn("web:1", true);
   channel.turn("web:1", false, "done");

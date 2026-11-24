@@ -326,7 +326,7 @@ export interface TraceInput {
 
 /**
  * One message of a project's channel, as the server sends it and the web UI reads it (SSE and
- * the log). Every send goes through `WebHumanChannel.push`, so each shape is checked once.
+ * the log). Every send goes through `ProjectChannel.push`, so each shape is checked once.
  * `feature_id` is the channel: a feature's id or a chat's. `id` = the log row, absent on
  * the messages no log keeps (`state`, `decision`, `reset`, `connections` and a trace's `delta`).
  */
