@@ -30,7 +30,7 @@ import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
 import { DiscordChat } from "./ui/discord_chat.ts";
 import { EditorEndpoint } from "./ui/editor_chat.ts";
 import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
-import { dropHeld, type Held, holder, liveHeld, writeHeld } from "./ui/held.ts";
+import { claimHeld, dropHeld, type Held, HeldElsewhere, holder, liveHeld } from "./ui/held.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
@@ -212,8 +212,16 @@ async function bind(app: App, port: number, kind: Held["kind"]): Promise<Server>
   });
   const at = server.address();
   const { pid } = process;
+  try {
+    await claimHeld({ pid, port: typeof at === "object" && at ? at.port : port, kind });
+  } catch (e) {
+    // a live record names another process: it keeps the home, this app was one too many
+    server.close();
+    server.closeAllConnections();
+    await app.stop();
+    throw e;
+  }
   const drop = () => dropHeld(pid);
-  writeHeld({ pid, port: typeof at === "object" && at ? at.port : port, kind });
   process.once("exit", drop);
   server.once("close", () => {
     process.off("exit", drop);
@@ -315,6 +323,12 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
   let found = await look(port, repo);
   let own: { app: App; server: Server } | null = null;
   if (found !== null && !(found instanceof ApiError)) {
+    // nothing answers where it was told to look: but a live app of this home is elsewhere
+    const elsewhere = a.port === undefined ? null : await liveHeld();
+    if (elsewhere !== null && elsewhere.port !== a.port) {
+      d.err.write(`luxebots chat: this home is served on port ${elsewhere.port}: drop --port\n`);
+      return 1;
+    }
     // nothing answers: this process is the server
     const app = d.build();
     try {
@@ -453,7 +467,13 @@ async function run(argv: string[]): Promise<number> {
       ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://127.0.0.1:${port}`
       : `company server\nhome ${root}\nhttp://127.0.0.1:${port}`,
   );
-  await listen(app, port);
+  try {
+    await listen(app, port);
+  } catch (e) {
+    if (!(e instanceof HeldElsewhere)) throw e;
+    console.error(`luxebots: ${e.message}`); // another process claimed the home while this one started
+    return 1;
+  }
   return 0;
 }
 

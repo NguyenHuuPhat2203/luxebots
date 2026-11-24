@@ -55,13 +55,54 @@ export async function answers(port: number): Promise<boolean> {
   }
 }
 
-/** The record, when luxebots answers where it says; a stale one is none. */
+/** Whether a process with this pid exists (one we may not signal still exists). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e instanceof Error && "code" in e && e.code === "EPERM";
+  }
+}
+
+/** The record, when its process exists and luxebots answers where it says: a record a hard kill left, or one whose port another server took over, is none. */
 export async function liveHeld(): Promise<Held | null> {
   const held = readHeld();
-  return held !== null && (await answers(held.port)) ? held : null;
+  return held !== null && alive(held.pid) && (await answers(held.port)) ? held : null;
 }
 
 /** What holds the home, for a message. */
 export function holder(held: Held): string {
   return `${held.kind === "chat" ? "a terminal chat" : "a server"} (pid ${held.pid}) on port ${held.port}`;
+}
+
+/** Another process holds the home. */
+export class HeldElsewhere extends Error {
+  readonly held: Held;
+
+  constructor(held: Held) {
+    super(`this home is already served by ${holder(held)}`);
+    this.held = held;
+  }
+}
+
+/**
+ * Write `held` as the home's record, unless a live record names another process: then it throws
+ * `HeldElsewhere` and the record is left as it is. The file is made with `wx`, so two processes
+ * that start together cannot both write it; a stale record or our own is replaced.
+ */
+export async function claimHeld(held: Held): Promise<void> {
+  mkdirSync(home(), { recursive: true });
+  for (let tries = 0; tries < 3; tries++) {
+    try {
+      writeFileSync(file(), JSON.stringify(held), { encoding: "utf-8", flag: "wx" });
+      return;
+    } catch (e) {
+      if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
+    }
+    const there = await liveHeld();
+    if (there !== null && there.pid !== process.pid) throw new HeldElsewhere(there);
+    rmSync(file(), { force: true });
+  }
+  writeHeld(held);
 }

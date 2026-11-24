@@ -359,6 +359,10 @@ export class TuiChat {
       this.choose(ask, verb);
       return;
     }
+    if (ask && this.draft.length === 0 && /^[1-9]$/.test(text.trim())) {
+      this.note(`there is no choice ${text.trim()}: 1-${verbs(ask).length}, or y/n`); // the slip waits
+      return;
+    }
     if (kind === "steer" && text.endsWith("\\")) {
       this.draft.push(text.slice(0, -1));
       this.screen.setDraft(this.draft);

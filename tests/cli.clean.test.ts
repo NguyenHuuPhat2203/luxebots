@@ -311,7 +311,7 @@ test("test_a_chat_that_loses_the_race_for_the_port_connects_to_the_one_that_won"
       () => {
         // the other chat listens, and records itself, between this one's look and its listen
         winner.listen(port, "127.0.0.1");
-        writeHeld({ pid: 777, port, kind: "chat" });
+        writeHeld({ pid: process.ppid, port, kind: "chat" });
         return personalApp(tmpDir(), new FakeBrain()).app;
       },
       {},
@@ -320,7 +320,7 @@ test("test_a_chat_that_loses_the_race_for_the_port_connects_to_the_one_that_won"
     assert.equal(r.code, 0);
     assert.match(r.out, /from the winner/);
   } finally {
-    dropHeld(777);
+    dropHeld(process.ppid);
     winner.closeAllConnections();
     winner.close();
   }
@@ -331,8 +331,10 @@ test("test_the_default_command_and_serve_refuse_to_start_beside_a_live_record_an
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
-    writeHeld({ pid: 4242, port, kind: "chat" });
-    const said = new RegExp(`already served by a terminal chat \\(pid 4242\\) on port ${port}`);
+    writeHeld({ pid: process.ppid, port, kind: "chat" });
+    const said = new RegExp(
+      `already served by a terminal chat \\(pid ${process.ppid}\\) on port ${port}`,
+    );
     const plain = await run("--port", "0");
     assert.equal(plain.code, 1);
     assert.match(plain.err, said);
@@ -341,7 +343,7 @@ test("test_the_default_command_and_serve_refuse_to_start_beside_a_live_record_an
     assert.equal(serving.code, 1);
     assert.match(serving.err, said);
   } finally {
-    dropHeld(4242);
+    dropHeld(process.ppid);
     await server.close();
   }
 });
@@ -371,5 +373,87 @@ test("test_the_light_app_of_a_chat_works_in_its_folder_makes_no_workspaces_folde
     await full.app.stop();
   } finally {
     process.chdir(before);
+  }
+});
+
+// ---- fix round 2: the record is never taken from a live holder ------------------------------
+
+test("test_chat_with_a_port_beside_a_live_record_on_another_port_builds_nothing_and_leaves_the_record", async () => {
+  const { app } = personalApp(tmpDir(), reply("from the server"));
+  const server = await startServer(app);
+  try {
+    const port = Number(new URL(server.url).port);
+    const record = { pid: process.ppid, port, kind: "server" } as const;
+    writeHeld(record);
+    const r = await printChat(await freePort(), () => assert.fail("it builds nothing"));
+    assert.equal(r.code, 1);
+    assert.match(r.err, new RegExp(`this home is served on port ${port}: drop --port`));
+    assert.deepEqual(readHeld(), record);
+  } finally {
+    dropHeld(process.ppid);
+    await server.close();
+  }
+});
+
+test("test_a_chat_that_starts_as_a_server_claims_the_home_ends_with_one_app_and_the_servers_record", async () => {
+  const { app } = personalApp(tmpDir(), reply("from the server"));
+  const server = await startServer(app);
+  const own = await freePort();
+  try {
+    const port = Number(new URL(server.url).port);
+    const record = { pid: process.ppid, port, kind: "server" } as const;
+    let built = 0;
+    const r = await printChat(
+      undefined,
+      () => {
+        built++;
+        writeHeld(record); // the server claims the home after the chat looked, before it listens
+        return personalApp(tmpDir(), reply("from the chat's own app")).app;
+      },
+      {},
+      own,
+    );
+    assert.equal(r.code, 0);
+    assert.match(r.out, /from the server/); // it went to the holder
+    assert.equal(built, 1);
+    assert.deepEqual(readHeld(), record); // and did not take or remove the record
+    await assert.rejects(fetch(`http://127.0.0.1:${own}/api/status`)); // its own app is gone
+  } finally {
+    dropHeld(process.ppid);
+    await server.close();
+  }
+});
+
+test("test_a_process_drops_only_its_own_record", () => {
+  writeHeld({ pid: process.ppid, port: 1, kind: "server" });
+  dropHeld(process.pid);
+  assert.equal(readHeld()?.pid, process.ppid);
+  dropHeld(process.ppid);
+  assert.equal(readHeld(), null);
+});
+
+test("test_a_record_of_a_dead_process_is_not_live_though_something_answers_on_its_port", async () => {
+  const { app } = personalApp(tmpDir(), reply("from another home's server"));
+  const server = await startServer(app);
+  try {
+    const port = Number(new URL(server.url).port);
+    writeHeld({ pid: 2_000_000, port, kind: "server" }); // left by a hard kill
+    const own = await freePort();
+    let built = 0;
+    const r = await printChat(
+      undefined,
+      () => {
+        built++;
+        return personalApp(tmpDir(), reply("from its own app")).app;
+      },
+      {},
+      own,
+    );
+    assert.equal(r.code, 0);
+    assert.equal(built, 1);
+    assert.match(r.out, /from its own app/);
+    assert.equal(readHeld(), null);
+  } finally {
+    await server.close();
   }
 });

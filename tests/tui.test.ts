@@ -401,6 +401,25 @@ test("test_approving_for_the_chat_lets_the_next_call_through_without_a_slip", as
   }
 });
 
+test("test_a_lone_digit_that_is_no_choice_says_so_and_the_slip_waits", async () => {
+  const brain = new Dev();
+  brain.asking("run it");
+  const t = await rig(brain, { approval: "write", columns: 120 });
+  try {
+    await t.say("run it");
+    await t.until("a slip", () => t.screen().includes("needs you"));
+    await t.say("4");
+    await t.until("the word", () => t.screen().includes("there is no choice 4: 1-3, or y/n"));
+    assert.equal(t.project.lobby.asks().length, 1); // still waiting, nothing denied
+    assert.deepEqual(brain.turns, ["run it"]); // and "4" went to no one
+    assert.ok(!t.screen().includes("denied"));
+    await t.say("1");
+    await t.until("it ran", () => t.screen().includes("ran npm test"));
+  } finally {
+    await t.finish();
+  }
+});
+
 test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_only_a_line_of_one_of_them_answers", async () => {
   const brain = new Dev();
   brain.asking("run it");
@@ -1453,9 +1472,17 @@ test("test_print_mode_that_loses_the_stream_mid_turn_reconnects_and_sees_the_tur
   try {
     const run = printVia(server, "work");
     await began.wait();
+    const subscribers = (): unknown[] => [
+      ...(Reflect.get(server.project.channel, "subs") as Set<unknown>), // the hub's listeners
+    ];
+    const old = subscribers();
     drop();
     heal();
-    await sleep(200); // back on the stream
+    // back on the stream: a subscriber that is not one of those the drop closed
+    await until(() => {
+      const now = subscribers();
+      return now.length > 0 && !now.some((q) => old.includes(q));
+    });
     release.resolve();
     const r = await run;
     assert.equal(r.code, 0);

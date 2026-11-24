@@ -1,7 +1,7 @@
 /**
  * What the server answers the web UI with: the shape of each JSON body, one place for both
  * sides (`web/src` imports these as types; the server's handlers and `status()` methods
- * return them). Types only: no value, no import.
+ * return them). Types only, but for one constant (`REPO_HEADER`, at the end): no import.
  */
 
 /** Last RateLimitEvent from the Claude CLI (subscription quota), any agent. */
