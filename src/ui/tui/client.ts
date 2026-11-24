@@ -1,10 +1,19 @@
 /**
  * The terminal chat's side of the HTTP API the web UI uses: every call names the folder the chat
- * works in, and the live stream reconnects by itself and says so each time it is up again, so
- * the chat can read again what it may have missed.
+ * works in, and the live stream reconnects by itself and says so when it is lost and each time
+ * it is up again, so the chat can read again what it may have missed.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import type { AskMsg, AsksBody, ChannelMsg, Chat, StatusBody, StopBody } from "../../wire.ts";
+import type {
+  AskMsg,
+  AsksBody,
+  ChannelMsg,
+  Chat,
+  FeatureSummary,
+  QueueView,
+  StatusBody,
+  StopBody,
+} from "../../wire.ts";
 import { REPO_HEADER } from "../../wire.ts";
 
 /** The server answered, with what went wrong: its `error`, else its status. */
@@ -138,18 +147,39 @@ export class Client {
     return this.get(`/api/files?q=${encodeURIComponent(q)}`);
   }
 
+  /** The project's features, with the chat each answers to. */
+  features(): Promise<FeatureSummary[]> {
+    return this.get("/api/features");
+  }
+
+  /** The follow-up queue of every chat that has cards. */
+  queues(): Promise<Record<string, QueueView>> {
+    return this.get("/api/queues");
+  }
+
+  /** Send next: the chat's paused queue runs again. */
+  async next(chat: string): Promise<void> {
+    await this.post("/api/queue/next", { chat });
+  }
+
   /**
    * The project's live messages. When the connection drops it is made again (the wait grows
    * to 16 times `retryMs`), and `up` is called each time the stream is up (`again`: not the
    * first time), before any message of it: what was missed in between is for the caller to
-   * read again. A 4xx at the first connect is no network trouble: `ready` rejects with why.
+   * read again. `down` is called once when an up stream is lost, however long the retrying
+   * takes. A 4xx at the first connect is no network trouble: `ready` rejects with why.
    */
-  stream(onMsg: (msg: ChannelMsg) => void, up: (again: boolean) => void): Stream {
+  stream(
+    onMsg: (msg: ChannelMsg) => void,
+    up: (again: boolean) => void,
+    down: () => void = () => {},
+  ): Stream {
     const stop = new AbortController();
     const first = Promise.withResolvers<void>();
     first.promise.catch(() => undefined); // a caller that never awaits it is not told off
     const run = async (): Promise<void> => {
       let seen = false;
+      let lost = false; // `down` was called for the drop that is going on
       let wait = this.retryMs;
       while (!stop.signal.aborted) {
         try {
@@ -172,9 +202,14 @@ export class Client {
           first.resolve();
           up(seen);
           seen = true;
+          lost = false;
           for await (const data of events(res.body)) onMsg(JSON.parse(data) as ChannelMsg);
         } catch {
           if (stop.signal.aborted) return;
+        }
+        if (seen && !lost) {
+          lost = true;
+          down();
         }
         await sleep(wait, undefined, { signal: stop.signal }).catch(() => undefined);
         wait = Math.min(wait * 2, this.retryMs * 16);

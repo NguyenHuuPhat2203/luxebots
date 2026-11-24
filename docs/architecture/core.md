@@ -60,7 +60,7 @@ classDiagram
   - `Agent.name` = tên folder hoặc role.
   - `/agents` liệt kê.
   - Phụ thuộc: agents.
-- `src/background.ts`: `Background.spawn/waitIdle` — task nền dùng chung.
+- `src/background.ts`: `Background.spawn/waitIdle/stop` — task nền dùng chung; `stop` huỷ hết và chờ tới khi không còn task.
   - Phụ thuộc: không.
 - `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `HumanChannel`, `Orchestrator.handle/start_feature/delete` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`pinned`, `onState`, `editorKit`, `sleep`) qua options, còn `settings` và `roster` là option bắt buộc; `rateLimit()` và `runChecks()` chuyển cho `AgentRunner`. `runner.ts`: `AgentRunner.run(fid, RunAgent, signal)` chạy một việc của agent (thử lại, chờ quota, brief, checks, QA trên app đang chạy) và trả sự kiện cho `Orchestrator.handle`; output của agent giữ kiểu `FlowOutput` cho tới lúc thành event, và `checks.toml` đọc một lần cho mỗi job change. Payload của sự kiện có kiểu (`Payloads`, `newEvent`, `payloadOf(e, kind)` ném khi đọc sai loại). `slips.ts` giữ chữ của phiếu cổng và prompt review (`specText`, `criterionLines` bỏ tiêu chí chuỗi của log cũ, `leftOpen`); `record.ts` là hồ sơ feature.
   - Phụ thuộc: agents.
@@ -263,7 +263,7 @@ Module nền và dịch vụ chung của `src/`:
   - Web là các pane người dùng tự xếp (Chats, Chat, Work, Changes, Preview, Office), kéo thả được, lưu trong `localStorage["panes"]`; mặc định Chats | Chat | cột phải (Work, và dưới nó Changes, Preview, Office thành tab) ([web-ui.md](web-ui.md)).
   - Picker repo của bản cá nhân có mục "Open a folder…" để gõ đường dẫn đầy đủ của một thư mục bất kỳ ([auth-and-settings.md](auth-and-settings.md)).
   - Chat terminal (`luxebots chat`) là client của HTTP API, không là `HumanChannel` ([tui.md](tui.md)); nó chọn project bằng header `x-luxebots-repo` ([auth-and-settings.md](auth-and-settings.md)).
-  - **Một app cho mỗi home** (2026-11-24): process đang chạy app ghi `<home>/server.json`; lệnh mặc định `luxebots` và `luxebots serve` **từ chối khởi động** cạnh một bản ghi còn sống và nói ai giữ (server hay chat terminal, pid, cổng). Đây là thay đổi hành vi so với trước, khi hai server trên một home chạy được và routine, digest gửi hai lần. Chi tiết ở [tui.md](tui.md).
+  - **Một app cho mỗi home** (2026-11-24): process đang chạy app ghi `<home>/server.json`; lệnh mặc định `luxebots` và `luxebots serve` **từ chối khởi động** cạnh một bản ghi còn sống và nói ai giữ (server hay chat terminal, pid, cổng). Đây là thay đổi hành vi so với trước, khi hai server trên một home chạy được và routine, digest gửi hai lần. Process nghe, ghi bản ghi rồi mới `app.start()`; `App.stop()` huỷ và chờ các lượt chat và lượt chạy feature mà request đã khởi (`Background.stop`), nên chat tự dựng app không để lại gì chạy khi thoát. Chi tiết ở [tui.md](tui.md).
   - Hai route cho pane Changes: `GET /api/changes` và `GET /api/changes/diff` ([harness-loop.md](harness-loop.md)).
 - Thay đổi của developer (2026-11-23) ([harness-loop.md](harness-loop.md), [vscode.md](vscode.md)):
   - File do tool của VS Code ghi cũng được giữ cho Reject (`HarnessTool.writes`), cả cho coder của feature.

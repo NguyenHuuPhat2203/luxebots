@@ -15,18 +15,18 @@ Quay lại [core.md](core.md).
 
 ## Lớp
 
-- `Client` (`client.ts`): các lời gọi API (`status`, `say`, `asks`, `answer`, `stop`, `chats`, `log`, `files`) và luồng SSE tự nối lại. Mỗi lời gọi mang header repo (đường dẫn mã hoá `%`, vì header chỉ chứa Latin-1). `status()` hết hạn sau 3 giây. Luồng thử lại với chờ 1x, 2x … tới 16x và bắt đầu lại sau một lần nối tốt; mỗi lần luồng lên lại nó gọi `up(again)`. Lần nối đầu bị 4xx thì `ready` bị từ chối kèm lý do của server.
+- `Client` (`client.ts`): các lời gọi API (`status`, `say`, `asks`, `answer`, `stop`, `chats`, `log`, `files`, `features`, `queues`, `next`) và luồng SSE tự nối lại. Mỗi lời gọi mang header repo (đường dẫn mã hoá `%`, vì header chỉ chứa Latin-1). `status()` hết hạn sau 3 giây. Luồng thử lại với chờ 1x, 2x … tới 16x và bắt đầu lại sau một lần nối tốt; mỗi lần luồng lên lại nó gọi `up(again)`, và khi một luồng đã lên mà mất thì gọi `down()` đúng một lần cho lần mất đó. Lần nối đầu bị 4xx thì `ready` bị từ chối kèm lý do của server.
 - `Screen` (`screen.ts`): terminal. Chữ đã xong đi vào scrollback của chính terminal; bên dưới là một vùng sống (dòng trạng thái, các dòng của tin đang soạn, dòng nhập) được vẽ lại mỗi lần in chữ phía trên. `node:readline` chỉ là bộ sửa dòng (phím, con trỏ, chữ rộng), đầu ra của nó bị bỏ; `Screen` tự vẽ. Phím đến qua sự kiện `keypress`; dán dùng bracketed paste. Đo bằng ô terminal (`style.ts` `cells`, `width`, `clip`: chữ Đông Á rộng và emoji 2 ô, dấu kết hợp 0). Đổi cỡ cửa sổ thì vẽ lại. Không có terminal (`live` tắt) thì không có vùng sống và không nhập, chỉ ghi chữ.
-- `TuiChat` (`chat.ts`): ghép hai thứ trên: tin của server thành chữ, phím thành việc (gửi, steer, xếp hàng, dừng, trả lời phiếu), và các lệnh riêng của terminal.
+- `TuiChat` (`chat.ts`): ghép hai thứ trên: tin của server thành chữ, phím thành việc (gửi, steer, xếp hàng, dừng, trả lời phiếu), và các lệnh riêng của terminal. `PrintChat` (cùng file) là lớp con của nó cho chế độ in: không gõ lại tin của người, kết thúc khi lượt xong hay khi có phiếu không ai ở đây trả lời được (`once`, `dropped`); lớp nền để lại ba chỗ cho nó (`echoes`, `shown`, `onTurn`). `Screen` nhận các hàm phím của chat qua `onKeys(keys)`, không có trường công khai để gán.
 - `style.ts`: sơn markdown nhẹ mà `Lines` và model viết thành ANSI. Vàng chỉ cho phía người (dấu nhắc, khung phiếu); `[+]` xanh, `[-]` đỏ. Không phải terminal hay có `NO_COLOR` thì không một mã escape nào. Thuần.
 - `runChat` (`chat.ts`): chọn chế độ (xem dưới) và luôn đóng `Screen`, kể cả khi có lỗi (in `error: …`, mã 1). `Screen` cũng trả terminal về như cũ khi process thoát (`?2004l`, tắt raw mode).
 
 ## Màn hình
 
-- Dòng trạng thái (chữ mờ) đổi theo lúc: nhàn rỗi là `<tên thư mục> · <model> <effort> · /keys` (model `auto` khi chưa chọn); đang chạy là `<việc đang làm> 12s · 2 queued · 1 not read yet · Esc stops · Enter steers · Alt+Enter queues`; có phiếu chờ là `needs you: <tiêu đề> · <phím>`; đang nhập lý do Reject là `reject: say what to change · Enter sends · Esc cancels`.
+- Dòng trạng thái (chữ mờ) đổi theo lúc: nhàn rỗi là `<tên thư mục> · <model> <effort> · /keys` (model `auto` khi chưa chọn); hàng đợi follow-up đang tạm dừng (lượt cuối lỗi, bị dừng, hay server vừa khởi động lại) thì thêm `3 queued, paused · /next sends` trước `/keys`; đang chạy là `<việc đang làm> 12s · 2 queued · 1 not read yet · Esc stops · Enter steers · Alt+Enter queues`; có phiếu chờ là `needs you: <tiêu đề> · <phím>`; đang nhập lý do Reject là `reject: say what to change · Enter sends · Esc cancels`.
 - Dấu nhắc vàng; tin đang soạn nhiều dòng có dấu nhắc `… `, lý do Reject là `reject> `.
 - Chữ của model hiện theo từng dòng đã trọn; dòng trống không hiện hai lần liền. Phiếu hiện một lần thành một khung (tiêu đề, nội dung, các lựa chọn đánh số, phím).
-- Mở chat cũ (`--continue`, `/chats <n>`) thì hiện lại 20 dòng cuối của nó, và các tin một dòng của nó là lịch sử cho ↑.
+- Mở chat cũ (`--continue`, `/chats <n>`) thì hiện lại 20 dòng cuối của nó, và các tin một dòng của nó là lịch sử cho ↑. Hàng đợi follow-up của chat (`GET /api/queues`) và các feature của nó cũng được đọc ngay, không đợi tin kế tiếp.
 - Terminal có `TERM=dumb`, hoặc không phải TTY, thì không vào được chế độ tương tác: dùng `-p`.
 
 ## Phím
@@ -43,11 +43,11 @@ Quay lại [core.md](core.md).
 | ↑ ↓ | các tin đã gửi |
 | Ctrl+L | vẽ lại |
 
-Lệnh riêng của terminal (phần còn lại của dòng `/…` đi tới server như ở web): `/quit`, `/keys` (bảng phím), `/chats` (liệt kê tối đa 15 chat terminal của thư mục này; `/chats <n>` mở một cái), `/model [tên|auto] [effort]`.
+Lệnh riêng của terminal (phần còn lại của dòng `/…` đi tới server như ở web): `/quit`, `/keys` (bảng phím), `/chats` (liệt kê tối đa 15 chat terminal của thư mục này; `/chats <n>` mở một cái), `/model [tên|auto] [effort]`, `/next` (gửi `POST /api/queue/next`: hàng đợi follow-up đang tạm dừng chạy lại, thẻ đầu gửi ngay nếu không có lượt nào chạy; có trong `/keys`).
 
 ## Phiếu
 
-- Phiếu đang chờ của chat (và của feature chat sở hữu) hiện thành khung có các lựa chọn đánh số. Phiếu đứng đầu là phiếu mà phím trả lời.
+- Phiếu đang chờ của chat (và của feature chat sở hữu) hiện thành khung có các lựa chọn đánh số. Phiếu đứng đầu là phiếu mà phím trả lời. Chat biết feature nào là của mình từ `GET /api/features` (feature có `chat` là chat này, như editor và các app chat đọc `links.chat`), không chỉ từ tin `state` sống: đọc khi luồng lên (mở chat, `--continue`, `/chats <n>`, nối lại, nên feature bắt đầu lúc luồng mất cũng được thấy), và ở chế độ in ngay trước khi xét phiếu cuối.
 - Một dòng **chỉ gồm** một chữ số, `y` hay `n` (không phân biệt hoa thường), rồi Enter, là câu trả lời: số `k` là lựa chọn thứ k, `y` là lựa chọn đầu (Approve), `n` là lựa chọn cuối. Phím đầu tiên không trả lời gì; chữ số không có lựa chọn thì báo `there is no choice 4: 1-3, or y/n` và phiếu vẫn chờ.
 - Lựa chọn Reject mở ô lý do (`reject> `); Enter gửi kèm lý do.
 - Mọi chữ khác: với phiếu tool là từ chối kèm tin đó (như Enter có chữ ở web), với phiếu khác là một tin steer. Esc từ chối ngay lệnh tool đang chờ.
@@ -71,19 +71,20 @@ Lệnh riêng của terminal (phần còn lại của dòng `/…` đi tới ser
 
 (`src/ui/held.ts`; test `tests/cli.clean.test.ts`.)
 
-- Process đang giữ một home ghi mình vào `<home>/server.json` (`{pid, port, kind}`, `kind` là `server` hay `chat`) khi nó nghe xong, và tự xoá bản ghi của chính nó khi dừng (`dropHeld(pid)` chỉ xoá bản của pid đó). Bản ghi được tạo bằng ghi độc quyền (`wx`, `claimHeld`) nên hai process khởi động cùng lúc không thể cùng ghi: người thua đóng server của mình. Bản ghi tên đúng cổng mà process này vừa bind là cũ bất kể pid; người khởi động không bao giờ xoá bản ghi mà người khác vừa ghi.
+- Process đang giữ một home ghi mình vào `<home>/server.json` (`{pid, port, kind}`, `kind` là `server` hay `chat`) khi nó nghe xong, và tự xoá bản ghi của chính nó khi dừng (`dropHeld(pid)` chỉ xoá bản của pid đó). `bind` làm theo thứ tự **nghe, ghi bản ghi (`claimHeld`), rồi mới `app.start()`**: người thua không nhặt lại việc nào bị cắt ngang. Một request đến trước `start` vẫn được trả lời (project của nó được dựng khi cần; `openKnown` bỏ qua project đã dựng). Bản ghi được tạo bằng ghi độc quyền (`wx`) nên hai process khởi động cùng lúc không thể cùng ghi: người thua đóng server của mình. Bản ghi tên đúng cổng mà process này vừa bind là cũ bất kể pid. Người khởi động không bao giờ ghi đè hay xoá bản ghi mà nó không xét là cũ: bản ghi của người khác vừa ghi thì để nguyên, và sau ba lần mất file vào tay các người khởi động khác `claimHeld` ném lỗi nêu `server.json` (`cannot claim this home: …`) thay vì ghi đè.
 - **Còn sống** = pid tồn tại (`process.kill(pid, 0)`; EPERM cũng tính là còn) **và** luxebots trả lời ở cổng đó (`/api/status`, 401 cũng tính). Bản ghi chết (kill cứng, cổng bị server khác lấy) thì coi như không có.
-- `luxebots chat` không `--port`: đi tới cổng của bản ghi còn sống; không có thì nó tự dựng **app nhẹ** ở cổng mặc định 8765, ghi bản ghi `kind: chat`, và dừng app khi thoát. `--port N` nghĩa là đúng cổng đó, và bị từ chối (`this home is served on port P: drop --port`) khi một bản ghi còn sống nêu cổng khác. Nếu không nghe được (cổng bận) thì hỏi `rival` tối đa 3 giây: bản ghi còn sống, hay luxebots đang trả lời ở cổng, rồi nối vào đó (xử lý hai chat khởi động cùng lúc, hay server cũ chưa có bản ghi).
+- `luxebots chat` không `--port`: đi tới cổng của bản ghi còn sống; không có thì nó tự dựng **app nhẹ** ở cổng mặc định 8765, ghi bản ghi `kind: chat`, và dừng app khi thoát. `--port N` nghĩa là đúng cổng đó. Nó chỉ bị từ chối (`this home is served on port P: drop --port`) khi không có luxebots nào trả lời ở N mà bản ghi còn sống của home nêu cổng khác P; nếu luxebots trả lời ở N thì chat nối vào đó. Nếu không nghe được (cổng bận) thì hỏi `rival` tối đa 3 giây: bản ghi còn sống, hay luxebots đang trả lời ở cổng, rồi nối vào đó (xử lý hai chat khởi động cùng lúc, hay server cũ chưa có bản ghi). Có `--port` thì `rival` không đọc bản ghi: chỉ xem cổng đó.
 - **App nhẹ** (`compose(..., light = true)`, `chatApp(cwd)`): repo của nó là thư mục đang chạy (không có `workspaces/`), không có inbox, không có app chat, và không có gì chạy khi không ai gọi (không chạy tiếp việc bị cắt ngang, không đồng hồ routine, không digest). Nó chỉ trả lời request, và dừng cùng chat.
 - **Lệnh mặc định (`luxebots`) và `serve` từ chối khởi động** cạnh bản ghi còn sống, nói ai đang giữ: `luxebots: this home is already served by a terminal chat (pid 1234) on port 8765`, mã 1. Đây là thay đổi hành vi của server (lý do: hai process trên một home thì routine và digest gửi hai lần, và hai app ghi cùng `events.db`).
 - SIGINT, SIGTERM, SIGHUP dừng app trong process rồi kết thúc process (mã 130 với chat); bản ghi cũng bị xoá khi process thoát.
+- **Dừng app là dừng việc mà request của nó đã khởi**: `App.stop()` huỷ đồng hồ và app chat, rồi `Projects.stop()` huỷ và chờ mọi lượt lobby và lượt chạy feature của từng project đã dựng (`Background.stop()`: huỷ tới khi không còn task, kể cả task do lúc kết thúc mới sinh ra), trong giới hạn thời gian của `shutdown` (5 giây). Nên `/quit`, Ctrl+C hai lần, Ctrl+D, lệnh mặc định thoát và `app.stop()` của một test đều không để lại gì chạy tiếp (không còn ghi file sau khi người dùng đã đi). Việc bị huỷ không ghi sự kiện nào: nó là việc bị cắt ngang, lần khởi động sau nhặt lại như sau một lần kill. Process con của một lượt vẫn có thể sống lâu hơn giới hạn đó, nên khi chat tự dựng app, `run()` còn kết thúc process như đường tín hiệu (xả stdout và stderr rồi `process.exit`, chạy bộ xử lý thoát của SDK, nó giết các process `claude` con).
 - Server công ty (401) không được hỗ trợ: terminal không có khoá cá nhân để gửi; `luxebots chat` báo `port N is a company server, which is not supported yet` và thoát 1.
 
 ## Giới hạn
 
 - Không gửi ảnh từ TUI.
-- Tin mà luồng bỏ lỡ lúc mất kết nối không được phát lại; trạng thái đang chạy và các phiếu đang chờ thì được đọc lại khi luồng lên (và có dòng `reconnected`).
+- Tin mà luồng bỏ lỡ lúc mất kết nối không được phát lại. Mất luồng thì có dòng `connection lost, retrying` (một lần cho mỗi lần mất, dù thử lại bao lâu), lên lại thì `reconnected`; khi đó trạng thái đang chạy, các phiếu đang chờ, hàng đợi follow-up và các feature của chat được đọc lại.
 - Tin một dòng của chat cũ mới vào lịch sử ↑; tin nhiều dòng thì không.
 - Chỉ hiện chat terminal của chính thư mục này ở `/chats`.
 - Ctrl+Enter và Alt+Enter cùng xếp follow-up; terminal nào giữ một phím cho mình (Windows Terminal lấy Alt+Enter cho toàn màn hình) thì dùng phím kia. Chưa thử trên mọi terminal.
-- SIGINT, SIGTERM, SIGHUP trong process thật chưa được test (chỉ bằng test với bộ xử lý dùng chung).
+- SIGINT, SIGTERM, SIGHUP trong process thật chưa được test (chỉ bằng test với bộ xử lý dùng chung). Đường thoát của `run()` (chat tự dựng app thì `process.exit` sau khi xả stdout và stderr) cũng chưa có test: nó cần một process thật.

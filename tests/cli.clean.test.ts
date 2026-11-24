@@ -7,13 +7,14 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { mock, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { abortable } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { type ChatArgs, chat, chatApp, editorToolsOf, main } from "../src/cli.ts";
 import { resolveReal } from "../src/compat.ts";
-import { newBrainResult } from "../src/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
 import { home, projectDir } from "../src/home.ts";
 import { IT } from "../src/roster.ts";
-import { dropHeld, readHeld, writeHeld } from "../src/ui/held.ts";
+import { claimHeld, dropHeld, readHeld, writeHeld } from "../src/ui/held.ts";
 import type { App } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
 import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
@@ -470,5 +471,147 @@ test("test_a_record_of_a_dead_process_is_not_live_though_something_answers_on_it
     assert.equal(readHeld(), null);
   } finally {
     await server.close();
+  }
+});
+
+// ---- final review: what a chat's exit leaves, the order of a start, the claim --------------
+
+/** A developer that waits as a model run does: until it is aborted or released. What it writes after that is the harm. */
+class Blocking extends FakeBrain {
+  readonly began = Promise.withResolvers<AbortSignal | undefined>();
+  readonly release = Promise.withResolvers<void>();
+  private readonly late: string;
+
+  constructor(late: string) {
+    super();
+    this.late = late;
+  }
+
+  override async run(
+    request: BrainRequest,
+    _trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    if (!request.claude_code) {
+      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    }
+    this.requests.push(request);
+    this.began.resolve(signal);
+    await abortable(this.release.promise, signal);
+    writeFileSync(this.late, "written after the chat left");
+    return newBrainResult({ session_id: "s-dev", text: "done" });
+  }
+}
+
+test("test_a_chat_that_built_its_app_stops_the_run_its_message_started_when_it_leaves", async () => {
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const late = path.join(dir, "late.txt");
+  const brain = new Blocking(late);
+  const { app, project } = personalApp(dir, brain, { repo });
+  const own = await freePort();
+  const out = new Term(60, 12);
+  const kb = new Keyboard();
+  const done = chat(
+    { resume: false },
+    {
+      input: kb,
+      output: out,
+      err: new PassThrough(),
+      env: { TERM: "xterm" },
+      cwd: repo,
+      fallbackPort: own,
+      build: () => app,
+    },
+  );
+  for (let i = 0; i < 500 && !out.lines().join("\n").includes("/quit leaves"); i++) await sleep(10);
+  await kb.type("go\r");
+  const signal = await brain.began.promise;
+  await kb.type("/quit\r");
+  assert.equal(await done, 0);
+  assert.equal(signal?.aborted, true, "the run is aborted when the chat that ran the app leaves");
+  const id = project.log.chats([]).find((c) => c.source === "tui")?.id ?? "";
+  assert.ok(id);
+  assert.equal(project.lobby.running(id), false);
+  brain.release.resolve(); // a run that was left going would write now
+  await sleep(50);
+  assert.equal(existsSync(late), false);
+});
+
+test("test_stopping_an_app_aborts_the_features_runs_of_every_project_and_leaves_them_cut_off_for_the_next_start", async () => {
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const brain = new Blocking(path.join(dir, "late.txt"));
+  const one = personalApp(dir, brain, { repo });
+  await one.project.orch.startFeature("build it", { chat: "web:1" });
+  const signal = await brain.began.promise;
+  await one.app.stop();
+  assert.equal(signal?.aborted, true);
+  // the abort logged nothing: the next app picks the run up again
+  const next = new Blocking(path.join(dir, "late.txt"));
+  const two = personalApp(dir, next, { repo });
+  await two.app.start();
+  assert.ok(
+    await Promise.race([next.began.promise.then(() => true), sleep(3000).then(() => false)]),
+  );
+  await two.app.stop();
+});
+
+test("test_a_starter_that_loses_the_claim_has_picked_up_no_cut_off_work", async () => {
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const first = new Blocking(path.join(dir, "late.txt"));
+  const one = personalApp(dir, first, { repo });
+  await one.project.orch.startFeature("build it", { chat: "web:1" });
+  await first.began.promise;
+  await one.app.stop(); // the run is cut off
+  const winner = await startServer(personalApp(tmpDir(), reply("from the winner")).app);
+  try {
+    const loser = new Blocking(path.join(dir, "late.txt"));
+    const record = {
+      pid: process.ppid,
+      port: Number(new URL(winner.url).port),
+      kind: "server",
+    } as const;
+    const r = await printChat(
+      undefined,
+      () => {
+        writeHeld(record); // the winner claims the home after the chat looked, before it listens
+        return personalApp(dir, loser, { repo }).app;
+      },
+      {},
+      await freePort(),
+    );
+    assert.equal(r.code, 0);
+    assert.match(r.out, /from the winner/);
+    assert.equal(loser.requests.length, 0, "a starter that lost picked up nothing");
+  } finally {
+    dropHeld(process.ppid);
+    await winner.close();
+  }
+});
+
+test("test_a_record_that_other_starters_keep_changing_is_never_written_over_after_three_tries", async () => {
+  const port = await freePort();
+  let n = 0;
+  // what answers on the record's port is no luxebots, and each look at it finds the record changed
+  const other = createServer((_req, res) => {
+    writeHeld({ pid: process.ppid, port, kind: n++ % 2 === 0 ? "chat" : "server" });
+    res.writeHead(500);
+    res.end("no");
+  });
+  await once(other.listen(port, "127.0.0.1"), "listening");
+  try {
+    writeHeld({ pid: process.ppid, port, kind: "server" });
+    await assert.rejects(claimHeld({ pid: process.pid, port: 1, kind: "chat" }), /server\.json/);
+    assert.equal(readHeld()?.pid, process.ppid); // theirs, not ours
+    assert.ok(n >= 3);
+  } finally {
+    other.closeAllConnections();
+    other.close();
+    dropHeld(process.ppid);
   }
 });

@@ -92,16 +92,22 @@ export class HeldElsewhere extends Error {
  * that start together cannot both write it; a stale record or our own is replaced. The caller
  * listens on `held.port` already: a record that names this very port is answered by this
  * process, so it is stale whatever its pid (a hard kill left it, and the pid went to another
- * process since).
+ * process since). A record that is not judged stale is never written over: when three tries
+ * lose the file to other starters, it throws an error that names it.
  */
 export async function claimHeld(held: Held): Promise<void> {
   mkdirSync(home(), { recursive: true });
-  for (let tries = 0; tries < 3; tries++) {
+  for (let tries = 0; ; tries++) {
     try {
       writeFileSync(file(), JSON.stringify(held), { encoding: "utf-8", flag: "wx" });
       return;
     } catch (e) {
       if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
+    }
+    if (tries === 3) {
+      throw new Error(
+        `cannot claim this home: ${file()} was taken again and again by other starters`,
+      );
     }
     const seen = JSON.stringify(readHeld());
     const there = await liveHeld();
@@ -112,5 +118,4 @@ export async function claimHeld(held: Held): Promise<void> {
     // record is not ours to remove
     if (JSON.stringify(readHeld()) === seen) rmSync(file(), { force: true });
   }
-  writeHeld(held);
 }

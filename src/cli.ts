@@ -197,28 +197,30 @@ function runUser(
 const DEFAULT_PORT = 8765;
 
 /**
- * Start the app's lifespan and listen on `port` (it rejects when the port is taken). Once it
- * listens, the home's record says this process holds the app, until the server closes.
+ * Listen on `port` (it rejects when the port is taken), claim the home (`HeldElsewhere` when a
+ * live record names another process), and only then start the app's lifespan: a process that
+ * loses the claim has picked up no work. Once it listens, the home's record says this process
+ * holds the app, until the server closes. A request that comes before `start` is answered: its
+ * project is built when asked for, and `start` leaves a built one as it is.
  */
 async function bind(app: App, port: number, kind: Held["kind"]): Promise<Server> {
-  await app.start();
   const server = createServer(app.handler);
   const listening = Promise.withResolvers<void>();
   server.once("error", listening.reject);
   server.listen(port, "127.0.0.1", listening.resolve);
-  await listening.promise.catch(async (e) => {
-    await app.stop();
-    throw e;
-  });
+  await listening.promise;
   const at = server.address();
   const { pid } = process;
+  const end = async () => {
+    server.close();
+    server.closeAllConnections();
+    await app.stop(); // what a request started meanwhile
+  };
   try {
     await claimHeld({ pid, port: typeof at === "object" && at ? at.port : port, kind });
   } catch (e) {
     // a live record names another process: it keeps the home, this app was one too many
-    server.close();
-    server.closeAllConnections();
-    await app.stop();
+    await end();
     throw e;
   }
   const drop = () => dropHeld(pid);
@@ -227,7 +229,23 @@ async function bind(app: App, port: number, kind: Held["kind"]): Promise<Server>
     process.off("exit", drop);
     drop();
   });
+  try {
+    await app.start();
+  } catch (e) {
+    await end();
+    throw e;
+  }
   return server;
+}
+
+/** End the process with `code` once stdout and stderr are flushed: exit() runs the SDK's exit handler, which kills its child `claude` processes. */
+async function flushAndExit(code: number): Promise<never> {
+  for (const out of [process.stdout, process.stderr]) {
+    const flushed = Promise.withResolvers<void>();
+    out.write("", () => flushed.resolve());
+    await flushed.promise;
+  }
+  return process.exit(code);
 }
 
 /**
@@ -314,7 +332,8 @@ async function rival(port: number, named: boolean, repo: string): Promise<number
 /**
  * `luxebots chat`: a terminal chat on the app of this home. Without a port it goes where the
  * home's record says the app runs; with none live, or when nothing answers on the port, this
- * process builds the light app and listens on it (and records it), and stops it on exit. A
+ * process builds the light app and listens on it (and records it), and stops it on exit, with
+ * the turns and runs its requests started (`App.stop`). A
  * company server (401) is not supported: a terminal has no personal key to send. Its exit code.
  */
 export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
@@ -428,7 +447,8 @@ async function run(argv: string[]): Promise<number> {
         `argument --effort: invalid choice: '${effort}' (choose from ${choices})`,
       );
     }
-    return chat(
+    let owned = false;
+    const code = await chat(
       {
         port: values.port === undefined ? undefined : port,
         resume: values.continue,
@@ -442,9 +462,16 @@ async function run(argv: string[]): Promise<number> {
         err: process.stderr,
         env: process.env,
         cwd: process.cwd(),
-        build: () => chatApp(process.cwd()).app,
+        build: () => {
+          owned = true;
+          return chatApp(process.cwd()).app;
+        },
       },
     );
+    // The app stopped its runs, but a child process of one may outlive that: end the process as
+    // the signal path does, once what was written is out.
+    if (owned) await flushAndExit(code);
+    return code;
   }
   const root = home();
   const users = new Users(path.join(root, "users.json"));

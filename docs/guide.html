@@ -150,8 +150,8 @@ cd web &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
 npm start                    <span class="c"># http://127.0.0.1:8765</span>
 npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></code></pre>
 <ul>
-  <li>Server chỉ nghe ở <code>127.0.0.1</code>. Lúc chạy, nó in ra <code>repo …</code>, <code>home …</code> và địa chỉ web. <kbd>Ctrl</kbd>+<kbd>C</kbd> để dừng (nó chờ việc nền xong tối đa 5 giây).</li>
-  <li><strong>Mỗi thư mục dữ liệu (home) chỉ có một app chạy</strong>. App ghi tên mình vào <code>.luxebots/server.json</code> khi nó chạy và xoá khi nó dừng. Chạy <code>npm start</code> hay <code>serve</code> khi home đã có một server hoặc một <a href="#terminal">chat terminal</a> đang chạy thì bị từ chối, và thông báo nói ai đang giữ, ví dụ <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. Lý do: hai app trên một home sẽ cùng ghi một cơ sở dữ liệu, và digest, routine sẽ gửi hai lần.</li>
+  <li>Server chỉ nghe ở <code>127.0.0.1</code>. Lúc chạy, nó in ra <code>repo …</code>, <code>home …</code> và địa chỉ web. <kbd>Ctrl</kbd>+<kbd>C</kbd> để dừng: nó huỷ các lượt và việc đang chạy rồi chờ chúng dừng, tối đa 5 giây.</li>
+  <li><strong>Mỗi thư mục dữ liệu (home) chỉ có một app chạy</strong>. App ghi tên mình vào <code>.luxebots/server.json</code> khi nó chạy và xoá khi nó dừng. Chạy <code>npm start</code> hay <code>serve</code> khi home đã có một server hoặc một <a href="#terminal">chat terminal</a> đang chạy thì bị từ chối, và thông báo nói ai đang giữ, ví dụ <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. Lý do: hai app trên một home sẽ cùng ghi một cơ sở dữ liệu, và digest, routine sẽ gửi hai lần. Process bị tắt cứng (kill, mất điện) có thể để lại <code>server.json</code>; bản ghi mà process đã chết hay cổng không còn luxebots trả lời thì bị bỏ qua, nên xoá nó khi không có app nào chạy là an toàn.</li>
   <li>Chạy lại server thì các phiếu thay đổi còn mở hiện lại. Feature đang dở (khi bật quy trình feature) cũng chạy tiếp. Lượt chat bị cắt ngang thì không chạy lại; bạn gửi lại tin.</li>
   <li><strong>Dữ liệu của luxebots</strong> nằm ở <code>.luxebots/</code> trong thư mục cài (cạnh <code>src/</code>). Muốn để chỗ khác thì đặt biến <code>LUXEBOTS_HOME</code>.
     <ul>
@@ -259,8 +259,8 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <text class="mono muted" x="436" y="340">- const rows = …</text>
   <text class="mono" x="436" y="356">+ const rows = sort(…)</text>
   <text class="muted" x="436" y="382">tests passed</text>
-  <circle class="wf-num" cx="24" cy="32" r="9"/><text class="num" x="24" y="36">1</text>
-  <circle class="wf-num" cx="104" cy="32" r="9"/><text class="num" x="104" y="36">2</text>
+  <circle class="wf-num" cx="14" cy="14" r="9"/><text class="num" x="14" y="18">1</text>
+  <circle class="wf-num" cx="100" cy="21" r="9"/><text class="num" x="100" y="25">2</text>
   <circle class="wf-num" cx="16" cy="56" r="9"/><text class="num" x="16" y="60">3</text>
   <circle class="wf-num" cx="140" cy="56" r="9"/><text class="num" x="140" y="60">4</text>
   <circle class="wf-num" cx="150" cy="88" r="9"/><text class="num" x="150" y="92">5</text>
@@ -645,9 +645,10 @@ node D:/Side_Projects/luxebots/src/cli.ts chat --continue       <span class="c">
 node D:/Side_Projects/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gửi một tin, in kết quả, thoát</span></code></pre>
 <p>Đứng trong thư mục luxebots thì dùng <code>npm run chat</code>. Các cờ: <code>--continue</code>, <code>--model</code>, <code>--effort</code> (<code>low</code>, <code>medium</code> hay <code>high</code>), <code>-p</code>, <code>--port</code>.</p>
 <ul>
-  <li><strong>Nó nối vào app nào?</strong> Nếu home đã có một server (hoặc một chat terminal khác) đang chạy, chat nối vào đó, trên bất cứ cổng nào. Chưa có thì chat tự chạy một app nhẹ ở cổng 8765 rồi dừng khi bạn thoát. App nhẹ làm việc trong thư mục hiện tại, không có hộp thư, không có app chat, và không tự làm gì khi không ai gọi (không chạy tiếp việc dở, không routine). <code>--port N</code> nghĩa là đúng cổng đó, và bị từ chối nếu home đang chạy ở cổng khác.</li>
+  <li><strong>Nó nối vào app nào?</strong> Nếu home đã có một server (hoặc một chat terminal khác) đang chạy, chat nối vào đó, trên bất cứ cổng nào. Chưa có thì chat tự chạy một app nhẹ ở cổng 8765 rồi dừng khi bạn thoát. App nhẹ làm việc trong thư mục hiện tại, không có hộp thư, không có app chat, và không tự làm gì khi không ai gọi (không chạy tiếp việc dở, không routine). <code>--port N</code> nghĩa là đúng cổng đó; nếu không có luxebots nào trả lời ở N mà home đang chạy ở cổng khác thì bị từ chối (nếu luxebots trả lời ở N thì chat nối vào đó). Có <code>--port</code> thì chat không đọc <code>server.json</code> để tìm cổng.</li>
   <li>Chạy <code>npm start</code> khi một chat terminal đang giữ home thì bị từ chối (xem <a href="#cai-dat">Cài và chạy</a>).</li>
   <li>Server công ty chưa được hỗ trợ: terminal chưa có chỗ nhập key cá nhân.</li>
+  <li>Khi chat tự chạy app, thoát chat (<code>/quit</code>, <kbd>Ctrl</kbd>+<kbd>C</kbd> hai lần, <kbd>Ctrl</kbd>+<kbd>D</kbd>) cũng dừng các lượt và việc chạy mà tin của bạn đã bắt đầu: không còn gì chạy hay ghi file sau khi bạn đi. Chat thoát chậm vài giây nếu việc đó chưa dừng ngay (tối đa 5 giây).</li>
 </ul>
 <h3>Phím</h3>
 <table>
@@ -663,9 +664,10 @@ node D:/Side_Projects/luxebots/src/cli.ts chat -p "chạy test"   <span class="c
     <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">Các tin đã gửi.</td></tr>
   </tbody>
 </table>
-<p>Lệnh riêng của terminal: <code>/keys</code> (bảng phím), <code>/chats</code> (liệt kê chat terminal của thư mục này; <code>/chats 2</code> mở cái thứ hai), <code>/model [tên|auto] [effort]</code>, <code>/quit</code>. Các lệnh <code>/</code> khác chạy như ở web.</p>
+<p>Lệnh riêng của terminal: <code>/keys</code> (bảng phím), <code>/chats</code> (liệt kê chat terminal của thư mục này; <code>/chats 2</code> mở cái thứ hai), <code>/model [tên|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. Các lệnh <code>/</code> khác chạy như ở web. Khi một lượt lỗi hay bị dừng, các follow-up đang xếp hàng được tạm giữ; dòng trạng thái lúc rảnh ghi <code>2 queued, paused · /next sends</code> và <code>/next</code> cho chúng chạy lại (như nút Send next trên web). Mở lại một chat cũ cũng hiện hàng đợi của nó.</p>
 <h3>Phiếu</h3>
 <ul>
+  <li>Chat nhận cả phiếu cổng của các feature do chính nó bắt đầu, kể cả khi bạn mở lại chat bằng <code>--continue</code> hay <code>/chats</code>, hoặc khi feature bắt đầu lúc kết nối đang đứt. Quay lại chat là thấy phiếu đang chờ bạn.</li>
   <li>Phiếu hiện thành một khung có các lựa chọn đánh số. Để trả lời, gõ <strong>một dòng chỉ gồm</strong> một chữ số, <code>y</code> hay <code>n</code>, rồi <kbd>Enter</kbd>: số là lựa chọn đó, <code>y</code> là lựa chọn đầu (Approve), <code>n</code> là lựa chọn cuối. Gõ số mà không có lựa chọn thì terminal báo và phiếu vẫn chờ.</li>
   <li>Chọn Reject thì terminal hỏi lý do (<code>reject&gt;</code>); <kbd>Enter</kbd> gửi, <kbd>Esc</kbd> huỷ.</li>
   <li>Gõ chữ khác: với lệnh tool thì từ chối và gửi tin đó (như trên web); với phiếu khác thì tin là một tin lái. Một chữ <code>y</code> hay chữ số nằm trong câu dài không phải câu trả lời.</li>
@@ -679,7 +681,7 @@ node D:/Side_Projects/luxebots/src/cli.ts chat -p "chạy test"   <span class="c
 <h3>Giới hạn</h3>
 <ul>
   <li>Không gửi ảnh từ terminal.</li>
-  <li>Tin mà kết nối bỏ lỡ lúc đứt không được phát lại; trạng thái đang chạy và các phiếu đang chờ thì được đọc lại, kèm dòng <code>reconnected</code>.</li>
+  <li>Tin mà kết nối bỏ lỡ lúc đứt không được phát lại. Khi đứt, chat in một dòng <code>connection lost, retrying</code> (một lần) rồi tự nối lại; nối lại được thì in <code>reconnected</code> và đọc lại trạng thái đang chạy, các phiếu đang chờ, hàng đợi follow-up và các feature của chat.</li>
   <li>Chỉ tin một dòng của chat cũ vào lịch sử của <kbd>↑</kbd>.</li>
 </ul>
 </section>
@@ -864,7 +866,7 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
   <li>Pane không hiện thì không được dựng (trừ Chat): đổi tab khỏi Changes hay Preview rồi quay lại thì tải lại, mất diff đang mở và địa chỉ đã gõ mà chưa nhấn <kbd>Enter</kbd>.</li>
   <li>Preview không hiện được app gửi <code>X-Frame-Options</code> hay <code>frame-ancestors</code> (khung trắng): dùng <strong>Open in a tab</strong>. Chỉ nhận app trên máy chạy server.</li>
   <li>Màn hình hẹp (tới 900px) không kéo thả được pane.</li>
-  <li>Terminal: không gửi ảnh, không nối được server công ty, và tin bị bỏ lỡ lúc kết nối đứt không được phát lại.</li>
+  <li>Terminal: không gửi ảnh, không nối được server công ty, và tin bị bỏ lỡ lúc kết nối đứt không được phát lại (chat báo <code>connection lost, retrying</code> khi mất kết nối, rồi đọc lại trạng thái khi nối lại).</li>
 </ul>
 <h3>Chưa chạy thử thật</h3>
 <ul>

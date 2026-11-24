@@ -173,4 +173,13 @@ export class Projects {
       }
     }
   }
+
+  /**
+   * The app stops: every built project's turns and runs are aborted and waited for, so none
+   * goes on writing after its owner has left. What they leave is cut-off work, which the next
+   * start picks up (`resumeAll`).
+   */
+  async stop(): Promise<void> {
+    await Promise.allSettled(this.all().map((p) => p.background.stop()));
+  }
 }

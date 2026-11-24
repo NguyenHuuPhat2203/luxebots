@@ -12,6 +12,7 @@ import { abortable, Event } from "../src/aio.ts";
 import { type Brain, BrainError, FakeBrain } from "../src/brain.ts";
 import { resolveReal } from "../src/compat.ts";
 import { type BrainRequest, newBrainResult, newTraceEvent, type Trace } from "../src/domain.ts";
+import { State } from "../src/orchestrator/state.ts";
 import { IT } from "../src/roster.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { Projects } from "../src/ui/projects.ts";
@@ -719,6 +720,7 @@ test("test_keys_lists_every_key_and_model_sets_what_the_next_message_asks_for", 
       "Tab",
       "Up, Down",
       "1-9, y, n",
+      "/next",
     ]) {
       assert.ok(t.screen().includes(key), key);
     }
@@ -1568,4 +1570,161 @@ test("test_a_resize_draws_the_live_area_again_from_the_new_width_and_closing_let
   screen.close();
   assert.equal(out.listenerCount("resize"), 0);
   assert.equal(process.listenerCount("exit"), exits);
+});
+
+// ---- final review: the chat's own features, the queue, the connection ----------------------
+
+const SPEC = {
+  title: "T",
+  user_stories: ["s"],
+  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  questions: [],
+};
+
+/** The chat's developer, and a business analyst whose spec puts a feature at its first gate. */
+class Both extends Dev {
+  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
+    if (request.claude_code && request.output_schema !== null) {
+      return newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+    }
+    return super.run(request, trace, signal);
+  }
+}
+
+test("test_a_continued_chat_shows_the_gate_slip_of_a_feature_it_started_before", async () => {
+  const brain = new Both();
+  const server = await serverOf(brain);
+  const first = await open(server, brain);
+  await first.say("hello");
+  await first.until("answered", () => first.screen().includes("Hello world"));
+  await first.idle();
+  const id = first.chat();
+  assert.ok(id);
+  await first.close();
+  await server.project.orch.startFeature("build it", { chat: id }); // started in that chat, by hand
+  await server.project.orch.waitIdle();
+  const next = await open(server, brain, { resume: true });
+  try {
+    await next.until("the gate slip of its feature", () => next.screen().includes("needs you"));
+  } finally {
+    await next.close();
+    await server.close();
+  }
+});
+
+test("test_a_feature_started_while_the_stream_was_down_has_its_gate_slip_shown_when_it_is_back", async () => {
+  const brain = new Both();
+  const { server, drop, heal } = await flaky(brain);
+  const t = await open(server, brain);
+  try {
+    await t.say("hello");
+    await t.until("answered", () => t.screen().includes("Hello world"));
+    await t.idle();
+    drop();
+    await server.project.orch.startFeature("build it", { chat: t.chat() }); // its state is not heard
+    await server.project.orch.waitIdle();
+    heal();
+    await t.until("the gate slip", () => t.screen().includes("needs you"));
+  } finally {
+    await t.close();
+    await server.close();
+  }
+});
+
+test("test_print_mode_that_lost_the_stream_while_its_feature_started_still_reports_the_gate_that_waits", async () => {
+  const brain = new Both();
+  const release = Promise.withResolvers<void>();
+  const began = new Event();
+  brain.acts.set("work", async (_r, say) => {
+    say("working\n");
+    began.set();
+    await release.promise;
+    return "ok";
+  });
+  const { server, drop, heal } = await flaky(brain);
+  try {
+    const run = printVia(server, "work");
+    await began.wait();
+    const subscribers = (): unknown[] => [
+      ...(Reflect.get(server.project.channel, "subs") as Set<unknown>),
+    ];
+    const old = subscribers();
+    drop();
+    const fid = await server.project.orch.startFeature("build it", {
+      chat: server.project.log.chats([])[0].id,
+    });
+    await until(() => server.project.orch.feature(fid).state === State.SPEC_REVIEW);
+    heal();
+    await until(() => {
+      const now = subscribers();
+      return now.length > 0 && !now.some((q) => old.includes(q));
+    });
+    release.resolve();
+    const r = await run;
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /a slip waits for a human/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_paused_follow_up_queue_is_shown_when_idle_and_after_opening_the_chat_and_next_runs_it", async () => {
+  const brain = new Dev();
+  const release = Promise.withResolvers<void>();
+  const began = new Event();
+  brain.acts.set("boom", async (_r, say) => {
+    say("working\n");
+    began.set();
+    await release.promise;
+    throw new BrainError("it broke");
+  });
+  const server = await serverOf(brain);
+  const t = await open(server, brain);
+  const id = await (async () => {
+    await t.say("boom");
+    await began.wait();
+    await t.type("later");
+    await t.kb.altEnter();
+    await t.until("queued", () => t.screen().includes("1 queued"));
+    release.resolve();
+    await t.until("paused when idle", () => /1 queued, paused/.test(t.screen()));
+    assert.deepEqual(brain.turns, ["boom"]); // a failed turn sends no card
+    const id = t.chat();
+    await t.close();
+    return id;
+  })();
+  const next = await open(server, brain, { resume: true });
+  try {
+    // read from the server when the chat is opened: no message of the queue came meanwhile
+    await next.until("the queue", () => /1 queued, paused/.test(next.screen()));
+    await next.say("/next");
+    await next.until("the card goes", () => brain.turns.length === 2);
+    assert.deepEqual(brain.turns, ["boom", "later"]);
+    await next.until("its echo and the queue empty", () => {
+      return next.screen().includes("> later") && !/queued, paused/.test(next.screen());
+    });
+    await next.idle();
+    assert.equal(next.chat(), id);
+  } finally {
+    await next.close();
+    await server.close();
+  }
+});
+
+test("test_losing_the_stream_is_said_once_and_so_is_its_return", async () => {
+  const { server, drop, heal } = await flaky(new Dev());
+  const t = await open(server, new Dev());
+  try {
+    drop();
+    await t.until("it says so", () => t.screen().includes("connection lost, retrying"));
+    await sleep(200); // more retries, refused
+    assert.equal(t.screen().split("connection lost, retrying").length, 2);
+    assert.doesNotMatch(t.screen(), /reconnected/);
+    heal();
+    await t.until("it says it is back", () => t.screen().includes("reconnected"));
+    assert.ok(t.screen().indexOf("connection lost") < t.screen().indexOf("reconnected"));
+  } finally {
+    await t.close();
+    await server.close();
+  }
 });

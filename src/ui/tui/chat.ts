@@ -16,7 +16,7 @@ import { Screen, type Terminal, type TerminalInput } from "./screen.ts";
 import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
 
 /** The commands only the terminal has; everything else typed with a `/` goes to the server. */
-const OWN = ["/quit", "/chats", "/model", "/keys"];
+const OWN = ["/quit", "/chats", "/model", "/keys", "/next"];
 
 /** How many lines of an earlier chat are shown again when it is opened. */
 const TAIL = 20;
@@ -32,6 +32,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Tab", "complete a / command or an @path"],
   ["Up, Down", "the messages sent before"],
   ["1-9, y, n", "a line of only that answers a waiting slip (Enter)"],
+  ["/next", "run the queued follow-ups again, when a turn that failed or was stopped paused them"],
 ];
 
 /** `3h ago`, from unix seconds. */
@@ -52,13 +53,13 @@ export interface ChatOpts {
 }
 
 export class TuiChat {
-  private readonly client: Client;
-  private readonly screen: Screen;
+  protected readonly client: Client;
+  protected readonly screen: Screen;
   private readonly look: Look;
   private model: string | undefined;
   private effort: string | undefined;
-  private chat = "";
-  private lines: Lines;
+  protected chat = "";
+  protected lines: Lines;
   private md: Md;
   /** The model's text of a line that is not whole yet. */
   private buf = "";
@@ -69,21 +70,19 @@ export class TuiChat {
   private doing = "";
   private ticker: NodeJS.Timeout | undefined;
   /** The slips waiting for the human, the first one is the one the keys answer. */
-  private slips: AskMsg[] = [];
+  protected slips: AskMsg[] = [];
   private readonly drawn = new Set<AskMsg>();
   /** A Reject waits for its reason: the slip it is for. */
   private reason: AskMsg | null = null;
   /** The lines of the message being composed, but the one in the input. */
   private draft: string[] = [];
   private queued = 0;
+  /** The chat's follow-ups wait for a `/next`: its last turn failed or was stopped, or the server restarted. */
+  private paused = false;
   private readonly unread = new Set<string>();
   private armed = 0;
   private stream: Stream | null = null;
   private exit: ((code: number) => void) | null = null;
-  /** Print mode: nothing of the human's is echoed, and the end of the turn ends it. */
-  private quiet = false;
-  private turned = false;
-  private over: ((code: number) => void) | null = null;
   private write: (text: string) => void;
 
   constructor(o: ChatOpts) {
@@ -95,7 +94,7 @@ export class TuiChat {
     this.write = (text) => this.screen.print(text);
     this.md = new Md(this.look);
     this.lines = this.fresh(`tui:${randomBytes(4).toString("hex")}`);
-    this.screen.keys = {
+    this.screen.onKeys({
       enter: (text) => this.enter(text, "steer"),
       altEnter: (text) => this.enter(text, "follow_up"),
       esc: () => this.esc(),
@@ -104,7 +103,7 @@ export class TuiChat {
       interrupt: () => this.interrupt(),
       eof: () => this.eof(),
       end: () => this.exit?.(0),
-    };
+    });
   }
 
   /** The chat now open: its id. */
@@ -146,7 +145,7 @@ export class TuiChat {
   }
 
   /** Show what is left of an unfinished line. */
-  private flush(): void {
+  protected flush(): void {
     if (this.buf === "") return;
     const rest = this.buf;
     this.buf = "";
@@ -160,7 +159,7 @@ export class TuiChat {
     this.blank = false;
   }
 
-  private fail(e: unknown): void {
+  protected fail(e: unknown): void {
     this.flush();
     const why = e instanceof ApiError ? e.message : `cannot reach the server: ${errorText(e)}`;
     this.screen.error(`error: ${why}`);
@@ -186,7 +185,9 @@ export class TuiChat {
       ].join(" · ");
     }
     const pick = [this.model ?? "auto", this.effort].filter(Boolean).join(" ");
-    return `${path.basename(this.client.repo)} · ${pick} · /keys`;
+    const waiting =
+      this.queued > 0 && this.paused ? `${this.queued} queued, paused · /next sends` : "";
+    return [path.basename(this.client.repo), pick, waiting, "/keys"].filter(Boolean).join(" · ");
   }
 
   private sync(): void {
@@ -233,10 +234,18 @@ export class TuiChat {
     this.flush();
     this.write(`${this.frameOf(ask).join("\n")}\n`);
     this.blank = false;
-    if (this.quiet) this.over?.(1);
+    this.shown();
   }
 
-  private add(ask: AskMsg): void {
+  /** A slip was put in front of the human. */
+  protected shown(): void {}
+
+  /** Whether the human's own messages are shown when the server says them. */
+  protected echoes(): boolean {
+    return true;
+  }
+
+  protected add(ask: AskMsg): void {
     if (this.slips.some((s) => s.feature_id === ask.feature_id && s.key === ask.key)) return;
     this.slips.push(ask);
     this.show();
@@ -392,7 +401,7 @@ export class TuiChat {
 
   // ---- the terminal's own commands ---------------------------------------------------------
 
-  /** `/quit`, `/chats`, `/model`, `/keys`: done here (true), or none of them (false). */
+  /** `/quit`, `/chats`, `/model`, `/keys`, `/next`: done here (true), or none of them (false). */
   private async own(text: string): Promise<boolean> {
     const [cmd, ...args] = text.trim().split(/\s+/);
     if (cmd === "/quit") this.exit?.(0);
@@ -401,6 +410,7 @@ export class TuiChat {
       this.put(["", ...KEYS.map(([k, what]) => `  ${k.padEnd(22)}${what}`), ""]);
     } else if (cmd === "/chats") await this.chats(args[0]);
     else if (cmd === "/model") this.pick(args[0], args[1]);
+    else if (cmd === "/next") await this.client.next(this.chat);
     else return false;
     return true;
   }
@@ -476,7 +486,7 @@ export class TuiChat {
 
   // ---- the server's messages ---------------------------------------------------------------
 
-  private setBusy(on: boolean): void {
+  protected setBusy(on: boolean): void {
     if (on === this.busy) return;
     this.busy = on;
     if (on) {
@@ -493,10 +503,10 @@ export class TuiChat {
   }
 
   /** What the messages mean to this chat: text, a slip, a turn that starts or ends. */
-  private step(msg: ChannelMsg): void {
+  protected step(msg: ChannelMsg): void {
     const own = msg.feature_id === this.chat;
     if (msg.type === "human") {
-      if (!own || this.quiet) return;
+      if (!own || !this.echoes()) return;
       this.flush();
       this.put(["", ...human(this.look, msg.text, msg.told === true), ""]);
       if (msg.told && msg.client) this.unread.add(msg.client);
@@ -507,7 +517,10 @@ export class TuiChat {
       return;
     }
     if (msg.type === "queue") {
-      if (own) this.queued = msg.follow.length;
+      if (own) {
+        this.queued = msg.follow.length;
+        this.paused = msg.paused !== null;
+      }
       return;
     }
     if (msg.type === "decision") this.drop(msg.feature_id, msg.key);
@@ -518,14 +531,15 @@ export class TuiChat {
     const asks = this.lines.takeAsks();
     if (asks.length > 0) for (const a of asks) this.add(a);
     else if (text) this.emit(text);
-    if (msg.type === "turn" && own) {
-      if (msg.running) this.turned = true;
-      this.setBusy(msg.running);
-      if (!msg.running && this.over) this.over(msg.ended === "done" ? 0 : 1);
-    }
+    if (msg.type === "turn" && own) this.onTurn(msg);
   }
 
-  private handle(msg: ChannelMsg): void {
+  /** The chat's own turn starts or ends. */
+  protected onTurn(msg: TurnMsg): void {
+    this.setBusy(msg.running);
+  }
+
+  protected handle(msg: ChannelMsg): void {
     try {
       this.step(msg);
     } catch (e) {
@@ -534,11 +548,23 @@ export class TuiChat {
     this.sync();
   }
 
-  /** The stream is up (again): read what it may have missed, the turn that runs and the slips that wait. */
+  /** Read the features that answer to this chat: its gates are its own (a `state` message may have been missed, or come before the chat was opened). */
+  protected async follows(): Promise<void> {
+    for (const f of await this.client.features()) if (f.chat === this.chat) this.lines.follow(f.id);
+  }
+
+  /** The stream is up (again): read what it may have missed, the turn that runs, the slips that wait and the queue. */
   private async resync(again: boolean): Promise<void> {
     try {
-      const [rows, asks] = await Promise.all([this.client.chats(), this.client.asks()]);
+      const [rows, asks, queues] = await Promise.all([
+        this.client.chats(),
+        this.client.asks(),
+        this.client.queues(),
+        this.follows(),
+      ]);
       this.setBusy(rows.find((c) => c.id === this.chat)?.running ?? false);
+      this.queued = queues[this.chat]?.follow.length ?? 0;
+      this.paused = (queues[this.chat]?.paused ?? null) !== null;
       const mine = asks.filter(
         (a) => a.feature_id === this.chat || this.lines.fids.has(a.feature_id),
       );
@@ -565,6 +591,7 @@ export class TuiChat {
     this.reason = null;
     this.draft = [];
     this.queued = 0;
+    this.paused = false;
     this.buf = "";
     this.blank = true;
     this.md = new Md(this.look);
@@ -613,6 +640,7 @@ export class TuiChat {
       this.stream = this.client.stream(
         (m) => this.handle(m),
         (again) => void this.resync(again),
+        () => this.note("connection lost, retrying"),
       );
       await this.stream.ready; // a message sent now is heard: the stream is up
       this.note(`luxebots · ${this.client.repo} · /keys lists the keys, /quit leaves`);
@@ -625,7 +653,41 @@ export class TuiChat {
     }
   }
 
-  /** Print mode, the stream is up again: a turn that ended while it was down was not seen to end, so it fails. */
+  protected picked(): { model?: string; effort?: string } {
+    return {
+      ...(this.model === undefined ? {} : { model: this.model }),
+      ...(this.effort === undefined ? {} : { effort: this.effort }),
+    };
+  }
+}
+
+/** The `turn` message of the server. */
+type TurnMsg = Extract<ChannelMsg, { type: "turn" }>;
+
+/**
+ * Print mode (`luxebots chat -p`): one message, the lines of the turn it makes, then the exit
+ * code. Nothing of the human's is echoed, and the end of the turn ends it.
+ */
+export class PrintChat extends TuiChat {
+  private turned = false;
+  private over: ((code: number) => void) | null = null;
+
+  protected override echoes(): boolean {
+    return false;
+  }
+
+  /** A slip nobody here can answer ends it. */
+  protected override shown(): void {
+    this.over?.(1);
+  }
+
+  protected override onTurn(msg: TurnMsg): void {
+    if (msg.running) this.turned = true;
+    super.onTurn(msg);
+    if (!msg.running) this.over?.(msg.ended === "done" ? 0 : 1);
+  }
+
+  /** The stream is up again: a turn that ended while it was down was not seen to end, so it fails. */
   private async dropped(end: (code: number) => void): Promise<void> {
     try {
       const running = (await this.client.chats()).find((c) => c.id === this.chat)?.running;
@@ -642,12 +704,11 @@ export class TuiChat {
   }
 
   /**
-   * Print mode: one message, the lines of the turn it makes, then the exit code: 0 when the turn is
+   * Send `text`, show the lines of the turn it makes, and answer the exit code: 0 when the turn is
    * done, 1 when it failed or was stopped, or a slip waits that nobody here can answer (a tool
    * call's slip also stops the turn that waits for it).
    */
   async once(text: string): Promise<number> {
-    this.quiet = true;
     const end = Promise.withResolvers<number>();
     this.over = end.resolve;
     this.turned = !text.startsWith("/"); // a message makes a turn; a command may, and says so
@@ -674,6 +735,7 @@ export class TuiChat {
         );
         return 1;
       }
+      await this.follows(); // a feature started while the stream was down is the chat's too
       const waiting = (await this.client.asks()).filter(
         (a) => a.feature_id === this.chat || this.lines.fids.has(a.feature_id),
       );
@@ -692,13 +754,6 @@ export class TuiChat {
       stream.close();
       this.setBusy(false);
     }
-  }
-
-  private picked(): { model?: string; effort?: string } {
-    return {
-      ...(this.model === undefined ? {} : { model: this.model }),
-      ...(this.effort === undefined ? {} : { effort: this.effort }),
-    };
   }
 }
 
@@ -722,14 +777,14 @@ export async function runChat(o: RunOpts): Promise<number> {
   const live = o.print === undefined && tty && o.env.TERM !== "dumb";
   const color = o.output.isTTY === true && !o.env.NO_COLOR;
   const screen = new Screen(o.input, o.output, { live, color, err: o.err });
-  const chat = new TuiChat({ client: o.client, screen, model: o.model, effort: o.effort });
+  const opts = { client: o.client, screen, model: o.model, effort: o.effort };
   try {
-    if (o.print !== undefined) return await chat.once(o.print);
+    if (o.print !== undefined) return await new PrintChat(opts).once(o.print);
     if (!live) {
       screen.error('luxebots chat: needs a terminal; use -p "text" to send one message');
       return 1;
     }
-    return await chat.run(o.resume);
+    return await new TuiChat(opts).run(o.resume);
   } catch (e) {
     screen.error(`error: ${e instanceof ApiError ? e.message : errorText(e)}`);
     return 1;

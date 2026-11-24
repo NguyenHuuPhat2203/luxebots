@@ -29,7 +29,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `mime.ts`: the MIME text of a Gmail message: encoded words, charsets, HTML to text, address lists; pure.
 - `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
 - `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
-- `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them.
+- `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them (`stop` aborts them and waits).
 - `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
 - `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department; a handle per running turn of a chat (`stop`, `running`, `onTurn`).
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
@@ -83,8 +83,9 @@ Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `
 ## Run
 
 - Personal install: `node src/cli.ts --port 8765` (`npm start`). A VS Code chat works in the workspace it has open; anything else works in `workspaces/` under the folder the server starts in (git-ignored).
-- Terminal chat: `npm run chat` (`node src/cli.ts chat`; `-p "text"` sends one message, `--continue` reopens the last one). It works in the folder it runs in and joins the app of this home, or builds a light one when none runs.
-- One app per home: the process that runs the app records itself in `<home>/server.json`; the default command and `serve` refuse to start beside a live record. Do not start a second server on a home that already has one.
+- Terminal chat: `npm run chat` (`node src/cli.ts chat`; `-p "text"` sends one message, `--continue` reopens the last one). It works in the folder it runs in and joins the app of this home, or builds a light one when none runs. It shows the gate slips of the features that answer to the chat (also after `--continue` or a reconnect), says `connection lost, retrying` once when the stream drops and `reconnected` when it is back, and shows a paused follow-up queue (`N queued, paused`; `/next` runs it again).
+- One app per home: the process that runs the app records itself in `<home>/server.json` (it listens, claims the record, then starts); the default command and `serve` refuse to start beside a live record. A record is never written over unless it is judged stale. Do not start a second server on a home that already has one.
+- Stopping an app (`App.stop`) aborts and waits for the turns and runs its requests started, in every project: a chat that built its own app leaves nothing running, and its cut-off work is picked up by the next start.
 - Company server: `node src/cli.ts serve`; add a user with `node src/cli.ts user add <name> [--admin]`.
 
 ## Rules

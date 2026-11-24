@@ -20,6 +20,7 @@ export interface App {
   readonly handler: RequestListener;
   /** What runs unasked, as long as the server does (the lifespan). */
   start(): Promise<void>;
+  /** Ends the lifespan and aborts the turns and runs that requests started, waiting for all of them. */
   stop(): Promise<void>;
 }
 
@@ -75,7 +76,9 @@ export function createApp(
 
   async function stop(): Promise<void> {
     lifespan.abort();
-    await Promise.allSettled(tasks);
+    // the runs are aborted while the clock ends; a round of it may start one more as it ends
+    await Promise.allSettled([...tasks, s.projects.stop()]);
+    await s.projects.stop();
   }
 
   const routes: Route[] = [

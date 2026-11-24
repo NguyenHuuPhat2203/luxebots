@@ -94,7 +94,7 @@ const up = (n: number): string => (n > 0 ? `\x1b[${n}A` : "");
 export class Screen {
   readonly look: Look;
   readonly live: boolean;
-  keys: Keys = NOTHING;
+  private keys: Keys = NOTHING;
   private readonly out: Terminal;
   private readonly err: Writable;
   private readonly rl: Editor | null;
@@ -177,6 +177,11 @@ export class Screen {
     }
     this.above = rows.length;
     return rows.map((r) => r + NL).join("");
+  }
+
+  /** What the keys do from now on: the chat's own, once it is built (the screen is made before it). */
+  onKeys(keys: Keys): void {
+    this.keys = keys;
   }
 
   /** The input row: the mark and the line, and the cursor back where it is in them. */

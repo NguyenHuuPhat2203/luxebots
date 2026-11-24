@@ -234,6 +234,8 @@ export class WebHumanChannel extends HumanChannel {
 export interface Project {
   readonly repo: string;
   readonly orch: Orchestrator;
+  /** The tasks of its agents (turns, runs, compactions): stopping the app aborts them (`Projects.stop`). */
+  readonly background: Background;
   readonly lobby: Lobby;
   readonly context: Context;
   readonly log: UiLog;
@@ -431,6 +433,7 @@ export function buildProject(
   const built = {
     repo,
     orch,
+    background,
     lobby,
     context,
     log,
