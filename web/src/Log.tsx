@@ -27,6 +27,7 @@ type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> &
   running: boolean;
   marks: Marks; // which steers the developer read, which came back to the composer
   waiting: ReadonlySet<string>; // the ids of the steers this page sent and still waits for
+  shown: boolean; // the Chat pane is on screen: Ctrl+O is the transcript's key only then
 };
 
 /** The open chat's transcript, one element per entry (App keys it by chat, so a chat switch starts it afresh): prose, the
@@ -40,7 +41,7 @@ type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> &
  *  stream, and this page's own notes): history never goes through it, so it is never read out. */
 export default function Log(p: Props) {
   return (
-    <ExpandProvider>
+    <ExpandProvider on={p.shown}>
       <LogBody {...p} />
     </ExpandProvider>
   );

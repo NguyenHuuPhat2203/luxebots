@@ -10,7 +10,8 @@
 export type Home = "left" | "main" | "rail" | "dock";
 
 /** Every pane: its title, its default place and whether the default layout opens it. A new pane is one line here and one
- *  entry in App's pane table. */
+ *  entry in App's pane table. Panes that share a place form one group of tabs in the default layout, in the order of this
+ *  table: the first is the tab shown, the others are open behind it. */
 export const PANES = {
   chats: { title: "Chats", home: "left", start: true },
   chat: { title: "Chat", home: "main", start: true },
@@ -105,12 +106,12 @@ function beside(t: Tree, fresh: Tree, side: Side, share: number): Tree {
   };
 }
 
-/** The default layout: the panes whose `start` is set, each in its place: the list, the chat, then the rail with the
- *  dock under it. */
-export function initial(): Layout {
-  const start = IDS.filter((id) => PANES[id].start);
+/** The default layout of `table` (the panes' table; a parameter so a test can try another one): the panes whose `start`
+ *  is set, each in its place: the list, the chat, then the rail with the dock under it. */
+export function initial(table: Record<PaneId, { home: Home; start: boolean }> = PANES): Layout {
+  const start = IDS.filter((id) => table[id].start);
   const at = (h: Home): Tree | null => {
-    const ids = start.filter((id) => homeOf(id) === h);
+    const ids = start.filter((id) => table[id].home === h);
     return ids.length ? { kind: "tabs", ids, active: ids[0] } : null;
   };
   const stack = (dir: "row" | "col", parts: [Tree | null, number][]) => {
@@ -131,7 +132,7 @@ export function initial(): Layout {
     [at("main"), 0.55],
     [rail, 0.3],
   ]);
-  return { root: root ?? solo("chat"), closed: IDS.filter((id) => !PANES[id].start) };
+  return { root: root ?? solo("chat"), closed: IDS.filter((id) => !table[id].start) };
 }
 
 /** The pane's tab brought forward in its group; a pane that is not open is left alone. */

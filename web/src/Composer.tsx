@@ -114,16 +114,34 @@ export default function Composer(p: {
     } else place.current = next.length;
     el?.focus();
   }, [refill]);
-  // Grow with the text up to the CSS max-height, then scroll; put the caret where a pick or refill asked.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` is what changes the height
-  useLayoutEffect(() => {
+  // Grow with the text up to the CSS max-height, then scroll; put the caret where a pick or refill asked. The height is
+  // fitted again when the box changes width (the Chat pane moves, or is first laid out), as the text wraps differently.
+  const fit = () => {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+  };
+  const fitNow = useRef(fit);
+  fitNow.current = fit;
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (el.clientWidth === width) return; // its own height change is not a reason to fit again
+      width = el.clientWidth;
+      fitNow.current();
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `text` is what changes the height
+  useLayoutEffect(() => {
+    fit();
     if (place.current !== null) {
-      el.setSelectionRange(place.current, place.current);
       setCaret(place.current);
+      input.current?.setSelectionRange(place.current, place.current);
       place.current = null;
     }
   }, [text]);

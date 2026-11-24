@@ -22,6 +22,7 @@ export default function Shortcuts() {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      if (box.current?.closest("[inert]")) return; // the Chat pane is away: not its key
       e.preventDefault();
       setOpen((o) => !o);
     };

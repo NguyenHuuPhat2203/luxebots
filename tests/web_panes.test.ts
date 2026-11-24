@@ -371,3 +371,17 @@ test("test_the_groups_are_listed_in_screen_order", () => {
     [["chats"], ["chat", "work"], ["office"]],
   );
 });
+
+test("test_a_pane_can_sit_in_a_default_group_behind_the_tab_that_is_shown", () => {
+  // a table where Office starts open in the rail with Work: Work is first in the table, so it is the tab shown
+  const table = {
+    ...PANES,
+    office: { ...PANES.office, home: "rail", start: true },
+  } as const;
+  const l = sound(initial(table));
+  assert.equal(show(l.root), "row(chats,chat,{work*,office})");
+  assert.deepEqual(l.closed, []);
+  assert.deepEqual([...onScreen(l)].sort(), ["chat", "chats", "work"]); // Office is open but not on screen
+  // a save of that layout comes back the same
+  assert.deepEqual(parse(JSON.stringify(l)), l);
+});

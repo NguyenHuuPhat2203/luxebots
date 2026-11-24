@@ -32,6 +32,10 @@
 .ptab:hover .ptab-menu, .ptab:focus-within .ptab-menu, .ptab-menu[aria-expanded=true] { opacity: 1; }
 @media (hover: none) { .ptab[data-active] .ptab-menu { opacity: 1; } }
 .pbody { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pslot { flex: 1; min-height: 0; }
+/* the kept pane (Chat): its content is always mounted and laid over the group's empty slot by PaneArea (inline left, top,
+   width, height); above the groups, under the splitters' drop layers and the sheets; hidden and inert while it has no slot */
+.pkeep { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; visibility: hidden; background: var(--surface); }
 
 /* the tab's menu: over everything, at its ⋯ button */
 .pmenu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: var(--s-1); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }

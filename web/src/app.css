@@ -217,7 +217,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .chat-row[aria-current] { background: var(--pill-bg); color: var(--fg); }
 .cr-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cr-side { display: inline-flex; align-items: center; color: var(--dim); font: var(--t-meta) var(--mono); }
-.cr-side .dot { margin: 0 6px 0 2px; }
+.cr-side .dot { margin: 0 12px 0 4px; } /* the pulse ring grows past the dot: room so it never touches the time */
 .cr-source { grid-column: 1 / -1; color: var(--dim); font: var(--t-meta) var(--sans); }
 .need-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 4px; border-radius: 50%; background: var(--accent); }
 .chats-pinned { flex: none; margin: 0 calc(-1 * var(--s-1)); padding: var(--s-1) var(--s-1) var(--s-2); border-top: 1px solid var(--border); }

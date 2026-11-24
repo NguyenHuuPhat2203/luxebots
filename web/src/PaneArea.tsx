@@ -62,12 +62,16 @@ export type PanesApi = {
   isOpen: (id: PaneId) => boolean;
   /** open it if closed, bring its tab forward either way */
   show: (id: PaneId) => void;
-  /** a key's toggle: a pane on screen closes, one behind a tab or closed comes to the front */
+  /** a key's toggle: a pane on screen closes, one behind a tab or closed comes to the front. On a narrow screen it only
+   *  changes the tab shown (back to chat when it is the one shown) and leaves the saved layout alone, except to open a
+   *  closed pane. */
   toggle: (id: PaneId) => void;
   /** the menu's toggle: an open pane closes, a closed one opens */
   setOpen: (id: PaneId, on: boolean) => void;
   reset: () => void;
   edit: (fn: (l: Layout) => Layout) => void;
+  /** while on, the layout is not written to `localStorage` (a splitter is being dragged); turning it off writes it once */
+  hold: (on: boolean) => void;
 };
 
 /** The layout, kept in `localStorage["panes"]`, and what follows from it. The narrow screen's shown tab is not saved. */
@@ -75,18 +79,26 @@ export function usePanes(): PanesApi {
   const [layout, setLayout] = useState(() => parse(localStorage.getItem("panes")));
   const [pick, setPick] = useState<PaneId>("chat");
   const narrow = useSyncExternalStore(watchNarrow, isNarrow);
-  useEffect(() => localStorage.setItem("panes", JSON.stringify(layout)), [layout]);
+  const held = useRef(false);
+  useEffect(() => {
+    if (!held.current) localStorage.setItem("panes", JSON.stringify(layout));
+  }, [layout]);
   const view = useMemo(() => (narrow ? flatten(layout, pick) : layout), [narrow, layout, pick]);
   const visible = useMemo(() => onScreen(view), [view]);
-  const seen = useRef(visible);
-  seen.current = visible;
+  const latest = useRef({ layout, visible, narrow });
+  latest.current = { layout, visible, narrow };
   const show = useCallback((id: PaneId) => {
     setLayout((l) => openPane(l, id));
     setPick(id);
   }, []);
   const toggle = useCallback(
-    (id: PaneId) =>
-      id !== "chat" && seen.current.has(id) ? setLayout((l) => closePane(l, id)) : show(id),
+    (id: PaneId) => {
+      const now = latest.current;
+      if (now.narrow && isOpen(now.layout, id)) setPick((p) => (p === id ? "chat" : id));
+      else if (!now.narrow && id !== "chat" && now.visible.has(id))
+        setLayout((l) => closePane(l, id));
+      else show(id);
+    },
     [show],
   );
   const setOpen = useCallback(
@@ -96,6 +108,15 @@ export function usePanes(): PanesApi {
   const reset = useCallback(() => {
     setLayout(initial());
     setPick("chat");
+  }, []);
+  const hold = useCallback((on: boolean) => {
+    held.current = on;
+    if (on) return;
+    // the last move may not have rendered yet: write what the state will be (the same text whenever it runs)
+    setLayout((l) => {
+      localStorage.setItem("panes", JSON.stringify(l));
+      return l;
+    });
   }, []);
   return useMemo(
     () => ({
@@ -108,14 +129,21 @@ export function usePanes(): PanesApi {
       setOpen,
       reset,
       edit: setLayout,
+      hold,
     }),
-    [view, narrow, visible, layout, show, toggle, setOpen, reset],
+    [view, narrow, visible, layout, show, toggle, setOpen, reset, hold],
   );
 }
 
 const MIME = "application/x-luxebots-pane";
 const tabId = (id: PaneId) => `ptab-${id}`;
 const panelId = (id: PaneId) => `ppanel-${id}`;
+
+/** The pane that keeps its state wherever the layout puts it: Chat. Its content is built once, at a fixed place of the
+ *  tree, so it is never unmounted: a moved or hidden Chat keeps the composer's text, its images, a typed reason, the
+ *  opened blocks and the scroll. The group that shows it has an empty slot, and `Kept` lays the content over that slot;
+ *  with no slot it is hidden (and `inert`: no focus, no click). Every other pane is built only while its tab is shown. */
+const KEPT: PaneId = "chat";
 
 type Ctx = {
   api: PanesApi;
@@ -125,10 +153,12 @@ type Ctx = {
   setDrag: (id: PaneId | null) => void;
   /** the pane whose tab takes the focus once the layout has changed (a keyboard move leaves it behind) */
   focusAfter: RefObject<PaneId | null>;
+  /** the empty slot of the group that shows the kept pane */
+  slot: RefObject<HTMLDivElement | null>;
 };
 
 /** The panes, drawn from the layout `api` holds: `body` gives each pane's content (called only for the tab shown, so
- *  a tab that is not shown is not mounted); `children` are the sheets over the pane area. */
+ *  a tab that is not shown is not mounted; the kept pane is the exception); `children` are the sheets over the pane area. */
 export default function PaneArea(p: {
   api: PanesApi;
   body: Record<PaneId, () => ReactNode>;
@@ -136,15 +166,62 @@ export default function PaneArea(p: {
 }) {
   const [drag, setDrag] = useState<PaneId | null>(null);
   const focusAfter = useRef<PaneId | null>(null);
+  const slot = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (focusAfter.current === null) return;
     document.getElementById(tabId(focusAfter.current))?.focus();
     focusAfter.current = null;
   });
-  const c: Ctx = { api: p.api, body: p.body, drag, setDrag, focusAfter };
+  const c: Ctx = { api: p.api, body: p.body, drag, setDrag, focusAfter, slot };
   return (
     <div className="panes">
       <TreeView t={p.api.view.root} path={[]} c={c} />
+      <Kept slot={slot}>{p.body[KEPT]()}</Kept>
+      {p.children}
+    </div>
+  );
+}
+
+/** The kept pane's content, laid over `slot` (its position and size in the pane area, followed on every render and
+ *  whenever the slot or the area changes size); hidden and inert while there is no slot. */
+function Kept(p: { slot: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const host = useRef<HTMLDivElement>(null);
+  const watch = useRef<{ ro: ResizeObserver; on: Element | null } | null>(null);
+  const place = () => {
+    const el = host.current;
+    const area = el?.parentElement;
+    const slot = p.slot.current;
+    if (!el || !area) return;
+    el.inert = slot === null;
+    el.style.visibility = slot === null ? "hidden" : "visible";
+    if (slot === null) return; // keeps its last size, so nothing reflows while it is away
+    const a = area.getBoundingClientRect();
+    const r = slot.getBoundingClientRect();
+    el.style.left = `${r.left - a.left - area.clientLeft}px`;
+    el.style.top = `${r.top - a.top - area.clientTop}px`;
+    el.style.width = `${r.width}px`;
+    el.style.height = `${r.height}px`;
+  };
+  const latest = useRef(place);
+  latest.current = place;
+  useLayoutEffect(() => {
+    place();
+    const area = host.current?.parentElement;
+    if (!watch.current && area) {
+      const ro = new ResizeObserver(() => latest.current());
+      ro.observe(area);
+      watch.current = { ro, on: null };
+    }
+    const w = watch.current;
+    if (w && w.on !== p.slot.current) {
+      if (w.on) w.ro.unobserve(w.on);
+      w.on = p.slot.current;
+      if (w.on) w.ro.observe(w.on);
+    }
+  });
+  useEffect(() => () => watch.current?.ro.disconnect(), []);
+  return (
+    <div className="pkeep" id="pkeep" ref={host}>
       {p.children}
     </div>
   );
@@ -213,6 +290,7 @@ function Splitter(p: {
       room: row ? box.width : box.height,
     };
     setHeld(true);
+    p.c.api.hold(true);
   };
   const dragTo = (e: ReactPointerEvent) => {
     const s = start.current;
@@ -221,6 +299,7 @@ function Splitter(p: {
   const up = () => {
     start.current = null;
     setHeld(false);
+    p.c.api.hold(false);
   };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a splitter is a focusable separator (the WAI-ARIA pattern); <hr> is not focusable
@@ -298,7 +377,11 @@ function GroupView(p: { g: Group; c: Ctx }) {
         id={panelId(g.active)}
         aria-labelledby={tabId(g.active)}
       >
-        {c.body[g.active]()}
+        {g.active === KEPT ? (
+          <div className="pslot" ref={c.slot} aria-owns="pkeep" />
+        ) : (
+          c.body[g.active]()
+        )}
       </div>
       {onto !== null && (
         // biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the tab menu's Move items are the keyboard way
@@ -337,7 +420,7 @@ function TabView(p: { id: PaneId; g: Group; c: Ctx }) {
     button.current?.focus();
   }, []);
   useDismiss(menu !== null, box, shut);
-  const keys = useMenuKeys(menu !== null, () => setMenu(null));
+  const keys = useMenuKeys(menu !== null, shut);
   const act =
     (fn: (l: Layout) => Layout, focus: PaneId = id) =>
     () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Glyph, useClock, useRepoRoot } from "./blocks/Frame";
 import JobView from "./JobView";
 import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "./jobrows";
@@ -14,6 +14,7 @@ export default function Jobs(p: {
   rows: readonly JobRow[];
   onJump: (row: number) => void;
   onAgents?: () => void;
+  empty?: ReactNode; // what stands in its place while there is nothing to show (the default: nothing)
 }) {
   const now = Date.now() / 1000;
   const shown = jobs(p.rows, now);
@@ -33,7 +34,7 @@ export default function Jobs(p: {
     const t = setTimeout(() => wake((n) => n + 1), (leaves - Date.now() / 1000) * 1000 + 50);
     return () => clearTimeout(t);
   }, [leaves]);
-  if (!shown.length) return null;
+  if (!shown.length) return p.empty ?? null;
   const { shown: rows, more } = cap(shown);
   return (
     <section className="jobs" aria-label="Jobs">

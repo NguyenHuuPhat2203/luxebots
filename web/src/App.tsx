@@ -145,7 +145,7 @@ export default function App(p: { status: StatusBody | null }) {
   // capture phase, like Ctrl+O.
   useEffect(() => {
     const flip = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
       const pane = e.key === "\\" ? "office" : e.key.toLowerCase() === "b" ? "chats" : null;
       if (pane === null) return;
       e.preventDefault();
@@ -452,6 +452,7 @@ export default function App(p: { status: StatusBody | null }) {
           running={busy}
           marks={marks}
           waiting={new Set(queue.of(selected).steer.map((s) => s.id))}
+          shown={visible.has("chat")}
         />
         <div className="dock">
           {!visible.has("work") && (

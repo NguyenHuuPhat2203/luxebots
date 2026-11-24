@@ -191,8 +191,9 @@ export function useExpand(key: string): { open: boolean; expand: () => void } {
 }
 
 /** Ctrl+O opens every block of the transcript under it, or folds them again; the browser's own Ctrl+O (open a file) is
- *  taken, in the composer too. It lives only while the transcript is on screen. */
-export function ExpandProvider({ children }: { children: ReactNode }) {
+ *  taken, in the composer too. It answers only while `on` (the transcript is on screen: it is kept mounted while its pane
+ *  is hidden, and then the key is not its). */
+export function ExpandProvider({ children, on = true }: { children: ReactNode; on?: boolean }) {
   const [all, setAll] = useState(false);
   const [some, setSome] = useState<ReadonlySet<string>>(new Set());
   const toggleAll = useCallback(() => {
@@ -200,6 +201,7 @@ export function ExpandProvider({ children }: { children: ReactNode }) {
     setSome(new Set());
   }, []);
   useEffect(() => {
+    if (!on) return;
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
@@ -208,7 +210,7 @@ export function ExpandProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [toggleAll]);
+  }, [toggleAll, on]);
   const api = useMemo<ExpandApi>(
     () => ({
       all,

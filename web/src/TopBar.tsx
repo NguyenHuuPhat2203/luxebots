@@ -118,7 +118,7 @@ function PanesMenu(p: { panes: PanesApi }) {
     button.current?.focus();
   };
   useDismiss(open, box, shut);
-  const keys = useMenuKeys(open, () => setOpen(false));
+  const keys = useMenuKeys(open, shut);
   return (
     <div className="pop panes-menu" ref={box}>
       <button
