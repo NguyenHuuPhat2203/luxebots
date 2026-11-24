@@ -16,7 +16,7 @@ tính năng đầu tiên ngoài việc code. Một `Inbox` đọc nhiều hộp 
 2. hỏi từng hộp, theo thứ tự `outlook`, `gmail`, `mock`, `MailSource.changes(cursor của hộp đó)` (có gì đổi từ lần trước); cả lần fetch chạy dưới khoá `busy`;
 3. lưu mail chưa thấy vào `<home>/inbox.db` (`pending=1`);
 4. lần đầu thấy một chuỗi thì gọi `MailSource.thread()` của đúng hộp đó để lấy các mail **trước đó** của chuỗi (kể cả thư đã gửi; mail muộn hơn không lấy, để nó vẫn tới như mail mới);
-5. rồi gọi model tóm tắt 15 mail một lần (`Inbox.ask`: `ClaudeBrain`, haiku, `tools: []`, `claude_code: false`, không session: nội dung mail là dữ liệu không tin cậy) → `summary`, `needs_reply` (chỉ khi chủ hộp thư ở dòng To và được hỏi/nhờ; `Config.owner`), `story` (diễn biến chuỗi);
+5. rồi gọi model tóm tắt 15 mail một lần (`Inbox.ask`: `ClaudeBrain`, haiku, `tools: []`, `claude_code: false`, không session: nội dung mail là dữ liệu không tin cậy) → `summary`, `needs_reply` (chỉ khi chủ hộp thư ở dòng To và được hỏi/nhờ; chủ hộp thư là `owner` của từng hộp, ghép bởi `Mailboxes.owners()`), `story` (diễn biến chuỗi);
 6. lỗi model thì mail giữ `pending` cho lần sau.
 
 Không có mail mới: không gọi model, không ghi chú.
@@ -73,9 +73,10 @@ Chỉ thư mục Inbox được fetch, nên không cần bỏ qua theo thư mụ
 chỉ bản cá nhân, server công ty `inbox: null`:
 
 - mỗi `interval_s` (300) một `tick()` = sync + bản tổng hợp một lần mỗi ngày ở lần fetch đầu tiên từ `digest_at` (09:00) trở đi:
-  - các cuộc họp hôm nay (`MailSource.events` của từng hộp, gộp theo giờ bắt đầu, không qua model; một lịch lỗi thì ghi `<Nhãn> calendar: not available (<lý do>)` (một hộp: `today's calendar: not available (<lý do>)`) và mail vẫn có bản tổng hợp),
+  - các cuộc họp hôm nay (`MailSource.events` của từng hộp, gộp theo giờ bắt đầu, không qua model; một lịch lỗi, lỗi gì cũng vậy (mạng, chưa đăng nhập, file token hỏng, trả lời sai dạng), thì ghi `<Nhãn> calendar: not available (<lý do>)` (một hộp: `today's calendar: not available (<lý do>)`) và lịch của hộp kia cùng mail vẫn có bản tổng hợp),
   - rồi mail từ bản trước, phần mail bỏ qua khi ghi chú của chính lần fetch đó đã nói hết;
-- lỗi theo lịch chỉ báo một lần.
+- lỗi theo lịch chỉ báo một lần;
+- khi hộp nào cũng đang lỗi ở lần fetch vừa rồi (ví dụ Outlook mới thêm, chưa đăng nhập) thì chưa có bản tổng hợp và `digest_day` chưa được ghi: bản tổng hợp ra ở vòng đầu tiên có một hộp đọc được, để một ngày không bị tiêu bằng một bản chỉ toàn dòng lỗi.
 - Bản tổng hợp cũng đi vào một kênh Slack khi `inbox.json` có `slack` (`/inbox slack <url>`, `/inbox slack off`; 2026-11-18), xem "Slack" trong [harness-loop.md](harness-loop.md). Chỉ bản tổng hợp, không phải ghi chú của từng lần fetch. Mail là chuyện riêng: chọn một kênh chỉ mình đọc, không phải kênh của nhóm.
 - Gửi Slack lỗi thì có một ghi chú trong chat Inbox; ngày đó vẫn coi là đã có bản tổng hợp (mốc được ghi trước khi gửi), nên không có bản thứ hai.
 
@@ -129,7 +130,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 
 - `mock`: hộp giả đứng một mình, nên nó thay mọi hộp thật (mail và cursor của chúng bị quên);
 - `outlook <client-id> <tenant-id>`, `gmail <client-id> <client-secret>`: thêm hoặc thay hộp loại đó (hộp mock, nếu có, bị bỏ); trả `inbox: Microsoft app saved. Now /inbox login outlook (opens your browser).` hay `inbox: Google client saved. Now /inbox login gmail (opens your browser).`;
-- `login [outlook|gmail]`: mở trình duyệt trên máy chạy server; trơn thì chỉ được khi có đúng một hộp thật. Trả `inbox: signed in to Microsoft|Google as <địa chỉ>.`; nếu lúc xong hộp đã đổi (một `outlook`, `gmail`, `mock` hay `remove` xen vào) thì không ghi `owner` và trả "the mailbox changed during the sign-in; not saved."; token không nêu tên thì `owner` là "" (model thấy "unknown");
+- `login [outlook|gmail]`: mở trình duyệt trên máy chạy server; trơn thì chỉ được khi có đúng một hộp thật. Trả `inbox: signed in to Microsoft|Google as <địa chỉ>.`; nếu lúc xong hộp đã đổi (một `outlook`, `gmail`, `mock` hay `remove` xen vào) thì không ghi `owner` và trả "the mailbox changed during the sign-in; not saved."; token không nêu tên thì `owner` là "" (model thấy "unknown"); đăng nhập xong thì lỗi fetch đang lưu của hộp đó bị xoá (nó đã cũ), nên thẻ trên web và dòng `(could not fetch …)` không còn nói "not signed in";
 - `remove <outlook|gmail|mock>`: bỏ hộp, mail và đăng nhập của nó bị quên.
 
 Mỗi thay đổi hộp (thêm, thay, xoá) chạy dưới khoá `busy` của fetch (2026-11-22): một lần fetch đang chạy xong vào hộp cũ rồi mới đổi, nên mail và cursor của hộp cũ không lọt vào hộp mới. Thay hay xoá một hộp thật cũng huỷ phiên đăng nhập của nó (2026-11-23): `OAuth.retire()` xoá file token và từ đó không ghi gì nữa, nên token của app cũ không đọc được ở hộp mới, và một lần đăng nhập hay refresh còn đang chạy xong mà không đụng file.

@@ -573,3 +573,79 @@ test("test_the_mcp_server_serves_outlook_only_and_a_gmail_mail_is_read_from_the_
   assert.ok(calendar.includes("· Server standup · Outlook"), calendar);
   assert.ok(calendar.indexOf("Gmail standup") < calendar.indexOf("Server standup"));
 });
+
+test("test_a_calendar_that_throws_anything_is_one_not_available_line_and_the_digest_still_comes", async () => {
+  const outlook = new Calendar();
+  const gmail = new Box();
+  outlook.meetings = [meeting(10, "Review")];
+  gmail.events = async () => {
+    throw new Error("Command failed: powershell.exe"); // a token DPAPI cannot unseal, say
+  };
+  const notes: string[] = [];
+  const brain = new FakeBrain();
+  const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00" });
+  const inbox = new Inbox(root, brain, (t) => notes.push(t), {
+    sources: { outlook, gmail },
+    now: () => new Date(2026, 10, 16, 9, 5),
+  });
+  await inbox.tick();
+  assert.equal(
+    notes.at(-1),
+    [
+      "daily digest · today's calendar: 1 meeting",
+      `• ${clock(10)}-${clock(11)} · Review · Outlook`,
+      "Gmail calendar: not available (Command failed: powershell.exe)",
+    ].join("\n"),
+  );
+  assert.equal(inbox.status().cost_usd, 0);
+});
+
+test("test_a_sign_in_that_worked_clears_the_mailboxs_stored_fetch_error", async () => {
+  const { signIn } = pretend("me@gmail.example");
+  const gmail = new Box();
+  gmail.fails = "not signed in to Google: sign in with /inbox login gmail";
+  const inbox = new Inbox(homeWith(["gmail"]), new FakeBrain(), () => {}, {
+    signIn,
+    sources: { gmail },
+    now: NOW,
+  });
+  await inbox.sync();
+  assert.equal(inbox.status().mailboxes[0]?.error, gmail.fails);
+  assert.ok((await inbox.command("login gmail")).startsWith("inbox: signed in to Google"));
+  assert.deepEqual(inbox.status().mailboxes, [
+    { kind: "gmail", owner: "me@gmail.example", error: "" },
+  ]);
+  assert.ok(!inbox.digest().includes("could not fetch")); // no stale line either (digest: no fetch)
+});
+
+test("test_the_digest_waits_while_every_mailbox_failed_and_comes_when_one_works", async () => {
+  const outlook = new Calendar();
+  const gmail = new Calendar();
+  outlook.fails = "not signed in to Microsoft";
+  gmail.fails = "not signed in to Google";
+  const notes: string[] = [];
+  const posted: string[] = [];
+  const post = async (_url: string, text: string) => {
+    posted.push(text);
+  };
+  const slack = "https://hooks.slack.com/services/T0/B0/live";
+  const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00", slack });
+  let clock9 = new Date(2026, 10, 16, 9, 5);
+  const brain = new FakeBrain(summed(["Ann asks", false]));
+  const inbox = new Inbox(root, brain, (t) => notes.push(t), {
+    sources: { outlook, gmail },
+    now: () => clock9,
+    post,
+  });
+  await inbox.tick();
+  assert.ok(!notes.some((n) => n.startsWith("daily digest")), notes.join("|")); // nothing to say yet
+  assert.deepEqual(posted, []);
+  gmail.fails = ""; // one mailbox works again
+  gmail.inbox = [GOO];
+  clock9 = new Date(2026, 10, 16, 9, 10);
+  await inbox.tick();
+  const digest = notes.find((n) => n.startsWith("daily digest")) as string;
+  assert.ok(digest, notes.join("|"));
+  assert.ok(digest.includes("could not fetch Outlook: not signed in to Microsoft"), digest);
+  assert.equal(posted.length, 1);
+});

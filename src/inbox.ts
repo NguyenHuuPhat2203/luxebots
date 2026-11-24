@@ -46,7 +46,6 @@ import {
   hourMinute,
   isoDate,
   type Json,
-  OSError,
   readJson,
 } from "./compat.ts";
 import {
@@ -57,8 +56,6 @@ import {
   newBrainRequest,
   newHarnessTool,
 } from "./domain.ts";
-import { GoogleError } from "./google.ts";
-import { GraphError } from "./graph.ts";
 import {
   DAY_MS,
   GraphSource,
@@ -521,18 +518,9 @@ export class Desk {
         for (const m of through ?? (await this.parts.mailboxes.source(kind).events(day, end)))
           found.push([m, kind]);
       } catch (e) {
-        // the mail still gets its digest, and the other mailbox its meetings
-        if (
-          !(
-            e instanceof InboxError ||
-            e instanceof GraphError ||
-            e instanceof GoogleError ||
-            e instanceof OSError
-          )
-        )
-          throw e;
+        // whatever went wrong: the mail still gets its digest, and the other mailbox its meetings
         const what = many ? `${LABEL[kind]} calendar` : "today's calendar";
-        failed.push(`${what}: not available (${e.message})`);
+        failed.push(`${what}: not available (${errorText(e)})`);
       }
     }
     // ponytail: a mailbox's own order is kept when it is alone; two are merged on UTC start text
@@ -930,7 +918,14 @@ export class Inbox {
     const fresh = await this.sync();
     const now = this.now();
     const today = isoDate(now);
-    if (hourMinute(now) >= this.config.digest_at && this.store.get("digest_day") !== today) {
+    // not while no mailbox could be read: a digest of failure lines only would spend the day
+    const kinds = this.mailboxes.kinds();
+    const blind = kinds.length > 0 && kinds.every((k) => this.errors.has(k));
+    if (
+      !blind &&
+      hourMinute(now) >= this.config.digest_at &&
+      this.store.get("digest_day") !== today
+    ) {
       const since = this.store.get("digest_since") || "";
       const parts = [await this.desk.agenda(now)];
       // The mail too, unless the note this very fetch posted already says all of it.
@@ -1090,6 +1085,7 @@ export class Inbox {
     const who = await this.mailboxes.signIn(kind);
     // another mailbox of this kind, or none, may have come while the owner was in the browser
     if (who === null) return "inbox: the mailbox changed during the sign-in; not saved.";
+    this.errors.delete(kind); // it signed in: what the last fetch said is stale
     this.save();
     const provider = kind === "outlook" ? "Microsoft" : "Google";
     return `inbox: signed in to ${provider} as ${who || "this account"}.`;

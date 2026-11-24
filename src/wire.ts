@@ -132,7 +132,7 @@ export interface SettingsStatus {
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
 export type MailboxKind = "outlook" | "gmail" | "mock";
 
-/** One mailbox of the inbox. `owner`: "" until signed in; `error`: why its fetch fails now, or "". */
+/** One mailbox of the inbox. `owner`: the address the last sign-in named ("" before any; not proof of a sign-in that still works); `error`: why its fetch fails now, or "". */
 export interface InboxMailbox {
   kind: MailboxKind;
   owner: string;
