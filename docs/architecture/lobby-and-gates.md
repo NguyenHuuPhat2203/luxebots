@@ -29,7 +29,7 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 
 (2026-11-11):
 
-- web: phiếu ở đầu panel là danh sách 2 mục Approve / Reject (chuột, hoặc ↑↓ + Enter; Reject mở ô "cần sửa gì", Esc lùi), giữ details và sửa spec/plan; palette có `/approve`, `/reject` mở danh sách feature đang chờ.
+- web: phiếu ở đầu pane Chat là danh sách 2 mục Approve / Reject (chuột, hoặc ↑↓ + Enter; Reject mở ô "cần sửa gì", Esc lùi), giữ details và sửa spec/plan; palette có `/approve`, `/reject` mở danh sách feature đang chờ.
 - VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`gateQuestion` của `ui/editor_gates.ts`: các câu hỏi mở của spec nếu có, đọc qua `SpecData` của `wire.ts`, rồi Approve/Reject với `allowFreeformInput: false`)
   và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.gates` → `gateAnswer`, đọc bằng `asPicked`/`answered` cũng của `editor_gates.ts`: câu trả lời hỏng hay thiếu `selected`/`freeText` thì phiếu còn chờ).
 - Approve duyệt ngay.
@@ -40,7 +40,7 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 
 ## Gate popup
 
-Phiếu đang chờ (cổng của feature, kể cả cổng change, và `change` hay `tool` của chat) ghim ở đầu panel chat, bất kể chat đang mở (App lấy danh sách từ `GET /api/asks`, rồi theo tin `ask` và `decision` của luồng SSE; không còn tải log của từng feature).
+Phiếu đang chờ (cổng của feature, kể cả cổng change, và `change` hay `tool` của chat) ghim ở đầu pane Chat, bất kể chat đang mở (App lấy danh sách từ `GET /api/asks`, rồi theo tin `ask` và `decision` của luồng SSE; không còn tải log của từng feature).
 
 - `.gate-dock`: 1 dòng id·gate·tên, danh sách Approve / Reject chọn bằng chuột hoặc ↑↓ + Enter; Reject hỏi cần sửa gì; "details" mở text và Edit.
 - Trong transcript, phiếu chỉ là lịch sử (không nút).

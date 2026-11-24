@@ -344,7 +344,7 @@ export class Lines {
     if (msg.type !== "trace" || (msg.parent ?? null) !== null) return null;
     if (!own) return this.featureAgent(fid, msg);
     const kind = msg.kind;
-    if (kind === "rate_limit") return null; // sidebar quota only; never ends a streamed block
+    if (kind === "rate_limit") return null; // the status line's quota only; never ends a streamed block
     if (kind === "task") return this.task(msg);
     if (kind === "delta") {
       const flags = msg.input ?? {};

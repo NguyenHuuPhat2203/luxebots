@@ -35,13 +35,13 @@ Chưa làm (bước 2-5 của spec): hạn mức chi phí, trần số lượt, 
 
 ## Chế độ server công ty, bước 3: web UI theo người dùng
 
-(2026-11-13, `ui/server.ts`, `web/src/{main,Login,Sidebar}.tsx`, `orchestrator/service.ts`):
+(2026-11-13, `ui/server.ts`, `web/src/{main,Login,TopBar}.tsx`, `orchestrator/service.ts`):
 
 1. **Đăng nhập web**:
    - `authed` nhận khoá từ header Bearer hoặc cookie `luxebots_key`;
    - `POST /api/session {key}` đặt cookie (HttpOnly, SameSite=Strict, Secure khi request là HTTPS, 30 ngày), `DELETE /api/session` xoá; cookie vì `EventSource` của trình duyệt không gửi được header.
    - `main.tsx` gọi `/api/status` một lần mỗi lần tải trang: 401 → `Login`, còn lại → `App` nhận luôn body đó (bản cá nhân không bao giờ 401); `App` và `useFeed` không gọi lại.
-   - `/api/status` thêm `user`, `admin`; `Sidebar` hiện tên và nút Sign out khi `user` khác rỗng, picker ẩn khi chưa có workspace.
+   - `/api/status` thêm `user`, `admin`; `TopBar` hiện tên và nút Sign out khi `user` khác rỗng, picker ẩn khi chưa có workspace.
 2. **Project đang xem theo người** (`Projects.current(user)`):
    - lần đầu sau restart là workspace có `events.db` sửa gần nhất của người đó;
    - request editor không nêu workspace cũng dùng project này (bản cá nhân: project mặc định `workspaces/` như cũ).

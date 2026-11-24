@@ -138,7 +138,7 @@ Server không biết tên app nào: nó giữ `apps: ReadonlyMap<string, ChatBri
 | `server.ts` | chạy `app.run` trong lifespan; `GET /api/connections` (`{<tên>: Status}`); `POST /api/connections/<tên>`; `GET /api/commands` (thêm hàng `/<tên>` nếu `COMMANDS` chưa có); `chatSource` của `POST /api/lobby` |
 | `commands/` | `appCommands(apps)`: `/<tên> …` chạy `bridge.command`, và `unavailable` cho hàng app của `COMMANDS` mà map không có; `Commands.run` từ chối `/logout` và `/<app>` gõ trong chat của app khi đi qua bridge (`via: "app"`); `inboxCommands` và `memoryCommands` nhận tên app để `chatSource` cho gợi ý của `/inbox` và tên chat của `/search`; `APP_ARGS` (dòng cách dùng của `/<tên>`, bridge dùng lại) |
 | `uilog.ts` | `chatSource(channel, apps)` và `UiLog.chats(apps)`: nguồn của chat `<tên>:<chat>` |
-| web | `Connections`, `Bell`, `Sidebar` lặp qua `GET /api/connections` và dùng `Status.label` |
+| web | `Connections`, `Bell`, `TopBar` lặp qua `GET /api/connections` và dùng `Status.label` |
 
 Để thêm một app nữa (Slack là app thứ ba và đi đúng các bước này):
 1. Viết một lớp con của `ChatBridge<Id>` (các móc `serve`, `sendText`, `limit` (số ký tự một tin; `split` ở lớp cha dùng nó), `writing(chat, slipNext, tail, running)`, `sendSlip(chat, parts, key, choices)` (vẽ một nút cho mỗi `Choice`, id nút là `choice.id`; `verbOf` đọc id ra khi bấm, `decide(p, chat, ask, verb, reason)` trả lời), `reportChat`, `parseUser`, `connect`, `drop`, `noBot`, `hello`; tên truyền cho `super`; `tokenWords` nếu token có nhiều từ). File config là `<home>/<tên>.json`. Lớp con ghi lỗi bằng `fail(kind, text)` và xoá bằng `clear(kind)`, báo lỗi một sự kiện bằng `failed(e, tell)`, hỏi quyền bằng `allowed(id)`.

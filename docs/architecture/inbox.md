@@ -116,7 +116,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 
 ### Thông báo chỉ trong trang web
 
-(`web/src/Bell.tsx`, icon Lucide `bell.svg`, đặt ở `Sidebar`):
+(`web/src/Bell.tsx`, icon Lucide `bell.svg`, đặt ở `TopBar`):
 
 - chuông nghe luồng SSE thô (`subscribe`) và đọc log kênh `web:inbox` lúc mở trang, lấy các dòng `notify` có `at`;
 - số chưa đọc = ghi chú có `at` lớn hơn mốc đã đọc (`localStorage.bell`), mốc dời khi đóng danh sách hoặc khi chat Inbox đang mở;

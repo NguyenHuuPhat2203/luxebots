@@ -1,6 +1,6 @@
 /**
  * What humans saw: per channel (a chat or a feature), the traces, asks and notes of the
- * UI log, which `/search` and the sidebar read. Never replayed into state.
+ * UI log, which `/search` and the Chats pane read. Never replayed into state.
  */
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";

@@ -182,7 +182,7 @@ Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/sk
 
 - Dùng auto memory của Claude Code: agent tự ghi điều học được (người sửa sai, ý thích của người, điều về project mà code không nói), mỗi session đọc lại `MEMORY.md` (200 dòng đầu) và các file chủ đề.
 - Harness chỉ định thư mục qua `--settings` (`autoMemoryDirectory`): `<home>/projects/<slug>/memory/`, chung cho mọi agent chạy như Claude Code trong repo đó. Router và agent inbox (`claude_code=False`) không có bộ nhớ; role không có Write (reviewer) chỉ đọc.
-- Web UI: nút sách ở đầu panel liệt kê file (mô tả lấy từ frontmatter), sửa, xoá (`GET /api/memory`, `PUT` và `DELETE /api/memory/<file>.md`, tên file không có đường dẫn).
+- Web UI: nút sách ở thanh trên cùng liệt kê file (mô tả lấy từ frontmatter), sửa, xoá (`GET /api/memory`, `PUT` và `DELETE /api/memory/<file>.md`, tên file không có đường dẫn).
 - VS Code: `/memory` trả link tới từng file (bấm là mở trong editor, sửa rồi lưu), `/memory rm <file>` xoá một file. Agent trong Agent mode không có Write built-in nên ghi bộ nhớ bằng `create_file` của VS Code: thư mục bộ nhớ nằm ngoài workspace nên VS Code hỏi "Allow edits to sensitive files?" trước khi ghi (đo 2026-11-17, haiku chỉ có tool editor: hai lần `create_file` vào đúng thư mục bộ nhớ).
 - Server công ty: thư mục bộ nhớ nằm trên server; `/memory` chỉ chỗ web UI (đồ thị thì `/memory` trả tổng quan, vì graph cũng nằm trên server).
 - Đã chạy thật (2026-11-17, haiku): "nhớ là luôn trả lời tiếng Việt" → `MEMORY.md` và `response-language-vietnamese.md` trong đúng thư mục đó.

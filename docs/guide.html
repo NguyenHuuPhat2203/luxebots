@@ -116,6 +116,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#cong-cu">Tìm, nhớ, retro, skill</a>
   <a href="#lenh">Lệnh <code>/</code></a>
   <a href="#phim">Phím tắt</a>
+  <a href="#terminal">Terminal</a>
   <a href="#vscode">VS Code</a>
   <a href="#app-chat">Telegram, Discord, Slack</a>
   <a href="#inbox">Hộp thư và routine</a>
@@ -150,6 +151,7 @@ npm start                    <span class="c"># http://127.0.0.1:8765</span>
 npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></code></pre>
 <ul>
   <li>Server chỉ nghe ở <code>127.0.0.1</code>. Lúc chạy, nó in ra <code>repo …</code>, <code>home …</code> và địa chỉ web. <kbd>Ctrl</kbd>+<kbd>C</kbd> để dừng (nó chờ việc nền xong tối đa 5 giây).</li>
+  <li><strong>Mỗi thư mục dữ liệu (home) chỉ có một app chạy</strong>. App ghi tên mình vào <code>.luxebots/server.json</code> khi nó chạy và xoá khi nó dừng. Chạy <code>npm start</code> hay <code>serve</code> khi home đã có một server hoặc một <a href="#terminal">chat terminal</a> đang chạy thì bị từ chối, và thông báo nói ai đang giữ, ví dụ <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. Lý do: hai app trên một home sẽ cùng ghi một cơ sở dữ liệu, và digest, routine sẽ gửi hai lần.</li>
   <li>Chạy lại server thì các phiếu thay đổi còn mở hiện lại. Feature đang dở (khi bật quy trình feature) cũng chạy tiếp. Lượt chat bị cắt ngang thì không chạy lại; bạn gửi lại tin.</li>
   <li><strong>Dữ liệu của luxebots</strong> nằm ở <code>.luxebots/</code> trong thư mục cài (cạnh <code>src/</code>). Muốn để chỗ khác thì đặt biến <code>LUXEBOTS_HOME</code>.
     <ul>
@@ -162,6 +164,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
 <ul>
   <li>Chat gõ trên web làm trong thư mục <code>workspaces/</code>, nằm dưới chỗ bạn chạy <code>npm start</code> (tự tạo nếu chưa có).</li>
   <li>Chat từ VS Code làm trong workspace mà VS Code đang mở.</li>
+  <li>Chat từ <a href="#terminal">terminal</a> (<code>luxebots chat</code>) làm trong thư mục bạn đang đứng khi chạy lệnh. Chat hiện ở danh sách <strong>Chats</strong> của web với nhãn <strong>Terminal</strong>.</li>
   <li>Ô <strong>Workspace</strong> trên web liệt kê mọi repo luxebots đã từng làm, kể cả các workspace VS Code. Chọn một repo thì trang tải lại vào repo đó.</li>
   <li>Repo khác (chỉ ở bản cài cá nhân, server công ty không có mục này): chọn <strong>Open a folder…</strong> ở cuối danh sách, gõ hoặc dán đường dẫn đầy đủ của thư mục (ví dụ <code>D:/Work/my-app</code>; dấu ngoặc kép của "Copy as path" cũng được), rồi nhấn <kbd>Enter</kbd>.
     <ul>
@@ -195,72 +198,117 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
 
 <section id="man-hinh">
 <h2>Màn hình</h2>
-<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Sơ đồ màn hình chat của luxebots, đánh số như danh sách bên dưới">
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Sơ đồ màn hình luxebots: thanh trên cùng, ba cột Chats, Chat và cột Work với các tab Changes, Preview, Office, đánh số như danh sách bên dưới">
   <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
-  <text class="strong" x="26" y="41" style="font-size:15px">luxebots</text>
-  <rect class="wf-box" x="104" y="25" width="104" height="22" rx="6"/>
-  <rect class="wf-line" x="107" y="28" width="46" height="16" rx="4" style="fill:var(--surface)"/>
-  <text class="strong" x="130" y="40" text-anchor="middle">Chat</text>
-  <text class="muted" x="181" y="40" text-anchor="middle">Office</text>
-  <circle class="wf-box" cx="458" cy="36" r="9"/><circle class="wf-box" cx="484" cy="36" r="9"/>
-  <circle class="wf-box" cx="510" cy="36" r="9"/><circle class="wf-box" cx="536" cy="36" r="9"/>
-  <circle class="wf-box" cx="562" cy="36" r="9"/><circle class="wf-box" cx="588" cy="36" r="9"/>
-  <rect class="wf-box" x="24" y="60" width="180" height="26" rx="6"/>
-  <text x="34" y="77">Workspace ▾</text>
-  <rect class="wf-box" x="214" y="60" width="276" height="26" rx="6"/>
-  <text x="224" y="77">Thêm nút xuất CSV cho bảng báo cáo ▾</text>
-  <rect class="wf-box" x="500" y="60" width="26" height="26" rx="6"/><text class="strong" x="513" y="78" text-anchor="middle">+</text>
-  <rect class="wf-box" x="532" y="60" width="26" height="26" rx="6"/><text class="strong" x="545" y="77" text-anchor="middle">⋯</text>
-  <rect class="wf-slip" x="24" y="98" width="592" height="46" rx="8"/>
-  <text class="ink" x="38" y="116" style="font-weight:600">Change #1: 2 files (+2 -1), 1 turn</text>
-  <rect x="38" y="122" width="62" height="18" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
-  <text class="ink" x="69" y="135" text-anchor="middle">Approve</text>
-  <rect x="106" y="122" width="56" height="18" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
-  <text class="ink" x="134" y="135" text-anchor="middle">Reject</text>
-  <circle cx="44" cy="164" r="8" style="fill:var(--raised);stroke:var(--border2)"/>
-  <text class="strong" x="58" y="168">software-engineer</text>
-  <text x="58" y="186">Tôi sẽ thêm nút xuất CSV vào bảng báo cáo.</text>
-  <rect class="wf-line" x="58" y="196" width="400" height="44" rx="4"/>
-  <text class="mono" x="66" y="213">+--- [+] Read web/src/report_table.tsx ---</text>
-  <text class="mono muted" x="66" y="231">|  58 lines · 0.4s</text>
-  <rect class="wf-human" x="404" y="248" width="212" height="26" rx="13"/>
-  <text x="416" y="265">Thêm cả nút tải PDF nhé</text>
-  <rect class="wf-box" x="24" y="284" width="592" height="34" rx="8"/>
-  <text class="mono" x="36" y="305">[~] Jobs · 1 running · Agents</text>
-  <rect class="wf-dash" x="330" y="289" width="278" height="24" rx="6"/>
-  <text class="muted" x="340" y="305">after this turn: Thêm cả nút tải PDF…</text>
-  <rect class="wf-box" x="24" y="326" width="592" height="50" rx="12"/>
-  <text class="muted" x="40" y="356">Message</text>
-  <circle class="wf-line" cx="470" cy="351" r="11"/><text class="strong" x="470" y="355" text-anchor="middle">+</text>
-  <rect class="wf-line" x="488" y="340" width="76" height="22" rx="11"/><text x="526" y="355" text-anchor="middle">auto</text>
-  <circle class="wf-send" cx="590" cy="351" r="14"/><text class="on-accent" x="590" y="356" text-anchor="middle">↑</text>
-  <text class="muted" x="34" y="398">workspaces · ◔ 38% · $0.04 · quota 42% · AG 2 · ?</text>
-  <circle class="wf-num" cx="222" cy="36" r="9"/><text class="num" x="222" y="40">1</text>
-  <circle class="wf-num" cx="614" cy="36" r="9"/><text class="num" x="614" y="40">2</text>
-  <circle class="wf-num" cx="24" cy="60" r="9"/><text class="num" x="24" y="64">3</text>
-  <circle class="wf-num" cx="214" cy="60" r="9"/><text class="num" x="214" y="64">4</text>
-  <circle class="wf-num" cx="24" cy="98" r="9"/><text class="num" x="24" y="102">5</text>
-  <circle class="wf-num" cx="24" cy="164" r="9"/><text class="num" x="24" y="168">6</text>
-  <circle class="wf-num" cx="24" cy="284" r="9"/><text class="num" x="24" y="288">7</text>
-  <circle class="wf-num" cx="24" cy="326" r="9"/><text class="num" x="24" y="330">8</text>
-  <circle class="wf-num" cx="20" cy="394" r="9"/><text class="num" x="20" y="398">9</text>
+  <text class="strong" x="26" y="36" style="font-size:15px">luxebots</text>
+  <rect class="wf-box" x="104" y="21" width="124" height="22" rx="6"/>
+  <text x="114" y="36">Workspace ▾</text>
+  <circle class="wf-box" cx="400" cy="32" r="9"/><circle class="wf-box" cx="426" cy="32" r="9"/>
+  <circle class="wf-box" cx="452" cy="32" r="9"/><circle class="wf-box" cx="478" cy="32" r="9"/>
+  <circle class="wf-box" cx="504" cy="32" r="9"/><circle class="wf-box" cx="530" cy="32" r="9"/>
+  <rect class="wf-box" x="552" y="23" width="54" height="18" rx="6"/>
+  <text class="muted" x="579" y="36" text-anchor="middle">Panes</text>
+  <rect class="wf-box" x="16" y="56" width="116" height="340" rx="10"/>
+  <text class="strong" x="28" y="76">Chats</text>
+  <text x="28" y="98">+ New chat</text>
+  <text class="muted" x="28" y="120">Needs you</text>
+  <text x="28" y="138">Xuất CSV</text><circle cx="118" cy="134" r="4" style="fill:var(--accent)"/>
+  <text class="muted" x="28" y="162">Running</text>
+  <text x="28" y="180">Sửa lỗi đăng nhập</text>
+  <text class="muted" x="28" y="204">Today</text>
+  <text x="28" y="222">Đổi tên bảng</text>
+  <text class="muted" x="28" y="240">Terminal</text>
+  <text class="muted" x="28" y="382">Inbox · Routines</text>
+  <rect class="wf-panel" x="140" y="56" width="276" height="340" rx="10"/>
+  <text class="strong" x="152" y="76">Chat</text>
+  <text class="strong" x="396" y="76" text-anchor="middle">⋯</text>
+  <rect class="wf-slip" x="150" y="88" width="256" height="46" rx="8"/>
+  <text class="ink" x="160" y="106" style="font-weight:600">Change #1: 2 files (+2 -1)</text>
+  <rect x="160" y="112" width="58" height="16" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
+  <text class="ink" x="189" y="124" text-anchor="middle">Approve</text>
+  <rect x="224" y="112" width="52" height="16" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
+  <text class="ink" x="250" y="124" text-anchor="middle">Reject</text>
+  <text class="strong" x="152" y="158">software-engineer</text>
+  <text x="152" y="176">Tôi sẽ thêm nút xuất CSV.</text>
+  <rect class="wf-line" x="152" y="186" width="200" height="40" rx="4"/>
+  <text class="mono" x="160" y="203">+--- [+] Read report.tsx ---</text>
+  <text class="mono muted" x="160" y="219">|  58 lines</text>
+  <rect class="wf-human" x="238" y="240" width="168" height="24" rx="12"/>
+  <text x="250" y="256">Thêm cả nút PDF nhé</text>
+  <rect class="wf-box" x="150" y="322" width="256" height="40" rx="12"/>
+  <text class="muted" x="162" y="346">Message</text>
+  <rect class="wf-line" x="300" y="332" width="48" height="20" rx="10"/><text x="324" y="346" text-anchor="middle">auto</text>
+  <circle class="wf-send" cx="384" cy="342" r="13"/><text class="on-accent" x="384" y="347" text-anchor="middle">↑</text>
+  <text class="muted" x="152" y="384" style="font-size:10px">repo · 38% · $0.04 · quota 42% · AG 2 · ?</text>
+  <rect class="wf-box" x="424" y="56" width="200" height="190" rx="10"/>
+  <text class="strong" x="436" y="76">Work</text>
+  <text class="muted" x="436" y="98">Needs you</text>
+  <circle cx="442" cy="112" r="4" style="fill:var(--accent)"/><text x="452" y="116">Xuất CSV: phiếu thay đổi</text>
+  <text class="muted" x="436" y="140">Progress 2/4</text>
+  <text class="muted" x="436" y="170">Jobs · 1 running</text>
+  <text class="mono" x="436" y="186">[~] tests - 38 passed</text>
+  <text class="muted" x="436" y="214">Agents</text>
+  <text class="mono" x="436" y="230">review · 14 tools</text>
+  <rect class="wf-box" x="424" y="254" width="200" height="142" rx="10"/>
+  <rect class="wf-line" x="430" y="260" width="64" height="20" rx="5" style="fill:var(--surface)"/>
+  <text class="strong" x="462" y="274" text-anchor="middle">Changes</text>
+  <text class="muted" x="526" y="274" text-anchor="middle">Preview</text>
+  <text class="muted" x="586" y="274" text-anchor="middle">Office</text>
+  <text class="mono" x="436" y="300">report.tsx   +12 -3</text>
+  <text class="mono" x="436" y="318">csv.ts       +30 -0</text>
+  <text class="mono muted" x="436" y="340">- const rows = …</text>
+  <text class="mono" x="436" y="356">+ const rows = sort(…)</text>
+  <text class="muted" x="436" y="382">tests passed</text>
+  <circle class="wf-num" cx="24" cy="32" r="9"/><text class="num" x="24" y="36">1</text>
+  <circle class="wf-num" cx="104" cy="32" r="9"/><text class="num" x="104" y="36">2</text>
+  <circle class="wf-num" cx="16" cy="56" r="9"/><text class="num" x="16" y="60">3</text>
+  <circle class="wf-num" cx="140" cy="56" r="9"/><text class="num" x="140" y="60">4</text>
+  <circle class="wf-num" cx="150" cy="88" r="9"/><text class="num" x="150" y="92">5</text>
+  <circle class="wf-num" cx="150" cy="322" r="9"/><text class="num" x="150" y="326">6</text>
+  <circle class="wf-num" cx="424" cy="56" r="9"/><text class="num" x="424" y="60">7</text>
+  <circle class="wf-num" cx="424" cy="254" r="9"/><text class="num" x="424" y="258">8</text>
+  <circle class="wf-num" cx="140" cy="396" r="9"/><text class="num" x="140" y="400">9</text>
 </svg>
 <ol class="legend">
-  <li>Công tắc <strong>Chat | Office</strong> (<kbd>Ctrl</kbd>+<kbd>\</kbd>).</li>
-  <li>Từ trái sang: tìm kiếm, bộ nhớ của agent, Connections (chỉ có khi dùng app chat), Settings, chuông, đổi theme.</li>
+  <li>Thanh trên cùng. Từ trái sang sau ô Workspace: tìm kiếm, bộ nhớ của agent, Connections (chỉ có khi dùng app chat), Settings, chuông, đổi theme, và menu <strong>Panes</strong>. Ở server công ty, tên người dùng và nút <strong>Sign out</strong> nằm cạnh tên luxebots.</li>
   <li>Ô <strong>Workspace</strong>: repo đang làm. Ở bản cài cá nhân, mục cuối <strong>Open a folder…</strong> để gõ đường dẫn một repo khác.</li>
-  <li>Ô <strong>Chat</strong>: tên chat là dòng đầu có chữ bạn gõ (chat chỉ có ảnh thì tên là <code>1 image</code> hay <code>N images</code>). Bên cạnh là nút <strong>New chat</strong> và menu ⋯ (New session, Compact, Clear history, Save as skill).</li>
-  <li>Phiếu vàng: việc đang chờ bạn quyết.</li>
-  <li>Transcript: lời agent, các khối tool, tin của bạn.</li>
-  <li>Bảng job, tiến độ (Progress N/M) và hàng chờ tin.</li>
-  <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm và ô soạn không có chữ lẫn ảnh).</li>
-  <li>Dòng trạng thái: repo, phần context đã dùng, chi phí của chat, quota, nút <code>AG N</code> và <code>?</code>.</li>
+  <li>Pane <strong>Chats</strong>: mọi chat của repo, chia nhóm Needs you (chat có phiếu chờ, có chấm vàng), Running, Today, Yesterday, Earlier; Inbox và Routines ở cuối. Chat không bắt đầu từ web có nhãn nguồn (VS Code, Telegram, Discord, Slack, Terminal). Nút <strong>New chat</strong> ở đầu.</li>
+  <li>Pane <strong>Chat</strong>: tên chat là dòng đầu có chữ bạn gõ (chat chỉ có ảnh thì tên là <code>1 image</code> hay <code>N images</code>), và menu ⋯ (New session, Compact, Clear history, Save as skill). Khi pane Chats không hiện, tên chat là ô chọn chat và có nút New chat.</li>
+  <li>Phiếu vàng: việc đang chờ bạn quyết. Dưới nó là transcript: lời agent, các khối tool, tin của bạn.</li>
+  <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm và ô soạn không có chữ lẫn ảnh). Phía trên là hàng chờ tin.</li>
+  <li>Pane <strong>Work</strong>: <strong>Needs you</strong> (mọi phiếu đang chờ của repo; bấm một dòng thì mở chat của nó và đưa phiếu lên), <strong>Progress N/M</strong>, <strong>Jobs</strong> và bảng <strong>Agents</strong>.</li>
+  <li>Nhóm tab <strong>Changes</strong>, <strong>Preview</strong>, <strong>Office</strong>: xem các mục dưới.</li>
+  <li>Dòng trạng thái: repo, phần context đã dùng, chi phí của chat, quota, nút <code>AG N</code> (mở pane Work) và <code>?</code> (bảng phím).</li>
 </ol>
+<h3>Sắp xếp các pane</h3>
 <ul>
-  <li><strong>View Chat</strong> (mặc định): chỉ có khung chat ở giữa, rộng tối đa 960px.</li>
-  <li><strong>View Office</strong>: văn phòng 3D bên trái, chat bên phải. Mỗi agent là một nhân vật ở bàn làm việc, làm theo những gì agent đang làm. Văn phòng nằm trên sân thượng một thành phố, và chuyển sang chiều tối khi dùng theme tối.</li>
-  <li>Trang nhớ view bạn chọn. Theme tối là mặc định; nút mặt trời và mặt trăng đổi qua lại.</li>
-  <li>Chat <strong>Inbox</strong> (hỏi về thư) và <strong>Routines</strong> (báo cáo chạy theo lịch) hiện trong ô Chat khi có nội dung.</li>
+  <li>Mỗi ô là một <strong>pane</strong>: Chats, Chat, Work, Changes, Preview, Office. Mặc định là Chats, Chat, rồi một cột phải có Work ở trên và nhóm tab Changes, Preview, Office ở dưới.</li>
+  <li><strong>Kéo thả</strong>: kéo một tab thả lên một pane. Thả vào giữa thì thành tab của pane đó; thả sát một cạnh (phần tư ngoài) thì pane tách ra bên đó. Kéo thanh chia giữa hai pane để đổi cỡ; nhấp đúp vào thanh để chia đều.</li>
+  <li><strong>Bàn phím</strong>: mỗi tab có menu ⋯ với <strong>Move left/right/up/down</strong> (ghim pane vào cạnh cửa sổ), <strong>Join …</strong> (ghép vào nhóm tab khác) và <strong>Close</strong>. Thanh chia nhận <kbd>←</kbd> <kbd>→</kbd> (hoặc <kbd>↑</kbd> <kbd>↓</kbd>; thêm <kbd>Shift</kbd> thì bước lớn hơn) và <kbd>Enter</kbd> để chia đều.</li>
+  <li>Menu <strong>Panes</strong> ở thanh trên cùng bật hay tắt từng pane, và <strong>Reset layout</strong> trả về bố cục mặc định. <strong>Chat</strong> luôn có, không đóng được.</li>
+  <li>Trình duyệt nhớ bố cục. Pane Chat giữ nguyên chữ đang soạn và vị trí cuộn dù bạn kéo nó đi đâu. Các pane khác chỉ được dựng khi tab của nó đang hiện, nên đổi tab rồi quay lại thì Changes và Preview tải lại.</li>
+  <li>Màn hình hẹp (tới 900px, như điện thoại): chỉ có một dãy tab của mọi pane đang mở, Chat hiện trước, và không kéo thả được. Bố cục đã lưu vẫn còn khi màn hình rộng lại.</li>
+</ul>
+<h3>Các pane</h3>
+<ul>
+  <li><strong>Changes</strong>: những gì developer của chat đã đổi trong repo kể từ lần bạn duyệt trước, kể cả khi lượt của nó còn chạy.
+    <ul>
+      <li>Mỗi file có số dòng thêm và bớt. Bấm một file (hoặc <kbd>Enter</kbd>) để xem diff của nó, tức đúng những gì <strong>Reject</strong> sẽ trả lại. Diff dài gập ở 40 dòng; quá 2000 dòng thì bị cắt.</li>
+      <li>File chỉ đổi dấu xuống dòng (CRLF sang LF) không có diff: dòng ghi <code>line endings</code> bên tên file và câu <code>Line endings changed: CRLF to LF, 240 lines</code> nói rõ. Dòng <code>edited since</code> nghĩa là bạn đã tự sửa file sau lượt của developer: Reject sẽ để nguyên file đó.</li>
+      <li>Dưới danh sách: kết quả check của vòng gần nhất, điều bị giữ cho người xem (<strong>Held</strong>) và những chỗ nên nhìn thêm.</li>
+      <li>Khi phiếu của thay đổi đang chờ, một dòng mở phiếu đó trong chat. Pane này không có nút Approve hay Reject: trả lời ở phiếu.</li>
+      <li>File mà lệnh shell của developer ghi chỉ hiện khi lượt kết thúc.</li>
+    </ul>
+  </li>
+  <li><strong>Preview</strong>: app mà developer đang làm, chạy trên máy này, trong một khung.
+    <ul>
+      <li>Gõ địa chỉ rồi <kbd>Enter</kbd>, ví dụ <code>localhost:5173</code>. Chỉ nhận <code>localhost</code>, <code>127.0.0.1</code> và <code>[::1]</code> (mọi cổng); địa chỉ khác bị từ chối kèm lý do.</li>
+      <li>Mở lần đầu, ô tự điền địa chỉ đã dùng cho repo này, hoặc <code>url</code> trong <code>[staging]</code> của <code>checks.toml</code> (server công ty thì không).</li>
+      <li><strong>Reload</strong> tải lại; <strong>Open in a tab</strong> mở ở tab riêng, cho app không cho nhúng vào khung.</li>
+    </ul>
+  </li>
+  <li><strong>Office</strong>: văn phòng 3D. Mỗi agent là một nhân vật ở bàn làm việc, làm theo những gì agent đang làm. Văn phòng nằm trên sân thượng một thành phố, và chuyển sang chiều tối khi dùng theme tối. Phần 3D chỉ tải khi bạn chọn tab này.</li>
+  <li>Theme tối là mặc định; nút mặt trời và mặt trăng đổi qua lại.</li>
 </ul>
 </section>
 
@@ -340,15 +388,15 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
       <li>Bấm tên agent để xem các bước của nó.</li>
     </ul>
   </li>
-  <li><strong>Bảng Jobs</strong> phía trên ô soạn liệt kê agent, shell chạy nền và check của repo đang chạy.
+  <li><strong>Bảng Jobs</strong> trong pane Work liệt kê agent, shell chạy nền và check của repo đang chạy. Khi pane Work không hiện, bảng này (và Progress) nằm ngay phía trên ô soạn.
     <ul>
       <li>Check hiện tiến độ trực tiếp, ví dụ <code>38 passed</code>.</li>
       <li>Hàng đã xong ở lại 60 giây.</li>
     </ul>
   </li>
-  <li><strong>Bảng Agents</strong> mở bằng nút <strong>Agents</strong> của bảng Jobs hoặc <code>AG N</code> ở dòng trạng thái.
+  <li><strong>Bảng Agents</strong> cũng nằm trong pane Work; nút <strong>Agents</strong> của bảng Jobs hoặc <code>AG N</code> ở dòng trạng thái đưa pane Work lên.
     <ul>
-      <li>Cột: State, Agent, Kind, Doing, Tools, Req, Tok, Ctx, Time.</li>
+      <li>Cột: State, Agent, Kind, Doing, Tools, Req, Tok, Ctx, Time. Pane hẹp thì bỏ Req và Ctx.</li>
       <li>Bấm một hàng để nhảy tới chỗ của nó trong transcript.</li>
     </ul>
   </li>
@@ -370,6 +418,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
     <li>kết quả check của vòng gần nhất (<code>Checks, round N</code>), hoặc <code>No checks ran on it.</code>;</li>
     <li>mục <strong>Held for you</strong>: lý do bắt buộc người xem.</li>
   </ul>
+  <p>Muốn xem từng file đã đổi gì trước khi quyết, mở pane <strong>Changes</strong>.</p>
   <p>Hai câu trả lời:</p>
   <ul>
     <li><strong>Approve</strong>: giữ thay đổi.</li>
@@ -580,10 +629,59 @@ max_files = 10</code></pre>
     <tr><td><kbd>@</kbd></td><td class="wrap">Chèn đường dẫn file.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Dán ảnh.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Mở mọi khối tool, hoặc gập lại.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Đổi giữa Chat và Office, kể cả khi đang gõ.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Mở hoặc đóng pane Office, kể cả khi đang gõ. Pane đang hiện thì đóng; pane nằm sau tab khác hay đã đóng thì lên trước. Màn hình hẹp: chỉ đổi tab đang hiện.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Mở hoặc đóng pane Chats, như trên.</td></tr>
     <tr><td><kbd>?</kbd></td><td class="wrap">Bảng này.</td></tr>
   </tbody>
 </table>
+</section>
+
+<section id="terminal">
+<h2>Terminal: <code>luxebots chat</code></h2>
+<p>Cùng chat và cùng developer như trên web, nhưng gõ trong terminal. Chat terminal làm trong <strong>thư mục bạn đang đứng</strong> khi chạy lệnh, và hiện ở danh sách Chats của web với nhãn Terminal.</p>
+<pre><code>cd D:/Work/my-app
+node D:/Side_Projects/luxebots/src/cli.ts chat                  <span class="c"># chat tương tác trong my-app</span>
+node D:/Side_Projects/luxebots/src/cli.ts chat --continue       <span class="c"># mở lại chat terminal gần nhất của thư mục này</span>
+node D:/Side_Projects/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gửi một tin, in kết quả, thoát</span></code></pre>
+<p>Đứng trong thư mục luxebots thì dùng <code>npm run chat</code>. Các cờ: <code>--continue</code>, <code>--model</code>, <code>--effort</code> (<code>low</code>, <code>medium</code> hay <code>high</code>), <code>-p</code>, <code>--port</code>.</p>
+<ul>
+  <li><strong>Nó nối vào app nào?</strong> Nếu home đã có một server (hoặc một chat terminal khác) đang chạy, chat nối vào đó, trên bất cứ cổng nào. Chưa có thì chat tự chạy một app nhẹ ở cổng 8765 rồi dừng khi bạn thoát. App nhẹ làm việc trong thư mục hiện tại, không có hộp thư, không có app chat, và không tự làm gì khi không ai gọi (không chạy tiếp việc dở, không routine). <code>--port N</code> nghĩa là đúng cổng đó, và bị từ chối nếu home đang chạy ở cổng khác.</li>
+  <li>Chạy <code>npm start</code> khi một chat terminal đang giữ home thì bị từ chối (xem <a href="#cai-dat">Cài và chạy</a>).</li>
+  <li>Server công ty chưa được hỗ trợ: terminal chưa có chỗ nhập key cá nhân.</li>
+</ul>
+<h3>Phím</h3>
+<table>
+  <thead><tr><th>Phím</th><th>Làm gì</th></tr></thead>
+  <tbody>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">Gửi. Khi agent đang làm: steer, tin vào lượt đang chạy.</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td class="wrap">Xếp follow-up, gửi khi lượt xong. (Windows Terminal dùng <kbd>Alt</kbd>+<kbd>Enter</kbd> cho toàn màn hình, nên có thêm <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.)</td></tr>
+    <tr><td><code>\</code> rồi <kbd>Enter</kbd></td><td class="wrap">Xuống dòng trong tin. Dán nhiều dòng cũng giữ nguyên các dòng.</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td class="wrap">Có lệnh tool đang chờ: từ chối ngay. Không thì dừng lượt và đưa tin chưa đọc về ô nhập. Đang nhập lý do Reject: huỷ.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td><td class="wrap">Xoá dòng đang gõ; ở dòng trống, bấm lần nữa trong 2 giây để thoát.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td class="wrap">Thoát, khi dòng trống (còn tin soạn dở thì chỉ báo).</td></tr>
+    <tr><td><kbd>Tab</kbd></td><td class="wrap">Điền lệnh <code>/</code> hay đường dẫn file sau <code>@</code>.</td></tr>
+    <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">Các tin đã gửi.</td></tr>
+  </tbody>
+</table>
+<p>Lệnh riêng của terminal: <code>/keys</code> (bảng phím), <code>/chats</code> (liệt kê chat terminal của thư mục này; <code>/chats 2</code> mở cái thứ hai), <code>/model [tên|auto] [effort]</code>, <code>/quit</code>. Các lệnh <code>/</code> khác chạy như ở web.</p>
+<h3>Phiếu</h3>
+<ul>
+  <li>Phiếu hiện thành một khung có các lựa chọn đánh số. Để trả lời, gõ <strong>một dòng chỉ gồm</strong> một chữ số, <code>y</code> hay <code>n</code>, rồi <kbd>Enter</kbd>: số là lựa chọn đó, <code>y</code> là lựa chọn đầu (Approve), <code>n</code> là lựa chọn cuối. Gõ số mà không có lựa chọn thì terminal báo và phiếu vẫn chờ.</li>
+  <li>Chọn Reject thì terminal hỏi lý do (<code>reject&gt;</code>); <kbd>Enter</kbd> gửi, <kbd>Esc</kbd> huỷ.</li>
+  <li>Gõ chữ khác: với lệnh tool thì từ chối và gửi tin đó (như trên web); với phiếu khác thì tin là một tin lái. Một chữ <code>y</code> hay chữ số nằm trong câu dài không phải câu trả lời.</li>
+</ul>
+<h3>Chế độ in (<code>-p</code>)</h3>
+<ul>
+  <li>Gửi một tin, in các dòng của lượt, rồi thoát. Chữ cũng có thể đến từ stdin khi stdin không phải terminal.</li>
+  <li>Mã thoát <code>0</code> khi lượt xong. Mã <code>1</code> khi lượt lỗi hay bị dừng, khi có một phiếu chờ mà không ai ở đó trả lời được (phiếu tool thì lượt bị dừng; phiếu khác thì trả lời ở web hoặc <code>luxebots chat</code>), hoặc khi kết nối đứt giữa chừng và lượt kết thúc lúc đó nên không thấy kết quả.</li>
+  <li>Màu tắt khi đầu ra không phải terminal hay khi có biến <code>NO_COLOR</code>. Chế độ tương tác cần terminal thật (không <code>TERM=dumb</code>).</li>
+</ul>
+<h3>Giới hạn</h3>
+<ul>
+  <li>Không gửi ảnh từ terminal.</li>
+  <li>Tin mà kết nối bỏ lỡ lúc đứt không được phát lại; trạng thái đang chạy và các phiếu đang chờ thì được đọc lại, kèm dòng <code>reconnected</code>.</li>
+  <li>Chỉ tin một dòng của chat cũ vào lịch sử của <kbd>↑</kbd>.</li>
+</ul>
 </section>
 
 <section id="vscode">
@@ -731,6 +829,7 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
   <li><strong>Chỉ admin</strong> dùng được <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code> và thấy tab Account, Models.</li>
   <li><strong>Không có</strong> trên server công ty: app chat, hộp thư, routine, check của repo, Codex, và mọi file hay shell trên máy server.</li>
   <li>Server chỉ nghe ở <code>127.0.0.1</code>. Muốn máy khác dùng thì đặt nó sau một reverse proxy.</li>
+  <li>Một home chỉ có một app: <code>serve</code> bị từ chối khi home đã có server hay chat terminal đang chạy.</li>
 </ul>
 </section>
 
@@ -760,6 +859,13 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
   <li>Hàng chờ follow-up nằm trên server. Thẻ xếp hàng trong trình duyệt từ trước bản này bị bỏ một lần, không được gửi. Sau khi server khởi động lại, hàng chờ đợi bạn bấm <strong>Send next</strong>. Thẻ steer chỉ hiện ở tab đã gửi nó.</li>
   <li>Thông báo trên máy (<strong>Desktop alerts</strong> ở chuông) cần trang chạy trên https hoặc <code>localhost</code>: server công ty qua http thường thì không bật được. Chỉ báo khi trang bị ẩn hay không có focus, và một chat có thể báo hai lần (ví dụ feature dừng rồi lượt kết thúc).</li>
 </ul>
+<h3>Màn hình và terminal</h3>
+<ul>
+  <li>Pane không hiện thì không được dựng (trừ Chat): đổi tab khỏi Changes hay Preview rồi quay lại thì tải lại, mất diff đang mở và địa chỉ đã gõ mà chưa nhấn <kbd>Enter</kbd>.</li>
+  <li>Preview không hiện được app gửi <code>X-Frame-Options</code> hay <code>frame-ancestors</code> (khung trắng): dùng <strong>Open in a tab</strong>. Chỉ nhận app trên máy chạy server.</li>
+  <li>Màn hình hẹp (tới 900px) không kéo thả được pane.</li>
+  <li>Terminal: không gửi ảnh, không nối được server công ty, và tin bị bỏ lỡ lúc kết nối đứt không được phát lại.</li>
+</ul>
 <h3>Chưa chạy thử thật</h3>
 <ul>
   <li>Telegram, Discord và Slack chưa chạy thử với bot thật.</li>
@@ -767,6 +873,8 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
   <li>Phiếu thay đổi cho file sửa qua tool của VS Code chưa chạy thử với VS Code thật.</li>
   <li>Việc theo dõi lệnh shell mới chạy qua hook của Claude Code trong test (SDK giả lập), chưa chạy với một phiên Claude Code thật.</li>
   <li>Thông báo trên máy mới thấy trong trình duyệt không giao diện, qua một <code>Notification</code> được ghi lại, chưa thấy trên màn hình thật.</li>
+  <li>Chat terminal chưa thử trên mọi terminal; phản ứng với SIGINT, SIGTERM, SIGHUP của một process thật chưa chạy thử (chỉ qua test).</li>
+  <li>Pane và kéo thả chưa thử trên Firefox, Safari và màn hình cảm ứng.</li>
 </ul>
 </section>
 

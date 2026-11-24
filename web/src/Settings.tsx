@@ -3,7 +3,7 @@ import { useTablist } from "./shared";
 import type { Connections as Conns } from "../../src/wire.ts";
 import { TABS, TAB_NAMES, type Tab } from "./types";
 
-/** The sheet over the stage (the chat on the right stays usable): its tabs and a Close button.
+/** The sheet over the panes, centred: its tabs and a Close button.
  *  Closes with its button or Escape. `conns` null (company server) hides Connections. `children` draws the open tab
  *  (the one this sheet shows, which is not always `tab`: a tab the server does not offer falls to the first). A tab loads when opened. */
 export default function Settings(p: {

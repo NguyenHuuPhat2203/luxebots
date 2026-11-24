@@ -10,10 +10,12 @@ Quay lại [core.md](core.md).
 - Package đổi tên `harness` → `luxebots`; bản TypeScript chạy thẳng bằng Node 24, không có bước build cho server.
 - `luxebots [--port]` = `node src/cli.ts [--port]` (`npm start`); `node src/cli.ts serve`, `user` xem [core.md](core.md).
 - `main(argv)` của `cli.ts` trả mã thoát và test được: tham số sai (lệnh con lạ, cổng không phải số nguyên, `user add` thiếu tên, `serve` chưa có user) ném `UsageError`, `main` in cách dùng cùng lý do và trả 2. `runUser`, `compose`, `listen` là các bước của nó (`compose` dựng mọi thứ dùng chung cả process rồi nối lại: `Projects`, inbox, bot, endpoint của editor).
+- `luxebots chat` (2026-11-24) là lệnh con thứ ba, xem [tui.md](tui.md).
 - Không có cờ `--repo` (bỏ 2026-11-16): chat từ VS Code dùng workspace đang mở; còn lại (chat gõ trong web UI) dùng project mặc định `workspaces/` dưới thư mục khởi động (tự tạo nếu chưa có). `Projects` khoá project mặc định bằng đường dẫn thật (`resolveReal`), như mọi lối vào khác (`switchProject`, `editorCwd`, `repo.txt`): cùng một thư mục gõ khác hoa/thường (Windows) ra cùng một project, `known()` không liệt kê hai lần và không dựng hai `Orchestrator`/`Routines` trên cùng một `events.db`/`routines.json`.
 - State tự chứa **cạnh chỗ cài**: `<checkout>/.luxebots/` (thư mục chứa `src/`; đổi bằng `LUXEBOTS_HOME`):
   - `claude/` identity (login 1 lần), `settings.json`, `agents/` dùng chung mọi repo;
-  - `projects/<slug-của-repo>/events.db + sessions.json` theo từng repo.
+  - `projects/<slug-của-repo>/events.db + sessions.json` theo từng repo;
+  - `server.json`: process đang chạy app trên home này (`{pid, port, kind}`), xem [tui.md](tui.md); lệnh mặc định và `serve` không chạy được cạnh một bản ghi còn sống.
 - Không ghi gì vào repo.
 - MCP server in-process tên `luxebots` (`mcp__luxebots__start_feature`).
 
@@ -64,7 +66,7 @@ Quay lại [core.md](core.md).
 
 `RateLimitEvent` của SDK → `TraceEvent(kind=rate_limit)`.
 Orchestrator giữ `rate_limit` cuối, `waitRateLimit` ngủ tới `resets_at` khi `rejected` thay vì đốt retry.
-`GET /api/status`; sidebar hiện thanh quota.
+`GET /api/status`; dòng trạng thái của web hiện quota.
 
 ## Model/effort per feature
 
@@ -90,7 +92,8 @@ Chat và lobby dùng cùng lựa chọn.
   - Ask: `Current working directory` trong `<environment_context>` ở system prompt;
   - Agent: `the following folders:\n- <path>` trong `<workspace_info>` ở user message đầu;
   - -> build/cache Project cho workspace đó -> agent chạy đúng project người dùng đang mở.
-- Web UI có **picker repo** ở đầu panel (`GET /api/status` → `repo`, `repos` từ `projects/*/repo.txt`; `POST /api/project {repo}`), và **tự nhảy sang workspace của lượt editor gần nhất** (server đẩy `{type:"project"}` lên channel cũ → browser reload).
+- Web UI có **ô chọn workspace** ở thanh trên cùng (`GET /api/status` → `repo`, `repos` từ `projects/*/repo.txt`; `POST /api/project {repo}`), và **tự nhảy sang workspace của lượt editor gần nhất** (server đẩy `{type:"project"}` lên channel cũ → browser reload).
   - Bản cá nhân: `POST /api/project` nhận mọi thư mục, gõ bằng đường dẫn đầy đủ qua mục "Open a folder…" của picker (2026-11-23; bỏ khoảng trắng và dấu ngoặc kép bao quanh; đường dẫn tương đối → 400 `not a full path: …`, thư mục không có → 400 `not a directory: …`). Trước đó picker chỉ có các repo đã có project, nên một repo mới phải qua VS Code trước. Project dựng ra ghi `repo.txt`, nên repo ở lại trong `repos`.
   - Server công ty: chỉ các workspace của chính người đó (`unknown workspace: …` cho cái khác); không gõ đường dẫn, vì thư mục của người dùng không nằm trên máy server.
 - Tất cả `/api/*` + SSE trỏ vào project đang active của người gọi (`Projects.current(user)`; bản cá nhân chỉ có một người).
+- **Project theo header** (2026-11-24; `Projects.of(req)`, `REPO_HEADER` ở `wire.ts`): ở bản cá nhân, một request có thể nêu thư mục của nó bằng header `x-luxebots-repo` (đường dẫn đầy đủ, mã hoá `%` vì header chỉ chứa Latin-1; server giải mã, nếu không phải mã `%` hợp lệ thì dùng nguyên văn). Chat terminal gửi nó trên mọi lời gọi. Server dùng project của thư mục đó (dựng lần đầu), còn project mà web đang xem **không đổi**. Thư mục không phải đường dẫn đầy đủ hay không có thì 400 với cùng lý do như `POST /api/project` (`folderRefusal`). Server công ty bỏ qua header. Mọi route của `routes/*.ts` lấy project qua `projects.of(req)`.

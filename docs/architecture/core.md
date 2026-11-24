@@ -79,7 +79,7 @@ classDiagram
   - Phụ thuộc: sessions, brain.
 - `src/ui/commands/`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.delete / log (`/search`) / thư mục bộ nhớ (`/memory`). `table.ts` là bảng `COMMANDS` duy nhất và luật "gõ ở đâu" (`secretRefusal`, `appBarred`), `part.ts` kiểu `Part`/`Call`, `index.ts` `Commands`, mỗi mảng một file (`auth`, `setup`, `session`, `features`, `inbox`, `retro`, `memory`, `apps`); xem "Lệnh theo mảng" trong [lobby-and-gates.md](lobby-and-gates.md).
   - Phụ thuộc: trên.
-- `src/ui/server.ts`: `createApp(s, editor, users)` chỉ ghép route (`http.ts`: `router`, `authed`) và vòng đời; `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400; `gate` sai hay thiếu → 400 `invalid gate: …`. Handler theo mảng ở `routes/` (`session`, `features`, `chat`, `asks`, `memory`, `settings`, `static`). `cli.ts` `compose` dựng mọi thứ cả process dùng chung (Inbox, map `apps` các bridge chat, hub, endpoint editor, `Projects`; xem [chat-apps.md](chat-apps.md)); bản cá nhân không có inbox hay bot thì chạy không có chúng.
+- `src/ui/server.ts`: `createApp(s, editor, users, period, light)` chỉ ghép route (`http.ts`: `router`, `authed`) và vòng đời; `light` = không có gì chạy khi không ai gọi (app của chat terminal, xem [tui.md](tui.md)). `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400; `gate` sai hay thiếu → 400 `invalid gate: …`. Handler theo mảng ở `routes/` (`session`, `features`, `chat`, `asks`, `changes`, `memory`, `settings`, `static`). `cli.ts` `compose` dựng mọi thứ cả process dùng chung (Inbox, map `apps` các bridge chat, hub, endpoint editor, `Projects`; xem [chat-apps.md](chat-apps.md)); bản cá nhân không có inbox hay bot thì chạy không có chúng.
   - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse, `router`, `authed`), `projects.ts` (`Projects`: `for`, `current`, `use`, `openKnown`), `project.ts` (Project, buildProject, `WebHumanChannel` với `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`), `lines.ts` (Lines), `editor_chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`), `editor_messages.ts` (đọc tin của request editor), `editor_gates.ts` (mọi loại phiếu, cổng, `change` và tool, thành bộ chọn câu hỏi của VS Code và đọc câu trả lời về; câu trả lời hỏng hay không phải chuỗi thì coi như phiếu vẫn đang chờ, không ném lỗi). Tin của kênh SSE là `ChannelMsg` trong `wire.ts`.
 
 Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; tầng trong không import tầng ngoài): `aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets/oauth/mime → domain/home/users/background/checks/auth/shadow → brain/sessions/settings/browser/memory/graph/google/uilog/changes/approvals/steering/queue → codex/claude/memory_tools/memory_export/mailbox → agents/mailboxes → roster/inbox → orchestrator → lobby/context/routines/retro/stats → ui (cùng cli)`. Module mới phải vào `LAYERS`.
@@ -103,7 +103,7 @@ Lobby có nhiều **chat** (2026-11-11): mỗi chat là một kênh log + sessio
 - `""` (web mặc định), `web:<hex>`, `vscode:<hex>` (một chat mỗi cuộc hội thoại Copilot).
 - Id chat luôn là `""` hoặc có `:`, feature id là 8 hex trần, `UiLog.chats()` dựa vào đó.
 - `/clear`, `/new`, `/compact` tác động lên chat đang chọn.
-- Feature không còn màn xem riêng; feature nào đang chờ ở cổng vẫn hiện phiếu Approve/Reject (sửa được spec/plan) ở đầu panel.
+- Feature không còn màn xem riêng; feature nào đang chờ ở cổng vẫn hiện phiếu Approve/Reject (sửa được spec/plan) ở đầu pane Chat.
 - Không chat trực tiếp với role.
 
 ## Pattern và lý do
@@ -150,7 +150,7 @@ Agent có `output_schema` mặc định không viết text (tool → JSON), nên
 UI chat (`src/ui/`): React + TS (Vite) trong `web/`, build ra `web/dist`, `node:http` serve + SSE (`WebHumanChannel` thay Slack; không WebSocket — chỉ cần một chiều server→browser, trả lời là POST).
 
 - `npm start` trong `web/` = Vite :5173 hot reload (dev); `npm run build` trong `web/` ra `web/dist`, server `node src/cli.ts --port 8765` phục vụ thư mục đó. Biến môi trường `PORT`/`REPO` của Makefile cũ không còn: cổng là `--port`, project theo workspace (xem [auth-and-settings.md](auth-and-settings.md)).
-- Dark/light: nút ☀/☾ ở sidebar, nhớ qua `localStorage`, mặc định theo OS.
+- Dark/light: nút theme ở thanh trên cùng, nhớ qua `localStorage`, mặc định tối.
 - Hiệu năng: SSE gom theo `requestAnimationFrame` (một render/frame dù hàng trăm delta); tab bị ẩn thì gom bằng timer, vì trình duyệt dừng frame ở tab ẩn mà phiếu mới vẫn phải tới chuông (2026-11-24). Dòng transcript `memo`.
 - Transcript: text, `⚙ tool`, `↳ result`, diff màu (từ `structuredPatch` của Edit/Write), `✔ result`, card cổng Approve/Reject.
 - Đã chạy thật 2026-11-05 end-to-end, $0.26–0.48/feature.
@@ -181,7 +181,7 @@ Module nền và dịch vụ chung của `src/`:
 - `src/mime.ts` (tầng 1, thuần): chữ MIME của thư Gmail: `decodeWords`, `bytesText`, `htmlText`, `addresses`.
 - `src/mailbox.ts` (tầng 4): các nguồn thư: `MailSource`, `MockSource`, `GraphSource` (dựng trên `graph.ts`), `GmailSource` (dựng trên `google.ts` và `mime.ts`), `via` (MCP), `Mail`, `Meeting`, `InboxError`; không có dịch vụ. `inbox.ts` là dịch vụ trên nó và không import ngược.
 - `src/mailboxes.ts` (tầng 5, cạnh `agents`): `Mailboxes`, sổ các hộp thư của inbox: loại nào có, đăng nhập và nguồn của từng hộp, chủ hộp, thêm, thay, xoá. `inbox.ts` giữ lịch, kho thư, ghi chú và lệnh.
-- `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`): `main(argv)` trả mã thoát, `UsageError` in cách dùng rồi thoát 2; `compose(parts)` dựng mọi thứ cả process dùng chung.
+- `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `chat`): `main(argv)` trả mã thoát, `UsageError` in cách dùng rồi thoát 2; `compose(parts)` dựng mọi thứ cả process dùng chung; `chat(args, deps)` là chat terminal (xem [tui.md](tui.md)). `src/ui/held.ts` giữ bản ghi `<home>/server.json`: process nào đang chạy app trên home này; `src/ui/tui/` là client terminal (`Client`, `Screen`, `TuiChat`, `style.ts`) và thuộc tầng `ui`, nên dòng thứ tự tầng không đổi.
 
 **Quyết định thiết kế cố ý:**
 
@@ -231,7 +231,7 @@ Module nền và dịch vụ chung của `src/`:
 - Routine báo cáo giữ lý do khi git không cho kết quả: `(git is not installed)`, `(git: fatal: not a git repository…)`, `(git did not run: …)`; một bộ chạy git duy nhất (`repo.gitRun`), `repo.git` chỉ trả `Buffer | null`.
 - Một quy tắc làm tròn trong `src/`: mọi số tiền và số hiển thị qua `fixed` (hoà về chẵn, như f-string của Python), kể cả `cost_usd` của inbox lưu bằng `fixed(total, 4)`. Chi phí trong danh sách routine trước đây dùng `toFixed` (hoà lên, `$0.063`); nay `$0.062`. Ngoại lệ: web vẫn định dạng bằng `toFixed` của JS (chỉ để hiển thị; web không import được `compat.ts`, và chi phí tính từ giá token hầu như không rơi đúng vào hoà nhị phân ở 3 chữ số).
 - Một giá trị không phải thành viên của enum (`Gate`, `Role`, `EventKind`, `Verify`, `BugKind`) được nêu như Python: `'x' is not a valid Gate`, giá trị thiếu hay `null` là `None` (một hàm `member` ở `domain.ts`; trước đây hai hàm, và `gate` thiếu hiện `undefined`).
-- Tên feature qua một hàm `title(f)` (`orchestrator/state.ts`): tiêu đề của spec (cũng gộp trên một dòng và cắt ở 80 ký tự, 79 cộng `…`, cùng luật với yêu cầu), không có thì yêu cầu gộp trên một dòng (quá 80 ký tự thì cắt còn 79 và `…`), yêu cầu rỗng thì id của feature. Dùng ở sidebar, báo cáo routine, tên feature trong bộ nhớ (nguyên văn `title(f)`) và hồ sơ feature.
+- Tên feature qua một hàm `title(f)` (`orchestrator/state.ts`): tiêu đề của spec (cũng gộp trên một dòng và cắt ở 80 ký tự, 79 cộng `…`, cùng luật với yêu cầu), không có thì yêu cầu gộp trên một dòng (quá 80 ký tự thì cắt còn 79 và `…`), yêu cầu rỗng thì id của feature. Dùng ở pane Work (Needs you), báo cáo routine, tên feature trong bộ nhớ (nguyên văn `title(f)`) và hồ sơ feature.
 - `Unsupported` (Codex không có CLI, request cần tool ghi, `WithCodex` không có Codex) là một lớp lỗi riêng, không phải `BrainError`: `runAgent` dừng ngay, không thử lại (trước đây coi như lỗi thử lại được).
 - `gate` sai hay thiếu ở body quyết định trả 400 `invalid gate: …` (trước đây 500).
 - Một plan do người sửa thiếu khoá thì lỗi là `invalid plan: missing <khoá>` (trước đây `invalid plan: 'role'`).
@@ -259,9 +259,12 @@ Module nền và dịch vụ chung của `src/`:
   - Cảnh thành phố trên sân thượng thay cho khu vườn của văn phòng 3D.
   - Web vẽ khối kiểu TUI của omp (khung ASCII, mỗi lệnh gọi tool một khối, khối Task cho subagent, suy nghĩ gập) thay cho một dòng gập các bước của lượt; chi tiết ở [web-ui.md](web-ui.md).
   - Kết quả tool lưu dài hơn (40 dòng hay 8 KB, kèm `total_lines`, `clip`, số liệu của Read, Grep, web, subagent, diff gọn, suy nghĩ) để khối vẽ đủ; chat app vẫn 400 ký tự và không thấy suy nghĩ ([agents.md](agents.md)).
-  - Lệnh kiểm báo tiến độ sống: tin `job` và `GET /api/jobs`, bộ đọc CLI dựng sẵn `src/widgets.ts` ([harness-loop.md](harness-loop.md)); web có bảng job trên composer và bảng Agents.
-  - Web mở vào view Chat: chỉ có chat, một khối ở giữa rộng tối đa 960px; văn phòng 3D chuyển sang view Office (công tắc `Chat | Office` ở đầu panel) ([web-ui.md](web-ui.md)).
+  - Lệnh kiểm báo tiến độ sống: tin `job` và `GET /api/jobs`, bộ đọc CLI dựng sẵn `src/widgets.ts` ([harness-loop.md](harness-loop.md)); web có bảng job và bảng Agents trong pane Work.
+  - Web là các pane người dùng tự xếp (Chats, Chat, Work, Changes, Preview, Office), kéo thả được, lưu trong `localStorage["panes"]`; mặc định Chats | Chat | cột phải (Work, và dưới nó Changes, Preview, Office thành tab) ([web-ui.md](web-ui.md)).
   - Picker repo của bản cá nhân có mục "Open a folder…" để gõ đường dẫn đầy đủ của một thư mục bất kỳ ([auth-and-settings.md](auth-and-settings.md)).
+  - Chat terminal (`luxebots chat`) là client của HTTP API, không là `HumanChannel` ([tui.md](tui.md)); nó chọn project bằng header `x-luxebots-repo` ([auth-and-settings.md](auth-and-settings.md)).
+  - **Một app cho mỗi home** (2026-11-24): process đang chạy app ghi `<home>/server.json`; lệnh mặc định `luxebots` và `luxebots serve` **từ chối khởi động** cạnh một bản ghi còn sống và nói ai giữ (server hay chat terminal, pid, cổng). Đây là thay đổi hành vi so với trước, khi hai server trên một home chạy được và routine, digest gửi hai lần. Chi tiết ở [tui.md](tui.md).
+  - Hai route cho pane Changes: `GET /api/changes` và `GET /api/changes/diff` ([harness-loop.md](harness-loop.md)).
 - Thay đổi của developer (2026-11-23) ([harness-loop.md](harness-loop.md), [vscode.md](vscode.md)):
   - File do tool của VS Code ghi cũng được giữ cho Reject (`HarnessTool.writes`), cả cho coder của feature.
   - Lệnh kiểm của lobby không chạy khi thay đổi đang mở của chat sửa `checks.toml`, như cổng change của feature.
@@ -280,7 +283,8 @@ Các bullet cũ của mục "Đã có (2026-11-06)" đã tách theo chủ đề,
 | [lobby-and-gates.md](lobby-and-gates.md) | Flow có cổng từ chat, hộp chọn cổng, gate popup, sửa spec/plan, sự kiện có cấu trúc, vòng đời |
 | [vscode.md](vscode.md) | Copilot Chat làm ô chat, Agent mode, tool theo nơi gửi request, ngữ cảnh/ảnh/Stop, lệnh `/` |
 | [chat-apps.md](chat-apps.md) | Telegram, Discord và Slack làm ô chat: cài bot, nhận tin (long polling, Gateway, Socket Mode), tin đang viết, phiếu cổng có nút, digest và báo cáo |
-| [web-ui.md](web-ui.md) | Design (tối mặc định), bố cục, đầu panel, tấm Settings (Account, Models, Connections, Routines, Scorecard), menu ⋯ của chat, icon, composer, menu lệnh, stream và subagent, khối tool kiểu omp, transcript, dock (hàng đợi, tiến độ, bảng job, bảng Agents, dòng trạng thái), API của chat, CSS, lịch sử, chuông |
+| [web-ui.md](web-ui.md) | Design (tối mặc định), bố cục theo pane (cây, kéo thả, phím, lưu, màn hẹp, pane Chat được giữ), thanh trên cùng, pane Chats, Work, Office, Changes, Preview, tấm Settings (Account, Models, Connections, Routines, Scorecard), menu ⋯ của chat, icon, composer, menu lệnh, stream và subagent, khối tool kiểu omp, transcript, dock (hàng đợi, tiến độ, bảng job, bảng Agents, dòng trạng thái), API của chat, CSS, lịch sử, chuông |
+| [tui.md](tui.md) | Chat trong terminal (`luxebots chat`): client của HTTP API, màn hình, phím, phiếu, chế độ in `-p`, một app cho mỗi home (`server.json`), giới hạn |
 | [office.md](office.md) | Văn phòng 3D: cảnh và thành phố ngoài sân thượng, director, trạng thái từng role, khách và cổng |
 | [auth-and-settings.md](auth-and-settings.md) | CLI + home, identity, login, `/settings`, quota, model/effort, chi phí theo lượt, project theo workspace |
 | [company-server.md](company-server.md) | Chế độ server công ty: khoá cá nhân, project theo (người, workspace), web UI theo người dùng |

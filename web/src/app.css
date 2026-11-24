@@ -8,7 +8,7 @@
    (and dock.css) hold their own area. */
 :root {
   color-scheme: dark;
-  --bg: #0b0c0d; --surface: #151515; --surface-2: #1c1c1c; --raised: #242424; --sidebar: var(--surface);
+  --bg: #0b0c0d; --surface: #151515; --surface-2: #1c1c1c; --raised: #242424; --bar: var(--surface);
   --border: rgba(240,240,240,.08); --border2: rgba(240,240,240,.14);
   --fg: #f0f0f0; --prose: #c9c9c9; --muted: #949494; --dim: #6e6e6e;
   --accent: #ffcb47; --accent-fg: #241800; --accent-ink: #ffcb47;
@@ -82,7 +82,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 
 /* the top bar: the wordmark, who is signed in, the workspace, then the ghost icon buttons (search, memory, chat apps,
    settings, the bell, theme, panes) at the right */
-.topbar { position: relative; z-index: 5; flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 var(--s-3); background: var(--sidebar); }
+.topbar { position: relative; z-index: 5; flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 var(--s-3); background: var(--bar); }
 .topbar h1 { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px/1 var(--sans); letter-spacing: -.01em; color: var(--fg); margin: 0 var(--s-3) 0 var(--s-1); }
 .topbar-gap { flex: 1; }
 .topbar .repo { flex: 0 1 auto; min-width: 0; margin: 0 var(--s-1); }
@@ -321,7 +321,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 }
 
 /* gate dock: the slip pins at the top of the chat pane until the human signs it; the slip keeps to the reading column */
-.gate-dock { flex: none; max-height: 45%; display: flex; flex-direction: column; padding: var(--s-3) max(var(--s-3), calc((100% - var(--col)) / 2)) 0; border-bottom: 1px solid var(--border); background: var(--sidebar); animation: rise var(--m-out); }
+.gate-dock { flex: none; max-height: 45%; display: flex; flex-direction: column; padding: var(--s-3) max(var(--s-3), calc((100% - var(--col)) / 2)) 0; border-bottom: 1px solid var(--border); background: var(--bar); animation: rise var(--m-out); }
 .gate-dock .ask { margin: 0 0 var(--s-3); display: flex; flex-direction: column; min-height: 0; }
 @media (prefers-reduced-motion: reduce) { .gate-dock { animation: none; } }
 .gate-dock .ask-text, .gate-dock .ask-edit { flex: 1; min-height: 4.5em; overflow: auto; }
