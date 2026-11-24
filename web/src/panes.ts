@@ -255,6 +255,22 @@ export function zoneAt(x: number, y: number): Zone {
   return away < 0.25 ? side : "center";
 }
 
+/** Where a Tab (`dir` 1) or Shift+Tab (-1) goes when it leaves the kept pane (Chat), whose content sits at the end of the
+ *  page but is shown at `slot`: the nearest element of `order` (every tabbable element of the page, in document order)
+ *  past the slot in that direction that is not the slot and not part of the kept pane (`kept`); undefined when there is none. */
+export function beyond<T>(
+  order: readonly T[],
+  slot: T,
+  kept: ReadonlySet<T>,
+  dir: 1 | -1,
+): T | undefined {
+  const at = order.indexOf(slot);
+  if (at < 0) return undefined;
+  for (let i = at + dir; i >= 0 && i < order.length; i += dir)
+    if (!kept.has(order[i])) return order[i];
+  return undefined;
+}
+
 /** A narrow screen: one group with every open pane, `pick` shown (chat when `pick` is not open). The saved layout is not touched. */
 export function flatten(l: Layout, pick: PaneId): Layout {
   const ids = paneIds(l.root);

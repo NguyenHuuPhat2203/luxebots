@@ -1,6 +1,7 @@
 import {
   Fragment,
   type DragEvent as ReactDragEvent,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -15,6 +16,7 @@ import {
 } from "react";
 import Icon from "./Icon";
 import {
+  beyond,
   close as closePane,
   even,
   flatten,
@@ -176,17 +178,46 @@ export default function PaneArea(p: {
   return (
     <div className="panes">
       <TreeView t={p.api.view.root} path={[]} c={c} />
-      <Kept slot={slot}>{p.body[KEPT]()}</Kept>
+      <Kept slot={slot} view={p.api.view}>
+        {p.body[KEPT]()}
+      </Kept>
       {p.children}
     </div>
   );
 }
 
-/** The kept pane's content, laid over `slot` (its position and size in the pane area, followed on every render and
- *  whenever the slot or the area changes size); hidden and inert while there is no slot. */
-function Kept(p: { slot: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+/** What the keyboard can reach. */
+const TABBABLE =
+  'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
+const tabbables = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLElement>(TABBABLE)).filter(
+    (e) =>
+      e.tabIndex >= 0 &&
+      !e.matches(":disabled") &&
+      !e.closest("[inert]") &&
+      e.getClientRects().length > 0 &&
+      getComputedStyle(e).visibility !== "hidden",
+  );
+
+/** The Tab key as it is held now: the direction a focus that arrives came from, or none (a click or a script moved it). */
+let tabKey: "none" | "fwd" | "back" = "none";
+
+/** Tab (or Shift+Tab) reached the slot: the focus goes on into the kept pane, to its first (last) tabbable element. */
+function enterKept() {
+  const host = document.getElementById("pkeep");
+  const mine = host ? tabbables(host) : [];
+  (tabKey === "back" ? mine.at(-1) : mine[0])?.focus();
+}
+
+/** The kept pane's content, laid over `slot` (its position and size in the pane area): placed when the slot or the layout
+ *  changes, and followed by a `ResizeObserver` when the slot or the area changes size; hidden and inert while there is
+ *  no slot. The content comes last in the page but is shown at the slot, so the keyboard follows the screen by hand: Tab
+ *  into the slot enters it (`enterKept`), and Tab past its last element (Shift+Tab before its first) goes to the element
+ *  beyond the slot (`beyond`). */
+function Kept(p: { slot: RefObject<HTMLDivElement | null>; view: Layout; children: ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   const watch = useRef<{ ro: ResizeObserver; on: Element | null } | null>(null);
+  const placed = useRef<{ slot: Element | null; view: Layout } | null>(null);
   const place = () => {
     const el = host.current;
     const area = el?.parentElement;
@@ -205,7 +236,11 @@ function Kept(p: { slot: RefObject<HTMLDivElement | null>; children: ReactNode }
   const latest = useRef(place);
   latest.current = place;
   useLayoutEffect(() => {
-    place();
+    const slot = p.slot.current;
+    if (placed.current?.slot !== slot || placed.current.view !== p.view) {
+      placed.current = { slot, view: p.view };
+      place();
+    }
     const area = host.current?.parentElement;
     if (!watch.current && area) {
       const ro = new ResizeObserver(() => latest.current());
@@ -213,15 +248,60 @@ function Kept(p: { slot: RefObject<HTMLDivElement | null>; children: ReactNode }
       watch.current = { ro, on: null };
     }
     const w = watch.current;
-    if (w && w.on !== p.slot.current) {
+    if (w && w.on !== slot) {
       if (w.on) w.ro.unobserve(w.on);
-      w.on = p.slot.current;
+      w.on = slot;
       if (w.on) w.ro.observe(w.on);
     }
   });
-  useEffect(() => () => watch.current?.ro.disconnect(), []);
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      tabKey = e.key !== "Tab" ? "none" : e.shiftKey ? "back" : "fwd";
+    };
+    const rest = () => {
+      tabKey = "none";
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", rest, true);
+    window.addEventListener("pointerdown", rest, true);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", rest, true);
+      window.removeEventListener("pointerdown", rest, true);
+      watch.current?.ro.disconnect();
+    };
+  }, []);
+  const leave = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const slot = p.slot.current;
+    if (e.key !== "Tab" || !slot) return;
+    const mine = tabbables(e.currentTarget);
+    if (document.activeElement !== (e.shiftKey ? mine[0] : mine.at(-1))) return;
+    const to = beyond(tabbables(document), slot, new Set(mine), e.shiftKey ? -1 : 1);
+    if (!to) return;
+    e.preventDefault();
+    to.focus();
+  };
+  // A Tab that reaches the content from outside by the page's own order (from the last element of the panes, before it
+  // in the page) is not the screen's order: it goes on past the content, wrapping to the first element of the page when
+  // nothing follows. The way in is the slot (`enterKept`, whose focus call comes from the slot).
+  const arrive = (e: ReactFocusEvent<HTMLDivElement>) => {
+    const from = e.relatedTarget;
+    if (tabKey === "none" || from === p.slot.current) return;
+    if (from instanceof Node && e.currentTarget.contains(from)) return;
+    const mine = tabbables(e.currentTarget);
+    const back = tabKey === "back";
+    const anchor = back ? mine[0] : mine.at(-1);
+    if (!anchor) return;
+    const order = tabbables(document);
+    const kept = new Set(mine);
+    (
+      beyond(order, anchor, kept, back ? -1 : 1) ??
+      (back ? undefined : order.find((x) => !kept.has(x)))
+    )?.focus();
+  };
   return (
-    <div className="pkeep" id="pkeep" ref={host}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only watches the Tab key and the focus of the elements inside it
+    <div className="pkeep" id="pkeep" ref={host} onKeyDown={leave} onFocus={arrive}>
       {p.children}
     </div>
   );
@@ -296,11 +376,20 @@ function Splitter(p: {
     const s = start.current;
     if (s) set(s.first + ((row ? e.clientX : e.clientY) - s.pos) / s.room);
   };
+  const { hold } = p.c.api;
   const up = () => {
+    if (!start.current) return; // released already (the pointer up, then the lost capture)
     start.current = null;
     setHeld(false);
-    p.c.api.hold(false);
+    hold(false);
   };
+  // a splitter that goes away mid-drag (the window turned narrow) must not leave the layout unsaved
+  useEffect(
+    () => () => {
+      if (start.current) hold(false);
+    },
+    [hold],
+  );
   return (
     // biome-ignore lint/a11y/useSemanticElements: a splitter is a focusable separator (the WAI-ARIA pattern); <hr> is not focusable
     <div
@@ -319,6 +408,7 @@ function Splitter(p: {
       onPointerMove={dragTo}
       onPointerUp={up}
       onPointerCancel={up}
+      onLostPointerCapture={up}
       onDoubleClick={() => p.c.api.edit((l) => even(l, p.path))}
     />
   );
@@ -378,7 +468,9 @@ function GroupView(p: { g: Group; c: Ctx }) {
         aria-labelledby={tabId(g.active)}
       >
         {g.active === KEPT ? (
-          <div className="pslot" ref={c.slot} aria-owns="pkeep" />
+          // biome-ignore lint/a11y/noStaticElementInteractions: the slot only hands the focus on to the kept pane's content
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a stop in the tab order that stands for the kept pane's content
+          <div className="pslot" ref={c.slot} tabIndex={0} onFocus={enterKept} aria-owns="pkeep" />
         ) : (
           c.body[g.active]()
         )}

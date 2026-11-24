@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   activate,
+  beyond,
   close,
   even,
   flatten,
@@ -384,4 +385,41 @@ test("test_a_pane_can_sit_in_a_default_group_behind_the_tab_that_is_shown", () =
   assert.deepEqual([...onScreen(l)].sort(), ["chat", "chats", "work"]); // Office is open but not on screen
   // a save of that layout comes back the same
   assert.deepEqual(parse(JSON.stringify(l)), l);
+});
+
+test("test_tab_leaving_the_kept_pane_goes_to_the_neighbours_of_its_slot_not_to_the_end_of_the_page", () => {
+  // the page in document order: the bar, the tree (Chats, the Chat tab with the slot, Work), then the kept content, then a sheet
+  const kept = ["head", "slip", "log", "composer"];
+  const order = [
+    "bar",
+    "chats",
+    "chatTab",
+    "chatMenu",
+    "slot",
+    "workTab",
+    "work",
+    ...kept,
+    "sheet",
+  ];
+  const set = new Set(kept);
+  assert.equal(beyond(order, "slot", set, 1), "workTab"); // Tab past the composer
+  assert.equal(beyond(order, "slot", set, -1), "chatMenu"); // Shift+Tab before the chat head
+  // Chat at the right edge: nothing follows its slot except its own content and the sheet
+  const right = [
+    "bar",
+    "chats",
+    "workTab",
+    "work",
+    "chatTab",
+    "chatMenu",
+    "slot",
+    ...kept,
+    "sheet",
+  ];
+  assert.equal(beyond(right, "slot", set, 1), "sheet");
+  assert.equal(beyond(right, "slot", set, -1), "chatMenu");
+  // Chat first on the screen: nothing before its slot
+  assert.equal(beyond(["slot", "x", ...kept], "slot", set, -1), undefined);
+  assert.equal(beyond(["slot", ...kept], "slot", set, 1), undefined);
+  assert.equal(beyond(["a", ...kept], "slot", set, 1), undefined); // no slot (Chat is away): nowhere to go
 });
