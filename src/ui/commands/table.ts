@@ -66,9 +66,9 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   [
     "/routine",
-    "[add <when> [model] <what> | cleanup <when> | report <when> [how to write it] | news <when>" +
-      " <topic> | memory <when> [model] | slack <id> <webhook url>|off | pause <id> | resume <id>" +
-      " | run <id> | rm <id>]",
+    "[add <when> [model] <what> | cleanup <when> [model] | report <when> [model] [how to write it]" +
+      " | news <when> [model] <topic> | memory <when> [model] | slack <id> <webhook url>|off" +
+      " | pause <id> | resume <id> | run <id> | rm <id>]",
     "scheduled read-only runs; <when>: daily HH:MM | weekly mon..sun HH:MM | every <N>m|h",
   ],
   [
