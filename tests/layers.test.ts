@@ -18,6 +18,8 @@ const LAYERS: Set<string>[] = [
     "proc",
     "flow",
     "widgets",
+    "oauth",
+    "mime",
   ]),
   new Set(["domain", "home", "users", "background", "checks", "auth", "shadow"]),
   new Set([
@@ -27,6 +29,7 @@ const LAYERS: Set<string>[] = [
     "browser",
     "memory",
     "graph",
+    "google",
     "uilog",
     "changes",
     "approvals",
