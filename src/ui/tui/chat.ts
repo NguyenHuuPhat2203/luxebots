@@ -5,15 +5,14 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
-import type { Readable, Writable } from "node:stream";
-import { setTimeout as sleep } from "node:timers/promises";
+import type { Writable } from "node:stream";
 import { errorText } from "../../compat.ts";
 import { asEffort, EFFORTS } from "../../domain.ts";
 import type { AskMsg, ChannelMsg, Chat } from "../../wire.ts";
 import { COMMANDS } from "../commands/table.ts";
 import { Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
 import { ApiError, type Client, type Stream } from "./client.ts";
-import { Screen, type Terminal } from "./screen.ts";
+import { Screen, type Terminal, type TerminalInput } from "./screen.ts";
 import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
 
 /** The commands only the terminal has; everything else typed with a `/` goes to the server. */
@@ -32,7 +31,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Ctrl+D", "leave, on an empty line"],
   ["Tab", "complete a / command or an @path"],
   ["Up, Down", "the messages sent before"],
-  ["1-9, y, n", "answer a waiting slip, on an empty line"],
+  ["1-9, y, n", "a line of only that answers a waiting slip (Enter)"],
 ];
 
 /** `3h ago`, from unix seconds. */
@@ -100,10 +99,10 @@ export class TuiChat {
       enter: (text) => this.enter(text, "steer"),
       altEnter: (text) => this.enter(text, "follow_up"),
       esc: () => this.esc(),
-      press: (ch) => this.press(ch),
       paste: (text) => this.paste(text),
       tab: () => void this.complete(),
       interrupt: () => this.interrupt(),
+      eof: () => this.eof(),
       end: () => this.exit?.(0),
     };
   }
@@ -207,8 +206,8 @@ export class TuiChat {
   private hint(ask: AskMsg): string {
     const n = verbs(ask).length;
     return ask.kind === "tool"
-      ? `1-${n} or y/n · Esc denies · or type a message to deny it and say why`
-      : `1-${n} or y/n · or type a reply`;
+      ? `1-${n} or y/n, then Enter · Esc denies at once · or type a message to deny it and say why`
+      : `1-${n} or y/n, then Enter · or type a reply`;
   }
 
   /** A slip as a frame: its text, the numbered choices, and the keys. */
@@ -270,25 +269,20 @@ export class TuiChat {
     this.sync();
   }
 
-  /** A digit, `y` or `n` on an empty input, while a slip waits. */
-  private press(ch: string): boolean {
-    const ask = this.slips[0];
-    if (ask === undefined || this.reason || this.draft.length > 0) return false;
+  /** What a line that is a digit, `y` or `n` and nothing else answers `ask` with; undefined for any other line. */
+  private verbOf(ask: AskMsg, line: string): Verb | undefined {
+    const word = line.trim().toLowerCase();
     const all = verbs(ask);
-    const verb = /^[1-9]$/.test(ch)
-      ? all[Number(ch) - 1]
-      : ch === "y"
-        ? all[0]
-        : ch === "n"
-          ? all.at(-1)
-          : undefined;
-    if (verb === undefined) return false;
+    if (/^[1-9]$/.test(word)) return all[Number(word) - 1];
+    return word === "y" ? all[0] : word === "n" ? all.at(-1) : undefined;
+  }
+
+  private choose(ask: AskMsg, verb: Verb): void {
     if (verb === "reject") {
       this.reason = ask;
       this.markNow();
       this.sync();
     } else void this.answer(ask, verb);
-    return true;
   }
 
   // ---- keys ------------------------------------------------------------------------------
@@ -330,6 +324,13 @@ export class TuiChat {
     }
   }
 
+  /** Ctrl+D on an empty input: leave, unless a message is half written. */
+  private eof(): void {
+    if (this.draft.length > 0)
+      this.note("a message is half written: Ctrl+C clears it, then Ctrl+D leaves");
+    else this.exit?.(0);
+  }
+
   /** A paste (or text given back): its lines go to the draft, the last one stays in the input. */
   private paste(text: string): void {
     const line = this.screen.line;
@@ -350,6 +351,12 @@ export class TuiChat {
       this.reason = null;
       this.markNow();
       void this.answer(ask, "reject", text.trim());
+      return;
+    }
+    const ask = this.slips[0];
+    const verb = ask && this.draft.length === 0 ? this.verbOf(ask, text) : undefined;
+    if (ask && verb) {
+      this.choose(ask, verb);
       return;
     }
     if (kind === "steer" && text.endsWith("\\")) {
@@ -592,24 +599,42 @@ export class TuiChat {
   async run(resume: boolean): Promise<number> {
     const done = Promise.withResolvers<number>();
     this.exit = done.resolve;
-    let target: string | null = null;
-    if (resume) {
-      target = (await this.earlier())[0]?.id ?? null;
-      if (target === null) this.note("no earlier terminal chat in this folder: a new one");
+    try {
+      let target: string | null = null;
+      if (resume) {
+        target = (await this.earlier())[0]?.id ?? null;
+        if (target === null) this.note("no earlier terminal chat in this folder: a new one");
+      }
+      await this.open(target);
+      this.stream = this.client.stream(
+        (m) => this.handle(m),
+        (again) => void this.resync(again),
+      );
+      await this.stream.ready; // a message sent now is heard: the stream is up
+      this.note(`luxebots · ${this.client.repo} · /keys lists the keys, /quit leaves`);
+      this.sync();
+      return await done.promise;
+    } finally {
+      this.stream?.close();
+      this.setBusy(false);
+      this.screen.close();
     }
-    await this.open(target);
-    this.stream = this.client.stream(
-      (m) => this.handle(m),
-      (again) => void this.resync(again),
-    );
-    await this.stream.ready; // a message sent now is heard: the stream is up
-    this.note(`luxebots · ${this.client.repo} · /keys lists the keys, /quit leaves`);
-    this.sync();
-    const code = await done.promise;
-    this.stream.close();
-    this.setBusy(false);
-    this.screen.close();
-    return code;
+  }
+
+  /** Print mode, the stream is up again: a turn that ended while it was down was not seen to end, so it fails. */
+  private async dropped(end: (code: number) => void): Promise<void> {
+    try {
+      const running = (await this.client.chats()).find((c) => c.id === this.chat)?.running;
+      if (this.turned && !running) {
+        this.screen.error(
+          "the connection dropped and the turn ended meanwhile: its end was not seen",
+        );
+        end(1);
+      }
+    } catch (e) {
+      this.fail(e);
+      end(1);
+    }
   }
 
   /**
@@ -621,19 +646,21 @@ export class TuiChat {
     this.quiet = true;
     const end = Promise.withResolvers<number>();
     this.over = end.resolve;
+    this.turned = !text.startsWith("/"); // a message makes a turn; a command may, and says so
     const stream = this.client.stream(
       (m) => this.handle(m),
-      () => {},
+      (again) => {
+        if (again) void this.dropped(end.resolve);
+      },
     );
     try {
       await stream.ready;
       await this.client.say(this.chat, text, { id: randomUUID(), kind: "steer", ...this.picked() });
-      // a command makes no turn: what it says is on the stream by the time the server has answered again
+      // a command makes no turn. What it says is on the stream by the time the server has answered
+      // twice more (a message sent earlier on another connection is read before a later answer)
+      await this.client.chats();
       const running = (await this.client.chats()).find((c) => c.id === this.chat)?.running;
-      if (!this.turned && !running) {
-        await sleep(100);
-        if (!this.turned) end.resolve(0);
-      }
+      if (!this.turned && !running) end.resolve(0);
       let code = await end.promise;
       this.flush();
       if (this.slips[0]?.kind === "tool") {
@@ -673,7 +700,7 @@ export class TuiChat {
 
 export interface RunOpts {
   client: Client;
-  input: Readable & { isTTY?: boolean };
+  input: TerminalInput;
   output: Terminal;
   err?: Writable;
   env: NodeJS.ProcessEnv;
@@ -692,10 +719,17 @@ export async function runChat(o: RunOpts): Promise<number> {
   const color = o.output.isTTY === true && !o.env.NO_COLOR;
   const screen = new Screen(o.input, o.output, { live, color, err: o.err });
   const chat = new TuiChat({ client: o.client, screen, model: o.model, effort: o.effort });
-  if (o.print !== undefined) return chat.once(o.print);
-  if (!live) {
-    screen.error('luxebots chat: needs a terminal; use -p "text" to send one message');
+  try {
+    if (o.print !== undefined) return await chat.once(o.print);
+    if (!live) {
+      screen.error('luxebots chat: needs a terminal; use -p "text" to send one message');
+      return 1;
+    }
+    return await chat.run(o.resume);
+  } catch (e) {
+    screen.error(`error: ${e instanceof ApiError ? e.message : errorText(e)}`);
     return 1;
+  } finally {
+    screen.close(); // the terminal is as it was, whatever happened
   }
-  return chat.run(o.resume);
 }

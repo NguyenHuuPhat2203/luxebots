@@ -27,13 +27,15 @@ export interface App {
  * `s` = the registry of projects and what they share (`compose` builds it). `editor` = the
  * endpoint VS Code talks to. `users` = a company server: every request carries a personal
  * key (null: a personal install, where every request is the owner's). `period` = seconds
- * between two rounds of the clock.
+ * between two rounds of the clock. `light`: nothing runs unasked (no picking up of cut-off
+ * work, no clock, no chat apps): the app of a terminal chat, which only answers requests.
  */
 export function createApp(
   s: Server,
   editor: EditorEndpoint,
   users: Users | null = null,
   period = CLOCK,
+  light = false,
 ): App {
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
@@ -44,6 +46,7 @@ export function createApp(
    * the inbox's fetch and the routines of every project, and the chat apps.
    */
   async function start(): Promise<void> {
+    if (light) return;
     await s.projects.openKnown();
 
     async function clock(signal: AbortSignal): Promise<void> {

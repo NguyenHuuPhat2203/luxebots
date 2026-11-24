@@ -5,7 +5,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AskMsg, AsksBody, ChannelMsg, Chat, StatusBody, StopBody } from "../../wire.ts";
-import { REPO_HEADER } from "../projects.ts";
+import { REPO_HEADER } from "../../wire.ts";
 
 /** The server answered, with what went wrong: its `error`, else its status. */
 export class ApiError extends Error {
@@ -101,8 +101,13 @@ export class Client {
     }).then((r) => this.read<T>(r));
   }
 
-  status(): Promise<StatusBody> {
-    return this.get("/api/status");
+  /** Who is there: the answer, or an error after 3 s (a port something holds without answering). */
+  async status(): Promise<StatusBody> {
+    const res = await fetch(`${this.url}/api/status`, {
+      headers: this.headers(),
+      signal: AbortSignal.timeout(3000),
+    });
+    return this.read(res);
   }
 
   async say(chat: string, text: string, how: Sending): Promise<void> {
@@ -134,22 +139,36 @@ export class Client {
   }
 
   /**
-   * The project's live messages. When the connection drops it is made again, and `up` is called
-   * each time the stream is up (`again`: not the first time), before any message of it: what
-   * was missed in between is for the caller to read again.
+   * The project's live messages. When the connection drops it is made again (the wait grows
+   * to 16 times `retryMs`), and `up` is called each time the stream is up (`again`: not the
+   * first time), before any message of it: what was missed in between is for the caller to
+   * read again. A 4xx at the first connect is no network trouble: `ready` rejects with why.
    */
   stream(onMsg: (msg: ChannelMsg) => void, up: (again: boolean) => void): Stream {
     const stop = new AbortController();
     const first = Promise.withResolvers<void>();
+    first.promise.catch(() => undefined); // a caller that never awaits it is not told off
     const run = async (): Promise<void> => {
       let seen = false;
+      let wait = this.retryMs;
       while (!stop.signal.aborted) {
         try {
           const res = await fetch(`${this.url}/api/stream`, {
             headers: this.headers(),
             signal: stop.signal,
           });
-          if (!res.ok || res.body === null) throw new ApiError(res.status, `HTTP ${res.status}`);
+          if (!res.ok || res.body === null) {
+            const refused = await this.read(res).then(
+              () => new ApiError(res.status, `HTTP ${res.status}`),
+              (e: unknown) => e,
+            );
+            if (!seen && res.status >= 400 && res.status < 500) {
+              first.reject(refused);
+              return;
+            }
+            throw refused;
+          }
+          wait = this.retryMs;
           first.resolve();
           up(seen);
           seen = true;
@@ -157,7 +176,8 @@ export class Client {
         } catch {
           if (stop.signal.aborted) return;
         }
-        await sleep(this.retryMs, undefined, { signal: stop.signal }).catch(() => undefined);
+        await sleep(wait, undefined, { signal: stop.signal }).catch(() => undefined);
+        wait = Math.min(wait * 2, this.retryMs * 16);
       }
     };
     void run();

@@ -8,11 +8,14 @@
  * given. Without a terminal (`live` off) there is no live area and no input: text is only written.
  */
 import readline from "node:readline";
-import { type Readable, Writable } from "node:stream";
+import { PassThrough, type Readable, Writable } from "node:stream";
 import { clip, type Look, MARK, paint } from "./style.ts";
 
 /** A stream that is a terminal when it has a width. */
 export type Terminal = Writable & { columns?: number; isTTY?: boolean };
+
+/** What the keys are read from: a terminal's input has a raw mode. */
+export type TerminalInput = Readable & { isTTY?: boolean; setRawMode?(mode: boolean): unknown };
 
 /** The line editor; its line and cursor are plain fields that are set to change the line (the types say read-only). */
 type Editor = readline.Interface & { line: string; cursor: number };
@@ -24,14 +27,14 @@ export interface Keys {
   /** Alt+Enter or Ctrl+Enter, with the line that was typed. */
   altEnter(text: string): void;
   esc(): void;
-  /** A single key typed on an empty input; true: taken, not typed. */
-  press(ch: string): boolean;
   /** Bracketed paste: all of it, line ends as `\n`. */
   paste(text: string): void;
   tab(): void;
   /** Ctrl+C. */
   interrupt(): void;
-  /** Ctrl+D on an empty line, or the input ended. */
+  /** Ctrl+D on an empty line. */
+  eof(): void;
+  /** The input ended. */
   end(): void;
 }
 
@@ -39,7 +42,7 @@ const NOTHING: Keys = {
   enter() {},
   altEnter() {},
   esc() {},
-  press: () => false,
+  eof() {},
   paste() {},
   tab() {},
   interrupt() {},
@@ -62,9 +65,6 @@ interface Key {
   meta?: boolean;
   shift?: boolean;
 }
-
-/** `readline`'s key handler: the one place a key can be taken before the line editor sees it. */
-type TtyWrite = (s: string | undefined, key: Key) => void;
 
 /** Where the line editor writes: nowhere, but it still reads the terminal's width from here. */
 class Sink extends Writable {
@@ -111,38 +111,50 @@ export class Screen {
   /** The text of a bracketed paste while it comes in. */
   private pasting: string | null = null;
   private returnAt = 0;
-  /** `insert` is typing for the chat: its text is not a key to take. */
-  private inserting = false;
+  private readonly source: TerminalInput;
 
-  constructor(input: Readable, output: Terminal, opts: ScreenOpts) {
+  constructor(input: TerminalInput, output: Terminal, opts: ScreenOpts) {
     this.look = { color: opts.color };
     this.live = opts.live;
     this.out = output;
     this.err = opts.err ?? output;
+    this.source = input;
     if (!opts.live) {
       this.rl = null;
       return;
     }
+    // The editor reads nothing itself: the keys are read here (`keypress` events of the input,
+    // the public route) and what the chat does not take is handed to it with `write`.
     const rl: Editor = readline.createInterface({
-      input,
+      input: new PassThrough(),
       output: new Sink(output),
       terminal: true,
       prompt: this.mark,
       escapeCodeTimeout: 40,
     });
     this.rl = rl;
-    const raw = rl as unknown as { _ttyWrite: TtyWrite };
-    const edit = raw._ttyWrite.bind(raw);
-    raw._ttyWrite = (s, key) => this.onKey(s, key ?? {}, edit);
-    rl.on("close", () => {
-      if (this.closed) return;
-      this.closed = true;
-      this.keys.end();
-    });
-    output.on("resize", () => this.draw("", this.rows()));
+    readline.emitKeypressEvents(input, rl);
+    input.on("keypress", this.onKeypress);
+    input.on("end", this.onEnd);
+    input.setRawMode?.(true);
+    input.resume();
+    output.on("resize", this.onResize);
+    process.once("exit", this.restore);
     this.out.write("\x1b[?2004h"); // bracketed paste: a paste comes as one piece
     this.out.write(this.area() + this.input());
   }
+
+  private readonly onKeypress = (s: string | undefined, key: Key | undefined): void =>
+    this.onKey(s, key ?? {});
+  private readonly onEnd = (): void => {
+    if (!this.closed) this.keys.end();
+  };
+  private readonly onResize = (): void => this.draw("", this.rows());
+  /** The process ends with the screen open: raw mode and bracketed paste do not outlive it. */
+  private readonly restore = (): void => {
+    this.out.write("\x1b[?2004l");
+    this.source.setRawMode?.(false);
+  };
 
   private get columns(): number {
     return this.out.columns || 80;
@@ -197,13 +209,13 @@ export class Screen {
   /** Whole lines of finished text. */
   print(text: string): void {
     const t = text.endsWith("\n") ? text : `${text}\n`;
-    if (this.rl === null) this.out.write(t);
+    if (this.rl === null || this.closed) this.out.write(t);
     else this.draw(t.replace(/\r?\n/g, NL), this.rows());
   }
 
   /** An error: in the scrollback in red, or on the error stream without a live area. */
   error(text: string): void {
-    if (this.rl === null) this.err.write(`${text}\n`);
+    if (this.rl === null || this.closed) this.err.write(`${text}\n`);
     else this.print(paint(this.look, "red", text));
   }
 
@@ -249,12 +261,7 @@ export class Screen {
   insert(text: string): void {
     if (this.rl === null) return;
     const rows = this.rows();
-    this.inserting = true;
-    try {
-      this.rl.write(text);
-    } finally {
-      this.inserting = false;
-    }
+    this.rl.write(text);
     this.redrawInput(rows);
   }
 
@@ -275,6 +282,12 @@ export class Screen {
   close(): void {
     if (this.rl === null || this.closed) return;
     this.closed = true;
+    process.off("exit", this.restore);
+    this.out.off("resize", this.onResize);
+    this.source.off("keypress", this.onKeypress);
+    this.source.off("end", this.onEnd);
+    this.source.setRawMode?.(false);
+    this.source.pause();
     this.out.write(`${up(this.rows() + this.above)}\r\x1b[J\x1b[?2004l`);
     this.rl.close();
   }
@@ -296,13 +309,13 @@ export class Screen {
   }
 
   /** A key the line editor handles (a letter, the cursor keys, delete): then the input is drawn again. */
-  private edit(s: string | undefined, key: Key, edit: TtyWrite): void {
+  private edit(s: string | undefined, key: Key): void {
     const rl = this.rl;
     if (rl === null) return;
     const rows = this.rows();
     const was = rl.line;
     const atEnd = rl.cursor === was.length;
-    edit(s, key);
+    rl.write(s, key);
     // one more letter at the end of a line that stays on its row: only that letter is written
     const typed = s !== undefined && !key.ctrl && !key.meta && rl.line === was + s && atEnd;
     const end = rl.getCursorPos();
@@ -310,11 +323,7 @@ export class Screen {
     else this.redrawInput(rows);
   }
 
-  private onKey(s: string | undefined, key: Key, edit: TtyWrite): void {
-    if (this.inserting) {
-      edit(s, key);
-      return;
-    }
+  private onKey(s: string | undefined, key: Key): void {
     if (this.pasting !== null) {
       if (key.name === "paste-end") {
         const text = this.pasting.replace(/\r\n?/g, "\n");
@@ -335,20 +344,11 @@ export class Screen {
       if (key.name === "enter" || key.meta) this.keys.altEnter(text);
       else this.keys.enter(text);
     } else if (key.ctrl && key.name === "c") this.keys.interrupt();
-    else if (key.ctrl && key.name === "d" && this.line === "") this.keys.end();
+    else if (key.ctrl && key.name === "d" && this.line === "") this.keys.eof();
     else if (key.ctrl && key.name === "l") this.draw("", this.rows());
     else if (key.name === "tab") this.keys.tab();
     else if (plain && (key.name === "up" || key.name === "down")) {
       this.recall(key.name === "up" ? -1 : 1);
-    } else if (
-      s !== undefined &&
-      plain &&
-      this.line === "" &&
-      [...s].length === 1 &&
-      s >= " " &&
-      this.keys.press(s)
-    ) {
-      // taken
-    } else this.edit(s, key, edit);
+    } else this.edit(s, key);
   }
 }

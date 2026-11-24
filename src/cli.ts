@@ -15,6 +15,7 @@ import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { timeout } from "./aio.ts";
 import { ClaudeAuth } from "./auth.ts";
@@ -29,6 +30,7 @@ import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
 import { DiscordChat } from "./ui/discord_chat.ts";
 import { EditorEndpoint } from "./ui/editor_chat.ts";
 import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
+import { dropHeld, type Held, holder, liveHeld, writeHeld } from "./ui/held.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
@@ -36,7 +38,7 @@ import { SlackChat } from "./ui/slack_chat.ts";
 import { TelegramChat } from "./ui/telegram_chat.ts";
 import { runChat } from "./ui/tui/chat.ts";
 import { ApiError, Client } from "./ui/tui/client.ts";
-import type { Terminal } from "./ui/tui/screen.ts";
+import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
 import { Users } from "./users.ts";
 
 const USAGE =
@@ -75,7 +77,11 @@ interface Parts {
  * Two cycles stay as closures: the mailbox and the hub reach the projects, and the
  * projects reach the editor endpoint, only once they are called.
  */
-export function compose(parts: Parts, period?: number): { app: App; projects: Projects } {
+export function compose(
+  parts: Parts,
+  period?: number,
+  light = false,
+): { app: App; projects: Projects } {
   const { auth, brain, users, personal, editorTools } = parts;
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
   let projects: Projects;
@@ -100,7 +106,7 @@ export function compose(parts: Parts, period?: number): { app: App; projects: Pr
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const app = createApp({ projects, auth, inbox, apps, nothing }, editor, users, period);
+  const app = createApp({ projects, auth, inbox, apps, nothing }, editor, users, period, light);
   return { app, projects };
 }
 
@@ -121,7 +127,7 @@ export function editorToolsOf(value: string | undefined): EditorTools | undefine
 }
 
 /** The real identity, brain, mailbox and bots of `luxebots` (`serve`: a company server). */
-function realParts(serve: boolean, users: Users): Parts {
+function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
   const editorTools = editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS); // read once, for every request; compose defaults it
   const root = home();
   const auth = new ClaudeAuth(path.join(root, "claude"));
@@ -131,9 +137,19 @@ function realParts(serve: boolean, users: Users): Parts {
     const brain = new WithCodex(new ClaudeBrain({ env: auth.env, disk: false, ledger }), null);
     return { auth, brain, users, personal: null, editorTools };
   }
+  const brain = new WithCodex(new ClaudeBrain({ env: auth.env, ledger }), new CodexBrain());
+  if (chatRepo !== undefined) {
+    // a terminal chat's app: the folder it runs in, and no mailbox or chat app
+    return {
+      auth,
+      brain,
+      users: null,
+      personal: { repo: chatRepo, inbox: null, bots: null },
+      editorTools,
+    };
+  }
   const repo = path.join(process.cwd(), "workspaces");
   mkdirSync(repo, { recursive: true });
-  const brain = new WithCodex(new ClaudeBrain({ env: auth.env, ledger }), new CodexBrain());
   // another app is one more bridge in this list
   const bots = (hub: Hub) => [
     new TelegramChat(root, hub),
@@ -177,8 +193,14 @@ function runUser(
   }
 }
 
-/** Start the app's lifespan and listen on `port` (it rejects when the port is taken). */
-async function bind(app: App, port: number): Promise<Server> {
+/** The port the server listens on unless told otherwise. */
+const DEFAULT_PORT = 8765;
+
+/**
+ * Start the app's lifespan and listen on `port` (it rejects when the port is taken). Once it
+ * listens, the home's record says this process holds the app, until the server closes.
+ */
+async function bind(app: App, port: number, kind: Held["kind"]): Promise<Server> {
   await app.start();
   const server = createServer(app.handler);
   const listening = Promise.withResolvers<void>();
@@ -188,38 +210,64 @@ async function bind(app: App, port: number): Promise<Server> {
     await app.stop();
     throw e;
   });
+  const at = server.address();
+  const { pid } = process;
+  const drop = () => dropHeld(pid);
+  writeHeld({ pid, port: typeof at === "object" && at ? at.port : port, kind });
+  process.once("exit", drop);
+  server.once("close", () => {
+    process.off("exit", drop);
+    drop();
+  });
   return server;
 }
 
-/** `bind`, and SIGINT and SIGTERM stop both and end the process. */
-async function listen(app: App, port: number): Promise<Server> {
-  const server = await bind(app, port);
+/**
+ * On SIGINT, SIGTERM and SIGHUP: run `stop`, then end the process with `code`. Answers the
+ * function that takes the handlers off. exit() runs the SDK's exit handler, which kills its child
+ * `claude` processes.
+ */
+function onSignals(stop: () => Promise<void>, code: number): () => void {
   let leaving = false;
   const leave = () => {
     if (leaving) return;
     leaving = true;
-    // exit() runs the SDK's exit handler, which kills its child `claude` processes
-    void shutdown(server, () => app.stop()).then(() => process.exit(0));
+    void stop().then(() => process.exit(code));
   };
-  process.on("SIGINT", leave);
-  process.on("SIGTERM", leave);
+  const names = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const name of names) process.on(name, leave);
+  return () => {
+    for (const name of names) process.off(name, leave);
+  };
+}
+
+/** `bind` as the server, and the signals stop both and end the process. */
+async function listen(app: App, port: number): Promise<Server> {
+  const server = await bind(app, port, "server");
+  onSignals(async () => {
+    await shutdown(server, () => app.stop());
+    dropHeld(process.pid);
+  }, 0);
   return server;
 }
 
-/** What `luxebots chat` talks through: a terminal, and the app to build when nothing answers on the port. */
+/** What `luxebots chat` talks through: a terminal, and the app to build when nothing answers. */
 export interface ChatDeps {
-  input: Readable & { isTTY?: boolean };
+  input: TerminalInput;
   output: Terminal;
   err: Writable;
   env: NodeJS.ProcessEnv;
   /** the folder the chat works in */
   cwd: string;
-  /** builds the personal app: the real one, or a test's */
+  /** builds the app this process runs when no one does: the real light one, or a test's */
   build: () => App;
+  /** the port to use when none is named and the home's record has no live app (default 8765) */
+  fallbackPort?: number;
 }
 
 export interface ChatArgs {
-  port: number;
+  /** the port to use; undefined: where the home's record says the app is, else the default */
+  port?: number;
   resume: boolean;
   model?: string;
   effort?: string;
@@ -227,44 +275,83 @@ export interface ChatArgs {
   print?: string;
 }
 
+/** Whether luxebots is on `port`: null when it is; else why not (an `ApiError`: something answers; any other error: nothing does). */
+async function look(port: number, repo: string): Promise<unknown> {
+  try {
+    const status = await new Client(`http://127.0.0.1:${port}`, repo).status();
+    return typeof status?.repo === "string" ? null : new ApiError(0, "not luxebots");
+  } catch (e) {
+    return e;
+  }
+}
+
 /**
- * `luxebots chat`: a terminal chat on the server at `port`. Nothing answers there: this process
- * builds the personal app and listens on it, and stops it on exit. A company server (401) is
- * not supported: a terminal has no personal key to send. Its exit code.
+ * The port to go to when the one this chat could not listen on is taken: the live record's (a
+ * chat that started at the same moment, or the server), or `port` itself when luxebots answers
+ * there (a server older than the record). Null: it is taken by something else.
+ */
+async function rival(port: number, named: boolean, repo: string): Promise<number | null> {
+  const end = Date.now() + 3000;
+  do {
+    const held = named ? null : await liveHeld();
+    if (held) return held.port;
+    const seen = await look(port, repo);
+    if (seen === null) return port;
+    if (seen instanceof ApiError) return null;
+    await sleep(100);
+  } while (Date.now() < end);
+  return null;
+}
+
+/**
+ * `luxebots chat`: a terminal chat on the app of this home. Without a port it goes where the
+ * home's record says the app runs; with none live, or when nothing answers on the port, this
+ * process builds the light app and listens on it (and records it), and stops it on exit. A
+ * company server (401) is not supported: a terminal has no personal key to send. Its exit code.
  */
 export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
-  const client = new Client(`http://127.0.0.1:${a.port}`, resolveReal(d.cwd));
+  const repo = resolveReal(d.cwd);
+  let port = a.port ?? (await liveHeld())?.port ?? d.fallbackPort ?? DEFAULT_PORT;
+  let found = await look(port, repo);
   let own: { app: App; server: Server } | null = null;
-  try {
-    const status = await client.status();
-    if (typeof status?.repo !== "string") throw new ApiError(0, "not luxebots");
-  } catch (e) {
-    if (e instanceof ApiError) {
-      d.err.write(
-        e.status === 401
-          ? `luxebots chat: port ${a.port} is a company server, which is not supported yet\n`
-          : `luxebots chat: port ${a.port} is not a luxebots server (${e.message})\n`,
-      );
-      return 1;
-    }
+  if (found !== null && !(found instanceof ApiError)) {
     // nothing answers: this process is the server
     const app = d.build();
     try {
-      own = { app, server: await bind(app, a.port) };
+      own = { app, server: await bind(app, port, "chat") };
+      found = null;
+      d.err.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
     } catch (err) {
-      d.err.write(`luxebots chat: cannot listen on port ${a.port}: ${errorText(err)}\n`);
-      return 1;
+      // another chat may have started at the same moment, or an older server holds the port
+      const other = await rival(port, a.port !== undefined, repo);
+      if (other === null) {
+        d.err.write(`luxebots chat: cannot listen on port ${port}: ${errorText(err)}\n`);
+        return 1;
+      }
+      port = other;
+      found = await look(port, repo);
     }
-    d.err.write(`luxebots chat: nothing answered on port ${a.port}: the app runs here\n`);
+  }
+  if (found !== null) {
+    d.err.write(
+      found instanceof ApiError && found.status === 401
+        ? `luxebots chat: port ${port} is a company server, which is not supported yet\n`
+        : found instanceof ApiError
+          ? `luxebots chat: port ${port} is not a luxebots server (${found.message})\n`
+          : `luxebots chat: cannot reach port ${port}: ${errorText(found)}\n`,
+    );
+    return 1;
   }
   const mine = own;
-  const stopServer = () =>
-    mine ? shutdown(mine.server, () => mine.app.stop()) : Promise.resolve();
-  const leave = () => void stopServer().then(() => process.exit(130));
-  process.once("SIGINT", leave);
+  const stopServer = async () => {
+    if (!mine) return;
+    await shutdown(mine.server, () => mine.app.stop());
+    dropHeld(process.pid); // not left to the close event, which comes later
+  };
+  const offSignals = onSignals(stopServer, 130);
   try {
     return await runChat({
-      client,
+      client: new Client(`http://127.0.0.1:${port}`, repo),
       input: d.input,
       output: d.output,
       err: d.err,
@@ -275,9 +362,15 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
       print: a.print,
     });
   } finally {
-    process.off("SIGINT", leave);
+    offSignals();
     await stopServer();
   }
+}
+
+/** The app a terminal chat runs when none runs: the light one, over the folder the chat works in. */
+export function chatApp(cwd: string): { app: App; projects: Projects } {
+  const users = new Users(path.join(home(), "users.json"));
+  return compose(realParts(false, users, cwd), undefined, true);
 }
 
 /** All of `stream`, as text. */
@@ -308,7 +401,7 @@ async function run(argv: string[]): Promise<number> {
       `argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user', 'chat')`,
     );
   }
-  const port = values.port === undefined ? 8765 : Number(values.port);
+  const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
   if (!Number.isInteger(port)) {
     throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
   }
@@ -323,7 +416,7 @@ async function run(argv: string[]): Promise<number> {
     }
     return chat(
       {
-        port,
+        port: values.port === undefined ? undefined : port,
         resume: values.continue,
         model: values.model,
         effort,
@@ -335,7 +428,7 @@ async function run(argv: string[]): Promise<number> {
         err: process.stderr,
         env: process.env,
         cwd: process.cwd(),
-        build: () => compose(realParts(false, new Users(path.join(home(), "users.json")))).app,
+        build: () => chatApp(process.cwd()).app,
       },
     );
   }
@@ -347,6 +440,11 @@ async function run(argv: string[]): Promise<number> {
   }
   if (cmd === "serve" && users.all().length === 0) {
     throw new UsageError("no users yet: luxebots user add <name> --admin");
+  }
+  const held = await liveHeld();
+  if (held) {
+    console.error(`luxebots: this home is already served by ${holder(held)}`);
+    return 1;
   }
   const parts = realParts(cmd === "serve", users);
   const { app } = compose(parts);

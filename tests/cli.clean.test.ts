@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { mock, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brain.ts";
-import { type ChatArgs, chat, editorToolsOf, main } from "../src/cli.ts";
+import { type ChatArgs, chat, chatApp, editorToolsOf, main } from "../src/cli.ts";
+import { resolveReal } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
-import { home } from "../src/home.ts";
+import { home, projectDir } from "../src/home.ts";
 import { IT } from "../src/roster.ts";
+import { dropHeld, readHeld, writeHeld } from "../src/ui/held.ts";
 import type { App } from "../src/ui/server.ts";
 import { Users } from "../src/users.ts";
 import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
+import { Keyboard, Term } from "./tui_term.ts";
 
 /** What `main` printed (stdout, stderr) and the exit code it answered, with the console held. */
 async function run(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
@@ -121,13 +126,26 @@ async function freePort(): Promise<number> {
 }
 
 /** `chat` in print mode on streams that are written to a string; `build` makes the app when nothing answers. */
-async function printChat(port: number, build: () => App, args: Partial<ChatArgs> = {}) {
+async function printChat(
+  port: number | undefined,
+  build: () => App,
+  args: Partial<ChatArgs> = {},
+  fallbackPort?: number,
+) {
   const seen = { out: "", err: "" };
   const out = new PassThrough().on("data", (d) => (seen.out += d));
   const err = new PassThrough().on("data", (d) => (seen.err += d));
   const code = await chat(
     { port, resume: false, print: "hello", ...args },
-    { input: new PassThrough(), output: out, err, env: {}, cwd: tmpDir(), build },
+    {
+      input: new PassThrough(),
+      output: out,
+      err,
+      env: {},
+      cwd: tmpDir(),
+      build,
+      fallbackPort: fallbackPort ?? (port === undefined ? await freePort() : undefined),
+    },
   );
   return { code, ...seen };
 }
@@ -205,7 +223,10 @@ test("test_chat_refuses_a_port_where_something_else_answers", async () => {
 
 test("test_chat_says_when_it_cannot_listen_on_the_port_it_found_free", async () => {
   const port = await freePort();
-  const busy = createServer();
+  const busy = createServer((_req, res) => {
+    res.writeHead(404);
+    res.end("no");
+  });
   const r = await printChat(port, () => {
     // the port is taken between the probe and the listen
     busy.listen(port, "127.0.0.1");
@@ -214,4 +235,141 @@ test("test_chat_says_when_it_cannot_listen_on_the_port_it_found_free", async () 
   busy.close();
   assert.equal(r.code, 1);
   assert.match(r.err, /cannot listen on port/);
+});
+
+// ---- one app per home ----------------------------------------------------------------------
+
+test("test_chat_without_a_port_goes_where_the_homes_record_says_on_any_port_and_builds_nothing", async () => {
+  const { app } = personalApp(tmpDir(), reply("from the server on its own port"));
+  const server = await startServer(app);
+  try {
+    const port = Number(new URL(server.url).port);
+    writeHeld({ pid: process.pid, port, kind: "server" });
+    const r = await printChat(undefined, () => assert.fail("it builds nothing"));
+    assert.equal(r.code, 0);
+    assert.match(r.out, /from the server on its own port/);
+    assert.deepEqual(readHeld(), { pid: process.pid, port, kind: "server" }); // not its record: left alone
+  } finally {
+    dropHeld(process.pid);
+    await server.close();
+  }
+});
+
+test("test_a_record_nothing_answers_for_is_replaced_by_the_chat_that_builds_its_own_app_and_gone_after", async () => {
+  const stale = await freePort();
+  writeHeld({ pid: 2_000_000, port: stale, kind: "server" });
+  const own = await freePort();
+  const r = await printChat(
+    undefined,
+    () => personalApp(tmpDir(), reply("from its own app")).app,
+    {},
+    own,
+  );
+  assert.equal(r.code, 0);
+  assert.match(r.out, /from its own app/);
+  assert.match(r.err, new RegExp(`nothing answered on port ${own}`));
+  assert.equal(readHeld(), null); // gone with the app
+});
+
+test("test_a_chat_records_itself_while_it_runs_a_second_chat_goes_to_it_and_the_record_is_gone_after_quit", async () => {
+  const own = await freePort();
+  const out = new Term(60, 12);
+  const kb = new Keyboard();
+  let built = 0;
+  const first = chat(
+    { resume: false },
+    {
+      input: kb,
+      output: out,
+      err: new PassThrough(),
+      env: { TERM: "xterm" },
+      cwd: tmpDir(),
+      fallbackPort: own,
+      build: () => {
+        built++;
+        return personalApp(tmpDir(), reply("said to the second chat")).app;
+      },
+    },
+  );
+  for (let i = 0; i < 500 && !out.lines().join("\n").includes("/quit leaves"); i++) await sleep(10);
+  assert.deepEqual(readHeld(), { pid: process.pid, port: own, kind: "chat" });
+  const second = await printChat(undefined, () => assert.fail("it builds nothing"));
+  assert.equal(second.code, 0);
+  assert.match(second.out, /said to the second chat/);
+  assert.equal(built, 1);
+  await kb.type("/quit\r");
+  assert.equal(await first, 0);
+  assert.equal(readHeld(), null);
+});
+
+test("test_a_chat_that_loses_the_race_for_the_port_connects_to_the_one_that_won", async () => {
+  const port = await freePort();
+  const winner = createServer(personalApp(tmpDir(), reply("from the winner")).app.handler);
+  try {
+    const r = await printChat(
+      undefined,
+      () => {
+        // the other chat listens, and records itself, between this one's look and its listen
+        winner.listen(port, "127.0.0.1");
+        writeHeld({ pid: 777, port, kind: "chat" });
+        return personalApp(tmpDir(), new FakeBrain()).app;
+      },
+      {},
+      port,
+    );
+    assert.equal(r.code, 0);
+    assert.match(r.out, /from the winner/);
+  } finally {
+    dropHeld(777);
+    winner.closeAllConnections();
+    winner.close();
+  }
+});
+
+test("test_the_default_command_and_serve_refuse_to_start_beside_a_live_record_and_name_what_holds_it", async () => {
+  const { app } = personalApp(tmpDir(), new FakeBrain());
+  const server = await startServer(app);
+  try {
+    const port = Number(new URL(server.url).port);
+    writeHeld({ pid: 4242, port, kind: "chat" });
+    const said = new RegExp(`already served by a terminal chat \\(pid 4242\\) on port ${port}`);
+    const plain = await run("--port", "0");
+    assert.equal(plain.code, 1);
+    assert.match(plain.err, said);
+    await run("user", "add", "alice", "--admin");
+    const serving = await run("serve", "--port", "0");
+    assert.equal(serving.code, 1);
+    assert.match(serving.err, said);
+  } finally {
+    dropHeld(4242);
+    await server.close();
+  }
+});
+
+test("test_the_light_app_of_a_chat_works_in_its_folder_makes_no_workspaces_folder_and_picks_up_nothing", async () => {
+  const cwd = tmpDir();
+  const elsewhere = path.join(tmpDir(), "known");
+  mkdirSync(elsewhere);
+  mkdirSync(projectDir(elsewhere), { recursive: true });
+  writeFileSync(path.join(projectDir(elsewhere), "repo.txt"), elsewhere); // a project the home knows
+  const before = process.cwd();
+  process.chdir(tmpDir());
+  try {
+    const light = chatApp(cwd);
+    await light.app.start();
+    assert.deepEqual(
+      light.projects.all().map((p) => p.repo),
+      [resolveReal(cwd)], // its folder, and not the known one
+    );
+    assert.ok(!existsSync(path.join(process.cwd(), "workspaces")));
+    assert.ok(!existsSync(path.join(cwd, "workspaces")));
+    await light.app.stop();
+    // the same home with the default app does pick the known project up
+    const full = personalApp(tmpDir(), new FakeBrain());
+    await full.app.start();
+    assert.equal(full.projects.all().length, 3); // its own, the known one, and the chat's folder
+    await full.app.stop();
+  } finally {
+    process.chdir(before);
+  }
 });

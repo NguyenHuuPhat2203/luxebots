@@ -18,6 +18,7 @@ import type { Projects } from "../src/ui/projects.ts";
 import { runChat } from "../src/ui/tui/chat.ts";
 import { Client } from "../src/ui/tui/client.ts";
 import { Screen } from "../src/ui/tui/screen.ts";
+import { width } from "../src/ui/tui/style.ts";
 import { Users } from "../src/users.ts";
 import type { AskMsg, StatusBody } from "../src/wire.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
@@ -351,7 +352,7 @@ test("test_a_tool_slip_is_a_frame_with_numbered_choices_and_a_digit_answers_it",
     assert.match(frame, /│ .*npm test/);
     assert.match(frame, /1 Approve {3}2 Approve Bash for this chat {3}3 Deny/);
     assert.match(frame, /needs you: Allow Bash\? · 1-3 or y\/n/); // the status row says it too
-    await t.type("1");
+    await t.say("1");
     await t.until("it ran", () => t.screen().includes("ran npm test"));
     assert.equal(t.project.lobby.asks().length, 0);
     assert.doesNotMatch(t.screen(), /needs you/);
@@ -368,7 +369,7 @@ test("test_n_denies_a_tool_call_and_the_model_reads_the_denial_and_esc_denies_to
   try {
     await t.say("first");
     await t.until("a slip", () => t.screen().includes("needs you"));
-    await t.type("n");
+    await t.say("n");
     await t.until("denied", () => t.screen().includes("denied: "));
     await t.idle();
     await t.say("second");
@@ -389,7 +390,7 @@ test("test_approving_for_the_chat_lets_the_next_call_through_without_a_slip", as
   try {
     await t.say("first");
     await t.until("a slip", () => t.screen().includes("needs you"));
-    await t.type("2");
+    await t.say("2");
     await t.until("it ran", () => t.screen().includes("ran npm test"));
     await t.idle();
     await t.say("second");
@@ -400,18 +401,31 @@ test("test_approving_for_the_chat_lets_the_next_call_through_without_a_slip", as
   }
 });
 
-test("test_a_digit_is_text_when_the_input_is_not_empty_and_y_answers_only_on_an_empty_one", async () => {
+test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_only_a_line_of_one_of_them_answers", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const t = await rig(brain, { approval: "write" });
+  const t = await rig(brain, { approval: "write", columns: 120 });
   try {
     await t.say("run it");
     await t.until("a slip", () => t.screen().includes("needs you"));
-    await t.type("a1"); // not empty: typed
-    assert.equal(t.out.lines().at(-1), "> a1");
-    assert.equal(t.project.lobby.asks().length, 1);
-    await t.type("\x7f\x7f"); // empty again
-    await t.type("y");
+    await t.type("yes but run lint first"); // not one key: typed
+    assert.equal(t.out.lines().at(-1), "> yes but run lint first");
+    assert.equal(t.project.lobby.asks().length, 1); // nothing was approved at the y
+    await t.kb.enter(); // a reply: the call is denied, and the text goes to the developer
+    await t.until("denied with the text", () =>
+      t.screen().includes("denied: the human sent a message instead: yes but run lint first"),
+    );
+    assert.ok(!t.screen().includes("ran npm test"));
+    await t.until("the text became a turn of its own", () => t.screen().includes("Hello world"));
+    await t.idle();
+    await t.say("run it");
+    await t.until("a slip again", () => t.screen().includes("needs you"));
+    await t.say("3"); // a line of only a digit: the third choice, Deny
+    await t.until("denied by the digit", () => t.screen().match(/denied: /g)?.length === 2);
+    await t.idle();
+    await t.say("run it");
+    await t.until("a third slip", () => t.screen().includes("needs you"));
+    await t.say("Y"); // a line of only y: Approve
     await t.until("it ran", () => t.screen().includes("ran npm test"));
   } finally {
     await t.finish();
@@ -453,13 +467,13 @@ test("test_reject_asks_for_a_reason_at_its_own_prompt_and_sends_it_and_esc_cance
     await t.say("go");
     await t.until("the change slip", () => t.screen().includes("needs you: Change #1"));
     assert.match(t.screen(), /1 Approve {3}2 Reject/);
-    await t.type("2");
+    await t.say("2");
     await t.until("the reason prompt", () => t.out.lines().at(-1) === "reject>");
     assert.match(t.screen(), /reject: say what to change/);
     await t.kb.esc(); // never mind
     await t.until("back to the prompt", () => t.out.lines().at(-1) === ">");
     assert.equal(project.lobby.asks().length, 1); // still waiting
-    await t.type("n"); // reject again
+    await t.say("n"); // reject again
     await t.until("the reason prompt again", () => t.out.lines().at(-1) === "reject>");
     await t.say("make it smaller");
     await t.until("sent back", () =>
@@ -481,7 +495,7 @@ test("test_approving_a_change_by_key_keeps_it", async () => {
     brain.script = { "a.txt": "x\n" };
     await t.say("go");
     await t.until("the change slip", () => t.screen().includes("needs you: Change #1"));
-    await t.type("y");
+    await t.say("y");
     await t.until("kept", () => t.screen().includes("change #1 approved"));
     assert.equal(project.lobby.asks().length, 0);
   } finally {
@@ -799,9 +813,16 @@ async function flaky(brain: Brain) {
   mkdirSync(repo, { recursive: true });
   const { app, project, projects } = personalApp(dir, brain, { repo });
   project.settings.setApproval("write");
-  const gate = { refuse: false };
+  const gate = { refuse: false, failing: new Map<string, number>() };
   const http = createServer((req, res) => {
-    if (gate.refuse && req.url === "/api/stream") {
+    const url = req.url ?? "";
+    const failing = [...gate.failing].find(([prefix]) => url.startsWith(prefix));
+    if (failing) {
+      res.writeHead(failing[1], { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: `refused with ${failing[1]}` }));
+      return;
+    }
+    if (gate.refuse && url === "/api/stream") {
       res.writeHead(503);
       res.end();
       return;
@@ -821,6 +842,10 @@ async function flaky(brain: Brain) {
         http.closeAllConnections();
         http.close();
       },
+    },
+    /** the server answers `status` (with an error body) to every call that starts with `url` */
+    fail(url: string, status: number) {
+      gate.failing.set(url, status);
     },
     drop() {
       gate.refuse = true;
@@ -857,7 +882,7 @@ test("test_a_dropped_stream_comes_back_and_a_slip_that_came_up_meanwhile_is_not_
       t.screen().includes("needs you: Allow Bash?"),
     );
     assert.match(t.screen(), /reconnected/);
-    await t.type("1");
+    await t.say("1");
     await t.until("it ran", () => t.screen().includes("ran npm test"));
   } finally {
     await t.close();
@@ -1086,7 +1111,7 @@ test("test_no_color_prints_no_escape_code_but_the_cursor_ones_and_colour_is_gold
   try {
     await plain.say("run it");
     await plain.until("the slip", () => plain.screen().includes("needs you"));
-    await plain.type("1");
+    await plain.say("1");
     await plain.until("it ran", () => plain.screen().includes("ran npm test"));
     assert.deepEqual(sgrCodes(plain.out.raw), []); // no colour, no style
     assert.ok(escapes(plain.out.raw).some((e) => /^\d*[AGJ]/.test(e))); // but it is still a terminal
@@ -1344,4 +1369,176 @@ test("test_a_slip_is_a_waiting_ask_with_its_kind_and_the_stream_carries_it_to_a_
     stream.close();
     await server.close();
   }
+});
+
+// ---- fix round 1 --------------------------------------------------------------------------
+
+/** `runChat` in print mode against `url`: what it wrote, what it said on the error stream, its code. */
+async function printVia(server: Server, text: string) {
+  const out = new PassThrough();
+  const err = new PassThrough();
+  let stdout = "";
+  let stderr = "";
+  out.on("data", (d) => (stdout += d));
+  err.on("data", (d) => (stderr += d));
+  const code = await runChat({
+    client: new Client(server.url, server.repo, 20),
+    input: new PassThrough(),
+    output: out,
+    err,
+    env: {},
+    resume: false,
+    print: text,
+  });
+  return { code, stdout, stderr };
+}
+
+test("test_a_failing_first_read_leaves_the_terminal_as_it_was_and_the_input_released", async () => {
+  const { server, fail } = await flaky(new Dev());
+  fail("/api/chats", 500);
+  const out = new Term(60, 12);
+  const kb = new Keyboard();
+  try {
+    const code = await runChat({
+      client: new Client(server.url, server.repo, 20),
+      input: kb,
+      output: out,
+      env: { TERM: "xterm" },
+      resume: true,
+    });
+    assert.equal(code, 1);
+    assert.ok(out.raw.lastIndexOf("\x1b[?2004l") > out.raw.indexOf("\x1b[?2004h")); // paste mode off again
+    assert.match(out.lines().join("\n"), /error: refused with 500/);
+    assert.ok(kb.isPaused(), "the input is let go");
+    assert.equal(kb.listenerCount("keypress"), 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_stream_the_server_refuses_ends_the_chat_with_the_reason_instead_of_waiting_for_ever", async () => {
+  const { server, fail } = await flaky(new Dev());
+  fail("/api/stream", 403);
+  try {
+    const r = await printVia(server, "hello");
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /error: refused with 403/);
+    const out = new Term(60, 12);
+    const code = await runChat({
+      client: new Client(server.url, server.repo, 20),
+      input: new Keyboard(),
+      output: out,
+      env: { TERM: "xterm" },
+      resume: false,
+    });
+    assert.equal(code, 1);
+    assert.match(out.lines().join("\n"), /error: refused with 403/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_print_mode_that_loses_the_stream_mid_turn_reconnects_and_sees_the_turn_end", async () => {
+  const brain = new Dev();
+  const release = Promise.withResolvers<void>();
+  const began = new Event();
+  brain.acts.set("work", async (_r, say) => {
+    say("working\n");
+    began.set();
+    await release.promise;
+    say("finished\n");
+    return "ok";
+  });
+  const { server, drop, heal } = await flaky(brain);
+  try {
+    const run = printVia(server, "work");
+    await began.wait();
+    drop();
+    heal();
+    await sleep(200); // back on the stream
+    release.resolve();
+    const r = await run;
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /finished/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_print_mode_whose_turn_ends_while_the_stream_is_down_fails_with_a_reason_and_does_not_hang", async () => {
+  const brain = new Dev();
+  const release = Promise.withResolvers<void>();
+  const began = new Event();
+  brain.acts.set("work", async (_r, say) => {
+    say("working\n");
+    began.set();
+    await release.promise;
+    return "ok";
+  });
+  const { server, drop, heal } = await flaky(brain);
+  try {
+    const run = printVia(server, "work");
+    await began.wait();
+    drop();
+    release.resolve();
+    await until(() => !server.project.lobby.running(server.project.log.chats([])[0].id));
+    heal();
+    const r = await run;
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /the turn ended meanwhile: its end was not seen/);
+  } finally {
+    await server.close();
+  }
+});
+
+/** Wait for `cond` (the server's side of a test). */
+async function until(cond: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !cond(); i++) await sleep(10);
+  assert.ok(cond());
+}
+
+test("test_ctrl_d_with_a_half_written_message_does_not_leave_and_lose_it_and_leaves_once_it_is_cleared", async () => {
+  const server = await serverOf(new Dev());
+  const t = await open(server, new Dev());
+  try {
+    await t.kb.paste("one\ntwo\n"); // two lines waiting, the input empty
+    await t.type("\x04");
+    await t.until("the word on it", () => t.screen().includes("a message is half written"));
+    assert.match(t.screen(), /│ one\n│ two/); // still there
+    assert.equal(await Promise.race([t.done, sleep(100)]), undefined); // the chat did not end
+    await t.type("\x03"); // clears it
+    await t.type("\x04");
+    assert.equal(await t.done, 0);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_status_of_wide_text_is_cut_by_terminal_cells_so_the_rows_above_the_input_stay_as_counted", async () => {
+  const { out, screen } = screenOf(20);
+  try {
+    screen.status("日本語日本語日本語日本語日本語"); // 30 cells in 15 characters
+    screen.print("above");
+    const lines = out.lines();
+    assert.equal(lines[0], "above");
+    assert.ok(width(lines[1]) <= 19, `${lines[1]} is ${width(lines[1])} cells`);
+    assert.ok(lines[1].endsWith("…"));
+  } finally {
+    screen.close();
+  }
+});
+
+test("test_a_resize_draws_the_live_area_again_from_the_new_width_and_closing_lets_the_listeners_go", async () => {
+  const exits = process.listenerCount("exit");
+  const { out, screen } = screenOf(30);
+  screen.status("x".repeat(40));
+  assert.equal(out.lines()[0].length, 29);
+  out.columns = 20;
+  out.emit("resize");
+  assert.equal(out.lines()[0].length, 19);
+  assert.equal(out.lines().length, 2);
+  assert.equal(process.listenerCount("exit"), exits + 1); // restores the terminal if the process ends first
+  screen.close();
+  assert.equal(out.listenerCount("resize"), 0);
+  assert.equal(process.listenerCount("exit"), exits);
 });

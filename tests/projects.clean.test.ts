@@ -9,9 +9,9 @@ import { projectDir, userProjectDir } from "../src/home.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { BadRequest, Req } from "../src/ui/http.ts";
-import { REPO_HEADER } from "../src/ui/projects.ts";
 import { chatSource } from "../src/uilog.ts";
 import { LOCAL, type User, Users } from "../src/users.ts";
+import { REPO_HEADER } from "../src/wire.ts";
 import { companyApp, personalApp, tmpDir } from "./helpers.ts";
 
 const SPEC = {

@@ -123,8 +123,33 @@ export function frame(look: Look, title: string, body: string[], foot: string): 
   ];
 }
 
-/** `text` cut to `width` characters, its last one `…` when it was cut. */
-export function clip(text: string, width: number): string {
-  const chars = [...text];
-  return chars.length <= width ? text : `${chars.slice(0, Math.max(0, width - 1)).join("")}…`;
+/** East Asian wide and fullwidth forms, and emoji: two cells each. */
+const WIDE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+
+/** How many cells of the terminal one character takes: none for a mark that combines, two for wide text. */
+export function cells(ch: string): number {
+  if (/[\p{Mn}\p{Me}\p{Cf}\p{Cc}]/u.test(ch)) return 0;
+  return WIDE.test(ch) ? 2 : 1;
+}
+
+/** How many cells of the terminal `text` takes. */
+export function width(text: string): number {
+  let n = 0;
+  for (const ch of text) n += cells(ch);
+  return n;
+}
+
+/** `text` cut to `max` cells, its last one `…` when it was cut. */
+export function clip(text: string, max: number): string {
+  if (width(text) <= max) return text;
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const w = cells(ch);
+    if (used + w > max - 1) break;
+    out += ch;
+    used += w;
+  }
+  return `${out}…`;
 }

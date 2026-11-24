@@ -599,3 +599,6 @@ export interface MemoryBody {
  * the acceptance criterion a screenshot is the proof of, when it is one.
  */
 export type Shots = { feature: string; shots: { name: string; note: string }[] };
+
+/** The one value of this file: the header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
+export const REPO_HEADER = "x-luxebots-repo";

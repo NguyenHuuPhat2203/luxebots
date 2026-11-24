@@ -4,11 +4,9 @@ import path from "node:path";
 import type { Brain } from "../brain.ts";
 import { errorText, isDir, isFile, resolveReal } from "../compat.ts";
 import { projectDir, projectsOf, userProjectDir } from "../home.ts";
+import { REPO_HEADER } from "../wire.ts";
 import { BadRequest, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
-
-/** The header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
-export const REPO_HEADER = "x-luxebots-repo";
 
 /** A path that names its folder whatever the server's own is: on Windows with its drive (`\x` is on the server's). */
 const isFull = (p: string): boolean =>
