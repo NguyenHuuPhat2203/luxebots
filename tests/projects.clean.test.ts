@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
@@ -7,7 +8,10 @@ import { newBrainResult } from "../src/domain.ts";
 import { projectDir, userProjectDir } from "../src/home.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Users } from "../src/users.ts";
+import { BadRequest, Req } from "../src/ui/http.ts";
+import { REPO_HEADER } from "../src/ui/projects.ts";
+import { chatSource } from "../src/uilog.ts";
+import { LOCAL, type User, Users } from "../src/users.ts";
 import { companyApp, personalApp, tmpDir } from "./helpers.ts";
 
 const SPEC = {
@@ -126,4 +130,51 @@ test("test_a_company_user_returns_to_the_workspace_they_last_worked_in_after_a_r
   const after = companyApp(users).projects;
   assert.equal(after.current("alice").workspace, "/work/two");
   assert.deepEqual(after.known("alice"), ["/work/one", "/work/two"]);
+});
+
+/** A request as `Projects.of` reads it: the headers it carries and who it is from. */
+function asked(headers: Record<string, string>, user: User = LOCAL): Req {
+  const raw = { method: "GET", url: "/api/status", headers } as unknown as IncomingMessage;
+  const req = new Req(raw);
+  req.user = user;
+  return req;
+}
+
+test("test_of_gives_a_personal_request_the_project_of_the_folder_it_names_and_the_webs_without_one", () => {
+  const dir = tmpDir();
+  const { projects, project } = personalApp(dir, new FakeBrain());
+  const [a, b] = [path.join(dir, "a"), path.join(dir, "b")];
+  mkdirSync(a);
+  mkdirSync(b);
+  assert.equal(projects.of(asked({})), project); // no header: what the web UI shows
+  assert.equal(projects.of(asked({ [REPO_HEADER]: "" })), project);
+  const inA = projects.of(asked({ [REPO_HEADER]: encodeURIComponent(a) }));
+  assert.equal(inA, projects.for("", realpathSync.native(a)));
+  assert.notEqual(inA, project);
+  assert.notEqual(projects.of(asked({ [REPO_HEADER]: encodeURIComponent(b) })), inA);
+  assert.equal(projects.of(asked({ [REPO_HEADER]: a })), inA); // a path sent as it is, no `%` in it
+  assert.equal(projects.of(asked({ [REPO_HEADER]: encodeURIComponent(project.repo) })), project);
+  assert.equal(projects.current(""), project); // the web UI shows what it showed
+  assert.throws(() => projects.of(asked({ [REPO_HEADER]: path.join(dir, "none") })), BadRequest);
+  assert.throws(() => projects.of(asked({ [REPO_HEADER]: "a/b" })), /not a full path: a\/b/);
+});
+
+test("test_of_on_a_company_server_ignores_the_header_and_gives_the_users_project", () => {
+  const users = new Users(path.join(tmpDir(), "users.json"));
+  users.add("alice");
+  const { projects } = companyApp(users);
+  const alice: User = { name: "alice", admin: false };
+  const dir = tmpDir();
+  const named = projects.of(asked({ [REPO_HEADER]: encodeURIComponent(dir) }, alice));
+  assert.equal(named, projects.current("alice"));
+  const missing = projects.of(asked({ [REPO_HEADER]: "no/such/folder" }, alice));
+  assert.equal(missing, projects.current("alice"));
+  assert.deepEqual(projects.known("alice"), []); // no project was made for the folder
+});
+
+test("test_a_chat_of_the_terminal_has_the_source_tui_and_other_words_are_none", () => {
+  assert.equal(chatSource("tui:0a1b2c3d", []), "tui");
+  assert.equal(chatSource("web:0a1b2c3d", []), "web");
+  assert.equal(chatSource("tuix:1", []), null);
+  assert.equal(chatSource("F12", []), null); // a feature's channel
 });

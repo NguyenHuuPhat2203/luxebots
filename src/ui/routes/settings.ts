@@ -15,7 +15,7 @@ export function settingsRoutes(
   s: Pick<Server, "projects" | "auth" | "inbox" | "apps" | "nothing">,
 ): Route[] {
   const { projects, auth, inbox, apps, nothing } = s;
-  const cur = (req: Req): Project => projects.current(req.user.name);
+  const cur = (req: Req): Project => projects.of(req);
 
   /**
    * One Settings area: GET its structured status; POST `{command}` runs that one line

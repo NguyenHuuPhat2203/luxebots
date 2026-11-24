@@ -14,6 +14,7 @@
 import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { timeout } from "./aio.ts";
 import { ClaudeAuth } from "./auth.ts";
@@ -21,6 +22,7 @@ import type { Brain } from "./brain.ts";
 import { ClaudeBrain } from "./claude.ts";
 import { CodexBrain, WithCodex } from "./codex.ts";
 import { errorText, resolveReal, ValueError } from "./compat.ts";
+import { asEffort, EFFORTS } from "./domain.ts";
 import { home } from "./home.ts";
 import { INBOX_CHAT, Inbox } from "./inbox.ts";
 import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
@@ -32,12 +34,16 @@ import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
 import { SlackChat } from "./ui/slack_chat.ts";
 import { TelegramChat } from "./ui/telegram_chat.ts";
+import { runChat } from "./ui/tui/chat.ts";
+import { ApiError, Client } from "./ui/tui/client.ts";
+import type { Terminal } from "./ui/tui/screen.ts";
 import { Users } from "./users.ts";
 
 const USAGE =
-  "usage: luxebots [-h] [--port PORT] {serve,user} ...\n" +
+  "usage: luxebots [-h] [--port PORT] {serve,user,chat} ...\n" +
   "       luxebots serve [--port PORT]\n" +
-  "       luxebots user {add,remove,list} [name] [--admin]";
+  "       luxebots user {add,remove,list} [name] [--admin]\n" +
+  "       luxebots chat [--port PORT] [--continue] [--model MODEL] [--effort EFFORT] [-p TEXT]";
 
 /** Wrong arguments: `main` prints the usage and the message, and exits 2 (argparse's `ap.error`). */
 class UsageError extends Error {}
@@ -171,11 +177,23 @@ function runUser(
   }
 }
 
-/** Start the app's lifespan and listen on `port`; SIGINT and SIGTERM stop both and end the process. */
-async function listen(app: App, port: number): Promise<Server> {
+/** Start the app's lifespan and listen on `port` (it rejects when the port is taken). */
+async function bind(app: App, port: number): Promise<Server> {
   await app.start();
   const server = createServer(app.handler);
-  server.listen(port, "127.0.0.1");
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  server.listen(port, "127.0.0.1", listening.resolve);
+  await listening.promise.catch(async (e) => {
+    await app.stop();
+    throw e;
+  });
+  return server;
+}
+
+/** `bind`, and SIGINT and SIGTERM stop both and end the process. */
+async function listen(app: App, port: number): Promise<Server> {
+  const server = await bind(app, port);
   let leaving = false;
   const leave = () => {
     if (leaving) return;
@@ -186,6 +204,87 @@ async function listen(app: App, port: number): Promise<Server> {
   process.on("SIGINT", leave);
   process.on("SIGTERM", leave);
   return server;
+}
+
+/** What `luxebots chat` talks through: a terminal, and the app to build when nothing answers on the port. */
+export interface ChatDeps {
+  input: Readable & { isTTY?: boolean };
+  output: Terminal;
+  err: Writable;
+  env: NodeJS.ProcessEnv;
+  /** the folder the chat works in */
+  cwd: string;
+  /** builds the personal app: the real one, or a test's */
+  build: () => App;
+}
+
+export interface ChatArgs {
+  port: number;
+  resume: boolean;
+  model?: string;
+  effort?: string;
+  /** print mode: this message, one turn, then exit */
+  print?: string;
+}
+
+/**
+ * `luxebots chat`: a terminal chat on the server at `port`. Nothing answers there: this process
+ * builds the personal app and listens on it, and stops it on exit. A company server (401) is
+ * not supported: a terminal has no personal key to send. Its exit code.
+ */
+export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
+  const client = new Client(`http://127.0.0.1:${a.port}`, resolveReal(d.cwd));
+  let own: { app: App; server: Server } | null = null;
+  try {
+    const status = await client.status();
+    if (typeof status?.repo !== "string") throw new ApiError(0, "not luxebots");
+  } catch (e) {
+    if (e instanceof ApiError) {
+      d.err.write(
+        e.status === 401
+          ? `luxebots chat: port ${a.port} is a company server, which is not supported yet\n`
+          : `luxebots chat: port ${a.port} is not a luxebots server (${e.message})\n`,
+      );
+      return 1;
+    }
+    // nothing answers: this process is the server
+    const app = d.build();
+    try {
+      own = { app, server: await bind(app, a.port) };
+    } catch (err) {
+      d.err.write(`luxebots chat: cannot listen on port ${a.port}: ${errorText(err)}\n`);
+      return 1;
+    }
+    d.err.write(`luxebots chat: nothing answered on port ${a.port}: the app runs here\n`);
+  }
+  const mine = own;
+  const stopServer = () =>
+    mine ? shutdown(mine.server, () => mine.app.stop()) : Promise.resolve();
+  const leave = () => void stopServer().then(() => process.exit(130));
+  process.once("SIGINT", leave);
+  try {
+    return await runChat({
+      client,
+      input: d.input,
+      output: d.output,
+      err: d.err,
+      env: d.env,
+      model: a.model,
+      effort: a.effort,
+      resume: a.resume,
+      print: a.print,
+    });
+  } finally {
+    process.off("SIGINT", leave);
+    await stopServer();
+  }
+}
+
+/** All of `stream`, as text. */
+async function readAll(stream: Readable): Promise<string> {
+  let text = "";
+  for await (const chunk of stream.setEncoding("utf-8")) text += chunk;
+  return text;
 }
 
 /** The arguments as `parseArgs` reads them; what it refuses is a usage error. */
@@ -204,14 +303,42 @@ async function run(argv: string[]): Promise<number> {
     return 0;
   }
   const [cmd, ...rest] = positionals;
-  if (cmd !== undefined && !["serve", "user"].includes(cmd)) {
-    throw new UsageError(`argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user')`);
+  if (cmd !== undefined && !["serve", "user", "chat"].includes(cmd)) {
+    throw new UsageError(
+      `argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user', 'chat')`,
+    );
   }
   const port = values.port === undefined ? 8765 : Number(values.port);
   if (!Number.isInteger(port)) {
     throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
   }
 
+  if (cmd === "chat") {
+    const effort = values.effort;
+    if (effort !== undefined && asEffort(effort) === null) {
+      const choices = EFFORTS.map((e) => `'${e}'`).join(", ");
+      throw new UsageError(
+        `argument --effort: invalid choice: '${effort}' (choose from ${choices})`,
+      );
+    }
+    return chat(
+      {
+        port,
+        resume: values.continue,
+        model: values.model,
+        effort,
+        print: values.print ?? (process.stdin.isTTY ? undefined : await readAll(process.stdin)),
+      },
+      {
+        input: process.stdin,
+        output: process.stdout,
+        err: process.stderr,
+        env: process.env,
+        cwd: process.cwd(),
+        build: () => compose(realParts(false, new Users(path.join(home(), "users.json")))).app,
+      },
+    );
+  }
   const root = home();
   const users = new Users(path.join(root, "users.json"));
   if (cmd === "user") {
@@ -260,6 +387,10 @@ export async function shutdown(
 const OPTIONS = {
   port: { type: "string" },
   admin: { type: "boolean", default: false },
+  continue: { type: "boolean", default: false },
+  model: { type: "string" },
+  effort: { type: "string" },
+  print: { type: "string", short: "p" },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 

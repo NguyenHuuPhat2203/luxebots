@@ -8,7 +8,7 @@ import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 export function askRoutes(s: Pick<Server, "projects">): Route[] {
-  const cur = (req: Req): Project => s.projects.current(req.user.name);
+  const cur = (req: Req): Project => s.projects.of(req);
 
   async function asks(req: Req, res: ServerResponse): Promise<void> {
     const body: AsksBody = { asks: listAsks(cur(req)) };

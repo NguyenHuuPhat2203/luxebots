@@ -63,7 +63,7 @@ function summary(p: Project, fid: string): FeatureSummary {
 }
 
 export function featureRoutes(s: Pick<Server, "projects">): Route[] {
-  const cur = (req: Req): Project => s.projects.current(req.user.name);
+  const cur = (req: Req): Project => s.projects.of(req);
 
   async function features(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);

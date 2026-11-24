@@ -1,0 +1,166 @@
+/**
+ * The terminal chat's side of the HTTP API the web UI uses: every call names the folder the chat
+ * works in, and the live stream reconnects by itself and says so each time it is up again, so
+ * the chat can read again what it may have missed.
+ */
+import { setTimeout as sleep } from "node:timers/promises";
+import type { AskMsg, AsksBody, ChannelMsg, Chat, StatusBody, StopBody } from "../../wire.ts";
+import { REPO_HEADER } from "../projects.ts";
+
+/** The server answered, with what went wrong: its `error`, else its status. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** What a human may add to a message (`POST /api/lobby`). */
+export interface Sending {
+  id: string;
+  kind: "steer" | "follow_up";
+  model?: string;
+  effort?: string;
+}
+
+/** The answer to a slip (`POST /api/asks/answer`). */
+export interface Answer {
+  approved: boolean;
+  reason?: string;
+  scope?: "once" | "chat";
+}
+
+/** The messages a `Client.stream` call hands over, until `close`. */
+export interface Stream {
+  /** Resolves when the stream is up for the first time. */
+  readonly ready: Promise<void>;
+  close(): void;
+}
+
+/** Every `data:` payload of a server-sent stream, as it arrives. */
+async function* events(body: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    for (let m = /\r?\n\r?\n/.exec(buffer); m !== null; m = /\r?\n\r?\n/.exec(buffer)) {
+      const block = buffer.slice(0, m.index);
+      buffer = buffer.slice(m.index + m[0].length);
+      const data = block
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).replace(/^ /, ""));
+      if (data.length > 0) yield data.join("\n");
+    }
+  }
+}
+
+export class Client {
+  readonly url: string;
+  /** The folder the chat works in: the server builds (or finds) that project for every call. */
+  readonly repo: string;
+  private readonly retryMs: number;
+
+  constructor(url: string, repo: string, retryMs = 500) {
+    this.url = url;
+    this.repo = repo;
+    this.retryMs = retryMs;
+  }
+
+  private headers(json = false): Record<string, string> {
+    return {
+      [REPO_HEADER]: encodeURIComponent(this.repo),
+      ...(json ? { "content-type": "application/json" } : {}),
+    };
+  }
+
+  private async read<T>(res: Response): Promise<T> {
+    const text = await res.text();
+    let body: unknown = null;
+    try {
+      body = JSON.parse(text);
+    } catch {} // not JSON: the status says it
+    if (!res.ok) {
+      const error = (body as { error?: unknown } | null)?.error;
+      throw new ApiError(res.status, typeof error === "string" ? error : `HTTP ${res.status}`);
+    }
+    return body as T;
+  }
+
+  get<T>(route: string): Promise<T> {
+    return fetch(this.url + route, { headers: this.headers() }).then((r) => this.read<T>(r));
+  }
+
+  post<T>(route: string, body: unknown): Promise<T> {
+    return fetch(this.url + route, {
+      method: "POST",
+      headers: this.headers(true),
+      body: JSON.stringify(body),
+    }).then((r) => this.read<T>(r));
+  }
+
+  status(): Promise<StatusBody> {
+    return this.get("/api/status");
+  }
+
+  async say(chat: string, text: string, how: Sending): Promise<void> {
+    await this.post("/api/lobby", { chat, text, ...how });
+  }
+
+  stop(chat: string): Promise<StopBody> {
+    return this.post("/api/lobby/stop", { chat });
+  }
+
+  async asks(): Promise<AskMsg[]> {
+    return (await this.get<AsksBody>("/api/asks")).asks;
+  }
+
+  answer(channel: string, key: string, reply: Answer): Promise<{ note: string }> {
+    return this.post("/api/asks/answer", { channel, key, ...reply });
+  }
+
+  chats(): Promise<Chat[]> {
+    return this.get("/api/chats");
+  }
+
+  log(channel: string): Promise<ChannelMsg[]> {
+    return this.get(`/api/log?channel=${encodeURIComponent(channel)}`);
+  }
+
+  files(q: string): Promise<string[]> {
+    return this.get(`/api/files?q=${encodeURIComponent(q)}`);
+  }
+
+  /**
+   * The project's live messages. When the connection drops it is made again, and `up` is called
+   * each time the stream is up (`again`: not the first time), before any message of it: what
+   * was missed in between is for the caller to read again.
+   */
+  stream(onMsg: (msg: ChannelMsg) => void, up: (again: boolean) => void): Stream {
+    const stop = new AbortController();
+    const first = Promise.withResolvers<void>();
+    const run = async (): Promise<void> => {
+      let seen = false;
+      while (!stop.signal.aborted) {
+        try {
+          const res = await fetch(`${this.url}/api/stream`, {
+            headers: this.headers(),
+            signal: stop.signal,
+          });
+          if (!res.ok || res.body === null) throw new ApiError(res.status, `HTTP ${res.status}`);
+          first.resolve();
+          up(seen);
+          seen = true;
+          for await (const data of events(res.body)) onMsg(JSON.parse(data) as ChannelMsg);
+        } catch {
+          if (stop.signal.aborted) return;
+        }
+        await sleep(this.retryMs, undefined, { signal: stop.signal }).catch(() => undefined);
+      }
+    };
+    void run();
+    return { ready: first.promise, close: () => stop.abort() };
+  }
+}

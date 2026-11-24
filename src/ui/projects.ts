@@ -4,7 +4,21 @@ import path from "node:path";
 import type { Brain } from "../brain.ts";
 import { errorText, isDir, isFile, resolveReal } from "../compat.ts";
 import { projectDir, projectsOf, userProjectDir } from "../home.ts";
+import { BadRequest, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
+
+/** The header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
+export const REPO_HEADER = "x-luxebots-repo";
+
+/** A path that names its folder whatever the server's own is: on Windows with its drive (`\x` is on the server's). */
+const isFull = (p: string): boolean =>
+  path.isAbsolute(p) && (process.platform !== "win32" || path.parse(p).root.length > 1);
+
+/** Why `dir` is no folder a personal install can work in (a full path of a directory), or null. */
+export function folderRefusal(dir: string): string | null {
+  if (!isFull(dir)) return `not a full path: ${dir}`;
+  return isDir(dir) ? null : `not a directory: ${dir}`;
+}
 
 /** What the routes read of the process: the registry and the objects every project shares. */
 export type Server = Omit<Shared, "editorKit"> & { readonly projects: Projects };
@@ -91,6 +105,24 @@ export class Projects {
       this.active.set(user, this.for(user, ws));
     }
     return this.active.get(user) ?? this.for(user, null);
+  }
+
+  /**
+   * The project a request works on. A personal install lets a request name its folder
+   * (`REPO_HEADER`; a terminal chat does): that folder's project, built the first time, and what
+   * the web UI shows does not change. Without it, or on a company server (which ignores it),
+   * the project the user's web UI shows. A folder that is none is a `BadRequest`.
+   */
+  of(req: Req): Project {
+    const sent = this.remote ? "" : req.header(REPO_HEADER);
+    if (sent === "") return this.current(req.user.name);
+    let dir = sent;
+    try {
+      dir = decodeURIComponent(sent);
+    } catch {} // a path with a bare `%`: as sent
+    const why = folderRefusal(dir);
+    if (why !== null) throw new BadRequest(why);
+    return this.for(req.user.name, resolveReal(dir));
   }
 
   /** Point its user's web UI (/api/*, /api/stream) at one project; the browser reloads. */

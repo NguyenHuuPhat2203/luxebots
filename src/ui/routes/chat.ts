@@ -1,15 +1,14 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import path from "node:path";
-import { isDir, type Json, resolveReal } from "../../compat.ts";
+import { type Json, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
 import { chatSource } from "../../uilog.ts";
 import type { Chat, JobsBody, QueuedMsg, StatusBody } from "../../wire.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
 import { type Project, steer } from "../project.ts";
-import type { Server } from "../projects.ts";
+import { folderRefusal, type Server } from "../projects.ts";
 
 /** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
 function auto(pick: unknown): string | null {
@@ -35,7 +34,7 @@ function attached(raw: unknown): Image[] | string | null {
 
 export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothing">): Route[] {
   const { projects, auth, apps, nothing } = s;
-  const cur = (req: Req): Project => projects.current(req.user.name);
+  const cur = (req: Req): Project => projects.of(req);
 
   /** The chat of a request body; never a feature's channel. */
   const chatOf = (body: Json): string => {
@@ -57,10 +56,6 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     sendJson(res, body);
   }
 
-  /** A path that names its folder whatever the server's own is: on Windows with its drive (`\x` is on the server's). */
-  const isFull = (p: string): boolean =>
-    path.isAbsolute(p) && (process.platform !== "win32" || path.parse(p).root.length > 1);
-
   /**
    * The web UI's picker: on a company server one of the user's own workspaces; on a personal
    * install any folder, typed as a full path (the quotes of Explorer's "Copy as path" are
@@ -75,15 +70,14 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
       if (!projects.known(user).includes(ws)) {
         return sendJson(res, { error: `unknown workspace: ${ws}` }, 400);
       }
-    } else if (!isFull(ws)) {
-      return sendJson(res, { error: `not a full path: ${ws}` }, 400);
-    } else if (!isDir(ws)) {
-      return sendJson(res, { error: `not a directory: ${ws}` }, 400);
     } else {
+      const why = folderRefusal(ws);
+      if (why !== null) return sendJson(res, { error: why }, 400);
       ws = resolveReal(ws);
     }
-    projects.use(projects.for(user, ws));
-    sendJson(res, { ok: true, repo: projects.label(cur(req)) });
+    const p = projects.for(user, ws);
+    projects.use(p);
+    sendJson(res, { ok: true, repo: projects.label(p) });
   }
 
   /** The one input: `/commands` go to the harness, everything else to the lobby. */

@@ -8,15 +8,15 @@ import { gateKey } from "./flow.ts";
 import type { AskMsg, ChannelMsg, Chat, Hit } from "./wire.ts";
 
 /**
- * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`) or a chat
- * app in `apps` (`<app>:<chat>`, such as `telegram:<chat>[-<topic>]`); null for a feature's
- * channel (a bare id).
+ * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`), "tui" (`tui:<hex>`,
+ * `luxebots chat`) or a chat app in `apps` (`<app>:<chat>`, such as `telegram:<chat>[-<topic>]`);
+ * null for a feature's channel (a bare id).
  */
 export function chatSource(channel: string, apps: Iterable<string>): string | null {
   if (channel === "") return "web";
   const i = channel.indexOf(":");
   const head = channel.slice(0, i);
-  return i >= 0 && ["web", "vscode", ...apps].includes(head) ? head : null;
+  return i >= 0 && ["web", "vscode", "tui", ...apps].includes(head) ? head : null;
 }
 
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */

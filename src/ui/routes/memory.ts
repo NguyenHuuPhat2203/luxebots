@@ -22,7 +22,7 @@ function factAnswer(res: ServerResponse, outcome: Outcome): void {
 }
 
 export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
-  const cur = (req: Req): Project => s.projects.current(req.user.name);
+  const cur = (req: Req): Project => s.projects.of(req);
 
   /**
    * What the agents remember about this project: the graph's facts, newest first, and

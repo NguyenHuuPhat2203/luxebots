@@ -1,0 +1,701 @@
+/**
+ * One chat in the terminal: the server's messages as text on the `Screen` (`Lines` words them,
+ * `style` paints them), the keys as what they do (send, steer, queue, stop, answer a slip), and
+ * the commands the terminal has of its own. It only speaks HTTP, through `Client`.
+ */
+import { randomBytes, randomUUID } from "node:crypto";
+import path from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { setTimeout as sleep } from "node:timers/promises";
+import { errorText } from "../../compat.ts";
+import { asEffort, EFFORTS } from "../../domain.ts";
+import type { AskMsg, ChannelMsg, Chat } from "../../wire.ts";
+import { COMMANDS } from "../commands/table.ts";
+import { Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
+import { ApiError, type Client, type Stream } from "./client.ts";
+import { Screen, type Terminal } from "./screen.ts";
+import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
+
+/** The commands only the terminal has; everything else typed with a `/` goes to the server. */
+const OWN = ["/quit", "/chats", "/model", "/keys"];
+
+/** How many lines of an earlier chat are shown again when it is opened. */
+const TAIL = 20;
+
+/** The keys, as `/keys` lists them. */
+const KEYS: readonly (readonly [string, string])[] = [
+  ["Enter", "send; a turn is running: steer it"],
+  ["Alt+Enter, Ctrl+Enter", "queue a follow-up for after this turn"],
+  ["\\ then Enter", "a new line in the message (a paste too)"],
+  ["Esc", "deny the waiting tool call, else stop the turn"],
+  ["Ctrl+C", "clear the line; twice on an empty one: leave"],
+  ["Ctrl+D", "leave, on an empty line"],
+  ["Tab", "complete a / command or an @path"],
+  ["Up, Down", "the messages sent before"],
+  ["1-9, y, n", "answer a waiting slip, on an empty line"],
+];
+
+/** `3h ago`, from unix seconds. */
+function ago(at: number): string {
+  if (at <= 0) return "no date";
+  const s = Math.max(0, Math.round(Date.now() / 1000 - at));
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)}m ago`;
+  if (s < 129600) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+
+export interface ChatOpts {
+  client: Client;
+  screen: Screen;
+  model?: string;
+  effort?: string;
+}
+
+export class TuiChat {
+  private readonly client: Client;
+  private readonly screen: Screen;
+  private readonly look: Look;
+  private model: string | undefined;
+  private effort: string | undefined;
+  private chat = "";
+  private lines: Lines;
+  private md: Md;
+  /** The model's text of a line that is not whole yet. */
+  private buf = "";
+  /** The last line shown was empty: another one is not shown. */
+  private blank = true;
+  private busy = false;
+  private turnAt = 0;
+  private doing = "";
+  private ticker: NodeJS.Timeout | undefined;
+  /** The slips waiting for the human, the first one is the one the keys answer. */
+  private slips: AskMsg[] = [];
+  private readonly drawn = new Set<AskMsg>();
+  /** A Reject waits for its reason: the slip it is for. */
+  private reason: AskMsg | null = null;
+  /** The lines of the message being composed, but the one in the input. */
+  private draft: string[] = [];
+  private queued = 0;
+  private readonly unread = new Set<string>();
+  private armed = 0;
+  private stream: Stream | null = null;
+  private exit: ((code: number) => void) | null = null;
+  /** Print mode: nothing of the human's is echoed, and the end of the turn ends it. */
+  private quiet = false;
+  private turned = false;
+  private over: ((code: number) => void) | null = null;
+  private write: (text: string) => void;
+
+  constructor(o: ChatOpts) {
+    this.client = o.client;
+    this.screen = o.screen;
+    this.look = o.screen.look;
+    this.model = o.model;
+    this.effort = o.effort;
+    this.write = (text) => this.screen.print(text);
+    this.md = new Md(this.look);
+    this.lines = this.fresh(`tui:${randomBytes(4).toString("hex")}`);
+    this.screen.keys = {
+      enter: (text) => this.enter(text, "steer"),
+      altEnter: (text) => this.enter(text, "follow_up"),
+      esc: () => this.esc(),
+      press: (ch) => this.press(ch),
+      paste: (text) => this.paste(text),
+      tab: () => void this.complete(),
+      interrupt: () => this.interrupt(),
+      end: () => this.exit?.(0),
+    };
+  }
+
+  /** The chat now open: its id. */
+  get id(): string {
+    return this.chat;
+  }
+
+  private fresh(chat: string): Lines {
+    this.chat = chat;
+    return new Lines([], chat, true, new Set(), this.client.repo);
+  }
+
+  // ---- what the screen shows -------------------------------------------------------------
+
+  /** Text that is done, in whole lines: blank lines never come twice, a fence keeps its own. */
+  private put(raw: string[]): void {
+    const shown: string[] = [];
+    for (const l of raw) {
+      if (l.trim() === "" && !this.md.inFence) {
+        if (this.blank) continue;
+        this.blank = true;
+        shown.push("");
+      } else {
+        this.blank = false;
+        shown.push(this.md.line(l));
+      }
+    }
+    if (shown.length > 0) this.write(`${shown.join("\n")}\n`);
+  }
+
+  /** The model's text as it comes: only the lines that are whole are shown. */
+  private emit(text: string): void {
+    this.buf += text;
+    const cut = this.buf.lastIndexOf("\n");
+    if (cut < 0) return;
+    const done = this.buf.slice(0, cut);
+    this.buf = this.buf.slice(cut + 1);
+    this.put(done.split("\n"));
+  }
+
+  /** Show what is left of an unfinished line. */
+  private flush(): void {
+    if (this.buf === "") return;
+    const rest = this.buf;
+    this.buf = "";
+    this.put([rest]);
+  }
+
+  /** A line of the terminal's own, among the model's. */
+  private note(text: string): void {
+    this.flush();
+    this.write(`${paint(this.look, "dim", text)}\n`);
+    this.blank = false;
+  }
+
+  private fail(e: unknown): void {
+    this.flush();
+    const why = e instanceof ApiError ? e.message : `cannot reach the server: ${errorText(e)}`;
+    this.screen.error(`error: ${why}`);
+    this.blank = false;
+  }
+
+  private statusLine(): string {
+    if (this.reason) return "reject: say what to change · Enter sends · Esc cancels";
+    const ask = this.slips[0];
+    if (ask) return `needs you: ${this.title(ask)} · ${this.hint(ask)}`;
+    if (this.busy) {
+      const s = Math.floor((Date.now() - this.turnAt) / 1000);
+      const more = [
+        this.queued > 0 ? `${this.queued} queued` : "",
+        this.unread.size > 0 ? `${this.unread.size} not read yet` : "",
+      ].filter(Boolean);
+      return [
+        `${this.doing || "working"} ${s}s`,
+        ...more,
+        "Esc stops",
+        "Enter steers",
+        "Alt+Enter queues",
+      ].join(" · ");
+    }
+    const pick = [this.model ?? "auto", this.effort].filter(Boolean).join(" ");
+    return `${path.basename(this.client.repo)} · ${pick} · /keys`;
+  }
+
+  private sync(): void {
+    this.screen.status(this.statusLine());
+  }
+
+  private markNow(): void {
+    this.screen.prompt(this.reason ? "reject> " : this.draft.length > 0 ? "… " : MARK);
+  }
+
+  // ---- slips -----------------------------------------------------------------------------
+
+  private title(ask: AskMsg): string {
+    return (slipText(ask).split("\n")[0] ?? "").replace(/\*\*|`/g, "");
+  }
+
+  private hint(ask: AskMsg): string {
+    const n = verbs(ask).length;
+    return ask.kind === "tool"
+      ? `1-${n} or y/n · Esc denies · or type a message to deny it and say why`
+      : `1-${n} or y/n · or type a reply`;
+  }
+
+  /** A slip as a frame: its text, the numbered choices, and the keys. */
+  private frameOf(ask: AskMsg): string[] {
+    const md = new Md(this.look);
+    const [, ...rest] = slipText(ask).split("\n");
+    const choices = verbs(ask)
+      .map((v, i) => `${i + 1} ${labelOf(v, ask)}`)
+      .join("   ");
+    return frame(
+      this.look,
+      this.title(ask),
+      [...rest.map((l) => md.line(l)), "", choices],
+      this.hint(ask),
+    );
+  }
+
+  /** The first slip in line is put in front of the human, once. */
+  private show(): void {
+    const ask = this.slips[0];
+    if (ask === undefined || this.drawn.has(ask)) return;
+    this.drawn.add(ask);
+    this.flush();
+    this.write(`${this.frameOf(ask).join("\n")}\n`);
+    this.blank = false;
+    if (this.quiet) this.over?.(1);
+  }
+
+  private add(ask: AskMsg): void {
+    if (this.slips.some((s) => s.feature_id === ask.feature_id && s.key === ask.key)) return;
+    this.slips.push(ask);
+    this.show();
+  }
+
+  /** The slip `key` of `channel` is answered or gone. */
+  private drop(channel: string, key: string): void {
+    const was = this.slips[0];
+    this.slips = this.slips.filter((s) => !(s.feature_id === channel && s.key === key));
+    if (this.reason && this.reason.feature_id === channel && this.reason.key === key) {
+      this.reason = null;
+      this.markNow();
+    }
+    if (this.slips[0] !== was) this.show();
+  }
+
+  private async answer(ask: AskMsg, verb: Verb, reason = ""): Promise<void> {
+    try {
+      const done = await this.client.answer(ask.feature_id, ask.key, {
+        approved: verb === "approve" || verb === "chat",
+        reason,
+        scope: verb === "chat" ? "chat" : "once",
+      });
+      this.drop(ask.feature_id, ask.key);
+      if (done.note) this.note(done.note);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) this.drop(ask.feature_id, ask.key);
+      this.fail(e);
+    }
+    this.sync();
+  }
+
+  /** A digit, `y` or `n` on an empty input, while a slip waits. */
+  private press(ch: string): boolean {
+    const ask = this.slips[0];
+    if (ask === undefined || this.reason || this.draft.length > 0) return false;
+    const all = verbs(ask);
+    const verb = /^[1-9]$/.test(ch)
+      ? all[Number(ch) - 1]
+      : ch === "y"
+        ? all[0]
+        : ch === "n"
+          ? all.at(-1)
+          : undefined;
+    if (verb === undefined) return false;
+    if (verb === "reject") {
+      this.reason = ask;
+      this.markNow();
+      this.sync();
+    } else void this.answer(ask, verb);
+    return true;
+  }
+
+  // ---- keys ------------------------------------------------------------------------------
+
+  private esc(): void {
+    if (this.reason) {
+      this.reason = null;
+      this.markNow();
+      this.sync();
+      return;
+    }
+    const ask = this.slips[0];
+    if (ask?.kind === "tool") void this.answer(ask, "deny");
+    else if (this.busy) void this.stop();
+  }
+
+  /** Stop the turn; what the developer had not read comes back to the input. */
+  private async stop(): Promise<void> {
+    try {
+      const back = await this.client.stop(this.chat);
+      const texts = [...back.back, ...back.follow].map((m) => m.text);
+      if (texts.length > 0) this.paste(texts.join("\n"));
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  private interrupt(): void {
+    if (this.screen.line !== "" || this.draft.length > 0) {
+      this.draft = [];
+      this.screen.setDraft([]);
+      this.screen.setLine("");
+      this.markNow();
+    } else if (this.reason) this.esc();
+    else if (Date.now() - this.armed < 2000) this.exit?.(0);
+    else {
+      this.armed = Date.now();
+      this.note("press Ctrl+C again within 2 s to leave");
+    }
+  }
+
+  /** A paste (or text given back): its lines go to the draft, the last one stays in the input. */
+  private paste(text: string): void {
+    const line = this.screen.line;
+    const at = this.screen.cursor;
+    const parts = (line.slice(0, at) + text + line.slice(at)).split("\n");
+    const last = parts.pop() ?? "";
+    if (parts.length > 0) {
+      this.draft.push(...parts);
+      this.screen.setDraft(this.draft);
+      this.markNow();
+    }
+    this.screen.setLine(last, last.length - (line.length - at));
+  }
+
+  private enter(text: string, kind: "steer" | "follow_up"): void {
+    if (this.reason) {
+      const ask = this.reason;
+      this.reason = null;
+      this.markNow();
+      void this.answer(ask, "reject", text.trim());
+      return;
+    }
+    if (kind === "steer" && text.endsWith("\\")) {
+      this.draft.push(text.slice(0, -1));
+      this.screen.setDraft(this.draft);
+      this.markNow();
+      return;
+    }
+    const message = [...this.draft, text].join("\n");
+    if (this.draft.length > 0) {
+      this.draft = [];
+      this.screen.setDraft([]);
+      this.markNow();
+    } else this.screen.remember(message);
+    if (message.trim() !== "") void this.submit(message, kind);
+  }
+
+  private async submit(text: string, kind: "steer" | "follow_up"): Promise<void> {
+    try {
+      if (text.startsWith("/") && (await this.own(text))) return;
+      await this.client.say(this.chat, text, { id: randomUUID(), kind, ...this.picked() });
+    } catch (e) {
+      this.fail(e);
+      if (!text.startsWith("/")) this.paste(text); // not sent: it is not lost
+    } finally {
+      this.sync();
+    }
+  }
+
+  // ---- the terminal's own commands ---------------------------------------------------------
+
+  /** `/quit`, `/chats`, `/model`, `/keys`: done here (true), or none of them (false). */
+  private async own(text: string): Promise<boolean> {
+    const [cmd, ...args] = text.trim().split(/\s+/);
+    if (cmd === "/quit") this.exit?.(0);
+    else if (cmd === "/keys") {
+      this.flush();
+      this.put(["", ...KEYS.map(([k, what]) => `  ${k.padEnd(22)}${what}`), ""]);
+    } else if (cmd === "/chats") await this.chats(args[0]);
+    else if (cmd === "/model") this.pick(args[0], args[1]);
+    else return false;
+    return true;
+  }
+
+  private pick(name: string | undefined, effort: string | undefined): void {
+    if (effort !== undefined && asEffort(effort) === null) {
+      this.screen.error(`error: effort is one of ${EFFORTS.join(", ")}`);
+      return;
+    }
+    if (name !== undefined) this.model = name === "auto" ? undefined : name;
+    if (effort !== undefined) this.effort = effort;
+    this.note(`model ${this.model ?? "auto"}${this.effort ? `, effort ${this.effort}` : ""}`);
+  }
+
+  /** This folder's terminal chats that have a message in them, the newest first. */
+  private async earlier(): Promise<Chat[]> {
+    return (await this.client.chats()).filter((c) => c.source === "tui" && c.title !== "");
+  }
+
+  /** `/chats` lists this folder's terminal chats; `/chats <n>` opens one. */
+  private async chats(arg: string | undefined): Promise<void> {
+    const rows = (await this.earlier()).slice(0, 15);
+    if (arg !== undefined) {
+      const row = rows[Number(arg) - 1];
+      if (row === undefined) this.screen.error(`error: no chat ${arg}: /chats lists them`);
+      else await this.open(row.id);
+      return;
+    }
+    this.put([
+      "",
+      ...(rows.length === 0 ? ["  no terminal chat in this folder yet"] : []),
+      ...rows.map(
+        (c, i) =>
+          `${c.id === this.chat ? "*" : " "} ${String(i + 1).padStart(2)}  ${c.title}  · ${ago(c.updated)}${c.running ? " · running" : ""}`,
+      ),
+      "",
+    ]);
+  }
+
+  /** Tab: a `/` command, or the path after an `@`. */
+  private async complete(): Promise<void> {
+    const line = this.screen.line;
+    const at = this.screen.cursor;
+    const before = line.slice(0, at);
+    const after = line.slice(at);
+    try {
+      const mention = /@(\S*)$/.exec(before);
+      if (mention !== null) {
+        const files = await this.client.files(mention[1]);
+        if (this.screen.line !== line) return; // typed meanwhile
+        const head = before.slice(0, before.length - mention[0].length);
+        if (files.length === 1) this.fill(`${head}@${files[0]} `, after);
+        else if (files.length > 1) this.note(files.slice(0, 15).join("  "));
+        return;
+      }
+      if (!/^\/\S*$/.test(before)) return;
+      const names = [...new Set([...OWN, ...COMMANDS.map((r) => r[0])])].filter((n) =>
+        n.startsWith(before),
+      );
+      if (names.length === 1) return this.fill(`${names[0]} `, after);
+      let common = names[0] ?? "";
+      for (const n of names) while (!n.startsWith(common)) common = common.slice(0, -1);
+      if (common.length > before.length) this.fill(common, after);
+      else if (names.length > 1) this.note(names.join("  "));
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  private fill(head: string, after: string): void {
+    this.screen.setLine(head + after, head.length);
+  }
+
+  // ---- the server's messages ---------------------------------------------------------------
+
+  private setBusy(on: boolean): void {
+    if (on === this.busy) return;
+    this.busy = on;
+    if (on) {
+      this.turnAt = Date.now();
+      this.doing = "";
+      this.ticker = setInterval(() => this.sync(), 1000);
+      this.ticker.unref();
+    } else {
+      this.flush();
+      this.unread.clear();
+      clearInterval(this.ticker);
+      this.ticker = undefined;
+    }
+  }
+
+  /** What the messages mean to this chat: text, a slip, a turn that starts or ends. */
+  private step(msg: ChannelMsg): void {
+    const own = msg.feature_id === this.chat;
+    if (msg.type === "human") {
+      if (!own || this.quiet) return;
+      this.flush();
+      this.put(["", ...human(this.look, msg.text, msg.told === true), ""]);
+      if (msg.told && msg.client) this.unread.add(msg.client);
+      return;
+    }
+    if (msg.type === "delivered") {
+      this.unread.delete(msg.client);
+      return;
+    }
+    if (msg.type === "queue") {
+      if (own) this.queued = msg.follow.length;
+      return;
+    }
+    if (msg.type === "decision") this.drop(msg.feature_id, msg.key);
+    if (msg.type === "trace" && own && msg.kind === "tool_use" && !msg.parent) {
+      this.doing = `${msg.tool ?? "tool"} ${(msg.text.split("\n")[0] ?? "").slice(0, 40)}`.trim();
+    }
+    const text = this.lines.call(msg);
+    const asks = this.lines.takeAsks();
+    if (asks.length > 0) for (const a of asks) this.add(a);
+    else if (text) this.emit(text);
+    if (msg.type === "turn" && own) {
+      if (msg.running) this.turned = true;
+      this.setBusy(msg.running);
+      if (!msg.running && this.over) this.over(msg.ended === "done" ? 0 : 1);
+    }
+  }
+
+  private handle(msg: ChannelMsg): void {
+    try {
+      this.step(msg);
+    } catch (e) {
+      this.screen.error(`internal error: ${errorText(e)}`);
+    }
+    this.sync();
+  }
+
+  /** The stream is up (again): read what it may have missed, the turn that runs and the slips that wait. */
+  private async resync(again: boolean): Promise<void> {
+    try {
+      const [rows, asks] = await Promise.all([this.client.chats(), this.client.asks()]);
+      this.setBusy(rows.find((c) => c.id === this.chat)?.running ?? false);
+      const mine = asks.filter(
+        (a) => a.feature_id === this.chat || this.lines.fids.has(a.feature_id),
+      );
+      const waiting = (s: AskMsg) =>
+        mine.some((a) => a.feature_id === s.feature_id && a.key === s.key);
+      const first = this.slips[0];
+      this.slips = this.slips.filter(waiting);
+      if (this.slips[0] !== first) this.show();
+      for (const a of mine) this.add(a);
+      if (again) this.note("reconnected");
+    } catch (e) {
+      this.fail(e);
+    }
+    this.sync();
+  }
+
+  // ---- opening and running -----------------------------------------------------------------
+
+  /** Open a chat (null: a new one): the last lines of an earlier one are shown again, and its messages are Up's. */
+  async open(chat: string | null): Promise<void> {
+    this.setBusy(false);
+    this.slips = [];
+    this.drawn.clear();
+    this.reason = null;
+    this.draft = [];
+    this.queued = 0;
+    this.buf = "";
+    this.blank = true;
+    this.md = new Md(this.look);
+    this.lines = this.fresh(chat ?? `tui:${randomBytes(4).toString("hex")}`);
+    this.screen.setDraft([]);
+    this.markNow();
+    if (chat !== null) {
+      const log = await this.client.log(chat);
+      const shown: string[] = [];
+      this.write = (text) => shown.push(...text.split("\n").slice(0, -1));
+      try {
+        for (const m of log) {
+          if (m.type === "human") this.put(["", ...human(this.look, m.text, false), ""]);
+          else {
+            const text = this.lines.call(m);
+            this.lines.takeAsks();
+            if (text) this.emit(text);
+          }
+        }
+        this.flush();
+      } finally {
+        this.write = (text) => this.screen.print(text);
+      }
+      this.screen.seed(
+        log.flatMap((m) => (m.type === "human" && !m.text.includes("\n") ? [m.text] : [])),
+      );
+      this.note(`${chat}: the last lines`);
+      if (shown.length > 0) this.write(`${shown.slice(-TAIL).join("\n")}\n`);
+      this.blank = false;
+    }
+    if (this.stream) await this.resync(false);
+    this.sync();
+  }
+
+  /** The chat as a person uses it, until they leave: its exit code. */
+  async run(resume: boolean): Promise<number> {
+    const done = Promise.withResolvers<number>();
+    this.exit = done.resolve;
+    let target: string | null = null;
+    if (resume) {
+      target = (await this.earlier())[0]?.id ?? null;
+      if (target === null) this.note("no earlier terminal chat in this folder: a new one");
+    }
+    await this.open(target);
+    this.stream = this.client.stream(
+      (m) => this.handle(m),
+      (again) => void this.resync(again),
+    );
+    await this.stream.ready; // a message sent now is heard: the stream is up
+    this.note(`luxebots · ${this.client.repo} · /keys lists the keys, /quit leaves`);
+    this.sync();
+    const code = await done.promise;
+    this.stream.close();
+    this.setBusy(false);
+    this.screen.close();
+    return code;
+  }
+
+  /**
+   * Print mode: one message, the lines of the turn it makes, then the exit code: 0 when the turn is
+   * done, 1 when it failed or was stopped, or a slip waits that nobody here can answer (a tool
+   * call's slip also stops the turn that waits for it).
+   */
+  async once(text: string): Promise<number> {
+    this.quiet = true;
+    const end = Promise.withResolvers<number>();
+    this.over = end.resolve;
+    const stream = this.client.stream(
+      (m) => this.handle(m),
+      () => {},
+    );
+    try {
+      await stream.ready;
+      await this.client.say(this.chat, text, { id: randomUUID(), kind: "steer", ...this.picked() });
+      // a command makes no turn: what it says is on the stream by the time the server has answered again
+      const running = (await this.client.chats()).find((c) => c.id === this.chat)?.running;
+      if (!this.turned && !running) {
+        await sleep(100);
+        if (!this.turned) end.resolve(0);
+      }
+      let code = await end.promise;
+      this.flush();
+      if (this.slips[0]?.kind === "tool") {
+        await this.client.stop(this.chat).catch(() => undefined);
+        this.screen.error(
+          "a tool call waits for a human, and nobody can answer it here: the turn is stopped",
+        );
+        return 1;
+      }
+      const waiting = (await this.client.asks()).filter(
+        (a) => a.feature_id === this.chat || this.lines.fids.has(a.feature_id),
+      );
+      for (const a of waiting) this.add(a);
+      if (waiting.length > 0 || this.slips.length > 0) {
+        this.screen.error(
+          "a slip waits for a human: answer it in the web UI or in `luxebots chat`",
+        );
+        code = 1;
+      }
+      return code;
+    } catch (e) {
+      this.fail(e);
+      return 1;
+    } finally {
+      stream.close();
+      this.setBusy(false);
+    }
+  }
+
+  private picked(): { model?: string; effort?: string } {
+    return {
+      ...(this.model === undefined ? {} : { model: this.model }),
+      ...(this.effort === undefined ? {} : { effort: this.effort }),
+    };
+  }
+}
+
+export interface RunOpts {
+  client: Client;
+  input: Readable & { isTTY?: boolean };
+  output: Terminal;
+  err?: Writable;
+  env: NodeJS.ProcessEnv;
+  model?: string;
+  effort?: string;
+  /** `--continue`: the newest terminal chat of this folder */
+  resume: boolean;
+  /** print mode: this message, one turn, then exit */
+  print?: string;
+}
+
+/** `luxebots chat` on streams: a terminal chat (print mode when `print` is set), and its exit code. */
+export async function runChat(o: RunOpts): Promise<number> {
+  const tty = o.output.isTTY === true && o.input.isTTY === true;
+  const live = o.print === undefined && tty && o.env.TERM !== "dumb";
+  const color = o.output.isTTY === true && !o.env.NO_COLOR;
+  const screen = new Screen(o.input, o.output, { live, color, err: o.err });
+  const chat = new TuiChat({ client: o.client, screen, model: o.model, effort: o.effort });
+  if (o.print !== undefined) return chat.once(o.print);
+  if (!live) {
+    screen.error('luxebots chat: needs a terminal; use -p "text" to send one message');
+    return 1;
+  }
+  return chat.run(o.resume);
+}
