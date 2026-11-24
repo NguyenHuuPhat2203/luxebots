@@ -1,0 +1,316 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { MAX_DIFF } from "../src/changes.ts";
+import type { BrainRequest, BrainResult } from "../src/domain.ts";
+import { FILE } from "../src/flow.ts";
+import { Users } from "../src/users.ts";
+import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/wire.ts";
+import { diffLines } from "../web/src/blocks.ts";
+import { companyApp, personalApp, startServer, tmpDir } from "./helpers.ts";
+import { CHAT, GREEN, node, Writer } from "./writer.ts";
+
+/** A developer that deletes `gone.txt` (kept first, as a file tool would) in its first turn, before it writes its script. */
+class Remover extends Writer {
+  private removed = false;
+
+  override async run(
+    request: BrainRequest,
+    trace?: Parameters<Writer["run"]>[1],
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    if (request.claude_code && !this.removed) {
+      this.removed = true;
+      const file = path.join(this.repo, "gone.txt");
+      request.before_write?.(file);
+      rmSync(file);
+    }
+    return super.run(request, trace, signal);
+  }
+}
+
+/** A personal server over a repo (with `toml` as its checks file) whose developer is `brain`. */
+async function serve(toml = "", make: (repo: string) => Writer = (repo) => new Writer(repo)) {
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
+  if (toml) writeFileSync(path.join(repo, FILE), toml, "utf-8");
+  const brain = make(repo);
+  const { app, project } = personalApp(dir, brain, { repo });
+  const server = await startServer(app);
+  const get = async <T>(url: string): Promise<{ status: number; body: T }> => {
+    const r = await fetch(`${server.url}${url}`);
+    return { status: r.status, body: (await r.json()) as T };
+  };
+  const change = (chat = CHAT) => get<ChangeBody>(`/api/changes?chat=${encodeURIComponent(chat)}`);
+  const diff = (file: string, chat = CHAT) =>
+    get<ChangeDiffBody & { error?: string }>(
+      `/api/changes/diff?chat=${encodeURIComponent(chat)}&file=${encodeURIComponent(file)}`,
+    );
+  /** One developer turn that writes `files`, over when its change is up for a human. */
+  const turn = async (files: Record<string, string>) => {
+    brain.script = files;
+    await project.lobby.say("go", { chat: CHAT }).promise;
+    await project.orch.waitIdle();
+  };
+  return { repo, brain, project, server, change, diff, turn, get };
+}
+
+test("test_the_change_of_a_running_turn_is_listed_and_waits_for_a_slip_once_the_turn_is_over", async () => {
+  const s = await serve(GREEN);
+  try {
+    assert.deepEqual((await s.change()).body, { change: null }); // nothing written yet
+    s.brain.hang = true;
+    s.brain.script = { "a.txt": "one\ntwo\n" };
+    const running = s.project.lobby.say("go", { chat: CHAT });
+    await s.brain.hanging.promise; // the developer wrote and now waits to be stopped
+    const live = (await s.change()).body.change;
+    assert.ok(live);
+    assert.equal(live.waiting, false);
+    assert.deepEqual(live.files, [{ file: "a.txt", removed: 0, added: 2 }]);
+    assert.deepEqual(live.checks, []); // no round yet
+    assert.equal((await s.diff("a.txt")).status, 200); // its diff reads while the turn runs
+
+    s.brain.hang = false; // the turn after it runs to its end
+    s.project.lobby.stop(CHAT);
+    await running.promise.catch(() => {});
+    await s.project.orch.waitIdle();
+    const over = (await s.change()).body.change;
+    assert.ok(over);
+    assert.equal(over.id, live.id);
+    assert.equal(over.waiting, true); // the stopped turn left its change up for a human
+    assert.deepEqual(over.files, live.files);
+    assert.deepEqual(over.checks, []); // a stopped turn runs no check
+    assert.equal(s.project.changes.asking(CHAT), `change:${over.id}`);
+
+    await s.turn({ "b.txt": "y\n" }); // the next turn adds to the same change, and the checks run
+    const more = (await s.change()).body.change;
+    assert.equal(more?.id, live.id);
+    assert.deepEqual(
+      more?.files.map((f) => f.file),
+      ["a.txt", "b.txt"],
+    );
+    assert.deepEqual(more?.checks, [{ name: "tests", ok: true }]);
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_chat_with_no_open_change_gets_null_and_an_approved_change_is_gone", async () => {
+  const s = await serve();
+  try {
+    assert.deepEqual((await s.change()).body, { change: null });
+    assert.deepEqual((await s.change("web:other")).body, { change: null });
+    assert.deepEqual((await s.get<ChangeBody>("/api/changes")).body, { change: null }); // no chat: the default one
+    await s.turn({ "a.txt": "x\n" });
+    const open = (await s.change()).body.change;
+    assert.ok(open);
+    assert.deepEqual((await s.change("web:other")).body, { change: null }); // another chat's, not this one's
+    const key = s.project.lobby.asking(CHAT).change;
+    assert.ok(key);
+    await fetch(`${s.server.url}/api/asks/answer`, {
+      method: "POST",
+      body: JSON.stringify({ channel: CHAT, key, approved: true }),
+    });
+    assert.deepEqual((await s.change()).body, { change: null });
+    assert.equal((await s.diff("a.txt")).status, 404); // nothing left to show
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_file_that_is_not_part_of_the_change_is_404_and_the_path_is_not_joined_to_the_repo", async () => {
+  const s = await serve();
+  try {
+    writeFileSync(path.join(s.repo, "other.txt"), "not touched\n");
+    writeFileSync(path.join(s.repo, "same.txt"), "as it was\n");
+    writeFileSync(path.join(path.dirname(s.repo), "secret.txt"), "outside\n");
+    await s.turn({ "a.txt": "x\n", "same.txt": "as it was\n" }); // same.txt is written, with what it held
+    assert.deepEqual(
+      (await s.change()).body.change?.files.map((f) => f.file),
+      ["a.txt"],
+    );
+    assert.equal((await s.diff("a.txt")).status, 200);
+    for (const file of [
+      "other.txt",
+      "same.txt", // kept, but nothing in it differs from before: not part of the change
+      "../secret.txt",
+      "..\\secret.txt",
+      path.join(path.dirname(s.repo), "secret.txt"),
+      "./a.txt",
+      "sub/../a.txt",
+      "__proto__",
+      "constructor",
+      "",
+    ]) {
+      const r = await s.diff(file);
+      assert.equal(r.status, 404, `file=${JSON.stringify(file)}`);
+      assert.match(r.body.error ?? "", /not part of the change/);
+    }
+    assert.equal((await s.diff("a.txt", "web:other")).status, 404); // another chat has no change
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_new_file_is_all_added_lines_and_a_deleted_file_all_removed", async () => {
+  const s = await serve("", (repo) => new Remover(repo));
+  try {
+    writeFileSync(path.join(s.repo, "gone.txt"), "old one\nold two\n");
+    writeFileSync(path.join(s.repo, "edit.txt"), "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n");
+    await s.turn({ "made/new.txt": "n1\nn2\nn3\n", "edit.txt": "a\nb\nc\nd\nE\nf\ng\nh\ni\nj\n" });
+    const [made, gone, edit] = await Promise.all([
+      s.diff("made/new.txt"),
+      s.diff("gone.txt"),
+      s.diff("edit.txt"),
+    ]);
+    assert.deepEqual(made.body, {
+      file: "made/new.txt",
+      diff: "--- made/new.txt\n+++ made/new.txt\n@@ -0,0 +1,3 @@\n+n1\n+n2\n+n3",
+      binary: false,
+      truncated: false,
+    });
+    assert.deepEqual(gone.body, {
+      file: "gone.txt",
+      diff: "--- gone.txt\n+++ gone.txt\n@@ -1,2 +0,0 @@\n-old one\n-old two",
+      binary: false,
+      truncated: false,
+    });
+    // three lines of context round the change, a hunk header that says where
+    assert.equal(
+      edit.body.diff,
+      "--- edit.txt\n+++ edit.txt\n@@ -2,7 +2,7 @@\n b\n c\n d\n-e\n+E\n f\n g\n h",
+    );
+    // the web reads it with the transcript's own `diffLines`
+    assert.deepEqual(
+      diffLines(edit.body.diff).map((l) => l.k),
+      ["hunk", "ctx", "ctx", "ctx", "del", "add", "ctx", "ctx", "ctx"],
+    );
+    const { files } = (await s.change()).body.change ?? { files: [] };
+    assert.deepEqual(files.map((f) => `${f.file} +${f.added} -${f.removed}`).sort(), [
+      "edit.txt +1 -1",
+      "gone.txt +0 -2",
+      "made/new.txt +3 -0",
+    ]);
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_the_diff_shown_is_what_a_reject_puts_back", async () => {
+  const s = await serve("", (repo) => new Remover(repo));
+  try {
+    writeFileSync(path.join(s.repo, "gone.txt"), "old one\nold two\n");
+    writeFileSync(path.join(s.repo, "edit.txt"), "a\nb\nc\nd\ne\nf\n");
+    await s.turn({ "made/new.txt": "n1\nn2\n", "edit.txt": "a\nb\nc\nD\ne\nf\n" });
+    // the side of each diff that a Reject restores: its context and removed lines, as the file's text
+    const before = async (file: string) => {
+      const lines = (await s.diff(file)).body.diff
+        .split("\n")
+        .slice(2) // the `---` and `+++` header
+        .filter((l) => !l.startsWith("@@") && !l.startsWith("+"))
+        .map((l) => l.slice(1));
+      return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+    };
+    const shown = {
+      "gone.txt": await before("gone.txt"),
+      "edit.txt": await before("edit.txt"),
+      "made/new.txt": await before("made/new.txt"),
+    };
+    assert.deepEqual(shown, {
+      "gone.txt": "old one\nold two\n",
+      "edit.txt": "a\nb\nc\nd\ne\nf\n",
+      "made/new.txt": "",
+    });
+
+    const key = s.project.lobby.asking(CHAT).change;
+    const rejected = await fetch(`${s.server.url}/api/asks/answer`, {
+      method: "POST",
+      body: JSON.stringify({ channel: CHAT, key, approved: false, reason: "no" }),
+    });
+    assert.equal(rejected.status, 200);
+    await s.project.orch.waitIdle(); // the turn a Reject asks the developer for
+    const now = (rel: string) =>
+      existsSync(path.join(s.repo, rel)) ? readFileSync(path.join(s.repo, rel), "utf-8") : "";
+    assert.deepEqual(
+      {
+        "gone.txt": now("gone.txt"),
+        "edit.txt": now("edit.txt"),
+        "made/new.txt": now("made/new.txt"),
+      },
+      shown,
+    );
+    assert.deepEqual((await s.change()).body, { change: null }); // and the pane has nothing left to show
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_binary_file_says_so_and_carries_no_text", async () => {
+  const s = await serve();
+  try {
+    await s.turn({ "pic.bin": "GIF89a\u0000\u0001\u0002 not text", "a.txt": "x\n" });
+    const r = await s.diff("pic.bin");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { file: "pic.bin", diff: "", binary: true, truncated: false });
+    const listed = (await s.change()).body.change?.files.map((f) => f.file);
+    assert.ok(listed?.includes("pic.bin")); // listed, though its lines are not counted
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_long_diff_is_cut_and_says_so", async () => {
+  const s = await serve();
+  try {
+    const lines = Array.from({ length: MAX_DIFF + 50 }, (_, i) => `line ${i}`);
+    await s.turn({ "big.txt": `${lines.join("\n")}\n`, "small.txt": "x\n" });
+    const big = (await s.diff("big.txt")).body;
+    assert.equal(big.truncated, true);
+    assert.equal(big.diff.split("\n").length, MAX_DIFF);
+    assert.ok(big.diff.endsWith(`+line ${MAX_DIFF - 4}`)); // header (3 lines) + the first lines of the file
+    assert.equal((await s.diff("small.txt")).body.truncated, false);
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_status_names_the_repos_staging_url_for_the_preview_pane", async () => {
+  const staging = (url: string) =>
+    `[staging]\nrun = ${node("0")}\nurl = ${JSON.stringify(url)}\n${GREEN}`;
+  const preview = async (toml: string) => {
+    const s = await serve(toml);
+    try {
+      return (await s.get<StatusBody>("/api/status")).body.preview;
+    } finally {
+      await s.server.close();
+    }
+  };
+  assert.equal(await preview(staging("http://localhost:5173")), "http://localhost:5173");
+  assert.equal(await preview(GREEN), null); // the repo declares no app
+  assert.equal(await preview(""), null); // no checks file at all
+  assert.equal(await preview("[staging]\nurl = 'http://localhost:1'\n"), null); // a file that does not load (no run)
+  assert.equal(await preview("this is not toml ="), null);
+});
+
+test("test_a_company_server_answers_no_change_and_no_preview", async () => {
+  const users = new Users(path.join(tmpDir(), "users.json"));
+  const key = users.add("alice");
+  const server = await startServer(companyApp(users).app);
+  try {
+    const get = async <T>(url: string) =>
+      (await (
+        await fetch(`${server.url}${url}`, { headers: { authorization: `Bearer ${key}` } })
+      ).json()) as T;
+    assert.deepEqual(await get<ChangeBody>(`/api/changes?chat=${CHAT}`), { change: null });
+    assert.equal((await get<StatusBody>("/api/status")).preview, null);
+    const gone = await fetch(`${server.url}/api/changes/diff?chat=${CHAT}&file=a.txt`, {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    assert.equal(gone.status, 404);
+    assert.equal((await fetch(`${server.url}/api/changes?chat=${CHAT}`)).status, 401); // no key, no answer
+  } finally {
+    await server.close();
+  }
+});

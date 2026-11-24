@@ -6,6 +6,7 @@ import type { EditorEndpoint } from "./editor_chat.ts";
 import { authed, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { askRoutes } from "./routes/asks.ts";
+import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { memoryRoutes } from "./routes/memory.ts";
@@ -81,6 +82,7 @@ export function createApp(
       ...featureRoutes(s),
       ...askRoutes(s),
       ...chatRoutes(s),
+      ...changeRoutes(s),
       ...settingsRoutes(s),
       ...memoryRoutes(s),
       [["POST"], /^\/v1\/chat\/completions$/, (req, res) => editor.completions(req, res)],

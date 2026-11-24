@@ -142,6 +142,15 @@ export class Undo {
       .join("\n");
   }
 
+  /** What a kept file held before the task and holds now (empty: it did not exist, or is gone). */
+  private sides(rel: string, f: Manifest[string]): { old: Buffer; now: Buffer } {
+    const old = f.before
+      ? readFileSync(path.join(this.folder, "blobs", f.before))
+      : Buffer.alloc(0);
+    const p = path.join(this.cwd, rel);
+    return { old, now: isFile(p) ? readFileSync(p) : Buffer.alloc(0) };
+  }
+
   /**
    * Each kept file's lines removed and added, from before the task to now. A file that is
    * not text is left out.
@@ -149,11 +158,7 @@ export class Undo {
   diffs(): FileDiff[] {
     const out: FileDiff[] = [];
     for (const [rel, f] of Object.entries(this.load())) {
-      const old = f.before
-        ? readFileSync(path.join(this.folder, "blobs", f.before))
-        : Buffer.alloc(0);
-      const p = path.join(this.cwd, rel);
-      const now = isFile(p) ? readFileSync(p) : Buffer.alloc(0);
+      const { old, now } = this.sides(rel, f);
       if (old.includes(0) || now.includes(0)) continue;
       const a = splitLines(old.toString("utf-8"));
       const b = splitLines(now.toString("utf-8"));
@@ -169,6 +174,62 @@ export class Undo {
     }
     return out;
   }
+
+  /**
+   * A kept file from before the task to now as the lines of a unified diff (three lines of
+   * context), the same text Claude Code's Edit shows; what a Reject would put back. `binary`: it
+   * is not text and has no lines. Null: the task did not keep that file.
+   */
+  patch(rel: string): { lines: string[]; binary: boolean } | null {
+    const files = this.load();
+    if (!Object.hasOwn(files, rel)) return null;
+    const { old, now } = this.sides(rel, files[rel]);
+    if (old.includes(0) || now.includes(0)) return { lines: [], binary: true };
+    const a = splitLines(old.toString("utf-8"));
+    const b = splitLines(now.toString("utf-8"));
+    return { lines: [`--- ${rel}`, `+++ ${rel}`, ...unified(a, b)], binary: false };
+  }
+}
+
+const CONTEXT = 3;
+
+/** The hunks of a unified diff of `a` into `b` (Python's `difflib.unified_diff` without the file header). */
+function unified(a: string[], b: string[]): string[] {
+  const codes = new SequenceMatcher(a, b, false).getOpcodes();
+  if (codes.length === 0) return [];
+  const [t0, p0, q0, r0, s0] = codes[0];
+  if (t0 === "equal")
+    codes[0] = [t0, Math.max(p0, q0 - CONTEXT), q0, Math.max(r0, s0 - CONTEXT), s0];
+  const end = codes.length - 1;
+  const [t1, p1, q1, r1, s1] = codes[end];
+  if (t1 === "equal")
+    codes[end] = [t1, p1, Math.min(q1, p1 + CONTEXT), r1, Math.min(s1, r1 + CONTEXT)];
+  const groups: (typeof codes)[] = [];
+  let group: typeof codes = [];
+  for (const [tag, i1, i2, j1, j2] of codes) {
+    let [from, to] = [i1, j1];
+    // a long run of unchanged lines ends the hunk
+    if (tag === "equal" && i2 - i1 > 2 * CONTEXT) {
+      group.push([tag, i1, Math.min(i2, i1 + CONTEXT), j1, Math.min(j2, j1 + CONTEXT)]);
+      groups.push(group);
+      group = [];
+      [from, to] = [Math.max(i1, i2 - CONTEXT), Math.max(j1, j2 - CONTEXT)];
+    }
+    group.push([tag, from, i2, to, j2]);
+  }
+  if (group.length > 0 && !(group.length === 1 && group[0][0] === "equal")) groups.push(group);
+  const out: string[] = [];
+  for (const g of groups) {
+    const [i1, i2] = [g[0][1], g[g.length - 1][2]];
+    const [j1, j2] = [g[0][3], g[g.length - 1][4]];
+    // an empty side starts at the line before it: `@@ -0,0 +1,3 @@` for a new file
+    out.push(`@@ -${i2 === i1 ? i1 : i1 + 1},${i2 - i1} +${j2 === j1 ? j1 : j1 + 1},${j2 - j1} @@`);
+    for (const [tag, x1, x2, y1, y2] of g) {
+      if (tag === "equal") out.push(...a.slice(x1, x2).map((l) => ` ${l}`));
+      else out.push(...a.slice(x1, x2).map((l) => `-${l}`), ...b.slice(y1, y2).map((l) => `+${l}`));
+    }
+  }
+  return out;
 }
 
 /**

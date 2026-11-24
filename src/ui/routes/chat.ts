@@ -1,6 +1,7 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { loadOrNone } from "../../checks.ts";
 import { type Json, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
@@ -52,6 +53,8 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
       user: req.user.name, // "" = a personal install: nobody to sign out
       admin: req.user.admin,
       routines: cur(req).routines !== null,
+      // a company server's repo is an empty folder on its disk, not the app the user runs
+      preview: projects.remote ? null : (loadOrNone(p.repo)?.staging?.url ?? null),
     };
     sendJson(res, body);
   }

@@ -1,0 +1,182 @@
+import { useEffect, useState } from "react";
+import type { ChangeBody, ChangeDiffBody, ChannelMsg } from "../../src/wire.ts";
+import { call } from "./api";
+import { clipDiff, diffLines, moreHead } from "./blocks";
+import { Path } from "./blocks/Frame";
+import { type Change, checkText, Loader, totals, touches } from "./changes";
+import Icon from "./Icon";
+import "./changes.css";
+
+const DIFF = 40; // diff lines before the fold, in at most 8 hunks, as in the transcript
+
+/** What the diff of the open file is: its body, or why there is none. */
+type Shown = { file: string; body: ChangeDiffBody | null; why: string };
+
+/** One file's diff, drawn with the transcript's own diff lines (`diffLines`, `clipDiff`). */
+function Diff({ shown }: { shown: Shown }) {
+  const [more, setMore] = useState(false);
+  const { body } = shown;
+  if (body === null) return <p className="work-none">{shown.why}</p>;
+  if (body.binary) return <p className="work-none">A binary file: there is no text to show.</p>;
+  const all = diffLines(body.diff);
+  if (all.length === 0) return <p className="work-none">No line of text changed.</p>;
+  const lines = more ? all : clipDiff(all, DIFF).shown;
+  return (
+    <div className="cdiff">
+      {lines.map((l, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: lines of a diff repeat; their place is their identity
+        <div key={i} className={`ln d-${l.k}`}>
+          {l.t || " "}
+        </div>
+      ))}
+      {lines.length < all.length && (
+        <button type="button" className="cmore" onClick={() => setMore(true)}>
+          {moreHead(all.length - lines.length)}
+        </button>
+      )}
+      {body.truncated && (
+        <p className="work-none">
+          The diff is cut here: the file has more lines than the pane shows.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The Changes pane: the open chat's change, what its developer has written since a human last looked: its files with
+ *  the lines each gained and lost, what the checks said, what keeps it for a human. A click on a file shows its diff under
+ *  the list. A change whose slip is up says so, and the line leads to the slip, the one place that answers it. The change is
+ *  asked again when the chat changes, when its turn starts or ends, when its slip comes or goes, and after a file is
+ *  written (at most one request in 500 ms). */
+export default function ChangesPane(p: {
+  chat: string;
+  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  onOpenSlip: () => void;
+}) {
+  const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
+  const [file, setFile] = useState("");
+  const [shown, setShown] = useState<Shown | null>(null);
+
+  useEffect(() => {
+    setChange(undefined);
+    setFile("");
+    const loader = new Loader<Change | null>(async () => {
+      const r = await call<ChangeBody>(`/api/changes?chat=${encodeURIComponent(p.chat)}`);
+      return r.ok ? r.body.change : undefined;
+    }, setChange);
+    loader.poke();
+    const off = p.subscribe((m) => {
+      if (touches(m, p.chat)) loader.poke();
+    });
+    return () => {
+      off();
+      loader.stop();
+    };
+  }, [p.chat, p.subscribe]);
+
+  // the open file is one of the change's files (a change that was decided, or a file written back, takes it away)
+  const open = change?.files.some((f) => f.file === file) ? file : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the diff is read again whenever the change is
+  useEffect(() => {
+    if (open === "") return setShown(null);
+    let stale = false;
+    const query = `chat=${encodeURIComponent(p.chat)}&file=${encodeURIComponent(open)}`;
+    call<ChangeDiffBody>(`/api/changes/diff?${query}`).then((r) => {
+      if (!stale) setShown({ file: open, body: r.ok ? r.body : null, why: r.ok ? "" : r.error });
+    });
+    return () => {
+      stale = true;
+    };
+  }, [p.chat, open, change]);
+
+  if (change === undefined) return <div className="changes" />;
+  if (change === null)
+    return (
+      <div className="changes">
+        <p className="work-none">
+          The files this chat's developer changes show here, with what each gained and lost.
+        </p>
+      </div>
+    );
+  const sum = totals(change.files);
+  return (
+    <div className="changes">
+      {change.waiting && (
+        <ul className="needs">
+          <li>
+            <button type="button" onClick={p.onOpenSlip}>
+              <i className="need-dot" aria-hidden />
+              <span>This change waits for your answer</span>
+              <small>Open its slip in the chat</small>
+            </button>
+          </li>
+        </ul>
+      )}
+      <section aria-labelledby="ch-files">
+        <h2 id="ch-files">
+          Files<small>{change.files.length}</small>
+          <small className="ch-sum">
+            <span className="add">+{sum.added}</span> <span className="del">-{sum.removed}</span>
+          </small>
+        </h2>
+        <ul className="cfiles">
+          {change.files.map((f) => (
+            <li key={f.file}>
+              <button
+                type="button"
+                aria-pressed={open === f.file}
+                title={f.file}
+                onClick={() => setFile(open === f.file ? "" : f.file)}
+              >
+                <span className="cf-name">
+                  <Path path={f.file} />
+                </span>
+                <span className="cf-n">
+                  <span className="add">+{f.added}</span> <span className="del">-{f.removed}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {open !== "" && shown?.file === open && <Diff key={open} shown={shown} />}
+      </section>
+      <section aria-labelledby="ch-checks">
+        <h2 id="ch-checks">Checks</h2>
+        {change.checks.length === 0 ? (
+          <p className="work-none">No check has run on this change yet.</p>
+        ) : (
+          <ul className="cchecks">
+            {change.checks.map((c) => (
+              <li key={c.name} className={c.ok === true ? "ok" : c.ok === false ? "bad" : ""}>
+                <Icon
+                  name={c.ok === true ? "circle-check" : c.ok === false ? "circle-x" : "circle"}
+                />
+                {checkText(c)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      {change.held.length > 0 && (
+        <section aria-labelledby="ch-held">
+          <h2 id="ch-held">Held for a human</h2>
+          <ul className="cnotes">
+            {change.held.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {change.hints.length > 0 && (
+        <section aria-labelledby="ch-hints">
+          <h2 id="ch-hints">Also worth a look</h2>
+          <ul className="cnotes">
+            {change.hints.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

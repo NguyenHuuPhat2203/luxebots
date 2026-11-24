@@ -11,12 +11,15 @@ export type Home = "left" | "main" | "rail" | "dock";
 
 /** Every pane: its title, its default place and whether the default layout opens it. A new pane is one line here and one
  *  entry in App's pane table. Panes that share a place form one group of tabs in the default layout, in the order of this
- *  table: the first is the tab shown, the others are open behind it. */
+ *  table: the first is the tab shown, the others are open behind it (a pane that is not shown is not built, so Office's 3D
+ *  scene loads when its tab is picked). */
 export const PANES = {
   chats: { title: "Chats", home: "left", start: true },
   chat: { title: "Chat", home: "main", start: true },
   work: { title: "Work", home: "rail", start: true },
-  office: { title: "Office", home: "dock", start: false },
+  changes: { title: "Changes", home: "dock", start: true },
+  preview: { title: "Preview", home: "dock", start: true },
+  office: { title: "Office", home: "dock", start: true },
 } as const satisfies Record<string, { title: string; home: Home; start: boolean }>;
 
 export type PaneId = keyof typeof PANES;
@@ -178,10 +181,15 @@ export function close(l: Layout, id: PaneId): Layout {
   return root ? { root, closed: [...l.closed, id] } : l;
 }
 
-/** `id` open and in front: an open pane's tab comes forward; a closed one goes to its place, as a tab of the group of a
- *  pane of the same place when one is open (`home` says each pane's place), else at the edge of the window that place is
- *  (the dock goes under the rail when there is one). */
-export function open(l: Layout, id: PaneId, home: (id: PaneId) => Home = homeOf): Layout {
+/** `id` open and, when `front`, in front: an open pane's tab comes forward; a closed one goes to its place, as a tab of the
+ *  group of a pane of the same place when one is open (`home` says each pane's place; the tab comes forward unless `front`
+ *  is false), else at the edge of the window that place is (the dock goes under the rail when there is one). */
+export function open(
+  l: Layout,
+  id: PaneId,
+  home: (id: PaneId) => Home = homeOf,
+  front = true,
+): Layout {
   if (isOpen(l, id)) return activate(l, id);
   const closed = l.closed.filter((c) => c !== id);
   const here = paneIds(l.root);
@@ -190,7 +198,11 @@ export function open(l: Layout, id: PaneId, home: (id: PaneId) => Home = homeOf)
   const rail = here.find((x) => home(x) === "rail");
   const root =
     mate !== undefined
-      ? mapGroup(l.root, mate, (g) => ({ ...g, ids: [...g.ids, id], active: id }))
+      ? mapGroup(l.root, mate, (g) => ({
+          ...g,
+          ids: [...g.ids, id],
+          active: front ? id : g.active,
+        }))
       : h === "dock" && rail !== undefined
         ? mapGroup(l.root, rail, (g) => beside(g, solo(id), "bottom", 0.4))
         : beside(l.root, solo(id), h === "left" ? "left" : "right", SHARE[h]);
@@ -316,7 +328,8 @@ function read(x: unknown): Tree | null {
 
 /** The layout saved as text (`localStorage["panes"]`): the default when it is missing or broken, else what was saved,
  *  with panes this build no longer has dropped, and every pane it does not know that the human has not closed opened at
- *  its place. */
+ *  its place (as a tab behind the one shown when its place has a group already: a pane the human did not ask for does not
+ *  take the screen from the one they were looking at). */
 export function parse(raw: string | null): Layout {
   if (raw === null) return initial();
   let data: unknown;
@@ -340,6 +353,7 @@ export function parse(raw: string | null): Layout {
     root,
     closed: [...new Set(data.closed.filter(isPane))].filter((c) => !here.includes(c)),
   };
-  for (const id of IDS) if (!isOpen(l, id) && !l.closed.includes(id)) l = open(l, id);
+  for (const id of IDS)
+    if (!isOpen(l, id) && !l.closed.includes(id)) l = open(l, id, homeOf, false);
   return l;
 }

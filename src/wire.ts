@@ -53,6 +53,8 @@ export interface StatusBody {
   admin: boolean;
   /** Whether this server has routines: a company server has none (the repo is not on its disk). */
   routines: boolean;
+  /** The repo's `[staging] url` in `.luxebots/checks.toml`, for the Preview pane; null when it declares none, its file does not load, or the repo is not on this server's disk. */
+  preview: string | null;
 }
 
 /** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `<app>:<chat>` the chats of a chat app (`telegram:<chat>[-<topic>]`, `discord:<channel>`), `web:inbox` and `web:routines` the notes the harness posts on its own. `source` is null for a feature's channel. */
@@ -474,6 +476,27 @@ export type ChangeData = {
   rounds: number;
   turns: number;
 };
+
+/** GET /api/changes?chat=: the change the chat has open, also while its turn still runs (the files it has written so far); `null`: none. `waiting`: its slip is up. */
+export interface ChangeBody {
+  change: {
+    id: number;
+    waiting: boolean;
+    files: { file: string; removed: number; added: number }[];
+    /** the last round of the repo's checks; `ok` null: it could not be run */
+    checks: { name: string; ok: boolean | null }[];
+    held: string[];
+    hints: string[];
+  } | null;
+}
+
+/** GET /api/changes/diff?chat=&file=: one file of the open change from before the developer's turns to now, as unified diff text (what a Reject puts back). `binary`: not text, `diff` is empty; `truncated`: the diff was cut. */
+export interface ChangeDiffBody {
+  file: string;
+  diff: string;
+  binary: boolean;
+  truncated: boolean;
+}
 
 /** The `data` of a tool slip: the call a chat's developer waits to make; `detail` is what it would do (the command, the file, the task). */
 export type ToolData = {

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import type { ChannelMsg } from "../src/wire.ts";
+import { checkText, Loader, totals, touches } from "../web/src/changes.ts";
+
+const trace = (
+  kind: "diff" | "tool_result" | "tool_use" | "text" | "delta",
+  chat = "web:1",
+): ChannelMsg => ({
+  type: "trace",
+  feature_id: chat,
+  role: "developer",
+  kind,
+  text: "",
+});
+const ask = (kind: "change" | "tool" | "gate", chat = "web:1"): ChannelMsg => ({
+  type: "ask",
+  kind,
+  key: `${kind}:1`,
+  feature_id: chat,
+  gate: kind,
+  text: "",
+  task_id: null,
+});
+const decision = (gate: string, chat = "web:1"): ChannelMsg => ({
+  type: "decision",
+  key: `${gate}:1`,
+  feature_id: chat,
+  gate,
+  task_id: null,
+  approved: true,
+});
+
+test("test_the_change_is_asked_again_when_its_turn_starts_or_ends", () => {
+  assert.equal(touches({ type: "turn", feature_id: "web:1", running: true }, "web:1"), true);
+  assert.equal(
+    touches({ type: "turn", feature_id: "web:1", running: false, ended: "done" }, "web:1"),
+    true,
+  );
+  assert.equal(touches({ type: "turn", feature_id: "web:2", running: true }, "web:1"), false);
+});
+
+test("test_the_change_is_asked_again_when_its_slip_comes_or_goes_and_not_for_other_slips", () => {
+  assert.equal(touches(ask("change"), "web:1"), true);
+  assert.equal(touches(decision("change"), "web:1"), true); // approved, rejected or withdrawn
+  assert.equal(touches(ask("tool"), "web:1"), false);
+  assert.equal(touches(ask("gate"), "web:1"), false);
+  assert.equal(touches(decision("tool"), "web:1"), false);
+  assert.equal(touches(ask("change", "web:2"), "web:1"), false); // another chat's change
+});
+
+test("test_the_change_is_asked_again_after_a_tool_wrote_a_file_and_not_for_other_lines", () => {
+  assert.equal(touches(trace("diff"), "web:1"), true); // an Edit or Write result
+  for (const kind of ["tool_result", "tool_use", "text", "delta"] as const) {
+    assert.equal(touches(trace(kind), "web:1"), false, kind);
+  }
+  assert.equal(touches(trace("diff", "web:2"), "web:1"), false);
+  assert.equal(touches({ type: "notify", feature_id: "web:1", text: "hi" }, "web:1"), false);
+  assert.equal(touches({ type: "human", feature_id: "web:1", text: "hi" }, "web:1"), false);
+});
+
+test("test_totals_and_check_lines_read_off_the_change", () => {
+  assert.deepEqual(totals([]), { added: 0, removed: 0 });
+  assert.deepEqual(
+    totals([
+      { file: "a", added: 3, removed: 1 },
+      { file: "b", added: 2, removed: 0 },
+    ]),
+    { added: 5, removed: 1 },
+  );
+  assert.equal(checkText({ name: "tests", ok: true }), "tests passed");
+  assert.equal(checkText({ name: "lint", ok: false }), "lint failed");
+  assert.equal(checkText({ name: "build", ok: null }), "build did not run");
+});
+
+/** A loader over a `get` that the test answers by hand. */
+function loader(ms = 500) {
+  const asked: ((v: number | undefined) => void)[] = [];
+  const shown: number[] = [];
+  const l = new Loader<number>(
+    () => {
+      const { promise, resolve } = Promise.withResolvers<number | undefined>();
+      asked.push(resolve);
+      return promise;
+    },
+    (v) => shown.push(v),
+    ms,
+  );
+  return { l, asked, shown };
+}
+const settle = () => setImmediate();
+
+test("test_pokes_inside_500_ms_make_one_ask_and_one_more_when_the_time_is_up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { l, asked } = loader();
+  l.poke(); // the first goes at once
+  assert.equal(asked.length, 1);
+  for (let i = 0; i < 20; i++) l.poke(); // a burst of file writes
+  assert.equal(asked.length, 1);
+  t.mock.timers.tick(499);
+  assert.equal(asked.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(asked.length, 2); // one ask for the whole burst
+  t.mock.timers.tick(500);
+  assert.equal(asked.length, 2); // nothing was poked since: no third
+  l.poke(); // a quiet time later, at once again
+  assert.equal(asked.length, 3);
+  l.stop();
+});
+
+test("test_a_reply_that_comes_after_a_newer_ask_was_sent_is_dropped", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { l, asked, shown } = loader();
+  l.poke();
+  l.poke();
+  t.mock.timers.tick(500); // the second ask goes while the first is still out
+  assert.equal(asked.length, 2);
+  asked[1](2); // the newer answer arrives first
+  await settle();
+  asked[0](1); // the older one is late: it must not replace the newer
+  await settle();
+  assert.deepEqual(shown, [2]);
+  l.stop();
+});
+
+test("test_a_reply_after_stop_is_dropped_and_a_failed_ask_leaves_what_is_shown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { l, asked, shown } = loader();
+  l.poke();
+  asked[0](undefined); // the server did not answer
+  await settle();
+  assert.deepEqual(shown, []);
+  t.mock.timers.tick(500);
+  l.poke();
+  l.stop(); // the chat changed
+  asked[1](7);
+  await settle();
+  assert.deepEqual(shown, []);
+  l.poke();
+  assert.equal(asked.length, 2); // a stopped loader asks nothing more
+});

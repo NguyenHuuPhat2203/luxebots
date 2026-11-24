@@ -19,7 +19,7 @@ import { type CheckResult, checksFileIn, text as checksText, selfPass, signals }
 import { slug } from "./home.ts";
 import { Shadow, type ShadowWindow } from "./shadow.ts";
 import { Undo } from "./undo.ts";
-import type { AskMsg, ChangeData } from "./wire.ts";
+import type { AskMsg, ChangeBody, ChangeData, ChangeDiffBody } from "./wire.ts";
 
 /** Where the slips of a change go: `HumanChannel` is one. */
 export interface Slips {
@@ -63,6 +63,8 @@ export interface Answered {
 }
 
 const TAIL = 300;
+/** The longest diff the Changes pane is sent, in lines; a longer one is cut and says so. */
+export const MAX_DIFF = 2000;
 /** The key of the change `id` in its chat's channel. */
 export const changeKey = (id: number): string => `change:${id}`;
 
@@ -193,6 +195,44 @@ export class Changes {
   /** The files `chat`'s open change has changed so far (repo-relative), none when no change is open. */
   files(chat: string): string[] {
     return this.open.get(chat)?.undo.changed() ?? [];
+  }
+
+  /**
+   * The change `chat` has open as the Changes pane shows it, read from the files as they are
+   * now: while the turn still writes into it, too. Null when none is open or none of its
+   * files differs from before yet. `checks`: the last round, which may be older than the files.
+   */
+  view(chat: string): ChangeBody["change"] {
+    const e = this.open.get(chat);
+    if (e === undefined) return null;
+    const m = this.measure(e, checks.loadOrNone(this.cwd));
+    if (m.files.length === 0) return null;
+    const last = e.rec.rounds.at(-1)?.results ?? [];
+    return {
+      id: e.rec.id,
+      waiting: e.asked,
+      ...m,
+      checks: last.map((c) => ({ name: c.name, ok: c.ok })),
+    };
+  }
+
+  /**
+   * One file of `chat`'s open change as unified diff text, from before the change to now: what
+   * a Reject would put back. Null when the chat has no open change or `file` is not one of its
+   * files (the name is only ever compared with that list, never joined to the repo).
+   */
+  diff(chat: string, file: string): ChangeDiffBody | null {
+    const e = this.open.get(chat);
+    if (e === undefined || !e.undo.changed().includes(file)) return null;
+    const p = e.undo.patch(file);
+    if (p === null) return null;
+    const truncated = p.lines.length > MAX_DIFF;
+    return {
+      file,
+      diff: (truncated ? p.lines.slice(0, MAX_DIFF) : p.lines).join("\n"),
+      binary: p.binary,
+      truncated,
+    };
   }
 
   /** A developer turn of `chat` begins: its change, if one was waiting, is being added to. */
@@ -411,30 +451,41 @@ export class Changes {
 
   /**
    * What the change holds now, from the kept files and the repo's declarations: its files with
-   * their lines, what keeps it for a human, what is worth knowing. Returns the number of files.
+   * their lines, what keeps it for a human, what is worth knowing.
    */
-  private describe(e: Entry, declared: checks.Checks | null): number {
+  private measure(
+    e: Entry,
+    declared: checks.Checks | null,
+  ): Pick<ChatChange, "files" | "held" | "hints"> {
     const files = e.undo.changed();
-    if (files.length === 0) return 0;
+    if (files.length === 0) return { files: [], held: [], hints: [] };
     const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
     const seen = signals([...diffs.values()]);
     const edited = checksFileIn(files);
-    const rec = e.rec;
-    rec.files = files.map((file) => ({
-      file,
-      removed: diffs.get(file)?.removed.length ?? 0,
-      added: diffs.get(file)?.added.length ?? 0,
-    }));
-    rec.held = [
-      ...(declared?.change_gate.held(files) ?? []),
-      ...seen.held,
-      ...(edited !== null
-        ? [`edits ${edited}: a check is a command, a person reads what it says first`]
-        : []),
-    ];
-    rec.hints = seen.hints;
-    this.save(rec);
-    return files.length;
+    return {
+      files: files.map((file) => ({
+        file,
+        removed: diffs.get(file)?.removed.length ?? 0,
+        added: diffs.get(file)?.added.length ?? 0,
+      })),
+      held: [
+        ...(declared?.change_gate.held(files) ?? []),
+        ...seen.held,
+        ...(edited !== null
+          ? [`edits ${edited}: a check is a command, a person reads what it says first`]
+          : []),
+      ],
+      hints: seen.hints,
+    };
+  }
+
+  /** The change `e` holds what `measure` says, saved. Returns the number of files. */
+  private describe(e: Entry, declared: checks.Checks | null): number {
+    const m = this.measure(e, declared);
+    if (m.files.length === 0) return 0;
+    Object.assign(e.rec, m);
+    this.save(e.rec);
+    return m.files.length;
   }
 
   /**

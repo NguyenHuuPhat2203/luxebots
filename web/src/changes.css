@@ -1,0 +1,28 @@
+/* The Changes pane: the open chat's change as a quiet column, as the Work pane is. The row that leads to the slip reuses the
+   Needs-you row (gold dot: the human is waited for); the pane has no Approve or Reject, the slip is the one place that
+   answers. Diff lines are the transcript's (`.ln .d-add .d-del .d-ctx .d-hunk` of blocks.css). */
+.changes { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-3); }
+.changes h2 { display: flex; align-items: baseline; gap: var(--s-2); margin: 0 0 var(--s-2); font: 500 var(--t-label) var(--sans); color: var(--muted); }
+.changes h2 small { font: 400 var(--t-meta) var(--mono); color: var(--dim); }
+.changes .ch-sum { margin-left: auto; }
+.changes .add { color: var(--success); }
+.changes .del { color: var(--danger); }
+.cfiles { margin: 0; padding: 0; list-style: none; }
+.cfiles button { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); width: 100%; height: auto; padding: 5px var(--s-2); border: 0; border-radius: var(--r-sm); font: 400 var(--t-mono)/1.45 var(--mono); text-align: left; }
+.cfiles button[aria-pressed=true] { background: var(--pill-bg); }
+.cf-name { min-width: 0; overflow-wrap: anywhere; }
+.cf-name .fg { color: var(--fg); }
+.cf-n { flex: none; white-space: nowrap; color: var(--dim); }
+/* the open file's diff, under the list */
+.cdiff { margin-top: var(--s-2); padding: var(--s-2); overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); font: 400 var(--t-mono)/1.45 var(--mono); }
+.cdiff .ln { white-space: pre; overflow-wrap: normal; }
+.cdiff .work-none { margin-top: var(--s-2); font-family: var(--sans); }
+.cmore { display: block; height: auto; padding: 0; border: 0; color: var(--dim); font: inherit; }
+@media (hover: hover) { .cmore:hover:not(:disabled) { background: transparent; color: var(--muted); } }
+.cchecks, .cnotes { margin: 0; padding: 0; list-style: none; }
+.cchecks li { display: flex; align-items: baseline; gap: var(--s-2); padding: 2px var(--s-2); color: var(--muted); font-size: var(--t-label); }
+.cchecks .icon { flex: none; transform: translateY(2px); }
+.cchecks li.ok .icon { color: var(--success); }
+.cchecks li.bad { color: var(--fg); }
+.cchecks li.bad .icon { color: var(--danger); }
+.cnotes li { padding: 2px var(--s-2); color: var(--muted); font-size: var(--t-label); overflow-wrap: anywhere; }

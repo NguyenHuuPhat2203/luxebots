@@ -12,6 +12,7 @@ import Account from "./Account";
 import AskCard from "./AskCard";
 import Bell from "./Bell";
 import { RepoRoot } from "./blocks/Frame";
+import ChangesPane from "./ChangesPane";
 import ChatHead from "./ChatHead";
 import ChatsPane from "./ChatsPane";
 import { needsYou } from "./chats";
@@ -55,6 +56,7 @@ import { useSlipKeys } from "./useSlipKeys";
 import Jobs from "./Jobs";
 import { agentsOf, jobRows } from "./jobrows";
 import PaneArea, { usePanes } from "./PaneArea";
+import PreviewPane from "./PreviewPane";
 import type { PaneId } from "./panes";
 import TopBar from "./TopBar";
 import Work from "./Work";
@@ -517,6 +519,17 @@ export default function App(p: { status: StatusBody | null }) {
         onJump={jumpTo}
       />
     ),
+    changes: () => (
+      <ChangesPane
+        chat={selected}
+        subscribe={subscribe}
+        onOpenSlip={() => {
+          const slip = asks.find((a) => a.kind === "change" && a.feature_id === selected);
+          openAsk(slip ? slipId(slip) : "", selected);
+        }}
+      />
+    ),
+    preview: () => <PreviewPane repo={me?.repo ?? ""} declared={p.status?.preview ?? null} />,
     office: () => (
       <section className="stage">
         <Suspense fallback={null}>
