@@ -201,9 +201,11 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 /* the Panes menu of the top bar: boxes to tick, then Reset layout */
 .panes-menu { position: relative; }
 .panes-menu .pop-panel { left: auto; right: 0; width: 200px; display: flex; flex-direction: column; padding: var(--s-1); }
-.panes-menu .pop-panel button { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-label) var(--sans); text-align: left; }
-.panes-menu .pop-panel button:hover:not(:disabled), .panes-menu .pop-panel button:focus-visible { background: var(--pill-bg); }
-.panes-menu .pop-panel button:focus-visible { outline-offset: -2px; }
+/* a menu's items, here and in the tab menu of the panes (panes.css): a row to pick, brighter under the pointer and the focus */
+.pmenu button, .panes-menu .pop-panel button { display: flex; align-items: center; justify-content: flex-start; width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-label) var(--sans); color: var(--fg); text-align: left; }
+.pmenu button:hover:not(:disabled), .pmenu button:focus-visible, .panes-menu .pop-panel button:hover:not(:disabled), .panes-menu .pop-panel button:focus-visible { background: var(--pill-bg); }
+.pmenu button:focus-visible, .panes-menu .pop-panel button:focus-visible { outline-offset: -2px; }
+.panes-menu .pop-panel button { justify-content: space-between; }
 .panes-menu .pop-panel button[aria-disabled=true] { color: var(--muted); cursor: default; }
 .panes-menu .pop-panel .reset { margin-top: var(--s-1); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-sm) var(--r-sm); }
 
@@ -291,6 +293,7 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .ask-files li { display: flex; justify-content: space-between; gap: var(--s-3); }
 .ask-files li span:first-child { overflow-wrap: anywhere; }
 .ask-files li span:last-child { color: var(--paper-muted); white-space: nowrap; }
+.ask-files .ask-note { margin-left: var(--s-2); color: var(--paper-muted); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 .ask-held li::before { content: "- "; color: var(--paper-muted); }
 .ask-sub { color: var(--paper-muted); }
 .ask-checks { display: flex; flex-wrap: wrap; gap: 4px 6px; }

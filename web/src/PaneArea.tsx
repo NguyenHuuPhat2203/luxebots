@@ -17,6 +17,7 @@ import {
 import Icon from "./Icon";
 import {
   beyond,
+  clampShare,
   close as closePane,
   even,
   flatten,
@@ -53,6 +54,10 @@ const watchNarrow = (fn: () => void) => {
 };
 const isNarrow = () => matchMedia(NARROW).matches;
 
+/** The tab that takes the focus once the layout has changed (a keyboard move leaves it behind). With `lost` it does only
+ *  if the change left the focus nowhere (on the page, or in a pane that is now hidden). */
+type FocusAfter = { id: PaneId; lost?: boolean };
+
 /** What App holds of the layout: what is drawn, which panes are on screen, and the ways to change it. */
 export type PanesApi = {
   /** what is drawn: the saved layout, or on a narrow screen one group of every open pane */
@@ -64,16 +69,16 @@ export type PanesApi = {
   isOpen: (id: PaneId) => boolean;
   /** open it if closed, bring its tab forward either way */
   show: (id: PaneId) => void;
-  /** a key's toggle: a pane on screen closes, one behind a tab or closed comes to the front. On a narrow screen it only
-   *  changes the tab shown (back to chat when it is the one shown) and leaves the saved layout alone, except to open a
-   *  closed pane. */
+  /** a key's toggle (Ctrl+B, Ctrl+\): a pane on screen closes, one behind a tab or closed comes to the front. On a narrow
+   *  screen an open pane only changes the tab shown (back to chat when it is the one shown) and leaves the saved layout
+   *  alone; a closed one is opened in the saved layout and brought to the front. A focus the change leaves nowhere goes
+   *  to a tab (`focusAfter`). */
   toggle: (id: PaneId) => void;
   /** the menu's toggle: an open pane closes, a closed one opens */
   setOpen: (id: PaneId, on: boolean) => void;
   reset: () => void;
   edit: (fn: (l: Layout) => Layout) => void;
-  /** while on, the layout is not written to `localStorage` (a splitter is being dragged); turning it off writes it once */
-  hold: (on: boolean) => void;
+  focusAfter: RefObject<FocusAfter | null>;
 };
 
 /** The layout, kept in `localStorage["panes"]`, and what follows from it. The narrow screen's shown tab is not saved. */
@@ -81,14 +86,14 @@ export function usePanes(): PanesApi {
   const [layout, setLayout] = useState(() => parse(localStorage.getItem("panes")));
   const [pick, setPick] = useState<PaneId>("chat");
   const narrow = useSyncExternalStore(watchNarrow, isNarrow);
-  const held = useRef(false);
+  const focusAfter = useRef<FocusAfter | null>(null);
   useEffect(() => {
-    if (!held.current) localStorage.setItem("panes", JSON.stringify(layout));
+    localStorage.setItem("panes", JSON.stringify(layout));
   }, [layout]);
   const view = useMemo(() => (narrow ? flatten(layout, pick) : layout), [narrow, layout, pick]);
   const visible = useMemo(() => onScreen(view), [view]);
-  const latest = useRef({ layout, visible, narrow });
-  latest.current = { layout, visible, narrow };
+  const latest = useRef({ layout, visible, narrow, pick });
+  latest.current = { layout, visible, narrow, pick };
   const show = useCallback((id: PaneId) => {
     setLayout((l) => openPane(l, id));
     setPick(id);
@@ -96,10 +101,16 @@ export function usePanes(): PanesApi {
   const toggle = useCallback(
     (id: PaneId) => {
       const now = latest.current;
-      if (now.narrow && isOpen(now.layout, id)) setPick((p) => (p === id ? "chat" : id));
-      else if (!now.narrow && id !== "chat" && now.visible.has(id))
+      let to = id; // the tab that takes the focus if the change leaves it nowhere
+      if (now.narrow && isOpen(now.layout, id)) {
+        to = now.pick === id ? "chat" : id;
+        setPick((p) => (p === id ? "chat" : id));
+      } else if (!now.narrow && id !== "chat" && now.visible.has(id)) {
+        to = "chat";
         setLayout((l) => closePane(l, id));
-      else show(id);
+      } else show(id);
+      if (document.activeElement?.closest(".pbody, #pkeep, [role=tab]"))
+        focusAfter.current = { id: to, lost: true };
     },
     [show],
   );
@@ -111,15 +122,19 @@ export function usePanes(): PanesApi {
     setLayout(initial());
     setPick("chat");
   }, []);
-  const hold = useCallback((on: boolean) => {
-    held.current = on;
-    if (on) return;
-    // the last move may not have rendered yet: write what the state will be (the same text whenever it runs)
-    setLayout((l) => {
-      localStorage.setItem("panes", JSON.stringify(l));
-      return l;
-    });
-  }, []);
+  // Ctrl+\ opens or closes the Office pane and Ctrl+B the Chats pane, from anywhere, the composer too: taken in the
+  // capture phase, like Ctrl+O.
+  useEffect(() => {
+    const flip = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
+      const pane = e.key === "\\" ? "office" : e.key.toLowerCase() === "b" ? "chats" : null;
+      if (pane === null) return;
+      e.preventDefault();
+      toggle(pane);
+    };
+    window.addEventListener("keydown", flip, true);
+    return () => window.removeEventListener("keydown", flip, true);
+  }, [toggle]);
   return useMemo(
     () => ({
       view,
@@ -131,9 +146,9 @@ export function usePanes(): PanesApi {
       setOpen,
       reset,
       edit: setLayout,
-      hold,
+      focusAfter,
     }),
-    [view, narrow, visible, layout, show, toggle, setOpen, reset, hold],
+    [view, narrow, visible, layout, show, toggle, setOpen, reset],
   );
 }
 
@@ -153,8 +168,6 @@ type Ctx = {
   /** the pane being dragged */
   drag: PaneId | null;
   setDrag: (id: PaneId | null) => void;
-  /** the pane whose tab takes the focus once the layout has changed (a keyboard move leaves it behind) */
-  focusAfter: RefObject<PaneId | null>;
   /** the empty slot of the group that shows the kept pane */
   slot: RefObject<HTMLDivElement | null>;
 };
@@ -167,14 +180,17 @@ export default function PaneArea(p: {
   children?: ReactNode;
 }) {
   const [drag, setDrag] = useState<PaneId | null>(null);
-  const focusAfter = useRef<PaneId | null>(null);
   const slot = useRef<HTMLDivElement | null>(null);
+  const { focusAfter } = p.api;
   useLayoutEffect(() => {
-    if (focusAfter.current === null) return;
-    document.getElementById(tabId(focusAfter.current))?.focus();
+    const f = focusAfter.current;
+    if (f === null) return;
     focusAfter.current = null;
+    const now = document.activeElement;
+    if (f.lost && now && now !== document.body && !now.closest("[inert]")) return; // the focus has a home still
+    document.getElementById(tabId(f.id))?.focus();
   });
-  const c: Ctx = { api: p.api, body: p.body, drag, setDrag, focusAfter, slot };
+  const c: Ctx = { api: p.api, body: p.body, drag, setDrag, slot };
   return (
     <div className="panes">
       <TreeView t={p.api.view.root} path={[]} c={c} />
@@ -334,7 +350,8 @@ function SplitView(p: { t: Split; path: number[]; c: Ctx }) {
 const STEP = 0.02;
 
 /** The line between kid `at` and the next: drag it, or move it with the arrow keys (Shift for bigger steps); a double
- *  click or Enter evens the kids out. */
+ *  click or Enter evens the kids out. A drag sizes the two cells it divides directly and commits the layout once, on
+ *  release: the panes (and the transcript in the Chat pane) are not drawn again at every pointer move. */
 function Splitter(p: {
   t: Split;
   path: number[];
@@ -344,7 +361,14 @@ function Splitter(p: {
 }) {
   const { t, at } = p;
   const row = t.dir === "row";
-  const start = useRef<{ pos: number; first: number; room: number } | null>(null);
+  const start = useRef<{
+    pos: number;
+    first: number;
+    total: number;
+    room: number;
+    now: number;
+    cells: [HTMLElement, HTMLElement];
+  } | null>(null);
   const [held, setHeld] = useState(false);
   const set = (first: number) => p.c.api.edit((l) => resize(l, p.path, at, first));
   const name = (i: number) => PANES[paneIds(t.kids[i])[0]].title;
@@ -360,36 +384,39 @@ function Splitter(p: {
     e.preventDefault();
   };
   const down = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const box = p.host.current?.getBoundingClientRect();
-    if (e.button !== 0 || !box) return;
+    const host = p.host.current;
+    const box = host?.getBoundingClientRect();
+    // the host holds cell, line, cell, line, ...: the two cells of this line are 2·at and 2·at + 2
+    const a = host?.children[2 * at];
+    const b = host?.children[2 * at + 2];
+    if (e.button !== 0 || !box || !(a instanceof HTMLElement) || !(b instanceof HTMLElement))
+      return;
     e.preventDefault(); // no text selection while dragging
     e.currentTarget.setPointerCapture(e.pointerId);
     start.current = {
       pos: row ? e.clientX : e.clientY,
       first: t.sizes[at],
+      total: t.sizes[at] + t.sizes[at + 1],
       room: row ? box.width : box.height,
+      now: t.sizes[at],
+      cells: [a, b],
     };
     setHeld(true);
-    p.c.api.hold(true);
   };
   const dragTo = (e: ReactPointerEvent) => {
     const s = start.current;
-    if (s) set(s.first + ((row ? e.clientX : e.clientY) - s.pos) / s.room);
+    if (!s) return;
+    s.now = clampShare(s.total, s.first + ((row ? e.clientX : e.clientY) - s.pos) / s.room);
+    s.cells[0].style.flexGrow = String(s.now);
+    s.cells[1].style.flexGrow = String(s.total - s.now);
   };
-  const { hold } = p.c.api;
   const up = () => {
-    if (!start.current) return; // released already (the pointer up, then the lost capture)
+    const s = start.current;
+    if (!s) return; // released already (the pointer up, then the lost capture)
     start.current = null;
     setHeld(false);
-    hold(false);
+    if (s.now !== s.first) set(s.now);
   };
-  // a splitter that goes away mid-drag (the window turned narrow) must not leave the layout unsaved
-  useEffect(
-    () => () => {
-      if (start.current) hold(false);
-    },
-    [hold],
-  );
   return (
     // biome-ignore lint/a11y/useSemanticElements: a splitter is a focusable separator (the WAI-ARIA pattern); <hr> is not focusable
     <div
@@ -416,10 +443,14 @@ function Splitter(p: {
 
 const SIDE_NAME: Record<Side, string> = { left: "left", right: "right", top: "up", bottom: "down" };
 
+/** Which tab's menu is open and where it opens. */
+type TabMenuAt = { id: PaneId; x: number; y: number };
+
 function GroupView(p: { g: Group; c: Ctx }) {
   const { g, c } = p;
   const tabs = useTablist(g.ids, g.active, c.api.show, tabId);
   const [zone, setZone] = useState<Zone | null>(null);
+  const [menu, setMenu] = useState<TabMenuAt | null>(null); // the open tab menu: which tab's, and where
   // the pane a drop here moves: not offered on the group that is the dragged pane alone
   const onto =
     c.drag === null || (g.ids.length === 1 && g.ids[0] === c.drag)
@@ -430,7 +461,7 @@ function GroupView(p: { g: Group; c: Ctx }) {
     setZone(null);
     c.setDrag(null);
     if (id === null || onto === null) return;
-    c.focusAfter.current = id;
+    c.api.focusAfter.current = { id };
     c.api.edit((l) => move(l, id, onto, z));
   };
   const over = (e: ReactDragEvent, z: Zone) => {
@@ -456,9 +487,10 @@ function GroupView(p: { g: Group; c: Ctx }) {
       >
         <div className="ptablist" role="tablist" aria-label="Panes" {...tabs}>
           {g.ids.map((id) => (
-            <TabView key={id} id={id} g={g} c={c} />
+            <TabView key={id} id={id} g={g} c={c} onMenu={setMenu} />
           ))}
         </div>
+        <TabMenu g={g} c={c} menu={menu} setMenu={setMenu} />
       </div>
       <div
         className="pbody"
@@ -499,49 +531,21 @@ const zoneUnder = (e: ReactDragEvent<HTMLElement>) => {
   return zoneAt((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
 };
 
-/** One tab: click or Enter shows it, drag moves it, the ⋯ button (and the context menu key) opens its menu. */
-function TabView(p: { id: PaneId; g: Group; c: Ctx }) {
+/** Where a tab's menu opens: under `el`, kept on screen. */
+const menuAt = (id: PaneId, el: HTMLElement): TabMenuAt => {
+  const r = el.getBoundingClientRect();
+  return { id, x: Math.min(r.left, window.innerWidth - 208), y: r.bottom + 4 };
+};
+
+/** One tab: click or Enter shows it, drag moves it, the context menu key (or a right click) opens its menu, which
+ *  `TabMenu` draws. */
+function TabView(p: { id: PaneId; g: Group; c: Ctx; onMenu: (m: TabMenuAt) => void }) {
   const { id, g, c } = p;
   const { api } = c;
   const active = id === g.active;
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const shut = useCallback(() => {
-    setMenu(null);
-    button.current?.focus();
-  }, []);
-  useDismiss(menu !== null, box, shut);
-  const keys = useMenuKeys(menu !== null, shut);
-  const act =
-    (fn: (l: Layout) => Layout, focus: PaneId = id) =>
-    () => {
-      setMenu(null);
-      c.focusAfter.current = focus;
-      api.edit(fn);
-    };
-  const items: { label: string; run: () => void }[] = api.narrow
-    ? []
-    : [
-        ...(["left", "right", "top", "bottom"] as const).map((side) => ({
-          label: `Move ${SIDE_NAME[side]}`,
-          run: act((l) => moveToEdge(l, id, side)),
-        })),
-        ...groups(api.view.root)
-          .filter((x) => x !== g)
-          .map((x) => ({
-            label: `Join ${x.ids.map((i) => PANES[i].title).join(" / ")}`,
-            run: act((l) => move(l, id, x.active, "center")),
-          })),
-      ];
-  if (id !== "chat") items.push({ label: "Close", run: act((l) => closePane(l, id), "chat") });
-  const pop = (el: HTMLElement) => {
-    const r = el.getBoundingClientRect();
-    setMenu({ x: Math.min(r.left, window.innerWidth - 208), y: r.bottom + 4 });
-  };
   const choose = () => api.show(id);
   return (
-    <div className="ptab" role="presentation" data-active={active || undefined} ref={box}>
+    <div className="ptab" role="presentation" data-active={active || undefined}>
       <div
         role="tab"
         id={tabId(id)}
@@ -557,9 +561,9 @@ function TabView(p: { id: PaneId; g: Group; c: Ctx }) {
           }
         }}
         onContextMenu={(e) => {
-          if (items.length === 0) return;
+          if (api.narrow) return;
           e.preventDefault();
-          pop(e.currentTarget);
+          p.onMenu(menuAt(id, e.currentTarget));
         }}
         onDragStart={(e) => {
           e.dataTransfer.setData(MIME, id);
@@ -570,32 +574,72 @@ function TabView(p: { id: PaneId; g: Group; c: Ctx }) {
       >
         {PANES[id].title}
       </div>
-      {items.length > 0 && (
-        <button
-          type="button"
-          ref={button}
-          className="ptab-menu"
-          tabIndex={active ? 0 : -1}
-          title={`${PANES[id].title} pane menu`}
-          aria-label={`${PANES[id].title} pane menu`}
-          aria-haspopup="menu"
-          aria-expanded={menu !== null}
-          onClick={(e) => (menu ? shut() : pop(e.currentTarget))}
-        >
-          <Icon name="ellipsis" />
-        </button>
-      )}
+    </div>
+  );
+}
+
+/** The ⋯ button of a group's shown tab, and the menu of the tab `menu` names (it may be another tab, opened by its
+ *  context menu key). The button sits beside the tab list, not in it: a tablist owns only tabs. */
+function TabMenu(p: {
+  g: Group;
+  c: Ctx;
+  menu: TabMenuAt | null;
+  setMenu: (m: TabMenuAt | null) => void;
+}) {
+  const { g, c, setMenu } = p;
+  const { api } = c;
+  const menu = api.narrow ? null : p.menu;
+  const id = menu?.id ?? g.active;
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const shut = useCallback(() => {
+    setMenu(null);
+    button.current?.focus();
+  }, [setMenu]);
+  useDismiss(menu !== null, box, shut);
+  const keys = useMenuKeys(menu !== null, shut);
+  if (api.narrow) return null;
+  const act =
+    (fn: (l: Layout) => Layout, focus: PaneId = id) =>
+    () => {
+      setMenu(null);
+      api.focusAfter.current = { id: focus };
+      api.edit(fn);
+    };
+  const items: { label: string; run: () => void }[] = [
+    ...(["left", "right", "top", "bottom"] as const).map((side) => ({
+      label: `Move ${SIDE_NAME[side]}`,
+      run: act((l) => moveToEdge(l, id, side)),
+    })),
+    ...groups(api.view.root)
+      .filter((x) => x !== g)
+      .map((x) => ({
+        label: `Join ${x.ids.map((i) => PANES[i].title).join(" / ")}`,
+        run: act((l) => move(l, id, x.active, "center")),
+      })),
+  ];
+  if (id !== "chat") items.push({ label: "Close", run: act((l) => closePane(l, id), "chat") });
+  return (
+    <div className="ptab-tools" ref={box}>
+      <button
+        type="button"
+        ref={button}
+        className="ptab-menu"
+        title={`${PANES[g.active].title} pane menu`}
+        aria-label={`${PANES[g.active].title} pane menu`}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        onClick={(e) => (menu ? shut() : setMenu(menuAt(g.active, e.currentTarget)))}
+      >
+        <Icon name="ellipsis" />
+      </button>
       {menu && (
         <div
           className="pmenu"
           role="menu"
           aria-label={`${PANES[id].title} pane`}
           style={{ left: menu.x, top: menu.y }}
-          ref={keys.ref}
-          onKeyDown={(e) => {
-            e.stopPropagation(); // the tablist above would take Home, End and the arrows as a move between tabs
-            keys.onKeyDown(e);
-          }}
+          {...keys}
         >
           {items.map((i) => (
             <button type="button" role="menuitem" key={i.label} onClick={i.run}>

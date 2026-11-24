@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { chatName, sourceLabel } from "./chats";
 import Icon from "./Icon";
-import { ago, useDismiss } from "./shared";
+import { ago, useDismiss, useMenuKeys } from "./shared";
 import type { Chat } from "../../src/wire.ts";
 
 /** What the ⋯ menu sends into the open chat, as if typed there (`sure`: asks first). */
@@ -29,7 +29,13 @@ export default function ChatHead(p: {
 }) {
   const [menu, setMenu] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  useDismiss(menu, box, () => setMenu(false));
+  const button = useRef<HTMLButtonElement>(null);
+  const shut = useCallback(() => {
+    setMenu(false);
+    button.current?.focus();
+  }, []);
+  useDismiss(menu, box, shut);
+  const keys = useMenuKeys(menu, shut);
   // A brand-new chat is not on the server until its first message.
   const rows: Chat[] = p.chats.some((c) => c.id === p.selected)
     ? p.chats
@@ -85,6 +91,7 @@ export default function ChatHead(p: {
       )}
       <div className="pop" ref={box}>
         <button
+          ref={button}
           type="button"
           title="This chat"
           aria-label="Chat menu"
@@ -95,16 +102,15 @@ export default function ChatHead(p: {
           <Icon name="ellipsis" />
         </button>
         {menu && (
-          <div className="pop-panel menu">
-            {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the menu pattern on a list; each item is a real button */}
-            <ul className="pop-list" role="menu">
+          <div className="pop-panel menu" role="menu" aria-label="This chat" {...keys}>
+            <ul className="pop-list" role="none">
               {MENU.map((m) => (
                 <li key={m.text} role="none">
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      setMenu(false);
+                      shut();
                       if (!("sure" in m) || confirm(m.sure)) p.onSend(m.text);
                     }}
                   >

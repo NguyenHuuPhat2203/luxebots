@@ -2,16 +2,24 @@ import { type FormEvent, useState } from "react";
 import { address, startAddress, storeKey } from "./preview";
 import "./preview.css";
 
+/** The address typed in each repo's Preview pane and not loaded, kept while the page lives. */
+const typed = new Map<string, string>();
+
 /** The Preview pane: the app the developer builds, running on this machine, in a frame. The address is typed (Enter loads
  *  it) and only an app on this machine loads (`address`); it opens with the one this repo remembers, else the repo's own
  *  (`declared`, the `[staging] url` of its checks file). Reload loads the frame again, and the address opens in a tab of its
- *  own for what a frame cannot show. */
+ *  own for what a frame cannot show. An address typed and not loaded is kept while the page lives, for the tab picked
+ *  again. */
 export default function PreviewPane(p: { repo: string; declared: string | null }) {
   const own = location.origin;
   const [url, setUrl] = useState(() =>
     startAddress(localStorage.getItem(storeKey(p.repo)), p.declared, own),
   );
-  const [text, setText] = useState(url);
+  const [text, setText] = useState(() => typed.get(p.repo) ?? url);
+  const type = (t: string) => {
+    typed.set(p.repo, t);
+    setText(t);
+  };
   const [why, setWhy] = useState("");
   const [round, setRound] = useState(0); // a new frame each time the same address is loaded again
 
@@ -23,6 +31,7 @@ export default function PreviewPane(p: { repo: string; declared: string | null }
     setText(a.url);
     setUrl(a.url);
     setRound((n) => n + 1);
+    typed.delete(p.repo);
     localStorage.setItem(storeKey(p.repo), a.url);
   };
 
@@ -39,7 +48,7 @@ export default function PreviewPane(p: { repo: string; declared: string | null }
           autoComplete="off"
           spellCheck={false}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => type(e.target.value)}
         />
         <button type="button" disabled={url === ""} onClick={() => setRound((n) => n + 1)}>
           Reload

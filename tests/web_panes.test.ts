@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   activate,
   beyond,
+  clampShare,
   close,
   even,
   flatten,
@@ -10,6 +11,7 @@ import {
   IDS,
   initial,
   type Layout,
+  MIN_SHARE,
   move,
   moveToEdge,
   onScreen,
@@ -231,6 +233,21 @@ test("test_a_kid_never_shrinks_below_its_minimum_share", () => {
   assert.ok(small.root.kind === "split" && small.root.sizes[1] > 0.05);
   const big = sound(resize(initial(), [], 1, 5));
   assert.ok(big.root.kind === "split" && big.root.sizes[2] > 0.05);
+});
+
+test("test_a_drag_clamps_its_share_the_way_a_resize_does", () => {
+  // the splitter sizes the cells by hand while it is dragged, and `resize` commits the same share at the release
+  assert.equal(clampShare(0.6, 0.3), 0.3);
+  assert.equal(clampShare(0.6, -1), MIN_SHARE);
+  assert.equal(clampShare(0.6, 5), 0.6 - MIN_SHARE);
+  assert.equal(clampShare(0.1, 0.09), 0.05); // two kids that cannot both have the minimum share it between them
+  const l = initial();
+  if (l.root.kind !== "split") return assert.fail("the default layout is a split");
+  const total = l.root.sizes[0] + l.root.sizes[1];
+  for (const first of [-1, 0.05, 0.3, 5]) {
+    const out = resize(l, [], 0, first);
+    assert.ok(out.root.kind === "split" && out.root.sizes[0] === clampShare(total, first));
+  }
 });
 
 test("test_resizing_reaches_a_split_inside_a_split_by_its_path", () => {

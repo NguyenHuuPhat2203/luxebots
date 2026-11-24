@@ -209,6 +209,12 @@ export function open(
   return { root: tidy(root) ?? l.root, closed };
 }
 
+/** `first` as the share of a kid that, with the kid after it, holds `total`: neither goes below the minimum. */
+export function clampShare(total: number, first: number): number {
+  const min = Math.min(MIN_SHARE, total / 2);
+  return Math.min(Math.max(first, min), total - min);
+}
+
 /** The split at `path` (kid indices from the root) with kid `at` given the share `first`, the kid after it keeping the
  *  rest of their two shares; neither goes below the minimum. A path that leads to no split changes nothing. */
 export function resize(l: Layout, path: number[], at: number, first: number): Layout {
@@ -224,8 +230,7 @@ export function resize(l: Layout, path: number[], at: number, first: number): La
     }
     if (at < 0 || at + 1 >= t.kids.length) return t;
     const total = t.sizes[at] + t.sizes[at + 1];
-    const min = Math.min(MIN_SHARE, total / 2);
-    const a = Math.min(Math.max(first, min), total - min);
+    const a = clampShare(total, first);
     const sizes = t.sizes.slice();
     sizes[at] = a;
     sizes[at + 1] = total - a;

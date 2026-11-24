@@ -152,9 +152,9 @@ export function useRun(url: string, reload: () => void) {
   return { busy, reply, run, label };
 }
 
-/** The tablist keyboard pattern, shared by the Bell and the Settings sheet: ArrowLeft and ArrowRight, Home and End move
- *  to another tab, wrapping round; the tab chosen is selected and takes focus. Spread the result on the `role="tablist"`
- *  element; `domId(id)` is the DOM id of each tab button. */
+/** The tablist keyboard pattern, shared by the Bell, the Settings sheet and the groups of tabs of the panes: ArrowLeft and
+ *  ArrowRight, Home and End move to another tab, wrapping round; the tab chosen is selected and takes focus. Spread the
+ *  result on the `role="tablist"` element; `domId(id)` is the DOM id of each tab. */
 export function useTablist<T extends string>(
   ids: readonly T[],
   current: T,

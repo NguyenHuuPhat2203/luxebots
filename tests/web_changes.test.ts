@@ -128,18 +128,20 @@ test("test_the_row_that_leads_to_the_slip_needs_the_slip_to_be_there", () => {
 
 /** A loader over a `get` that the test answers by hand. */
 function loader(ms = 500) {
-  const asked: ((v: number | undefined) => void)[] = [];
+  const asked: PromiseWithResolvers<number>[] = [];
   const shown: number[] = [];
+  const failed: string[] = [];
   const l = new Loader<number>(
     () => {
-      const { promise, resolve } = Promise.withResolvers<number | undefined>();
-      asked.push(resolve);
-      return promise;
+      const r = Promise.withResolvers<number>();
+      asked.push(r);
+      return r.promise;
     },
     (v) => shown.push(v),
+    (why) => failed.push(why),
     ms,
   );
-  return { l, asked, shown };
+  return { l, asked, shown, failed };
 }
 const settle = () => setImmediate();
 
@@ -168,9 +170,9 @@ test("test_a_reply_that_comes_after_a_newer_ask_was_sent_is_dropped", async (t) 
   l.poke();
   t.mock.timers.tick(500); // the second ask goes while the first is still out
   assert.equal(asked.length, 2);
-  asked[1](2); // the newer answer arrives first
+  asked[1].resolve(2); // the newer answer arrives first
   await settle();
-  asked[0](1); // the older one is late: it must not replace the newer
+  asked[0].resolve(1); // the older one is late: it must not replace the newer
   await settle();
   assert.deepEqual(shown, [2]);
   l.stop();
@@ -178,17 +180,48 @@ test("test_a_reply_that_comes_after_a_newer_ask_was_sent_is_dropped", async (t) 
 
 test("test_a_reply_after_stop_is_dropped_and_a_failed_ask_leaves_what_is_shown", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { l, asked, shown } = loader();
+  const { l, asked, shown, failed } = loader();
   l.poke();
-  asked[0](undefined); // the server did not answer
+  asked[0].reject(new Error("The server did not answer.")); // the server did not answer
   await settle();
   assert.deepEqual(shown, []);
+  assert.deepEqual(failed, ["The server did not answer."]); // the pane says why, in place of its loading line
   t.mock.timers.tick(500);
   l.poke();
   l.stop(); // the chat changed
-  asked[1](7);
+  asked[1].resolve(7);
   await settle();
   assert.deepEqual(shown, []);
   l.poke();
   assert.equal(asked.length, 2); // a stopped loader asks nothing more
+});
+
+test("test_a_failure_that_comes_late_or_after_stop_is_not_told_and_a_later_reply_is_shown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { l, asked, shown, failed } = loader();
+  l.poke();
+  l.poke();
+  t.mock.timers.tick(500); // the second ask goes while the first is still out
+  asked[1].resolve(2);
+  await settle();
+  asked[0].reject(new Error("old failure")); // older than what is shown: dropped
+  await settle();
+  assert.deepEqual(failed, []);
+  assert.deepEqual(shown, [2]);
+  l.poke();
+  t.mock.timers.tick(500);
+  asked[2].reject(new Error("later failure"));
+  await settle();
+  assert.deepEqual(failed, ["later failure"]);
+  l.poke();
+  t.mock.timers.tick(500);
+  asked[3].resolve(3); // the next change that comes is put: where the pane forgets the failure
+  await settle();
+  assert.deepEqual(shown, [2, 3]);
+  l.poke();
+  t.mock.timers.tick(500);
+  l.stop(); // the ask is out when the chat changes
+  asked[4].reject(new Error("after stop"));
+  await settle();
+  assert.deepEqual(failed, ["later failure"]);
 });

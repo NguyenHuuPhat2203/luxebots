@@ -65,19 +65,27 @@ export const COOLDOWN = 500;
 
 /** One thing shown and kept current. `poke()` asks again, at most once every `ms` (a poke while one is cooling down waits and
  *  goes as a single ask when it ends), and a reply that comes after a newer ask was sent is dropped, as is any reply after
- *  `stop()`. `get` gives undefined when the server did not answer: what is shown stays. */
+ *  `stop()`. `get` throws when the server did not answer: its message goes to `fail` and what is shown stays; the next
+ *  reply that is shown goes to `put`, which is where a pane forgets the failure. */
 export class Loader<T> {
   private sent = 0;
   private cooling: ReturnType<typeof setTimeout> | undefined;
   private again = false;
   private done = false;
-  private readonly get: () => Promise<T | undefined>;
+  private readonly get: () => Promise<T>;
   private readonly put: (value: T) => void;
+  private readonly fail: (why: string) => void;
   private readonly ms: number;
 
-  constructor(get: () => Promise<T | undefined>, put: (value: T) => void, ms = COOLDOWN) {
+  constructor(
+    get: () => Promise<T>,
+    put: (value: T) => void,
+    fail: (why: string) => void,
+    ms = COOLDOWN,
+  ) {
     this.get = get;
     this.put = put;
+    this.fail = fail;
     this.ms = ms;
   }
 
@@ -105,7 +113,13 @@ export class Loader<T> {
 
   private async ask(): Promise<void> {
     const n = ++this.sent;
-    const value = await this.get();
-    if (!this.done && n === this.sent && value !== undefined) this.put(value);
+    let value: T;
+    try {
+      value = await this.get();
+    } catch (e) {
+      if (!this.done && n === this.sent) this.fail(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    if (!this.done && n === this.sent) this.put(value);
   }
 }

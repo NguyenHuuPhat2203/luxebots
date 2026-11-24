@@ -101,7 +101,7 @@ export default function App(p: { status: StatusBody | null }) {
     markBack,
   } = useFeed(p.status);
   const panes = usePanes();
-  const { show, toggle, visible } = panes;
+  const { show, visible } = panes;
   // The open chat: `""` default web chat, `web:<8hex>`, `vscode:<8hex>`. Survives reloads. Picking one brings the Chat
   // pane to the front (on a narrow screen it is one tab among the panes).
   const [selected, pickChat] = useState(() => localStorage.getItem("chat") ?? "");
@@ -144,19 +144,6 @@ export default function App(p: { status: StatusBody | null }) {
     [setSelected],
   );
   const clearJump = useCallback(() => setJump(null), []);
-  // Ctrl+\ opens or closes the Office pane and Ctrl+B the Chats pane, from anywhere, the composer too: taken in the
-  // capture phase, like Ctrl+O.
-  useEffect(() => {
-    const flip = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
-      const pane = e.key === "\\" ? "office" : e.key.toLowerCase() === "b" ? "chats" : null;
-      if (pane === null) return;
-      e.preventDefault();
-      toggle(pane);
-    };
-    window.addEventListener("keydown", flip, true);
-    return () => window.removeEventListener("keydown", flip, true);
-  }, [toggle]);
   // The Settings sheet over the panes: its tab, `null` = shut.
   // A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
@@ -438,9 +425,6 @@ export default function App(p: { status: StatusBody | null }) {
             />
           </div>
         )}
-        <p className="sr-only" role="status">
-          {slip ? slipSays(slip, features.find((f) => f.id === slip.feature_id)?.title) : ""}
-        </p>
         <Log
           key={selected}
           chat={selected}
@@ -558,6 +542,10 @@ export default function App(p: { status: StatusBody | null }) {
   return (
     <RepoRoot value={me?.repo ?? ""}>
       <div className="app">
+        {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
+        <p className="sr-only" role="status">
+          {slip ? slipSays(slip, features.find((f) => f.id === slip.feature_id)?.title) : ""}
+        </p>
         <TopBar me={me} panes={panes}>
           <Search
             chats={chats}

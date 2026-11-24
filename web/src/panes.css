@@ -28,9 +28,10 @@
 .ptab > [role=tab]:focus-visible { outline-offset: -2px; }
 .ptab[data-active] { color: var(--fg); box-shadow: inset 0 -1px 0 var(--fg); }
 @media (hover: hover) { .ptab:hover { color: var(--fg); } }
-.ptab-menu { width: 22px; height: 22px; padding: 0; margin-right: 2px; display: grid; place-items: center; border-color: transparent; color: inherit; font-size: 14px; opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
-.ptab:hover .ptab-menu, .ptab:focus-within .ptab-menu, .ptab-menu[aria-expanded=true] { opacity: 1; }
-@media (hover: none) { .ptab[data-active] .ptab-menu { opacity: 1; } }
+.ptab-tools { flex: none; margin-left: auto; display: flex; align-items: center; }
+.ptab-menu { width: 22px; height: 22px; padding: 0; margin-right: 2px; display: grid; place-items: center; border-color: transparent; color: var(--muted); font-size: 14px; opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
+.ptabs:hover .ptab-menu, .ptabs:focus-within .ptab-menu, .ptab-menu[aria-expanded=true] { opacity: 1; }
+@media (hover: none) { .ptab-menu { opacity: 1; } }
 .pbody { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .pslot { flex: 1; min-height: 0; }
 /* the kept pane (Chat): its content is always mounted and laid over the group's empty slot by PaneArea (inline left, top,
@@ -39,9 +40,6 @@
 
 /* the tab's menu: over everything, at its ⋯ button */
 .pmenu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: var(--s-1); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
-.pmenu button { display: flex; align-items: center; justify-content: flex-start; width: 100%; height: 28px; padding: 0 var(--s-2); border: 0; border-radius: var(--r-sm); background: transparent; font: var(--t-label) var(--sans); color: var(--fg); text-align: left; }
-.pmenu button:hover:not(:disabled), .pmenu button:focus-visible { background: var(--pill-bg); }
-.pmenu button:focus-visible { outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .pmenu { animation: none; } }
 
 /* dragging a tab: a layer over the body of every group it can land on, and the zone it would take (neutral) */

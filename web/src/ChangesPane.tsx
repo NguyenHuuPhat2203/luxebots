@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ChangeBody, ChangeDiffBody, ChannelMsg } from "../../src/wire.ts";
 import { call } from "./api";
 import { clipDiff, diffLines, moreHead } from "./blocks";
@@ -9,6 +9,9 @@ import "./changes.css";
 
 const DIFF = 40; // diff lines before the fold, in at most 8 hunks, as in the transcript
 
+/** The file open in each chat's Changes pane, kept while the page lives: the tab picked again opens it again. */
+const opened = new Map<string, string>();
+
 /** What the diff of the open file is: its body, or why there is none. */
 type Shown = { file: string; body: ChangeDiffBody | null; why: string };
 
@@ -16,9 +19,9 @@ type Shown = { file: string; body: ChangeDiffBody | null; why: string };
 function Diff({ shown }: { shown: Shown }) {
   const [more, setMore] = useState(false);
   const { body } = shown;
+  const all = useMemo(() => (body && !body.binary ? diffLines(body.diff) : []), [body]);
   if (body === null) return <p className="work-none">{shown.why}</p>;
   if (body.binary) return <p className="work-none">A binary file: there is no text to show.</p>;
-  const all = diffLines(body.diff);
   const note = body.endings && <p className="work-none">{body.endings}</p>;
   if (all.length === 0) return note || <p className="work-none">No line of text changed.</p>;
   const lines = more ? all : clipDiff(all, DIFF).shown;
@@ -56,16 +59,30 @@ export default function ChangesPane(p: {
   onOpenSlip: (() => void) | null; // null: the slip is not there to open yet
 }) {
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
-  const [file, setFile] = useState("");
+  const [file, setFile] = useState(() => opened.get(p.chat) ?? "");
   const [shown, setShown] = useState<Shown | null>(null);
+  const [why, setWhy] = useState(""); // why the last ask failed; the next change that comes clears it
+  const pick = (f: string) => {
+    opened.set(p.chat, f);
+    setFile(f);
+  };
 
   useEffect(() => {
     setChange(undefined);
-    setFile("");
-    const loader = new Loader<Change | null>(async () => {
-      const r = await call<ChangeBody>(`/api/changes?chat=${encodeURIComponent(p.chat)}`);
-      return r.ok ? r.body.change : undefined;
-    }, setChange);
+    setWhy("");
+    setFile(opened.get(p.chat) ?? "");
+    const loader = new Loader<Change | null>(
+      async () => {
+        const r = await call<ChangeBody>(`/api/changes?chat=${encodeURIComponent(p.chat)}`);
+        if (!r.ok) throw new Error(r.error);
+        return r.body.change;
+      },
+      (c) => {
+        setWhy("");
+        setChange(c);
+      },
+      setWhy,
+    );
     loader.poke();
     const off = p.subscribe((m) => {
       if (touches(m, p.chat)) loader.poke();
@@ -91,7 +108,14 @@ export default function ChangesPane(p: {
     };
   }, [p.chat, open, change]);
 
-  if (change === undefined) return <div className="changes" />;
+  if (change === undefined)
+    return (
+      <div className="changes">
+        <p className="work-none" role="status">
+          {why || "Loading…"}
+        </p>
+      </div>
+    );
   if (change === null)
     return (
       <div className="changes">
@@ -118,7 +142,7 @@ export default function ChangesPane(p: {
         <h2 id="ch-files">
           Files<small>{change.files.length}</small>
           <small className="ch-sum">
-            <span className="add">+{sum.added}</span> <span className="del">-{sum.removed}</span>
+            <span className="add">+{sum.added}</span> <span className="del">−{sum.removed}</span>
           </small>
         </h2>
         <ul className="cfiles">
@@ -130,7 +154,7 @@ export default function ChangesPane(p: {
                   type="button"
                   aria-pressed={open === f.file}
                   title={[f.file, ...notes.map((n) => n.title)].join("\n")}
-                  onClick={() => setFile(open === f.file ? "" : f.file)}
+                  onClick={() => pick(open === f.file ? "" : f.file)}
                 >
                   <span className="cf-name">
                     <Path path={f.file} />
@@ -142,7 +166,7 @@ export default function ChangesPane(p: {
                   </span>
                   <span className="cf-n">
                     <span className="add">+{f.added}</span>{" "}
-                    <span className="del">-{f.removed}</span>
+                    <span className="del">−{f.removed}</span>
                   </span>
                 </button>
               </li>
