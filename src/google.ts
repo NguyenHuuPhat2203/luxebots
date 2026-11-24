@@ -4,8 +4,8 @@
  * APIs live, the authenticated GET, and what Google refusing looks like. The inbox builds its
  * Gmail source on this module, as it does Outlook's on `graph.ts`; this module never imports it.
  */
-import { errorText, type Json, OSError } from "./compat.ts";
-import { idClaims, OAuth, type TokenReply } from "./oauth.ts";
+import type { Json } from "./compat.ts";
+import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
 
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const CALENDAR = "https://www.googleapis.com/calendar/v3";
@@ -27,15 +27,7 @@ export class GoogleError extends Error {
 
 /** One GET of Gmail or Calendar as the signed-in owner. */
 export async function googleGet(url: string, token: string): Promise<Json> {
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch (e) {
-    throw new OSError(`<urlopen error ${errorText(e)}>`);
-  }
+  const res = await bearerGet(url, token);
   if (res.status === 401) {
     throw new GoogleError("Google no longer accepts the sign-in: /inbox login gmail", 401);
   }
@@ -55,7 +47,7 @@ export async function googleGet(url: string, token: string): Promise<Json> {
  * is not a secret, but Google's /token wants it).
  */
 export class GoogleAuth extends OAuth {
-  protected readonly provider = "Google";
+  readonly provider = "Google";
   protected readonly command = "gmail";
   protected readonly redirectHost = "127.0.0.1";
   protected readonly authorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth";

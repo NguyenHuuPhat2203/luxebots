@@ -90,6 +90,22 @@ const DONE_PAGE =
   "<!doctype html><meta charset=utf-8><title>luxebots</title>" +
   "<p>Sign-in is done. You can close this window.</p>";
 
+/** One GET with the owner's token, 30 s at most; a network error is an `OSError`. */
+export async function bearerGet(
+  url: string,
+  token: string,
+  headers: Record<string, string> = {},
+): Promise<Response> {
+  try {
+    return await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, ...headers },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    throw new OSError(`<urlopen error ${errorText(e)}>`);
+  }
+}
+
 export abstract class OAuth {
   private readonly file: string;
   private readonly http: typeof fetch;
@@ -113,8 +129,8 @@ export abstract class OAuth {
     this.waitMs = waitMs;
   }
 
-  /** "Microsoft", "Google": how the messages name the provider */
-  protected abstract readonly provider: string;
+  /** "Microsoft", "Google": how the messages (and the inbox's replies) name the provider */
+  abstract readonly provider: string;
   /** the `/inbox login <command>` that signs in again */
   protected abstract readonly command: string;
   protected abstract readonly authorizeUrl: string;

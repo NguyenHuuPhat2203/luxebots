@@ -3,8 +3,8 @@
  * code with PKCE in the system browser, tokens kept sealed by DPAPI) and the authenticated GET.
  * The inbox builds its mail source on these; this module never imports it.
  */
-import { errorText, type Json, OSError } from "./compat.ts";
-import { idClaims, OAuth, type TokenReply } from "./oauth.ts";
+import type { Json } from "./compat.ts";
+import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
 
 export const GRAPH = "https://graph.microsoft.com/v1.0";
 
@@ -22,16 +22,9 @@ export interface GraphPage<T> {
 
 /** One GET of Graph as the signed-in owner; the body as text, not HTML. */
 export async function graphGet(url: string, token: string): Promise<Json> {
-  const headers = {
-    Authorization: `Bearer ${token}`,
+  const res = await bearerGet(url, token, {
     Prefer: 'outlook.body-content-type="text", odata.maxpagesize=50',
-  };
-  let res: Response;
-  try {
-    res = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
-  } catch (e) {
-    throw new OSError(`<urlopen error ${errorText(e)}>`);
-  }
+  });
   if (res.status === 401) {
     throw new GraphError("Microsoft no longer accepts the sign-in: /inbox login outlook");
   }
@@ -49,7 +42,7 @@ export class GraphAuth extends OAuth {
   /** asked for at sign-in; the mail works without it */
   static readonly CALENDAR = ["Calendars.Read"];
 
-  protected readonly provider = "Microsoft";
+  readonly provider = "Microsoft";
   protected readonly command = "outlook";
   protected readonly redirectHost = "localhost";
   protected readonly authorizeUrl: string;
