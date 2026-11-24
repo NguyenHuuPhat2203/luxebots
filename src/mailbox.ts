@@ -1,9 +1,12 @@
 /**
  * Where the inbox's mail comes from: a `MailSource` is a mailbox read-only (`changes`, `thread`,
  * `events`). `GraphSource` is Outlook through Microsoft Graph (sign-in and the GET are
- * `graph.ts`; the shapes of Graph's mail and calendar entries are read here), `MockSource` a
- * folder of JSON files standing in for a mailbox, and `via` answers a `GraphSource`'s GETs
- * through an MCP server. Nothing here knows the `Inbox`; the inbox builds on this module.
+ * `graph.ts`; the shapes of Graph's mail and calendar entries are read here), `GmailSource` is
+ * Gmail and Google Calendar through Google's APIs (sign-in and the GET are `google` and
+ * `oauth`; the shapes of Gmail's messages and Calendar's events are read here, their text with
+ * `mime.ts`), `MockSource` a folder of JSON files standing in for a mailbox, and `via` answers
+ * a `GraphSource`'s GETs through an MCP server. Nothing here knows the `Inbox`; the inbox
+ * builds on this module.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -12,7 +15,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { timeout } from "./aio.ts";
 import { comparePaths, type Json, KeyError } from "./compat.ts";
+import { CALENDAR, GMAIL, GoogleError } from "./google.ts";
 import { GRAPH, type GraphPage } from "./graph.ts";
+import { addresses, bytesText, decodeWords, htmlText } from "./mime.ts";
 
 const FIRST_DAYS = 3; // how far back the first fetch of a real mailbox goes
 const WAIT = 20; // seconds an MCP server has for one answer
@@ -360,6 +365,183 @@ function toMail(m: GraphMessage): Mail {
     body: m.body?.content ?? "",
     to,
   };
+}
+
+/** One part of a Gmail message: a leaf with `body.data` (base64url), or a node with `parts`. */
+interface GmailPart {
+  mimeType?: string;
+  filename?: string;
+  headers?: { name: string; value: string }[];
+  body?: { data?: string };
+  parts?: GmailPart[];
+}
+
+/** The fields of a Gmail message (`format=full`) that the inbox reads. */
+interface GmailMessage {
+  id: string;
+  threadId?: string;
+  labelIds?: string[];
+  internalDate?: string;
+  payload?: GmailPart;
+}
+
+/** One page of Gmail's list, or history answers, as far as it is read. */
+interface GmailPage {
+  messages?: { id: string }[];
+  history?: { messagesAdded?: { message: { id: string } }[] }[];
+  historyId?: string;
+  nextPageToken?: string;
+}
+
+/** The fields of a Calendar event that the inbox reads. */
+interface GoogleEvent {
+  summary?: string;
+  location?: string;
+  status?: string;
+  start: { dateTime?: string; date?: string };
+  end: { dateTime?: string; date?: string };
+}
+
+const headerOf = (part: GmailPart | undefined, name: string): string =>
+  part?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
+
+/** The text of the first part of `type` (depth first), attachments left out. */
+function partText(part: GmailPart, type: string): string | null {
+  if (part.filename) return null;
+  if (part.mimeType === type && part.body?.data !== undefined) {
+    const charset = /charset="?([^";\s]+)/i.exec(headerOf(part, "Content-Type"))?.[1];
+    return bytesText(Buffer.from(part.body.data, "base64url"), charset);
+  }
+  for (const child of part.parts ?? []) {
+    const text = partText(child, type);
+    if (text !== null) return text;
+  }
+  return null;
+}
+
+function gmailMail(m: GmailMessage): Mail {
+  const top = m.payload;
+  const to = (
+    [
+      ["to", addresses(headerOf(top, "To"))],
+      ["cc", addresses(headerOf(top, "Cc"))],
+    ] as const
+  )
+    .filter(([, list]) => list.length > 0)
+    .map(([kind, list]) => `${kind}: ${list.join(", ")}`)
+    .join("; ");
+  const html = top && partText(top, "text/html");
+  return {
+    id: m.id,
+    thread: m.threadId ?? m.id,
+    subject: decodeWords(headerOf(top, "Subject")) || "(no subject)",
+    sender: decodeWords(headerOf(top, "From")),
+    received: utc(new Date(Number(m.internalDate))),
+    body: (top && partText(top, "text/plain")) ?? (html ? htmlText(html) : ""),
+    to,
+  };
+}
+
+/** An event's `date` (all day) or `dateTime` (with its offset) as UTC; a day starts at local midnight. */
+function googleTime(t: { dateTime?: string; date?: string }): string {
+  if (t.dateTime) return utc(new Date(t.dateTime));
+  const [y = 0, mo = 1, d = 1] = (t.date ?? "").split("-").map(Number);
+  return utc(new Date(y, mo - 1, d));
+}
+
+/**
+ * The owner's Gmail through the Gmail API, read with the `gmail.readonly` scope, and their
+ * primary Google Calendar with `calendar.readonly`. `changes` is the History API on the
+ * Inbox: the cursor is a `historyId`; one Google keeps no longer (404) starts again as a first
+ * fetch.
+ */
+export class GmailSource extends MailSource {
+  private readonly getJson: (url: string) => Promise<Json>;
+  private readonly now: () => Date;
+
+  /** `get(url)` answers one GET of Google's, signed in as the owner. */
+  constructor(get: (url: string) => Promise<Json>, now: () => Date = () => new Date()) {
+    super();
+    this.getJson = get;
+    this.now = now;
+  }
+
+  /** The one place an answer of Google is taken for the shape that was asked for. */
+  private async read<T>(url: string): Promise<T> {
+    return (await this.getJson(url)) as T;
+  }
+
+  /** Each id's mail in full; those Gmail no longer has, or no longer in the Inbox, are left out. */
+  private async mails(ids: Iterable<string>, inboxOnly: boolean): Promise<Mail[]> {
+    const mails: Mail[] = [];
+    for (const id of ids) {
+      try {
+        const m = await this.read<GmailMessage>(`${GMAIL}/messages/${quote(id, "")}?format=full`);
+        if (!inboxOnly || m.labelIds?.includes("INBOX")) mails.push(gmailMail(m));
+      } catch (e) {
+        if (!(e instanceof GoogleError && e.status === 404)) throw e;
+      }
+    }
+    return mails;
+  }
+
+  /** Every page of one list, the next one asked with the previous `nextPageToken`. */
+  private async pages(url: string): Promise<GmailPage[]> {
+    const pages: GmailPage[] = [];
+    let token: string | undefined;
+    do {
+      const page = await this.read<GmailPage>(token ? `${url}&pageToken=${quote(token, "")}` : url);
+      pages.push(page);
+      token = page.nextPageToken;
+    } while (token);
+    return pages;
+  }
+
+  async changes(cursor: string | null): Promise<[Mail[], string]> {
+    if (cursor) {
+      try {
+        const url = `${GMAIL}/history?startHistoryId=${quote(cursor, "")}&historyTypes=messageAdded&labelId=INBOX&maxResults=100`;
+        const pages = await this.pages(url);
+        const ids = new Set(
+          pages
+            .flatMap((p) => (p.history ?? []).flatMap((h) => h.messagesAdded ?? []))
+            .map((a) => a.message.id),
+        );
+        return [await this.mails(ids, true), pages.at(-1)?.historyId ?? cursor];
+      } catch (e) {
+        if (!(e instanceof GoogleError && e.status === 404)) throw e;
+      }
+    }
+    // The profile first: a mail arriving while the list is read is then read again next time.
+    const profile = await this.read<{ historyId: string }>(`${GMAIL}/profile`);
+    const since = Math.floor((this.now().getTime() - FIRST_DAYS * DAY_MS) / 1000);
+    const list = `${GMAIL}/messages?labelIds=INBOX&q=after:${since}&maxResults=100`;
+    const ids = (await this.pages(list)).flatMap((p) => (p.messages ?? []).map((m) => m.id));
+    return [await this.mails(new Set(ids), false), profile.historyId];
+  }
+
+  async thread(thread: string): Promise<Mail[]> {
+    const t = await this.read<{ messages?: GmailMessage[] }>(
+      `${GMAIL}/threads/${quote(thread, "")}?format=full`,
+    );
+    return (t.messages ?? []).filter((m) => !m.labelIds?.includes("DRAFT")).map(gmailMail);
+  }
+
+  override async events(start: Date, end: Date): Promise<Meeting[]> {
+    // ponytail: the first 50 of the span, no paging; follow nextPageToken if a day has more.
+    const span = `timeMin=${quote(utc(start), "")}&timeMax=${quote(utc(end), "")}`;
+    const url = `${CALENDAR}/calendars/primary/events?${span}&singleEvents=true&orderBy=startTime&maxResults=50`;
+    const page = await this.read<{ items?: GoogleEvent[] }>(url);
+    return (page.items ?? [])
+      .filter((e) => e.status !== "cancelled")
+      .map((e) => ({
+        start: googleTime(e.start),
+        end: googleTime(e.end),
+        subject: e.summary || "(no subject)",
+        where: e.location ?? "",
+        all_day: !e.start.dateTime,
+      }));
+  }
 }
 
 /**
