@@ -13,10 +13,12 @@
 .cf-name { min-width: 0; overflow-wrap: anywhere; }
 .cf-name .fg { color: var(--fg); }
 .cf-n { flex: none; white-space: nowrap; color: var(--dim); }
+.cf-note { margin-left: var(--s-2); color: var(--dim); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 /* the open file's diff, under the list */
 .cdiff { margin-top: var(--s-2); padding: var(--s-2); overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-2); font: 400 var(--t-mono)/1.45 var(--mono); }
 .cdiff .ln { white-space: pre; overflow-wrap: normal; }
 .cdiff .work-none { margin-top: var(--s-2); font-family: var(--sans); }
+.cdiff > .work-none:first-child { margin: 0 0 var(--s-2); }
 .cmore { display: block; height: auto; padding: 0; border: 0; color: var(--dim); font: inherit; }
 @media (hover: hover) { .cmore:hover:not(:disabled) { background: transparent; color: var(--muted); } }
 .cchecks, .cnotes { margin: 0; padding: 0; list-style: none; }

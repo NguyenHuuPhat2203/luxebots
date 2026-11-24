@@ -6,9 +6,17 @@
  * happen; what a shell command changed is handed in once it ran, with the content from before
  * it (`shadow.ts`). What the change shows a reviewer is read from `diffs()` (`flow.signals`).
  */
-import { mkdirSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
-import { isFile, readJson, relativeTo, resolveReal, sha256Hex, splitLines } from "./compat.ts";
+import { isFile, readJson, relativeTo, resolveReal, sha256Hex } from "./compat.ts";
 import { type FileDiff, SequenceMatcher } from "./difflib.ts";
 
 type Manifest = Record<string, { before: string | null; after: string | null }>;
@@ -22,6 +30,8 @@ export class Undo {
   private readonly folder: string;
   private readonly cwd: string;
   private manifest: string;
+  /** a file's last comparison, by its kept copy, size and modification time (see `diffs`) */
+  private readonly memo = new Map<string, { sig: string; change: FileChange | null }>();
 
   constructor(folder: string, cwd: string) {
     this.folder = folder;
@@ -151,51 +161,151 @@ export class Undo {
     return { old, now: isFile(p) ? readFileSync(p) : Buffer.alloc(0) };
   }
 
-  /**
-   * Each kept file's lines removed and added, from before the task to now. A file that is
-   * not text is left out.
-   */
-  diffs(): FileDiff[] {
-    const out: FileDiff[] = [];
-    for (const [rel, f] of Object.entries(this.load())) {
-      const { old, now } = this.sides(rel, f);
-      if (old.includes(0) || now.includes(0)) continue;
-      const a = splitLines(old.toString("utf-8"));
-      const b = splitLines(now.toString("utf-8"));
-      const removed: string[] = [];
-      const added: string[] = [];
-      for (const [tag, i1, i2, j1, j2] of new SequenceMatcher(a, b, false).getOpcodes()) {
-        if (tag !== "equal") {
-          removed.push(...a.slice(i1, i2));
-          added.push(...b.slice(j1, j2));
-        }
+  /** The kept files that changed after the task's last run: `restore` leaves them as they are. None are named before a run has been sealed (a file's `after` is not known then). */
+  edited(): string[] {
+    return Object.entries(this.load())
+      .filter(([rel, f]) => {
+        if (f.after === null) return false;
+        const h = this.hash(rel);
+        return h !== f.before && h !== f.after;
+      })
+      .map(([rel]) => rel);
+  }
+
+  /** A kept file's text compared with before the task: its lines removed and added, and its line endings changed. Null: it is not text. */
+  private compare(
+    rel: string,
+    f: Manifest[string],
+  ): { change: FileChange; a: Lines; b: Lines; ops: Ops } | null {
+    const { old, now } = this.sides(rel, f);
+    if (old.includes(0) || now.includes(0)) return null;
+    const a = lines(old.toString("utf-8"));
+    const b = lines(now.toString("utf-8"));
+    const ops = new SequenceMatcher(a.body, b.body, false).getOpcodes();
+    const removed: string[] = [];
+    const added: string[] = [];
+    for (const [tag, i1, i2, j1, j2] of ops) {
+      if (tag !== "equal") {
+        removed.push(...a.body.slice(i1, i2));
+        added.push(...b.body.slice(j1, j2));
       }
-      out.push({ file: rel, removed, added });
+    }
+    return { change: { file: rel, removed, added, endings: endingChanges(a, b, ops) }, a, b, ops };
+  }
+
+  /**
+   * Each kept file's lines removed and added, from before the task to now, and the line endings
+   * (CRLF, LF) that changed on lines whose text did not. A file that is not text is left out. A
+   * file that has not moved since the last call (same kept copy, size and modification time, the
+   * time not within the last seconds: a rewrite in the same tick could keep it) is not compared again.
+   */
+  diffs(): FileChange[] {
+    const out: FileChange[] = [];
+    for (const [rel, f] of Object.entries(this.load())) {
+      const stat = statSync(path.join(this.cwd, rel), { throwIfNoEntry: false });
+      const file = stat?.isFile() ? stat : undefined;
+      const sig = `${f.before}|${file ? `${file.size}:${file.mtimeMs}` : "-"}`;
+      let hit = this.memo.get(rel);
+      if (hit?.sig !== sig) {
+        hit = { sig, change: this.compare(rel, f)?.change ?? null };
+        if (file === undefined || Date.now() - file.mtimeMs > SETTLED) this.memo.set(rel, hit);
+        else this.memo.delete(rel);
+      }
+      if (hit.change !== null) out.push(hit.change);
     }
     return out;
   }
 
   /**
    * A kept file from before the task to now as the lines of a unified diff (three lines of
-   * context), the same text Claude Code's Edit shows; what a Reject would put back. `binary`: it
-   * is not text and has no lines. Null: the task did not keep that file.
+   * context), the same text Claude Code's Edit shows; what a Reject would put back. Lines are
+   * compared without their endings, so a file that only changed its endings has no hunk; `endings`
+   * says what changed on them. `binary`: it is not text and has no lines. Null: the task did not
+   * keep that file.
    */
-  patch(rel: string): { lines: string[]; binary: boolean } | null {
+  patch(rel: string): { lines: string[]; binary: boolean; endings: Endings } | null {
     const files = this.load();
     if (!Object.hasOwn(files, rel)) return null;
-    const { old, now } = this.sides(rel, files[rel]);
-    if (old.includes(0) || now.includes(0)) return { lines: [], binary: true };
-    const a = splitLines(old.toString("utf-8"));
-    const b = splitLines(now.toString("utf-8"));
-    return { lines: [`--- ${rel}`, `+++ ${rel}`, ...unified(a, b)], binary: false };
+    const c = this.compare(rel, files[rel]);
+    if (c === null) return { lines: [], binary: true, endings: [] };
+    return {
+      lines: [`--- ${rel}`, `+++ ${rel}`, ...unified(c.a.body, c.b.body, c.ops)],
+      binary: false,
+      endings: c.change.endings,
+    };
   }
+}
+
+/** A file's lines without their endings, and each line's ending (`""`: the last line has none). */
+type Lines = { body: string[]; end: string[] };
+type Ops = ReturnType<SequenceMatcher["getOpcodes"]>;
+
+/** What changed on the endings of lines whose text did not: from one ending to another, on this many lines. */
+export type Endings = { from: string; to: string; lines: number }[];
+
+/** A kept file's change: `endings` is empty when none of the lines changed its ending. */
+export type FileChange = FileDiff & { endings: Endings };
+
+/** How long a file must have rested for its comparison to be kept (ms): a write within it could leave the same size and time. */
+const SETTLED = 2000;
+
+// the characters Python's `splitlines()` breaks on (`compat.splitLines`), kept, to tell CRLF from LF
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters are the point
+const LINE_END = /(\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029])/;
+
+/** `splitLines` that keeps each line's ending apart from its text. */
+function lines(text: string): Lines {
+  const parts = text.split(LINE_END);
+  const out: Lines = { body: [], end: [] };
+  for (let i = 0; i < parts.length; i += 2) {
+    out.body.push(parts[i]);
+    out.end.push(parts[i + 1] ?? "");
+  }
+  if (out.body[out.body.length - 1] === "" && out.end[out.end.length - 1] === "") {
+    out.body.pop();
+    out.end.pop();
+  }
+  return out;
+}
+
+const ENDING: Record<string, string> = {
+  "\r\n": "CRLF",
+  "\n": "LF",
+  "\r": "CR",
+  "": "no line end",
+};
+
+/** The lines that are the same text in both files but end differently, counted by how: CRLF to LF, no line end to LF (a last line given one)... */
+function endingChanges(a: Lines, b: Lines, ops: Ops): Endings {
+  const tally = new Map<string, Endings[number]>();
+  for (const [tag, i1, i2, j1] of ops) {
+    if (tag !== "equal") continue;
+    for (let k = 0; k < i2 - i1; k++) {
+      const [was, is] = [a.end[i1 + k], b.end[j1 + k]];
+      if (was === is) continue;
+      const [from, to] = [ENDING[was] ?? "another line end", ENDING[is] ?? "another line end"];
+      const entry = tally.get(`${from}>${to}`) ?? { from, to, lines: 0 };
+      entry.lines += 1;
+      tally.set(`${from}>${to}`, entry);
+    }
+  }
+  return [...tally.values()];
+}
+
+/** The lines whose endings changed, in all. */
+export const endingLines = (e: Endings): number => e.reduce((n, c) => n + c.lines, 0);
+
+/** `Line endings changed: CRLF to LF, 240 lines`, or nothing when no ending changed. */
+export function endingsText(e: Endings): string {
+  if (e.length === 0) return "";
+  const parts = e.map((c) => `${c.from} to ${c.to}, ${c.lines} line${c.lines === 1 ? "" : "s"}`);
+  return `Line endings changed: ${parts.join("; ")}`;
 }
 
 const CONTEXT = 3;
 
 /** The hunks of a unified diff of `a` into `b` (Python's `difflib.unified_diff` without the file header). */
-function unified(a: string[], b: string[]): string[] {
-  const codes = new SequenceMatcher(a, b, false).getOpcodes();
+function unified(a: string[], b: string[], codes: Ops): string[] {
   if (codes.length === 0) return [];
   const [t0, p0, q0, r0, s0] = codes[0];
   if (t0 === "equal")

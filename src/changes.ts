@@ -18,7 +18,7 @@ import type { ShellWatch } from "./domain.ts";
 import { type CheckResult, checksFileIn, text as checksText, selfPass, signals } from "./flow.ts";
 import { slug } from "./home.ts";
 import { Shadow, type ShadowWindow } from "./shadow.ts";
-import { Undo } from "./undo.ts";
+import { endingLines, endingsText, Undo } from "./undo.ts";
 import type { AskMsg, ChangeBody, ChangeData, ChangeDiffBody } from "./wire.ts";
 
 /** Where the slips of a change go: `HumanChannel` is one. */
@@ -47,7 +47,7 @@ export interface ChatChange {
   /** unix s */
   opened_at: number;
   closed_at: number | null;
-  files: { file: string; removed: number; added: number }[];
+  files: { file: string; removed: number; added: number; endings?: number }[];
   held: string[];
   hints: string[];
   rounds: Round[];
@@ -208,10 +208,17 @@ export class Changes {
     const m = this.measure(e, checks.loadOrNone(this.cwd));
     if (m.files.length === 0) return null;
     const last = e.rec.rounds.at(-1)?.results ?? [];
+    // a file the human changed after the turn is one a Reject leaves as it is (known once the turn has sealed the undo)
+    const edited = e.sealed ? e.undo.edited() : [];
     return {
       id: e.rec.id,
       waiting: e.asked,
       ...m,
+      files: m.files.map((f) => ({
+        ...f,
+        endings: f.endings ?? 0,
+        edited: edited.includes(f.file),
+      })),
       checks: last.map((c) => ({ name: c.name, ok: c.ok })),
     };
   }
@@ -232,6 +239,7 @@ export class Changes {
       diff: (truncated ? p.lines.slice(0, MAX_DIFF) : p.lines).join("\n"),
       binary: p.binary,
       truncated,
+      endings: endingsText(p.endings),
     };
   }
 
@@ -463,11 +471,16 @@ export class Changes {
     const seen = signals([...diffs.values()]);
     const edited = checksFileIn(files);
     return {
-      files: files.map((file) => ({
-        file,
-        removed: diffs.get(file)?.removed.length ?? 0,
-        added: diffs.get(file)?.added.length ?? 0,
-      })),
+      files: files.map((file) => {
+        const d = diffs.get(file);
+        const endings = d ? endingLines(d.endings) : 0;
+        return {
+          file,
+          removed: d?.removed.length ?? 0,
+          added: d?.added.length ?? 0,
+          ...(endings > 0 ? { endings } : {}),
+        };
+      }),
       held: [
         ...(declared?.change_gate.held(files) ?? []),
         ...seen.held,
@@ -530,7 +543,12 @@ export class Changes {
     const lines = [
       `Change #${rec.id}: ${rec.files.length} file${rec.files.length === 1 ? "" : "s"}` +
         ` (+${sum.added} -${sum.removed}), ${rec.turns} turn${rec.turns === 1 ? "" : "s"}`,
-      ...rec.files.map((f) => `- ${f.file} (+${f.added} -${f.removed})`),
+      ...rec.files.map((f) => {
+        const eol = f.endings
+          ? `, line endings of ${f.endings} line${f.endings === 1 ? "" : "s"}`
+          : "";
+        return `- ${f.file} (+${f.added} -${f.removed}${eol})`;
+      }),
     ];
     const last = rec.rounds.at(-1);
     const fresh = this.fresh(e);

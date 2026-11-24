@@ -467,7 +467,7 @@ export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;
 /** The `data` of a change slip: what the chat's developer left since the last approval. */
 export type ChangeData = {
   id: number;
-  files: { file: string; removed: number; added: number }[];
+  files: { file: string; removed: number; added: number; endings?: number }[];
   /** what keeps it for a human whatever the checks say */
   held: string[];
   hints: string[];
@@ -482,7 +482,8 @@ export interface ChangeBody {
   change: {
     id: number;
     waiting: boolean;
-    files: { file: string; removed: number; added: number }[];
+    /** `endings`: the lines whose text is the same but whose ending (CRLF, LF) changed; `edited`: the human changed the file after the turn, so a Reject leaves it as it is now */
+    files: { file: string; removed: number; added: number; endings: number; edited: boolean }[];
     /** the last round of the repo's checks; `ok` null: it could not be run */
     checks: { name: string; ok: boolean | null }[];
     held: string[];
@@ -490,10 +491,11 @@ export interface ChangeBody {
   } | null;
 }
 
-/** GET /api/changes/diff?chat=&file=: one file of the open change from before the developer's turns to now, as unified diff text (what a Reject puts back). `binary`: not text, `diff` is empty; `truncated`: the diff was cut. */
+/** GET /api/changes/diff?chat=&file=: one file of the open change from before the developer's turns to now, as unified diff text (what a Reject puts back). Lines are compared without their endings: `endings` says what changed on them (`Line endings changed: CRLF to LF, 240 lines`), empty when nothing did. `binary`: not text, `diff` is empty; `truncated`: the diff was cut. */
 export interface ChangeDiffBody {
   file: string;
   diff: string;
+  endings: string;
   binary: boolean;
   truncated: boolean;
 }

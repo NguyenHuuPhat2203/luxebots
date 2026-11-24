@@ -1,5 +1,5 @@
 // What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/web_changes.test.ts).
-import type { ChangeBody, ChannelMsg } from "../../src/wire.ts";
+import type { AskMsg, ChangeBody, ChannelMsg } from "../../src/wire.ts";
 
 /** The open change of a chat, as `GET /api/changes` gives it. */
 export type Change = NonNullable<ChangeBody["change"]>;
@@ -32,6 +32,29 @@ export const totals = (files: Change["files"]) =>
 /** How a check's result reads: `tests passed`, `lint failed`, `build did not run` (`ok` null: it could not be run). */
 export const checkText = (c: Change["checks"][number]) =>
   `${c.name} ${c.ok === null ? "did not run" : c.ok ? "passed" : "failed"}`;
+
+/** What a file's `+A -R` does not say, as a quiet word on its row and the sentence that explains it (its title): lines
+ *  whose ending changed (CRLF to LF) count in neither number, and a file the human changed after the turn is left as it
+ *  is by a Reject. */
+export function fileNotes(f: Change["files"][number]): { word: string; title: string }[] {
+  const out: { word: string; title: string }[] = [];
+  if (f.endings > 0)
+    out.push({
+      word: "line endings",
+      title: `The line endings of ${f.endings} line${f.endings === 1 ? "" : "s"} changed`,
+    });
+  if (f.edited)
+    out.push({
+      word: "edited since",
+      title: "You changed this file after the turn: a Reject leaves it as it is now",
+    });
+  return out;
+}
+
+/** The slip of the chat's change among the slips waiting, the one the row of the pane opens; undefined when it is not there
+ *  (the change says it waits a moment before the slip reaches the page). */
+export const changeSlip = (asks: readonly AskMsg[], chat: string) =>
+  asks.find((a) => a.kind === "change" && a.feature_id === chat);
 
 /** The two asks a pane may make at most once in `COOLDOWN` ms: the first goes at once, the rest wait and go as one. */
 export const COOLDOWN = 500;

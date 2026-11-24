@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { ChannelMsg } from "../src/wire.ts";
-import { checkText, Loader, totals, touches } from "../web/src/changes.ts";
+import type { AskMsg, ChannelMsg } from "../src/wire.ts";
+import {
+  type Change,
+  changeSlip,
+  checkText,
+  fileNotes,
+  Loader,
+  totals,
+  touches,
+} from "../web/src/changes.ts";
 
 const trace = (
   kind: "diff" | "tool_result" | "tool_use" | "text" | "delta",
@@ -63,15 +71,47 @@ test("test_the_change_is_asked_again_after_a_tool_wrote_a_file_and_not_for_other
 test("test_totals_and_check_lines_read_off_the_change", () => {
   assert.deepEqual(totals([]), { added: 0, removed: 0 });
   assert.deepEqual(
-    totals([
-      { file: "a", added: 3, removed: 1 },
-      { file: "b", added: 2, removed: 0 },
-    ]),
+    totals([file({ file: "a", added: 3, removed: 1 }), file({ file: "b", added: 2, removed: 0 })]),
     { added: 5, removed: 1 },
   );
   assert.equal(checkText({ name: "tests", ok: true }), "tests passed");
   assert.equal(checkText({ name: "lint", ok: false }), "lint failed");
   assert.equal(checkText({ name: "build", ok: null }), "build did not run");
+});
+
+const file = (over: Partial<Change["files"][number]> = {}): Change["files"][number] => ({
+  file: "a.txt",
+  added: 0,
+  removed: 0,
+  endings: 0,
+  edited: false,
+  ...over,
+});
+
+test("test_a_file_row_says_what_its_counts_leave_out", () => {
+  assert.deepEqual(fileNotes(file({ added: 2 })), []);
+  const [eol, ...rest] = fileNotes(file({ endings: 240 }));
+  assert.equal(eol.word, "line endings");
+  assert.match(eol.title, /line endings of 240 lines changed/);
+  assert.deepEqual(rest, []);
+  assert.match(fileNotes(file({ endings: 1 }))[0].title, /of 1 line changed/);
+  const [edited] = fileNotes(file({ edited: true }));
+  assert.equal(edited.word, "edited since");
+  assert.match(edited.title, /a Reject leaves it as it is now/);
+  assert.deepEqual(
+    fileNotes(file({ endings: 3, edited: true })).map((n) => n.word),
+    ["line endings", "edited since"],
+  );
+});
+
+test("test_the_row_that_leads_to_the_slip_needs_the_slip_to_be_there", () => {
+  const slip = (kind: "change" | "tool" | "gate", chat: string): AskMsg =>
+    ask(kind, chat) as AskMsg;
+  assert.equal(changeSlip([], "web:1"), undefined); // the change waits, the slip has not reached the page
+  assert.equal(changeSlip([slip("tool", "web:1"), slip("gate", "web:1")], "web:1"), undefined);
+  assert.equal(changeSlip([slip("change", "web:2")], "web:1"), undefined);
+  const mine = slip("change", "web:1");
+  assert.equal(changeSlip([slip("change", "web:2"), slip("tool", "web:1"), mine], "web:1"), mine);
 });
 
 /** A loader over a `get` that the test answers by hand. */

@@ -68,7 +68,9 @@ test("test_the_change_of_a_running_turn_is_listed_and_waits_for_a_slip_once_the_
     const live = (await s.change()).body.change;
     assert.ok(live);
     assert.equal(live.waiting, false);
-    assert.deepEqual(live.files, [{ file: "a.txt", removed: 0, added: 2 }]);
+    assert.deepEqual(live.files, [
+      { file: "a.txt", removed: 0, added: 2, endings: 0, edited: false },
+    ]);
     assert.deepEqual(live.checks, []); // no round yet
     assert.equal((await s.diff("a.txt")).status, 200); // its diff reads while the turn runs
 
@@ -169,12 +171,14 @@ test("test_a_new_file_is_all_added_lines_and_a_deleted_file_all_removed", async 
       file: "made/new.txt",
       diff: "--- made/new.txt\n+++ made/new.txt\n@@ -0,0 +1,3 @@\n+n1\n+n2\n+n3",
       binary: false,
+      endings: "",
       truncated: false,
     });
     assert.deepEqual(gone.body, {
       file: "gone.txt",
       diff: "--- gone.txt\n+++ gone.txt\n@@ -1,2 +0,0 @@\n-old one\n-old two",
       binary: false,
+      endings: "",
       truncated: false,
     });
     // three lines of context round the change, a hunk header that says where
@@ -247,13 +251,90 @@ test("test_the_diff_shown_is_what_a_reject_puts_back", async () => {
   }
 });
 
+test("test_a_file_that_only_changed_its_line_endings_says_so_in_the_list_and_the_diff", async () => {
+  const s = await serve();
+  try {
+    writeFileSync(path.join(s.repo, "crlf.txt"), "one\r\ntwo\r\nthree\r\n");
+    writeFileSync(path.join(s.repo, "both.txt"), "a\r\nb\r\nc\r\n");
+    await s.turn({ "crlf.txt": "one\ntwo\nthree\n", "both.txt": "a\nB\nc\n" });
+    const files = (await s.change()).body.change?.files;
+    assert.deepEqual(
+      files?.map((f) => `${f.file} +${f.added} -${f.removed} eol ${f.endings}`).sort(),
+      ["both.txt +1 -1 eol 2", "crlf.txt +0 -0 eol 3"],
+    );
+    const only = (await s.diff("crlf.txt")).body;
+    assert.equal(only.endings, "Line endings changed: CRLF to LF, 3 lines");
+    assert.equal(only.diff, "--- crlf.txt\n+++ crlf.txt"); // nothing to draw: the note says what changed
+    const both = (await s.diff("both.txt")).body;
+    assert.equal(both.endings, "Line endings changed: CRLF to LF, 2 lines");
+    assert.equal(both.diff, "--- both.txt\n+++ both.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"); // readable, no `\r`
+    // the slip a human answers says it too
+    const [ask] = s.project.changes.asks();
+    assert.match(ask.text, /- crlf\.txt \(\+0 -0, line endings of 3 lines\)/);
+    assert.match(ask.text, /- both\.txt \(\+1 -1, line endings of 2 lines\)/);
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_file_the_human_edited_after_the_turn_is_marked_and_a_reject_leaves_it", async () => {
+  const s = await serve();
+  try {
+    await s.turn({ "a.txt": "x\n", "b.txt": "y\n" });
+    const edited = async () =>
+      (await s.change()).body.change?.files.filter((f) => f.edited).map((f) => f.file);
+    assert.deepEqual(await edited(), []);
+    writeFileSync(path.join(s.repo, "a.txt"), "the human's\n");
+    assert.deepEqual(await edited(), ["a.txt"]);
+    assert.equal((await s.diff("a.txt")).body.diff.includes("+the human's"), true); // the diff is the file as it is now
+    const key = s.project.lobby.asking(CHAT).change;
+    await fetch(`${s.server.url}/api/asks/answer`, {
+      method: "POST",
+      body: JSON.stringify({ channel: CHAT, key, approved: false, reason: "no" }),
+    });
+    await s.project.orch.waitIdle();
+    assert.equal(readFileSync(path.join(s.repo, "a.txt"), "utf-8"), "the human's\n"); // left as it is
+    assert.equal(existsSync(path.join(s.repo, "b.txt")), false); // put back
+  } finally {
+    await s.server.close();
+  }
+});
+
+test("test_a_file_is_not_marked_edited_while_the_turn_still_writes_into_the_change", async () => {
+  const s = await serve();
+  try {
+    await s.turn({ "a.txt": "x\n" });
+    s.brain.hang = true;
+    s.brain.script = { "b.txt": "y\n" };
+    const running = s.project.lobby.say("go", { chat: CHAT });
+    await s.brain.hanging.promise; // the second turn wrote b.txt; a.txt was sealed by the first
+    writeFileSync(path.join(s.repo, "a.txt"), "typed meanwhile\n");
+    assert.deepEqual(
+      (await s.change()).body.change?.files.map((f) => f.edited),
+      [false, false],
+    );
+    s.brain.hang = false;
+    s.project.lobby.stop(CHAT);
+    await running.promise.catch(() => {});
+    await s.project.orch.waitIdle();
+  } finally {
+    await s.server.close();
+  }
+});
+
 test("test_a_binary_file_says_so_and_carries_no_text", async () => {
   const s = await serve();
   try {
     await s.turn({ "pic.bin": "GIF89a\u0000\u0001\u0002 not text", "a.txt": "x\n" });
     const r = await s.diff("pic.bin");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { file: "pic.bin", diff: "", binary: true, truncated: false });
+    assert.deepEqual(r.body, {
+      file: "pic.bin",
+      diff: "",
+      endings: "",
+      binary: true,
+      truncated: false,
+    });
     const listed = (await s.change()).body.change?.files.map((f) => f.file);
     assert.ok(listed?.includes("pic.bin")); // listed, though its lines are not counted
   } finally {

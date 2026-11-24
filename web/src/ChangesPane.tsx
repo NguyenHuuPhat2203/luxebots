@@ -3,7 +3,7 @@ import type { ChangeBody, ChangeDiffBody, ChannelMsg } from "../../src/wire.ts";
 import { call } from "./api";
 import { clipDiff, diffLines, moreHead } from "./blocks";
 import { Path } from "./blocks/Frame";
-import { type Change, checkText, Loader, totals, touches } from "./changes";
+import { type Change, checkText, fileNotes, Loader, totals, touches } from "./changes";
 import Icon from "./Icon";
 import "./changes.css";
 
@@ -19,10 +19,12 @@ function Diff({ shown }: { shown: Shown }) {
   if (body === null) return <p className="work-none">{shown.why}</p>;
   if (body.binary) return <p className="work-none">A binary file: there is no text to show.</p>;
   const all = diffLines(body.diff);
-  if (all.length === 0) return <p className="work-none">No line of text changed.</p>;
+  const note = body.endings && <p className="work-none">{body.endings}</p>;
+  if (all.length === 0) return note || <p className="work-none">No line of text changed.</p>;
   const lines = more ? all : clipDiff(all, DIFF).shown;
   return (
     <div className="cdiff">
+      {note}
       {lines.map((l, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: lines of a diff repeat; their place is their identity
         <div key={i} className={`ln d-${l.k}`}>
@@ -51,7 +53,7 @@ function Diff({ shown }: { shown: Shown }) {
 export default function ChangesPane(p: {
   chat: string;
   subscribe: (fn: (m: ChannelMsg) => void) => () => void;
-  onOpenSlip: () => void;
+  onOpenSlip: (() => void) | null; // null: the slip is not there to open yet
 }) {
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
   const [file, setFile] = useState("");
@@ -101,7 +103,7 @@ export default function ChangesPane(p: {
   const sum = totals(change.files);
   return (
     <div className="changes">
-      {change.waiting && (
+      {change.waiting && p.onOpenSlip && (
         <ul className="needs">
           <li>
             <button type="button" onClick={p.onOpenSlip}>
@@ -120,23 +122,32 @@ export default function ChangesPane(p: {
           </small>
         </h2>
         <ul className="cfiles">
-          {change.files.map((f) => (
-            <li key={f.file}>
-              <button
-                type="button"
-                aria-pressed={open === f.file}
-                title={f.file}
-                onClick={() => setFile(open === f.file ? "" : f.file)}
-              >
-                <span className="cf-name">
-                  <Path path={f.file} />
-                </span>
-                <span className="cf-n">
-                  <span className="add">+{f.added}</span> <span className="del">-{f.removed}</span>
-                </span>
-              </button>
-            </li>
-          ))}
+          {change.files.map((f) => {
+            const notes = fileNotes(f);
+            return (
+              <li key={f.file}>
+                <button
+                  type="button"
+                  aria-pressed={open === f.file}
+                  title={[f.file, ...notes.map((n) => n.title)].join("\n")}
+                  onClick={() => setFile(open === f.file ? "" : f.file)}
+                >
+                  <span className="cf-name">
+                    <Path path={f.file} />
+                    {notes.map((n) => (
+                      <small key={n.word} className="cf-note">
+                        {n.word}
+                      </small>
+                    ))}
+                  </span>
+                  <span className="cf-n">
+                    <span className="add">+{f.added}</span>{" "}
+                    <span className="del">-{f.removed}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
         {open !== "" && shown?.file === open && <Diff key={open} shown={shown} />}
       </section>
