@@ -271,6 +271,21 @@ test("test_a_record_nothing_answers_for_is_replaced_by_the_chat_that_builds_its_
   assert.equal(readHeld(), null); // gone with the app
 });
 
+test("test_a_record_a_hard_kill_left_on_this_port_does_not_block_the_start_though_its_pid_lives_on", async () => {
+  const own = await freePort();
+  // the killed server's pid now belongs to another live process (here: this test's parent)
+  writeHeld({ pid: process.ppid, port: own, kind: "server" });
+  const r = await printChat(
+    undefined,
+    () => personalApp(tmpDir(), reply("from its own app")).app,
+    {},
+    own,
+  );
+  assert.equal(r.code, 0);
+  assert.match(r.out, /from its own app/);
+  assert.equal(readHeld(), null); // it took the record over, and dropped it on the way out
+});
+
 test("test_a_chat_records_itself_while_it_runs_a_second_chat_goes_to_it_and_the_record_is_gone_after_quit", async () => {
   const own = await freePort();
   const out = new Term(60, 12);

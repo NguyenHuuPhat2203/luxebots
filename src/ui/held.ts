@@ -89,7 +89,10 @@ export class HeldElsewhere extends Error {
 /**
  * Write `held` as the home's record, unless a live record names another process: then it throws
  * `HeldElsewhere` and the record is left as it is. The file is made with `wx`, so two processes
- * that start together cannot both write it; a stale record or our own is replaced.
+ * that start together cannot both write it; a stale record or our own is replaced. The caller
+ * listens on `held.port` already: a record that names this very port is answered by this
+ * process, so it is stale whatever its pid (a hard kill left it, and the pid went to another
+ * process since).
  */
 export async function claimHeld(held: Held): Promise<void> {
   mkdirSync(home(), { recursive: true });
@@ -100,9 +103,14 @@ export async function claimHeld(held: Held): Promise<void> {
     } catch (e) {
       if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
     }
+    const seen = JSON.stringify(readHeld());
     const there = await liveHeld();
-    if (there !== null && there.pid !== process.pid) throw new HeldElsewhere(there);
-    rmSync(file(), { force: true });
+    if (there !== null && there.pid !== process.pid && there.port !== held.port) {
+      throw new HeldElsewhere(there);
+    }
+    // judged stale a moment ago: another starter may have claimed the home since, and its
+    // record is not ours to remove
+    if (JSON.stringify(readHeld()) === seen) rmSync(file(), { force: true });
   }
   writeHeld(held);
 }
