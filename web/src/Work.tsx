@@ -1,6 +1,6 @@
 import Agents from "./Agents";
-import type { Need } from "./chats";
-import type { Todo } from "./dock";
+import type { WaitingSlip } from "./chats";
+import type { Todo } from "./blocks";
 import { agentsOf, type JobRow } from "./jobrows";
 import Jobs from "./Jobs";
 import TodoPanel from "./TodoPanel";
@@ -19,8 +19,8 @@ function Quiet(p: { id: string; title: string; text: string }) {
  *  then the open chat's progress checklist, its running jobs and its agents' table. A part with nothing to show has
  *  its heading and one line that says what will show there, so the rail reads as a place, not a gap. */
 export default function Work(p: {
-  needs: readonly Need[];
-  onOpen: (n: Need) => void;
+  waiting: readonly WaitingSlip[];
+  onOpen: (w: WaitingSlip) => void;
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
   onJump: (row: number) => void;
@@ -28,18 +28,20 @@ export default function Work(p: {
   const agents = agentsOf(p.rows);
   return (
     <div className="work">
-      <section aria-labelledby="work-needs">
-        <h2 id="work-needs">Needs you{p.needs.length > 0 && <small>{p.needs.length}</small>}</h2>
-        {p.needs.length === 0 ? (
+      <section aria-labelledby="work-waiting">
+        <h2 id="work-waiting">
+          Waiting for you{p.waiting.length > 0 && <small>{p.waiting.length}</small>}
+        </h2>
+        {p.waiting.length === 0 ? (
           <p className="work-none">Nothing is waiting for you.</p>
         ) : (
           <ul className="needs">
-            {p.needs.map((n) => (
-              <li key={n.id}>
-                <button type="button" onClick={() => p.onOpen(n)}>
+            {p.waiting.map((w) => (
+              <li key={w.id}>
+                <button type="button" onClick={() => p.onOpen(w)}>
                   <i className="need-dot" aria-hidden />
-                  <span>{n.head}</span>
-                  {n.sub && <small>{n.sub}</small>}
+                  <span>{w.head}</span>
+                  {w.sub && <small>{w.sub}</small>}
                 </button>
               </li>
             ))}

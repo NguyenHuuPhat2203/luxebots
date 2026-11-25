@@ -6,7 +6,7 @@ import { costLine, FakeBrain } from "../src/brain.ts";
 import { which } from "../src/compat.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { Routines } from "../src/routines.ts";
@@ -35,7 +35,7 @@ test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", asy
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );
@@ -66,7 +66,7 @@ test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );
@@ -94,7 +94,7 @@ test("test_a_routine_goes_on_without_checks_when_the_checks_file_is_broken", asy
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );
@@ -132,7 +132,7 @@ test("test_the_routine_list_and_the_cost_line_print_an_exact_tie_the_same_way", 
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );

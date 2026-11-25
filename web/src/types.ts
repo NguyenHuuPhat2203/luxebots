@@ -1,4 +1,4 @@
-import type { ChannelMsg, MailboxKind, StatusBody } from "../../src/wire.ts";
+import type { ChannelMsg, MailboxKind, StatusBody, TraceInput } from "../../src/wire.ts";
 
 export type Role =
   | "business-analyst"
@@ -32,7 +32,7 @@ export const CACHES = ["default", "5m", "1h"];
 /** What `/settings approval` takes (= APPROVALS in src/domain.ts), each with what the developer asks the human before. */
 export const APPROVALS = [
   { mode: "yolo", asks: "nothing, every tool runs" },
-  { mode: "write", asks: "shell commands and subagents" },
+  { mode: "exec", asks: "shell commands and subagents" },
   { mode: "always-ask", asks: "edits, shell commands and subagents" },
 ] as const;
 /** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
@@ -40,26 +40,19 @@ export type ModelPick = { model: string; effort: string };
 /** A trace line of the channel. */
 export type Trace = Extract<ChannelMsg, { type: "trace" }>;
 /** What the `input` of a `tool_use` of the `Agent` tool carries. */
-export type AgentInput = { subagent_type?: string; description?: string };
+export type AgentInput = Pick<TraceInput, "subagent_type" | "description">;
 /** What the `input` of a `task` line (the CLI's subagent progress) carries. */
-export type TaskInput = {
-  status?: string;
-  last_tool?: string;
-  total_tokens?: number;
-  duration_ms?: number;
-  tool_uses?: number;
-};
-/** What the `input` of a `result` (a turn's end) or a `tool_result` carries. */
-export type ResultInput = {
-  cost_usd?: number;
-  duration_ms?: number;
-  is_error?: boolean;
-  tokens?: number;
-  async?: boolean;
-  /** the prompt of the run's last model call, and the window of the model it ran on (Claude only) */
-  context_tokens?: number;
-  context_window?: number;
-};
+export type TaskInput = Pick<
+  TraceInput,
+  "status" | "last_tool" | "total_tokens" | "duration_ms" | "tool_uses"
+>;
+/** What the `input` of a `result` (a turn's end) or a `tool_result` carries; `async` is a background agent's ack. */
+export type ResultInput = Pick<
+  TraceInput,
+  "cost_usd" | "duration_ms" | "is_error" | "tokens" | "context_tokens" | "context_window" | "async"
+>;
+/** How a subagent, a shell or a Task block stands: `stopped` is one a human or the CLI ended by hand (killed or stopped), or whose turn was stopped. */
+export type RunState = "running" | "done" | "failed" | "stopped";
 /** What GET /api/status says about the requester: the project their UI shows, the ones they
  *  can switch to, and (company server) who they are; `user: ""` is a personal install. */
 export type Me = Pick<StatusBody, "repo" | "repos" | "user">;

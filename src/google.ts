@@ -8,7 +8,7 @@ import type { Json } from "./compat.ts";
 import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
 
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
-export const CALENDAR = "https://www.googleapis.com/calendar/v3";
+export const CALENDAR_URL = "https://www.googleapis.com/calendar/v3";
 
 const GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly";
 const CALENDAR_READ = "https://www.googleapis.com/auth/calendar.readonly";

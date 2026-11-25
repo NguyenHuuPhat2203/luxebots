@@ -35,7 +35,7 @@ import {
 } from "./compat.ts";
 import { ALIASES, modelOf, newBrainRequest } from "./domain.ts";
 import { text as checksText } from "./flow.ts";
-import type { Graph } from "./memory.ts";
+import type { Memory } from "./memory.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { type Feature, isOpen, State, title, waitingGate } from "./orchestrator/state.ts";
 import type { Links } from "./orchestrator/store.ts";
@@ -47,7 +47,7 @@ export const ROUTINES_CHAT = "web:routines"; // the lobby chat their reports go 
 const USAGE =
   "usage: /routine (list) | /routine add <when> [sonnet|opus|haiku] <what to look at> |" +
   " /routine cleanup <when> [model] (dead code and stale docs become small gated features) |" +
-  " /routine report <when> [model] [how to write it] (the work since the last report:" +
+  " /routine report <when> [model] [how to write it] (the work since its last run:" +
   " commits, changes, the AI team's features) | /routine news <when> [model] <topic> (looked" +
   " up on the web) | /routine memory <when> [model] (the memory's clean-up: stale, duplicate," +
   " unused facts; proposals you apply with /memory apply <n>) | /routine slack <id>" +
@@ -134,42 +134,52 @@ interface Routine {
   when: string;
   prompt: string;
   model: string;
-  /** its `requests` start gated features */
-  cleanup: boolean;
+  /** what it does: `cleanup`'s `requests` start gated features, `report` covers the work since its last run when it has reported before, else the last day (`Routines.work`), `news` looks `prompt` up on the web, `memory` lints the memory and proposes a clean-up (`/memory apply`) */
+  kind: RoutineKind;
   /** local time, ISO: when it last ran, or was added */
   last_run: string;
   /** what it last had to say */
   last_report: string;
   cost_usd: number;
-  /** it reports the work since its last report (`Routines.work`) */
-  report: boolean;
-  /** `prompt` is a topic it looks up on the web */
-  news: boolean;
   /** a Slack incoming webhook its reports also go to */
   slack: string;
-  /** it lints the memory and proposes a clean-up (`/memory apply`) */
-  memory: boolean;
   /** the clock skips it; `/routine run` still runs it */
   paused: boolean;
 }
 
-/** A routine with the dataclass's defaults, in the order routines.json keeps its keys. */
+/** A routine with its defaults, in the order routines.json keeps its keys. */
 function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Routine>): Routine {
   return {
     id: init.id,
     when: init.when,
     prompt: init.prompt,
     model: init.model ?? ALIASES.haiku,
-    cleanup: init.cleanup ?? false,
+    kind: init.kind ?? "custom",
     last_run: init.last_run ?? "",
     last_report: init.last_report ?? "",
     cost_usd: init.cost_usd ?? 0.0,
-    report: init.report ?? false,
-    news: init.news ?? false,
     slack: init.slack ?? "",
-    memory: init.memory ?? false,
     paused: init.paused ?? false,
   };
+}
+
+/** A routine as routines.json kept it before `kind`: four booleans, of which memory wins over cleanup, report, news. */
+type StoredRoutine = Partial<Routine> &
+  Pick<Routine, "id" | "when" | "prompt"> &
+  Partial<Record<"cleanup" | "report" | "news" | "memory", boolean>>;
+
+function loadRoutine(r: StoredRoutine): Routine {
+  const { cleanup, report, news, memory, ...rest } = r;
+  const old: RoutineKind = memory
+    ? "memory"
+    : cleanup
+      ? "cleanup"
+      : report
+        ? "report"
+        : news
+          ? "news"
+          : "custom";
+  return newRoutine({ ...rest, kind: r.kind ?? old });
 }
 
 /** `<when> <rest>` -> [when, rest]. ValueError names what is accepted. */
@@ -292,28 +302,10 @@ const KINDS: Record<
   },
 };
 
-/** The one kind of a routine, from the booleans routines.json keeps: memory wins over cleanup, report, news. */
-function kindOf(r: Routine): RoutineKind {
-  if (r.memory) return "memory";
-  if (r.cleanup) return "cleanup";
-  if (r.report) return "report";
-  return r.news ? "news" : "custom";
-}
-
-/** The booleans routines.json keeps for a kind: what `kindOf` reads back. */
-function flags(kind: RoutineKind): Pick<Routine, "cleanup" | "report" | "news" | "memory"> {
-  return {
-    cleanup: kind === "cleanup",
-    report: kind === "report",
-    news: kind === "news",
-    memory: kind === "memory",
-  };
-}
-
 /** What `Routines` takes besides what it works on: its collaborators, its clock and its Slack post (tests replace the last two). */
 export interface RoutinesOptions {
   /** the project's memory; none: a memory clean-up has nothing to read */
-  memory: Graph | null;
+  memory: Memory | null;
   links: Links;
   /** posts to the routines chat */
   notify: (text: string) => void;
@@ -322,8 +314,8 @@ export interface RoutinesOptions {
   post?: slack.Post;
 }
 
-/** What a run asks the model: `parts`, with the memory when it is a memory run's to propose on; or `answer`, the run's own answer when there is nothing to ask. */
-type Brief = { parts: string[]; graph?: Graph } | { answer: boolean };
+/** What a run asks the model: `parts`, with the memory when it is a memory run's to propose on; or `done`, the run's own end when there is nothing to ask (`true`: a note was already posted; `false`: nothing new). */
+type RunPlan = { parts: string[]; graph?: Memory } | { done: boolean };
 
 export class Routines {
   private items: Routine[];
@@ -331,7 +323,7 @@ export class Routines {
   private readonly repo: string;
   private readonly brain: Brain;
   private readonly orch: Orchestrator;
-  private readonly memory: Graph | null;
+  private readonly memory: Memory | null;
   private readonly links: Links;
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
@@ -348,7 +340,7 @@ export class Routines {
     this.notify = opts.notify;
     this.now = opts.now ?? (() => new Date());
     this.post = opts.post ?? slack.post;
-    this.items = readJson<Routine[]>(file, []).map((r) => newRoutine(r));
+    this.items = readJson<StoredRoutine[]>(file, []).map(loadRoutine);
   }
 
   private save(): void {
@@ -359,7 +351,7 @@ export class Routines {
   status(): RoutineStatus[] {
     return this.items.map((r) => ({
       id: r.id,
-      kind: kindOf(r),
+      kind: r.kind,
       when: r.when,
       model: r.model,
       prompt: r.prompt,
@@ -395,14 +387,14 @@ export class Routines {
       const now = this.now();
       r.last_run = isoSeconds(now);
       this.save();
-      const kind = kindOf(r);
+      const kind = r.kind;
       if (kind === "cleanup" && !this.orch.flowsOn) {
         this.notify(`routine ${r.id} skipped: ${CLEANUP_OFF}`);
         return false;
       }
       const k = KINDS[kind];
       const brief = await this.brief(r, kind, last, now);
-      if ("answer" in brief) return brief.answer;
+      if ("done" in brief) return brief.done;
       const { parts, graph } = brief;
       if (k.runsChecks) {
         const declared = checks.loadOrNone(this.repo); // a broken file: no checks, as for the lobby
@@ -427,7 +419,7 @@ export class Routines {
           effort: "low",
           tools: k.tools,
           output_schema: k.schema,
-          max_turns: 25,
+          max_calls: 25,
           max_budget_usd: 0.5,
           claude_code: k.claudeCode,
         }),
@@ -451,10 +443,10 @@ export class Routines {
   }
 
   /**
-   * What a run asks the model, by kind; an `answer` when there is nothing to ask: the
-   * run's answer (the memory has no lint to read, or nothing was found).
+   * What a run asks the model, by kind; `done` when there is nothing to ask: whether the
+   * run posted a note (the memory has no lint to read, or nothing was found).
    */
-  private async brief(r: Routine, kind: RoutineKind, last: string, now: Date): Promise<Brief> {
+  private async brief(r: Routine, kind: RoutineKind, last: string, now: Date): Promise<RunPlan> {
     switch (kind) {
       case "news":
         // without the repo's settings and Claude Code's prompt: the time is said
@@ -473,15 +465,15 @@ export class Routines {
         const g = this.memory;
         if (g === null) {
           this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
-          return { answer: true };
+          return { done: true };
         }
         const found = g.cleanup.lint();
-        if (found.length === 0) return { answer: false };
+        if (found.length === 0) return { done: false };
         return {
           parts: [
             r.prompt,
             `What the harness's lint found:\n${found.map((f) => f.line).join("\n")}`,
-            `The live facts those lines concern:\n${g.cleanup.context(found)}`,
+            `The kept facts those lines concern:\n${g.cleanup.context(found)}`,
           ],
           graph: g,
         };
@@ -532,7 +524,7 @@ export class Routines {
 
   /** What a routine is about, as its notes and the list name it. */
   private title(r: Routine): string {
-    return KINDS[kindOf(r)].title(r, this.repo);
+    return KINDS[r.kind].title(r, this.repo);
   }
 
   /**
@@ -580,7 +572,7 @@ export class Routines {
       prompt: k.fixed ?? prompt,
       model: model || ALIASES.haiku,
       last_run: isoSeconds(this.now()), // its first run: the next time
-      ...flags(kind),
+      kind,
     });
     this.items.push(r);
     this.save();
@@ -672,6 +664,8 @@ function featureLine(f: Feature): string {
       ? `waiting for a human at the ${w[0]} gate${w[1] ? ` (task ${w[1]})` : ""}`
       : f.state === State.HALTED
         ? `halted: ${f.halted}`
-        : String(f.state);
+        : f.state === State.DECLINED
+          ? `declined at the done gate: ${f.halted}`
+          : String(f.state);
   return `- ${f.id} · ${title(f)} · ${where} · $${fixed(f.cost_usd, 2)}`;
 }

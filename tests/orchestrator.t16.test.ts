@@ -17,7 +17,7 @@ import {
 } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -64,7 +64,7 @@ test("test_lobby_it_work_goes_to_the_developer_and_its_crew", async () => {
     result(ROUTE, { session_id: "s-r" }),
     newBrainResult({ session_id: "s-dev", text: "done" }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
@@ -112,7 +112,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_other_chats_run_alongside", asy
     newBrainResult({ session_id: "s-dev", text: "done" }),
   ];
   const brain = new Slow(...turn, ...turn, ...turn);
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
@@ -140,7 +140,7 @@ test("test_a_chats_developer_hears_what_the_human_types_while_it_works", async (
         // the developer, not the router
         this.atWork.set();
         if (request.instruction === "fix the login") {
-          const more = request.follow_ups;
+          const more = request.steers;
           assert.ok(more);
           this.heard.push((await more()).text);
         }
@@ -155,7 +155,7 @@ test("test_a_chats_developer_hears_what_the_human_types_while_it_works", async (
     newBrainResult({ session_id: "s-dev", text: "done" }),
   ];
   const brain = new Listening(...turn, ...turn, ...turn, ...turn);
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
@@ -225,7 +225,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
       result(ROUTE, { session_id: "s-r" }),
       newBrainResult({ session_id: "s-dev", text: "done" }),
     );
-    const human = new FakeHumanChannel();
+    const human = new FakeHumans();
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
     const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
@@ -256,7 +256,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
   assert.equal(said, "checks still failing (the same failure twice): tests");
 });
 
-test("a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async () => {
+test("test_a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async () => {
   // Stop reaches the check the developer's hook started: it ends promptly (no "checks
   // passed" afterwards) and the project's checks lock is free for the next run.
   const repo = tmpDir();
@@ -281,7 +281,7 @@ test("a_stopped_turn_stops_its_running_check_and_lets_the_next_check_run", async
   }
 
   const brain = new Checking(result(ROUTE, { session_id: "s-r" }));
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
@@ -311,7 +311,7 @@ test("test_router_starts_the_gated_flow_and_answers_its_gate_in_words", async ()
     result({ ...ROUTE, flow: "start" }, { session_id: "s-r1" }),
     result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
@@ -337,7 +337,7 @@ test("test_router_starts_the_gated_flow_and_answers_its_gate_in_words", async ()
   const route2 = brain.requests[2];
   assert.ok(route2.system_prompt.includes(fid) && route2.system_prompt.includes("gate spec")); // router sees it
   assert.ok(brain.requests[3].instruction.includes("add a logout too")); // the BA redoes with the reason
-  assert.equal(orch.feature(fid).state, State.PLAN_REVIEW); // spec approved, plan drafted
+  assert.equal(orch.feature(fid).state, State.PLAN_GATE); // spec approved, plan drafted
   const notes = human.notices.filter(([c]) => c === "vscode:1").map(([, t]) => t);
   assert.ok(notes[0].startsWith(`feature ${fid} started`));
   assert.equal(notes.at(-1), `feature ${fid} spec approved`);
@@ -354,7 +354,7 @@ test("test_settings_override_role_model_for_the_dev_and_the_flow", async () => {
     result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
   );
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(path.join(tmp, "e.db")),
     brain,
@@ -406,7 +406,7 @@ test("test_agents_use_the_tools_of_where_their_request_came_from", async () => {
     result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
     result(oneTask, { session_id: "s-plan", cost_usd: 0.1 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(
     new EventStore(),

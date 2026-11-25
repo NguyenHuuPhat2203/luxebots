@@ -74,8 +74,14 @@ const press = (key: string, mods: Partial<KeyEvent> = {}): KeyEvent => ({
   altKey: false,
   ...mods,
 });
-const idle: KeyState = { busy: false, empty: true, queued: false, walking: true, slipFor: null };
-const works: KeyState = { ...idle, busy: true };
+const idle: KeyState = {
+  turnRuns: false,
+  empty: true,
+  queued: false,
+  walking: true,
+  slipFor: null,
+};
+const works: KeyState = { ...idle, turnRuns: true };
 const waits = (ms: number, more: Partial<KeyState> = {}): KeyState => ({
   ...works,
   slipFor: ms,
@@ -123,7 +129,7 @@ test("test_with_a_tool_call_waiting_an_empty_input_approves_on_ctrl_enter_and_de
   assert.equal(composerKey(press("Enter", { ctrlKey: true }), waits(ARM_MS)), "approve");
   assert.equal(composerKey(press("Enter", { metaKey: true }), waits(ARM_MS + 1)), "approve");
   assert.equal(composerKey(press("Escape"), waits(10)), "deny"); // Esc is never held back
-  assert.equal(composerKey(press("Escape"), waits(10, { busy: false })), "deny");
+  assert.equal(composerKey(press("Escape"), waits(10, { turnRuns: false })), "deny");
 });
 
 test("test_with_a_tool_call_waiting_enter_with_text_sends_it_as_deny_and_send_message", () => {

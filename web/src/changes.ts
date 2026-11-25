@@ -1,5 +1,5 @@
 // What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/web_changes.test.ts).
-import type { AskMsg, ChangeBody, ChannelMsg } from "../../src/wire.ts";
+import type { SlipMsg, ChangeBody, ChannelMsg } from "../../src/wire.ts";
 
 /** The open change of a chat, as `GET /api/changes` gives it. */
 export type Change = NonNullable<ChangeBody["change"]>;
@@ -7,14 +7,14 @@ export type Change = NonNullable<ChangeBody["change"]>;
 /** Whether `m` may have changed the open change of `chat`: its turn starts or ends, its slip comes or goes (an `ask` or a
  *  `decision` of kind `change`), or a tool wrote a file (the `diff` of an Edit or a Write result). */
 export function touches(m: ChannelMsg, chat: string): boolean {
-  if (m.feature_id !== chat) return false;
+  if (m.channel !== chat) return false;
   switch (m.type) {
     case "turn":
       return true;
     case "ask":
       return m.kind === "change";
     case "decision":
-      return m.gate === "change";
+      return m.kind === "change";
     case "trace":
       return m.kind === "diff";
     default:
@@ -57,8 +57,8 @@ export function fileNotes(f: {
 
 /** The slip of the chat's change among the slips waiting, the one the row of the pane opens; undefined when it is not there
  *  (the change says it waits a moment before the slip reaches the page). */
-export const changeSlip = (asks: readonly AskMsg[], chat: string) =>
-  asks.find((a) => a.kind === "change" && a.feature_id === chat);
+export const changeSlip = (slips: readonly SlipMsg[], chat: string) =>
+  slips.find((a) => a.kind === "change" && a.channel === chat);
 
 /** The two asks a pane may make at most once in `COOLDOWN` ms: the first goes at once, the rest wait and go as one. */
 export const COOLDOWN = 500;

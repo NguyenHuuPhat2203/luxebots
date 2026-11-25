@@ -14,9 +14,10 @@ import {
   type Approval,
   type BrainRequest,
   needsApproval,
+  newAgentTask,
   newBrainRequest,
   newBrainResult,
-  newTask,
+  newHarnessTool,
   type Trace,
   tierOf,
 } from "../src/domain.ts";
@@ -30,7 +31,7 @@ const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent"];
 test("test_each_mode_asks_for_the_right_tiers", () => {
   const asked = (mode: Approval) => TOOLS.filter((t) => needsApproval(mode, t));
   assert.deepEqual(asked("yolo"), []);
-  assert.deepEqual(asked("write"), ["Bash", "Agent"]);
+  assert.deepEqual(asked("exec"), ["Bash", "Agent"]);
   assert.deepEqual(asked("always-ask"), ["Edit", "Write", "Bash", "Agent"]);
   assert.deepEqual(
     ["Bash", "PowerShell", "KillShell", "KillBash", "Agent", "Task"].map(tierOf),
@@ -40,12 +41,15 @@ test("test_each_mode_asks_for_the_right_tiers", () => {
     ["Edit", "Write", "MultiEdit", "NotebookEdit"].map(tierOf),
     Array(4).fill("write"),
   );
-  // the rest only reads: the harness's own tools, a tool nobody listed
+  // the rest only reads by its name: the harness's own tools, a tool nobody listed (a lent tool
+  // that writes a file is asked about with the tier the brain gives it, see below)
   assert.deepEqual(
-    ["Read", "WebFetch", `${MCP_PREFIX}recall`, "Skill"].map((t) => needsApproval("always-ask", t)),
-    [false, false, false, false],
+    ["Read", "WebFetch", `${MCP_PREFIX}recall`, "Skill", "create_file"].map((t) =>
+      needsApproval("always-ask", t),
+    ),
+    [false, false, false, false, false],
   );
-  assert.deepEqual([...APPROVALS], ["yolo", "write", "always-ask"]);
+  assert.deepEqual([...APPROVALS], ["yolo", "exec", "always-ask"]);
 });
 
 /** Slips and settles an `Approvals` made, in order. */
@@ -69,7 +73,7 @@ const never = new AbortController().signal;
 
 test("test_a_call_the_mode_allows_never_reaches_the_human", async () => {
   const h = host();
-  const gate = new Approvals(h).gate("c", "write");
+  const gate = new Approvals(h).gate("c", "exec");
   assert.equal(await gate("Edit", { file_path: "a" }, never), null);
   assert.equal(await gate("Skill", {}, never), null);
   assert.deepEqual(h.log, []);
@@ -84,7 +88,7 @@ test("test_a_waiting_call_is_a_tool_slip_with_what_it_would_do", async () => {
   assert.deepEqual(h.slips[0]?.data, { tool: "Write", tier: "write", detail: "src/x.ts" });
   assert.equal(a.asking("c"), h.slips[0]?.key);
   assert.equal(a.asking("other"), null);
-  assert.equal(a.asks()[0]?.kind, "tool");
+  assert.equal(a.slips()[0]?.kind, "tool");
   assert.equal(a.answer("other", h.slips[0]?.key ?? "", { approved: true }), null); // not that chat's
   assert.equal(a.answer("c", h.slips[0]?.key ?? "", { approved: true }), "approved Write");
   assert.equal(await call, null);
@@ -94,7 +98,7 @@ test("test_a_waiting_call_is_a_tool_slip_with_what_it_would_do", async () => {
 
 test("test_a_long_detail_is_cut_and_a_tool_without_a_command_is_described", async () => {
   const h = host();
-  const gate = new Approvals(h).gate("c", "write");
+  const gate = new Approvals(h).gate("c", "exec");
   void gate("Bash", { command: "x".repeat(5000) }, never);
   void gate("Agent", { prompt: "look at it", subagent_type: "review" }, never);
   assert.equal(h.slips[0]?.data.detail.length, 2001);
@@ -105,7 +109,7 @@ test("test_a_long_detail_is_cut_and_a_tool_without_a_command_is_described", asyn
 test("test_approving_for_the_chat_runs_every_call_of_the_tool_that_waits_and_remembers_it", async () => {
   const h = host();
   const a = new Approvals(h);
-  const gate = a.gate("c", "write");
+  const gate = a.gate("c", "exec");
   const calls = [gate("Bash", { command: "a" }, never), gate("Bash", { command: "b" }, never)];
   const other = gate("Agent", { description: "x" }, never);
   assert.equal(
@@ -115,7 +119,7 @@ test("test_approving_for_the_chat_runs_every_call_of_the_tool_that_waits_and_rem
   assert.deepEqual(await Promise.all(calls), [null, null]); // the other Bash did not wait for its turn
   assert.equal(await gate("Bash", { command: "c" }, never), null); // and the next one never asks
   assert.equal(h.slips.length, 3);
-  assert.equal(a.asks().length, 1); // the Agent call still waits
+  assert.equal(a.slips().length, 1); // the Agent call still waits
   a.forget("c");
   void gate("Bash", { command: "d" }, never);
   assert.equal(h.slips.length, 4); // forgotten: asks again
@@ -126,10 +130,10 @@ test("test_approving_for_the_chat_runs_every_call_of_the_tool_that_waits_and_rem
 test("test_a_denial_is_the_reason_or_a_default_and_deny_all_takes_the_chats_calls_only", async () => {
   const h = host();
   const a = new Approvals(h);
-  const one = a.gate("c", "write")("Bash", { command: "a" }, never);
-  const two = a.gate("c", "write")("Bash", { command: "b" }, never);
-  const three = a.gate("c", "write")("Bash", { command: "c" }, never);
-  const mine = a.gate("d", "write")("Bash", { command: "z" }, never);
+  const one = a.gate("c", "exec")("Bash", { command: "a" }, never);
+  const two = a.gate("c", "exec")("Bash", { command: "b" }, never);
+  const three = a.gate("c", "exec")("Bash", { command: "c" }, never);
+  const mine = a.gate("d", "exec")("Bash", { command: "z" }, never);
   const keys = h.slips.map((s) => s.key);
   assert.equal(a.answer("c", keys[0] ?? "", { approved: false, reason: "  no  " }), "denied Bash");
   assert.equal(await one, "no");
@@ -137,7 +141,7 @@ test("test_a_denial_is_the_reason_or_a_default_and_deny_all_takes_the_chats_call
   assert.equal(await two, "the human denied it");
   assert.equal(a.denyAll("c", "the human stopped the run"), 1);
   assert.equal(await three, "the human stopped the run");
-  assert.equal(a.asks().length, 1); // chat d's call still waits
+  assert.equal(a.slips().length, 1); // chat d's call still waits
   a.denyAll("d", "x");
   assert.equal(await mine, "x");
 });
@@ -146,15 +150,15 @@ test("test_a_run_stopped_while_a_call_waits_withdraws_its_slip", async () => {
   const h = host();
   const a = new Approvals(h);
   const stop = new AbortController();
-  const call = a.gate("c", "write")("Bash", { command: "a" }, stop.signal);
+  const call = a.gate("c", "exec")("Bash", { command: "a" }, stop.signal);
   stop.abort();
   assert.equal(await call, "the run was stopped");
-  assert.equal(a.asks().length, 0);
+  assert.equal(a.slips().length, 0);
   assert.deepEqual(h.log, ["slip c", "settle c null"]); // gone unanswered
   const late = new AbortController();
   late.abort();
   assert.equal(
-    await a.gate("c", "write")("Bash", { command: "b" }, late.signal),
+    await a.gate("c", "exec")("Bash", { command: "b" }, late.signal),
     "the run was stopped",
   );
 });
@@ -162,7 +166,7 @@ test("test_a_run_stopped_while_a_call_waits_withdraws_its_slip", async () => {
 test("test_a_denial_that_says_the_run_was_stopped_is_still_a_denial_not_a_withdrawn_slip", async () => {
   const h = host();
   const a = new Approvals(h);
-  const call = a.gate("c", "write")("Bash", { command: "a" }, never);
+  const call = a.gate("c", "exec")("Bash", { command: "a" }, never);
   a.answer("c", h.slips[0]?.key ?? "", { approved: false, reason: "the run was stopped" });
   assert.equal(await call, "the run was stopped");
   assert.deepEqual(h.log, ["slip c", "settle c false"]); // answered, so not `null` (withdrawn)
@@ -189,10 +193,10 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
       skillsIn: tmp,
       idleS,
       runS,
-      approval: "write",
-      canUseTool: a.gate("c", "write"),
+      approval: "exec",
+      canUseTool: a.gate("c", "exec"),
     });
-  const task = newTask({ feature_id: "c", instruction: "go", cwd: tmp });
+  const task = newAgentTask({ channel: "c", instruction: "go", cwd: tmp });
 
   // waits 1 s for the human against an idle limit of 0.3 s
   const h = host();
@@ -200,7 +204,7 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
   const brain = new Asking();
   const run = developer(brain, a, 0.3, 30).run(task);
   await sleep(1000);
-  assert.equal(a.asks().length, 1); // still waiting, and the run is still alive
+  assert.equal(a.slips().length, 1); // still waiting, and the run is still alive
   a.answer("c", h.slips[0]?.key ?? "", { approved: true });
   assert.equal((await run).output, "done");
   assert.equal(brain.told, null);
@@ -240,7 +244,7 @@ test("test_the_sdk_options_follow_the_approval_mode", async () => {
   assert.equal(yolo.permissionMode, "acceptEdits");
   assert.equal(yolo.canUseTool, undefined);
 
-  const write = await optionsOf({ approval: "write", can_use_tool: ask });
+  const write = await optionsOf({ approval: "exec", can_use_tool: ask });
   assert.deepEqual(write.allowedTools, ["Read", "Glob", "Grep", "Edit", "Write"]);
   assert.equal(write.permissionMode, "acceptEdits");
   assert.equal(typeof write.canUseTool, "function");
@@ -259,14 +263,14 @@ test("test_an_asked_command_is_not_allowed_ahead_of_the_human_by_the_sandbox", a
   const sandbox = async (request: Partial<BrainRequest>) =>
     (await optionsOf(request, true)).sandbox?.autoAllowBashIfSandboxed;
   assert.equal(await sandbox({}), true);
-  assert.equal(await sandbox({ approval: "write", can_use_tool: ask }), false);
+  assert.equal(await sandbox({ approval: "exec", can_use_tool: ask }), false);
 });
 
 test("test_can_use_tool_asks_the_handler_and_lets_subagents_and_the_harness_through", async () => {
   const asked: [string, Record<string, unknown>, AbortSignal][] = [];
   let verdict: string | null = null;
   const options = await optionsOf({
-    approval: "write",
+    approval: "exec",
     can_use_tool: async (tool, input, signal) => {
       asked.push([tool, input, signal]);
       return verdict;
@@ -299,6 +303,56 @@ test("test_can_use_tool_asks_the_handler_and_lets_subagents_and_the_harness_thro
   assert.deepEqual(asked, []);
 });
 
+test("test_always_ask_asks_before_a_lent_tool_writes_a_file_and_no_other_lent_tool", async () => {
+  const asked: unknown[][] = [];
+  const tool = (name: string, writes: boolean) =>
+    newHarnessTool({
+      name,
+      description: "",
+      schema: {},
+      handler: async () => "",
+      writes: writes ? (input) => String(input.filePath) : null,
+    });
+  const request: Partial<BrainRequest> = {
+    functions: [tool("create_file", true), tool("read_file", false)],
+    can_use_tool: async (...args) => {
+      asked.push(args);
+      return "no";
+    },
+  };
+  const extra = { signal: never, toolUseID: "t1", requestId: "r1" };
+  const lent = [`${MCP_PREFIX}create_file`, `${MCP_PREFIX}read_file`];
+
+  // `exec` leaves a file write alone, a lent one too
+  const exec = await optionsOf({ ...request, approval: "exec" });
+  assert.deepEqual(exec.allowedTools?.slice(-2), lent);
+
+  const always = await optionsOf({ ...request, approval: "always-ask" });
+  assert.deepEqual(always.allowedTools, ["Read", "Glob", "Grep", lent[1]]);
+  const can = always.canUseTool as CanUseTool;
+  assert.deepEqual(await can(lent[0] as string, { filePath: "src/x.ts" }, extra), {
+    behavior: "deny",
+    message: "no",
+  });
+  assert.deepEqual(asked, [["create_file", { filePath: "src/x.ts" }, never, "write"]]);
+  assert.equal((await can(lent[1] as string, {}, extra))?.behavior, "allow");
+  const sub = await can(lent[0] as string, {}, { ...extra, agentID: "sub-1" });
+  assert.equal(sub?.behavior, "allow"); // a subagent: its spawn was asked
+  assert.equal(asked.length, 1);
+});
+
+test("test_a_lent_write_is_a_write_slip_that_names_its_file", async () => {
+  const h = host();
+  const a = new Approvals(h);
+  const input = { filePath: "src/x.ts", content: "..." };
+  assert.equal(await a.gate("c", "exec")("create_file", input, never, "write"), null);
+  assert.equal(h.slips.length, 0); // `exec` asks about no write
+  void a.gate("c", "always-ask")("create_file", input, never, "write");
+  assert.equal(h.slips[0]?.text, "Allow create_file?\nsrc/x.ts");
+  assert.deepEqual(h.slips[0]?.data, { tool: "create_file", tier: "write", detail: "src/x.ts" });
+  a.denyAll("c", "end");
+});
+
 test("test_approval_is_saved_and_yolo_is_the_default", () => {
   const file = path.join(tmpDir(), "settings.json");
   const s = new Settings(file);
@@ -315,6 +369,14 @@ test("test_approval_is_saved_and_yolo_is_the_default", () => {
   writeFileSync(file, '{"approval": {"mode": "sometimes"}}');
   assert.equal(s.approval(), "yolo"); // a hand-edited unknown mode is the default
   s.set("coder", "sonnet");
-  s.setApproval("write");
-  assert.match(s.describe(), /^coder: .*\napproval: write: .*\nflows: feature flow off$/); // not read as a role
+  s.setApproval("exec");
+  assert.match(s.describe(), /^coder: .*\napproval: exec: .*\nflows: feature flow off$/); // not read as a role
+  // a file from before the roles had a key of their own: the mode's first name, `on` as text
+  writeFileSync(
+    file,
+    '{"coder": {"model": "m", "effort": null}, "approval": {"mode": "write"}, "flows": {"on": "true"}}',
+  );
+  assert.deepEqual([s.role("coder").model, s.approval(), s.flowsOn()], ["m", "exec", true]);
+  s.set("cache", "m2"); // a role may be called like a switch now
+  assert.deepEqual([s.role("cache").model, s.cacheTtl(), s.role("coder").model], ["m2", null, "m"]);
 });

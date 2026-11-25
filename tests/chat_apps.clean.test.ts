@@ -49,17 +49,17 @@ async function withThree() {
     });
   /** What the project's channel said to `chat` while `act` ran. */
   const said = async (chat: string, act: () => Promise<unknown>): Promise<string[]> => {
-    const q = project.channel.subscribe();
+    const q = project.channels.subscribe();
     try {
       await act();
       const out: string[] = [];
       while (q.size > 0) {
         const m = (await q.get()) as Json;
-        if (m.type === "notify" && m.feature_id === chat) out.push(m.text);
+        if (m.type === "notify" && m.channel === chat) out.push(m.text);
       }
       return out;
     } finally {
-      project.channel.unsubscribe(q);
+      project.channels.unsubscribe(q);
     }
   };
   return { server, lobby, said, apps };

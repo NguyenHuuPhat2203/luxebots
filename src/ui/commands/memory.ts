@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { pyRepr } from "../../compat.ts";
 import { memoryFiles, projectDir, removeMemoryFile } from "../../home.ts";
-import type { Graph } from "../../memory.ts";
+import type { Memory } from "../../memory.ts";
 import { exportVault } from "../../memory_export.ts";
 import { SEARCH, type UiLog } from "../../uilog.ts";
 import { type Part, partition, words } from "./part.ts";
@@ -68,7 +68,7 @@ function filesOnly(repo: string | null): string {
  * `export` writes an Obsidian vault. `repo` names the memory it shows (null on a company
  * server: its files are on the server, the web UI shows them).
  */
-function memory(g: Graph | null, repo: string | null, arg: string): string {
+function memory(g: Memory | null, repo: string | null, arg: string): string {
   const [sub, restRaw] = partition(arg.trim());
   const rest = restRaw.trim();
   // ponytail: ASCII digits only; Python's `\d` and int() also take other Unicode digits
@@ -105,7 +105,7 @@ function memory(g: Graph | null, repo: string | null, arg: string): string {
 /** `apps`: the names of the chat apps, which tell a chat app's chat from the web's. */
 export function memoryCommands(
   log: UiLog,
-  graph: Graph | null,
+  graph: Memory | null,
   repo: string | null,
   apps: readonly string[],
 ): Part {

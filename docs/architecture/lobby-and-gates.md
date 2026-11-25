@@ -2,16 +2,17 @@
 
 Flow có cổng từ chat, hộp chọn cổng, sự kiện có cấu trúc, lệnh vòng đời.
 Quay lại [core.md](core.md).
+Sơ đồ: [chat-turn](../diagrams/chat-turn.html), [slips](../diagrams/slips.html), [channels](../diagrams/channels.html).
 
 ## Flow có cổng từ chat
 
 (2026-11-11, `lobby._say/decide`, `orchestrator.waitingGates`, `Orchestrator.decide`):
 router đặt `flow`.
 
-> Flow tắt (`/settings flows off`, mặc định): `classify` nhận thêm `flows`; tắt thì `start` và `decide` đều về developer, và router không được đưa danh sách feature (`waiting`/`open` rỗng), nhưng vẫn chọn model, effort và phòng ban. `/flow` và `/delete` trả lời rằng flow đang tắt và cách bật; `/approve`, `/reject`, `/retro`, `/stats` không bị ẩn: `/approve` và `/reject` trả lời phiếu `tool` và `change` của chat qua phễu chung (không cần flow), `/approve` trơn khi chat không có phiếu nào thì in cách dùng, và `/approve <fid>` hay `/reject <fid> …` cho một cổng nhận ghi chú flow tắt. Mọi đường trả lời phiếu (lobby, lệnh, nút chat app, hộp chọn VS Code, `POST /api/asks/answer`) đều qua phễu `answer` của `ui/asks.ts`; riêng cổng đi tiếp vào `Orchestrator.decide` (và `POST /api/features/<id>/decide` → 409), chốt duy nhất của cổng.
+> Flow tắt (`/settings flows off`, mặc định): `classify` nhận thêm `flows`; tắt thì `start` và `decide` đều về developer, và router không được đưa danh sách feature (`waiting`/`open` rỗng), nhưng vẫn chọn model, effort và phòng ban. `/flow` và `/delete` trả lời rằng flow đang tắt và cách bật; `/approve`, `/reject`, `/retro`, `/stats` không bị ẩn: `/approve` và `/reject` trả lời phiếu `tool` và `change` của chat qua phễu chung (không cần flow), `/approve` trơn khi chat không có phiếu nào thì in cách dùng, và `/approve <fid>` hay `/reject <fid> …` cho một cổng nhận câu `FLOWS_OFF` ("the feature flow is off: turn it on with /settings flows on"). Mọi đường trả lời phiếu (lobby, lệnh, nút chat app, hộp chọn VS Code, `POST /api/slips/answer`) đều qua phễu `answer` của `ui/slips.ts`; riêng cổng đi tiếp vào `Orchestrator.decide`, chốt duy nhất của cổng: khi flow tắt nó ném `FLOWS_OFF` (không còn trả câu đó như một ghi chú), phễu đổi thành 409.
 
-- `start` = việc IT lớn cần spec + plan (tính năng mới, nhiều thành phần/file, API hay màn hình mới) → `orch.start_feature` với model/effort của lượt, chat nhận `feature <fid> started: …`.
-- `decide` = tin trả lời một cổng: router thấy danh sách `fid (gate <g>[ (task t)]: <request>)` của chat và chỉ **đề xuất** (`feature_id`, `approved`, `reason`).
+- `start` = việc IT lớn cần spec + plan (tính năng mới, nhiều thành phần/file, API hay màn hình mới) → `orch.startFeature` với model/effort của lượt, chat nhận `feature <fid> started: …`.
+- `decide` = tin trả lời một cổng: router thấy danh sách `fid (gate <g>[ (task t)]: <request>)` của chat và chỉ **đề xuất** (`feature_id` của feature đó, `approved`, `reason`).
 - Lobby chỉ thực thi khi chat có **đúng một** cổng đang chờ, hoặc tin nêu rõ id feature; còn lại hỏi "Which gate?" kèm danh sách, không bao giờ duyệt theo đoán.
 - Lệnh rõ ràng luôn chạy: `/approve [<id>]` (bỏ id = phiếu tool của chat, rồi phiếu change, rồi cổng duy nhất của chat) và `/reject [<id>] <cần sửa gì>` (`featureCommands` trong `ui/commands/features.ts`, không qua router; xem "Phiếu chung (ask)").
 
@@ -30,8 +31,8 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 (2026-11-11):
 
 - web: phiếu ở đầu pane Chat là danh sách 2 mục Approve / Reject (chuột, hoặc ↑↓ + Enter; Reject mở ô "cần sửa gì", Esc lùi), giữ details và sửa spec/plan; palette có `/approve`, `/reject` mở danh sách feature đang chờ.
-- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`gateQuestion` của `ui/editor_gates.ts`: các câu hỏi mở của spec nếu có, đọc qua `SpecData` của `wire.ts`, rồi Approve/Reject với `allowFreeformInput: false`)
-  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.gates` → `gateAnswer`, đọc bằng `asPicked`/`answered` cũng của `editor_gates.ts`: câu trả lời hỏng hay thiếu `selected`/`freeText` thì phiếu còn chờ).
+- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`slipQuestion` của `ui/editor_picker.ts`: các câu hỏi mở của spec nếu có, đọc qua `SpecData` của `wire.ts`, rồi Approve/Reject với `allowFreeformInput: false`)
+  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.slips` → `answerSlips`/`answerSlip`, đọc bằng `asPicked`/`answered` cũng của `editor_picker.ts`: câu trả lời hỏng hay thiếu `selected`/`freeText` thì phiếu còn chờ). Tiêu đề ô "cần sửa gì" của một cổng là `<feature> · <gate>[:<task>] · what to change`.
 - Approve duyệt ngay.
 - Reject gửi thêm một hộp chỉ có ô nhập "cần sửa gì" (`ask["rejecting"]`, giống web): có chữ thì reject kèm lý do đó, bỏ qua thì quay lại Approve/Reject như Esc trên web.
 - Chỉ một lựa chọn được bấm mới duyệt; bỏ qua (hoặc auto-reply/Autopilot, chỉ trả free text) thì cổng vẫn chờ và chat nhắc lệnh.
@@ -40,11 +41,11 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 
 ## Gate popup
 
-Phiếu đang chờ (cổng của feature, kể cả cổng change, và `change` hay `tool` của chat) ghim ở đầu pane Chat, bất kể chat đang mở (App lấy danh sách từ `GET /api/asks`, rồi theo tin `ask` và `decision` của luồng SSE; không còn tải log của từng feature).
+Phiếu đang chờ (cổng của feature, kể cả cổng change, và `change` hay `tool` của chat) ghim ở đầu pane Chat, bất kể chat đang mở (App lấy danh sách từ `GET /api/slips`, rồi theo tin `ask` và `decision` của luồng SSE; không còn tải log của từng feature).
 
 - `.gate-dock`: 1 dòng id·gate·tên, danh sách Approve / Reject chọn bằng chuột hoặc ↑↓ + Enter; Reject hỏi cần sửa gì; "details" mở text và Edit.
 - Trong transcript, phiếu chỉ là lịch sử (không nút).
-- Reject ở cổng 5 (`done_review`) -> `HALTED` "deploy declined".
+- Reject ở cổng 5 (`done_gate`) -> feature kết thúc `declined` (không phải `halted`; `halted` chỉ là có gì đó hỏng), ghi chú `DECLINED at the done gate: <lý do>`. Approve thì ghi chú nói feature xong và việc deploy là của người (harness không deploy gì).
 - Cổng done và cổng bugs có ảnh QA chụp trên app đang chạy (`data.shots`, 2026-11-16): một dải ảnh thu nhỏ dưới text, bấm mở ảnh đầy đủ;
   ảnh là chứng của tiêu chí nào thì ghi tiêu chí đó bên dưới. Xem "QA thử trên app đang chạy" trong [harness-loop.md](harness-loop.md).
 - Nút Edit chỉ có ở cổng spec và plan.
@@ -52,7 +53,7 @@ Phiếu đang chờ (cổng của feature, kể cả cổng change, và `change`
 ## Sửa spec/plan tại cổng
 
 `AskHuman.data` mang object; card có nút `edit` (JSON).
-Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của agent (plan được validate ở server, 400 nếu sai). `gate` thiếu hoặc không phải tên cổng trong body của `POST /api/features/<id>/decide` cũng là 400 (`invalid gate: …`), không còn 500.
+Approve gửi `output` → `onSpecApproved`/`onPlanApproved` thay bản của agent (plan được validate ở server, 400 nếu sai). Không còn route `POST /api/features/<id>/decide`: cổng được trả lời qua `POST /api/slips/answer`, và key có tên cổng sai thì nhận 409 `nothing waits at <key> …`.
 
 ## Sự kiện có cấu trúc, không đọc chữ
 
@@ -69,7 +70,7 @@ không lớp nào suy trạng thái từ câu chữ.
   - mảnh JSON tham số tool gắn `input = {json: true}` (thay cờ đoán ranh giới khối).
 - Nguồn chat (`web`/`vscode`) lấy từ `chatSource()` một chỗ.
 - Một endpoint log cho mọi kênh: `GET /api/log?channel=`.
-- Văn phòng 3D đóng cổng theo `decision`, đóng hết theo `state=halted`/`reset`.
+- Văn phòng 3D đóng cổng theo `decision`, đóng hết theo `state=halted`/`declined`/`reset`.
 
 ## Tin gõ từ chat web: gửi, follow-up, Stop
 
@@ -78,8 +79,8 @@ không lớp nào suy trạng thái từ câu chữ.
 | Route | Làm gì |
 |---|---|
 | `POST /api/lobby` | một tin gõ: lệnh `/` đi tới harness, còn lại tới lobby. Cần chữ hoặc ảnh (cả hai rỗng thì 400 `a message needs text or an image`); lệnh `/` kèm ảnh thì 400. `kind: "steer"` (mặc định) vào lượt đang chạy hay thành lượt mới và cho hàng đợi của chat chạy lại; `kind: "follow_up"` vào hàng đợi của server (trả `{ok: true}`: chạy ngay khi chat rảnh) |
-| `POST /api/lobby/stop {chat}` | dừng chat, trả `{stopped, back, follow}`: `back` là steer chưa được đọc, `follow` là cả hàng đợi follow-up (rút trước, để tin `stopped` thấy hàng đợi trống); cả hai kèm ảnh (`{id, text, images}`) |
-| `GET /api/queues` | `Record<chat, QueueView>`: hàng đợi của mọi chat có thẻ (`follow`: id, chữ, số ảnh; `paused`: `stopped` · `failed` · `restart` · null) |
+| `POST /api/lobby/stop {chat}` | dừng chat, trả `{stopped, back, follow_ups}`: `back` là steer chưa được đọc, `follow_ups` là cả hàng đợi follow-up (rút trước, để tin `stopped` thấy hàng đợi trống); cả hai kèm ảnh (`{id, text, images}`) |
+| `GET /api/queues` | `Record<chat, QueueView>`: hàng đợi của mọi chat có thẻ (`cards`: id, chữ, số ảnh; `paused`: `stopped` · `failed` · `restart` · null) |
 | `POST /api/queue/next {chat}` | Send next: hàng đợi chạy lại; chat rảnh thì thẻ đầu đi ngay, không thì sau lượt đang chạy |
 | `POST /api/queue/take {chat, id}` | lấy nguyên một thẻ ra khỏi hàng đợi (Edit, Delete, Alt+Up, Steer now): `{item}` hoặc `{item: null}` khi thẻ đã được gửi hay lấy rồi |
 
@@ -90,22 +91,22 @@ không lớp nào suy trạng thái từ câu chữ.
 
 ## Phiếu chung (ask)
 
-(2026-11-23; `wire.ts` `AskKind`, `HumanChannel.slip/settle`, `ui/asks.ts`, `ui/routes/asks.ts`, `Lobby.asks/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/asks.test.ts`.)
+(2026-11-23; `wire.ts` `SlipKind`/`SlipMsg`, `Humans.slip/settle`, `ui/slips.ts`, `ui/routes/slips.ts`, `Lobby.slips/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/slips.test.ts`.)
 
-Một phiếu là `(kênh, key)`: kênh là feature id hoặc chat id (như quy ước `feature_id` của tin), `key` là thứ câu trả lời nhắm tới, duy nhất trong kênh. Phiếu không còn gắn với feature.
+Một phiếu là `(kênh, key)`: kênh (`channel`) là feature id hoặc chat id, `key` là thứ câu trả lời nhắm tới, duy nhất trong kênh và luôn mở đầu bằng kind của nó. Phiếu không còn gắn với feature (`feature_id` chỉ còn chỉ một feature thật).
 
 | `kind` | Ai tạo | `key` | Ai trả lời | Log |
 |---|---|---|---|---|
-| `gate` | máy trạng thái (`ask_human` → `HumanChannel.ask`) | `<gate>:<task_id hoặc rỗng>` (`flow.gateKey`) | `Orchestrator.decide`, chỉ khi quy trình bật | có |
+| `gate` | máy trạng thái (`ask_human` → `Humans.ask`) | `gate:<gate>:<task_id hoặc rỗng>` (`flow.gateKey`, đọc lại bằng `gateOfKey`) | `Orchestrator.decide`, chỉ khi quy trình bật | có |
 | `change` | lượt developer để lại thay đổi chưa duyệt (`Changes`, xem [harness-loop.md](harness-loop.md)) | `change:<id>` | `Changes.answer` qua `Lobby.answerSlip` | có |
 | `tool` | `canUseTool` của developer, qua `Approvals` (xem "Duyệt tool trước khi chạy" trong [agents.md](agents.md)) | `tool:<id>` | `Approvals.answer` qua `Lobby.answerSlip` | không: sống trong RAM tới khi trả lời, Stop hay khởi động lại |
 
-- **Wire:** tin `ask` có `kind`, `key`; tin `decision` có `key` (và `withdrawn: true` khi phiếu biến mất mà không ai trả lời, `approved` là false). Log cũ thiếu `kind` đọc là `gate`, thiếu `key` dựng từ `gate` và `task_id` (`UiLog.row`). Gate `change` của feature (`change:<task>`) và phiếu change của chat (`change:<id>`) trùng dạng nhưng khác kênh.
-- **`HumanChannel`:** `ask` giữ cho cổng; thêm `slip(chat, kind, key, text, data)` và `settle(chat, key, approved | null)`, mặc định không làm gì. `ProjectHumanChannel` đẩy `ask` (phiếu `tool` là tin sống, không ghi log) và `decision`.
-- **Phễu trả lời duy nhất:** `answer(project, kênh, key, {approved, reason?, output?, scope?, chat?, kit?})` ở `ui/asks.ts`. Phiếu mà lobby đang giữ (`Lobby.kindOf`) đi vào `Lobby.answerSlip`; còn lại đọc `key` là `<gate>:<task>` và đi vào `orch.decide` (ngoài ra `output` của spec/plan được kiểm như route `decide`, 400 nếu sai). Trả `{note}` hoặc `{error, status}`: 409 khi không còn chờ hay quy trình tắt, 400 khi câu trả lời sai. Hai nơi trả lời cùng phiếu: người đầu thắng, người sau nhận "nothing waits".
-- **Route:** `GET /api/asks` → `{asks: AskMsg[]}`: phiếu của lobby, và các cổng của feature đang chờ khi quy trình bật (đọc lại phiếu gần nhất từ log: `UiLog.lastAsk`). `POST /api/asks/answer` `{channel, key, approved, reason?, output?, scope?}` → `{note}` hoặc 409/400. `POST /api/features/<id>/decide` giữ nguyên cho cổng.
+- **Wire:** tin `ask` (`SlipMsg`) có `kind`, `key`; phiếu của chat có `gate: null` và `task_id: null`; tin `decision` có `key` và `kind` (và `withdrawn: true` khi phiếu biến mất mà không ai trả lời, `approved` là false). Log cũ vẫn đọc được: dòng có `feature_id` đọc là `channel`, thiếu `kind` đọc là `gate`, key kiểu cũ `<gate>:<task>` được dựng lại thành `gate:<gate>:<task>` (`UiLog.row`). Vì key mở đầu bằng kind, `change:<id>` của chat không thể bị nhầm với cổng change của feature (`gate:change:<task>`).
+- **`Humans`:** `ask` giữ cho cổng; thêm `slip(chat, kind, key, text, data)` và `settle(chat, key, approved | null)`, mặc định không làm gì. `Channels` đẩy `ask` (phiếu `tool` là tin sống, không ghi log) và `decision`.
+- **Phễu trả lời duy nhất:** `answer(project, kênh, key, {approved, reason?, output?, scope?, chat?, kit?})` ở `ui/slips.ts`. Phiếu mà lobby đang giữ (`Lobby.kindOf`) đi vào `Lobby.answerSlip`; còn lại đọc `key` là `gate:<gate>:<task>` và đi vào `orch.decide` (ngoài ra `output` của spec/plan được kiểm, 400 nếu sai). Trả `{note}` hoặc `{error, status}` (`AnswerResult`): 409 khi không còn chờ hay quy trình tắt (`FLOWS_OFF`), 400 khi câu trả lời sai. Hai nơi trả lời cùng phiếu: người đầu thắng, người sau nhận "nothing waits". `chatOf(p, kênh)` và `chatSlips(p, chat)` cùng file nói phiếu thuộc chat nào (một chỗ cho mọi nơi nghe); `outcomeText` là câu chat nhận về câu trả lời của mình.
+- **Route:** `GET /api/slips` → `{slips: SlipMsg[]}`: phiếu của lobby, và các cổng của feature đang chờ khi quy trình bật (đọc lại phiếu gần nhất từ log: `UiLog.lastSlip`). `POST /api/slips/answer` `{channel, key, approved, reason?, output?, scope?}` → `{note}` hoặc 409/400. Không còn route `decide` riêng cho cổng.
 - **`/approve [<id>]` và `/reject [<id>] <lý do>`** qua phễu. Không kèm id: phiếu tool của chat, rồi phiếu change của chat, rồi cổng duy nhất đang chờ của feature thuộc chat. Chỉ `/reject` đọc từ đầu tiên không phải id feature hay key của phiếu trong chat là lý do, khi chat có thứ để trả lời (`/reject làm nhỏ hơn`). `/approve <từ>` luôn đọc từ là id: gõ nhầm id nhận "not waiting at a gate" (không duyệt nhầm cổng duy nhất); khi chat đang có phiếu thì nhận "nothing named <từ>; `/approve` alone answers change:N", dù công tắc quy trình đang bật hay tắt. Id feature vẫn như cũ.
-- Phiếu change bị rút (`settle(null)`) khi lượt mới của chat bắt đầu và dựng lại khi lượt đó kết thúc; một câu trả lời đến giữa chừng nhận "không còn chờ". `ProjectHumanChannel.slip` luôn đẩy cho các nơi đang nghe (chúng thay phiếu theo `key`) nhưng chỉ ghi log khi chữ hoặc `data` khác ask gần nhất cùng `key`: log không giữ nhiều bản của một phiếu.
+- Phiếu change bị rút (`settle(null)`) khi lượt mới của chat bắt đầu và dựng lại khi lượt đó kết thúc; một câu trả lời đến giữa chừng nhận "không còn chờ". `Channels.slip` luôn đẩy cho các nơi đang nghe (chúng thay phiếu theo `key`) nhưng chỉ ghi log khi chữ hoặc `data` khác ask gần nhất cùng `key`: log không giữ nhiều bản của một phiếu.
 
 ## Memory trên phiếu cổng
 
@@ -129,7 +130,7 @@ Khi cổng được trả lời, `Orchestrator.remember` gọi `HarnessMemory.se
 - `/flow [<tên> <yêu cầu>]` (liệt kê flow của repo, hoặc mở feature theo một flow; xem [harness-loop.md](harness-loop.md)),
 - `/stats` (bảng điểm của project).
 
-Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
+Server đẩy `{"type":"reset","channel"}` để UI bỏ transcript cache.
 `/reset <role>` và chat-với-role đã bỏ.
 
 ### Lệnh theo mảng
@@ -140,15 +141,15 @@ Server đẩy `{"type":"reset","feature_id"}` để UI bỏ transcript cache.
 |---|---|---|
 | `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
 | `setupCommands` | `/settings` `/agents` | `settings`, `roster`, `flowsOn` |
-| `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (kiểu `Steer` của `ui/commands/session.ts`; `commandsOf` của `ui/project.ts` dựng nó từ `steer()`) |
+| `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (kiểu `SteerFn` của `ui/commands/session.ts`; `commandsOf` của `ui/project.ts` dựng nó từ `steer()`); `/new`, `/clear`, `/compact` cũng chạm session của phòng ban custom và của bàn thư (inbox) dùng trong chat đó (giữ là `department:<tên>` trong chat, không còn kênh riêng dưới role tech-lead) |
 | `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `lobby` (phễu của phiếu), `context`, `reset` |
-| `inboxCommands` | `/inbox` | `inbox` (null: server công ty), tên các app |
-| `routineCommands` | `/routine` | `routines` (null: server công ty) |
+| `inboxCommands` | `/inbox` | `inbox` (null: app không có phần này), tên các app |
+| `routineCommands` | `/routine` | `routines` (null: app không có phần này) |
 | `retroCommands` | `/retro` `/stats` `/learn` | `orch`, `retro`, `changes`, `memory`, `develop` |
 | `memoryCommands` | `/search` `/memory` | `log`, `memory`, `repo` (null: server công ty), tên các app |
 | `appCommands` | `/<tên app>` | map `apps` |
 
-- Mảng nhận null thì mọi lệnh của nó trả `unavailable(lệnh)` ("… is not available on a company server yet").
-- Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/retro apply`, và `/steer` khi không có lượt nào nhận tin) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` và `steering(…)` của `buildProject`, cùng dùng `watch`). `steer()` của `ui/project.ts` trả handle của lượt nó mở (null: tin đã vào lượt đang chạy). Chat app không qua `Commands` cho `/steer <text>`: `ChatBridge.slash` gửi nó như tin gõ thường (`speak`), nên `out.turn` được đặt và Stop thấy lượt đó.
+- Mảng nhận null thì mọi lệnh của nó trả `unavailable(lệnh)` ("… is not available in this app": app dựng không có phần đó, kể cả app riêng của chat terminal).
+- Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/retro apply`, và `/steer` khi không có lượt nào nhận tin) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` và `steering(…)` của `buildProject`, cùng dùng `watch`). `steer(p, chat, text)` của `ui/project.ts` trả `{told: true}` (tin đã vào lượt đang chạy) hoặc `{told: false, turn}` (handle của lượt nó mở), và khi mở lượt thì chạy lại hàng đợi follow-up đang dừng, nên `/steer` làm đúng như tin gõ ở web. Chat app không qua `Commands` cho `/steer <text>` và cho tin thường: `ChatBridge.slash`/`speak` gọi `steer()` (tin có ảnh cũng vào lượt đang chạy như chữ), nên `out.turn` được đặt và Stop thấy lượt đó.
 - `Commands.run` giữ chính sách chung ở một chỗ: `/logout` và lệnh của app bị từ chối khi `via` là `"app"` và tin gõ trong chat của một app (`appBarred(lệnh, tên các app)` của `ui/commands/table.ts`; bí mật là luật khác, `secretRefusal(tin, via)`, mỗi đường vào hỏi lấy), `ADMIN` cho admin, lệnh lạ in `HELP`, và khối bắt lỗi ("`<lệnh> failed: …`"). Một lệnh chỉ có trong một mảng (trùng thì `Commands` ném lỗi lúc dựng).
 - `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `secretRefusal`, `appBarred`. Test `tests/commands.clean.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng; nó cũng kiểm câu trả lời của `/settings` (vai lạ, effort sai, codex chỉ đọc), `/new`, `/compact`, `/delete`, `/agents copy` và `/memory` theo việc có đồ thị và repo hay không.

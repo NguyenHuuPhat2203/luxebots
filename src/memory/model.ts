@@ -30,13 +30,13 @@ export function isSource(s: string): s is Source {
   return SOURCES.some((k) => k === s);
 }
 
-/** Whose call this is: stamped on what it writes, and what it may see (a feature's pending facts are its own). */
+/** Whose call this is: stamped on what it writes, and what it may see (a feature's pending facts are its own). A lobby chat has no feature: `feature` is "" and `inLobby` says so. */
 export class Who {
   readonly role: string; // "developer", "software-engineer", ... ; "human"
-  readonly feature: string; // feature id; "" in a lobby chat
+  readonly feature: string; // feature id; "" in a lobby chat (see `inLobby`)
   readonly task: string | null; // the plan task the run works on
   readonly chat: string; // the lobby chat
-  readonly pending: boolean; // writes wait for the human at the next gate (task 5)
+  readonly gated: boolean; // a mode, not a state: its writes wait for the human at the next gate (they are stored as `pending` facts)
   readonly heard: (() => string) | null; // the human's words here (quotes)
 
   constructor(
@@ -45,7 +45,7 @@ export class Who {
       feature?: string;
       task?: string | null;
       chat?: string;
-      pending?: boolean;
+      gated?: boolean;
       heard?: (() => string) | null;
     } = {},
   ) {
@@ -53,8 +53,13 @@ export class Who {
     this.feature = init.feature ?? "";
     this.task = init.task ?? null;
     this.chat = init.chat ?? "";
-    this.pending = init.pending ?? false;
+    this.gated = init.gated ?? false;
     this.heard = init.heard ?? null;
+  }
+
+  /** Whether this is a lobby chat, which belongs to no feature. */
+  inLobby(): boolean {
+    return this.feature === "";
   }
 }
 
@@ -69,6 +74,10 @@ export interface Outcome {
 }
 
 export type FactState = "kept" | "pending" | "retired";
+
+/** What a human decided at a gate, kept in `fact.verdict` of the decision it wrote. */
+export type Verdict = "approved" | "rejected";
+
 export type EntityKind = "feature" | "task" | "file" | "topic" | "skill" | "note" | "chat";
 
 /** The `fact` table's columns; a query reads the ones it selects. */
@@ -89,6 +98,7 @@ export interface FactRec {
   replaced_by: number | null;
   why: string | null;
   retiring: string | null;
+  verdict: Verdict | null;
   confirmed: number;
   used: number;
   used_at: number | null;

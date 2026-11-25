@@ -2,10 +2,11 @@
 
 Tính năng đầu tiên ngoài việc code: đồng bộ mail từ Outlook và Gmail vào một hộp thư chung, tóm tắt, agent inbox trả lời bằng lời (đọc mail, ai đang chờ trả lời, nháp trả lời, lịch hôm nay).
 Quay lại [core.md](core.md).
+Sơ đồ: [inbox](../diagrams/inbox.html).
 
 ## Inbox Outlook và Gmail
 
-(2026-11-15, `src/inbox.ts` (dịch vụ), `src/mailboxes.ts` (các hộp thư: đăng nhập, nguồn, chủ hộp) và `src/mailbox.ts` (các nguồn thư), `personas/inbox/SOUL.md`, `personas/inbox-desk/SOUL.md`, thiết kế và hướng dẫn nối Outlook: `docs/plans/2026-11-15-outlook-inbox.md`, tool và MCP: `docs/plans/2026-11-16-inbox-mcp.md`; Gmail thêm 2026-11-24: `docs/plans/2026-11-24-luxebots-gmail-plan.md`):
+(2026-11-15, `src/inbox.ts` (dịch vụ), `src/mailboxes.ts` (các hộp thư: đăng nhập, nguồn, chủ hộp) và `src/mail_source.ts` (các nguồn thư), `personas/inbox/SOUL.md`, `personas/inbox-desk/SOUL.md`, thiết kế và hướng dẫn nối Outlook: `docs/plans/2026-11-15-outlook-inbox.md`, tool và MCP: `docs/plans/2026-11-16-inbox-mcp.md`; Gmail thêm 2026-11-24: `docs/plans/2026-11-24-luxebots-gmail-plan.md`):
 tính năng đầu tiên ngoài việc code. Một `Inbox` đọc nhiều hộp thư cùng lúc: tối đa một hộp mỗi loại (`outlook`, `gmail`), hộp giả `mock` đứng một mình. Mọi hộp thật chỉ đọc, không gửi, xoá hay đánh dấu gì.
 
 ### Sync
@@ -40,11 +41,11 @@ Chỉ thư mục Inbox được fetch, nên không cần bỏ qua theo thư mụ
 
 ### Nguồn
 
-- `GraphSource` (Outlook):
+- `OutlookSource` (Outlook):
   - Microsoft Graph delta query trên Inbox, `$filter=receivedDateTime ge` 3 ngày ở lần đầu, cursor = `@odata.deltaLink`;
-  - lịch = `calendarView` của ngày;
+  - lịch = `calendarView` của ngày; người gửi không có tên hiển thị thì chỉ là địa chỉ trần (`a@b`, không phải `<a@b>`);
   - đăng nhập `GraphAuth` (`src/graph.ts`) = auth code + PKCE (S256) về `http://localhost:<cổng>`, quyền delegated `Mail.Read`, xin thêm `Calendars.Read` lúc đăng nhập; token ở `<home>/outlook.token`.
-- `GmailSource` (Gmail và Google Calendar, `src/mailbox.ts`; chỉ đọc qua hàm `get(url)`, URL trên `GMAIL`/`CALENDAR`):
+- `GmailSource` (Gmail và Google Calendar, `src/mail_source.ts`; chỉ đọc qua hàm `get(url)`, URL trên `GMAIL`/`CALENDAR`):
   - lần đầu: lấy `historyId` của profile trước, rồi danh sách INBOX `after:<giây epoch của (bây giờ − 3 ngày)>`, `maxResults=100`, mọi trang, mỗi mail `format=full`; cursor = `historyId` của profile;
   - có cursor: `history` (`historyTypes=messageAdded`, `labelId=INBOX`), id khử trùng, mail 404 và mail không còn ở INBOX bị bỏ qua, cursor = `historyId` của trang cuối; `history` trả 404 (cursor quá cũ) thì làm lại như lần đầu;
   - mail không có `internalDate` thì lấy giờ ở header `Date`, không có nữa thì lấy giờ hiện tại; tên người gửi có nháy kép được bỏ nháy như Graph;
@@ -53,7 +54,7 @@ Chỉ thư mục Inbox được fetch, nên không cần bỏ qua theo thư mụ
 - đăng nhập Google `GoogleAuth` (`src/google.ts`): authorize `accounts.google.com/o/oauth2/v2/auth`, token `oauth2.googleapis.com/token`; scope `openid email gmail.readonly calendar.readonly`, `access_type=offline`, `prompt=consent`; redirect `http://127.0.0.1:<cổng>` (Microsoft vẫn `http://localhost:<cổng>`); client secret gửi khi đổi code và khi refresh; đăng nhập thiếu `gmail.readonly` bị từ chối trước khi ghi file token; người đăng nhập là claim `email`; token ở `<home>/gmail.token`. `googleGet`: 401 → "Google no longer accepts the sign-in: /inbox login gmail"; status khác → "Google answered HTTP <n>: <lời của Google>" (nên "Gmail API has not been used in project … Enable it by visiting …" tới được chủ hộp thư).
 - phần chung của hai đăng nhập nằm ở `src/oauth.ts` (tầng 1, lớp `OAuth`): PKCE S256, `state`, server `node:http` tạm trên 127.0.0.1, mở trình duyệt hệ thống, chờ tối đa 5 phút, token niêm bằng DPAPI (PowerShell, CurrentUser; nơi khác chỉ có quyền file), refresh khi còn dưới 60 giây, `retire`; không có thư viện MSAL hay Google. `GraphAuth` và `GoogleAuth` chỉ nói điểm khác nhau. Lý do một lần đăng nhập bị từ chối là `error_description`, không có thì `error`, ở cả hai nhà. `graph.ts` và `google.ts` không import mail.
 - `src/mime.ts` (tầng 1, thuần): `decodeWords` (RFC 2047 loại B và Q; các từ liền nhau được nối; ký tự bị cắt ngang hai từ không được ghép lại: ghi chú `ponytail`), `bytesText` (charset lạ đọc như UTF-8), `htmlText` (bỏ head/style/script/chú thích, `br` và cuối khối thành xuống dòng, thực thể amp lt gt quot apos nbsp, `&#N;`, `&#xH;`), `addresses`.
-- dạng thư và lịch của Graph (`GraphMessage`, `GraphEvent`), `GraphSource`, `GmailSource`, `MailSource`, `MockSource`, `via` (MCP) nằm trong `src/mailbox.ts`. `inbox.ts` import `mailboxes.ts`, `mailboxes.ts` import `mailbox.ts`, `mailbox.ts` import `graph.ts` và `google.ts`; `Inbox` chỉ giữ dịch vụ. Lịch chạy dùng đồng hồ `now` được tiêm vào, nên test đặt được giờ.
+- dạng thư và lịch của Graph (`GraphMessage`, `GraphEvent`), `OutlookSource`, `GmailSource`, `MailSource`, `MockSource`, `graphThroughMcp` (MCP) nằm trong `src/mail_source.ts` (`MailboxConfig`, cấu hình một hộp, nằm ở `mailboxes.ts`). `inbox.ts` import `mailboxes.ts`, `mailboxes.ts` import `mail_source.ts`, `mail_source.ts` import `graph.ts` và `google.ts`; `Inbox` chỉ giữ dịch vụ. Lịch chạy dùng đồng hồ `now` được tiêm vào, nên test đặt được giờ.
 - `Mailboxes` (`src/mailboxes.ts`, tầng 5): sổ các hộp thư. Giữ đúng object `mailboxes` của `inbox.json` (không bao giờ thay nó: config của inbox và agent chung một object), các đăng nhập (mỗi hộp thật một `OAuth`, giữ lại vì mỗi lần dùng là một lần mở niêm token) và các nguồn; `set` thêm hoặc thay hộp (đăng nhập cũ bị `retire`; hộp `mock` và hộp thật loại trừ nhau), `remove`, `signIn(kind)` (trả người đăng nhập, hoặc null nếu hộp đã đổi trong lúc chờ). Không lưu gì và không giữ mail: `Inbox` làm hai việc đó. Chỗ nối cho test: `InboxOptions.sources` và `signIn(kind, file, box)`.
 - `MockSource` (thư mục `<home>/inbox-mock/*.json`, một file một mail; `calendar/day.json` là lịch).
 
@@ -91,7 +92,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 - **Ai nhận**:
   - tin gõ trong chat Inbox (`web:inbox`) đi thẳng tới agent `inbox`, không qua router;
   - ở chat khác và trong VS Code, router có thêm phòng ban `inbox` (`DESK`, `DESK_FOR`) khi đã có ít nhất một hộp thư (`Mailboxes.kinds()`).
-- **Agent** (`DeskAgent`): `tools: []`, `claude_code: false` (không file, không shell, không đọc cấu hình repo), haiku/low nếu người dùng không chọn model, phiên riêng theo chat (`department:inbox:<chat>`).
+- **Agent** (`DeskAgent`): `tools: []`, `claude_code: false` (không file, không shell, không đọc cấu hình repo), haiku/low nếu người dùng không chọn model, phiên riêng theo chat (`department:inbox` trong chat đó, khoá `<chat>:department:inbox`; `/new`, `/clear`, `/compact` của chat chạm tới nó).
   Lý do tách agent: nội dung mail là chữ của người ngoài; agent đọc nó không được cầm tool nào làm hại được.
 - **Ba tool, luôn như nhau** (in-process, `Desk.tools()`); agent không bao giờ thấy tool của MCP server:
   - `inbox_list(days?, needs_reply?)`: fetch rồi liệt kê mail người dùng đã thấy, theo số `#n`, từ `inbox.db`; `needs_reply` lọc theo mail mới nhất của mỗi chuỗi;
@@ -100,7 +101,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 - **Hai tool sau là wrapper** (`Desk.server`): khi `inbox.json` có `mcp`, code luxebots gọi tool `fetch` của server đó (dạng của Work IQ MCP: `entityUrls` là đường dẫn Graph tương đối, kết quả `{"results": [{"data", "statusCode"}]}`) với đường dẫn cố định trong code:
   - `inbox_read` → `/me/messages/{id}` (id lấy từ `inbox.db`), thân thư và người nhận lấy theo server;
   - `inbox_calendar` → `/me/calendarView` của ngày;
-  - cách nối: `GraphSource` chỉ nhận hàm `get(url)` (nguồn Graph thật truyền `graphGet` với token của `GraphAuth`); `via(config)` (trong `mailbox.ts`) đưa cho nó một `get` đi qua MCP (`_fetch`, `@modelcontextprotocol/sdk`, mỗi lần gọi một kết nối, chờ tối đa 20 s), nên phần đọc và chuyển dữ liệu Graph dùng lại nguyên.
+  - cách nối: `OutlookSource` chỉ nhận hàm `get(url)` (nguồn Graph thật truyền `graphGet` với token của `GraphAuth`); `graphThroughMcp(config)` (trong `mail_source.ts`) đưa cho nó một `get` đi qua MCP (`_fetch`, `@modelcontextprotocol/sdk`, mỗi lần gọi một kết nối, chờ tối đa 20 s), nên phần đọc và chuyển dữ liệu Graph dùng lại nguyên.
   - ba tool là ba method private của `Desk` (`listTool`, `readTool`, `calendarTool`); `tools()` chỉ khai báo chúng. `Desk` giữ cùng `config` và `store` với `Inbox` và chỉ đọc; lobby chỉ cầm `Desk` (`LobbyOptions.desk`), `classify` không cần SQLite. `inbox_read` nhận `n` là JSON null thì coi như không có số (`no mail #`).
 - **MCP chỉ cho Outlook**: mail và lịch Outlook đi qua server khi có `mcp`; `inbox_read` một thư Gmail không bao giờ gọi server, và lịch Gmail luôn do `GmailSource.events`.
 - **Dự phòng theo từng lần gọi**: không khai `mcp`, hoặc server lỗi (báo một lần vào chat Inbox), thì `inbox_read` lấy thư từ `inbox.db` và `inbox_calendar` gọi `MailSource.events` của các hộp đang dùng (Graph, Gmail hoặc mock). Đây là đường đang dùng: Work IQ MCP chưa được bật cho tenant.
@@ -111,7 +112,7 @@ Không còn đường "mail thành feature": không phải mail nào cũng là b
 
 ### Ghi chú vào chat Inbox
 
-- Ghi chú đi vào chat `web:inbox` của project đang mở (`ProjectHumanChannel.note`; trường `at` đánh dấu nó là thông báo và để `UiLog.chats()` đưa chat lên đầu);
+- Ghi chú đi vào chat `web:inbox` của project đang mở (`Channels.alert`; trường `at` đánh dấu nó là thông báo và để `UiLog.chats()` đưa chat lên đầu);
 - web hiện chat tên "Inbox", chữ màu thường (`.note.mail`).
 
 ### Thông báo chỉ trong trang web

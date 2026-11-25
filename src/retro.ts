@@ -15,7 +15,7 @@ import { fixed, ValueError } from "./compat.ts";
 import { ALIASES, type Finding, newBrainRequest } from "./domain.ts";
 import { FILE } from "./flow.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
-import type { Feature } from "./orchestrator/state.ts";
+import { type Feature, State } from "./orchestrator/state.ts";
 import type { Proposal, ProposalRow } from "./wire.ts";
 
 export const USAGE = "usage: /retro (what keeps repeating, with a fix for each) | /retro apply <n>";
@@ -80,7 +80,8 @@ export function evidence(features: Feature[], changes: readonly ChatChange[] = [
     for (const [name, n] of failed) {
       out.push(`${f.id} · check \`${name}\` failed ${n}x on a coder's change`);
     }
-    if (f.halted) out.push(`${f.id} · halted: ${f.halted}`);
+    // a declined feature's reason is the done gate's rejection, listed above
+    if (f.state === State.HALTED) out.push(`${f.id} · halted: ${f.halted}`);
   }
   for (const c of changes) {
     const id = `change #${c.id}`;
@@ -140,7 +141,7 @@ export class Retro {
         model: ALIASES.haiku,
         effort: "low",
         output_schema: SCHEMA,
-        max_turns: 2,
+        max_calls: 2,
         max_budget_usd: 0.2,
         claude_code: false,
       }),

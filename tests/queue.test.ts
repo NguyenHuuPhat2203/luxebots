@@ -51,13 +51,13 @@ test("test_a_card_waits_while_the_chat_runs_and_is_sent_at_once_when_it_does_not
   queue.add("c", item("b"));
   assert.deepEqual(state.sent, []);
   assert.deepEqual(
-    queue.view("c").follow.map((f) => f.id),
+    queue.view("c").cards.map((f) => f.id),
     ["a", "b"],
   );
   state.busy = false;
   queue.add("c", item("now"));
   assert.deepEqual(state.sent, ["now"]); // the chat is idle: it is no follow-up
-  assert.equal(queue.view("c").follow.length, 2);
+  assert.equal(queue.view("c").cards.length, 2);
 });
 
 test("test_each_turn_that_ends_well_sends_exactly_one_card", () => {
@@ -120,7 +120,7 @@ test("test_take_returns_the_card_whole_once", () => {
   assert.equal(queue.take("c", "a"), null);
   assert.equal(queue.take("other", "a"), null);
   assert.deepEqual(
-    queue.view("c").follow.map((f) => f.id),
+    queue.view("c").cards.map((f) => f.id),
     ["b"],
   );
 });
@@ -139,7 +139,7 @@ test("test_drain_returns_every_card_with_its_images_and_the_queue_is_gone", () =
       ["b", 0],
     ],
   );
-  assert.deepEqual(queue.view("c"), { follow: [], paused: null });
+  assert.deepEqual(queue.view("c"), { cards: [], paused: null });
   assert.deepEqual(queue.drain("c"), []);
 });
 
@@ -152,7 +152,7 @@ test("test_a_queue_with_cards_loads_after_a_restart_paused_with_restart_and_whol
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf-8"))), ["c"]);
   const again = unit(file);
   assert.deepEqual(again.queue.all(), {
-    c: { follow: [{ id: "a", text: "a", images: 1 }], paused: "restart" },
+    c: { cards: [{ id: "a", text: "a", images: 1 }], paused: "restart" },
   });
   assert.deepEqual(again.queue.take("c", "a"), item("a", { images: [PNG], model: "opus" }));
   assert.deepEqual(again.state.sent, []); // loading sends nothing
@@ -214,7 +214,7 @@ async function until(ok: () => boolean, what: string): Promise<void> {
 
 /** Resolves with the next `turn` message that ends a turn (`queue.ended` runs in the same call that said it). */
 function endOf(project: Project) {
-  const q = project.channel.subscribe();
+  const q = project.channels.subscribe();
   return (async () => {
     for (;;) {
       const m = await q.get();
@@ -277,23 +277,23 @@ test("test_two_clients_of_the_stream_see_one_queue_and_the_server_sends_one_card
       { id: "f1", text: "one", images: 0 },
       { id: "f2", text: "two", images: 1 }, // the images are only counted
     ];
-    assert.deepEqual(last(a.seen)?.follow, cards);
+    assert.deepEqual(last(a.seen)?.cards, cards);
     assert.deepEqual(last(b.seen), last(a.seen));
-    assert.equal(last(a.seen)?.feature_id, CHAT);
-    assert.deepEqual(await queues(), { [CHAT]: { follow: cards, paused: null } }); // a tab that loads now sees it too
+    assert.equal(last(a.seen)?.channel, CHAT);
+    assert.deepEqual(await queues(), { [CHAT]: { cards, paused: null } }); // a tab that loads now sees it too
 
     brain.release.resolve(); // "work" ends well: no tab sends anything
     await until(() => brain.turns.includes("one"), "the server sent the first card");
     // no sleep: "two" can only start when "one" ends, and "one" waits for its release below
     assert.deepEqual(brain.turns, ["work", "one"]); // one card for the end; "two" waits for "one"
     assert.deepEqual(
-      (await queues())[CHAT].follow.map((f) => f.id),
+      (await queues())[CHAT].cards.map((f) => f.id),
       ["f2"],
     );
     // the queue message comes after the `turn` message of the end that caused it
     const turnEnd = a.seen.findIndex((m) => m.type === "turn" && !m.running && m.ended === "done");
     const sent = a.seen.findIndex(
-      (m, i) => i > turnEnd && m.type === "queue" && m.follow.length === 1,
+      (m, i) => i > turnEnd && m.type === "queue" && m.cards.length === 1,
     );
     assert.ok(turnEnd >= 0 && sent > turnEnd);
     const line = (await humans()).find((m) => m.text === "one"); // the server wrote the line with the card's id
@@ -305,7 +305,7 @@ test("test_two_clients_of_the_stream_see_one_queue_and_the_server_sends_one_card
     assert.deepEqual(brain.turns, ["work", "one", "two"]);
     assert.deepEqual(await queues(), {});
     assert.deepEqual(brain.requests.at(-1)?.images, [PNG]); // the images went with the card
-    assert.equal(last(a.seen)?.follow.length, 0);
+    assert.equal(last(a.seen)?.cards.length, 0);
   } finally {
     a.close();
     b.close();
@@ -325,7 +325,7 @@ test("test_a_stopped_turn_pauses_the_queue_and_send_next_runs_it_again", async (
     await ended; // the `turn` message of the end; the queue heard it in the same call
     assert.deepEqual(brain.turns, ["work"]); // nothing sent on
     assert.deepEqual(await queues(), {
-      [CHAT]: { follow: [{ id: "f1", text: "later", images: 0 }], paused: "stopped" },
+      [CHAT]: { cards: [{ id: "f1", text: "later", images: 0 }], paused: "stopped" },
     });
     assert.equal((await post("/api/queue/next", { chat: CHAT })).status, 200);
     await idle();
@@ -370,7 +370,7 @@ test("test_stop_gives_back_every_card_with_its_images_and_sends_none_of_them", a
     assert.deepEqual(stopped, {
       stopped: true,
       back: [],
-      follow: [
+      follow_ups: [
         { id: "f1", text: "later", images: [PNG] },
         { id: "f2", text: "after", images: [] },
       ],
@@ -398,7 +398,7 @@ test("test_take_gives_one_card_back_whole_and_a_second_take_finds_nothing", asyn
       item: null,
     });
     assert.deepEqual(
-      (await queues())[CHAT].follow.map((f) => f.id),
+      (await queues())[CHAT].cards.map((f) => f.id),
       ["f2"],
     );
   } finally {
@@ -417,7 +417,7 @@ test("test_a_restarted_server_loads_the_queue_paused_with_restart", async () => 
     const second = await env(dir); // the same project, a new process
     try {
       assert.deepEqual(await second.queues(), {
-        [CHAT]: { follow: [{ id: "f1", text: "later", images: 1 }], paused: "restart" },
+        [CHAT]: { cards: [{ id: "f1", text: "later", images: 1 }], paused: "restart" },
       });
       assert.deepEqual(second.brain.turns, []); // loading sends nothing
       const taken = await (await second.post("/api/queue/take", { chat: CHAT, id: "f1" })).json();

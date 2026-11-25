@@ -35,8 +35,9 @@ const LAYERS: Set<string>[] = [
     "approvals",
     "steering",
     "queue",
+    "turn_checks",
   ]),
-  new Set(["codex", "claude", "memory_tools", "memory_export", "mailbox"]),
+  new Set(["codex", "claude", "memory_tools", "memory_export", "mail_source"]),
   new Set(["agents", "mailboxes"]),
   new Set(["roster", "inbox"]),
   new Set(["orchestrator"]),
@@ -100,7 +101,7 @@ test("test_an_inner_layer_never_imports_an_outer_one", () => {
   assert.ok(broken.length === 0, broken.join("\n"));
 });
 
-test("cli.ts is in the ui layer: it may import ui and every inner layer, and inner modules may not import it", () => {
+test("test_cli_ts_is_in_the_ui_layer_it_may_import_ui_and_every_inner_layer_and_inner_modules_may_not_import_it", () => {
   assert.deepEqual(brokenImports("cli.ts", `import { s } from "./ui/server.ts";`), []);
   assert.deepEqual(brokenImports("ui/server.ts", `import { d } from "./domain.ts";`), []);
   assert.deepEqual(brokenImports("cli.ts", `import { d } from "./domain.ts";`), []);
@@ -108,7 +109,7 @@ test("cli.ts is in the ui layer: it may import ui and every inner layer, and inn
   assert.equal(brokenImports("lobby.ts", `import { c } from "./cli.ts";`).length, 1);
 });
 
-test("the import scan sees static, type, re-export, side-effect and dynamic imports, multi-line too", () => {
+test("test_the_import_scan_sees_static_type_re_export_side_effect_and_dynamic_imports_multi_line_too", () => {
   const file = path.join(SRC, "agents.ts");
   const source = `
     import { A } from "./brain.ts";

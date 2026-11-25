@@ -7,7 +7,7 @@ import { fixed, pyDumps, splitLines } from "../compat.ts";
 import { type Criterion, describe, type Finding, Role, type Spec } from "../domain.ts";
 import { text as checksText } from "../flow.ts";
 import type { Shots } from "../wire.ts";
-import type { Change, Feature, Limits, Review } from "./state.ts";
+import type { Feature, Limits, Review, TaskChange } from "./state.ts";
 
 /** `json.dumps(obj, indent=2)`: how an object is put in a prompt. */
 export const dump = (obj: unknown): string => pyDumps(obj, 2);
@@ -160,7 +160,7 @@ export function doneText(f: Feature, limits: Limits): string {
  * to look at first (`would`: why the gate would have passed on its own) and what is worth
  * knowing.
  */
-export function changeText(change: Change, would = ""): string {
+export function changeText(change: TaskChange, would = ""): string {
   const { checks, held, hints, ...rest } = change;
   let body = describe(rest);
   if (checks && checks.length > 0) body += `\n\nChecks:\n${checksText(checks)}`;

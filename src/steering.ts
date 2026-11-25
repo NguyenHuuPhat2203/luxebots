@@ -7,9 +7,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { Queue } from "./aio.ts";
-import { type FollowUp, type Image, INSTRUCTION } from "./domain.ts";
+import { type Image, INSTRUCTION, type Steer } from "./domain.ts";
 
-/** Where `delivered` is said: `HumanChannel` is one. */
+/** Where `delivered` is said: `Humans` is one. */
 export interface Reports {
   delivered(chat: string, id: string): void;
 }
@@ -23,14 +23,14 @@ export interface Unread {
 
 /** What one developer run of a chat hears. */
 export class Heard {
-  private readonly queue = new Queue<FollowUp>();
-  private readonly pending: Map<string, FollowUp>;
+  private readonly queue = new Queue<Steer>();
+  private readonly pending: Map<string, Steer>;
   private readonly chat: string;
-  private readonly carried: readonly FollowUp[];
+  private readonly carried: readonly Steer[];
   private readonly reports: Reports;
 
   /** `carried`: the steers that came in as the turn before ended, this run's instruction. */
-  constructor(chat: string, carried: readonly FollowUp[], reports: Reports) {
+  constructor(chat: string, carried: readonly Steer[], reports: Reports) {
     this.chat = chat;
     this.carried = carried;
     this.reports = reports;
@@ -38,12 +38,12 @@ export class Heard {
   }
 
   /** The model's stream asks for the next message, waiting for one (`signal`: the run's own). */
-  next(signal?: AbortSignal): Promise<FollowUp> {
+  next(signal?: AbortSignal): Promise<Steer> {
     return this.queue.get(signal);
   }
 
   /** A message told to the developer: queued for the stream, and `pending` until it is reported read. */
-  put(f: FollowUp): void {
+  put(f: Steer): void {
     this.pending.set(f.id, f);
     this.queue.put(f);
   }
@@ -56,7 +56,7 @@ export class Heard {
   }
 
   /** Every message not yet reported read, taken out of the queue and of `pending`. */
-  unread(): FollowUp[] {
+  unread(): Steer[] {
     const back = [...this.pending.values()];
     for (const { id } of back) this.queue.remove((f) => f.id === id);
     this.pending.clear();
@@ -64,14 +64,14 @@ export class Heard {
   }
 
   /** What the stream left in the queue once the run is over. */
-  async drain(): Promise<FollowUp[]> {
-    const left: FollowUp[] = [];
+  async drain(): Promise<Steer[]> {
+    const left: Steer[] = [];
     for (let n = this.queue.size; n > 0; n--) left.push(await this.queue.get());
     return left;
   }
 
   /** The model's stream took message `id`, or (`INSTRUCTION`) answered the instruction itself. */
-  delivered(id: string): void {
+  delivered(id: string | typeof INSTRUCTION): void {
     if (id === INSTRUCTION) this.instructionRead();
     else if (this.pending.delete(id)) this.reports.delivered(this.chat, id);
   }
@@ -92,7 +92,7 @@ export class Steering {
   /** a chat's developer at work, listening: what the human types goes to it (`tell`) */
   private readonly listening = new Map<string, Heard>();
   /** steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending` */
-  private readonly carried = new Map<string, FollowUp[]>();
+  private readonly carried = new Map<string, Steer[]>();
 
   constructor(reports: Reports) {
     this.reports = reports;
@@ -121,7 +121,7 @@ export class Steering {
    * What the run's stream left in the queue, told after it had read its last message: they go
    * to the chat's next turn, and are that turn's `pending` until its model has read them.
    */
-  async carry(chat: string, heard: Heard): Promise<FollowUp[]> {
+  async carry(chat: string, heard: Heard): Promise<Steer[]> {
     const left = await heard.drain();
     if (left.length > 0) this.carried.set(chat, left);
     return left;
@@ -131,7 +131,7 @@ export class Steering {
    * The turn that was to take `left` is over. When no developer run took them (the router sent
    * the turn elsewhere) they were heard, unless a Stop (`stopped`) is giving them back.
    */
-  settle(chat: string, left: FollowUp[], stopped: boolean): void {
+  settle(chat: string, left: Steer[], stopped: boolean): void {
     if (this.carried.get(chat) !== left) return;
     this.carried.delete(chat);
     if (!stopped) for (const f of left) this.reports.delivered(chat, f.id);

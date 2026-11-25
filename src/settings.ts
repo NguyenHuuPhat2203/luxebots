@@ -1,6 +1,7 @@
 /**
- * Per-role model/effort overrides, and how long agents' conversations stay cached, edited
- * from the chat box with /settings.
+ * What `/settings` keeps, edited from the chat box: per-role model/effort overrides, how long
+ * agents' conversations stay cached, whether the gated flow is on, and which tool calls ask a
+ * human first.
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
@@ -17,14 +18,10 @@ import {
   type Ttl,
 } from "./domain.ts";
 
-const CACHE = "cache"; // the key holding {"ttl": ...}
-const FLOWS = "flows"; // the key holding {"on": "true"}
-const APPROVAL = "approval"; // the key holding {"mode": ...}; every other key is a role
-
 /** What an approval mode means, as `/settings` says it. */
 export const APPROVAL_NOTE: Record<Approval, string> = {
   yolo: "every tool call runs without asking",
-  write: "the developer asks before it runs a command or starts a subagent",
+  exec: "the developer asks before it runs a command or starts a subagent",
   "always-ask": "the developer asks before it writes a file, runs a command or starts a subagent",
 };
 
@@ -33,7 +30,47 @@ interface RoleModel {
   readonly effort: Effort | null;
 }
 
-type Data = Record<string, Record<string, string | null>>;
+/** settings.json: the roles' overrides under a key of their own, beside the three switches. */
+interface Data {
+  /** a role's or a subagent's name -> its override */
+  roles: Record<string, { model: string | null; effort: string | null }>;
+  cache?: { ttl: string };
+  flows?: { on: boolean };
+  approval?: { mode: string };
+}
+
+const SWITCHES = ["cache", "flows", "approval"];
+
+const isObject = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+
+/**
+ * The file's content as `Data`. A build from before the roles had a key of their own kept each
+ * role beside the switches (so none could be called `cache`, `flows` or `approval`), wrote
+ * `flows.on` as the text "true" and called the approval mode `exec` `write`: all still read.
+ */
+function read(held: Record<string, unknown>): Data {
+  const under = held.roles;
+  const named = isObject(under) && Object.values(under).every(isObject);
+  const overrides = named
+    ? under
+    : Object.fromEntries(Object.entries(held).filter(([k]) => !SWITCHES.includes(k)));
+  const data: Data = { roles: {} };
+  for (const [name, v] of Object.entries(overrides)) {
+    if (!isObject(v)) continue;
+    data.roles[name] = {
+      model: typeof v.model === "string" ? v.model : null,
+      effort: typeof v.effort === "string" ? v.effort : null,
+    };
+  }
+  const { cache, flows, approval } = held;
+  if (isObject(cache) && typeof cache.ttl === "string") data.cache = { ttl: cache.ttl };
+  if (isObject(flows) && (flows.on === true || flows.on === "true")) data.flows = { on: true };
+  if (isObject(approval) && typeof approval.mode === "string") {
+    data.approval = { mode: approval.mode === "write" ? "exec" : approval.mode };
+  }
+  return data;
+}
 
 export class Settings {
   private path: string;
@@ -43,16 +80,16 @@ export class Settings {
   }
 
   role(name: string): RoleModel {
-    const d = this.load()[name] ?? {};
-    return { model: d.model ?? null, effort: asEffort(d.effort) };
+    const d = this.load().roles[name];
+    return { model: d?.model ?? null, effort: asEffort(d?.effort) };
   }
 
   set(name: string, model: string | null, effort: Effort | null = null): void {
     const data = this.load();
     if (model === null && effort === null) {
-      delete data[name];
+      delete data.roles[name];
     } else {
-      data[name] = { model: modelOf(model ?? "") ?? model, effort };
+      data.roles[name] = { model: modelOf(model ?? "") ?? model, effort };
     }
     this.save(data);
   }
@@ -62,53 +99,50 @@ export class Settings {
    * Claude Code's default (an hour on a subscription within its usage, else 5m).
    */
   cacheTtl(): Ttl | null {
-    return asTtl(this.load()[CACHE]?.ttl);
+    return asTtl(this.load().cache?.ttl);
   }
 
   setCacheTtl(ttl: Ttl | null): void {
     const data = this.load();
-    if (ttl === null) delete data[CACHE];
-    else data[CACHE] = { ttl };
+    if (ttl === null) delete data.cache;
+    else data.cache = { ttl };
     this.save(data);
   }
 
   /** Whether the gated feature flow is on: only when saved so, off when the file says nothing. */
-  flows(): boolean {
-    return this.load()[FLOWS]?.on === "true";
+  flowsOn(): boolean {
+    return this.load().flows?.on === true;
   }
 
   setFlows(on: boolean): void {
     const data = this.load();
-    if (on) data[FLOWS] = { on: "true" };
-    else delete data[FLOWS];
+    if (on) data.flows = { on: true };
+    else delete data.flows;
     this.save(data);
   }
 
   /** Which tool calls of a chat's developer wait for a human: `yolo` (none) unless saved otherwise. */
   approval(): Approval {
-    return asApproval(this.load()[APPROVAL]?.mode) ?? "yolo";
+    return asApproval(this.load().approval?.mode) ?? "yolo";
   }
 
   setApproval(mode: Approval): void {
     const data = this.load();
-    if (mode === "yolo") delete data[APPROVAL];
-    else data[APPROVAL] = { mode };
+    if (mode === "yolo") delete data.approval;
+    else data.approval = { mode };
     this.save(data);
   }
 
   describe(): string {
     const data = this.load();
-    const lines = Object.entries(data)
-      .filter(([r]) => r !== FLOWS && r !== APPROVAL)
-      .map(([r, v]) =>
-        r === CACHE
-          ? `cache: conversations stay cached for ${v.ttl ?? "None"}`
-          : `${r}: ${v.model || "-"} / ${v.effort || "-"}`,
-      );
+    const lines = Object.entries(data.roles).map(
+      ([r, v]) => `${r}: ${v.model || "-"} / ${v.effort || "-"}`,
+    );
+    if (data.cache) lines.push(`cache: conversations stay cached for ${data.cache.ttl}`);
     const mode = this.approval();
     const tail = [
       ...(mode === "yolo" ? [] : [`approval: ${mode}: ${APPROVAL_NOTE[mode]}`]),
-      `flows: feature flow ${this.flows() ? "on" : "off"}`,
+      `flows: feature flow ${this.flowsOn() ? "on" : "off"}`,
     ];
     if (lines.length === 0) {
       return ["no overrides: every role uses the model picked in the composer", ...tail].join("\n");
@@ -122,6 +156,6 @@ export class Settings {
   }
 
   private load(): Data {
-    return readJson<Data>(this.path, {});
+    return read(readJson<Record<string, unknown>>(this.path, {}));
   }
 }

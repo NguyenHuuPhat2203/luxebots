@@ -13,7 +13,7 @@ import {
   Role,
   type Spec,
 } from "../src/domain.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { inAppInstruction } from "../src/orchestrator/runner.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
@@ -245,7 +245,7 @@ test("test_picking_up_after_a_restart_names_staging_in_words", async () => {
   ]) {
     store.append(e);
   }
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     store,
     new FakeBrain(result(PASS), result(PASS)),
@@ -276,7 +276,7 @@ test("test_a_deploy_cut_off_by_a_restart_is_named_in_words", async () => {
   ]) {
     store.append(e);
   }
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     store,
     new FakeBrain(),
@@ -349,7 +349,7 @@ test("test_an_event_the_state_machine_refuses_is_not_written_to_the_log", async 
     store,
     new FakeBrain(),
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );
@@ -377,7 +377,7 @@ test("test_a_log_that_cannot_be_replayed_halts_its_own_feature_not_the_project",
       output: { tasks: [{ ...API, files: "a.ts" }] },
     }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     store,
     new FakeBrain(),
@@ -388,7 +388,7 @@ test("test_a_log_that_cannot_be_replayed_halts_its_own_feature_not_the_project",
   );
   const [good, bad] = orch.features();
   assert.equal(good.id, "G");
-  assert.equal(good.state, State.SPEC_REVIEW);
+  assert.equal(good.state, State.SPEC_GATE);
   assert.equal(bad.state, State.HALTED);
   assert.ok(bad.halted.startsWith("its event log cannot be replayed: "), bad.halted);
   assert.equal(bad.request, "bad"); // what replayed before the refusal is kept
@@ -411,7 +411,7 @@ test("test_a_spec_edited_at_the_gate_with_no_criteria_or_questions_replays_and_r
 });
 
 test("test_a_spec_edited_at_the_gate_is_cleaned_the_same_way_as_a_drafted_one", () => {
-  const f = new Feature("F", { state: State.SPEC_REVIEW, spec: SPEC });
+  const f = new Feature("F", { state: State.SPEC_GATE, spec: SPEC });
   const edit = { title: "T2", user_stories: ["s"], acceptance_criteria: ["old", RUN] };
   step(f, newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: edit }));
   assert.deepEqual(f.spec?.acceptance_criteria, [RUN]);
@@ -507,7 +507,7 @@ test("test_rejecting_the_bugs_gate_sends_the_findings_back_to_the_reviewer_that_
     [Role.DEVOPS_ENGINEER, State.SECURITY],
   ] as const) {
     const f = new Feature("F", {
-      state: State.BUG_REVIEW,
+      state: State.BUGS_GATE,
       findings: [BUG],
       findings_by: reviewer,
     });
@@ -536,7 +536,7 @@ test("test_qa_looks_again_after_a_security_fix_round_and_security_then_checks_it
   step(f, finished(Role.QUALITY_ASSURANCE, PASS));
   assert.equal(f.state, State.SECURITY);
   step(f, finished(Role.DEVOPS_ENGINEER, { ...PASS, findings: [BUG], summary: "leaks" }));
-  assert.equal(f.state, State.BUG_REVIEW);
+  assert.equal(f.state, State.BUGS_GATE);
   step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.BUGS, task_id: null }));
   const fix = "fix1-software-engineer";
   step(f, finished(Role.SOFTWARE_ENGINEER, CHANGE, fix));
@@ -559,7 +559,7 @@ test("test_qa_looks_again_after_a_security_fix_round_and_security_then_checks_it
 test("test_left_open_gives_the_findings_still_open_and_the_done_slip_leads_with_them", () => {
   const report = { findings: [BUG], unverified: [], summary: "broken", verified: [] };
   const f = new Feature("F", {
-    state: State.DONE_REVIEW,
+    state: State.DONE_GATE,
     spec: SPEC,
     reports: [[Role.QUALITY_ASSURANCE, report]],
   });
@@ -570,7 +570,7 @@ test("test_left_open_gives_the_findings_still_open_and_the_done_slip_leads_with_
     doneText(f, DEFAULT_LIMITS).startsWith("Findings below were not fixed. Deploy anyway?"),
   );
 
-  const clean = new Feature("F", { state: State.DONE_REVIEW, spec: SPEC });
+  const clean = new Feature("F", { state: State.DONE_GATE, spec: SPEC });
   assert.deepEqual(leftOpen(clean, DEFAULT_LIMITS).open, []);
   assert.ok(doneText(clean, DEFAULT_LIMITS).startsWith("QA and security passed. Deploy to prod?"));
 });

@@ -1,7 +1,7 @@
 import { type ChatRow, groupChats, waitingChats } from "./chats";
 import Icon from "./Icon";
 import { ago } from "./shared";
-import type { AskMsg, Chat, FeatureSummary } from "../../src/wire.ts";
+import type { Chat, FeatureSummary, SlipMsg } from "../../src/wire.ts";
 
 /** The Chats pane: New chat, then the chats of every source (web, VS Code, the chat apps, the terminal) grouped by what
  *  needs you, what runs and the day (`groupChats`), Inbox and Routines last. A row says where the chat lives when that is
@@ -9,7 +9,7 @@ import type { AskMsg, Chat, FeatureSummary } from "../../src/wire.ts";
 export default function ChatsPane(p: {
   chats: Chat[];
   selected: string;
-  asks: readonly AskMsg[];
+  slips: readonly SlipMsg[];
   features: readonly FeatureSummary[];
   running: ReadonlySet<string>;
   onSelect: (id: string) => void;
@@ -18,7 +18,7 @@ export default function ChatsPane(p: {
   const { sections, pinned } = groupChats({
     chats: p.chats,
     selected: p.selected,
-    waiting: waitingChats(p.asks, p.features),
+    waiting: waitingChats(p.slips, p.features),
     running: p.running,
     now: Date.now() / 1000,
   });

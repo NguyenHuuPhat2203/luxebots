@@ -29,7 +29,7 @@ function hubOf(dir: string, count: { n: number }): Hub {
   return {
     current: () => p,
     projects: () => [p],
-    command: async (p_, text, chat) => p_.channel.notify(chat, `ran ${text}`),
+    command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,

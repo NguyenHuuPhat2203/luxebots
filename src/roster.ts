@@ -16,7 +16,7 @@
 
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { loadPersona, PERSONAS, promptFor, READ_TOOLS, TEAM } from "./agents.ts";
+import { CONSULTANTS, loadPersona, PERSONAS, promptFor, READ_TOOLS } from "./agents.ts";
 import { byCodePoint, comparePaths, ValueError } from "./compat.ts";
 import { asRole, newSubagent, Role, type Subagent } from "./domain.ts";
 import { home } from "./home.ts";
@@ -138,11 +138,11 @@ export class Roster {
   }
 
   /** Built-in consultants (with custom personas applied) plus custom consultants. */
-  team(): Subagent[] {
+  consultants(): Subagent[] {
     const custom = this.load();
     const byRole = new Map<Role, CustomAgent>();
     for (const a of custom) if (a.role) byRole.set(a.role, a);
-    const team = TEAM.map((s) => {
+    const team = CONSULTANTS.map((s) => {
       const a = byRole.get(asRole(s.name));
       return a ? sub(a) : s;
     });

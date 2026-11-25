@@ -308,7 +308,7 @@ test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", as
   await new ClaudeBrain({ query }).run({
     ...ask(),
     tools: ["Read", "Bash"],
-    approval: "write",
+    approval: "exec",
     can_use_tool: async () => verdict,
     watch_shell: watch,
   });

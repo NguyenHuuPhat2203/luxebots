@@ -40,7 +40,7 @@ export async function graphGet(url: string, token: string): Promise<Json> {
 export class GraphAuth extends OAuth {
   static readonly SCOPES = ["Mail.Read"];
   /** asked for at sign-in; the mail works without it */
-  static readonly CALENDAR = ["Calendars.Read"];
+  static readonly CALENDAR_SCOPES = ["Calendars.Read"];
 
   readonly provider = "Microsoft";
   protected readonly command = "outlook";
@@ -74,7 +74,7 @@ export class GraphAuth extends OAuth {
    */
   private scope(consent = false): string {
     const scopes = ["openid", "profile", "offline_access", ...GraphAuth.SCOPES];
-    return (consent ? [...scopes, ...GraphAuth.CALENDAR] : scopes).join(" ");
+    return (consent ? [...scopes, ...GraphAuth.CALENDAR_SCOPES] : scopes).join(" ");
   }
 
   protected authorizeParams(): Record<string, string> {

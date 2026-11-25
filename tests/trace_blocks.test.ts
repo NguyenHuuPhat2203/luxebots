@@ -51,7 +51,7 @@ const result = (id: string, content: unknown, meta?: unknown, isError = false) =
 
 const input = (e: TraceEvent | undefined) => (e?.input ?? {}) as Record<string, unknown>;
 
-test("a_tool_result_and_a_diff_carry_their_call_and_how_long_it_ran", () => {
+test("test_a_tool_result_and_a_diff_carry_their_call_and_how_long_it_ran", () => {
   const s = session();
   s.feed(use("b1", "Bash", { command: "ls" }));
   const [r] = s.feed(result("b1", "ok", { stdout: "ok", stderr: "", interrupted: false }));
@@ -76,7 +76,7 @@ test("a_tool_result_and_a_diff_carry_their_call_and_how_long_it_ran", () => {
   assert.equal(input(unseen).duration_ms, undefined); // no tool_use seen: no time to claim
 });
 
-test("a_bash_result_keeps_its_tail_and_says_how_much_was_cut", () => {
+test("test_a_bash_result_keeps_its_tail_and_says_how_much_was_cut", () => {
   const s = session();
   s.feed(use("b1", "Bash", { command: "npm test" }));
   const [r] = s.feed(
@@ -95,7 +95,7 @@ test("a_bash_result_keeps_its_tail_and_says_how_much_was_cut", () => {
   assert.ok(!("total_lines" in input(short)) && !("clip" in input(short)));
 });
 
-test("a_bash_result_says_how_it_ended", () => {
+test("test_a_bash_result_says_how_it_ended", () => {
   const s = session();
   s.feed(use("b1", "Bash", { command: "sleep 99", timeout: 1000 }));
   const [r] = s.feed(
@@ -128,7 +128,7 @@ test("a_bash_result_says_how_it_ended", () => {
   assert.ok(!("interrupted" in input(plain))); // only when it happened
 });
 
-test("a_result_of_another_tool_keeps_its_head_within_40_lines_and_8_kb", () => {
+test("test_a_result_of_another_tool_keeps_its_head_within_40_lines_and_8_kb", () => {
   const s = session();
   s.feed(use("w1", "WebFetch", { url: "https://x.dev" }));
   const [r] = s.feed(result("w1", lines(100)));
@@ -141,7 +141,7 @@ test("a_result_of_another_tool_keeps_its_head_within_40_lines_and_8_kb", () => {
   assert.equal(input(wide).total_lines, 1);
 });
 
-test("a_read_shows_the_files_own_lines_without_numbers_and_where_they_are", () => {
+test("test_a_read_shows_the_files_own_lines_without_numbers_and_where_they_are", () => {
   const s = session();
   s.feed(use("r1", "Read", { file_path: "a.ts", offset: 10 }));
   const content = lines(100, (i) => `code ${i + 9}`);
@@ -185,7 +185,7 @@ test("a_read_shows_the_files_own_lines_without_numbers_and_where_they_are", () =
   assert.ok(!("truncated" in input(whole)));
 });
 
-test("a_grep_and_a_glob_say_how_many_they_found_and_if_they_cut_themselves", () => {
+test("test_a_grep_and_a_glob_say_how_many_they_found_and_if_they_cut_themselves", () => {
   const s = session();
   s.feed(use("g1", "Grep", { pattern: "foo" }));
   const [g] = s.feed(
@@ -215,7 +215,7 @@ test("a_grep_and_a_glob_say_how_many_they_found_and_if_they_cut_themselves", () 
   );
 });
 
-test("a_web_fetch_and_a_web_search_keep_what_a_block_shows", () => {
+test("test_a_web_fetch_and_a_web_search_keep_what_a_block_shows", () => {
   const s = session();
   s.feed(use("w1", "WebFetch", { url: "https://x.dev/a", prompt: "p" }));
   const [f] = s.feed(
@@ -247,7 +247,7 @@ test("a_web_fetch_and_a_web_search_keep_what_a_block_shows", () => {
   assert.equal((w?.text ?? "").split("\n").length, 40);
 });
 
-test("an_agent_result_carries_the_subagents_totals_and_its_last_words", () => {
+test("test_an_agent_result_carries_the_subagents_totals_and_its_last_words", () => {
   const s = session();
   s.feed(use("a1", "Agent", { subagent_type: "review", description: "look" }));
   const sub = (id: string, tokens: number, tool = false) =>
@@ -314,7 +314,7 @@ test("an_agent_result_carries_the_subagents_totals_and_its_last_words", () => {
   assert.equal(input(bg).async, true);
 });
 
-test("a_background_agent_launch_keeps_the_server_clock_duration", () => {
+test("test_a_background_agent_launch_keeps_the_server_clock_duration", () => {
   const s = session();
   s.feed(use("a2", "Agent", { subagent_type: "t", description: "bg", run_in_background: true }));
   const [bg] = s.feed(
@@ -331,7 +331,7 @@ test("a_background_agent_launch_keeps_the_server_clock_duration", () => {
   assert.deepEqual([input(bg).duration_ms, input(bg).model, input(bg).async], [1500, "opus", true]);
 });
 
-test("a_diff_keeps_a_compact_input_and_never_the_file", () => {
+test("test_a_diff_keeps_a_compact_input_and_never_the_file", () => {
   const s = session();
   const original = `${"const x = 1;\n".repeat(1600)}`; // 20 KB
   s.feed(use("e1", "Edit", { file_path: "big.ts" }));
@@ -371,7 +371,7 @@ test("a_diff_keeps_a_compact_input_and_never_the_file", () => {
   assert.deepEqual([input(created).create, input(created).add, input(created).del], [true, 2, 0]);
 });
 
-test("a_long_diff_keeps_its_first_200_lines_and_says_so", () => {
+test("test_a_long_diff_keeps_its_first_200_lines_and_says_so", () => {
   const s = session();
   const body = Array.from({ length: 500 }, (_, i) => `+row ${i}`);
   const [d] = s.feed(
@@ -388,7 +388,7 @@ test("a_long_diff_keeps_its_first_200_lines_and_says_so", () => {
   assert.deepEqual([input(d).clip, input(d).total_lines, input(d).add], ["head", 503, 500]); // counts the whole
 });
 
-test("a_notebook_edit_becomes_a_diff_of_the_cell", () => {
+test("test_a_notebook_edit_becomes_a_diff_of_the_cell", () => {
   const s = session();
   s.feed(use("n1", "NotebookEdit", { notebook_path: "a.ipynb", new_source: "y = 2" }));
   const [d] = s.feed(
@@ -410,7 +410,7 @@ test("a_notebook_edit_becomes_a_diff_of_the_cell", () => {
   assert.deepEqual([input(d).file, input(d).add, input(d).del], ["a.ipynb", 1, 2]);
 });
 
-test("a_tool_calls_strings_are_cut_at_8_kb_and_end_in_an_ellipsis", () => {
+test("test_a_tool_calls_strings_are_cut_at_8_kb_and_end_in_an_ellipsis", () => {
   const s = session();
   const [u] = s.feed(
     use("w1", "Write", {
@@ -428,7 +428,7 @@ test("a_tool_calls_strings_are_cut_at_8_kb_and_end_in_an_ellipsis", () => {
   assert.equal(u?.text, "a.ts");
 });
 
-test("thinking_streams_live_and_is_kept_with_how_long_it_took", () => {
+test("test_thinking_streams_live_and_is_kept_with_how_long_it_took", () => {
   const s = session();
   const event = (e: unknown) =>
     msg({ type: "stream_event", event: e, parent_tool_use_id: null, uuid: "u", session_id: "s" });
@@ -507,7 +507,7 @@ test("thinking_streams_live_and_is_kept_with_how_long_it_took", () => {
 const system = (m: Record<string, unknown>) =>
   msg({ type: "system", uuid: "u", session_id: "s", ...m });
 
-test("a_task_line_says_its_progress_kind", () => {
+test("test_a_task_line_says_its_progress_kind", () => {
   const s = session();
   const [started] = s.feed(
     system({
@@ -548,7 +548,7 @@ test("a_task_line_says_its_progress_kind", () => {
   assert.equal(plain?.text, "run tests");
 });
 
-test("every_line_of_a_task_carries_its_kind_and_whether_it_is_in_the_background", () => {
+test("test_every_line_of_a_task_carries_its_kind_and_whether_it_is_in_the_background", () => {
   const s = session();
   s.feed(
     system({
@@ -570,7 +570,7 @@ test("every_line_of_a_task_carries_its_kind_and_whether_it_is_in_the_background"
   }
 });
 
-test("a_killed_task_ends_on_its_call_though_its_update_names_only_the_task", () => {
+test("test_a_killed_task_ends_on_its_call_though_its_update_names_only_the_task", () => {
   const s = session();
   s.feed(
     system({ subtype: "task_started", task_id: "k1", tool_use_id: "c1", description: "sleep" }),
@@ -591,7 +591,7 @@ test("a_killed_task_ends_on_its_call_though_its_update_names_only_the_task", () 
   );
 });
 
-test("a_subagents_lines_count_its_distinct_requests_and_its_latest_context", () => {
+test("test_a_subagents_lines_count_its_distinct_requests_and_its_latest_context", () => {
   const s = session();
   s.feed(
     system({ subtype: "task_started", task_id: "k1", tool_use_id: "a1", description: "look" }),
@@ -637,7 +637,7 @@ test("a_subagents_lines_count_its_distinct_requests_and_its_latest_context", () 
   assert.ok(!("requests" in input(other))); // none seen for this one
 });
 
-test("a_tool_call_reads_as_the_thing_it_looks_for", () => {
+test("test_a_tool_call_reads_as_the_thing_it_looks_for", () => {
   const s = session();
   const text = (name: string, i: unknown) => s.feed(use(`c-${name}`, name, i))[0]?.text;
   assert.equal(text("Grep", { pattern: "TODO", path: "src" }), "TODO");
@@ -651,7 +651,7 @@ test("a_tool_call_reads_as_the_thing_it_looks_for", () => {
   assert.equal(text("Read", { file_path: "a.ts" }), "a.ts");
 });
 
-test("clip_text_keeps_the_end_asked_for_and_counts_what_it_cut", () => {
+test("test_clip_text_keeps_the_end_asked_for_and_counts_what_it_cut", () => {
   assert.deepEqual(clipText("a\nb\n", "tail"), { text: "a\nb\n" });
   assert.deepEqual(clipText(lines(5), "head", 2), {
     text: "line 1\nline 2",
@@ -675,7 +675,7 @@ test("clip_text_keeps_the_end_asked_for_and_counts_what_it_cut", () => {
 
 const TESTS = `${lines(60, (i) => `✔ case ${i} (1.2ms)`)}\nℹ tests 60\nℹ pass 60\nℹ fail 0`;
 
-test("a_bash_result_of_a_known_cli_carries_what_its_whole_output_says", () => {
+test("test_a_bash_result_of_a_known_cli_carries_what_its_whole_output_says", () => {
   const s = session();
   s.feed(use("b1", "Bash", { command: "npm test" }));
   const [r] = s.feed(result("b1", TESTS, { stdout: TESTS, stderr: "", interrupted: false }));

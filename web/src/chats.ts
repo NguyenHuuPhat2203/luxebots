@@ -1,6 +1,6 @@
 // What the Chats and Work panes list: pure, no React and no DOM, so node checks it (tests/web_chats.test.ts).
-import type { AskMsg, Chat, FeatureSummary } from "../../src/wire.ts";
-import { slipId, slipTitle } from "./asks.ts";
+import type { SlipMsg, Chat, FeatureSummary } from "../../src/wire.ts";
+import { slipId, slipTitle } from "./slips.ts";
 import { INBOX, ROUTINES } from "./types.ts";
 
 /** The chats that are not conversations but feeds: pinned at the end of the list, under their own names. */
@@ -26,13 +26,12 @@ export function sourceLabel(source: string | null): string {
 
 /** The chats a slip waits in: a tool or change slip is in the chat it names, a gate in the chat its feature answers to. */
 export function waitingChats(
-  asks: readonly AskMsg[],
+  slips: readonly SlipMsg[],
   features: readonly FeatureSummary[],
 ): Set<string> {
   const out = new Set<string>();
-  for (const a of asks) {
-    const chat =
-      a.kind === "gate" ? features.find((f) => f.id === a.feature_id)?.chat : a.feature_id;
+  for (const a of slips) {
+    const chat = a.kind === "gate" ? features.find((f) => f.id === a.channel)?.chat : a.channel;
     if (chat != null) out.add(chat);
   }
   return out;
@@ -131,26 +130,26 @@ export function groupChats(p: {
   return { sections, pinned };
 }
 
-/** One slip of the Work pane's "Needs you": `chat` is where it opens (a gate whose feature no chat owns has none). */
-export type Need = { id: string; head: string; sub: string; chat: string | null };
+/** One slip of the Work pane's "Waiting for you" list: `chat` is where it opens (a gate whose feature no chat owns has none). */
+export type WaitingSlip = { id: string; head: string; sub: string; chat: string | null };
 
 /** Every slip waiting in the project, for the Work pane: what it asks, and the chat (or the feature) it is about. */
-export function needsYou(
-  asks: readonly AskMsg[],
+export function waitingSlips(
+  slips: readonly SlipMsg[],
   features: readonly FeatureSummary[],
   chats: readonly Pick<Chat, "id" | "title">[],
-): Need[] {
-  return asks.map((a) => {
+): WaitingSlip[] {
+  return slips.map((a) => {
     const id = slipId(a);
-    const f = features.find((x) => x.id === a.feature_id);
-    const chat = a.kind === "gate" ? (f?.chat ?? null) : a.feature_id;
+    const f = features.find((x) => x.id === a.channel);
+    const chat = a.kind === "gate" ? (f?.chat ?? null) : a.channel;
     const named = chats.find((c) => c.id === chat);
     return {
       id,
-      head: slipTitle(a.kind, a.gate),
+      head: slipTitle(a),
       sub:
         a.kind === "gate"
-          ? [f?.title, a.feature_id].filter(Boolean).join(" · ")
+          ? [f?.title, a.channel].filter(Boolean).join(" · ")
           : named
             ? chatName(named)
             : chat

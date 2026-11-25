@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { AskMsg, SpecData } from "../../src/wire.ts";
+import type { SlipMsg, SpecData } from "../../src/wire.ts";
 import {
   type Answer,
   takesFocus,
@@ -12,14 +12,14 @@ import {
   reasonRequired,
   slipId,
   toolOf,
-} from "./asks";
+} from "./slips";
 import { fileNotes } from "./changes";
 import { GateHead, GateShots, shotsOf } from "./GateRecord";
 
 /** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
  *  state of the checks. */
-function ChangeBody({ ask }: { ask: AskMsg }) {
-  const d = changeOf(ask);
+function ChangeBody({ slip }: { slip: SlipMsg }) {
+  const d = changeOf(slip);
   if (!d) return null;
   return (
     <div className="ask-body">
@@ -65,8 +65,8 @@ function ChangeBody({ ask }: { ask: AskMsg }) {
 }
 
 /** The call a chat's developer waits to make: the tool and the first line of what it would do. */
-function ToolBody({ ask }: { ask: AskMsg }) {
-  const d = toolOf(ask);
+function ToolBody({ slip }: { slip: SlipMsg }) {
+  const d = toolOf(slip);
   if (!d) return null;
   return (
     <div className="ask-body">
@@ -86,20 +86,20 @@ function ToolBody({ ask }: { ask: AskMsg }) {
  *  goes back; a Deny may say nothing). The slip is stamped only once the server took the answer: when it refuses
  *  (`onAnswer` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and
  *  send again. In the transcript a gate is a GateRecord. */
-export default function AskCard(p: {
-  ask: AskMsg;
-  composerBusy: boolean; // the human has text in the composer
+export default function SlipCard(p: {
+  slip: SlipMsg;
+  composerHasText: boolean; // the human has text in the composer
   fid?: string; // the feature the head names (`headFeature`): a gate docked from another chat's feature
   /** Says the card is being answered (`true`) or no longer is: a card being answered keeps the dock (`frontOf`). */
-  onBusy: (slip: string, answering: boolean) => void;
+  onAnswering: (slipId: string, answering: boolean) => void;
   /** Resolves null when the server took the answer, else the reason it refused. */
   onAnswer: (a: Answer) => Promise<string | null>;
 }) {
-  const { ask } = p;
+  const { slip } = p;
   const [reason, setReason] = useState("");
-  const qs = ask.gate === "spec" ? ((ask.data as SpecData | null)?.questions ?? []) : [];
-  const seen = shotsOf(ask.gate, ask.data);
-  const editable = ask.kind === "gate" && (ask.gate === "spec" || ask.gate === "plan");
+  const qs = slip.gate === "spec" ? ((slip.data as SpecData | null)?.questions ?? []) : [];
+  const seen = shotsOf(slip.gate, slip.data);
+  const editable = slip.kind === "gate" && (slip.gate === "spec" || slip.gate === "plan");
   const [picked, setPicked] = useState(() =>
     qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)),
   );
@@ -111,7 +111,7 @@ export default function AskCard(p: {
   // composer's: Ctrl+Enter, Esc, a message; the listbox would take them) (read once, as the slip opens)
   // biome-ignore lint/correctness/useExhaustiveDependencies: on purpose: a slip that is open never steals the focus later
   useEffect(() => {
-    if (takesFocus(ask.kind, p.composerBusy)) picks.current?.focus();
+    if (takesFocus(slip.kind, p.composerHasText)) picks.current?.focus();
   }, []);
   const [done, setDone] = useState<null | boolean>(null);
   const [sending, setSending] = useState(false); // the answer is on its way: a second click waits
@@ -119,13 +119,13 @@ export default function AskCard(p: {
   // While the human answers it (the reject box is open, or an answer is on its way) it asks to keep the dock, so a
   // tool call that comes up does not unmount it with its typed reason; it lets go when done or unmounted.
   const answeringNow = rejecting || sending;
-  const { onBusy } = p;
-  const slip = slipId(ask);
+  const { onAnswering } = p;
+  const slipRef = slipId(slip);
   useEffect(() => {
     if (!answeringNow) return;
-    onBusy(slip, true);
-    return () => onBusy(slip, false);
-  }, [answeringNow, slip, onBusy]);
+    onAnswering(slipRef, true);
+    return () => onAnswering(slipRef, false);
+  }, [answeringNow, slipRef, onAnswering]);
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null); // null = not editing
   const parsed = (() => {
@@ -136,13 +136,13 @@ export default function AskCard(p: {
       return null; // invalid JSON
     }
   })();
-  const tool = toolOf(ask);
+  const tool = toolOf(slip);
   const long = tool ? oneLine(tool.detail).more : false;
-  const options = choices(ask, edit !== null);
+  const options = choices(slip, edit !== null);
   const go = async (approved: boolean, scope?: "chat") => {
     if (sending) return;
     const answered = picked.some((x, i) => x !== qs[i].recommended)
-      ? { ...ask.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
+      ? { ...slip.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
       : undefined;
     setRefused("");
     setSending(true);
@@ -163,22 +163,22 @@ export default function AskCard(p: {
   };
   return (
     <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
-      <GateHead kind={ask.kind} gate={ask.gate} fid={p.fid}>
+      <GateHead kind={slip.kind} gate={slip.gate} fid={p.fid}>
         {done !== null ? (
           <span className="ask-stamp">{done ? "Approved" : tool ? "Denied" : "Rejected"}</span>
         ) : (
-          (ask.kind !== "tool" || long) && (
+          (slip.kind !== "tool" || long) && (
             <button type="button" className="edit" onClick={() => setOpen(!open)}>
               {open ? "less" : "details"}
             </button>
           )
         )}
       </GateHead>
-      {ask.kind === "change" && <ChangeBody ask={ask} />}
-      {tool && <ToolBody ask={ask} />}
+      {slip.kind === "change" && <ChangeBody slip={slip} />}
+      {tool && <ToolBody slip={slip} />}
       {open &&
         (edit === null ? (
-          <pre className="ask-text">{tool ? tool.detail : ask.text}</pre>
+          <pre className="ask-text">{tool ? tool.detail : slip.text}</pre>
         ) : (
           <textarea
             className={`ask-edit${parsed === null ? " bad" : ""}`}
@@ -196,12 +196,12 @@ export default function AskCard(p: {
         </div>
       )}
       {open && seen && <GateShots seen={seen} />}
-      {open && done === null && ask.data && editable && (
+      {open && done === null && slip.data && editable && (
         <div className="ask-row">
           <button
             type="button"
             className="edit"
-            onClick={() => setEdit(edit === null ? JSON.stringify(ask.data, null, 2) : null)}
+            onClick={() => setEdit(edit === null ? JSON.stringify(slip.data, null, 2) : null)}
           >
             {edit === null ? "Edit" : "Discard edits"}
           </button>
@@ -240,12 +240,12 @@ export default function AskCard(p: {
             // biome-ignore lint/a11y/noAutofocus: the box opens on the human's no and its one field takes focus
             autoFocus
             className="ask-reject"
-            placeholder={reasonHint(ask)}
+            placeholder={reasonHint(slip)}
             aria-label={tool ? "Why deny it" : "What should change"}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (reason.trim() || !reasonRequired(ask))) go(false);
+              if (e.key === "Enter" && (reason.trim() || !reasonRequired(slip))) go(false);
               if (e.key === "Escape") {
                 e.preventDefault();
                 setRejecting(false);

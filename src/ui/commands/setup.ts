@@ -40,7 +40,7 @@ async function settingsCmd(
     if (arg !== "on" && arg !== "off") {
       await say("usage: /settings flows on | off (the gated feature flow; off by default)");
     } else {
-      const was = s.flows();
+      const was = s.flowsOn();
       s.setFlows(arg === "on");
       if (!was && arg === "on") await flowsOn(); // cut-off features go on without a restart
       await say(s.describe());
@@ -108,7 +108,7 @@ export function settingsStatus(s: Settings): SettingsStatus {
     models: Object.values(ALIASES),
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),
-    flows: s.flows(),
+    flows: s.flowsOn(),
     approval: s.approval(),
   };
 }

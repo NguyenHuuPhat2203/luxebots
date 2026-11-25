@@ -19,9 +19,9 @@ import { type CheckResult, checksFileIn, text as checksText, selfPass, signals }
 import { slug } from "./home.ts";
 import { Shadow, type ShadowWindow } from "./shadow.ts";
 import { endingLines, endingsText, Undo } from "./undo.ts";
-import type { AskMsg, ChangeBody, ChangeData, ChangeDiffBody } from "./wire.ts";
+import type { ChangeBody, ChangeData, ChangeDiffBody, SlipMsg } from "./wire.ts";
 
-/** Where the slips of a change go: `HumanChannel` is one. */
+/** Where the slips of a change go: `Humans` is one. */
 export interface Slips {
   slip(chat: string, kind: "change", key: string, text: string, data: ChangeData): void;
   settle(chat: string, key: string, approved: boolean | null): void;
@@ -57,7 +57,7 @@ export interface ChatChange {
 }
 
 /** What answering a change's slip did: the note to say, and the turn a Reject asks the developer for. */
-export interface Answered {
+export interface ChangeOutcome {
   note: string;
   redo?: string;
 }
@@ -182,7 +182,7 @@ export class Changes {
   }
 
   /** The slips waiting: the open changes whose turn is over. */
-  asks(): AskMsg[] {
+  slips(): SlipMsg[] {
     return [...this.open.values()].filter((e) => e.asked).map((e) => this.askOf(e));
   }
 
@@ -483,7 +483,7 @@ export class Changes {
         };
       }),
       held: [
-        ...(declared?.change_gate.held(files) ?? []),
+        ...(declared?.hold_rules.held(files) ?? []),
         ...seen.held,
         ...(edited !== null
           ? [`edits ${edited}: a check is a command, a person reads what it says first`]
@@ -507,7 +507,7 @@ export class Changes {
    * back and says what the developer is asked to do again (`redo`). Null: that slip is not up
    * (answered already, or its change is being added to).
    */
-  answer(chat: string, key: string, approved: boolean, reason: string): Answered | null {
+  answer(chat: string, key: string, approved: boolean, reason: string): ChangeOutcome | null {
     const e = this.open.get(chat);
     if (e === undefined || !e.asked || key !== changeKey(e.rec.id)) return null;
     const id = e.rec.id;
@@ -577,14 +577,14 @@ export class Changes {
     };
   }
 
-  private askOf(e: Entry): AskMsg {
+  private askOf(e: Entry): SlipMsg {
     const { text, data } = this.slipOf(e);
     return {
       type: "ask",
       kind: "change",
       key: changeKey(e.rec.id),
-      feature_id: e.rec.chat,
-      gate: "change",
+      channel: e.rec.chat,
+      gate: null,
       task_id: null,
       text,
       data,

@@ -33,7 +33,7 @@ function browser(opened: string[], extra = "code=x") {
   };
 }
 
-test("google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_refreshes_it", async () => {
+test("test_google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_refreshes_it", async () => {
   const file = path.join(tmpDir(), "gmail.token");
   const claims = Buffer.from(JSON.stringify({ email: "me@gmail.com" })).toString("base64url");
   const sent: [string, string][] = [];
@@ -93,7 +93,7 @@ test("google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_r
   assert.equal(new URLSearchParams(sent[2]?.[1]).get("refresh_token"), "rt1");
 });
 
-test("google_auth_without_the_gmail_permission_is_refused_and_writes_no_token", async () => {
+test("test_google_auth_without_the_gmail_permission_is_refused_and_writes_no_token", async () => {
   const file = path.join(tmpDir(), "gmail.token");
   const http = (async () =>
     new Response(
@@ -114,7 +114,7 @@ test("google_auth_without_the_gmail_permission_is_refused_and_writes_no_token", 
   assert.ok(!existsSync(file));
 });
 
-test("google_auth_with_a_refused_redirect_says_the_error", async () => {
+test("test_google_auth_with_a_refused_redirect_says_the_error", async () => {
   const auth = new GoogleAuth(
     path.join(tmpDir(), "t"),
     "c",
@@ -125,7 +125,7 @@ test("google_auth_with_a_refused_redirect_says_the_error", async () => {
   await assert.rejects(auth.login(), new GoogleError("not signed in to Google: access_denied"));
 });
 
-test("google_auth_says_the_error_description_of_a_refused_token_call_before_the_error", async () => {
+test("test_google_auth_says_the_error_description_of_a_refused_token_call_before_the_error", async () => {
   const http = (async () =>
     new Response(
       JSON.stringify({ error: "invalid_grant", error_description: "Bad Request" }),
@@ -138,7 +138,7 @@ test("google_auth_says_the_error_description_of_a_refused_token_call_before_the_
   await assert.rejects(auth2.login(), new GoogleError("not signed in to Google: invalid_client"));
 });
 
-test("google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_no_token", async () => {
+test("test_google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_no_token", async () => {
   const none = new GoogleAuth(path.join(tmpDir(), "none"), "c", "s");
   await assert.rejects(
     none.token(),
@@ -160,7 +160,7 @@ test("google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_no_tok
   await assert.rejects(auth.token(), /not signed in to Google/);
 });
 
-test("google_get_sends_the_token_and_reads_the_json", async () => {
+test("test_google_get_sends_the_token_and_reads_the_json", async () => {
   let auth = "";
   await withFetch(
     (async (_url: string, init: RequestInit) => {
@@ -174,7 +174,7 @@ test("google_get_sends_the_token_and_reads_the_json", async () => {
   assert.equal(auth, "Bearer tok");
 });
 
-test("google_get_says_a_network_error_a_refused_sign_in_and_what_google_answered", async () => {
+test("test_google_get_says_a_network_error_a_refused_sign_in_and_what_google_answered", async () => {
   const stub = (res: () => Response) => (async () => res()) as unknown as typeof fetch;
   await withFetch(
     (async () => {

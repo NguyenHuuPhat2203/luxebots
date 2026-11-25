@@ -1,4 +1,4 @@
-/** One repository the agents work in: its event log, sessions, lobby, and the channel its UI listens on. */
+/** One repository the agents work in: its event log, sessions, lobby, and the channels its UIs listen on. */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,8 +16,8 @@ import { gateKey } from "../flow.ts";
 import { home, memoryDir, projectDir } from "../home.ts";
 import type { Inbox } from "../inbox.ts";
 import { Lobby, type SayOptions } from "../lobby.ts";
-import { Graph } from "../memory.ts";
-import { HumanChannel, type SlipKind } from "../orchestrator/ports.ts";
+import { Memory } from "../memory.ts";
+import { type ChatSlipKind, Humans } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
 import {
   type Event,
@@ -43,7 +43,7 @@ import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
-import { contextCommands, type Steer } from "./commands/session.ts";
+import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { LIVE } from "./lines.ts";
 
@@ -51,13 +51,14 @@ import { LIVE } from "./lines.ts";
 const JOB_KEPT_S = 60;
 
 /**
- * A project's channel to its humans, and the only one: what the orchestrator, the lobby and the
- * contexts say goes to every subscriber (the stream of the web UI and the terminal chat, the chat
- * apps, the editor endpoint), and everything but the live messages is also kept in the UI log
- * (with its row id) so a UI can reload. A new surface subscribes; it is not a second channel.
+ * A project's channels, all of them, and the only way to its humans: what the orchestrator, the
+ * lobby and the contexts say goes to every subscriber (the stream of the web UI and the terminal
+ * chat, the chat apps, the editor endpoint), each message naming its channel (a feature's id or a
+ * chat's), and everything but the live messages is also kept in the UI log (with its row id) so
+ * a UI can reload. A new surface subscribes; there is no second `Channels`.
  * No consumer reads a message's text for meaning: what happened is in fields.
  */
-export class ProjectHumanChannel extends HumanChannel {
+export class Channels extends Humans {
   private readonly log: UiLog | null;
   private readonly subs = new Set<Queue<ChannelMsg>>();
   /** feature/job -> its latest message: running, or ended within `JOB_KEPT_S` */
@@ -73,7 +74,7 @@ export class ProjectHumanChannel extends HumanChannel {
       LIVE.includes(msg.type) ||
       (msg.type === "trace" && msg.kind === "delta") ||
       (msg.type === "ask" && msg.kind === "tool"); // a tool call waits only in this run
-    if (this.log && keep && !live) msg.id = this.log.append(msg.feature_id, msg);
+    if (this.log && keep && !live) msg.id = this.log.append(msg.channel, msg);
     for (const q of this.subs) q.put(msg);
   }
 
@@ -88,19 +89,24 @@ export class ProjectHumanChannel extends HumanChannel {
   }
 
   /** A note that the web UI's bell lists too: `at` marks a message as a notification. */
-  note(feature_id: string, text: string): void {
-    this.push({ type: "notify", feature_id, text, at: unixNow() });
+  alert(channel: string, text: string): void {
+    this.push({ type: "notify", channel, text, at: unixNow() });
   }
 
   /**
-   * What a human typed in `chat`, as the log keeps it (`at`: when, default now). `told`: the
-   * chat's developer was at work and reads it at its next step instead of a new turn. `images`:
-   * how many it carried (kept only above 0). `client`: the id its sender gave it, if any.
+   * What a human typed in `chat`, as the log keeps it. `told`: the chat's developer was at work
+   * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: how
+   * many it carried (kept only above 0). `client`: the id its sender gave it, if any.
    */
-  human(chat: string, text: string, told: boolean, at = unixNow(), images = 0, client = ""): void {
+  human(
+    chat: string,
+    text: string,
+    opts: { told?: boolean; at?: number; images?: number; client?: string } = {},
+  ): void {
+    const { told = false, at = unixNow(), images = 0, client = "" } = opts;
     this.push({
       type: "human",
-      feature_id: chat,
+      channel: chat,
       text,
       at,
       ...(told ? { told: true } : {}),
@@ -116,7 +122,7 @@ export class ProjectHumanChannel extends HumanChannel {
   state(f: Feature, e: Event, chat: string | null): void {
     this.push({
       type: "state",
-      feature_id: f.id,
+      channel: f.id,
       state: String(f.state),
       cost_usd: f.cost_usd,
       chat,
@@ -126,8 +132,9 @@ export class ProjectHumanChannel extends HumanChannel {
       const task_id = answered.task_id ?? null;
       this.push({
         type: "decision",
+        kind: "gate",
         key: gateKey(answered.gate, task_id),
-        feature_id: f.id,
+        channel: f.id,
         gate: answered.gate,
         task_id,
         approved: e.kind === EventKind.APPROVED,
@@ -147,7 +154,7 @@ export class ProjectHumanChannel extends HumanChannel {
       type: "ask",
       kind: "gate",
       key,
-      feature_id,
+      channel: feature_id,
       gate: String(gate),
       text,
       task_id,
@@ -156,47 +163,54 @@ export class ProjectHumanChannel extends HumanChannel {
   }
 
   /** A change or a tool call waits in `chat` (the editor's picker, a card, a slip in a chat app). */
-  override slip(chat: string, kind: SlipKind, key: string, text: string, data: Json | null): void {
+  override slip(
+    chat: string,
+    kind: ChatSlipKind,
+    key: string,
+    text: string,
+    data: Json | null,
+  ): void {
     // The log keeps one copy of a slip's content: the same slip put up again (a turn that left
     // the change as it was, a restart) reaches the live surfaces, which replace it by `key`, but
     // is not logged twice. ponytail: `lastAsk` scans the chat's log; index asks if logs get big.
-    const last = kind === "tool" ? null : (this.log?.lastAsk(chat, key) ?? null);
+    const last = kind === "tool" ? null : (this.log?.lastSlip(chat, key) ?? null);
     const again =
       last !== null &&
       last.text === text &&
       JSON.stringify(last.data ?? null) === JSON.stringify(data);
     this.push(
-      { type: "ask", kind, key, feature_id: chat, gate: kind, text, task_id: null, data },
+      { type: "ask", kind, key, channel: chat, gate: null, text, task_id: null, data },
       !again,
     );
   }
 
-  /** The slip `key` of `chat` is over; null: it went away unanswered. */
+  /** The slip `key` of `chat` (a change or a tool call) is over; null: it went away unanswered. */
   override settle(chat: string, key: string, approved: boolean | null): void {
     this.push({
       type: "decision",
+      kind: key.startsWith("tool:") ? "tool" : "change",
       key,
-      feature_id: chat,
-      gate: key.slice(0, key.indexOf(":")),
+      channel: chat,
+      gate: null,
       task_id: null,
       approved: approved === true,
       ...(approved === null ? { withdrawn: true as const } : {}),
     });
   }
 
-  override async notify(feature_id: string, text: string): Promise<void> {
-    this.push({ type: "notify", feature_id, text });
+  override async notify(channel: string, text: string): Promise<void> {
+    this.push({ type: "notify", channel, text });
   }
 
-  trace(feature_id: string, role: string, event: TraceEvent): void {
-    this.push({ type: "trace", feature_id, role, ...event, at: unixNow() });
+  trace(channel: string, role: string, event: TraceEvent): void {
+    this.push({ type: "trace", channel, role, ...event, at: unixNow() });
   }
 
   /** A chat's turn started or ended; live, so no log keeps it. */
   turn(chat: string, running: boolean, ended?: "done" | "stopped" | "failed"): void {
     this.push({
       type: "turn",
-      feature_id: chat,
+      channel: chat,
       running,
       ...(ended === undefined ? {} : { ended }),
     });
@@ -204,14 +218,14 @@ export class ProjectHumanChannel extends HumanChannel {
 
   /** The chat's developer read the message `id` it was told; live, so no log keeps it. */
   override delivered(chat: string, id: string): void {
-    this.push({ type: "delivered", feature_id: chat, client: id });
+    this.push({ type: "delivered", channel: chat, client: id });
   }
 
   /** A job's latest word, to every subscriber and the list of `jobs`; live, so no log keeps it. */
-  override job(feature_id: string, job: JobUpdate): void {
-    const msg: JobMsg = { type: "job", feature_id, ...job };
+  override job(channel: string, job: JobUpdate): void {
+    const msg: JobMsg = { type: "job", channel, ...job };
     this.jobs(); // forgets the old ones
-    this.latest.set(`${feature_id}/${job.job}`, msg);
+    this.latest.set(`${channel}/${job.job}`, msg);
     this.push(msg);
   }
 
@@ -226,7 +240,7 @@ export class ProjectHumanChannel extends HumanChannel {
 }
 
 /**
- * One repository the agents work in, with its own event log, sessions and lobby.
+ * One repository the agents work in, with its own feature events, UI log, sessions and lobby.
  * The CLI builds the default one (`workspaces/`); the editor endpoint builds more on demand,
  * keyed by the workspace the editor reports (VS Code's `Current working directory`). On a
  * company server it is one user's (`user`) and the repository is not here: `workspace` =
@@ -243,15 +257,15 @@ export interface Project {
   readonly log: UiLog;
   /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
   readonly changes: Changes;
-  readonly channel: ProjectHumanChannel;
+  readonly channels: Channels;
   readonly user: string;
   readonly workspace: string;
   readonly retro: Retro;
   readonly routines: Routines | null;
   /** The follow-ups waiting for each chat's turn to end. */
   readonly queue: FollowUpQueue;
-  /** What the project's agents remember; null: nothing. */
-  readonly memory: Graph | null;
+  /** What the project's agents remember. */
+  readonly memory: Memory;
   /** The model each role runs on (`/settings`). */
   readonly settings: Settings;
   /** The custom agents of the roster folder. */
@@ -263,7 +277,7 @@ export interface Project {
 }
 
 /** A company server's project: where its log and sessions go, whose it is, and the workspace as that user's editor names it. */
-export interface State {
+export interface UserWorkspace {
   readonly dir: string;
   readonly user: string;
   readonly workspace: string;
@@ -285,23 +299,29 @@ export interface Shared {
   readonly nothing: Toolkit | null;
 }
 
+/** What `steer` did with the words: the running turn took them, or they started `turn`. */
+export type Steered = { told: true } | { told: false; turn: Handle<void> };
+
 /**
  * The human's words for the chat's developer, as the log keeps them: told to the running turn
- * (it reads them at its next step, and the channel says `delivered` with `id` then), else a
- * turn of their own (`opts` as `Lobby.say` takes them). Returns that turn's handle, or null
- * when they were told to the running one.
+ * (it reads them at its next step, and the channels say `delivered` with `id` then), else a
+ * turn of their own (`opts` as `Lobby.say` takes them), which sets a paused follow-up queue
+ * going again.
  */
 export function steer(
-  p: Pick<Project, "lobby" | "channel">,
+  p: Pick<Project, "lobby" | "channels" | "queue">,
   chat: string,
   text: string,
   opts: SayOptions & { id?: string } = {},
-): Handle<void> | null {
+): Steered {
   const { id = randomUUID(), ...say } = opts;
   const images = opts.images ?? [];
   const told = p.lobby.tell(chat, text, { id, images });
-  p.channel.human(chat, text, told, undefined, images.length, id);
-  return told ? null : p.lobby.say(text, { ...say, chat });
+  p.channels.human(chat, text, { told, images: images.length, client: id });
+  if (told) return { told };
+  const turn = p.lobby.say(text, { ...say, chat });
+  p.queue.resume(chat);
+  return { told, turn };
 }
 
 /**
@@ -312,10 +332,10 @@ function commandsOf(
   p: Omit<Project, "commands">,
   shared: Shared,
   remote: boolean,
-  flowsOn: () => Promise<void>,
+  onFlowsOn: () => Promise<void>,
 ): Commands {
   const apps = [...shared.apps.keys()];
-  const reset = (fid: string): void => p.channel.push({ type: "reset", feature_id: fid });
+  const reset = (fid: string): void => p.channels.push({ type: "reset", channel: fid });
   /** With a `signal` the call waits for `turn` (the editor's response stays open for it) and stops it with the signal; without, the turn runs on after the command returns. */
   const watch = async (turn: Handle<void>, signal?: AbortSignal): Promise<void> => {
     if (signal === undefined) return;
@@ -328,14 +348,14 @@ function commandsOf(
   };
   const develop: Develop = (chat, text, kit, signal) =>
     watch(p.lobby.develop(text, { chat, kit }), signal);
-  const steering: Steer = async (chat, text, kit, signal) => {
-    const turn = steer(p, chat, text, { kit });
-    if (turn !== null) await watch(turn, signal);
+  const steering: SteerFn = async (chat, text, kit, signal) => {
+    const done = steer(p, chat, text, { kit });
+    if (!done.told) await watch(done.turn, signal);
   };
   return new Commands(
     [
       authCommands(shared.auth),
-      setupCommands(p.settings, p.roster, flowsOn),
+      setupCommands(p.settings, p.roster, onFlowsOn),
       contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
@@ -344,44 +364,55 @@ function commandsOf(
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
       appCommands(shared.apps),
     ],
-    (chat, text) => p.channel.notify(chat, text),
+    (chat, text) => p.channels.notify(chat, text),
     shared.apps,
   );
 }
 /**
- * `state` = a company server's project: where its log and sessions go (default:
- * `projectDir(repo)`) and whose it is (see `Project`).
+ * The one SQLite file of a project. Three stores keep their own tables in it and none reads
+ * another's: the orchestrator's feature events (`EventStore`: `events`), what humans saw
+ * (`UiLog`: `log`) and the chats' changes (`Changes`). It keeps its first name, from when it
+ * held the events alone: `Projects.current` reads its date, and an older build opens it.
+ */
+const STATE_DB = "events.db";
+
+/**
+ * `owner` = a company server's project: where its state goes (default: `projectDir(repo)`)
+ * and whose it is (see `Project`); null: a personal install's. `onFlowsOn`: called when
+ * `/settings flows on` turns the gated flow on (the work the switch froze is picked up).
  */
 export function buildProject(
   repo: string,
   brain: Brain,
-  state: State | null,
+  owner: UserWorkspace | null,
   shared: Shared,
-  flowsOn: () => Promise<void>,
+  onFlowsOn: () => Promise<void>,
 ): Project {
-  const project = state?.dir ?? projectDir(repo);
+  const remote = owner !== null;
+  const project = owner?.dir ?? projectDir(repo);
+  const db = path.join(project, STATE_DB);
   mkdirSync(project, { recursive: true });
-  const marker = state ? state.workspace : resolveReal(repo);
+  const marker = owner ? owner.workspace : resolveReal(repo);
   writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
   const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
-  const log = new UiLog(path.join(project, "events.db"));
-  const channel = new ProjectHumanChannel(log);
+  const log = new UiLog(db);
+  const channels = new Channels(log);
   const background = new Background();
   const links = new Links(path.join(project, "links.json"));
-  const memory = new Graph(path.join(project, "memory.db"), state ? null : repo, memoryDir(repo));
+  const memory = new Memory(path.join(project, "memory.db"), remote ? null : repo, memoryDir(repo));
   const settings = new Settings(path.join(home(), "settings.json"));
   const roster = new Roster();
   const orch = new Orchestrator(
-    new EventStore(path.join(project, "events.db")),
+    new EventStore(db),
     brain,
     sessions,
-    channel,
+    channels,
     Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
     {
-      shots: state ? null : path.join(project, "shots"),
-      onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
-      onState: (f, e) => channel.state(f, e, links.chat(f.id)),
-      pinned: state !== null, // a company server's project
+      shots: remote ? null : path.join(project, "shots"),
+      onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
+      onState: (f, e) => channels.state(f, e, links.chat(f.id)),
+      remote,
       settings,
       roster,
       background,
@@ -390,10 +421,10 @@ export function buildProject(
       editorKit: shared.editorKit,
     },
   );
-  if (state) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
-  const changes = new Changes(path.join(project, "events.db"), project, repo, channel);
-  const approvals = new Approvals(channel);
-  const lobby = new Lobby(orch, brain, sessions, channel, background, {
+  if (remote) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
+  const changes = new Changes(db, project, repo, channels);
+  const approvals = new Approvals(channels);
+  const lobby = new Lobby(orch, brain, sessions, channels, background, {
     settings,
     changes,
     approvals,
@@ -401,9 +432,9 @@ export function buildProject(
     memory,
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
-    onTrace: (fid, role, ev) => channel.trace(fid, role, ev),
+    onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
     onTurn: (chat, running, ended) => {
-      channel.turn(chat, running, ended);
+      channels.turn(chat, running, ended);
       if (ended !== undefined) queue.ended(chat, ended); // after the `turn` message: the card it sends is a new turn
     },
     said: (chat) => log.said(chat),
@@ -411,25 +442,25 @@ export function buildProject(
   const queue = new FollowUpQueue(path.join(project, "queue.json"), {
     busy: (chat) => lobby.running(chat),
     send: (chat, item) => {
-      channel.human(chat, item.text, false, undefined, item.images.length, item.id);
+      channels.human(chat, item.text, { images: item.images.length, client: item.id });
       lobby.say(item.text, {
         chat,
         model: item.model,
         effort: item.effort,
         kit: shared.nothing,
         images: item.images,
-        follow: true,
+        followUp: true,
       });
     },
-    changed: (chat) => channel.push({ type: "queue", feature_id: chat, ...queue.view(chat) }),
+    changed: (chat) => channels.push({ type: "queue", channel: chat, ...queue.view(chat) }),
   });
-  const context = new Context(sessions, log, brain, channel, background, repo, approvals);
-  const routines = state
+  const context = new Context(sessions, log, brain, channels, background, repo, approvals);
+  const routines = remote
     ? null
     : new Routines(path.join(project, "routines.json"), repo, brain, orch, {
         memory,
         links,
-        notify: (text) => channel.note(ROUTINES_CHAT, text),
+        notify: (text) => channels.alert(ROUTINES_CHAT, text),
       });
   const retro = new Retro(orch, brain, repo, changes);
   const built = {
@@ -439,9 +470,9 @@ export function buildProject(
     lobby,
     context,
     log,
-    channel,
-    user: state?.user ?? "",
-    workspace: state?.workspace ?? "",
+    channels,
+    user: owner?.user ?? "",
+    workspace: owner?.workspace ?? "",
     retro,
     changes,
     routines,
@@ -451,5 +482,5 @@ export function buildProject(
     roster,
     links,
   };
-  return { ...built, commands: commandsOf(built, shared, state !== null, flowsOn) };
+  return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
 }

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trạng thái nằm ở tệp nào · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1280px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Tree · luxebots</p>
+    <h1>Trạng thái nằm ở tệp nào</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 1260" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="state-on-disk-title state-on-disk-desc">
+        <title id="state-on-disk-title">Tệp nào giữ trạng thái nào, và module nào ghi nó</title>
+        <desc id="state-on-disk-desc">Thư mục home của luxebots giữ các tệp dùng chung cả home và một thư mục cho mỗi project, trong đó events.db là tệp chung của nhật ký sự kiện, nhật ký giao diện và các thay đổi của chat; hai tệp còn lại nằm trong chính repo của project.</desc>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Zone: what lives in the repo itself, outside <home> -->
+        <rect x="216" y="1000" width="648" height="164" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="224" y="1004" width="632" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="540" y="1016" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Nằm trong repo của project, ngoài &lt;home&gt;</text>
+
+        <!-- Connectors (before the boxes): parent right edge, bus, child left edge -->
+        <path d="M172,506 H188 Q196,506 196,498 V262 Q196,254 204,254 H232" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M172,518 H208 Q216,518 216,526 V762 Q216,770 224,770 H232" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,230 H456 Q464,230 464,222 V86 Q464,78 472,78 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,242 H472 Q480,242 480,234 V174 Q480,166 488,166 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,254 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,266 H472 Q480,266 480,274 V334 Q480,342 488,342 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,278 H456 Q464,278 464,286 V438 Q464,446 472,446 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,746 H456 Q464,746 464,738 V556 Q464,548 472,548 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,758 H472 Q480,758 480,750 V660 Q480,652 488,652 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,770 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,782 H472 Q480,782 480,790 V836 Q480,844 488,844 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,794 H456 Q464,794 464,802 V926 Q464,934 472,934 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,1088 H472 Q480,1088 480,1080 V1072 Q480,1064 488,1064 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <path d="M432,1100 H472 Q480,1100 480,1108 V1116 Q480,1124 488,1124 H520" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        
+        <!-- Root: <home> -->
+        <rect x="32" y="480" width="140" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="480" width="140" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="33" y1="540" x2="171" y2="540" stroke="#4f5d75" stroke-width="1"/>
+        <text x="102" y="504" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">&lt;home&gt;</text>
+        <text x="102" y="520" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">&lt;install&gt;/.luxebots</text>
+        <text x="102" y="532" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">LUXEBOTS_HOME</text>
+        
+        <!-- Level 2 -->
+        <rect x="232" y="220" width="200" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="232" y="220" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="233" y1="288" x2="431" y2="288" stroke="#4f5d75" stroke-width="1"/>
+        <text x="332" y="250" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cả home</text>
+        <text x="332" y="266" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ngay dưới &lt;home&gt;/</text>
+        <rect x="232" y="736" width="200" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="232" y="736" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="233" y1="804" x2="431" y2="804" stroke="#4f5d75" stroke-width="1"/>
+        <text x="332" y="758" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">projects/&lt;slug&gt;/</text>
+        <text x="332" y="774" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">users/&lt;name&gt;/projects/&lt;slug&gt;/</text>
+        <text x="332" y="786" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/project.ts · home.ts</text>
+        <rect x="232" y="1060" width="200" height="68" rx="6" fill="#f5f5f5"/>
+        <rect x="232" y="1060" width="200" height="68" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="233" y1="1124" x2="431" y2="1124" stroke="#4f5d75" stroke-width="1"/>
+        <text x="332" y="1090" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">&lt;repo&gt;/</text>
+        <text x="332" y="1106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">thư mục của project</text>
+        
+        <!-- Leaves: files and the module that writes them -->
+        <rect x="520" y="40" width="320" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="40" width="320" height="76" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="112" x2="839" y2="112" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="62" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">claude/</text>
+        <text x="680" y="75" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">auth.ts</text>
+        <text x="680" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">anthropic_api_key</text>
+        <text x="680" y="105" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">auth.ts</text>
+        <rect x="520" y="128" width="320" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="128" width="320" height="76" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="200" x2="839" y2="200" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="150" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">settings.json</text>
+        <text x="680" y="163" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">settings.ts</text>
+        <text x="680" y="180" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">session_costs.json</text>
+        <text x="680" y="193" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts</text>
+        <rect x="520" y="216" width="320" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="216" width="320" height="76" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="288" x2="839" y2="288" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="238" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">server.json</text>
+        <text x="680" y="251" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/server_record.ts</text>
+        <text x="680" y="268" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">users.json</text>
+        <text x="680" y="281" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">users.ts</text>
+        <rect x="520" y="304" width="320" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="304" width="320" height="76" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="376" x2="839" y2="376" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="326" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">agents/&lt;name&gt;/</text>
+        <text x="680" y="339" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">roster.ts</text>
+        <text x="680" y="356" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">telegram.json · discord.json · slack.json</text>
+        <text x="680" y="369" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/chat_bridge.ts</text>
+        <rect x="520" y="392" width="320" height="108" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="392" width="320" height="108" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="496" x2="839" y2="496" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="414" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">inbox.json · inbox.db</text>
+        <text x="680" y="427" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">inbox.ts</text>
+        <text x="680" y="444" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">outlook.token · gmail.token</text>
+        <text x="680" y="457" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">oauth.ts</text>
+        <text x="680" y="474" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">inbox-mock/</text>
+        <text x="680" y="487" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mail_source.ts</text>
+        <rect x="520" y="524" width="320" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="524" width="320" height="48" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <line x1="521" y1="568" x2="839" y2="568" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="546" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">events.db</text>
+        <text x="680" y="559" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">uilog.ts · orchestrator/store.ts · changes.ts</text>
+        <rect x="520" y="584" width="320" height="136" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="584" width="320" height="136" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="716" x2="839" y2="716" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">sessions.json</text>
+        <text x="680" y="619" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sessions.ts</text>
+        <text x="680" y="636" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">links.json</text>
+        <text x="680" y="649" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">orchestrator/store.ts</text>
+        <text x="680" y="666" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">queue.json</text>
+        <text x="680" y="679" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">queue.ts</text>
+        <text x="680" y="696" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">routines.json</text>
+        <text x="680" y="709" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">routines.ts</text>
+        <rect x="520" y="732" width="320" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="732" width="320" height="76" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="804" x2="839" y2="804" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="754" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">memory.db</text>
+        <text x="680" y="767" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">memory.ts</text>
+        <text x="680" y="784" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">memory/</text>
+        <text x="680" y="797" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts · autoMemoryDirectory</text>
+        <rect x="520" y="820" width="320" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="820" width="320" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="864" x2="839" y2="864" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="842" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">repo.txt</text>
+        <text x="680" y="855" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/project.ts</text>
+        <rect x="520" y="880" width="320" height="108" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="880" width="320" height="108" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="984" x2="839" y2="984" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="902" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">undo/</text>
+        <text x="680" y="915" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">undo.ts</text>
+        <text x="680" y="932" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">shadow/</text>
+        <text x="680" y="945" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">shadow.ts</text>
+        <text x="680" y="962" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">shots/&lt;feature&gt;/</text>
+        <text x="680" y="975" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">browser.ts</text>
+        <rect x="520" y="1040" width="320" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="1040" width="320" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="1084" x2="839" y2="1084" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="1062" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">.luxebots/checks.toml</text>
+        <text x="680" y="1075" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">do người viết · checks.ts đọc</text>
+        <rect x="520" y="1100" width="320" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="520" y="1100" width="320" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="521" y1="1144" x2="839" y2="1144" stroke="#4f5d75" stroke-width="1"/>
+        <text x="680" y="1122" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">docs/features/{id}.md</text>
+        <text x="680" y="1135" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">orchestrator/service.ts · orchestrator/record.ts</text>
+        
+        <!-- Callouts -->
+        <text x="876" y="544" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">events.db: một tệp cho nhật ký sự kiện,</text>
+        <text x="876" y="564" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">nhật ký giao diện và các thay đổi của chat.</text>
+        <text x="876" y="780" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Máy chủ công ty không ghi shots/,</text>
+        <text x="876" y="800" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">routines.json hay hồ sơ trong repo.</text>
+
+        <!-- Legend -->
+        <line x1="32" y1="1196" x2="1248" y2="1196" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="1214" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+
+        <rect x="32" y="1228" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <line x1="33" y1="1235" x2="45" y2="1235" stroke="#4f5d75" stroke-width="1"/>
+        <text x="54" y="1237" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tệp chung của ba module</text>
+
+        <rect x="276" y="1228" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="277" y1="1235" x2="289" y2="1235" stroke="#4f5d75" stroke-width="1"/>
+        <text x="298" y="1237" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+
+        <line x1="476" y1="1233" x2="504" y2="1233" stroke="#4f5d75" stroke-width="1"/>
+        <text x="512" y="1237" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Thư mục chứa</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

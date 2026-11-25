@@ -5,7 +5,7 @@ import { OPENS } from "../web/src/types.ts";
 
 const w: When = { every: "daily", day: "mon", time: "09:30", n: "30", unit: "m" };
 
-test("Settings forms send the lines a person would type", () => {
+test("test_Settings_forms_send_the_lines_a_person_would_type", () => {
   assert.equal(settingsLine("review", "codex", "high"), "/settings review codex high");
   assert.equal(settingsLine("review", "opus", "default"), "/settings review opus");
   assert.equal(settingsLine("review", "default", "high"), "/settings review default");
@@ -23,7 +23,7 @@ test("Settings forms send the lines a person would type", () => {
   assert.equal(routineLine("report", w, "opus", ""), "/routine report daily 09:30 opus");
 });
 
-test("bare commands open their UI; only bare ones", () => {
+test("test_bare_commands_open_their_UI_only_bare_ones", () => {
   assert.deepEqual(
     [
       "/status",

@@ -5,9 +5,9 @@ import { test } from "node:test";
 import { DeveloperAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { Changes } from "../src/changes.ts";
-import { newBrainResult, newTask, Role, type Toolkit } from "../src/domain.ts";
+import { newAgentTask, newBrainResult, Role, type Toolkit } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -46,7 +46,7 @@ test("test_retro_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
   );
   const settings = new Settings(path.join(tmp, "settings.json"));
   settings.set("review", "opus");
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const store = new EventStore();
   for (const [fid, why] of [
@@ -71,7 +71,7 @@ test("test_retro_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
   const develop = async (chat: string, text: string, kit: Toolkit | null) => {
     await lobby.develop(text, { chat, kit }).promise;
   };
-  const changes = new Changes(":memory:", tmp, tmp, new FakeHumanChannel());
+  const changes = new Changes(":memory:", tmp, tmp, new FakeHumans());
   const retro = new Retro(orch, brain, tmp, changes);
   const cmds = new Commands([retroCommands(orch, retro, changes, null, develop)], say);
   const web = { ...WEB, chat: "web:1" };
@@ -113,7 +113,7 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
   const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
   const sessions = new InMemorySessionStore();
   const dev = new DeveloperAgent(brain, sessions, { skillsIn: tmp });
-  await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp }));
+  await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: tmp }));
   const [save] = brain.requests[0].functions;
   const skill = {
     name: "run-tests",
@@ -139,11 +139,11 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
     new EventStore(),
     asked,
     sessions,
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );
-  const lobby = new Lobby(orch, asked, sessions, new FakeHumanChannel(), orch.background, {
+  const lobby = new Lobby(orch, asked, sessions, new FakeHumans(), orch.background, {
     ...lobbyDeps(),
     cwd: tmp,
   });

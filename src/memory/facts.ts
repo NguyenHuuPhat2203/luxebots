@@ -1,8 +1,10 @@
 /**
  * The facts themselves: how one is written (`add`, the only INSERT), shown (`line`), closed,
- * retired and erased, and the retirements a feature's task asked for that wait for a gate. An
- * agent never deletes a fact: one that stops being true is closed with why and what replaced it,
- * so the history stays (only a human deletes).
+ * retired and erased, and the retirement requests a feature's task made that wait for a gate. A
+ * fact that was kept is never deleted by an agent: one that stops being true is retired with
+ * why and what replaced it, so the history stays (only a human deletes it). What an agent
+ * wrote that was never approved (a `pending` fact) was never kept: when the feature that wrote
+ * it forgets it, it is dropped (`close`).
  */
 import { ValueError } from "../compat.ts";
 import type { Entities } from "./entities.ts";
@@ -17,12 +19,16 @@ import {
   parts,
   type Source,
   STALE,
+  type Verdict,
   type Who,
 } from "./model.ts";
 import type { Store } from "./store.ts";
 
-/** A retirement a feature's task asked for, kept in `fact.retiring`. */
-interface Ask {
+/** `RetireRequest.feature` once no feature owns the request any more: it is the human's now. */
+const HUMAN_OWNED = "";
+
+/** A request to retire a fact, made by a feature's task and kept in `fact.retiring` until a gate or a human settles it. */
+interface RetireRequest {
   feature: string;
   task: string | null;
   why: string;
@@ -31,11 +37,11 @@ interface Ask {
   at: number;
 }
 
-/** A retirement asked for, with the fact it would close. */
-export interface Waiting {
+/** A retirement request, with the fact it would retire. */
+export interface Requested {
   fact: number;
   text: string;
-  ask: Ask;
+  request: RetireRequest;
 }
 
 /** A fact to write: what `add` stores of it (a column it leaves out takes its default). */
@@ -52,6 +58,7 @@ interface NewFact {
   chat?: string;
   at: number;
   state: FactState;
+  verdict?: Verdict;
   confirmed: boolean;
 }
 
@@ -72,8 +79,8 @@ type LineRec = Pick<
 >;
 
 /** The retirement kept in a `retiring` cell. */
-function askOf(raw: string): Ask {
-  return JSON.parse(raw) as Ask;
+function requestOf(raw: string): RetireRequest {
+  return JSON.parse(raw) as RetireRequest;
 }
 
 function forgot(fact: number): Outcome {
@@ -100,7 +107,8 @@ export class Facts {
   add(rec: NewFact, about: ReadonlyMap<string, number | null>): number | null {
     const cur = this.store.run(
       "INSERT INTO fact(key, text, kind, source, quote, role, feature, task, chat, at, state, " +
-        "confirmed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING",
+        "verdict, confirmed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(key) DO NOTHING",
       rec.key ?? null,
       rec.text,
       rec.kind,
@@ -112,6 +120,7 @@ export class Facts {
       rec.chat ?? "",
       rec.at,
       rec.state,
+      rec.verdict ?? null,
       rec.confirmed ? 1 : 0,
     );
     if (cur.changes === 0) return null;
@@ -140,8 +149,8 @@ export class Facts {
       .state;
   }
 
-  /** Whether the fact is kept: neither waiting for a gate nor retired. */
-  alive(fact: number): boolean {
+  /** Whether the fact is kept (the `kept` state): neither waiting for a gate nor retired. */
+  isKept(fact: number): boolean {
     return (
       this.store.get<Pick<FactRec, "state">>("SELECT state FROM fact WHERE id = ?", fact)?.state ===
       "kept"
@@ -157,7 +166,7 @@ export class Facts {
     return (
       row !== undefined &&
       (row.state === "kept" ||
-        (row.state === "pending" && who.feature !== "" && row.feature === who.feature) ||
+        (row.state === "pending" && !who.inLobby() && row.feature === who.feature) ||
         (row.state === "retired" && withRetired))
     );
   }
@@ -199,14 +208,14 @@ export class Facts {
     );
     if (
       row === undefined ||
-      (row.state === "pending" && !(who.feature && row.feature === who.feature))
+      (row.state === "pending" && !(!who.inLobby() && row.feature === who.feature))
     ) {
       throw new ValueError(`no fact #${fact}`);
     }
     if (row.state === "retired") throw new ValueError(`#${fact} is already retired`);
     if (row.retiring !== null) {
-      const other = askOf(row.retiring).feature;
-      if (other === "" && who.pending) {
+      const other = requestOf(row.retiring).feature;
+      if (other === HUMAN_OWNED && who.gated) {
         throw new ValueError(`#${fact} is already waiting for the human to retire it`);
       }
       if (other && other !== who.feature) {
@@ -215,7 +224,7 @@ export class Facts {
     }
   }
 
-  /** Retire a fact now, or ask to at the next gate; a feature's own unapproved fact was never kept, so it is simply dropped. */
+  /** Retire a fact now, or ask to at the next gate; a feature's own unapproved fact was never kept, so it is dropped (erased), not retired. */
   close(who: Who, fact: number, why: string, replacedBy: number | null, at: number): Outcome {
     if (why.length > MAX_TEXT) throw new ValueError(`why is at most ${MAX_TEXT} characters`);
     const row = this.store.get<Pick<FactRec, "state" | "feature">>(
@@ -227,8 +236,8 @@ export class Facts {
       this.erase(fact);
       return forgot(fact);
     }
-    if (who.pending) {
-      const ask: Ask = {
+    if (who.gated) {
+      const request: RetireRequest = {
         feature: who.feature,
         task: who.task,
         why,
@@ -236,7 +245,7 @@ export class Facts {
         replaced_by: replacedBy,
         at,
       };
-      this.store.run("UPDATE fact SET retiring = ? WHERE id = ?", JSON.stringify(ask), fact);
+      this.store.run("UPDATE fact SET retiring = ? WHERE id = ?", JSON.stringify(request), fact);
       return {
         id: fact,
         done: false,
@@ -297,12 +306,12 @@ export class Facts {
       this.erase(fact); // never kept: nothing to keep as history
       return forgot(fact);
     }
-    const replaced = row.retiring !== null ? (askOf(row.retiring).replaced_by ?? null) : null;
+    const replaced = row.retiring !== null ? (requestOf(row.retiring).replaced_by ?? null) : null;
     this.retireByHuman(fact, reason, replaced);
     return forgot(fact);
   }
 
-  /** Add one to the reads of these facts. */
+  /** Add one to the reads of these facts and stamp when they were read (a write). */
   markUsed(facts: readonly number[]): void {
     this.store.tx(() => {
       for (const f of facts) {
@@ -311,47 +320,47 @@ export class Facts {
     });
   }
 
-  /** Every retirement asked for, oldest fact first. */
-  private allAsks(): Waiting[] {
-    const out: Waiting[] = [];
+  /** Every retirement request, oldest fact first. */
+  private allRetireRequests(): Requested[] {
+    const out: Requested[] = [];
     for (const f of this.store.all<Pick<FactRec, "id" | "text"> & { retiring: string }>(
       "SELECT id, text, retiring FROM fact WHERE retiring IS NOT NULL ORDER BY id",
     )) {
-      out.push({ fact: f.id, text: f.text, ask: askOf(f.retiring) });
+      out.push({ fact: f.id, text: f.text, request: requestOf(f.retiring) });
     }
     return out;
   }
 
-  /** The retirements a feature's task asked for, and those it asked for outside any task (they go with its next gate). */
-  asks(fid: string, task: string | null): Waiting[] {
-    return this.allAsks().filter(
-      ({ ask }) => ask.feature === fid && (ask.task === task || ask.task === null),
+  /** The retirement requests a feature's task made, and those it made outside any task (they go with its next gate). */
+  retireRequests(fid: string, task: string | null): Requested[] {
+    return this.allRetireRequests().filter(
+      ({ request }) => request.feature === fid && (request.task === task || request.task === null),
     );
   }
 
-  /** The retirements no feature owns any more (its gate passed on its own), which only a human can settle. */
-  unowned(): Waiting[] {
-    return this.allAsks().filter(({ ask }) => ask.feature === "");
+  /** The retirement requests no feature owns any more (its gate passed on its own), which only a human can settle. */
+  unowned(): Requested[] {
+    return this.allRetireRequests().filter(({ request }) => request.feature === HUMAN_OWNED);
   }
 
-  /** A gate passed on its own: the human, not the feature, now owns the retirement. */
-  releaseAsk({ fact, ask }: Waiting): void {
+  /** A gate passed on its own: the human, not the feature, now owns the request. */
+  releaseRequest({ fact, request }: Requested): void {
     this.store.run(
       "UPDATE fact SET retiring = ? WHERE id = ?",
-      JSON.stringify({ ...ask, feature: "" }),
+      JSON.stringify({ ...request, feature: HUMAN_OWNED }),
       fact,
     );
   }
 
-  /** Forget every retirement a discarded feature asked for. */
-  clearAsks(fid: string): void {
+  /** Forget every retirement request a discarded feature made. */
+  clearRequests(fid: string): void {
     this.store.run(
       "UPDATE fact SET retiring = NULL WHERE json_extract(retiring, '$.feature') = ?",
       fid,
     );
   }
 
-  /** The human declines a waiting retirement: the fact stays. False when none was waiting. */
+  /** The human declines a retirement request: the fact stays. False when there was none. */
   keep(fact: number): boolean {
     const cur = this.store.run(
       "UPDATE fact SET retiring = NULL WHERE id = ? AND retiring IS NOT NULL",

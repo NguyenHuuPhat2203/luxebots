@@ -52,7 +52,7 @@ const turn = (
   ended?: "done" | "stopped" | "failed",
 ): ChannelMsg => ({
   type: "turn",
-  feature_id: chat,
+  channel: chat,
   running,
   ended,
 });
@@ -65,12 +65,12 @@ const chat = (id: string, running: boolean): Chat => ({
   running,
 });
 const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
-  ({ type: "trace", feature_id: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
+  ({ type: "trace", channel: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
 
 test("test_turn_messages_mark_a_chat_running_and_keep_how_its_last_turn_ended", () => {
   let t = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
   assert.deepEqual([...t.running], ["a", "b"]);
-  t = applyTurns(t, [turn("a", false, "stopped"), { type: "human", feature_id: "a", text: "x" }]);
+  t = applyTurns(t, [turn("a", false, "stopped"), { type: "human", channel: "a", text: "x" }]);
   assert.deepEqual([...t.running], ["b"]);
   assert.deepEqual(t.ended.a, { ended: "stopped", n: 1 });
   t = applyTurns(t, [turn("a", true), turn("a", false)]); // no `ended` is a turn that was done
@@ -111,7 +111,7 @@ test("test_an_unseen_end_takes_the_steers_like_a_failure", () => {
 
 test("test_a_queue_list_that_started_before_a_queue_message_keeps_that_chats_view", () => {
   const view = (text: string): QueueView => ({
-    follow: [{ id: text, text, images: 0 }],
+    cards: [{ id: text, text, images: 0 }],
     paused: null,
   });
   const fresh = { a: view("old-a"), b: view("old-b"), c: view("c") };
@@ -122,7 +122,7 @@ test("test_a_queue_list_that_started_before_a_queue_message_keeps_that_chats_vie
 });
 
 test("test_the_lines_sent_in_a_chat_oldest_first_without_a_line_twice_in_a_row", () => {
-  const h = (feature_id: string, text: string): ChannelMsg => ({ type: "human", feature_id, text });
+  const h = (channel: string, text: string): ChannelMsg => ({ type: "human", channel, text });
   const msgs = [
     h("a", "one"),
     h("b", "other"),
@@ -135,7 +135,7 @@ test("test_the_lines_sent_in_a_chat_oldest_first_without_a_line_twice_in_a_row",
   assert.deepEqual(sentLines(msgs, "a", 2), ["two", "one"]);
   const pics: ChannelMsg[] = [
     h("a", "one"),
-    { type: "human", feature_id: "a", text: "", images: 2 },
+    { type: "human", channel: "a", text: "", images: 2 },
     h("a", "two"),
   ];
   assert.deepEqual(sentLines(pics, "a"), ["one", "two"]); // a line of images only has no words to bring back
@@ -151,7 +151,7 @@ test("test_the_latest_top_level_todo_list_and_when_the_panel_shows", () => {
     use(list("pending")),
     use(list("completed", "in_progress", "pending", "weird")),
     use(list("completed"), { parent: "agent" }), // a subagent's: not the chat's
-    use(list("completed"), { feature_id: "other" }),
+    use(list("completed"), { channel: "other" }),
     trace("tool_use", { tool: "Read" }),
   ];
   const todos = latestTodos(msgs, "");
@@ -185,7 +185,7 @@ test("test_context_comes_from_the_latest_developer_result_with_its_window", () =
     res({ context_tokens: 84_200, context_window: 200_000 }),
     res({ context_tokens: 5 }, { role: "quality-assurance" }),
     res({ context_tokens: 7 }, { parent: "x" }),
-    res({ context_tokens: 9 }, { feature_id: "other" }),
+    res({ context_tokens: 9 }, { channel: "other" }),
     res({ cost_usd: 1 }),
   ];
   const c = contextOf(msgs, "");
@@ -329,7 +329,7 @@ test("test_esc_gives_back_the_steers_of_back_with_their_images_then_every_follow
 test("test_the_tab_shows_the_servers_follow_ups_and_pause_with_its_own_steers", () => {
   const view = { follow: [cardOf("f1"), cardOf("f2", "later", 2)], paused: "restart" } as const;
   const own = steers("s1", "s2");
-  const shown = shownQueue(own, { follow: [...view.follow], paused: view.paused });
+  const shown = shownQueue(own, { cards: [...view.follow], paused: view.paused });
   assert.deepEqual(
     shown.follow.map((f) => [f.id, f.images]),
     [
@@ -343,7 +343,7 @@ test("test_the_tab_shows_the_servers_follow_ups_and_pause_with_its_own_steers", 
     ["s1", "s2"],
   ); // the steers are this tab's, whatever the server says
   // another tab sees the same follow-ups and none of these steers
-  const other = shownQueue(undefined, { follow: [...view.follow], paused: view.paused });
+  const other = shownQueue(undefined, { cards: [...view.follow], paused: view.paused });
   assert.deepEqual(other.follow, shown.follow);
   assert.deepEqual(other.steer, []);
   // a chat the server holds nothing for shows an empty queue that waits for nothing
@@ -354,8 +354,8 @@ test("test_a_queue_message_replaces_that_chats_view_and_an_empty_one_removes_it"
   const msg = (chat: string, ids: string[], paused: QueueView["paused"] = null) =>
     ({
       type: "queue",
-      feature_id: chat,
-      follow: ids.map((i) => cardOf(i)),
+      channel: chat,
+      cards: ids.map((i) => cardOf(i)),
       paused,
     }) as Extract<ChannelMsg, { type: "queue" }>;
   let views = applyQueue({}, msg("a", ["x", "y"], "stopped"));
@@ -364,7 +364,7 @@ test("test_a_queue_message_replaces_that_chats_view_and_an_empty_one_removes_it"
   assert.equal(views.a.paused, "stopped");
   views = applyQueue(views, msg("a", ["y"])); // the next message replaces the view
   assert.deepEqual(
-    views.a.follow.map((f) => f.id),
+    views.a.cards.map((f) => f.id),
     ["y"],
   );
   assert.equal(views.a.paused, null);

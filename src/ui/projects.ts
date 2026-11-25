@@ -127,7 +127,7 @@ export class Projects {
   use(p: Project): void {
     const old = this.current(p.user);
     if (p !== old) {
-      old.channel.push({ type: "project", feature_id: "", repo: this.label(p) });
+      old.channels.push({ type: "project", channel: "", repo: this.label(p) });
       this.active.set(p.user, p);
     }
   }
@@ -169,7 +169,7 @@ export class Projects {
         await p.orch.resume();
       } catch (e) {
         // one project's log must not stop the server
-        await p.channel.notify("", `cut-off work was not picked up: ${errorText(e)}`);
+        await p.channels.notify("", `cut-off work was not picked up: ${errorText(e)}`);
       }
     }
   }

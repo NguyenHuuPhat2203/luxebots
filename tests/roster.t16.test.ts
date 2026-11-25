@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
@@ -47,7 +47,7 @@ test("test_router_picks_department_and_model_silently", async () => {
     newBrainResult({ session_id: "s-dev", text: "ok" }),
   );
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -83,6 +83,6 @@ test("test_router_picks_department_and_model_silently", async () => {
   assert.deepEqual(r[5].subagents, []);
   assert.ok(r[7].tools.includes("Edit")); // unknown department: IT
   assert.equal(sessions.get("", Role.ROUTER), null);
-  assert.equal(sessions.get("department:hr", Role.TECH_LEAD), "s-hr");
+  assert.equal(sessions.get("", "department:hr"), "s-hr");
   assert.deepEqual(human.notices, []); // the router says nothing
 });

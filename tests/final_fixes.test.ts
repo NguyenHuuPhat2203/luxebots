@@ -12,10 +12,10 @@ import { FakeBrain } from "../src/brain.ts";
 import { type BrainRequest, newBrainResult, newTraceEvent } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { IT } from "../src/roster.ts";
-import { answer } from "../src/ui/asks.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { ASK } from "../src/ui/editor_tools.ts";
 import type { Project } from "../src/ui/project.ts";
+import { answer } from "../src/ui/slips.ts";
 import { BASH, handApp, waiting } from "./hand.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
@@ -43,7 +43,7 @@ async function typed(p: Project, text: string, chat = CHAT, kit: typeof ASK | nu
   return out.join("\n");
 }
 
-const changesOf = (p: Project) => p.lobby.asks().filter((a) => a.kind === "change");
+const changesOf = (p: Project) => p.lobby.slips().filter((a) => a.kind === "change");
 
 /**
  * The developer as Claude Code runs it: a write is announced to the PreToolUse hook (`before_write`)
@@ -196,7 +196,7 @@ test("test_two_chats_keep_separate_changes_in_one_repo", async () => {
   );
   assert.deepEqual(
     changesOf(project)
-      .map((a) => a.feature_id)
+      .map((a) => a.channel)
       .sort(),
     ["web:1", "web:2"],
   );
@@ -206,7 +206,7 @@ test("test_two_chats_keep_separate_changes_in_one_repo", async () => {
   assert.ok(!existsSync(path.join(repo, "b.txt")));
   assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "one\n");
   assert.deepEqual(
-    changesOf(project).map((a) => a.feature_id),
+    changesOf(project).map((a) => a.channel),
     ["web:1"],
   );
   assert.match(await typed(project, "/approve", "web:1"), /change #\d+ approved/);

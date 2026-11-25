@@ -1,12 +1,18 @@
 /**
  * Agents = behaviour kinds over a Brain (Template Method), roles = data.
  *
- * `Agent.run` fixes the algorithm (resume session → ask brain → persist session → parse).
- * Kinds declare tool set, output schema, and `parse`; the role picks the persona prompt
- * from `personas/<role>/` (SOUL.md + BEHAVIOR.md; copy a folder to ~/.luxebots/agents/ to
- * customise). Kinds: BA, Coder (ai/se/ui), Review (qa/devops), Lead (plans inside a feature),
- * Developer (the lobby's one writer), Department (a custom persona in a chat), Router (front
- * desk: picks the department), Desk (only the tools it is handed: the inbox's agent).
+ * `Agent.run` fixes the algorithm (resume session → ask brain → persist session → parse); the
+ * coder wraps it to put the files it wrote into its output. Kinds declare tool set, output
+ * schema, and `parse`; the role picks the persona prompt from `personas/<role>/` (SOUL.md +
+ * BEHAVIOR.md; copy a folder to ~/.luxebots/agents/ to customise). Kinds: BA, Coder (ai/se/ui),
+ * Review (qa, and devops for security), Lead (plans inside a feature), Developer (the lobby's
+ * one writer: the IT department), Department (a custom persona the router sends a chat's
+ * message to), Router (front desk: picks the department), Desk (only the tools it is handed:
+ * the inbox's agent).
+ *
+ * Three words, three things: a department is where the router sends a lobby message (IT, the
+ * inbox's desk, a custom one); a consultant is a subagent the tech-lead may spawn while it
+ * plans (`CONSULTANTS`, `Roster.consultants`); the crew are the developer's subagents (`CREW`).
  */
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -25,6 +31,7 @@ import {
   ValueError,
 } from "./compat.ts";
 import type {
+  AgentTask,
   BrainRequest,
   BrainResult,
   Changeset,
@@ -33,7 +40,6 @@ import type {
   Report,
   Spec,
   Subagent,
-  Task,
   Toolkit,
   Trace,
   TraceEvent,
@@ -127,7 +133,7 @@ export interface AgentOptions {
   name?: string;
   /** persona; `rules` (facts per kind) appended */
   prompt?: string;
-  maxTurns?: number;
+  maxCalls?: number;
   maxBudgetUsd?: number;
   /** consultants it may spawn */
   subagents?: readonly Subagent[];
@@ -142,7 +148,7 @@ export interface AgentOptions {
   /** how long its conversation stays cached (`BrainRequest`) */
   cacheTtl?: Ttl | null;
   /** what the human types meanwhile */
-  followUps?: BrainRequest["follow_ups"];
+  steers?: BrainRequest["steers"];
   /** see `BrainRequest.on_delivered` */
   onDelivered?: BrainRequest["on_delivered"];
   /** see `BrainRequest.before_write` */
@@ -161,10 +167,14 @@ export interface AgentOptions {
   runS?: number;
 }
 
-/** What a kind decides for itself, which its callers do not: built-in tools, and the crew due after an edit. */
+/**
+ * What a kind decides for itself, which its callers do not: built-in tools, the crew due after
+ * an edit, and the name its conversation is kept under in a channel (default: its role).
+ */
 interface Kind {
   tools?: readonly string[];
   afterEdits?: readonly string[];
+  session?: string;
 }
 
 /** `tools`, `functions` and `subagents` as the agent runs with them, and the kit's note. */
@@ -215,7 +225,7 @@ export abstract class Agent<T> {
   /** `Toolkit.note` of the kit it was lent */
   private readonly note: string;
   private readonly cacheTtl: Ttl | null;
-  private readonly followUps: BrainRequest["follow_ups"];
+  private readonly steers: BrainRequest["steers"];
   private readonly onDelivered: BrainRequest["on_delivered"];
   private readonly beforeWrite: BrainRequest["before_write"];
   private readonly watchShell: BrainRequest["watch_shell"];
@@ -230,23 +240,34 @@ export abstract class Agent<T> {
   private readonly idleS: number;
   private readonly runS: number;
 
-  readonly role: Role;
+  /** the flow role it plays; null: none (a department, the inbox's desk) */
+  readonly role: Role | null;
   /** custom persona folder name, else the role: what its errors are labelled with */
   private readonly name: string;
+  /** who it is to the session store: its conversation in a channel is kept under this */
+  private readonly session: string;
   /** persona; `rules` (facts per kind) appended */
   private readonly prompt: string;
   private readonly brain: Brain;
   private readonly sessions: SessionStore;
-  private readonly maxTurns: number;
+  private readonly maxCalls: number;
   private readonly maxBudgetUsd: number;
 
-  constructor(brain: Brain, sessions: SessionStore, role: Role, opts: AgentOptions & Kind = {}) {
+  constructor(
+    brain: Brain,
+    sessions: SessionStore,
+    role: Role | null,
+    opts: AgentOptions & Kind = {},
+  ) {
+    const name = opts.name || role;
+    if (!name) throw new Error("an agent with no role needs a name");
     this.brain = brain;
     this.sessions = sessions;
     this.role = role;
-    this.name = opts.name || role;
-    this.prompt = opts.prompt || promptFor(role);
-    this.maxTurns = opts.maxTurns ?? 30;
+    this.name = name;
+    this.session = opts.session ?? role ?? name;
+    this.prompt = opts.prompt || (role ? promptFor(role) : "");
+    this.maxCalls = opts.maxCalls ?? 30;
     this.maxBudgetUsd = opts.maxBudgetUsd ?? 5.0;
     const gear = equipped(
       opts.tools ?? READ_TOOLS,
@@ -260,7 +281,7 @@ export abstract class Agent<T> {
     this.note = gear.note;
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
-    this.followUps = opts.followUps ?? null;
+    this.steers = opts.steers ?? null;
     this.onDelivered = opts.onDelivered ?? null;
     this.beforeWrite = opts.beforeWrite ?? null;
     this.watchShell = opts.watchShell ?? null;
@@ -276,21 +297,25 @@ export abstract class Agent<T> {
    * tool calls) while the agent works; `signal` stops the run (the brain is aborted and
    * this rejects with an abort error).
    */
-  async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
-    const result = await this.turn(task, trace, signal);
+  async run(task: AgentTask, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
+    const result = await this.runOnce(task, trace, signal);
     return { output: this.parse(result), cost: result.cost_usd, usage: result.usage };
   }
 
-  protected async turn(task: Task, trace?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+  protected async runOnce(
+    task: AgentTask,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
     const note = this.note ? `\n\n${this.note}` : "";
     const request = newBrainRequest({
       system_prompt: `${this.prompt}\n\n${COMMON}${this.rules}${NARRATE}${note}`,
       instruction: task.instruction,
       cwd: task.cwd,
-      session_id: this.stateless ? null : this.sessions.get(task.feature_id, this.role),
+      session_id: this.stateless ? null : this.sessions.get(task.channel, this.session),
       tools: this.tools,
       output_schema: this.outputSchema,
-      max_turns: this.maxTurns,
+      max_calls: this.maxCalls,
       max_budget_usd: this.maxBudgetUsd,
       sandbox: newSandboxPolicy(),
       subagents: this.subagents.map((s) => ({ ...s, prompt: `${s.prompt}\n\n${COMMON}${note}` })),
@@ -301,7 +326,7 @@ export abstract class Agent<T> {
       images: task.images,
       claude_code: this.claudeCode,
       cache_ttl: this.cacheTtl,
-      follow_ups: this.followUps,
+      steers: this.steers,
       on_delivered: this.onDelivered,
       before_write: this.beforeWrite,
       watch_shell: this.watchShell,
@@ -310,7 +335,7 @@ export abstract class Agent<T> {
       can_use_tool: this.canUseTool,
     });
     const result = await this.watched(request, trace, signal);
-    if (!this.stateless) this.sessions.set(task.feature_id, this.role, result.session_id);
+    if (!this.stateless) this.sessions.set(task.channel, this.session, result.session_id);
     if (result.is_error) throw this.failure(result.error || result.text);
     return result;
   }
@@ -354,10 +379,10 @@ export abstract class Agent<T> {
     const ask = request.can_use_tool;
     if (ask !== null) {
       // a call waits for a human, who may take hours: the run is not idle meanwhile (`runS` still caps it)
-      const asking: typeof ask = async (tool, input, s) => {
+      const asking: typeof ask = async (tool, input, s, tier) => {
         waiting += 1;
         try {
-          return await ask(tool, input, s);
+          return await ask(tool, input, s, tier);
         } finally {
           waiting -= 1;
           last = now();
@@ -555,7 +580,11 @@ export class CoderAgent extends Agent<Changeset> {
    * The files are the writes the agent was seen making (failed calls dropped),
    * never what it reports.
    */
-  override async run(task: Task, trace?: Trace, signal?: AbortSignal): Promise<Done<Changeset>> {
+  override async run(
+    task: AgentTask,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<Done<Changeset>> {
     const writes = new Map<string, string[]>();
     const failed = new Set<string>();
 
@@ -568,7 +597,7 @@ export class CoderAgent extends Agent<Changeset> {
       if (trace) trace(ev);
     };
 
-    const result = await this.turn(task, tap, signal);
+    const result = await this.runOnce(task, tap, signal);
     const files = [...writes]
       .filter(([c]) => !failed.has(c))
       .flatMap(([, ps]) =>
@@ -659,10 +688,10 @@ export class ReviewAgent extends Agent<Report> {
 
 /**
  * The flow roles that double as read-only consultants the tech-lead may spawn (the tech-lead
- * itself is not one). Non-coding departments (analyst, writer, support) go in this list
- * too: data, not classes.
+ * itself is not one). A custom consultant is a roster folder (`Roster.consultants`): data, not
+ * a class.
  */
-const CONSULTANTS: readonly Role[] = [
+const CONSULTANT_ROLES: readonly Role[] = [
   Role.BUSINESS_ANALYST,
   Role.AI_ENGINEER,
   Role.SOFTWARE_ENGINEER,
@@ -671,7 +700,7 @@ const CONSULTANTS: readonly Role[] = [
   Role.DEVOPS_ENGINEER,
 ];
 
-export const TEAM: readonly Subagent[] = CONSULTANTS.map((r) =>
+export const CONSULTANTS: readonly Subagent[] = CONSULTANT_ROLES.map((r) =>
   newSubagent({
     name: r,
     description:
@@ -712,9 +741,9 @@ export class TechLeadAgent extends Agent<Plan> {
     super(brain, sessions, Role.TECH_LEAD, {
       ...opts,
       tools: [...READ_TOOLS, "Agent"],
-      maxTurns: 40,
+      maxCalls: 40,
       maxBudgetUsd: 2.0,
-      subagents: opts.subagents ?? TEAM,
+      subagents: opts.subagents ?? CONSULTANTS,
     });
   }
 
@@ -833,7 +862,9 @@ interface DeveloperOptions extends AgentOptions {
 
 /**
  * The one writer behind the lobby (Cursor / Claude Code / Devin shape): answers or edits
- * the repo itself, review and test as its subagents. Free text out, no feature.
+ * the repo itself, review and test as its subagents. Free text out, no feature. It is the
+ * team's software engineer in a chat: that role's `/settings` entry, trace label and session
+ * are its own, with the `developer` persona.
  */
 export class DeveloperAgent extends TextAgent {
   constructor(brain: Brain, sessions: SessionStore, opts: DeveloperOptions = {}) {
@@ -842,7 +873,7 @@ export class DeveloperAgent extends TextAgent {
       ...wiring,
       name: "developer",
       prompt: loadPersona(path.join(PERSONAS, "developer")),
-      maxTurns: 60,
+      maxCalls: 60,
       // the flow's coders still have no shell
       tools: [...WRITE_TOOLS, "Bash", "Agent"],
       subagents: opts.subagents ?? CREW,
@@ -866,11 +897,10 @@ export class DeskAgent extends TextAgent {
     sessions: SessionStore,
     opts: AgentOptions & { name: string; prompt: string },
   ) {
-    // tech-lead keys only the session store (the feature id names the desk); keeping it
-    // leaves the sessions saved before this label was thought of resumable
-    super(brain, sessions, Role.TECH_LEAD, {
+    super(brain, sessions, null, {
       ...opts,
-      maxTurns: 20,
+      session: `department:${opts.name}`,
+      maxCalls: 20,
       maxBudgetUsd: 1.0,
       tools: [],
     });
@@ -887,12 +917,11 @@ export class DepartmentAgent extends TextAgent {
     sessions: SessionStore,
     opts: AgentOptions & { name: string; prompt: string },
   ) {
-    // tech-lead keys only the session store (the feature id names the department); keeping it
-    // leaves the sessions saved before this label was thought of resumable
-    super(brain, sessions, Role.TECH_LEAD, {
+    super(brain, sessions, null, {
       ...opts,
+      session: `department:${opts.name}`,
       tools: [...READ_TOOLS, "Agent"],
-      maxTurns: 40,
+      maxCalls: 40,
       maxBudgetUsd: 2.0,
       subagents: [],
     });
@@ -972,7 +1001,7 @@ export class RouterAgent extends Agent<Route> {
     super(brain, sessions, Role.ROUTER, {
       name,
       prompt,
-      maxTurns: 1,
+      maxCalls: 1,
       maxBudgetUsd: 0.1,
       tools: [],
     });

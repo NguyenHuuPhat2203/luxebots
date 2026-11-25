@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { Changes, changeKey } from "../src/changes.ts";
 import { type CheckResult, FILE, selfPass } from "../src/flow.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { AUTO, CHAT, chatEnv, GREEN, node } from "./writer.ts";
 
 test("test_a_first_write_opens_a_change_and_the_next_turns_add_to_it", async () => {
@@ -42,7 +42,7 @@ test("test_a_green_change_passes_on_its_own_when_the_repo_opted_in", async () =>
   assert.equal(c.reason, "checks passed: tests");
   assert.equal(c.rounds.length, 1);
   assert.deepEqual(e.human.slips, []); // no slip
-  assert.deepEqual(e.changes.asks(), []);
+  assert.deepEqual(e.changes.slips(), []);
   assert.ok(
     e.human.notices.some(([, t]) => t === `change #${c.id}: checks passed: tests; kept on its own`),
   );
@@ -81,7 +81,7 @@ for (const [why, toml, files, before] of WAITS) {
     const [c] = e.changes.all();
     assert.equal(c.state, "open");
     assert.deepEqual(e.human.slips, [[CHAT, "change", changeKey(c.id)]]);
-    assert.equal(e.changes.asks().length, 1);
+    assert.equal(e.changes.slips().length, 1);
     assert.equal(e.changes.asking(CHAT), changeKey(c.id));
   });
 }
@@ -89,10 +89,10 @@ for (const [why, toml, files, before] of WAITS) {
 test("test_a_slip_names_what_is_held_and_the_checks", async () => {
   const e = chatEnv(`${AUTO}[change_gate]\npaths = ["secret/"]\n`);
   await e.turn({ "secret/k.txt": "x\n" });
-  const [ask] = e.changes.asks();
+  const [ask] = e.changes.slips();
   assert.equal(ask.kind, "change");
-  assert.equal(ask.gate, "change");
-  assert.equal(ask.feature_id, CHAT);
+  assert.equal(ask.gate, null); // a chat's change is at no feature gate
+  assert.equal(ask.channel, CHAT);
   assert.match(ask.text, /Look at these first:\n- touches secret\/k\.txt \(secret\/\)/);
   assert.match(ask.text, /- tests: passed/);
   const data = ask.data as {
@@ -112,7 +112,7 @@ test("test_checks_that_ran_before_the_last_write_do_not_let_a_change_pass", asyn
   const [c] = e.changes.all();
   assert.equal(c.state, "open"); // the green round was before late.txt
   assert.equal(c.rounds.length, 1);
-  assert.match(e.changes.asks()[0].text, /Checks, round 1 \(the developer wrote after them\)/);
+  assert.match(e.changes.slips()[0].text, /Checks, round 1 \(the developer wrote after them\)/);
 });
 
 test("test_a_change_that_edits_the_checks_file_runs_no_check_until_a_human_approves_it", async () => {
@@ -156,7 +156,7 @@ test("test_a_stopped_turn_still_leaves_its_change_to_be_decided", async () => {
   await turn.promise.catch(() => {});
   const [c] = e.changes.all();
   assert.equal(c.state, "open"); // no check ran: it does not pass on its own
-  assert.match(e.changes.asks()[0].text, /the turn stopped before it was over/);
+  assert.match(e.changes.slips()[0].text, /the turn stopped before it was over/);
 });
 
 test("test_approving_a_change_closes_it_and_a_second_answer_finds_nothing", async () => {
@@ -219,15 +219,15 @@ test("test_an_open_change_is_back_after_a_restart_with_its_slip_and_its_undo", a
   e.put("a.txt", "before\n");
   await e.turn({ "a.txt": "after\n" }, 0.25);
   const [c] = e.changes.all();
-  const again = new Changes(e.db, e.state, e.repo, new FakeHumanChannel());
-  assert.equal(again.asks().length, 1);
-  assert.equal(again.asks()[0].key, changeKey(c.id));
+  const again = new Changes(e.db, e.state, e.repo, new FakeHumans());
+  assert.equal(again.slips().length, 1);
+  assert.equal(again.slips()[0].key, changeKey(c.id));
   assert.equal(again.asking(CHAT), changeKey(c.id));
   assert.equal(again.all()[0].cost_usd, 0.25);
   const done = again.answer(CHAT, changeKey(c.id), false, "no");
   assert.equal(e.read("a.txt"), "before\n"); // the snapshot outlived the process
   assert.match(done?.note ?? "", /put back: a\.txt/);
-  assert.equal(new Changes(e.db, e.state, e.repo, new FakeHumanChannel()).asks().length, 0);
+  assert.equal(new Changes(e.db, e.state, e.repo, new FakeHumans()).slips().length, 0);
 });
 
 test("test_the_shared_rule_lets_a_change_pass_only_on_green_checks_the_repo_trusts_or_a_flow_without_a_gate", () => {
@@ -257,9 +257,9 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_described_when_it_is_loaded_a
   const turn = e.lobby.say("go", { chat: CHAT });
   await e.brain.hanging.promise; // it wrote; the server dies here: `end` never runs
   assert.deepEqual(e.changes.all()[0].files, []);
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const again = new Changes(e.db, e.state, e.repo, human);
-  const [ask] = again.asks();
+  const [ask] = again.slips();
   assert.match(ask.text, /^Change #1: 2 files \(\+2 -1\)/);
   assert.deepEqual(again.all()[0].files, [
     { file: "a.txt", removed: 1, added: 1 },
@@ -282,7 +282,7 @@ test("test_a_reload_after_a_finished_turn_does_not_seal_over_a_hand_edit", async
   e.put("a.txt", "before\n");
   await e.turn({ "a.txt": "after\n" });
   e.put("a.txt", "edited by hand\n"); // between the slip and the restart
-  const again = new Changes(e.db, e.state, e.repo, new FakeHumanChannel());
+  const again = new Changes(e.db, e.state, e.repo, new FakeHumans());
   const done = again.answer(CHAT, changeKey(1), false, "no");
   assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
   assert.equal(e.read("a.txt"), "edited by hand\n");
@@ -293,11 +293,11 @@ test("test_a_round_that_was_stale_before_a_restart_does_not_let_the_change_pass_
   e.brain.after = { "late.txt": "written after the checks\n" };
   await e.turn({ "a.txt": "x\n" });
   assert.equal(e.changes.all()[0].state, "open"); // the green round is older than late.txt
-  const again = new Changes(e.db, e.state, e.repo, new FakeHumanChannel());
+  const again = new Changes(e.db, e.state, e.repo, new FakeHumans());
   again.begin(CHAT); // a turn that writes nothing
   await again.end(CHAT, "done");
   assert.equal(again.all()[0].state, "open");
-  assert.equal(again.asks().length, 1);
+  assert.equal(again.slips().length, 1);
 });
 
 test("test_a_turn_that_writes_nothing_does_not_seal_over_a_hand_edit", async () => {

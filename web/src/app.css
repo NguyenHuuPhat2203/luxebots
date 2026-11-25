@@ -235,9 +235,9 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .dag .edge { fill: none; stroke: var(--border2); stroke-width: 1.5; }
 .dag .node rect { fill: var(--surface); stroke: var(--border2); stroke-width: 1; transition: fill var(--m-out), stroke var(--m-out); }
 .dag .node.running rect { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 3; animation: dash 3.2s linear infinite; }
-.dag .node.review rect { stroke: var(--accent); stroke-width: 1.5; fill: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.dag .node.gate rect { stroke: var(--accent); stroke-width: 1.5; fill: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .dag .node.done rect { stroke: var(--success); fill: color-mix(in srgb, var(--success) 9%, var(--surface)); }
-.dag .node.pending rect { opacity: .65; }
+.dag .node.pending rect, .dag .node.stopped rect { opacity: .65; }
 .dag .node.failed rect { stroke: var(--danger); fill: color-mix(in srgb, var(--danger) 9%, var(--surface)); }
 .dag text { fill: var(--fg); font: 500 11px var(--mono); }
 .dag .nmeta { fill: var(--muted); font-size: 10px; font-weight: 400; }

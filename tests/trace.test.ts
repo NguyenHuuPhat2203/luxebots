@@ -25,7 +25,7 @@ import {
   sdkServer,
   traceMessage,
 } from "../src/claude.ts";
-import type { BrainRequest, FollowUp, HarnessTool, TraceEvent } from "../src/domain.ts";
+import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/domain.ts";
 import {
   INSTRUCTION,
   newBrainRequest,
@@ -305,13 +305,13 @@ test("test_follow_ups_stream_in_after_the_instruction_until_the_runs_result", as
     yield resultMessage({ total_cost_usd: 0.01, result: "done" });
     for (let r = await stream.next(); !r.done; r = await stream.next()) sent.push(r.value); // ends: nothing more was typed
   });
-  const heard = new Queue<FollowUp>();
+  const heard = new Queue<Steer>();
   heard.put({ id: "a", text: "use the new endpoint", images: [] });
   const ask = newBrainRequest({
     system_prompt: "",
     instruction: "fix the login",
     cwd: tmpDir(),
-    follow_ups: (signal) => heard.get(signal),
+    steers: (signal) => heard.get(signal),
   });
   const result = await new ClaudeBrain({ query }).run(ask);
   heard.put({ id: "b", text: "rename it", images: [] }); // after the run: the next turn's
@@ -336,10 +336,15 @@ const frame = (id: string, opts: { list?: string[]; parent?: string } = {}) =>
 
 /** A run whose stream yields the instruction and `n` follow-ups, then plays `frames(instruction uuid, follow-up uuids)`; returns what was delivered, when. */
 async function delivering(
-  steers: FollowUp[],
+  steers: Steer[],
   frames: (uuids: string[]) => Iterable<SDKMessage>,
-): Promise<{ delivered: string[]; sent: SDKUserMessage[]; at: string[][]; all: string[] }> {
-  const all: string[] = []; // everything `on_delivered` heard, the instruction's marker too
+): Promise<{
+  delivered: string[];
+  sent: SDKUserMessage[];
+  at: string[][];
+  all: (string | typeof INSTRUCTION)[];
+}> {
+  const all: (string | typeof INSTRUCTION)[] = []; // everything `on_delivered` heard, the instruction's marker too
   const at: string[][] = []; // what had been delivered when each frame was handed over
   const sent: SDKUserMessage[] = [];
   const query = fakeQuery(async function* ({ prompt }) {
@@ -348,7 +353,7 @@ async function delivering(
     for (let n = 0; n <= steers.length; n++) {
       sent.push((await stream.next()).value as SDKUserMessage);
     }
-    const said = () => all.filter((id) => id !== INSTRUCTION);
+    const said = () => all.filter((id) => typeof id === "string");
     for (const m of frames(sent.map((s) => s.uuid ?? ""))) {
       at.push(said());
       yield m;
@@ -356,18 +361,18 @@ async function delivering(
     at.push(said());
     yield resultMessage({ total_cost_usd: 0.01, result: "done" });
   });
-  const heard = new Queue<FollowUp>();
+  const heard = new Queue<Steer>();
   for (const s of steers) heard.put(s);
   await new ClaudeBrain({ query }).run(
     newBrainRequest({
       system_prompt: "",
       instruction: "fix the login",
       cwd: tmpDir(),
-      follow_ups: (signal) => heard.get(signal),
+      steers: (signal) => heard.get(signal),
       on_delivered: (id) => void all.push(id),
     }),
   );
-  const delivered = all.filter((id) => id !== INSTRUCTION);
+  const delivered = all.filter((id) => typeof id === "string");
   return { delivered, sent, at, all };
 }
 
@@ -424,14 +429,14 @@ test("test_a_later_frame_of_the_message_being_written_when_a_follow_up_was_yield
     at.push([...delivered]);
     yield resultMessage({ total_cost_usd: 0.01, result: "done" });
   });
-  const heard = new Queue<FollowUp>();
+  const heard = new Queue<Steer>();
   heard.put({ id: "mid", text: "change course", images: [] });
   await new ClaudeBrain({ query }).run(
     newBrainRequest({
       system_prompt: "",
       instruction: "fix the login",
       cwd: tmpDir(),
-      follow_ups: (signal) => heard.get(signal),
+      steers: (signal) => heard.get(signal),
       on_delivered: (id) => void (id !== INSTRUCTION && delivered.push(id)),
     }),
   );
@@ -440,7 +445,7 @@ test("test_a_later_frame_of_the_message_being_written_when_a_follow_up_was_yield
 
 // --- TS-only seams: the SDK's shapes, the in-process MCP server, abort, env ---------------
 
-test("rate_limit_and_task_messages_keep_the_traces_snake_case_field_names", () => {
+test("test_rate_limit_and_task_messages_keep_the_traces_snake_case_field_names", () => {
   const rate = asMessage({
     type: "rate_limit_event",
     rate_limit_info: {
@@ -503,7 +508,7 @@ test("rate_limit_and_task_messages_keep_the_traces_snake_case_field_names", () =
   assert.equal(done?.text, "all reviewed");
 });
 
-test("a_tool_call_and_a_result_line_read_like_the_python_ones", () => {
+test("test_a_tool_call_and_a_result_line_read_like_the_python_ones", () => {
   const [use] = events(
     assistant(
       [{ type: "tool_use", id: "c1", name: `${MCP_PREFIX}recall`, input: { query: "login" } }],
@@ -548,7 +553,7 @@ test("a_tool_call_and_a_result_line_read_like_the_python_ones", () => {
   );
 });
 
-test("the_run_options_carry_the_request_to_the_sdk", async () => {
+test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
   const cwd = tmpDir();
   mkdirSync(path.join(cwd, ".claude", "skills", "deploy"), { recursive: true });
   writeFileSync(path.join(cwd, ".claude", "skills", "deploy", "SKILL.md"), "x");
@@ -572,7 +577,7 @@ test("the_run_options_carry_the_request_to_the_sdk", async () => {
     subagents: [
       newSubagent({ name: "review", description: "d", prompt: "p", tools: ["Read", "recall"] }),
     ],
-    max_turns: 30,
+    max_calls: 30,
     sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
     before_write: () => {},
   });
@@ -618,7 +623,7 @@ test("the_run_options_carry_the_request_to_the_sdk", async () => {
   assert.deepEqual(plain.mcpServers, {});
 });
 
-test("the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", async () => {
+test("test_the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", async () => {
   const schema = {
     type: "object",
     properties: { n: { type: "integer", maximum: 3 }, mode: { enum: ["a", "b"] } },
@@ -666,7 +671,7 @@ test("the_in_process_mcp_server_lists_json_schema_as_is_and_runs_the_handler", a
   await client.close();
 });
 
-test("an_editor_tool_that_writes_hands_its_file_to_before_write_before_the_editor_gets_the_call", async () => {
+test("test_an_editor_tool_that_writes_hands_its_file_to_before_write_before_the_editor_gets_the_call", async () => {
   const asked: Options[] = [];
   const query = fakeQuery(async function* () {
     yield resultMessage({ total_cost_usd: 0 });
@@ -710,7 +715,7 @@ test("an_editor_tool_that_writes_hands_its_file_to_before_write_before_the_edito
   await client.close();
 });
 
-test("an_abort_signal_stops_the_sdk_query_and_the_run_rejects_with_an_abort_error", async () => {
+test("test_an_abort_signal_stops_the_sdk_query_and_the_run_rejects_with_an_abort_error", async () => {
   for (const how of ["throws", "ends"]) {
     let closed = false;
     const started = Promise.withResolvers<void>();
@@ -750,7 +755,7 @@ test("an_abort_signal_stops_the_sdk_query_and_the_run_rejects_with_an_abort_erro
   );
 });
 
-test("a_run_with_no_result_is_a_brain_error_and_fake_brain_runs_dry", async () => {
+test("test_a_run_with_no_result_is_a_brain_error_and_fake_brain_runs_dry", async () => {
   const query = fakeQuery(async function* () {});
   await assert.rejects(
     new ClaudeBrain({ query }).run(

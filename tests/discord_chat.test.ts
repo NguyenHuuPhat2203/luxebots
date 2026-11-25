@@ -145,7 +145,7 @@ function bridge(
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
-    command: async (p_, text, chat) => p_.channel.notify(chat, `ran ${text}`),
+    command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,
@@ -277,7 +277,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   );
   const p = repoProject(dir, brain);
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
   await p.orch.waitIdle();
   await settle(dc);
@@ -315,7 +315,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
     type: 4,
     data: { content: "not allowed", flags: 64 },
   });
-  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
 
   await dc.interact(press(approve.custom_id));
   assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
@@ -323,7 +323,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.deepEqual(rest.answers().at(-1), { type: 7, data: { components: [] } });
   await p.orch.waitIdle();
   await settle(dc);
-  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
   assert.ok(said().includes("spec approved"));
   assert.ok(rest.posts().at(-1)?.content.includes(`Gate \`plan\` · ${fid}`));
 
@@ -339,7 +339,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.equal(input.label, "What should change?");
   await dc.interact(press(reject2.custom_id));
   assert.equal(rest.answers().at(-1)?.type, 9);
-  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
 
   const submit = press(`why${key}`, {
     type: 5,
@@ -366,7 +366,7 @@ test("test_a_key_in_the_reject_modal_decides_nothing_and_keeps_the_slip", async 
   const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
   const p = repoProject(dir, brain);
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
   await p.orch.waitIdle();
   await settle(dc);
@@ -393,7 +393,7 @@ test("test_a_key_in_the_reject_modal_decides_nothing_and_keeps_the_slip", async 
     answer.data.content,
     "luxebots: /login, /code and keys go in the web UI, not Discord: it would keep it on its servers.",
   );
-  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
   await p.orch.waitIdle();
   await settle(dc);
   assert.equal(brain.requests.length, requests);
@@ -403,7 +403,7 @@ test("test_a_key_in_the_reject_modal_decides_nothing_and_keeps_the_slip", async 
   // the slip and its buttons are untouched: Approve still decides it
   await dc.interact(press(3, { custom_id: `a${key}` }));
   await p.orch.waitIdle();
-  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
 });
 
 test("test_the_stop_button_cancels_the_running_turn", async () => {
@@ -431,13 +431,13 @@ test("test_a_report_goes_to_the_dm_of_an_allowed_user", async () => {
   const dir = tmpDir();
   const p = repoProject(dir, new FakeBrain());
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
-  await p.channel.notify(INBOX_CHAT, "daily digest · 3 mails");
+  dc.startPumps();
+  await p.channels.notify(INBOX_CHAT, "daily digest · 3 mails");
   await settle(dc);
   assert.deepEqual(rest.to("POST", "/users/@me/channels"), [{ recipient_id: ME }]);
   const call = rest.calls.find(([, path]) => path === "/channels/dm9/messages");
   assert.ok(call?.[2].content.endsWith("daily digest · 3 mails\n"));
-  await p.channel.notify(INBOX_CHAT, "again");
+  await p.channels.notify(INBOX_CHAT, "again");
   await settle(dc);
   assert.equal(rest.to("POST", "/users/@me/channels").length, 1); // the DM is remembered
 });
@@ -446,14 +446,14 @@ test("test_a_token_change_makes_the_next_report_open_a_dm_of_the_new_bot", async
   const dir = tmpDir();
   const p = repoProject(dir, new FakeBrain());
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
-  await p.channel.notify(INBOX_CHAT, "first");
+  dc.startPumps();
+  await p.channels.notify(INBOX_CHAT, "first");
   await settle(dc);
   assert.equal(rest.to("POST", "/users/@me/channels").length, 1);
 
   rest.dmId = "dm10"; // the new bot's DM is another channel
   await dc.command("token 123.good");
-  await p.channel.notify(INBOX_CHAT, "second");
+  await p.channels.notify(INBOX_CHAT, "second");
   await settle(dc);
   assert.equal(rest.to("POST", "/users/@me/channels").length, 2);
   assert.ok(rest.calls.some(([, path]) => path === "/channels/dm10/messages"));
@@ -461,7 +461,7 @@ test("test_a_token_change_makes_the_next_report_open_a_dm_of_the_new_bot", async
   rest.dmId = "dm11"; // a disconnect and a connect again: another bot's DM again
   await dc.command("disconnect");
   await dc.command("token 456.good");
-  await p.channel.notify(INBOX_CHAT, "third");
+  await p.channels.notify(INBOX_CHAT, "third");
   await settle(dc);
   assert.ok(rest.calls.some(([, path]) => path === "/channels/dm11/messages"));
 });
@@ -624,8 +624,8 @@ test("test_a_failed_answer_leaves_the_slip_and_a_second_click_decides_once", asy
   const ask = {
     type: "ask" as const,
     kind: "gate" as const,
-    key: "spec:",
-    feature_id: "f1",
+    key: "gate:spec:",
+    channel: "f1",
     gate: "spec",
     text: "t",
     task_id: null,
@@ -766,7 +766,7 @@ const posted = (rest: FakeRest): string =>
 test("test_a_tool_slip_has_three_buttons_and_each_answers_its_call", async () => {
   const { dir, project: p, brain, turn } = handApp("always-ask");
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
   const done = await turn(CHAT);
   await settle(dc);
@@ -795,7 +795,7 @@ test("test_a_change_slip_is_rejected_through_the_modal_and_the_developer_goes_ba
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(dc);
@@ -840,7 +840,7 @@ test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waitin
   brain.plan = [BASH];
   const done = await turn(CHAT);
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   await settle(dc);
   const [call] = slipsOf(rest);
   assert.ok(call.text.includes("Allow Bash?"), call.text);
@@ -853,7 +853,7 @@ test("test_the_old_buttons_of_a_withdrawn_change_slip_do_not_approve_the_bigger_
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(dc);
@@ -875,7 +875,7 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [dc, rest] = bridge(dir, p, [ME]);
-  dc.follow();
+  dc.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(dc);
@@ -905,6 +905,6 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
 test("test_the_answered_keys_are_the_last_two_hundred", () => {
   const dir = tmpDir();
   const [dc] = bridge(dir, repoProject(dir, new FakeBrain()), [ME]);
-  for (let i = 0; i < 250; i++) dc.markRetired(`k${i}`);
+  for (let i = 0; i < 250; i++) dc.markAnswered(`k${i}`);
   assert.equal(dc.remembered(), 200);
 });

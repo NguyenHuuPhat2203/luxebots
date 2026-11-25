@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { type Todo, todosDone } from "./dock";
+import type { Todo } from "./blocks";
+import { todosDone } from "./dock";
 import Icon, { type IconName } from "./Icon";
 
 const ICON: Record<Todo["status"], IconName> = {

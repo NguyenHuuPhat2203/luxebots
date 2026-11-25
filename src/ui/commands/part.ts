@@ -34,10 +34,10 @@ export interface AppCommand {
   command(arg: string): Promise<string>;
 }
 
-/** A command that needs what a company server does not hold. */
-const unavailable = (cmd: string): string => `${cmd} is not available on a company server yet`;
+/** A command whose part this app was built without: a company server has no inbox and no routines, and neither has the app a terminal chat builds for itself. */
+const unavailable = (cmd: string): string => `${cmd} is not available in this app`;
 
-/** `Part` of commands a company server answers with `unavailable`. */
+/** `Part` of commands answered with `unavailable`. */
 export function unavailableCommands(names: readonly string[]): Part {
   return Object.fromEntries(names.map((cmd) => [cmd, (_arg, { say }) => say(unavailable(cmd))]));
 }

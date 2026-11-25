@@ -79,7 +79,7 @@ export type KeyAct =
 export const ARM_MS = 500;
 
 export type KeyState = {
-  busy: boolean; // the chat's turn runs
+  turnRuns: boolean; // the chat's turn runs
   empty: boolean; // nothing typed, no image
   queued: boolean; // there is a queued message to take back
   walking: boolean; // Up and Down may walk the lines sent: the text is empty or already one of them
@@ -88,7 +88,7 @@ export type KeyState = {
 
 /** What `k` does in the composer, or null when it is plain typing. */
 export function composerKey(k: KeyEvent, s: KeyState): KeyAct | null {
-  if (k.key === "Escape") return s.slipFor !== null ? "deny" : s.busy ? "stop" : null;
+  if (k.key === "Escape") return s.slipFor !== null ? "deny" : s.turnRuns ? "stop" : null;
   if (k.key === "Enter" && !k.shiftKey) {
     if (s.slipFor !== null && s.slipFor < ARM_MS) return "ignore";
     if (k.ctrlKey || k.metaKey) return s.slipFor !== null && s.empty ? "approve" : "followUp";
@@ -112,8 +112,8 @@ export const deniesOnSend = (text: string, images = 0) =>
 export const canSend = (text: string, images: number) => text.trim() !== "" || images > 0;
 
 /** Whether the round button is Stop: the turn runs and the input holds nothing (no text, no image). */
-export const isStop = (busy: boolean, text: string, images: number) =>
-  busy && text === "" && images === 0;
+export const isStop = (turnRuns: boolean, text: string, images: number) =>
+  turnRuns && text === "" && images === 0;
 
 /** Whether the human is writing: any text (even blank) or an image is in the input. */
 export const isTyping = (text: string, images: number) => text !== "" || images > 0;

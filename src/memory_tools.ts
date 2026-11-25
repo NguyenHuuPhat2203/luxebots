@@ -32,6 +32,7 @@ export function memoryTools(
   write: boolean,
   told: ((line: string) => Promise<void>) | null,
 ): readonly HarnessTool[] {
+  // `recall` reads for the model but writes to the memory: it counts what it shows as read and brings the notes up to date.
   const recall = async (a: Json): Promise<string> =>
     agents.recall(who, pyStr(a.query ?? ""), items(a.about ?? []).map(pyStr), {
       retired: Boolean(a.retired ?? false),
@@ -53,7 +54,7 @@ export function memoryTools(
       quote: a.quote == null ? null : pyStr(a.quote),
       replaces,
     });
-    if (out.done && !who.pending && told) await told(`remembered #${out.id}: ${text}`);
+    if (out.done && !who.gated && told) await told(`remembered #${out.id}: ${text}`);
     return out.text;
   };
 
@@ -68,7 +69,7 @@ export function memoryTools(
       return argError(e);
     }
     const out = agents.forget(who, id, why, replacedBy);
-    if (out.done && !who.pending && told) await told(`${out.text}: ${why}`);
+    if (out.done && !who.gated && told) await told(`${out.text}: ${why}`);
     return out.text;
   };
 
@@ -123,7 +124,8 @@ export function memoryTools(
       name: "forget",
       description:
         "Mark a fact as no longer true, with why (and the fact that replaces it, if " +
-        "any). Nothing is deleted: the history stays.",
+        "any). A fact the team kept is retired, never deleted: the history stays. A fact " +
+        "of yours that was not approved yet is dropped.",
       schema: {
         type: "object",
         properties: {

@@ -7,7 +7,7 @@ import { distance, gistOf, isClose, isDuplicate, jaccard } from "../src/memory/c
 import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
 import { Store } from "../src/memory/store.ts";
-import { BRIEF_HEAD, Graph, NOTHING, norm, Who } from "../src/memory.ts";
+import { BRIEF_HEAD, Memory, NOTHING, norm, Who } from "../src/memory.ts";
 import { exportVault } from "../src/memory_export.ts";
 import { memoryTools } from "../src/memory_tools.ts";
 import { tmpDir } from "./helpers.ts";
@@ -26,11 +26,11 @@ const A = "aaaaaaaa";
 const B = "bbbbbbbb";
 const DEV = new Who("developer", { chat: "web:1" });
 
-function graph(tmp: string): Graph {
+function graph(tmp: string): Memory {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  return new Graph(path.join(tmp, "memory.db"), repo);
+  return new Memory(path.join(tmp, "memory.db"), repo);
 }
 
 /** The ids of the facts that wait to be retired. */
@@ -49,19 +49,19 @@ test("test_dropping_a_feature_clears_retirements_that_pointed_at_its_pending_fac
     about: ["src/api.py:1"],
     source: "read",
   }); // #1, kept
-  const writer = new Who("software-engineer", { feature: A, task: "t1", pending: true });
+  const writer = new Who("software-engineer", { feature: A, task: "t1", gated: true });
   g.agents.remember(writer, {
     text: "limit is raised",
     kind: "project",
     about: ["src/api.py"],
     source: "read",
   }); // #2, A's, pending
-  const asker = new Who("software-engineer", { feature: B, task: "t1", pending: true });
+  const asker = new Who("software-engineer", { feature: B, task: "t1", gated: true });
   g.agents.forget(asker, 1, "the limit moved", 2); // B asks to retire #1 in favour of #2
   assert.deepEqual(retiring(tmp), [1]);
   g.harness.dropFeature(A); // A is discarded: #2 is gone, so nothing may wait for it
   assert.deepEqual(retiring(tmp), []);
-  assert.deepEqual(g.human.waiting(), []);
+  assert.deepEqual(g.human.unownedRequests(), []);
 });
 
 test("test_jaccard_is_the_share_of_the_words_two_facts_have_in_common", () => {
@@ -122,9 +122,9 @@ test("test_remember_and_forget_answer_with_the_fact_and_whether_it_was_done", ()
   assert.equal(wrong.id, null);
   assert.equal(wrong.done, false);
   assert.ok(wrong.text.startsWith("error: kind"));
-  const writer = new Who("software-engineer", { feature: A, task: "t1", pending: true });
-  const ask = g.agents.forget(writer, 1, "moved");
-  assert.deepEqual(ask, {
+  const writer = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+  const requested = g.agents.forget(writer, 1, "moved");
+  assert.deepEqual(requested, {
     id: 1,
     done: false,
     text: "#1 will be retired if the human approves at the next gate",
@@ -134,7 +134,7 @@ test("test_remember_and_forget_answer_with_the_fact_and_whether_it_was_done", ()
     done: false,
     text: "error: no fact #99",
   });
-  g.human.keep(1); // the human declines the ask
+  g.human.keep(1); // the human declines the retirement request
   assert.deepEqual(g.agents.forget(DEV, 1, "moved"), { id: 1, done: true, text: "forgot #1" });
 });
 
@@ -169,7 +169,7 @@ test("test_a_human_forget_confirms_the_replacement_and_an_agents_does_not", () =
     about: ["src/api.py:1"],
     source: "inferred",
   }); // #4
-  const asker = new Who("software-engineer", { feature: A, task: "t1", pending: true });
+  const asker = new Who("software-engineer", { feature: A, task: "t1", gated: true });
   g.agents.forget(asker, 3, "moved", 4);
   g.harness.settle(A, "t1", { approved: true, human: true }); // the human approves: #3 retires, #4 is confirmed
   assert.equal(confirmed(4), 1);
@@ -226,7 +226,7 @@ test("test_the_vault_is_written_from_the_graphs_reading_api", () => {
 });
 
 /** The tools of `who` by name. */
-function toolsOf(g: Graph, who: Who) {
+function toolsOf(g: Memory, who: Who) {
   return new Map(memoryTools(g.agents, who, true, null).map((t) => [t.name, t]));
 }
 
@@ -618,7 +618,7 @@ test("test_a_request_brief_counts_the_reads_of_the_decisions_and_facts_it_shows"
 test("test_a_human_forgetting_a_pending_fact_deletes_it_for_good", () => {
   const tmp = tmpDir();
   const g = graph(tmp);
-  const writer = new Who("software-engineer", { feature: A, task: "api", pending: true });
+  const writer = new Who("software-engineer", { feature: A, task: "api", gated: true });
   g.agents.remember(writer, {
     text: "the client retries twice",
     kind: "project",
@@ -661,7 +661,7 @@ test("test_a_proposal_that_no_longer_holds_says_it_is_out_of_date", () => {
 
 test("test_a_note_that_cites_a_feature_id_mentions_it_in_lint", () => {
   const tmp = tmpDir();
-  const g = new Graph(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
+  const g = new Memory(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
   g.harness.feature(A, "Export PDF", "export the report");
   mkdirSync(path.join(tmp, "notes"));
   writeFileSync(
@@ -677,7 +677,7 @@ test("test_a_note_that_cites_a_feature_id_mentions_it_in_lint", () => {
 
 test("test_the_vault_copies_the_auto_memory_notes_as_they_are", () => {
   const tmp = tmpDir();
-  const g = new Graph(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
+  const g = new Memory(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
   mkdirSync(path.join(tmp, "notes"));
   const body = "---\ndescription: answer in Vietnamese\n---\nThe human wants Vietnamese.\n";
   writeFileSync(path.join(tmp, "notes", "lang.md"), body, "utf-8");
@@ -686,7 +686,7 @@ test("test_the_vault_copies_the_auto_memory_notes_as_they_are", () => {
   assert.equal(readFileSync(path.join(vault, "notes", "lang.md"), "utf-8"), body);
 });
 
-function rejected(g: Graph, fid = A): void {
+function rejected(g: Memory, fid = A): void {
   g.harness.feature(fid, "Export PDF", "export the report as PDF");
   g.harness.planned(fid, [["api", "software-engineer", ["src/api.py"]]]);
   g.harness.decided(
@@ -732,7 +732,7 @@ async function transcript(tmp: string): Promise<string> {
   const out: string[] = [];
   const say = (label: string, text: string) => out.push(`## ${label}\n${text}`);
   const said = new Who("developer", { chat: "web:1", heard: () => "keep LIMIT at 10, please" });
-  const writer = new Who("software-engineer", { feature: A, task: "api", pending: true });
+  const writer = new Who("software-engineer", { feature: A, task: "api", gated: true });
   const other = new Who("software-engineer", { feature: B, task: "t1" });
 
   rejected(g);
@@ -853,7 +853,7 @@ async function transcript(tmp: string): Promise<string> {
   say("overview stale", g.human.overview());
   say("recall stale", g.agents.recall(DEV, "", ["src/api.py"]));
   g.harness.settle(A, "api", { approved: true, human: false });
-  say("waiting", g.human.waiting().join("\n"));
+  say("waiting", g.human.unownedRequests().join("\n"));
   const about = (text: string, topic: string) =>
     g.agents.remember(DEV, { text, kind: "project", about: [topic], source: "inferred" });
   about("Billing runs nightly", "billing");
@@ -1091,18 +1091,18 @@ test("test_facts_hand_a_retirement_to_the_human_clear_it_or_keep_the_fact", () =
     confirmed: false,
   };
   const id = facts.add(rec, about);
-  const who = new Who("software-engineer", { feature: A, task: "t1", pending: true });
-  const asked = () => store.one<{ r: string | null }>("SELECT retiring AS r FROM fact").r;
+  const who = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+  const requested = () => store.one<{ r: string | null }>("SELECT retiring AS r FROM fact").r;
   facts.close(who, id, "moved", null, 5);
-  const [waiting] = facts.asks(A, "t1");
+  const [waiting] = facts.retireRequests(A, "t1");
   assert.deepEqual(facts.unowned(), []);
-  facts.releaseAsk(waiting);
-  assert.equal(waiting.ask.feature, A); // the ask it was handed is not changed
+  facts.releaseRequest(waiting);
+  assert.equal(waiting.request.feature, A); // the request it was handed is not changed
   assert.equal(
-    asked(),
+    requested(),
     '{"feature":"","task":"t1","why":"moved","by":"software-engineer","replaced_by":null,"at":5}',
   );
-  assert.deepEqual(facts.asks(A, "t1"), []);
+  assert.deepEqual(facts.retireRequests(A, "t1"), []);
   assert.deepEqual(
     facts.unowned().map((w) => w.fact),
     [id],
@@ -1110,8 +1110,8 @@ test("test_facts_hand_a_retirement_to_the_human_clear_it_or_keep_the_fact", () =
   assert.equal(facts.keep(id), true);
   assert.equal(facts.keep(id), false);
   facts.close(who, id, "moved", null, 5);
-  facts.clearAsks(B); // another feature's: nothing changes
-  assert.notEqual(asked(), null);
-  facts.clearAsks(A);
-  assert.equal(asked(), null);
+  facts.clearRequests(B); // another feature's: nothing changes
+  assert.notEqual(requested(), null);
+  facts.clearRequests(A);
+  assert.equal(requested(), null);
 });

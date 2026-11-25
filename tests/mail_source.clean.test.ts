@@ -3,19 +3,19 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { KeyError } from "../src/compat.ts";
-import { GraphSource, MockSource } from "../src/mailbox.ts";
+import { MockSource, OutlookSource } from "../src/mail_source.ts";
 import { tmpDir } from "./helpers.ts";
 
 const AT = "2026-11-16T03:00:00Z";
 
 /** A source whose Graph answers `pages` in turn. */
 const answering = (...pages: object[]) =>
-  new GraphSource(async () => pages.shift() as Record<string, unknown>);
+  new OutlookSource(async () => pages.shift() as Record<string, unknown>);
 
 test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks", async () => {
   const [mails, cursor] = await answering({
     value: [
-      { id: "1", receivedDateTime: AT },
+      { id: "1", receivedDateTime: AT, from: { emailAddress: { address: "o@x" } } },
       { id: "2", receivedDateTime: AT, "@removed": { reason: "deleted" } },
       {
         id: "3",
@@ -31,7 +31,15 @@ test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks"
   }).changes(null);
   assert.equal(cursor, "d");
   assert.deepEqual(mails, [
-    { id: "1", thread: "1", subject: "(no subject)", sender: "<>", received: AT, body: "", to: "" },
+    {
+      id: "1",
+      thread: "1",
+      subject: "(no subject)",
+      sender: "o@x",
+      received: AT,
+      body: "",
+      to: "",
+    },
     {
       id: "3",
       thread: "c",

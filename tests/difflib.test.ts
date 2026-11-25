@@ -104,7 +104,7 @@ const EXPECTED: Record<string, { ops: unknown; nj: unknown }> = {
 };
 
 for (const [name, [a, b]] of Object.entries(CASES)) {
-  test(`difflib matches Python[${name}]`, () => {
+  test(`test_difflib_matches_Python[${name}]`, () => {
     const want = EXPECTED[name];
     const sm = new SequenceMatcher(a, b);
     assert.deepEqual(sm.getOpcodes(), want.ops);

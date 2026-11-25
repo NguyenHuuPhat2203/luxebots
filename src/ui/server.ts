@@ -5,13 +5,13 @@ import type { Users } from "../users.ts";
 import type { EditorEndpoint } from "./editor_chat.ts";
 import { authed, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
-import { askRoutes } from "./routes/asks.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { memoryRoutes } from "./routes/memory.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
+import { slipRoutes } from "./routes/slips.ts";
 import { staticRoutes } from "./routes/static.ts";
 
 const CLOCK = 5; // seconds between two looks at what is due (the inbox's fetch, the routines)
@@ -86,7 +86,7 @@ export function createApp(
     ...sessionRoutes(users),
     ...authed(users, [
       ...featureRoutes(s),
-      ...askRoutes(s),
+      ...slipRoutes(s),
       ...chatRoutes(s),
       ...changeRoutes(s),
       ...settingsRoutes(s),

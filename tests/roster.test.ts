@@ -22,7 +22,7 @@ test("test_copy_template_makes_a_live_editable_persona", () => {
   }
 });
 
-test("folders_load_in_the_order_python_sorts_paths", () => {
+test("test_folders_load_in_the_order_python_sorts_paths", () => {
   const dir = tmpDir();
   for (const n of ["b", "A", "a2", "C"]) {
     mkdirSync(path.join(dir, n));

@@ -16,7 +16,7 @@ import {
 } from "../blocks.ts";
 import { colorFor } from "../office/colors";
 import Transcript, { Prose } from "../Transcript";
-import { ROLES, type Trace } from "../types.ts";
+import { ROLES, type RunState, type Trace } from "../types.ts";
 import BlockView from "./BlockView";
 import { Bar, Body, dash, Glyph, Lines, More, useClock, useExpand, useRel } from "./Frame";
 import ThoughtView from "./Thought";
@@ -28,7 +28,7 @@ const ERR_FOLD = 1; // a failed row shows its first error line until opened
 const NO_STEPS: ReadonlyMap<string, Trace[]> = new Map();
 
 /** `>>>` while something runs under the bar (the Task block's mark), else the state's own mark. */
-export function RunMark({ state }: { state: "running" | "failed" | "cancelled" | "done" }) {
+export function RunMark({ state }: { state: RunState }) {
   return state === "running" ? (
     <span className="gl sym" role="img" aria-label="running">
       {">>>"}
@@ -90,7 +90,6 @@ export const AgentName = ({ name }: { name: string }) =>
     <span style={{ color: colorFor(name) }}>{name}</span>
   );
 
-const MARK = { running: "running", done: "done", failed: "failed", stopped: "cancelled" } as const;
 const LABEL: Record<TaskRow["state"], string> = {
   running: "",
   done: " [done]",
@@ -113,7 +112,7 @@ function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live
   return (
     <div className="trow">
       <div className="ln">
-        <Glyph state={MARK[row.state]} />{" "}
+        <Glyph state={row.state} />{" "}
         <button
           type="button"
           className="row-toggle name"

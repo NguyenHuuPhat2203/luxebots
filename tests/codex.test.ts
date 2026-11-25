@@ -321,7 +321,7 @@ test("test_with_codex_routes_and_keeps_sessions_apart", async () => {
   );
 });
 
-test("an_abort_signal_kills_the_codex_process_and_the_run_rejects_with_an_abort_error", async () => {
+test("test_an_abort_signal_kills_the_codex_process_and_the_run_rejects_with_an_abort_error", async () => {
   const dir = tmpDir();
   const script = path.join(dir, "slow.js");
   writeFileSync(

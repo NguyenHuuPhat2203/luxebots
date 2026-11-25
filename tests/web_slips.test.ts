@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AskMsg, ChangeData, ChannelMsg, FeatureSummary, ToolData } from "../src/wire.ts";
+import type { ChangeData, ChannelMsg, FeatureSummary, SlipMsg, ToolData } from "../src/wire.ts";
+import { applyBatch, bellRows } from "../web/src/feed.ts";
 import {
   answerBody,
-  applyAsks,
+  applySlips,
   changeOf,
   checkLine,
   checksNote,
   choices,
-  fetchAsks,
+  fetchSlips,
   frontOf,
   headFeature,
   keepFront,
@@ -20,35 +21,34 @@ import {
   slipTitle,
   takesFocus,
   toolOf,
-  touchesAsks,
-} from "../web/src/asks.ts";
-import { applyBatch, bellRows } from "../web/src/feed.ts";
+  touchesSlips,
+} from "../web/src/slips.ts";
 
-const gate = (feature_id: string, name: string, task: string | null = null): AskMsg => ({
+const gate = (channel: string, name: string, task: string | null = null): SlipMsg => ({
   type: "ask",
   kind: "gate",
-  key: `${name}:${task ?? ""}`,
-  feature_id,
+  key: `gate:${name}:${task ?? ""}`,
+  channel,
   gate: name,
   task_id: task,
   text: `the ${name}`,
 });
-const tool = (chat: string, key: string, data: Partial<ToolData> = {}): AskMsg => ({
+const tool = (chat: string, key: string, data: Partial<ToolData> = {}): SlipMsg => ({
   type: "ask",
   kind: "tool",
   key,
-  feature_id: chat,
-  gate: "tool",
+  channel: chat,
+  gate: null,
   task_id: null,
   text: "Allow Bash?\nnpm test",
   data: { tool: "Bash", tier: "exec", detail: "npm test", ...data },
 });
-const change = (chat: string, id: number, data: Partial<ChangeData> = {}): AskMsg => ({
+const change = (chat: string, id: number, data: Partial<ChangeData> = {}): SlipMsg => ({
   type: "ask",
   kind: "change",
   key: `change:${id}`,
-  feature_id: chat,
-  gate: "change",
+  channel: chat,
+  gate: null,
   task_id: null,
   text: `Change #${id}: 1 file (+2 -1), 1 turn`,
   data: {
@@ -62,10 +62,11 @@ const change = (chat: string, id: number, data: Partial<ChangeData> = {}): AskMs
     ...data,
   },
 });
-const decision = (a: AskMsg, approved = true): ChannelMsg => ({
+const decision = (a: SlipMsg, approved = true): ChannelMsg => ({
   type: "decision",
+  kind: a.kind,
   key: a.key,
-  feature_id: a.feature_id,
+  channel: a.channel,
   gate: a.gate,
   task_id: a.task_id,
   approved,
@@ -85,50 +86,50 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   sessions: {},
   ...extra,
 });
-const ids = (list: readonly AskMsg[]) => list.map(slipId);
+const ids = (list: readonly SlipMsg[]) => list.map(slipId);
 
 test("test_an_ask_puts_a_slip_up_where_its_key_stood_and_a_decision_takes_down_that_key_only", () => {
   const t1 = tool("web:a", "tool:1");
   const t2 = tool("web:a", "tool:2");
   const other = tool("web:b", "tool:1"); // the same key in another channel is another slip
-  let list = applyAsks([], [t1, other, t2]);
+  let list = applySlips([], [t1, other, t2]);
   assert.deepEqual(ids(list), ["web:a|tool:1", "web:b|tool:1", "web:a|tool:2"]);
   const newer = { ...t1, text: "again" };
-  list = applyAsks(list, [newer]);
+  list = applySlips(list, [newer]);
   assert.deepEqual(ids(list), ["web:a|tool:1", "web:b|tool:1", "web:a|tool:2"]);
   assert.equal(list[0].text, "again");
-  list = applyAsks(list, [decision(t1)]);
+  list = applySlips(list, [decision(t1)]);
   assert.deepEqual(ids(list), ["web:b|tool:1", "web:a|tool:2"]);
-  list = applyAsks(list, [decision(t1)]); // a second decision for a slip that is gone does nothing
+  list = applySlips(list, [decision(t1)]); // a second decision for a slip that is gone does nothing
   assert.deepEqual(ids(list), ["web:b|tool:1", "web:a|tool:2"]);
 });
 
 test("test_a_reset_takes_down_every_slip_of_its_channel", () => {
-  const list = applyAsks(
+  const list = applySlips(
     [tool("web:a", "tool:1"), change("web:a", 1), gate("F", "plan")],
-    [{ type: "reset", feature_id: "web:a" }],
+    [{ type: "reset", channel: "web:a" }],
   );
-  assert.deepEqual(ids(list), ["F|plan:"]);
+  assert.deepEqual(ids(list), ["F|gate:plan:"]);
 });
 
 test("test_only_a_message_about_slips_makes_the_page_ask_the_server_for_them_again", () => {
   const trace: ChannelMsg = {
     type: "trace",
-    feature_id: "web:a",
+    channel: "web:a",
     role: "software-engineer",
     kind: "text",
     text: "x",
   };
-  assert.equal(touchesAsks([trace]), false);
-  assert.equal(touchesAsks([trace, tool("web:a", "tool:1")]), true);
-  assert.equal(touchesAsks([decision(tool("web:a", "tool:1"))]), true);
+  assert.equal(touchesSlips([trace]), false);
+  assert.equal(touchesSlips([trace, tool("web:a", "tool:1")]), true);
+  assert.equal(touchesSlips([decision(tool("web:a", "tool:1"))]), true);
   assert.equal(
-    touchesAsks([{ type: "state", feature_id: "F", state: "halted", cost_usd: 0, chat: null }]),
+    touchesSlips([{ type: "state", channel: "F", state: "halted", cost_usd: 0, chat: null }]),
     true,
   ); // a halted feature loses its gates with no decision
 });
 
-test("test_the_list_comes_from_get_api_asks_and_a_failed_ask_gives_none", async () => {
+test("test_the_list_comes_from_get_api_slips_and_a_failed_request_gives_none", async () => {
   const urls: string[] = [];
   const get = (body: unknown, status = 200) =>
     (async (url: string | URL | Request) => {
@@ -136,10 +137,10 @@ test("test_the_list_comes_from_get_api_asks_and_a_failed_ask_gives_none", async 
       return new Response(JSON.stringify(body), { status });
     }) as typeof fetch;
   const a = tool("web:a", "tool:1");
-  assert.deepEqual(await fetchAsks(get({ asks: [a] })), [a]);
-  assert.deepEqual(urls, ["/api/asks"]);
-  assert.equal(await fetchAsks(get({ error: "no" }, 500)), null);
-  assert.equal(await fetchAsks(get({})), null);
+  assert.deepEqual(await fetchSlips(get({ slips: [a] })), [a]);
+  assert.deepEqual(urls, ["/api/slips"]);
+  assert.equal(await fetchSlips(get({ error: "no" }, 500)), null);
+  assert.equal(await fetchSlips(get({})), null);
 });
 
 test("test_the_open_chat_shows_its_tool_calls_then_its_change_then_every_gate_and_not_another_chats_slips", () => {
@@ -154,42 +155,45 @@ test("test_the_open_chat_shows_its_tool_calls_then_its_change_then_every_gate_an
   assert.deepEqual(ids(shown(list, "web:a")), [
     "web:a|tool:1",
     "web:a|change:1",
-    "F|plan:",
-    "G|spec:",
+    "F|gate:plan:",
+    "G|gate:spec:",
   ]);
-  assert.deepEqual(ids(shown(list, "web:c")), ["F|plan:", "G|spec:"]); // a gate shows whichever chat is open
+  assert.deepEqual(ids(shown(list, "web:c")), ["F|gate:plan:", "G|gate:spec:"]); // a gate shows whichever chat is open
 });
 
 test("test_a_tool_call_of_the_open_chat_is_in_front_of_the_slip_the_bell_opened_else_the_bell_pick_or_the_first", () => {
   const list = shown([gate("F", "plan"), tool("web:a", "tool:1"), gate("G", "spec")], "web:a");
   assert.equal(frontOf(list, "")?.key, "tool:1");
-  assert.equal(frontOf(list, "G|spec:")?.key, "tool:1"); // a stale pick never hides a waiting call
+  assert.equal(frontOf(list, "G|gate:spec:")?.key, "tool:1"); // a stale pick never hides a waiting call
   assert.equal(frontOf(list, "gone|x")?.key, "tool:1");
-  assert.equal(frontOf([], "G|spec:"), undefined);
+  assert.equal(frontOf([], "G|gate:spec:"), undefined);
   const calls = shown([tool("web:a", "tool:1"), tool("web:a", "tool:2")], "web:a");
   assert.equal(frontOf(calls, "web:a|tool:2")?.key, "tool:2"); // a call the bell picked among several
   const gates = shown([gate("F", "plan"), gate("G", "spec")], "web:a");
-  assert.equal(frontOf(gates, "G|spec:")?.feature_id, "G"); // no call waits: the bell's pick comes first
-  assert.equal(frontOf(gates, "")?.feature_id, "F");
+  assert.equal(frontOf(gates, "G|gate:spec:")?.channel, "G"); // no call waits: the bell's pick comes first
+  assert.equal(frontOf(gates, "")?.channel, "F");
 });
 
 test("test_a_card_being_answered_keeps_the_dock_when_a_tool_call_comes_up_and_the_call_takes_it_once_the_card_is_done", () => {
   const gateCard = gate("F", "plan");
   const before = shown([gateCard], "web:a");
-  assert.equal(frontOf(before, "", "F|plan:")?.feature_id, "F");
+  assert.equal(frontOf(before, "", "F|gate:plan:")?.channel, "F");
   // a tool call comes up while the human types the reject reason: the card stays, its text and focus with it
   const list = shown([gateCard, tool("web:a", "tool:1")], "web:a");
-  assert.equal(frontOf(list, "", "F|plan:")?.kind, "gate");
-  assert.equal(frontOf(list, "G|x", "F|plan:")?.kind, "gate");
+  assert.equal(frontOf(list, "", "F|gate:plan:")?.kind, "gate");
+  assert.equal(frontOf(list, "G|x", "F|gate:plan:")?.kind, "gate");
   // not answering any more, or that card is gone from the list: the call takes the dock
   assert.equal(frontOf(list, "", "")?.kind, "tool");
   assert.equal(frontOf(list, "", "gone|x")?.kind, "tool");
-  assert.equal(frontOf(shown([tool("web:a", "tool:1")], "web:a"), "", "F|plan:")?.kind, "tool");
+  assert.equal(
+    frontOf(shown([tool("web:a", "tool:1")], "web:a"), "", "F|gate:plan:")?.kind,
+    "tool",
+  );
 });
 test("test_the_bells_pick_is_dropped_once_its_slip_is_gone_and_a_tool_call_takes_no_focus", () => {
   const asks = [gate("F", "plan"), tool("web:a", "tool:1")];
-  assert.equal(keepFront(asks, "F|plan:"), "F|plan:");
-  assert.equal(keepFront(asks.slice(1), "F|plan:"), ""); // answered
+  assert.equal(keepFront(asks, "F|gate:plan:"), "F|gate:plan:");
+  assert.equal(keepFront(asks.slice(1), "F|gate:plan:"), ""); // answered
   assert.equal(keepFront(asks, ""), "");
   assert.equal(takesFocus("gate", false), true);
   assert.equal(takesFocus("change", false), true);
@@ -198,13 +202,19 @@ test("test_the_bells_pick_is_dropped_once_its_slip_is_gone_and_a_tool_call_takes
 });
 
 test("test_a_slip_is_titled_by_its_kind_and_a_gate_by_its_gate", () => {
-  assert.equal(slipTitle("gate", "plan"), "Plan ready");
-  assert.equal(slipTitle("gate", "weird"), "Your decision is needed");
-  assert.equal(slipTitle("change", "change"), "Keep these changes?");
-  assert.equal(slipTitle("tool", "tool"), "Allow this tool call?");
-  assert.match(slipSays(tool("web:a", "tool:1")), /Bash call is waiting/);
-  assert.match(slipSays(change("web:a", 1)), /Changes are waiting/);
-  assert.equal(slipSays(gate("F", "plan"), "Login"), "Login: the plan gate is waiting for you");
+  assert.equal(slipTitle(gate("F", "plan")), "Plan ready");
+  assert.equal(slipTitle(gate("F", "weird")), "Your decision is needed");
+  assert.equal(slipTitle(change("web:a", 1)), "Keep these changes?");
+  assert.equal(slipTitle(tool("web:a", "tool:1")), "Allow this tool call?");
+  assert.match(
+    slipSays(tool("web:a", "tool:1")),
+    /Allow this tool call\? - A Bash call is waiting/,
+  );
+  assert.match(slipSays(change("web:a", 1)), /Keep these changes\? - Changes are waiting/);
+  assert.equal(
+    slipSays(gate("F", "plan"), "Login"),
+    "Plan ready - Login: the plan gate is waiting for you",
+  );
 });
 
 test("test_a_tool_slip_offers_approve_approve_the_tool_for_this_chat_and_deny", () => {
@@ -242,7 +252,7 @@ test("test_an_answer_goes_to_the_channel_and_key_of_its_slip", () => {
   assert.equal(t.scope, "chat");
   assert.equal(t.reason, undefined); // an empty reason is not sent
   const g = answerBody(gate("F", "plan"), { approved: true, reason: "", output: { tasks: [] } });
-  assert.deepEqual([g.channel, g.key, g.output], ["F", "plan:", { tasks: [] }]);
+  assert.deepEqual([g.channel, g.key, g.output], ["F", "gate:plan:", { tasks: [] }]);
 });
 
 test("test_a_slips_data_is_read_as_its_kind_and_no_other", () => {
@@ -290,7 +300,7 @@ test("test_the_bell_has_one_row_for_each_slip_waiting_and_opens_the_chat_that_ho
     features: [
       feature("F", { title: "Login", chat: "web:z", waiting: { gate: "plan", task_id: null } }),
     ],
-    asks: [
+    slips: [
       gate("F", "plan"),
       tool("web:a", "tool:1"),
       tool("web:a", "tool:2", { tool: "Edit", detail: "src/a.ts" }),
@@ -304,19 +314,19 @@ test("test_the_bell_has_one_row_for_each_slip_waiting_and_opens_the_chat_that_ho
   assert.deepEqual(
     rows.map((r) => [r.key, r.head, r.when]),
     [
-      ["F|plan:", "Waiting for you: the plan gate", "gate"],
-      ["web:a|tool:1", "Waiting for you: allow Bash?", "tool"],
-      ["web:a|tool:2", "Waiting for you: allow Edit?", "tool"],
-      ["web:b|change:4", "Waiting for you: changes to keep", "change"],
+      ["F|gate:plan:", "Plan ready", "gate"],
+      ["web:a|tool:1", "Allow this tool call?", "tool"],
+      ["web:a|tool:2", "Allow this tool call?", "tool"],
+      ["web:b|change:4", "Keep these changes?", "change"],
     ],
   );
   assert.deepEqual(
     rows.map((r) => r.open),
     [
-      { kind: "ask", id: "F|plan:", chat: "web:z" },
-      { kind: "ask", id: "web:a|tool:1", chat: "web:a" },
-      { kind: "ask", id: "web:a|tool:2", chat: "web:a" },
-      { kind: "ask", id: "web:b|change:4", chat: "web:b" },
+      { kind: "slip", id: "F|gate:plan:", chat: "web:z" },
+      { kind: "slip", id: "web:a|tool:1", chat: "web:a" },
+      { kind: "slip", id: "web:a|tool:2", chat: "web:a" },
+      { kind: "slip", id: "web:b|change:4", chat: "web:b" },
     ],
   );
   assert.equal(rows[0].sub, "Login · F");
@@ -326,7 +336,7 @@ test("test_the_bell_has_one_row_for_each_slip_waiting_and_opens_the_chat_that_ho
 test("test_a_feature_waiting_with_no_slip_in_the_list_is_not_in_the_bell", () => {
   const rows = bellRows({
     features: [feature("F", { waiting: { gate: "plan", task_id: null } })],
-    asks: [],
+    slips: [],
     notes: [],
     conns: null,
     seen: 0,

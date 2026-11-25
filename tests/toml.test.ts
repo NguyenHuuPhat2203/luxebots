@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ValueError } from "../src/compat.ts";
 import { parseToml } from "../src/toml.ts";
 
-test("toml_reads_everything_the_checks_file_uses", () => {
+test("test_toml_reads_everything_the_checks_file_uses", () => {
   const text = `# a comment
 auto_approve_change = true   # trailing
 [checks.tests]
@@ -48,7 +48,7 @@ max_files = 10
   });
 });
 
-test("toml_strings", () => {
+test("test_toml_strings", () => {
   const d = parseToml(
     [
       String.raw`a = "q\"b\\n\t\u00e9\U0001F600"`,
@@ -69,7 +69,7 @@ test("toml_strings", () => {
   assert.equal(d.e, 'a"');
 });
 
-test("toml_numbers_booleans_dotted_keys_and_array_tables", () => {
+test("test_toml_numbers_booleans_dotted_keys_and_array_tables", () => {
   const d = parseToml(
     `i = 1_000\nn = -5\nh = 0xFF\nf = 1.5e2\nz = +inf\nok = false\na.b.c = 1\n"q k" = 2\n[[step]]\nname = "x"\n[[step]]\nname = "y"\n[t.u]\nv = 1\n[t]\nw = 2\n`,
   );
@@ -87,13 +87,13 @@ test("toml_numbers_booleans_dotted_keys_and_array_tables", () => {
   });
 });
 
-test("toml_a_key_named_proto_is_data_not_a_prototype", () => {
+test("test_toml_a_key_named_proto_is_data_not_a_prototype", () => {
   const d = parseToml("[__proto__]\nx = 1\n");
   assert.equal(Object.getPrototypeOf(d), Object.prototype);
   assert.deepEqual(Object.keys(d), ["__proto__"]);
 });
 
-test("toml_a_syntax_error_is_a_value_error_with_its_line", () => {
+test("test_toml_a_syntax_error_is_a_value_error_with_its_line", () => {
   for (const [bad, line] of [
     ["a = 1\nb = \n", 2],
     ["a = 1\na = 2\n", 2],

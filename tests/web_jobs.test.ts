@@ -23,7 +23,7 @@ const CHAT = "web:c1";
 const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
   ({
     type: "trace",
-    feature_id: CHAT,
+    channel: CHAT,
     role: "software-engineer",
     kind,
     text: "",
@@ -46,7 +46,7 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
 });
 const check = (over: Partial<JobMsg> = {}): JobMsg => ({
   type: "job",
-  feature_id: "f1",
+  channel: "f1",
   job: "tests",
   kind: "check",
   label: "tests",
@@ -69,7 +69,7 @@ const names = (rows: readonly JobRow[]) => rows.map((r) => r.name);
 
 const human = (extra: Record<string, unknown> = {}): ChannelMsg => ({
   type: "human",
-  feature_id: CHAT,
+  channel: CHAT,
   text: "export the report",
   id: 1,
   at: 90,
@@ -107,9 +107,9 @@ const turn = (): ChannelMsg[] => [
   }),
   trace("tool_result", { call: "b", id: 21, input: { background_id: "b1" } }),
   trace("task", { call: "b", input: { status: "running", task_type: "local_bash" } }),
-  trace("text", { feature_id: "f1", role: "tech-lead", id: 40, at: 110 }),
+  trace("text", { channel: "f1", role: "tech-lead", id: 40, at: 110 }),
   trace("tool_use", {
-    feature_id: "f1",
+    channel: "f1",
     role: "tech-lead",
     tool: "Bash",
     text: "npm test",
@@ -134,8 +134,8 @@ test("test_the_panel_lists_the_subagents_the_shells_the_feature_runs_and_the_che
   const meter = { label: "tests passed", done: 312, total: null };
   const checks = [
     check({ view: { glance: "tests passed 312", meter } }),
-    check({ feature_id: "other", job: "x", label: "someone else" }), // not this chat's
-    check({ feature_id: CHAT, job: "lint", label: "lint", started: 113 }), // the chat's own
+    check({ channel: "other", job: "x", label: "someone else" }), // not this chat's
+    check({ channel: CHAT, job: "lint", label: "lint", started: 113 }), // the chat's own
   ];
   const rows = jobs(jobRows(source(turn(), { checks })), 120);
   assert.deepEqual(
@@ -202,7 +202,7 @@ test("test_a_job_that_is_over_stays_a_minute_and_the_ones_that_run_come_first", 
       ["working", "running"], // runs: first
       ["done-late", "done"], // then the latest end first
       ["tests", "failed"],
-      ["stopped", "cancelled"],
+      ["stopped", "stopped"],
       ["done-early", "done"],
     ],
   );
@@ -221,7 +221,7 @@ test("test_a_subagent_that_a_stop_cut_short_is_not_running", () => {
   const msgs = turn();
   const stopped = jobRows(source(msgs, { turnRuns: false }));
   const r = stopped.find((r) => r.name === "review") as JobRow;
-  assert.equal(r.status, "cancelled");
+  assert.equal(r.status, "stopped");
   assert.deepEqual(names(jobs(stopped, 120)), ["tech-lead"]); // a feature's run still goes on
   // the Agents table keeps it
   assert.ok(agentsOf(stopped).some((a) => a.name === "review"));
@@ -247,7 +247,7 @@ test("test_a_feature_run_is_running_while_its_feature_works_and_done_with_its_re
   const ended = [
     ...msgs,
     trace("result", {
-      feature_id: "f1",
+      channel: "f1",
       role: "tech-lead",
       id: 42,
       at: 196,
@@ -259,7 +259,7 @@ test("test_a_feature_run_is_running_while_its_feature_works_and_done_with_its_re
   assert.deepEqual(rowText(flow, 200), { head: "tech-lead done", time: "1m26s" });
   const failed = ended.slice(0, -1).concat(
     trace("result", {
-      feature_id: "f1",
+      channel: "f1",
       role: "tech-lead",
       id: 42,
       at: 196,
@@ -336,7 +336,7 @@ test("test_the_header_counts_what_runs_and_what_ended_and_the_panel_keeps_eight_
     status,
   });
   assert.equal(summary([row("running"), row("running"), row("done")]), "2 running - 1 done");
-  assert.equal(summary([row("failed"), row("cancelled")]), "1 failed - 1 stopped");
+  assert.equal(summary([row("failed"), row("stopped")]), "1 failed - 1 stopped");
   assert.equal(summary([]), "");
   const nine = Array.from({ length: 9 }, (_, i) => row("running", i));
   const { shown, more } = cap(nine);
@@ -373,7 +373,7 @@ test("test_live_job_messages_replace_each_other_and_the_server_list_seeds_them",
     ["done"],
   );
   // one that ended long ago falls away when the next arrives
-  const later = applyJob(second, check({ feature_id: "g", job: "x" }), 150 + 301);
+  const later = applyJob(second, check({ channel: "g", job: "x" }), 150 + 301);
   assert.deepEqual(Object.keys(later), ["g/x"]);
   // load: the stream spoke first, its word stays; reconnect: the server's list is the truth
   const live = { "f1/tests": check({ status: "done", ended: 150 }) };

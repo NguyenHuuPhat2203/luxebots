@@ -7,7 +7,7 @@ import { Changes } from "../src/changes.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { IT } from "../src/roster.ts";
@@ -109,7 +109,7 @@ export function chatEnv(toml = "") {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   if (toml) writeFileSync(path.join(repo, FILE), toml, "utf-8");
   const brain = new Writer(repo);
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const db = path.join(tmp, "events.db");

@@ -2,23 +2,23 @@
  * The slips waiting for a human, and the one funnel every answer to them goes through: the web
  * card's route, `/approve` and `/reject`, a chat app's button, VS Code's picker. A slip is
  * `(channel, key)`: the channel is a feature or a chat, the key says what the answer is for
- * (`AskKind`). A feature's gate goes to `Orchestrator.decide` (only while the flow is on); a
+ * (`SlipKind`). A feature's gate goes to `Orchestrator.decide` (only while the flow is on); a
  * chat's change and a tool call wait for go to the lobby. The first answer wins: the next finds
  * nothing waiting.
  */
 import { type Json, ValueError } from "../compat.ts";
 import { planFromDict, type Toolkit } from "../domain.ts";
-import { gateKey } from "../flow.ts";
+import { gateKey, gateOfKey } from "../flow.ts";
 import { FLOWS_OFF } from "../orchestrator/service.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
-import type { AskMsg } from "../wire.ts";
+import type { SlipMsg } from "../wire.ts";
 import type { Project } from "./project.ts";
 
 /** What the funnel needs of a project to answer. */
 export type Answering = Pick<Project, "orch" | "lobby">;
 
 /** One answer: `reason` = what to change (a Reject) or why a tool call is denied; `output` = the spec or plan as the human edited it. */
-export interface Reply {
+export interface SlipAnswer {
   approved: boolean;
   reason?: string;
   output?: Json | null;
@@ -30,7 +30,7 @@ export interface Reply {
 }
 
 /** What the answer did (`note`), or why it did not: 400 = the answer itself is wrong, 409 = nothing waits there. */
-export type Answered = { note: string } | { error: string; status: 400 | 409 };
+export type AnswerResult = { note: string } | { error: string; status: 400 | 409 };
 
 /** Why an edited plan or spec cannot be taken (the text of the 400); null when it can. */
 export function refusal(gate: Gate, out: Json): string | null {
@@ -44,7 +44,7 @@ export function refusal(gate: Gate, out: Json): string | null {
   return null;
 }
 
-const nothing = (channel: string, key: string): Answered => ({
+const nothing = (channel: string, key: string): AnswerResult => ({
   error: `nothing waits at ${key} in ${channel || "the default chat"}`,
   status: 409,
 });
@@ -53,51 +53,63 @@ const nothing = (channel: string, key: string): Answered => ({
  * Every slip waiting in the project: the lobby's (a change, a tool call) and, while the flow
  * is on, each gate a feature waits at, as it was last put to a human.
  */
-export function listAsks(p: Pick<Project, "orch" | "lobby" | "log">): AskMsg[] {
-  const out: AskMsg[] = [];
+export function listSlips(p: Pick<Project, "orch" | "lobby" | "log">): SlipMsg[] {
+  const out: SlipMsg[] = [];
   if (p.orch.flowsOn) {
     for (const fid of p.orch.featureIds()) {
       for (const [gate, task] of waitingGates(p.orch.feature(fid))) {
-        const ask = p.log.lastAsk(fid, gateKey(gate, task));
+        const ask = p.log.lastSlip(fid, gateKey(gate, task));
         if (ask !== null) out.push(ask);
       }
     }
   }
-  return [...out, ...p.lobby.asks()];
+  return [...out, ...p.lobby.slips()];
+}
+
+/** The chat a message or slip of `channel` belongs to: the channel itself when it is a chat, the chat a feature answers to otherwise (the feature's own id when it answers to none). */
+export function chatOf(p: Pick<Project, "links">, channel: string): string {
+  return p.links.chat(channel) ?? channel;
+}
+
+/** The slips waiting in `chat`: those of the chat itself and those of the features that answer to it. */
+export function chatSlips(
+  p: Pick<Project, "orch" | "lobby" | "log" | "links">,
+  chat: string,
+): SlipMsg[] {
+  return listSlips(p).filter((ask) => chatOf(p, ask.channel) === chat);
 }
 
 /**
- * The answer to the slip `key` of `channel`. A change or a tool call is the lobby's when the
- * chat has one up with that key; anything else is read as a feature's gate (`<gate>:<task>`).
+ * The answer to the slip `key` of `channel`. The key says whose it is: a feature's gate
+ * (`gateKey`) goes to the orchestrator, any other (a chat's change, a tool call) to the lobby.
  */
 export async function answer(
   p: Answering,
   channel: string,
   key: string,
-  reply: Reply,
-): Promise<Answered> {
+  reply: SlipAnswer,
+): Promise<AnswerResult> {
   const { approved, reason = "", output = null, scope = "once", chat = null, kit = null } = reply;
-  if (p.lobby.kindOf(channel, key) !== null) {
+  const at = gateOfKey(key);
+  if (at === null) {
     const note = p.lobby.answerSlip(channel, key, { approved, reason, scope, kit });
     return note === null ? nothing(channel, key) : { note };
   }
-  const i = key.indexOf(":");
   let gate: Gate;
   try {
-    gate = asGate(key.slice(0, i < 0 ? key.length : i));
+    gate = asGate(at[0]);
   } catch (e) {
     if (e instanceof ValueError) return nothing(channel, key);
     throw e;
   }
-  if (!p.orch.flowsOn) return { error: FLOWS_OFF, status: 409 };
   if (output !== null) {
     const refused = refusal(gate, output);
     if (refused !== null) return { error: refused, status: 400 };
   }
-  const task = i < 0 ? "" : key.slice(i + 1);
+  if (!p.orch.flowsOn) return { error: FLOWS_OFF, status: 409 };
   const note = await p.orch.decide(channel, approved, {
     reason,
-    at: [gate, task === "" ? null : task],
+    at: [gate, at[1]],
     chat,
     editor: kit !== null,
     output,
@@ -110,10 +122,10 @@ export async function answer(
  * or a tool call that no longer waits (a restart, another answer, a new turn) says so, whatever
  * the flow switch says.
  */
-export function told(ask: AskMsg, done: Answered): string {
+export function outcomeText(ask: SlipMsg, done: AnswerResult): string {
   const gate = ask.kind === "gate";
-  if ("note" in done) return gate ? `feature ${ask.feature_id} ${done.note}` : done.note;
+  if ("note" in done) return gate ? `feature ${ask.channel} ${done.note}` : done.note;
   if (done.status === 409 && !gate) return "that slip is not waiting any more";
   if (done.error === FLOWS_OFF) return done.error;
-  return done.status === 409 ? `feature ${ask.feature_id} is not waiting at that gate` : done.error;
+  return done.status === 409 ? `feature ${ask.channel} is not waiting at that gate` : done.error;
 }

@@ -35,7 +35,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isAbort, sleep } from "./aio.ts";
 import { errorText, isFile, type Json, pyRepr, unixNow, ValueError, which } from "./compat.ts";
-import { ChangeGate, type CheckResult, FILE, Flow, fnmatch, GATES, STEPS } from "./flow.ts";
+import { type CheckResult, FILE, Flow, fnmatch, GATES, HoldRules, STEPS } from "./flow.ts";
 import { exec, launch, sink, stop } from "./proc.ts";
 import { fingerprint } from "./repo.ts";
 import { parseToml } from "./toml.ts";
@@ -65,7 +65,7 @@ export interface Checks {
   readonly auto_approve_change: boolean;
   readonly staging: Staging | null;
   readonly flows: Map<string, Flow>;
-  readonly change_gate: ChangeGate;
+  readonly hold_rules: HoldRules;
 }
 
 /** The declarations of a repo: what is not given is nothing declared. */
@@ -75,7 +75,7 @@ export function newChecks(init: Partial<Checks> = {}): Checks {
     auto_approve_change: false,
     staging: null,
     flows: new Map(),
-    change_gate: new ChangeGate(),
+    hold_rules: new HoldRules(),
     ...init,
   };
 }
@@ -176,7 +176,7 @@ function seconds(d: Json, key: string, what: string, fallback: number): number {
   return x;
 }
 
-function changeGate(d: Json): ChangeGate {
+function changeGate(d: Json): HoldRules {
   const paths = d.paths ?? [];
   const most = d.max_files ?? null;
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string" && p !== "")) {
@@ -192,7 +192,7 @@ function changeGate(d: Json): ChangeGate {
   if (most !== null && !(typeof most === "number" && Number.isInteger(most) && most >= 1)) {
     throw new ValueError("change_gate.max_files: a whole number of files, 1 or more");
   }
-  return new ChangeGate(paths, most);
+  return new HoldRules(paths, most);
 }
 
 /** The checks file the repo has (`FILE`), repo-relative; null: none. */
@@ -208,7 +208,7 @@ export function load(repo: string): Checks {
   const commands = new Map<string, [string[], number]>();
   const flows = new Map<string, Flow>();
   let staging: Staging | null = null;
-  let gate: ChangeGate;
+  let gate: HoldRules;
   try {
     d = parseToml(readFileSync(path.join(repo, label), "utf-8"));
     for (const [name, c] of Object.entries(dict(d.checks ?? {}, "checks"))) {
@@ -243,7 +243,7 @@ export function load(repo: string): Checks {
     auto_approve_change: d.auto_approve_change === true,
     staging,
     flows,
-    change_gate: gate,
+    hold_rules: gate,
   };
 }
 
@@ -272,8 +272,8 @@ function program(repo: string, name: string): string | null {
   return which(name);
 }
 
-/** What a check tells of itself while it runs: a `JobMsg` as the channel adds its feature and id. */
-export type JobUpdate = Omit<JobMsg, "type" | "feature_id" | "id">;
+/** What a check tells of itself while it runs: a `JobMsg` as the channel adds its own id and the row's. */
+export type JobUpdate = Omit<JobMsg, "type" | "channel" | "id">;
 
 const JOB_EVERY_S = 1; // a running check says its view changed at most this often
 

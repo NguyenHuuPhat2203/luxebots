@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as checks from "../src/checks.ts";
 import { ValueError } from "../src/compat.ts";
-import { ChangeGate, FILE, Flow, text } from "../src/flow.ts";
+import { FILE, Flow, HoldRules, text } from "../src/flow.ts";
 import { tmpDir } from "./helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -73,14 +73,14 @@ test("test_a_check_that_passed_is_not_run_again_on_the_same_files", async () => 
   appendFileSync(runs, "");
 });
 
-test("checks_reads_the_luxebots_file", () => {
+test("test_checks_reads_the_luxebots_file", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
   writeFileSync(path.join(dir, FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
   assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);
 });
 
-test("checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", () => {
+test("test_checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
   const file = path.join(dir, FILE);
@@ -96,7 +96,7 @@ test("checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", ()
     env: { A: "1" },
     timeout: 60,
   });
-  assert.deepEqual(c.change_gate.held(["auth/x.py", "a", "b"]), [
+  assert.deepEqual(c.hold_rules.held(["auth/x.py", "a", "b"]), [
     "touches auth/x.py (auth/)",
     "changes 3 files (more than 2)",
   ]);
@@ -120,9 +120,9 @@ test("checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", ()
   }
 });
 
-test("checks_matches_and_text_and_flow_string", () => {
+test("test_checks_matches_and_text_and_flow_string", () => {
   const held = (file: string, pattern: string) =>
-    new ChangeGate([pattern]).held([file]).length === 1;
+    new HoldRules([pattern]).held([file]).length === 1;
   assert.ok(held("a\\b\\.env.local", ".env*"));
   assert.ok(held("auth/deep/x.py", "auth/"));
   assert.ok(held("x.py", "**/x.py") && held("d/x.py", "**/x.py"));
@@ -141,7 +141,7 @@ test("checks_matches_and_text_and_flow_string", () => {
   );
 });
 
-test("checks_a_command_string_is_split_like_a_shell_without_the_shell", () => {
+test("test_checks_a_command_string_is_split_like_a_shell_without_the_shell", () => {
   const dir = tmpDir();
   mkdirSync(path.join(dir, ".luxebots"));
   const file = path.join(dir, FILE);

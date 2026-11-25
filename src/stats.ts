@@ -344,6 +344,7 @@ export function compute(
     features: features.length,
     deployed: deployed.length,
     halted,
+    declined: features.filter((f) => f.state === State.DECLINED).length,
     open: features.filter(isOpen).length,
     cost_usd: spent,
     first_answers,
@@ -366,6 +367,7 @@ export function render(c: Scorecard | null): string {
     c.features > 0
       ? [
           `stats: ${c.features} features: ${c.deployed} deployed, ${c.halted} halted,` +
+            `${c.declined > 0 ? ` ${c.declined} declined,` : ""}` +
             ` ${c.open} open · $${fixed(c.cost_usd, 2)}`,
         ]
       : ["stats: no feature yet"];

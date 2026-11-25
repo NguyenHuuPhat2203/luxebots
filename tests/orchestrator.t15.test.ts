@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { Context } from "../src/context.ts";
 import { newBrainResult, planFromDict, Role } from "../src/domain.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type By,
@@ -48,7 +48,7 @@ test("test_context_and_delete", async () => {
     newBrainResult({ session_id: "s-ba2", text: "compacted", cost_usd: 0.01 }),
     newBrainResult({ session_id: "s-ba3", text: "", structured: SPEC, cost_usd: 0.2 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const store = new EventStore(`${tmp}/e.db`);
   const sessions = new InMemorySessionStore();
   const log = new UiLog();
@@ -82,11 +82,11 @@ test("test_context_and_delete", async () => {
   assert.ok(log.load("F8").length === 0 && orch.feature("F8").cost_usd === 0.3);
 
   // delete: events gone, restarted in place from the original request → cost from 0
-  assert.equal(await orch.delete("F8"), true);
+  assert.equal(await orch.restart("F8"), true);
   await orch.waitIdle();
   const f = orch.feature("F8");
-  assert.ok(f.request === "r" && f.cost_usd === 0.2 && f.state === State.SPEC_REVIEW);
-  assert.equal(await orch.delete("nope"), false);
+  assert.ok(f.request === "r" && f.cost_usd === 0.2 && f.state === State.SPEC_GATE);
+  assert.equal(await orch.restart("nope"), false);
 });
 
 test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate", () => {
@@ -172,7 +172,7 @@ test("test_the_scorecard_tells_whether_an_hour_long_cache_would_pay", () => {
     tools: [],
     changed: [],
   });
-  const f = new Feature("a", { state: State.SPEC_REVIEW });
+  const f = new Feature("a", { state: State.SPEC_GATE });
   f.runs = [
     run("business-analyst", 0, 100, false, usage(0, 10_000, 10_000)),
     // back 20 minutes later: the 5-minute cache is gone, the whole session written again

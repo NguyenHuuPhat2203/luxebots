@@ -17,7 +17,7 @@ const row = (key: string, head = key): BellRow => ({
   sub: `sub ${key}`,
   when: "now",
   fresh: true,
-  open: { kind: "ask", id: key, chat: "c1" },
+  open: { kind: "slip", id: key, chat: "c1" },
 });
 const end = (ended: Ended, n: number) => ({ ended, n });
 const titles = { c1: "Fix login", c2: "Add search" };
@@ -33,7 +33,7 @@ test("test_a_new_row_is_alerted_once", () => {
   let seen: Seen = newAlerts([row("a")], {}, titles, null).seen;
   const first = newAlerts([row("a"), row("b", "Gate B")], {}, titles, seen);
   assert.deepEqual(first.raise, [
-    { tag: "b", head: "Gate B", body: "sub b", open: { kind: "ask", id: "b", chat: "c1" } },
+    { tag: "b", head: "Gate B", body: "sub b", open: { kind: "slip", id: "b", chat: "c1" } },
   ]);
   seen = first.seen;
   assert.deepEqual(newAlerts([row("a"), row("b")], {}, titles, seen).raise, []);

@@ -24,11 +24,13 @@ export function member<T extends string>(kind: string, values: Record<string, T>
 export const Role = {
   BUSINESS_ANALYST: "business-analyst",
   AI_ENGINEER: "ai-engineer",
+  /** a feature's coder, and in a lobby chat the developer (the IT department) */
   SOFTWARE_ENGINEER: "software-engineer",
   UI_ENGINEER: "ui-engineer",
   QUALITY_ASSURANCE: "quality-assurance",
+  /** reviews a feature's change for security (the `security` step); it deploys nothing */
   DEVOPS_ENGINEER: "devops-engineer",
-  /** IT department head: the planner inside a feature */
+  /** the planner inside a feature */
   TECH_LEAD: "tech-lead",
   /** classifies each lobby message: department + model/effort */
   ROUTER: "router",
@@ -93,21 +95,21 @@ export interface Image {
  * Words the human typed while a run works (a steer): `id` is the client's own, told back by
  * `BrainRequest.on_delivered` once the model has read them.
  */
-export interface FollowUp {
+export interface Steer {
   readonly id: string;
   readonly text: string;
   readonly images: readonly Image[];
 }
 
-/** What `BrainRequest.on_delivered` is called with when the run's instruction was read, not a follow-up (no sender's id looks like this). */
-export const INSTRUCTION = "\u0000instruction";
+/** What `BrainRequest.on_delivered` is called with when the run's instruction itself was read, not a steer. */
+export const INSTRUCTION: unique symbol = Symbol("instruction");
 
 /**
- * Unit of work handed to one agent. `feature_id` = the session channel: a feature id
- * (ties PRs across repos, FEAT-123) or a lobby chat.
+ * Unit of work handed to one agent. `channel` = where it runs and what its session is kept
+ * under: a feature's id (ties PRs across repos, FEAT-123) or a lobby chat's.
  */
-export interface Task {
-  readonly feature_id: string;
+export interface AgentTask {
+  readonly channel: string;
   readonly instruction: string;
   readonly cwd: string;
   readonly model: string;
@@ -115,9 +117,9 @@ export interface Task {
   readonly images: readonly Image[];
 }
 
-export function newTask(
-  init: Pick<Task, "feature_id" | "instruction" | "cwd"> & Partial<Task>,
-): Task {
+export function newAgentTask(
+  init: Pick<AgentTask, "channel" | "instruction" | "cwd"> & Partial<AgentTask>,
+): AgentTask {
   return { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, images: [], ...init };
 }
 
@@ -156,12 +158,17 @@ export function newSandboxPolicy(init: Partial<SandboxPolicy> = {}): SandboxPoli
   };
 }
 
-/** Tools that write files: Claude Code's and the editor's stand-ins (VS Code Agent mode). */
-export const FILE_WRITERS: ReadonlySet<string> = new Set([
+/** Claude Code's own tools that write files. */
+const BUILTIN_WRITERS: ReadonlySet<string> = new Set([
   "Edit",
   "Write",
   "MultiEdit",
   "NotebookEdit",
+]);
+
+/** Tools that write files: Claude Code's, and the editor's stand-ins for them (VS Code Agent mode). */
+export const FILE_WRITERS: ReadonlySet<string> = new Set([
+  ...BUILTIN_WRITERS,
   "vscode_edit",
   "vscode_write",
   "replace_string_in_file",
@@ -173,11 +180,11 @@ export const FILE_WRITERS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Which tool calls a human is asked about before they run (`/settings approval`), as omp's
- * approval mode: `yolo` none, `write` the ones that execute (`exec`), `always-ask` those and
- * the ones that write.
+ * Which tool calls a human is asked about before they run (`/settings approval`): `yolo`
+ * none, `exec` the ones that execute (a command, a subagent), `always-ask` those and the ones
+ * that write a file.
  */
-export const APPROVALS = ["yolo", "write", "always-ask"] as const;
+export const APPROVALS = ["yolo", "exec", "always-ask"] as const;
 export type Approval = (typeof APPROVALS)[number];
 
 export function asApproval(value: unknown): Approval | null {
@@ -197,19 +204,28 @@ const EXEC_TOOLS: ReadonlySet<string> = new Set([
   "Task",
 ]);
 
-/** The tier of a built-in tool; every other tool (the harness's own included) only reads. */
+/**
+ * The tier of a built-in tool. Every other tool counts as reading by its name: the harness's
+ * own tools are never put to a human. A lent tool that writes a file (`HarnessTool.writes`: an
+ * editor's edit tools) is the one exception, and the brain says so itself (`can_use_tool`'s
+ * `tier`), since its name tells nothing. An editor's terminal is left to the editor, which
+ * asks before each command by its own rules.
+ */
 export function tierOf(tool: string): Tier {
   if (EXEC_TOOLS.has(tool)) return "exec";
-  return FILE_WRITERS.has(tool) ? "write" : "read";
+  return BUILTIN_WRITERS.has(tool) ? "write" : "read";
 }
 
-/** Whether `mode` asks a human before `tool` runs. */
-export function needsApproval(mode: Approval, tool: string): boolean {
-  const tier = tierOf(tool);
+/** Whether `mode` asks a human before `tool` runs (`tier`: when its name does not tell). */
+export function needsApproval(mode: Approval, tool: string, tier = tierOf(tool)): boolean {
   return tier === "exec" ? mode !== "yolo" : tier === "write" && mode === "always-ask";
 }
 
-/** Provider-neutral request. `tools` both restricts and auto-approves the tool set. */
+/**
+ * What an agent asks of a brain. Written for Claude Code's engine (`claude_code`, the hooks
+ * around its tools); another provider honours what it can and names the rest to the model
+ * (`codex.ts`). `tools` both restricts and auto-approves the tool set.
+ */
 export interface BrainRequest {
   readonly system_prompt: string;
   readonly instruction: string;
@@ -220,7 +236,7 @@ export interface BrainRequest {
   readonly tools: readonly string[];
   readonly output_schema: Record<string, unknown> | null;
   /** model calls; past them the agent is told to wrap up, stopped at 1.5x */
-  readonly max_turns: number;
+  readonly max_calls: number;
   readonly max_budget_usd: number;
   readonly sandbox: SandboxPolicy;
   /** the model may spawn these (Agent tool) */
@@ -247,14 +263,14 @@ export interface BrainRequest {
    * developer); each reaches the model once its current step is done. null: the
    * instruction is the run's only message.
    */
-  readonly follow_ups: ((signal?: AbortSignal) => Promise<FollowUp>) | null;
+  readonly steers: ((signal?: AbortSignal) => Promise<Steer>) | null;
   /**
-   * Called with the `id` of a follow-up once the model has read it (the message came back as
+   * Called with the `id` of a steer once the model has read it (the message came back as
    * consumed): a UI shows it delivered. `INSTRUCTION` instead of an id: the instruction itself
-   * has been read (the model answered it once). Never called for a follow-up that was not
-   * read, and never by an engine that takes no follow-ups.
+   * has been read (the model answered it once). Never called for a steer that was not
+   * read, and never by an engine that takes no steers.
    */
-  readonly on_delivered: ((id: string) => void) | null;
+  readonly on_delivered: ((id: string | typeof INSTRUCTION) => void) | null;
   /**
    * Called with the path a Claude Code file tool is about to write, before it writes
    * (a coder's task keeps the file as it was, for an undo).
@@ -273,8 +289,9 @@ export interface BrainRequest {
   /**
    * Which tool calls wait for a human (`approval`, see `needsApproval`) and how they are
    * asked: `can_use_tool` gets the tool and its input and answers null to let it run, or why
-   * it may not. Only a chat's developer is given a handler. Calls of a subagent pass: the
-   * spawn was asked.
+   * it may not. `tier` comes with a tool whose name does not tell it (a lent tool that writes a
+   * file). Only a chat's developer is given a handler. Calls of a subagent pass: the spawn was
+   * asked.
    */
   readonly approval: Approval;
   readonly can_use_tool:
@@ -282,6 +299,7 @@ export interface BrainRequest {
         tool: string,
         input: Record<string, unknown>,
         signal: AbortSignal,
+        tier?: Tier,
       ) => Promise<string | null>)
     | null;
 }
@@ -305,7 +323,7 @@ export function newBrainRequest(
     session_id: null,
     tools: [],
     output_schema: null,
-    max_turns: 30,
+    max_calls: 30,
     max_budget_usd: 5.0,
     sandbox: newSandboxPolicy(),
     subagents: [],
@@ -314,7 +332,7 @@ export function newBrainRequest(
     images: [],
     claude_code: true,
     cache_ttl: null,
-    follow_ups: null,
+    steers: null,
     on_delivered: null,
     before_write: null,
     watch_shell: null,
@@ -326,8 +344,8 @@ export function newBrainRequest(
 }
 
 /**
- * A team member an agent may spawn for a consult. Data, not code: new departments
- * (analyst, writer, support) are new entries, not new classes.
+ * Someone an agent may spawn for a consult (the tech-lead's consultants, the developer's crew).
+ * Data, not code: a new one is a new entry, not a new class.
  */
 export interface Subagent {
   readonly name: string;

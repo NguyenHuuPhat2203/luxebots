@@ -8,8 +8,8 @@ import { type Json, readJson } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GoogleAuth } from "../src/google.ts";
 import { Inbox } from "../src/inbox.ts";
-import { InboxError, type Mail, type Meeting, utc } from "../src/mailbox.ts";
-import type { Mailbox } from "../src/mailboxes.ts";
+import { InboxError, type Mail, type Meeting, utc } from "../src/mail_source.ts";
+import type { MailboxConfig } from "../src/mailboxes.ts";
 import type { OAuth } from "../src/oauth.ts";
 import { Box, homeWith, tmpDir } from "./helpers.ts";
 
@@ -52,14 +52,14 @@ function rows(root: string, sql: string): unknown[][] {
 
 /** inbox.json as it is saved. */
 const saved = (root: string) =>
-  readJson<{ mailboxes: Record<string, Mailbox> }>(path.join(root, "inbox.json"), {
+  readJson<{ mailboxes: Record<string, MailboxConfig> }>(path.join(root, "inbox.json"), {
     mailboxes: {},
   });
 
 /** A sign-in that signs in as `who` and notes which mailboxes were retired. */
 function pretend(who = "me@x") {
   const retired: string[] = [];
-  const signIn = (kind: "outlook" | "gmail", _file: string, _box: Mailbox): OAuth =>
+  const signIn = (kind: "outlook" | "gmail", _file: string, _box: MailboxConfig): OAuth =>
     ({
       provider: kind === "outlook" ? "Microsoft" : "Google",
       login: async () => who,
@@ -415,7 +415,7 @@ test("test_a_google_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", 
       fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {}),
     );
   };
-  const signIn = (_kind: "outlook" | "gmail", file: string, box: Mailbox) =>
+  const signIn = (_kind: "outlook" | "gmail", file: string, box: MailboxConfig) =>
     new GoogleAuth(file, box.client_id, box.client_secret, http, open);
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });

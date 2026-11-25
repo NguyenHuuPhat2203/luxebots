@@ -112,7 +112,7 @@ test("test_a_chat_with_no_open_change_gets_null_and_an_approved_change_is_gone",
     assert.deepEqual((await s.change("web:other")).body, { change: null }); // another chat's, not this one's
     const key = s.project.lobby.asking(CHAT).change;
     assert.ok(key);
-    await fetch(`${s.server.url}/api/asks/answer`, {
+    await fetch(`${s.server.url}/api/slips/answer`, {
       method: "POST",
       body: JSON.stringify({ channel: CHAT, key, approved: true }),
     });
@@ -230,7 +230,7 @@ test("test_the_diff_shown_is_what_a_reject_puts_back", async () => {
     });
 
     const key = s.project.lobby.asking(CHAT).change;
-    const rejected = await fetch(`${s.server.url}/api/asks/answer`, {
+    const rejected = await fetch(`${s.server.url}/api/slips/answer`, {
       method: "POST",
       body: JSON.stringify({ channel: CHAT, key, approved: false, reason: "no" }),
     });
@@ -270,7 +270,7 @@ test("test_a_file_that_only_changed_its_line_endings_says_so_in_the_list_and_the
     assert.equal(both.endings, "Line endings changed: CRLF to LF, 2 lines");
     assert.equal(both.diff, "--- both.txt\n+++ both.txt\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"); // readable, no `\r`
     // the slip a human answers says it too
-    const [ask] = s.project.changes.asks();
+    const [ask] = s.project.changes.slips();
     assert.match(ask.text, /- crlf\.txt \(\+0 -0, line endings of 3 lines\)/);
     assert.match(ask.text, /- both\.txt \(\+1 -1, line endings of 2 lines\)/);
   } finally {
@@ -289,7 +289,7 @@ test("test_a_file_the_human_edited_after_the_turn_is_marked_and_a_reject_leaves_
     assert.deepEqual(await edited(), ["a.txt"]);
     assert.equal((await s.diff("a.txt")).body.diff.includes("+the human's"), true); // the diff is the file as it is now
     const key = s.project.lobby.asking(CHAT).change;
-    await fetch(`${s.server.url}/api/asks/answer`, {
+    await fetch(`${s.server.url}/api/slips/answer`, {
       method: "POST",
       body: JSON.stringify({ channel: CHAT, key, approved: false, reason: "no" }),
     });

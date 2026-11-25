@@ -3,7 +3,7 @@ import { type AlertEnv, alertsOn, type EndedTurns, newAlerts, noAlerts, type See
 import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from "./feed";
 import Icon from "./Icon";
 import { ago, useDismiss, useTablist } from "./shared";
-import type { AskMsg, Connections, FeatureSummary } from "../../src/wire.ts";
+import type { Connections, FeatureSummary, SlipMsg } from "../../src/wire.ts";
 import { FEEDS, type Tab as SheetTab } from "./types";
 
 const TABS = [
@@ -31,10 +31,10 @@ const EMPTY: Record<BellTab, string> = {
 function Bell(p: {
   notes: Note[];
   features: FeatureSummary[];
-  asks: AskMsg[];
+  slips: SlipMsg[];
   selected: string;
   onChat: (chat: string) => void;
-  onAsk: (id: string, chat: string | null) => void;
+  onSlip: (id: string, chat: string | null) => void;
   conns: Connections | null;
   setSheet: (tab: SheetTab) => void; // the Settings sheet's setter: stable, so memo holds
   ended: EndedTurns; // how each chat's last turns ended
@@ -67,7 +67,7 @@ function Bell(p: {
   useDismiss(open, box, close);
 
   const go = (to: BellOpen) => {
-    if (to.kind === "ask") return p.onAsk(to.id, to.chat);
+    if (to.kind === "slip") return p.onSlip(to.id, to.chat);
     if (to.kind === "connections") return p.setSheet("connections");
     if (to.ack) {
       const next = ack(acked, to.ack);
@@ -76,7 +76,14 @@ function Bell(p: {
     }
     if (to.chat !== null) p.onChat(to.chat);
   };
-  const rows = bellRows({ features: p.features, asks: p.asks, notes, conns: p.conns, seen, acked });
+  const rows = bellRows({
+    features: p.features,
+    slips: p.slips,
+    notes,
+    conns: p.conns,
+    seen,
+    acked,
+  });
   const unread = rows.need.length + rows.info.length;
   const tabId = (id: BellTab) => `${ids}-tab-${id}`;
 

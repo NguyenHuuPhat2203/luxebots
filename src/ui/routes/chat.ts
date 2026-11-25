@@ -6,7 +6,7 @@ import { type Json, resolveReal } from "../../compat.ts";
 import { asEffort, asImageType, type Image } from "../../domain.ts";
 import { searchFiles } from "../../repo.ts";
 import { chatSource } from "../../uilog.ts";
-import type { Chat, JobsBody, QueuedMsg, StatusBody } from "../../wire.ts";
+import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../wire.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
 import { type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
@@ -92,7 +92,6 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     const text = body.text.trim();
     const chat = chatOf(body);
     const id = field(body, "id"); // the client's own: `delivered` names it
-    if (/\p{Cc}/u.test(id)) return sendJson(res, { error: "id has control characters" }, 400); // INSTRUCTION is `\u0000…`
     const kind = body.kind ?? "steer";
     if (kind !== "steer" && kind !== "follow_up") {
       return sendJson(res, { error: 'kind must be "steer" or "follow_up"' }, 400);
@@ -129,9 +128,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
       });
     } else {
       // the running turn reads it, else it is a turn of its own, and a paused queue runs again
-      if (steer(p, chat, text, { ...base, ...(id === "" ? {} : { id }) }) !== null) {
-        p.queue.resume(chat);
-      }
+      steer(p, chat, text, { ...base, ...(id === "" ? {} : { id }) });
     }
     sendJson(res, { ok: true });
   }
@@ -156,35 +153,36 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
 
   /** The jobs the harness runs: those running and those that ended in the last minute. */
   async function jobs(req: Req, res: ServerResponse): Promise<void> {
-    const body: JobsBody = { jobs: cur(req).channel.jobs() };
+    const body: JobsBody = { jobs: cur(req).channels.jobs() };
     sendJson(res, body);
   }
 
   async function stream(req: Req, res: ServerResponse): Promise<void> {
-    const channel = cur(req).channel;
-    const q = channel.subscribe();
+    const channels = cur(req).channels;
+    const q = channels.subscribe();
     await sse(res, async function* (signal) {
       try {
         for (;;) yield JSON.stringify(await q.get(signal));
       } finally {
-        channel.unsubscribe(q);
+        channels.unsubscribe(q);
       }
     });
   }
 
   /**
    * Stop: abort every turn of the chat, the running one and those waiting in line. `back`: the
-   * steers the developer was not reported to have read, for the human to have again; `follow`:
+   * steers the developer was not reported to have read, for the human to have again; `follow_ups`:
    * the follow-ups still queued (drained first: the `stopped` end must find the queue empty).
    */
   async function stop(req: Req, res: ServerResponse): Promise<void> {
     const { lobby, queue } = cur(req);
     const chat = chatOf(await req.json());
     const back = lobby.unread(chat); // before the abort, which would lose them
-    const follow: QueuedMsg[] = queue
+    const follow_ups: QueuedMsg[] = queue
       .drain(chat)
       .map(({ id, text, images }) => ({ id, text, images }));
-    sendJson(res, { stopped: lobby.stop(chat), back, follow });
+    const body: StopBody = { stopped: lobby.stop(chat), back, follow_ups };
+    sendJson(res, body);
   }
 
   /** Every chat's follow-up queue. */

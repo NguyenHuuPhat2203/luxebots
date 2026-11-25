@@ -40,6 +40,8 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
             <dd>{s.deployed}</dd>
             <dt>Halted</dt>
             <dd>{s.halted}</dd>
+            <dt>Declined</dt>
+            <dd>{s.declined}</dd>
             <dt>Open</dt>
             <dd>{s.open}</dd>
             <dt>Cost</dt>

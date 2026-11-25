@@ -12,7 +12,7 @@ import {
   type Trace,
 } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import { Graph } from "../src/memory.ts";
+import { Memory } from "../src/memory.ts";
 import { AgentRunner, type RunnerDeps } from "../src/orchestrator/runner.ts";
 import { By, EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
 import { Links } from "../src/orchestrator/store.ts";
@@ -47,7 +47,7 @@ function runnerOn(brain: FakeBrain, feature = new Feature("F"), deps: Partial<Ru
     repos: { [Role.BUSINESS_ANALYST]: tmp, [Role.SOFTWARE_ENGINEER]: tmp },
     limits: newLimits(),
     shots: null,
-    pinned: false,
+    remote: false,
     notify: async (_fid, text) => void notes.push(text),
     feature: () => feature,
     onTrace: null,
@@ -208,7 +208,7 @@ test("test_a_said_fact_may_quote_the_request_and_the_reasons_a_human_gave_and_no
     ],
   });
   const brain = new FakeBrain(result(SPEC));
-  const memory = new Graph(path.join(tmpDir(), "memory.db"), null);
+  const memory = new Memory(path.join(tmpDir(), "memory.db"), null);
   const { runner, signal } = runnerOn(brain, feature, { memory });
   await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
   const remember = brain.requests[0].functions.find((f) => f.name === "remember");

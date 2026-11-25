@@ -24,7 +24,7 @@ import type { Store } from "./store.ts";
 
 const MAX_PROPOSALS = 10;
 const UNUSED_DAYS = 30; // an unconfirmed fact nobody read in this long is lint's `unused`
-const CROWDED = 15; // live facts about one thing beyond which lint calls it crowded
+const CROWDED = 15; // kept facts about one thing beyond which lint calls it crowded
 const SIMILAR = 0.8; // Jaccard of two facts' words from which lint calls them duplicates
 const CONTEXT_LINES = 60; // facts a clean-up run's model is shown
 
@@ -122,8 +122,8 @@ function orEmpty(v: unknown): string {
   return empty ? "" : pyStr(v);
 }
 
-/** What lint reads of a live fact. */
-type Live = Pick<FactRec, "id" | "text" | "source" | "confirmed"> & { touched: number };
+/** What lint reads of a kept fact; `lastUsed` is when it was last read, else when it was written. */
+type KeptFact = Pick<FactRec, "id" | "text" | "source" | "confirmed"> & { lastUsed: number };
 
 /** What lint found: the line a model reads, and the facts and entities (ids) the line is about. */
 export interface Finding {
@@ -147,35 +147,37 @@ export class MemoryCleanUp {
 
   /**
    * What looks wrong in the memory, found without a model: stale and duplicate facts, topics
-   * that may be one, facts nobody read, retirements waiting for a human, things with too many
-   * facts, and auto-memory notes that hold something about code. Each line starts with its
-   * kind, so a model (or a human) can act on it; with it go the facts and entities it is about.
+   * that may be one, facts nobody read, retirement requests waiting for a human, things with too
+   * many facts, and auto-memory notes that hold something about code. Only kept facts are
+   * looked at. Each line starts with its kind, so a model (or a human) can act on it; with it
+   * go the facts and entities it is about. It writes too: the notes of the auto memory are
+   * brought up to date first (`notes.sync`).
    */
   lint(): Finding[] {
     this.notes.sync();
-    const live = this.store.all<Live>(
-      "SELECT id, text, source, confirmed, COALESCE(used_at, at) AS touched FROM fact " +
+    const kept = this.store.all<KeptFact>(
+      "SELECT id, text, source, confirmed, COALESCE(used_at, at) AS lastUsed FROM fact " +
         "WHERE state = 'kept' ORDER BY id",
     );
-    const byEntity = this.liveByEntity(new Set(live.map((f) => f.id)));
+    const byEntity = this.keptByEntity(new Set(kept.map((f) => f.id)));
     return [
-      ...this.staleLines(live),
-      ...this.duplicates(live, byEntity),
+      ...this.staleLines(kept),
+      ...this.duplicates(kept, byEntity),
       ...this.closeTopics(),
-      ...this.unused(live),
+      ...this.unused(kept),
       ...this.waitingLines(),
       ...this.crowded(byEntity),
       ...this.noteMentions(),
     ];
   }
 
-  /** The live facts about each entity, in the order of their ids. */
-  private liveByEntity(live: ReadonlySet<number>): Map<string, number[]> {
+  /** The kept facts about each entity, in the order of their ids. */
+  private keptByEntity(kept: ReadonlySet<number>): Map<string, number[]> {
     const byEntity = new Map<string, number[]>();
     for (const a of this.store.all<Pick<AboutRec, "fact" | "entity">>(
       "SELECT fact, entity FROM about ORDER BY fact",
     )) {
-      if (live.has(a.fact)) {
+      if (kept.has(a.fact)) {
         const list = byEntity.get(a.entity) ?? [];
         list.push(a.fact);
         byEntity.set(a.entity, list);
@@ -184,9 +186,9 @@ export class MemoryCleanUp {
     return byEntity;
   }
 
-  private staleLines(live: readonly Live[]): Finding[] {
+  private staleLines(kept: readonly KeptFact[]): Finding[] {
     const out: Finding[] = [];
-    for (const f of live) {
+    for (const f of kept) {
       if (STALE.includes(f.source)) {
         const stale = this.entities.stale(f.id);
         if (stale.length > 0) {
@@ -197,8 +199,11 @@ export class MemoryCleanUp {
     return out;
   }
 
-  private duplicates(live: readonly Live[], byEntity: ReadonlyMap<string, number[]>): Finding[] {
-    const gists = new Map<number, Gist>(live.map((f) => [f.id, gistOf(f.text)]));
+  private duplicates(
+    kept: readonly KeptFact[],
+    byEntity: ReadonlyMap<string, number[]>,
+  ): Finding[] {
+    const gists = new Map<number, Gist>(kept.map((f) => [f.id, gistOf(f.text)]));
     const pairs = new Map<string, [number, number]>();
     // ponytail: pairwise per entity, O(k²) of its k facts
     for (const facts of byEntity.values()) {
@@ -233,16 +238,16 @@ export class MemoryCleanUp {
     return out;
   }
 
-  private unused(live: readonly Live[]): Finding[] {
+  private unused(kept: readonly KeptFact[]): Finding[] {
     const cutoff = now() - UNUSED_DAYS * 86400;
-    return live
-      .filter((f) => !f.confirmed && f.touched < cutoff)
+    return kept
+      .filter((f) => !f.confirmed && f.lastUsed < cutoff)
       .map((f) => ({ line: `unused #${f.id}`, facts: [f.id], entities: [] }));
   }
 
   private waitingLines(): Finding[] {
-    return this.facts.unowned().map(({ fact, ask }) => ({
-      line: `waiting #${fact}: ${ask.why}`,
+    return this.facts.unowned().map(({ fact, request }) => ({
+      line: `waiting #${fact}: ${request.why}`,
       facts: [fact],
       entities: [],
     }));
@@ -253,7 +258,7 @@ export class MemoryCleanUp {
     for (const [entity, facts] of byEntity) {
       if (facts.length > CROWDED) {
         out.push({
-          line: `crowded ${this.entities.name(entity)}: ${facts.length} facts`,
+          line: `crowded ${this.entities.shown(entity)}: ${facts.length} kept facts`,
           facts: [],
           entities: [entity],
         });
@@ -274,7 +279,7 @@ export class MemoryCleanUp {
         )
         .map((e) => e.dst);
       if (targets.length > 0) {
-        const names = targets.map((t) => this.entities.name(t));
+        const names = targets.map((t) => this.entities.shown(t));
         out.push({
           line: `note ${parts(note.id).rest} mentions ${names.join(", ")}`,
           facts: [],
@@ -286,7 +291,7 @@ export class MemoryCleanUp {
   }
 
   /**
-   * The lines of the live facts that lint findings concern, for the model to judge: the facts
+   * The lines of the kept facts that lint findings concern, for the model to judge: the facts
    * they name and every fact about the topics of `close topics`, the thing that is `crowded`,
    * and what a `note` mentions (a line that names no fact is of no use to a model that must
    * decide whether two topics are one). At most `CONTEXT_LINES`.
@@ -296,10 +301,10 @@ export class MemoryCleanUp {
       ...found.flatMap((f) => f.facts),
       ...this.entities.about(found.flatMap((f) => f.entities)),
     ];
-    const live = unique(ids)
-      .filter((f) => this.facts.alive(f))
+    const kept = unique(ids)
+      .filter((f) => this.facts.isKept(f))
       .map((f) => this.facts.line(f));
-    return live.slice(0, CONTEXT_LINES).join("\n");
+    return kept.slice(0, CONTEXT_LINES).join("\n");
   }
 
   /** The topic a name stands for, or null (a name that is no topic, or no valid name: a model wrote it). */
@@ -311,7 +316,7 @@ export class MemoryCleanUp {
   /**
    * Keep the clean-up the model proposes, numbered from 1, for the human to `apply` one by one;
    * the earlier proposals are dropped, since the memory moved on. What does not hold (an unknown
-   * op, a fact that is not live, no why) is left out, so what is shown is what `apply` can do.
+   * op, a fact that is not kept, no why) is left out, so what is shown is what `apply` can do.
    * Returns the lines to show.
    */
   propose(proposals: readonly unknown[]): string[] {
@@ -359,7 +364,7 @@ export class MemoryCleanUp {
     }
     if (!raw.every((i) => /^#?\d+$/.test(i))) return null;
     const ids = unique(raw.map((i) => Number(i.replace(/^#+/, ""))));
-    if (!ids.every((i) => this.facts.alive(i))) return null;
+    if (!ids.every((i) => this.facts.isKept(i))) return null;
     if (op === "rewrite" && !(text.length >= 1 && text.length <= MAX_TEXT)) return null;
     return { op, ids, text, why };
   }
@@ -388,7 +393,7 @@ export class MemoryCleanUp {
         return [applied, ...left].join("\n");
       }
       if (p.op === "rewrite") {
-        if (!p.ids.every((i) => this.facts.alive(i))) {
+        if (!p.ids.every((i) => this.facts.isKept(i))) {
           return `proposal #${n} is out of date: one of ${idsText(p)} changed`;
         }
         this.rewrite(p.ids, p.text, p.why);

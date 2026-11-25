@@ -1,15 +1,22 @@
 /**
  * Tool calls that wait for a human before they run (`/settings approval`): each is a `tool:<id>`
- * slip of its chat, answered through the answer funnel (`ui/asks.ts`): approve it, approve the
+ * slip of its chat, answered through the answer funnel (`ui/slips.ts`): approve it, approve the
  * tool for the rest of the chat, or deny it with a message the model reads. No time limit: a
  * call waits until it is answered, the chat is stopped, or the human types instead. Slips are
  * in memory only (a restart ends the run they belong to), and so are the grants.
  */
 import { randomBytes } from "node:crypto";
-import { type Approval, type BrainRequest, describe, needsApproval, tierOf } from "./domain.ts";
-import type { AskMsg, ToolData } from "./wire.ts";
+import {
+  type Approval,
+  type BrainRequest,
+  describe,
+  needsApproval,
+  type Tier,
+  tierOf,
+} from "./domain.ts";
+import type { SlipMsg, ToolData } from "./wire.ts";
 
-/** Where the slips go: `HumanChannel` is one. */
+/** Where the slips go: `Humans` is one. */
 export interface Slips {
   slip(chat: string, kind: "tool", key: string, text: string, data: ToolData): void;
   settle(chat: string, key: string, approved: boolean | null): void;
@@ -27,7 +34,7 @@ export interface Verdict {
 interface Waiting {
   chat: string;
   tool: string;
-  ask: AskMsg;
+  ask: SlipMsg;
   /**
    * null lets the call run; a text denies it with that text. `withdrawn`: the run stopped and
    * nobody answered (the slip goes away).
@@ -41,7 +48,12 @@ const STOPPED = "the run was stopped";
 
 /** What a call would do, for the human: the command, the file, or the task of a subagent. */
 function detail(input: Record<string, unknown>): string {
-  const one = input.command ?? input.file_path ?? input.notebook_path ?? input.description;
+  const one =
+    input.command ??
+    input.file_path ??
+    input.filePath ?? // an editor's edit tools
+    input.notebook_path ??
+    input.description;
   const text = typeof one === "string" ? one : describe(input);
   return text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text;
 }
@@ -58,7 +70,8 @@ export class Approvals {
 
   /** The `can_use_tool` of `chat`'s developer under `mode`. */
   gate(chat: string, mode: Approval): NonNullable<BrainRequest["can_use_tool"]> {
-    return (tool, input, signal) => this.ask(chat, mode, tool, input, signal);
+    return (tool, input, signal, tier) =>
+      this.ask(chat, mode, tool, input, signal, tier ?? tierOf(tool));
   }
 
   private ask(
@@ -67,14 +80,15 @@ export class Approvals {
     tool: string,
     input: Record<string, unknown>,
     signal: AbortSignal,
+    tier: Tier,
   ): Promise<string | null> {
-    if (!needsApproval(mode, tool) || this.granted.get(chat)?.has(tool)) {
+    if (!needsApproval(mode, tool, tier) || this.granted.get(chat)?.has(tool)) {
       return Promise.resolve(null);
     }
     const key = `tool:${randomBytes(4).toString("hex")}`;
     const data: ToolData = {
       tool,
-      tier: tierOf(tool) === "write" ? "write" : "exec",
+      tier: tier === "write" ? "write" : "exec",
       detail: detail(input),
     };
     const text = `Allow ${tool}?\n${data.detail}`;
@@ -86,12 +100,12 @@ export class Approvals {
       done.resolve(verdict);
     };
     const stopped = (): void => settle(STOPPED, true);
-    const ask: AskMsg = {
+    const ask: SlipMsg = {
       type: "ask",
       kind: "tool",
       key,
-      feature_id: chat,
-      gate: "tool",
+      channel: chat,
+      gate: null,
       text,
       task_id: null,
       data,
@@ -136,8 +150,8 @@ export class Approvals {
     this.granted.delete(chat);
   }
 
-  /** The calls waiting, as slips (`GET /api/asks`). */
-  asks(): AskMsg[] {
+  /** The calls waiting, as slips (`GET /api/slips`). */
+  slips(): SlipMsg[] {
     return [...this.waiting.values()].map((w) => w.ask);
   }
 

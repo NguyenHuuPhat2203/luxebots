@@ -16,7 +16,7 @@ import {
 import { home } from "../src/home.ts";
 import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { ASK_TOOL } from "../src/ui/editor_gates.ts";
+import { ASK_TOOL } from "../src/ui/editor_picker.ts";
 import { Users } from "../src/users.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
 
@@ -111,15 +111,15 @@ test("test_ui_flow", async () => {
       [...ids].sort((a, b) => a - b),
     );
 
-    const d = await post(server.url, `/api/features/${fid}/decide`, {
-      gate: "change",
-      task_id: "api",
+    const d = await post(server.url, "/api/slips/answer", {
+      channel: fid,
+      key: "gate:change:api",
       approved: true,
       reason: "",
     });
-    assert.deepEqual(await d.json(), { ok: true });
+    assert.deepEqual(await d.json(), { note: "change (task api) approved" });
     await orch.waitIdle();
-    assert.equal(((await (await get("/api/features")).json()) as Json[])[0].state, "done_review");
+    assert.equal(((await (await get("/api/features")).json()) as Json[])[0].state, "done_gate");
     assert.ok((await (await get("/")).text()).includes("<html"));
 
     // Slash commands never reach an agent: /clear wipes the lobby's log and session.
@@ -312,7 +312,7 @@ class SteeredBrain extends FakeBrain {
     const read = request.functions.find((f) => f.name === "read_file");
     if (read === undefined) throw new KeyError("'read_file'");
     const got = await read.handler({ filePath: "a.py" });
-    const { text: heard } = await (request.follow_ups as NonNullable<BrainRequest["follow_ups"]>)();
+    const { text: heard } = await (request.steers as NonNullable<BrainRequest["steers"]>)();
     trace?.(newTraceEvent({ kind: "result", text: `saw ${got}; heard ${heard}` }));
     return result("s-dev", "");
   }
@@ -457,7 +457,7 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
     // Approve, picking the option the BA did not recommend: the spec carries the answer.
     let msgs = [...ask, ...answer(call, q, ["Approve"], ["JWT"])];
     [call, q, text] = await picker(msgs); // approved -> plan -> the plan's picker
-    assert.ok(feature(fid).state === State.PLAN_REVIEW && text.includes(`Gate \`plan\` · ${fid}`));
+    assert.ok(feature(fid).state === State.PLAN_GATE && text.includes(`Gate \`plan\` · ${fid}`));
     assert.equal(feature(fid).spec?.questions[0].answer, "JWT");
     // the tech-lead plans with it
     assert.ok(brain.requests.at(-1)?.instruction.includes('"answer": "JWT"'));
@@ -470,7 +470,7 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
       last(q).options.map((o: Json) => o.label),
       ["Approve", "Reject"],
     );
-    assert.ok(brain.requests.length === planned && feature(fid).state === State.PLAN_REVIEW);
+    assert.ok(brain.requests.length === planned && feature(fid).state === State.PLAN_GATE);
     msgs = [...msgs, ...answer(call, q, ["Reject"])];
     [call, q] = await picker(msgs);
     msgs = [...msgs, ...why(call, q, "add logout")];
@@ -480,7 +480,7 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
     assert.ok(brain.requests.at(-1)?.instruction.includes("add logout"));
     [, text] = await turn([...msgs, ...answer(call, q, [])]);
     // skipped
-    assert.ok(text.includes("gate still waiting") && feature(fid).state === State.PLAN_REVIEW);
+    assert.ok(text.includes("gate still waiting") && feature(fid).state === State.PLAN_GATE);
   } finally {
     await server.close();
   }
@@ -520,7 +520,7 @@ test("test_a_picker_answer_while_the_flow_is_off_says_only_that_it_is_off", asyn
     ]);
     assert.ok(text.includes(FLOWS_OFF));
     assert.ok(!text.includes(`feature ${fid} ${FLOWS_OFF}`));
-    assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+    assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
   } finally {
     await server.close();
   }

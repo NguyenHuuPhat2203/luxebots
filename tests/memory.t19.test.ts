@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult } from "../src/domain.ts";
-import { type Graph, Who } from "../src/memory.ts";
+import { type Memory, Who } from "../src/memory.ts";
 import { personalApp, startServer, tmpDir } from "./helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
@@ -14,7 +14,7 @@ const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
 /** The facts of these tests: a feature, a rejected change, two things the agents learned. */
-function seed(g: Graph): void {
+function seed(g: Memory): void {
   g.harness.feature(A, "Export PDF", "export the report as PDF");
   g.harness.planned(A, [["api", "software-engineer", ["src/api.py"]]]);
   g.harness.decided(
@@ -70,7 +70,7 @@ test("test_the_memory_command_shows_forgets_and_exports", async () => {
       return log.at(-1)?.text;
     };
 
-    assert.ok((await say("/memory")).startsWith("memory: 3 facts"));
+    assert.ok((await say("/memory")).startsWith("memory: 3 current facts"));
     assert.equal(await say("/memory forget 1 wrong"), "forgot #1");
     assert.ok((await say("/memory src/api.py")).startsWith("src/api.py (file)"));
     assert.ok((await say("/memory export")).startsWith("wrote "));

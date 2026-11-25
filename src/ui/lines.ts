@@ -1,6 +1,6 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
 import { fixed, relativeTo } from "../compat.ts";
-import type { AskMsg, ChannelMsg, TraceInput } from "../wire.ts";
+import type { ChannelMsg, SlipMsg, TraceInput } from "../wire.ts";
 
 type Trace = Extract<ChannelMsg, { type: "trace" }>;
 
@@ -154,13 +154,21 @@ export const LIVE = [
 /** What a human answers a slip with: a gate or a change is approved or sent back, a tool call approved (once or for the chat) or denied. */
 export type Verb = "approve" | "chat" | "reject" | "deny";
 
+/** What a verb says to the answer funnel: approved or not, and for a tool call once or for the chat. */
+export function answerOf(verb: Verb): { approved: boolean; scope: "once" | "chat" } {
+  return {
+    approved: verb === "approve" || verb === "chat",
+    scope: verb === "chat" ? "chat" : "once",
+  };
+}
+
 /** The answers a slip takes, in the order they are offered. */
-export function verbs(ask: AskMsg): Verb[] {
+export function verbs(ask: SlipMsg): Verb[] {
   return ask.kind === "tool" ? ["approve", "chat", "deny"] : ["approve", "reject"];
 }
 
 /** What a button or an option of the picker says for `verb`. */
-export function labelOf(verb: Verb, ask: AskMsg): string {
+export function labelOf(verb: Verb, ask: SlipMsg): string {
   const tool = ask.data?.tool;
   // Discord takes 80 characters in a label, Slack 75: a long tool name must not lose the slip
   const name =
@@ -178,10 +186,10 @@ export function labelOf(verb: Verb, ask: AskMsg): string {
  * belong to the chat they are in, so they carry their own first line (`Change #2: ...`,
  * `Allow Bash?`) and no feature id: `/approve <chat>` would not name them.
  */
-export function slipText(ask: AskMsg): string {
+export function slipText(ask: SlipMsg): string {
   if (ask.kind === "gate") {
     const task = ask.task_id ? ` · task ${ask.task_id}` : "";
-    return `**Gate \`${ask.gate}\` · ${ask.feature_id}${task}**\n${ask.text}`;
+    return `**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`;
   }
   const [head, ...rest] = ask.text.split("\n");
   const more = rest.join("\n");
@@ -192,8 +200,8 @@ export function slipText(ask: AskMsg): string {
 }
 
 /** How a plain chat answers `ask` without buttons. */
-function reply(ask: AskMsg): string {
-  const fid = ask.feature_id;
+function reply(ask: SlipMsg): string {
+  const fid = ask.channel;
   if (ask.kind === "tool") return "`/approve` lets it run · `/reject <why>` denies it.";
   if (ask.kind === "change")
     return "`/approve` keeps it · `/reject <what to change>` sends it back.";
@@ -243,7 +251,7 @@ export class Lines {
   private readonly background: Calls["background"];
   private last: TraceInput = {};
   private readonly followed: Set<string>;
-  private readonly slips: AskMsg[] = [];
+  private readonly slips: SlipMsg[] = [];
   private streamed = false;
   private open = false; // the last emitted text left its line unterminated
   private runs = new Map<string, number>(); // running feature agent -> tool calls
@@ -283,22 +291,22 @@ export class Lines {
   }
 
   /** The slips kept for the editor's picker, not yet taken. */
-  get asks(): readonly AskMsg[] {
+  get asks(): readonly SlipMsg[] {
     return this.slips;
   }
 
   /** Follow a feature too (it answers to this chat). */
-  follow(fid: string): void {
+  watch(fid: string): void {
     this.followed.add(fid);
   }
 
   /** The slips kept so far, and no longer kept. */
-  takeAsks(): AskMsg[] {
+  takeAsks(): SlipMsg[] {
     return this.slips.splice(0);
   }
 
   /** A slip to put to the picker again (a rejection asks for its reason, or the gate is still waiting). */
-  requeue(ask: AskMsg): void {
+  requeue(ask: SlipMsg): void {
     this.slips.push(ask);
   }
 
@@ -309,11 +317,11 @@ export class Lines {
   }
 
   private line(msg: ChannelMsg): string | null {
-    const fid = msg.feature_id;
+    const fid = msg.channel;
     const own = fid === this.chat;
     if (msg.type === "decision") {
       // answered, or gone, before the picker took it: it is no longer to be put
-      const i = this.slips.findIndex((a) => a.feature_id === fid && a.key === msg.key);
+      const i = this.slips.findIndex((a) => a.channel === fid && a.key === msg.key);
       if (i >= 0) this.slips.splice(i, 1);
     }
     if (msg.type === "state" && msg.chat === this.chat) this.followed.add(fid);

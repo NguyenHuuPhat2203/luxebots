@@ -5,7 +5,7 @@
  * chat per editor conversation. The turn runs in the workspace the editor names (else the
  * default project). In Agent mode the agents work with the editor's tools: a call ends the
  * response with `tool_calls`, the next request brings the result and the same turn goes on;
- * a gate is put to the editor's question picker the same way. Closing the response (Stop)
+ * a slip is put to the editor's question picker the same way. Closing the response (Stop)
  * cancels the turn.
  */
 import { randomBytes } from "node:crypto";
@@ -14,10 +14,8 @@ import { abortable, isAbort, type Queue, sleep, spawn } from "../aio.ts";
 import { type Json, unixNow } from "../compat.ts";
 import { asEffort, Toolkit } from "../domain.ts";
 import type { User } from "../users.ts";
-import type { AskMsg, ChannelMsg } from "../wire.ts";
-import { answer, listAsks, told } from "./asks.ts";
+import type { ChannelMsg, SlipMsg } from "../wire.ts";
 import { secretRefusal } from "./commands/table.ts";
-import { ASK_TOOL, answered, asPicked, gateQuestion, pickedVerb } from "./editor_gates.ts";
 import {
   chatId,
   type EditorMessage,
@@ -28,6 +26,7 @@ import {
   lastUserText,
   text,
 } from "./editor_messages.ts";
+import { ASK_TOOL, answered, asPicked, pickedVerb, slipQuestion } from "./editor_picker.ts";
 import {
   ASK,
   Bridge,
@@ -40,9 +39,10 @@ import {
   WAIT,
 } from "./editor_tools.ts";
 import { type Req, sendJson, sse } from "./http.ts";
-import { Calls, Lines } from "./lines.ts";
+import { answerOf, Calls, Lines } from "./lines.ts";
 import type { Project } from "./project.ts";
 import type { Projects } from "./projects.ts";
+import { answer, chatSlips, outcomeText } from "./slips.ts";
 
 /** Ends every refusal of a secret on the editor path. */
 const LEAKED =
@@ -121,8 +121,8 @@ const NOT_RUN =
   "no result came back: the human sent a new message instead (the call may not have run)";
 
 /** What the chat is told when a picker left a slip unanswered: how else it is answered. */
-function still(ask: AskMsg): string {
-  const fid = ask.feature_id;
+function still(ask: SlipMsg): string {
+  const fid = ask.channel;
   if (ask.kind === "tool") return "tool call still waiting: `/approve` or `/reject <why>`";
   if (ask.kind === "change")
     return "change still waiting: `/approve` or `/reject <what to change>`";
@@ -131,7 +131,7 @@ function still(ask: AskMsg): string {
 
 /**
  * One editor turn across requests: its lines, tool bridge, running agent task, the calls it
- * waits on the editor for, and the gate slips it put to the editor's question picker (call
+ * waits on the editor for, and the slips it put to the editor's question picker (call
  * id -> ask).
  */
 class EditorTurn {
@@ -141,7 +141,7 @@ class EditorTurn {
   readonly task: Job;
   readonly project: Project;
   readonly chat: string;
-  readonly gates = new Map<string, AskMsg>();
+  readonly slips = new Map<string, SlipMsg>();
   /** The ids of the calls its last response ended with: the editor answers them in its next request. */
   private calls = new Set<string>();
   /** Aborted by `stop`: ends the turn's `it` at its next wait. */
@@ -224,10 +224,10 @@ class EditorTurn {
         if (line !== null) yield line;
         const calls = tools ? this.bridge.take() : []; // this chat's calls, any agent
         for (const ask of lines.takeAsks()) {
-          // a gate slip -> the editor's question picker
-          const cid = `gate_${randomBytes(8).toString("hex")}`;
-          this.gates.set(cid, ask);
-          calls.push({ id: cid, name: ASK_TOOL, arguments: JSON.stringify(gateQuestion(ask)) });
+          // a slip -> the editor's question picker
+          const cid = `slip_${randomBytes(8).toString("hex")}`;
+          this.slips.set(cid, ask);
+          calls.push({ id: cid, name: ASK_TOOL, arguments: JSON.stringify(slipQuestion(ask)) });
         }
         if (calls.length > 0) {
           yield calls;
@@ -235,7 +235,7 @@ class EditorTurn {
         }
       }
     } finally {
-      p.channel.unsubscribe(q);
+      p.channels.unsubscribe(q);
     }
   }
 }
@@ -275,7 +275,7 @@ function chunk(c: Completion, delta: Json, finish: string | null = null): Json {
  * running (their agents' tool calls need an open response of this chat to go out through),
  * and the ones the settled turns followed.
  */
-function follow(p: Project, chat: string, tools: ToolDef[], stalled: EditorTurn[]): Set<string> {
+function watched(p: Project, chat: string, tools: ToolDef[], stalled: EditorTurn[]): Set<string> {
   const running = tools.length > 0 ? p.links.features(chat).filter((f) => p.orch.running(f)) : [];
   return new Set([...running, ...stalled.flatMap((t) => [...t.lines.fids])]);
 }
@@ -302,8 +302,8 @@ function startJobs(
     !command &&
     imgs.length === 0 &&
     p.lobby.tell(chat, ctx ? `${said}\n\n${ctx}` : said);
-  if (!command) p.channel.human(chat, said, told, c.created);
-  const queue = p.channel.subscribe();
+  if (!command) p.channels.human(chat, said, { told, at: c.created });
+  const queue = p.channels.subscribe();
   const jobs: Job[] = stalled.map((t) => t.task);
   if (command) {
     // its answer is a note in `chat`; the response stays open for a turn it asks of the developer
@@ -318,7 +318,7 @@ function startJobs(
         chat,
         effort: asEffort(c.body.reasoning_effort),
         kit,
-        context: ctx,
+        editorContext: ctx,
         images: imgs,
       }),
     );
@@ -375,10 +375,16 @@ export class EditorEndpoint {
    * (skipped, auto-reply) leaves it waiting. The answer goes through the funnel, by the slip's
    * key.
    */
-  private async gateAnswer(t: EditorTurn, ask: AskMsg, said: string): Promise<void> {
+  private async answerSlip(t: EditorTurn, ask: SlipMsg, said: string): Promise<void> {
     const picked = asPicked(said, ask);
     const { choice, why } = picked ?? { choice: null, why: "" };
     const verb = ask.rejecting ? "reject" : pickedVerb(ask, choice);
+    if (verb === null) {
+      // a tool call waiting when the human typed instead is denied by that message, not told to wait
+      if (ask.kind !== "tool" || said !== NOT_RUN)
+        await t.project.channels.notify(t.chat, still(ask));
+      return;
+    }
     if (ask.rejecting) {
       if (!why) {
         t.lines.requeue({ ...ask, rejecting: false });
@@ -387,21 +393,15 @@ export class EditorEndpoint {
     } else if (verb === "reject") {
       t.lines.requeue({ ...ask, rejecting: true });
       return;
-    } else if (verb === null) {
-      // a tool call waiting when the human typed instead is denied by that message, not told to wait
-      if (ask.kind !== "tool" || said !== NOT_RUN)
-        await t.project.channel.notify(t.chat, still(ask));
-      return;
     }
-    const done = await answer(t.project, ask.feature_id, ask.key, {
-      approved: verb === "approve" || verb === "chat",
+    const done = await answer(t.project, ask.channel, ask.key, {
+      ...answerOf(verb),
       reason: why,
-      scope: verb === "chat" ? "chat" : "once",
       output: picked && !ask.rejecting ? answered(ask, picked) : null,
       chat: t.chat,
       kit: this.kit(t.chat),
     });
-    await t.project.channel.notify(t.chat, told(ask, done));
+    await t.project.channels.notify(t.chat, outcomeText(ask, done));
   }
 
   /**
@@ -494,7 +494,7 @@ export class EditorEndpoint {
     yield "[DONE]";
   }
 
-  /** The editor brought the results of the calls a turn waits on: answer its gates, hand the rest to its agents, go on. */
+  /** The editor brought the results of the calls a turn waits on: answer its slips, hand the rest to its agents, go on. */
   private async resumeTurn(c: Completion, results: Map<string, string>): Promise<void> {
     const hit = this.turnOf(results.keys(), c.user.name);
     if (hit === undefined) {
@@ -505,17 +505,17 @@ export class EditorEndpoint {
       );
     }
     this.release(hit);
-    await this.answerGates(hit, results);
+    await this.answerSlips(hit, results);
     hit.bridge.resolve(Object.fromEntries(results));
     return this.respond(c, hit);
   }
 
-  /** Each result that answers a gate slip the turn put to the question picker is that gate's answer. */
-  private async answerGates(t: EditorTurn, results: Map<string, string>): Promise<void> {
+  /** Each result that answers a slip the turn put to the question picker is that slip's answer. */
+  private async answerSlips(t: EditorTurn, results: Map<string, string>): Promise<void> {
     for (const [i, answer] of results) {
-      const ask = t.gates.get(i);
-      t.gates.delete(i);
-      if (ask) await this.gateAnswer(t, ask, answer);
+      const ask = t.slips.get(i);
+      t.slips.delete(i);
+      if (ask) await this.answerSlip(t, ask, answer);
     }
   }
 
@@ -539,7 +539,7 @@ export class EditorEndpoint {
     );
     for (const t of stalled) {
       const got = new Map(this.release(t).map((i) => [i, ran.get(i) ?? NOT_RUN] as const));
-      await this.answerGates(t, got);
+      await this.answerSlips(t, got);
       t.bridge.resolve(Object.fromEntries(got));
       t.it.return(undefined).catch(() => {});
     }
@@ -620,7 +620,7 @@ export class EditorEndpoint {
     const { queue, jobs } = startJobs(c, p, chat, said, kit, stalled);
     const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);
     const lines = new Lines(
-      follow(p, chat, c.tools, stalled),
+      watched(p, chat, c.tools, stalled),
       chat,
       box,
       drawn,
@@ -630,9 +630,7 @@ export class EditorEndpoint {
     for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
     if (fresh && box) {
       // a chat this run never saw: what already waits in it was pushed to nobody, so it goes to the picker now
-      for (const ask of listAsks(p)) {
-        if (ask.feature_id === chat || p.links.chat(ask.feature_id) === chat) lines.requeue(ask);
-      }
+      for (const ask of chatSlips(p, chat)) lines.requeue(ask);
     }
     const t = new EditorTurn(
       editor.bridge,

@@ -9,14 +9,14 @@ import {
   useState,
 } from "react";
 import Account from "./Account";
-import AskCard from "./AskCard";
+import SlipCard from "./SlipCard";
 import Bell from "./Bell";
 import { RepoRoot } from "./blocks/Frame";
 import { changeSlip } from "./changes";
 import ChangesPane from "./ChangesPane";
 import ChatHead from "./ChatHead";
 import ChatsPane from "./ChatsPane";
-import { needsYou } from "./chats";
+import { waitingSlips } from "./chats";
 import Composer, { type Draft } from "./Composer";
 import Connections from "./Connections";
 import { LeadDag } from "./Dag";
@@ -51,7 +51,7 @@ import {
   shown,
   slipId,
   slipSays,
-} from "./asks";
+} from "./slips";
 import Queue, { useQueues } from "./Queue";
 import { useSlipKeys } from "./useSlipKeys";
 import Jobs from "./Jobs";
@@ -64,7 +64,7 @@ import Work from "./Work";
 import StatusLine from "./StatusLine";
 import TeamStrip from "./TeamStrip";
 import TodoPanel from "./TodoPanel";
-import type { AskMsg, QueuedMsg, StatusBody, StopBody, WithdrawBody } from "../../src/wire.ts";
+import type { QueuedMsg, SlipMsg, StatusBody, StopBody, WithdrawBody } from "../../src/wire.ts";
 import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
 import "./dock.css";
@@ -93,9 +93,9 @@ export default function App(p: { status: StatusBody | null }) {
     load,
     notify,
     loadConns,
-    asks,
+    slips,
     ready,
-    refreshAsks,
+    refreshSlips,
     refreshFeatures,
     marks,
     markBack,
@@ -119,7 +119,7 @@ export default function App(p: { status: StatusBody | null }) {
     );
   // The slip picked in the bell (a `slipId`): it comes to the front, in the chat that owns it.
   const [front, setFront] = useState("");
-  const openAsk = useCallback(
+  const openSlip = useCallback(
     (id: string, chat: string | null) => {
       setFront(id);
       if (chat !== null) setSelected(chat);
@@ -167,7 +167,7 @@ export default function App(p: { status: StatusBody | null }) {
     localStorage.setItem("model", pick.model);
     localStorage.setItem("effort", pick.effort);
   }, [pick]);
-  const [composerBusy, setComposerBusy] = useState(false); // there is text in the composer: a gate that opens leaves the focus there
+  const [composerHasText, setComposerHasText] = useState(false); // there is text in the composer: a gate that opens leaves the focus there
   // A bare command opens its UI; where the UI is not on offer the bare line is sent, as before.
   const open = (ui: Opens, text: string) => {
     if (ui === "search" || ui === "memory") setPing({ to: ui });
@@ -178,21 +178,21 @@ export default function App(p: { status: StatusBody | null }) {
   useEffect(() => load(selected), [selected, load]);
   // The slips come from the server's list, asked again when the chat changes (the stream may have missed one).
   // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the chat changes, whatever it reads
-  useEffect(() => void refreshAsks(), [selected, refreshAsks]);
+  useEffect(() => void refreshSlips(), [selected, refreshSlips]);
 
   // Slips: whatever waits on the human is pinned at the top of the chat (a feature's gate whichever chat is open, a
   // change or a tool call in its own chat); the bell lists them all. Features waiting at a gate still tell the composer.
   const waiting = useMemo(() => features.filter((f) => f.waiting), [features]);
   useEffect(() => {
-    document.title = asks.length ? `(${asks.length}) luxebots` : "luxebots";
-  }, [asks.length]);
+    document.title = slips.length ? `(${slips.length}) luxebots` : "luxebots";
+  }, [slips.length]);
   // Feature runs: features this chat owns load once; their agent traces become cards placed chronologically among the chat lines.
   const fids = useMemo(() => ownedFeatures(features, selected), [features, selected]);
   useEffect(() => fids.forEach(load), [fids, load]);
 
-  const { items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
+  const { items, gateTexts, steps, results, tasks, activity, turnCalls, turnResult, leadBusy } =
     useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
-  const docked = useMemo(() => shown(asks, selected), [asks, selected]);
+  const docked = useMemo(() => shown(slips, selected), [slips, selected]);
   // The card the human is answering (typing a reject reason, or an answer on its way) keeps the dock: a tool call that
   // comes up meanwhile waits behind it, so its typed text and focus stay (`frontOf`).
   const [answering, setAnswering] = useState("");
@@ -202,9 +202,9 @@ export default function App(p: { status: StatusBody | null }) {
   );
   const slip = frontOf(docked, front, answering);
   // The bell's pick is for one slip: once that is answered or gone it is dropped, so a later slip is not held back.
-  useEffect(() => setFront((f) => keepFront(asks, f)), [asks]);
+  useEffect(() => setFront((f) => keepFront(slips, f)), [slips]);
   // The dock: what runs now, the agent's checklist, the lines sent (Up and Down in the composer).
-  const busy = turns.running.has(selected);
+  const turnRuns = turns.running.has(selected);
   const rows = useMemo(
     () =>
       jobRows({
@@ -212,9 +212,9 @@ export default function App(p: { status: StatusBody | null }) {
         features,
         checks: checkJobs,
         chat: selected,
-        turnRuns: busy,
+        turnRuns,
       }),
-    [items, steps, tasks, results, turnResult, features, checkJobs, selected, busy],
+    [items, steps, tasks, results, turnResult, features, checkJobs, selected, turnRuns],
   );
   const agentCount = useMemo(() => agentsOf(rows).filter((r) => r.kind !== "lead").length, [rows]);
   const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
@@ -224,13 +224,13 @@ export default function App(p: { status: StatusBody | null }) {
   /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. A 409
    *  says the slip is not there any more (answered elsewhere): the list is asked again. A taken answer's note (what a
    *  Reject put back, a gate's next step) is a line in the chat too, as the chat apps print it. */
-  const answer = (m: AskMsg) => async (a: Answer) => {
-    const r = await post<{ note?: string }>("/api/asks/answer", answerBody(m, a));
+  const answer = (m: SlipMsg) => async (a: Answer) => {
+    const r = await post<{ note?: string }>("/api/slips/answer", answerBody(m, a));
     if (r.ok) {
       if (r.body.note) local(r.body.note);
       return null;
     }
-    if (r.status === 409) refreshAsks();
+    if (r.status === 409) refreshSlips();
     local(r.error);
     return r.error;
   };
@@ -279,13 +279,13 @@ export default function App(p: { status: StatusBody | null }) {
   };
   const onSend = (d: Draft) => {
     if (!d.text.trim() && d.images.length === 0) return;
-    if (d.text.startsWith("/") || !busy) void deliver(d.text, d.images, selected);
+    if (d.text.startsWith("/") || !turnRuns) void deliver(d.text, d.images, selected);
     else steer(selected, { id: crypto.randomUUID(), text: d.text, images: d.images });
   };
   // The server keeps the follow-up: it goes into the queue while a turn runs, and starts one when none does.
   const onFollowUp = (d: Draft) => {
     if (!d.text.trim() && d.images.length === 0) return;
-    if (busy && !d.text.startsWith("/")) {
+    if (turnRuns && !d.text.startsWith("/")) {
       const m = { id: crypto.randomUUID(), text: d.text, images: d.images };
       // refused (not logged in, an image too big): `deliver` has said why, and the text goes back to the composer
       void deliver(m.text, m.images, selected, { kind: "follow_up", id: m.id }).then((ok) => {
@@ -343,7 +343,7 @@ export default function App(p: { status: StatusBody | null }) {
     const r = await post<StopBody>("/api/lobby/stop", { chat });
     if (!r.ok) return local(r.error);
     markBack(r.body.back.map((b) => b.id));
-    give(queue.giveBack(chat, snap, r.body.back, r.body.follow));
+    give(queue.giveBack(chat, snap, r.body.back, r.body.follow_ups));
   };
   // A tool call waits in the open chat: Ctrl+Enter approves it, Esc denies it (`useSlipKeys`), also while a card being
   // answered keeps the dock (the composer's note says it waits).
@@ -361,7 +361,7 @@ export default function App(p: { status: StatusBody | null }) {
         return (
           <Models
             onFlows={() => {
-              refreshAsks(); // gates come or go with the flow: the slips and the features are asked again
+              refreshSlips(); // gates come or go with the flow: the slips and the features are asked again
               refreshFeatures();
             }}
           />
@@ -387,8 +387,11 @@ export default function App(p: { status: StatusBody | null }) {
   };
 
   const connsWaiting = Object.values(conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
-  const needs = useMemo(() => needsYou(asks, features, chats), [asks, features, chats]);
-  const progress = todos && showProgress(todos, busy) ? todos : null;
+  const slipsWaiting = useMemo(
+    () => waitingSlips(slips, features, chats),
+    [slips, features, chats],
+  );
+  const progress = todos && showProgress(todos, turnRuns) ? todos : null;
   // What each pane shows (a pane is built only while its tab is shown). The Work pane has the jobs and the checklist, so
   // the dock above the composer leaves them out while it is on screen.
   const body: Record<PaneId, () => ReactNode> = {
@@ -396,7 +399,7 @@ export default function App(p: { status: StatusBody | null }) {
       <ChatsPane
         chats={chats}
         selected={selected}
-        asks={asks}
+        slips={slips}
         features={features}
         running={turns.running}
         onSelect={setSelected}
@@ -415,12 +418,12 @@ export default function App(p: { status: StatusBody | null }) {
         />
         {slip && (
           <div className="gate-dock">
-            <AskCard
+            <SlipCard
               key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
               fid={headFeature(slip, fids)}
-              ask={slip}
-              composerBusy={composerBusy}
-              onBusy={reportAnswering}
+              slip={slip}
+              composerHasText={composerHasText}
+              onAnswering={reportAnswering}
               onAnswer={answer(slip)}
             />
           </div>
@@ -433,10 +436,10 @@ export default function App(p: { status: StatusBody | null }) {
           steps={steps}
           tasks={tasks}
           results={results}
-          slips={slips}
+          gateTexts={gateTexts}
           jump={jump}
           onJumped={clearJump}
-          running={busy}
+          running={turnRuns}
           marks={marks}
           waiting={new Set(queue.of(selected).steer.map((s) => s.id))}
           shown={visible.has("chat")}
@@ -464,7 +467,7 @@ export default function App(p: { status: StatusBody | null }) {
             }}
             onDelete={(id) => void takeCard(selected, id)}
             onNext={onNext}
-            busy={busy}
+            turnRuns={turnRuns}
           />
         </div>
         <Composer
@@ -472,7 +475,7 @@ export default function App(p: { status: StatusBody | null }) {
           waiting={waiting.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []))}
           pick={pick}
           onPick={setPick}
-          busy={busy}
+          turnRuns={turnRuns}
           history={history}
           refill={refill}
           queued={lastQueued(queue.of(selected)) !== null}
@@ -483,7 +486,7 @@ export default function App(p: { status: StatusBody | null }) {
           onApprove={(ok) => void approve(ok)}
           onStop={onStop}
           onOpen={open}
-          onTyping={setComposerBusy}
+          onTyping={setComposerHasText}
         />
         <StatusLine
           repo={me ? repoName(me.repo) : ""}
@@ -497,20 +500,20 @@ export default function App(p: { status: StatusBody | null }) {
     ),
     work: () => (
       <Work
-        needs={needs}
-        onOpen={(n) => openAsk(n.id, n.chat)}
+        waiting={slipsWaiting}
+        onOpen={(n) => openSlip(n.id, n.chat)}
         todos={progress}
         rows={rows}
         onJump={jumpTo}
       />
     ),
     changes: () => {
-      const slip = changeSlip(asks, selected);
+      const slip = changeSlip(slips, selected);
       return (
         <ChangesPane
           chat={selected}
           subscribe={subscribe}
-          onOpenSlip={slip ? () => openAsk(slipId(slip), selected) : null}
+          onOpenSlip={slip ? () => openSlip(slipId(slip), selected) : null}
         />
       );
     },
@@ -544,7 +547,7 @@ export default function App(p: { status: StatusBody | null }) {
       <div className="app">
         {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
         <p className="sr-only" role="status">
-          {slip ? slipSays(slip, features.find((f) => f.id === slip.feature_id)?.title) : ""}
+          {slip ? slipSays(slip, features.find((f) => f.id === slip.channel)?.title) : ""}
         </p>
         <TopBar me={me} panes={panes}>
           <Search
@@ -583,10 +586,10 @@ export default function App(p: { status: StatusBody | null }) {
           <Bell
             notes={notes}
             features={features}
-            asks={asks}
+            slips={slips}
             selected={selected}
             onChat={setSelected}
-            onAsk={openAsk}
+            onSlip={openSlip}
             conns={conns}
             setSheet={setSheet}
             ended={turns.ended}

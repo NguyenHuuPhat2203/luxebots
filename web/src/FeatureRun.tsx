@@ -6,8 +6,8 @@ import { latestTool, type Run, resultInput } from "./feed";
 
 /** One agent run on a feature channel, drawn as one subagent row in a frame: `>>> role fid` while it runs (`[+]` or `[-]`
  *  once it is done), the tool it is at, and in the foot `N tools - $0.12 - 1m04s`. A click on the name opens the run's own
- *  blocks. `slips` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
-function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
+ *  blocks. `gateTexts` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
+function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
   const [open, setOpen] = useState(false);
   const rel = useRel();
   const own = run.rows.filter((m) => !m.parent); // a subagent's steps are in the Task block, not here
@@ -21,7 +21,7 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
       ? "running"
       : run.done
         ? "done"
-        : "cancelled";
+        : "stopped";
   useClock(state === "running");
   const from = own[0]?.at ? own[0].at * 1000 : undefined;
   const ms = info.duration_ms ?? (state === "running" && from ? Date.now() - from : undefined);
@@ -59,7 +59,7 @@ function FeatureRun({ run, slips }: { run: Run; slips: Set<string> }) {
         {open && (
           <Body>
             <Nested
-              rows={own.filter((m) => !(m.kind === "result" && slips.has(m.text)))}
+              rows={own.filter((m) => !(m.kind === "result" && gateTexts.has(m.text)))}
               live={run.live}
             />
           </Body>

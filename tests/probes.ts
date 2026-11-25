@@ -19,9 +19,13 @@ function probing<B extends Bridge>(Base: B) {
     async flushAll(): Promise<void> {
       for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
     }
-    /** `follow` and `flush` are the bridge's own: a test reaches them here. */
-    override follow(): void {
-      super.follow();
+    /** A sent slip was answered, withdrawn or answered elsewhere. */
+    override markAnswered(key: string): void {
+      super.markAnswered(key);
+    }
+    /** `startPumps` and `flush` are the bridge's own: a test reaches them here. */
+    override startPumps(): void {
+      super.startPumps();
     }
     override async flush(chat: string, out: Out): Promise<void> {
       await super.flush(chat, out);
@@ -36,10 +40,6 @@ export class DiscordProbe extends probing(DiscordChat) {
   remembered(): number {
     return this.taken.size;
   }
-  /** A sent slip was withdrawn or answered elsewhere. */
-  markRetired(key: string): void {
-    this.retired(key);
-  }
 }
 export class SlackProbe extends probing(SlackChat) {
   /** Waits for the work every envelope started (the ack went out first). */
@@ -49,8 +49,5 @@ export class SlackProbe extends probing(SlackChat) {
   /** How many slips' messages and answered keys the bridge holds. */
   held(): [number, number] {
     return [this.posted.size, this.taken.size];
-  }
-  markDecided(key: string): void {
-    this.decided(key);
   }
 }

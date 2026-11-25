@@ -6,7 +6,7 @@
 .blk.st-running { --wash: color-mix(in srgb, var(--fg) 3%, transparent); }
 .blk.st-failed { --bc: var(--danger); --wash: color-mix(in srgb, var(--danger) 6%, transparent); }
 .blk.st-warning { --bc: var(--warning); }
-.blk.st-cancelled { --bc: var(--dim); }
+.blk.st-stopped { --bc: var(--dim); }
 .blk .fg { color: var(--fg); }
 .blk .muted { color: var(--muted); }
 .blk-dim { color: var(--dim); }
@@ -22,7 +22,7 @@
 .gl.done { color: var(--success); }
 .gl.failed { color: var(--danger); }
 .gl.warning { color: var(--warning); }
-.gl.pending, .gl.cancelled { color: var(--dim); }
+.gl.pending, .gl.stopped { color: var(--dim); }
 .gl.sym { color: var(--muted); }
 
 /* rows */

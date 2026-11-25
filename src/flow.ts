@@ -1,6 +1,6 @@
 /**
  * What a repo's `checks.toml` says about the gated flow, as plain values: the steps and gates,
- * a `Flow` (which steps a feature runs, where a human signs), the `ChangeGate` that keeps a
+ * a `Flow` (which steps a feature runs, where a human signs), the `HoldRules` that keep a
  * change for a human (`signals` reads a change's diff for what to keep), and the result of a
  * check with its text. Pure: no files, no processes.
  */
@@ -95,7 +95,7 @@ function matches(file: string, pattern: string): boolean {
  * What keeps a coder's change at its gate for a human, even when its checks pass and
  * the repo lets green changes through, or its flow keeps no change gate.
  */
-export class ChangeGate {
+export class HoldRules {
   readonly paths: readonly string[];
   readonly max_files: number | null;
 
@@ -189,8 +189,19 @@ export function signals(diffs: FileDiff[]): { held: string[]; hints: string[] } 
   };
 }
 
-/** What the answer to a feature's gate names in its channel: `<gate>:<task id or empty>`. */
-export const gateKey = (gate: string, task_id: string | null): string => `${gate}:${task_id ?? ""}`;
+/**
+ * What the answer to a feature's gate names in its channel: `gate:<gate>:<task id or empty>`.
+ * Every slip's key starts with its kind (a chat's change is `change:<id>`, a tool call
+ * `tool:<call>`), so a key says by itself whose it is.
+ */
+export const gateKey = (gate: string, task_id: string | null): string =>
+  `gate:${gate}:${task_id ?? ""}`;
+
+/** The gate and the task a `gateKey` names; null for any other slip's key. */
+export function gateOfKey(key: string): [gate: string, task_id: string | null] | null {
+  const m = /^gate:([^:]*):(.*)$/s.exec(key);
+  return m === null ? null : [m[1], m[2] === "" ? null : m[2]];
+}
 
 /** What a change is judged on: see `selfPass`. */
 export interface Judged {
@@ -202,7 +213,7 @@ export interface Judged {
   auto: boolean;
   /** the place the change is judged keeps a human gate for it (a feature's flow may keep none) */
   keepsGate: boolean;
-  /** what keeps it for a human whatever the checks say (`ChangeGate`, `signals`) */
+  /** what keeps it for a human whatever the checks say (`HoldRules`, `signals`) */
   held: readonly string[];
 }
 

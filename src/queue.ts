@@ -115,7 +115,7 @@ export class FollowUpQueue {
   view(chat: string): QueueView {
     const w = this.chats.get(chat);
     return {
-      follow: (w?.items ?? []).map((i) => ({ id: i.id, text: i.text, images: i.images.length })),
+      cards: (w?.items ?? []).map((i) => ({ id: i.id, text: i.text, images: i.images.length })),
       paused: w?.paused ?? null,
     };
   }

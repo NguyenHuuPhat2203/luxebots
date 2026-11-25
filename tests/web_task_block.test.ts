@@ -19,7 +19,7 @@ let n = 0;
 const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
   ({
     type: "trace",
-    feature_id: "",
+    channel: "",
     role: "tech-lead",
     kind,
     text: "",
@@ -168,7 +168,7 @@ test("test_the_task_head_and_footer_say_what_ran", () => {
   assert.equal(taskState(rows), "failed");
   assert.equal(taskState([mk("a", "done", 0, 1)]), "done");
   assert.equal(taskState([mk("a", "done", 0, 1), mk("b", "running", 0, 1)]), "running");
-  assert.equal(taskState([mk("a", "done", 0, 1), mk("b", "stopped", 0, 1)]), "cancelled");
+  assert.equal(taskState([mk("a", "done", 0, 1), mk("b", "stopped", 0, 1)]), "stopped");
   assert.equal(taskFooter(rows, 300_000), "[1 succeeded - 1 failed - 1 stopped - 12 req - 1m02s]");
   // only what is not zero; a running block counts to now
   assert.equal(

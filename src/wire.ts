@@ -16,7 +16,8 @@ export interface TaskSummary {
   id: string;
   role: string;
   depends_on: string[];
-  status: "pending" | "running" | "review" | "done";
+  /** `gate`: its change waits at the change gate */
+  status: "pending" | "running" | "gate" | "done";
 }
 
 /** One row of GET /api/features. */
@@ -25,7 +26,7 @@ export interface FeatureSummary {
   /** The spec's title once there is one, else the start of the request. */
   title: string;
   state: string;
-  /** Why it stopped, when `state` is "halted". */
+  /** Why it stopped: what went wrong when `state` is "halted", the human's reason when it is "declined". */
   halted: string;
   /** The gate this feature waits at (the `change` gate included), else null. */
   waiting: { gate: string; task_id: string | null } | null;
@@ -128,7 +129,7 @@ export interface SettingsStatus {
   /** Whether the gated feature flow is on (`/settings flows on|off`). */
   flows: boolean;
   /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
-  approval: "yolo" | "write" | "always-ask";
+  approval: "yolo" | "exec" | "always-ask";
 }
 
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
@@ -209,7 +210,10 @@ export interface ChangeNumbers {
 export interface Scorecard {
   features: number;
   deployed: number;
+  /** Stopped by a failure. */
   halted: number;
+  /** Ended by a human's no at the done gate. */
+  declined: number;
   open: number;
   cost_usd: number;
   first_answers: { who: string; gate: string; signed: number; asked: number }[];
@@ -321,40 +325,45 @@ export interface TraceInput {
   requests?: number;
   model?: string;
   task_type?: string;
+  /** an `Agent` call's tool_use: the subagent it starts and what for (the model's own arguments) */
+  subagent_type?: string;
+  description?: string;
+  /** an `Agent` call's tool_result that only says a background agent started: a `task` line ends it */
+  async?: boolean;
   [other: string]: unknown;
 }
 
 /**
- * One message of a project's channel, as the server sends it and the web UI reads it (SSE and
- * the log). Every send goes through `ProjectHumanChannel.push`, so each shape is checked once.
- * `feature_id` is the channel: a feature's id or a chat's. `id` = the log row, absent on
+ * One message of a project's channels, as the server sends it and the web UI reads it (SSE and
+ * the log). Every send goes through `Channels.push`, so each shape is checked once.
+ * `channel` is where it belongs: a feature's id or a chat's. `id` = the log row, absent on
  * the messages no log keeps (`state`, `decision`, `reset`, `connections` and a trace's `delta`).
  */
 export type ChannelMsg =
   /** every feature event; `chat` = the lobby chat that owns it */
   | {
       type: "state";
-      feature_id: string;
+      channel: string;
       state: string;
       cost_usd: number;
       chat: string | null;
       id?: number;
     }
   /** `at` (unix s): a notification, listed by the bell */
-  | { type: "notify"; feature_id: string; text: string; at?: number; id?: number }
+  | { type: "notify"; channel: string; text: string; at?: number; id?: number }
   /** /clear or /delete: drop that channel's transcript */
-  | { type: "reset"; feature_id: string; id?: number }
+  | { type: "reset"; channel: string; id?: number }
   /** the web UI switched repo: reload */
-  | { type: "project"; feature_id: string; repo: string; id?: number }
+  | { type: "project"; channel: string; repo: string; id?: number }
   /** a bot was connected, changed or removed: the Connections tab reloads */
-  | { type: "connections"; feature_id: string; id?: number }
+  | { type: "connections"; channel: string; id?: number }
   /**
    * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
    * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s
    */
   | {
       type: "human";
-      feature_id: string;
+      channel: string;
       text: string;
       at?: number;
       told?: boolean;
@@ -363,16 +372,17 @@ export type ChannelMsg =
       id?: number;
     }
   /**
-   * a slip waiting for a human: a feature's gate, a chat's change to keep or send back, or a
-   * tool call waiting to run. `feature_id` = the channel (feature or chat); `key` names what
-   * the answer is for, unique in the channel (`AskKind`). `gate` = the gate, else the kind.
-   * `rejecting`: the editor's picker asks what should change
+   * a slip is put to a human: a feature's gate, a chat's change to keep or send back, or a
+   * tool call waiting to run. `channel` = the feature or the chat it waits in; `key` names the
+   * slip, unique in the channel, and starts with its kind (`SlipKind`). `gate` and `task_id`
+   * are a gate's own: a chat's slip has neither. `rejecting`: the editor's picker asks what
+   * should change
    */
   | {
       type: "ask";
-      kind: AskKind;
+      kind: "gate";
       key: string;
-      feature_id: string;
+      channel: string;
       gate: string;
       text: string;
       task_id: string | null;
@@ -380,12 +390,28 @@ export type ChannelMsg =
       rejecting?: boolean;
       id?: number;
     }
-  /** a human answered a slip, from anywhere; `withdrawn`: it went away unanswered (`approved` is false) */
+  | {
+      type: "ask";
+      kind: "change" | "tool";
+      key: string;
+      channel: string;
+      gate: null;
+      text: string;
+      task_id: null;
+      data?: Record<string, unknown> | null;
+      rejecting?: boolean;
+      id?: number;
+    }
+  /**
+   * a slip is over: a human answered it, from anywhere; `withdrawn`: it went away unanswered
+   * (`approved` is false). `kind`, `gate` and `task_id` as its `ask` had them
+   */
   | {
       type: "decision";
+      kind: SlipKind;
       key: string;
-      feature_id: string;
-      gate: string;
+      channel: string;
+      gate: string | null;
       task_id: string | null;
       approved: boolean;
       withdrawn?: true;
@@ -394,7 +420,7 @@ export type ChannelMsg =
   /** one visible step of an agent run; `call` = the tool call's id, `parent` = the Agent call a subagent step ran inside */
   | {
       type: "trace";
-      feature_id: string;
+      channel: string;
       role: string;
       kind: "delta" | "text" | "tool_use" | "tool_result" | "diff" | "result" | "task";
       text: string;
@@ -408,7 +434,7 @@ export type ChannelMsg =
   /** the CLI's subscription quota, as it came */
   | {
       type: "trace";
-      feature_id: string;
+      channel: string;
       role: string;
       kind: "rate_limit";
       text: string;
@@ -422,7 +448,7 @@ export type ChannelMsg =
   /** a chat's turn started (`running`) or ended (`ended`); live: never logged, like `state` */
   | {
       type: "turn";
-      feature_id: string;
+      channel: string;
       running: boolean;
       ended?: "done" | "stopped" | "failed";
       id?: number;
@@ -431,15 +457,15 @@ export type ChannelMsg =
    * the chat's developer read the message the web UI sent with `client` as its id (a steer: `POST /api/lobby`);
    * live, never logged
    */
-  | { type: "delivered"; feature_id: string; client: string; id?: number }
+  | { type: "delivered"; channel: string; client: string; id?: number }
   /**
    * a chat's follow-up queue changed (`POST /api/lobby` with `follow_up`, a turn that ended, `Send next`, a take, Stop);
    * live, never logged. Sent after the `turn` message of the end that caused it
    */
   | {
       type: "queue";
-      feature_id: string;
-      follow: QueueCard[];
+      channel: string;
+      cards: QueueCard[];
       paused: QueuePause | null;
       id?: number;
     }
@@ -447,7 +473,7 @@ export type ChannelMsg =
    *  `started`/`ended`: unix s */
   | {
       type: "job";
-      feature_id: string;
+      channel: string;
       job: string;
       kind: "check";
       label: string;
@@ -459,10 +485,10 @@ export type ChannelMsg =
     };
 
 /** What a slip is for: a feature's `gate`, a chat's `change` (what its developer left) or a `tool` call waiting to run. */
-export type AskKind = "gate" | "change" | "tool";
+export type SlipKind = "gate" | "change" | "tool";
 
-/** A slip as the channel carries it. */
-export type AskMsg = Extract<ChannelMsg, { type: "ask" }>;
+/** A slip as the channel carries it: the `ask` message that puts it to a human. */
+export type SlipMsg = Extract<ChannelMsg, { type: "ask" }>;
 
 /** The `data` of a change slip: what the chat's developer left since the last approval. */
 export type ChangeData = {
@@ -507,9 +533,9 @@ export type ToolData = {
   detail: string;
 };
 
-/** GET /api/asks: every slip waiting in the project (a feature's gate only while the flow is on). */
-export interface AsksBody {
-  asks: AskMsg[];
+/** GET /api/slips: every slip waiting in the project (a feature's gate only while the flow is on). */
+export interface SlipsBody {
+  slips: SlipMsg[];
 }
 
 /** A job as the channel carries it. */
@@ -527,7 +553,7 @@ export interface JobsBody {
 export interface StopBody {
   stopped: boolean;
   back: QueuedMsg[];
-  follow: QueuedMsg[];
+  follow_ups: QueuedMsg[];
 }
 
 /** Why a chat's follow-up queue waits for the human: its turn stopped or failed, or the server restarted with cards in it. */
@@ -542,7 +568,7 @@ export interface QueueCard {
 
 /** A chat's follow-up queue as the web shows it (`GET /api/queues` holds one per chat that has cards). */
 export interface QueueView {
-  follow: QueueCard[];
+  cards: QueueCard[];
   paused: QueuePause | null;
 }
 

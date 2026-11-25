@@ -1,25 +1,13 @@
-/** The features of the project on screen: their summaries, the human's answer to a gate, QA's screenshots. */
+/** The features of the project on screen: their summaries and QA's screenshots (a gate is answered as any slip: `routes/slips.ts`). */
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { isFile, type Json, ValueError } from "../../compat.ts";
+import { isFile } from "../../compat.ts";
 import { Role } from "../../domain.ts";
-import { FLOWS_OFF } from "../../orchestrator/service.ts";
-import { asGate, type Gate, title, waitingGate } from "../../orchestrator/state.ts";
+import { title, waitingGate } from "../../orchestrator/state.ts";
 import type { FeatureSummary, TaskSummary } from "../../wire.ts";
-import { refusal } from "../asks.ts";
-import { BadRequest, field, type Req, type Route, sendFile, sendJson } from "../http.ts";
+import { type Req, type Route, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
-
-/** The gate a decision names: a gate that does not exist is the sender's mistake (400). */
-function gateField(body: Json): Gate {
-  try {
-    return asGate(body.gate);
-  } catch (e) {
-    if (e instanceof ValueError) throw new BadRequest(`invalid gate: ${e.message}`);
-    throw e;
-  }
-}
 
 function summary(p: Project, fid: string): FeatureSummary {
   const orch = p.orch;
@@ -33,7 +21,7 @@ function summary(p: Project, fid: string): FeatureSummary {
       status: f.done_tasks.has(t.id)
         ? "done"
         : f.changes.has(t.id)
-          ? "review"
+          ? "gate"
           : f.dispatched.has(t.id)
             ? "running"
             : "pending",
@@ -71,32 +59,6 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, p.orch.flowsOn ? p.orch.featureIds().map((i) => summary(p, i)) : []);
   }
 
-  /** The web card's answer to the gate it shows. */
-  async function decide(req: Req, res: ServerResponse): Promise<void> {
-    const orch = cur(req).orch;
-    const fid = req.params.id;
-    const body = await req.json();
-    const gate = gateField(body);
-    const raw = body.output ?? null; // the plan or spec as the human edited it
-    if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) {
-      return sendJson(res, { error: "output must be an object" }, 400);
-    }
-    const out = raw as Json | null;
-    const refused = out === null ? null : refusal(gate, out);
-    if (refused !== null) return sendJson(res, { error: refused }, 400);
-    const task = typeof body.task_id === "string" ? body.task_id : null;
-    const note = await orch.decide(fid, Boolean(body.approved), {
-      reason: field(body, "reason"),
-      at: [gate, task],
-      output: out,
-    });
-    if (note === FLOWS_OFF) return sendJson(res, { error: note }, 409);
-    if (note === null) {
-      return sendJson(res, { error: `feature ${fid} is not waiting at that gate` }, 409);
-    }
-    sendJson(res, { ok: true });
-  }
-
   /** A screenshot QA took of the running app (the done gate shows them). */
   async function shot(req: Req, res: ServerResponse): Promise<void> {
     const shots = cur(req).orch.shots;
@@ -110,7 +72,6 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
 
   return [
     [["GET"], /^\/api\/features$/, features],
-    [["POST"], /^\/api\/features\/(?<id>[^/]+)\/decide$/, decide],
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, shot],
   ];
 }

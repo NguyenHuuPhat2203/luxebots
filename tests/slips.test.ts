@@ -6,11 +6,11 @@ import type { Queue } from "../src/aio.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { answer, listAsks } from "../src/ui/asks.ts";
 import type { Project } from "../src/ui/project.ts";
-import { ProjectHumanChannel } from "../src/ui/project.ts";
+import { Channels } from "../src/ui/project.ts";
+import { answer, listSlips } from "../src/ui/slips.ts";
 import { UiLog } from "../src/uilog.ts";
-import type { AsksBody, ChannelMsg } from "../src/wire.ts";
+import type { ChannelMsg, SlipsBody } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
 import { CHAT, Writer } from "./writer.ts";
 
@@ -33,7 +33,7 @@ async function waiting() {
   brain.queue(spec());
   const fid = await project.orch.startFeature("build it", { chat: CHAT });
   await project.orch.waitIdle();
-  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
   brain.script = {};
   return { app, project, brain, fid, repo };
 }
@@ -55,7 +55,7 @@ async function typed(p: Project, text: string, chat = CHAT): Promise<string> {
 }
 
 const post = (url: string, body: unknown) =>
-  fetch(`${url}/api/asks/answer`, { method: "POST", body: JSON.stringify(body) });
+  fetch(`${url}/api/slips/answer`, { method: "POST", body: JSON.stringify(body) });
 
 test("test_asks_lists_each_gate_and_change_and_the_route_answers_each_once", async () => {
   const { app, project, brain, fid } = await waiting();
@@ -63,13 +63,13 @@ test("test_asks_lists_each_gate_and_change_and_the_route_answers_each_once", asy
   const server = await startServer(app);
   try {
     const list = async () =>
-      ((await (await fetch(`${server.url}/api/asks`)).json()) as AsksBody).asks;
+      ((await (await fetch(`${server.url}/api/slips`)).json()) as SlipsBody).slips;
     const [gate, change] = await list();
     assert.deepEqual(
-      [gate.kind, gate.key, gate.feature_id, gate.gate],
-      ["gate", "spec:", fid, "spec"],
+      [gate.kind, gate.key, gate.channel, gate.gate],
+      ["gate", "gate:spec:", fid, "spec"],
     );
-    assert.deepEqual([change.kind, change.key, change.feature_id], ["change", key, CHAT]);
+    assert.deepEqual([change.kind, change.key, change.channel], ["change", key, CHAT]);
     assert.match(change.text, /^Change #1: 1 file/);
 
     const bad = await post(server.url, { channel: CHAT, key });
@@ -85,14 +85,14 @@ test("test_asks_lists_each_gate_and_change_and_the_route_answers_each_once", asy
     brain.queue(spec());
     const sent = await post(server.url, {
       channel: fid,
-      key: "spec:",
+      key: "gate:spec:",
       approved: false,
       reason: "again",
     });
     assert.deepEqual(await sent.json(), { note: "spec rejected: again" });
     await project.orch.waitIdle();
     assert.equal(
-      (await post(server.url, { channel: fid, key: "plan:", approved: true })).status,
+      (await post(server.url, { channel: fid, key: "gate:plan:", approved: true })).status,
       409,
     );
   } finally {
@@ -103,10 +103,10 @@ test("test_asks_lists_each_gate_and_change_and_the_route_answers_each_once", asy
 test("test_the_funnel_sends_a_gate_to_the_flow_and_a_change_to_the_lobby", async () => {
   const { project, brain, fid } = await waiting();
   const key = await leave(project, brain);
-  const events = project.channel.subscribe();
+  const events = project.channels.subscribe();
   brain.script = null;
   brain.queue(spec());
-  assert.deepEqual(await answer(project, fid, "spec:", { approved: false, reason: "r" }), {
+  assert.deepEqual(await answer(project, fid, "gate:spec:", { approved: false, reason: "r" }), {
     note: "spec rejected: r",
   });
   await project.orch.waitIdle();
@@ -119,9 +119,9 @@ test("test_the_funnel_sends_a_gate_to_the_flow_and_a_change_to_the_lobby", async
   });
   const decisions = (await drain(events)).filter((m) => m.type === "decision");
   assert.deepEqual(
-    decisions.map((m) => [m.feature_id, m.key, m.approved]),
+    decisions.map((m) => [m.channel, m.key, m.approved]),
     [
-      [fid, "spec:", false], // a gate's answer carries its key
+      [fid, "gate:spec:", false], // a gate's answer carries its key
       [CHAT, key, true],
     ],
   );
@@ -131,12 +131,12 @@ test("test_with_the_flow_off_a_gate_is_refused_and_a_change_is_still_answered", 
   const { app, project, brain, fid } = await waiting();
   const key = await leave(project, brain);
   project.settings.setFlows(false);
-  assert.deepEqual(await answer(project, fid, "spec:", { approved: true }), {
+  assert.deepEqual(await answer(project, fid, "gate:spec:", { approved: true }), {
     error: FLOWS_OFF,
     status: 409,
   });
   assert.deepEqual(
-    listAsks(project).map((a) => a.kind),
+    listSlips(project).map((a) => a.kind),
     ["change"],
   ); // no gate listed
   const server = await startServer(app);
@@ -146,13 +146,16 @@ test("test_with_the_flow_off_a_gate_is_refused_and_a_change_is_still_answered", 
   } finally {
     await server.close();
   }
+  // answered once: the same key again is still the lobby's, never read as a feature's change gate
+  const again = await answer(project, CHAT, key, { approved: true });
+  assert.ok("error" in again && again.status === 409 && again.error !== FLOWS_OFF);
 });
 
 test("test_approve_and_reject_with_no_id_take_the_chats_change_before_its_gate", async () => {
   const { project, brain, fid } = await waiting();
   await leave(project, brain);
   assert.equal(await typed(project, "/approve"), "change #1 approved"); // the change, not the gate
-  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
   brain.script = null;
   brain.queue(spec());
   assert.equal(
@@ -160,7 +163,7 @@ test("test_approve_and_reject_with_no_id_take_the_chats_change_before_its_gate",
     `feature ${fid} spec rejected: tighten it`,
   );
   await project.orch.waitIdle();
-  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW); // the rerun is waiting again
+  assert.equal(project.orch.feature(fid).state, State.SPEC_GATE); // the rerun is waiting again
 });
 
 test("test_a_reject_with_words_and_no_id_reads_them_as_the_reason_and_redoes_the_change", async () => {
@@ -212,15 +215,15 @@ test("test_an_ask_logged_before_slips_had_kinds_reads_as_a_gate_with_its_key", (
   log.append("f1", { type: "ask", feature_id: "f1", gate: "spec", text: "s", task_id: null });
   const [change, spec] = log.load("f1");
   assert.deepEqual(
-    [change, spec].map((m) => m.type === "ask" && [m.kind, m.key]),
+    [change, spec].map((m) => m.type === "ask" && [m.kind, m.key, m.channel]),
     [
-      ["gate", "change:api"],
-      ["gate", "spec:"],
+      ["gate", "gate:change:api", "f1"],
+      ["gate", "gate:spec:", "f1"],
     ],
   );
-  const last = log.lastAsk("f1", "change:api");
+  const last = log.lastSlip("f1", "gate:change:api");
   assert.equal(last?.text, "t");
-  assert.equal(log.lastAsk("f1", "plan:"), null);
+  assert.equal(log.lastSlip("f1", "gate:plan:"), null);
 });
 
 /** What the subscribers have been sent so far. */
@@ -232,17 +235,17 @@ async function drain(q: Queue<ChannelMsg>): Promise<ChannelMsg[]> {
 
 test("test_the_channel_logs_a_change_slip_but_not_a_tool_slip_and_settles_by_key", async () => {
   const log = new UiLog();
-  const channel = new ProjectHumanChannel(log);
-  const seen = channel.subscribe();
-  channel.slip(CHAT, "change", "change:1", "a change", { id: 1 });
-  channel.slip(CHAT, "tool", "tool:9", "Bash: ls", { tool: "Bash" });
-  channel.settle(CHAT, "change:1", true);
-  channel.settle(CHAT, "tool:9", null);
+  const channels = new Channels(log);
+  const seen = channels.subscribe();
+  channels.slip(CHAT, "change", "change:1", "a change", { id: 1 });
+  channels.slip(CHAT, "tool", "tool:9", "Bash: ls", { tool: "Bash" });
+  channels.settle(CHAT, "change:1", true);
+  channels.settle(CHAT, "tool:9", null);
   const logged = log.load(CHAT);
   assert.equal(logged.length, 1); // the tool slip lives only in the run that asked
   assert.deepEqual(
-    logged.map((m) => m.type === "ask" && [m.kind, m.key, m.gate, m.feature_id]),
-    [["change", "change:1", "change", CHAT]],
+    logged.map((m) => m.type === "ask" && [m.kind, m.key, m.gate, m.channel]),
+    [["change", "change:1", null, CHAT]],
   );
   const sent = await drain(seen); // every one went to the subscribers
   assert.deepEqual(
@@ -257,12 +260,12 @@ test("test_the_channel_logs_a_change_slip_but_not_a_tool_slip_and_settles_by_key
     ],
   );
   const gone = sent[3];
-  assert.ok(gone.type === "decision" && gone.withdrawn === true && gone.gate === "tool");
+  assert.ok(gone.type === "decision" && gone.withdrawn === true && gone.kind === "tool");
 });
 
 test("test_a_slip_put_up_again_unchanged_is_logged_once_and_a_changed_one_is_logged_again", async () => {
   const { project, brain } = await waiting();
-  const seen = project.channel.subscribe();
+  const seen = project.channels.subscribe();
   await leave(project, brain);
   const changeAsks = () =>
     project.log.load(CHAT).filter((m) => m.type === "ask" && m.kind === "change");
@@ -284,7 +287,7 @@ test("test_a_slip_put_up_again_unchanged_is_logged_once_and_a_changed_one_is_log
 test("test_approve_with_a_word_that_is_no_id_does_not_approve_the_one_waiting_gate", async () => {
   const { project, fid } = await waiting();
   assert.equal(await typed(project, "/approve typo"), "feature typo is not waiting at a gate");
-  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
   assert.match(await typed(project, "/approve typo", ""), /^feature typo is not waiting/); // unlinked chat too
 });
 
@@ -297,5 +300,5 @@ test("test_approve_with_a_word_that_is_no_id_names_what_it_would_answer_while_a_
   assert.equal(await typed(project, "/approve typo"), said);
   project.settings.setFlows(true);
   assert.equal(project.lobby.asking(CHAT).change, key); // nothing was answered
-  assert.equal(project.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
 });

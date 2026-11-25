@@ -49,7 +49,7 @@ Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `dire
 
 **Ô ký hiệu** cạnh đầu (`badge.ts`, icon Lucide `hand`/`x`/`ellipsis`/`check` vẽ lên canvas, màu đọc từ CSS var lúc đặt), ưu tiên:
 
-1. chờ người (`--accent-ink`, figure cầm giấy cổng, tới `decision`/`halted`/`reset`)
+1. chờ người (`--accent-ink`, figure cầm giấy cổng, tới `decision`/`halted`/`declined`/`reset`)
 2. lỗi (`--danger`: `tool_result.input.is_error` tới `tool_use`/`diff` kế, `result.input.is_error` tới trace kế, subagent `task` failed/killed)
 3. đang nghĩ (`--muted`: có `delta`, không tool nào đang chạy)
 4. xong (`--success`, `result` top-level không lỗi, mờ sau 4 s).
@@ -97,6 +97,6 @@ Cổng (2026-11-11):
 
 - `ask` → figure cầm giấy ra bàn họp, mỗi người một chỗ (`world.meeting`, không đứng chồng nhau). Phiếu gate đi tới bàn của role theo `GATE_ROLE`; phiếu `change` và `tool` của một chat (2026-11-23) đi tới bàn `software-engineer`, vì đó là developer của chat (`kind` quyết định, không phải `gate`);
 - phiếu được quyết (`decision` khớp `slipId` = kênh + `key`, từ bất kỳ đâu; một `decision` cho phiếu không mở thì không đóng gì) thì về bàn, `approved` chọn gật hay nhún vai. Một phiếu đưa lên lại cùng `key` (thay đổi của chat sau một lượt) vẫn là một tờ giấy;
-- `state=halted` hoặc `reset` đóng mọi phiếu của kênh đó.
+- `state=halted`, `declined` hoặc `reset` đóng mọi phiếu của kênh đó.
 - Role còn phiếu khác đang chờ (2 feature, 2 task change, 2 lệnh tool) thì ở lại bàn tới phiếu cuối; giữ quá 10 phút thì tự về bàn.
-- Sau khi tải lại trang `open` rỗng: director chỉ nghe tin live, nên phiếu đang chờ lúc đó không có người cầm giấy (như cổng trước đây); phiếu thật vẫn ở `gate-dock` và chuông, lấy từ `GET /api/asks`.
+- Sau khi tải lại trang `open` rỗng: director chỉ nghe tin live, nên phiếu đang chờ lúc đó không có người cầm giấy (như cổng trước đây); phiếu thật vẫn ở `gate-dock` và chuông, lấy từ `GET /api/slips`.

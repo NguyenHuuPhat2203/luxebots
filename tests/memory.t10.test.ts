@@ -3,14 +3,14 @@ import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { skillWriter } from "../src/agents.ts";
-import { Graph } from "../src/memory.ts";
+import { Memory } from "../src/memory.ts";
 import { tmpDir } from "./helpers.ts";
 
-function graph(tmp: string): Graph {
+function graph(tmp: string): Memory {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  return new Graph(path.join(tmp, "memory.db"), repo, null);
+  return new Memory(path.join(tmp, "memory.db"), repo, null);
 }
 
 test("test_a_saved_skill_is_a_fact_linked_to_its_chat", async () => {

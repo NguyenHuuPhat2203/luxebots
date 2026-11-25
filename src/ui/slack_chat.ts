@@ -215,14 +215,10 @@ export class SlackChat extends ChatBridge<string> {
     }
   }
 
-  /** The slip `key` is decided: its message is forgotten, and the key is remembered (see `answered`). */
-  protected decided(key: string): void {
+  /** As the base's, and the slip's message is forgotten too. */
+  protected override markAnswered(key: string): void {
     this.posted.delete(key);
-    this.answered(key);
-  }
-
-  protected override retired(key: string): void {
-    this.decided(key);
+    super.markAnswered(key);
   }
 
   /**
@@ -378,8 +374,9 @@ export class SlackChat extends ChatBridge<string> {
     user: string,
     key: string,
   ): Promise<boolean> {
-    if (this.slip(key) !== undefined) return false;
-    if (!this.wasAnswered(key)) await this.ephemeral(channel, user, RESTART);
+    const verdict = this.press(key);
+    if (verdict === "live") return false;
+    if (verdict === "unknown") await this.ephemeral(channel, user, RESTART);
     await this.unbutton(p, channel);
     return true;
   }
@@ -401,7 +398,7 @@ export class SlackChat extends ChatBridge<string> {
       await this.unslip(key); // a failed edit leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
-      this.decided(key);
+      this.markAnswered(key);
       await this.decide(slip[0], slip[1], slip[2], verb);
     } else if (verb === "reject") {
       if (await this.stale(p, channel, user, key)) return;
@@ -448,9 +445,10 @@ export class SlackChat extends ChatBridge<string> {
       this.now(async () => void (await this.ephemeral(channel, user, "not allowed")));
       return undefined;
     }
-    if (this.slip(key) === undefined) {
+    const verdict = this.press(key);
+    if (verdict !== "live") {
       // answered or withdrawn meanwhile: the field says so and keeps what was typed, not a silent close
-      if (this.wasAnswered(key)) return { response_action: "errors", errors: { why: STALE_HERE } };
+      if (verdict === "answered") return { response_action: "errors", errors: { why: STALE_HERE } };
       this.now(async () => void (await this.ephemeral(channel, user, RESTART)));
       return undefined;
     }
@@ -461,7 +459,7 @@ export class SlackChat extends ChatBridge<string> {
       await this.unslip(key); // a failed edit leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another submit decided it meanwhile
-      this.decided(key);
+      this.markAnswered(key);
       await this.decide(slip[0], slip[1], slip[2], "reject", reason);
     });
     return undefined;

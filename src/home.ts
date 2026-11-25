@@ -6,16 +6,19 @@
  *   settings.json       /settings per-role model and effort
  *   session_costs.json  what each Claude session has cost so far (see ClaudeBrain)
  *   agents/<name>/      custom personas and departments (/agents copy <role>)
- *   projects/<slug>/    events.db + sessions.json of one repo; routines.json (src/routines.ts);
+ *   projects/<slug>/    one repo's state: events.db (feature events, the UI log, the chats' changes),
+ *                       sessions.json, repo.txt (whose folder it is), routines.json (src/routines.ts);
  *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
  *                       shots/<feature>/ QA's screenshots of the running app (src/browser.ts)
  *   inbox.json, inbox.db, outlook.token, gmail.token, inbox-mock/   the Outlook and Gmail inbox (see src/inbox.ts)
  *   users.json          company server (`luxebots serve`): who may use it, keys hashed
- *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty
+ *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty.
+ *                       What is kept by the folder the agents work in (memory/, undo/) is found
+ *                       by that `cwd` path, so it sits under projects/<slug of the cwd path>/
  */
-import { readdirSync, realpathSync, unlinkSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { byCodePoint, isFile } from "./compat.ts";
+import { byCodePoint, isFile, resolveReal, sha256Hex } from "./compat.ts";
 
 export function home(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", ".luxebots");
@@ -25,6 +28,23 @@ export function slug(text: string): string {
   return text.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+/**
+ * `dir`, unless it is another's. Two names can make one slug (`a_b` and `a-b`), and a state
+ * folder says whose it is in its `repo.txt` (`buildProject` writes it): a name that finds
+ * another's there gets the folder with a short hash of itself. No `repo.txt`: nobody's yet.
+ */
+function own(dir: string, ...names: string[]): string {
+  let held: string;
+  try {
+    held = readFileSync(path.join(dir, "repo.txt"), "utf-8").trim();
+  } catch {
+    return dir;
+  }
+  const fold = (s: string) => (process.platform === "win32" ? s.toLowerCase() : s);
+  if (names.some((n) => fold(n) === fold(held))) return dir;
+  return `${dir}-${sha256Hex(names[0]).slice(0, 8)}`;
+}
+
 /** Per-repo state folder, named after the resolved path (`D--Work-app`), like Claude does. */
 export function projectDir(repo: string): string {
   // the real on-disk spelling (case, links); a path that does not exist stays as given
@@ -32,7 +52,8 @@ export function projectDir(repo: string): string {
   try {
     real = realpathSync.native(real);
   } catch {}
-  return path.join(home(), "projects", slug(real));
+  // `repo.txt` holds `resolveReal(repo)`, which differs for a folder that is gone
+  return own(path.join(home(), "projects", slug(real)), real, resolveReal(repo));
 }
 
 /** Where `user`'s projects keep their state: a personal install's (user "") or a company server user's. */
@@ -42,7 +63,7 @@ export function projectsOf(user: string): string {
 
 /** Company server: the state folder of `user`'s workspace `ws` (its `cwd/` stays empty). */
 export function userProjectDir(user: string, ws: string): string {
-  return path.join(projectsOf(user), slug(ws) || "web");
+  return own(path.join(projectsOf(user), slug(ws) || "web"), ws);
 }
 
 /**

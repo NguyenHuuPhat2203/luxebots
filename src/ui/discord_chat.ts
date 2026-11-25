@@ -241,8 +241,9 @@ export class DiscordChat extends ChatBridge<string> {
    * the key was answered already (7 also takes the buttons off), the restart notice if it never was.
    */
   private async stale(d: Interaction, key: string, ackType: number): Promise<boolean> {
-    if (this.slip(key) !== undefined) return false;
-    if (this.wasAnswered(key)) {
+    const verdict = this.press(key);
+    if (verdict === "live") return false;
+    if (verdict === "answered") {
       await this.answer(d, ackType, ackType === 7 ? { components: [] } : undefined);
     } else {
       await this.restart(d);
@@ -278,7 +279,7 @@ export class DiscordChat extends ChatBridge<string> {
       await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
-      this.answered(key);
+      this.markAnswered(key);
       await this.decide(slip[0], slip[1], slip[2], verb);
     } else if (verb === "reject") {
       if (await this.stale(d, key, 7)) return;
@@ -308,7 +309,7 @@ export class DiscordChat extends ChatBridge<string> {
 
   /** The modal's submit: the reason to reject the slip `key` with. */
   private async modal(d: Interaction, key: string): Promise<void> {
-    if (this.slip(key) === undefined && this.wasAnswered(key)) {
+    if (this.press(key) === "answered") {
       // the reason that was typed would be lost without a word: say so, to the user alone
       await this.answer(d, 4, { content: STALE, flags: 64 });
       return;
@@ -323,7 +324,7 @@ export class DiscordChat extends ChatBridge<string> {
     await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
     const slip = this.takeSlip(key);
     if (slip === undefined) return; // another submit decided it meanwhile
-    this.answered(key);
+    this.markAnswered(key);
     await this.decide(slip[0], slip[1], slip[2], "reject", reason);
   }
 

@@ -7,7 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { OSError, ValueError, which } from "../src/compat.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
@@ -49,7 +49,7 @@ function wiring(
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     { ...lobbyDeps(), links },
   );
@@ -159,7 +159,7 @@ test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => 
   const features = orch.features();
   assert.deepEqual(
     features.map((f) => f.state),
-    [State.SPEC_REVIEW, State.SPEC_REVIEW, State.SPEC_REVIEW], // a human decides each
+    [State.SPEC_GATE, State.SPEC_GATE, State.SPEC_GATE], // a human decides each
   );
   const f0 = features[0] as (typeof features)[number];
   assert.ok(f0.request.includes("remove unused foo()"));
@@ -313,18 +313,38 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
   assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
 });
 
-test("test_routines_json_keeps_the_dataclass_key_order_of_python", async () => {
+test("test_a_routines_json_with_the_four_kind_booleans_loads_as_one_kind_and_is_saved_with_kind", async () => {
   const tmp = tmpDir();
   const file = path.join(tmp, "routines.json");
+  const old = { when: "every 1h", prompt: "p", last_run: "2026-11-16T08:00:00", cleanup: false };
+  Object.assign(old, { report: false, news: false });
+  writeFileSync(
+    file,
+    JSON.stringify([
+      { ...old, id: "aa11", news: true, memory: true },
+      { ...old, id: "bb22", report: true, memory: false },
+      { ...old, id: "cc33", memory: false },
+    ]),
+    "utf-8",
+  );
   const brain = new FakeBrain();
   const rs = new Routines(file, tmp, brain, ...wiring(brain));
+  assert.deepEqual(
+    rs.status().map((r) => r.kind),
+    ["memory", "report", "custom"],
+  );
   await rs.command("add daily 08:00 x");
-  await rs.command("memory every 1h");
   const saved = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>[];
-  const order =
-    "id when prompt model cleanup last_run last_report cost_usd report news slack memory paused";
-  for (const r of saved) assert.equal(Object.keys(r).join(" "), order);
-  assert.equal(saved.length, 2);
+  for (const r of saved) {
+    assert.equal(
+      Object.keys(r).join(" "),
+      "id when prompt model kind last_run last_report cost_usd slack paused",
+    );
+  }
+  assert.deepEqual(
+    saved.map((r) => r.kind),
+    ["memory", "report", "custom", "custom"],
+  );
 });
 
 test("test_a_paused_routine_is_skipped_by_the_clock_but_runs_on_demand", async () => {

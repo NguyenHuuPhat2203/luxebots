@@ -8,7 +8,7 @@ import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from 
 import { FILE } from "../src/flow.ts";
 import { DESK } from "../src/inbox.ts";
 import { classify, Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { IT, Roster } from "../src/roster.ts";
@@ -41,7 +41,7 @@ test("test_classify_sends_start_and_decide_to_the_developer_while_the_flow_is_of
 test("test_classify_keeps_ask_mode_from_starting_or_deciding", () => {
   assert.equal(classify(route(IT, "start"), null, true, true, true), "ask_only");
   assert.equal(classify(route(IT, "decide"), null, true, false, true), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, true, true, true), "decide"); // a company server's pinned feature
+  assert.equal(classify(route(IT, "decide"), null, true, true, true), "decide"); // a company server's feature keeps its own chat's tools
   assert.equal(classify(route(IT), null, true, false, true), "developer"); // a question is still answered
 });
 
@@ -61,7 +61,7 @@ test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", asy
       },
     }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const broken = {
@@ -114,7 +114,7 @@ class Developer extends FakeBrain {
 
 /** A lobby working in `repo` over `brain`. */
 function lobbyIn(repo: string, brain: Developer, deps = lobbyDeps()) {
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, { ...deps, cwd: repo });

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -53,7 +53,7 @@ test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", a
     res("s-qa", PASS),
     res("s-sec", PASS),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,

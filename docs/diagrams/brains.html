@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đằng sau một agent · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1280px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">UML class · luxebots</p>
+    <h1>Đằng sau một agent: nhà cung cấp và hội thoại</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 616" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="brains-title brains-desc">
+        <title id="brains-title">Brain, các nhà cung cấp và SessionStore</title>
+        <desc id="brains-desc">Agent giữ một Brain và một SessionStore; ClaudeBrain, CodexBrain, WithCodex và FakeBrain kế thừa Brain, WithCodex còn giữ hai Brain và chọn bên theo tên model, còn SessionStore nhớ session id theo (channel, who) để agent nói tiếp hội thoại cũ.</desc>
+        <defs>
+          <marker id="tri-accent" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="14" refY="7" orient="auto"><polygon points="0 0, 14 7, 0 14" fill="#f5f5f5" stroke="#bf4520" stroke-width="1"/></marker>
+          <marker id="diamond-open" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="10" refX="16" refY="5" orient="auto"><polygon points="0 5, 8 0, 16 5, 8 10" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Arrows (before the boxes) -->
+        <!-- inheritance: each provider extends Brain (accent group, 4 strokes) -->
+        <path d="M408,272 V224 Q408,216 416,216 H592 Q600,216 600,208 V148" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tri-accent)"/>
+        <path d="M648,272 V148" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tri-accent)"/>
+        <path d="M888,272 V148" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tri-accent)"/>
+        <path d="M1128,272 V224 Q1128,216 1120,216 H988 Q980,216 980,208 V148" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tri-accent)"/>
+        <!-- aggregation: diamond at the owner -->
+        <path d="M948,148 V272" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#diamond-open)"/>
+        <path d="M544,104 H272" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#diamond-open)"/>
+        <path d="M152,272 V184" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#diamond-open)"/>
+
+        <!-- Arrow labels -->
+        <rect x="380" y="84" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="404" y="93" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BRAIN</text>
+        <rect x="162" y="218" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="192" y="227" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SESSIONS</text>
+
+        <!-- Node: Brain (focal, abstract) -->
+        <rect x="544" y="64" width="456" height="84" rx="6" fill="#f5f5f5"/>
+        <rect x="544" y="64" width="456" height="84" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="552" y="70" width="48" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="576" y="79" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ABSTRACT</text>
+        <text x="772" y="96" fill="#2d3142" font-size="12" font-weight="600" font-style="italic" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Brain</text>
+        <text x="772" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brain.ts</text>
+        <line x1="544" y1="116" x2="1000" y2="116" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="552" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?): Promise&lt;BrainResult&gt;</text>
+
+        <!-- Node: Agent (the client) -->
+        <rect x="32" y="64" width="240" height="120" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="64" width="240" height="120" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="40" y="70" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="64" y="79" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ABSTRACT</text>
+        <text x="152" y="96" fill="#2d3142" font-size="12" font-weight="600" font-style="italic" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Agent</text>
+        <text x="152" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agents.ts</text>
+        <line x1="32" y1="116" x2="272" y2="116" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="40" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- brain: Brain</text>
+        <text x="40" y="146" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- sessions: SessionStore</text>
+        <line x1="32" y1="154" x2="272" y2="154" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="40" y="170" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(task, trace?, signal?)</text>
+
+        <!-- Node: SessionStore -->
+        <rect x="32" y="272" width="240" height="172" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="272" width="240" height="172" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="40" y="278" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="64" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ABSTRACT</text>
+        <text x="152" y="304" fill="#2d3142" font-size="12" font-weight="600" font-style="italic" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SessionStore</text>
+        <text x="152" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sessions.ts</text>
+        <line x1="32" y1="324" x2="272" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="40" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ get(channel, who): string | null</text>
+        <text x="40" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ set(channel, who, session_id)</text>
+        <text x="40" y="368" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ clear(channel, who)</text>
+        <text x="40" y="382" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ open(channel): string[]</text>
+        <text x="40" y="396" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ clearAll(channel): string[]</text>
+        <line x1="32" y1="404" x2="272" y2="404" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="40" y="420" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">JsonSessionStore → sessions.json</text>
+        <text x="40" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">InMemorySessionStore → tests</text>
+
+        <!-- Node: ClaudeBrain -->
+        <rect x="304" y="272" width="208" height="144" rx="6" fill="#f5f5f5"/>
+        <rect x="304" y="272" width="208" height="144" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="312" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="326" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SDK</text>
+        <text x="408" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ClaudeBrain</text>
+        <text x="408" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts</text>
+        <line x1="304" y1="324" x2="512" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="312" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- ledger: Ledger</text>
+        <text x="312" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- denied: readonly string[]</text>
+        <text x="312" y="368" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- query: QueryFn</text>
+        <line x1="304" y1="376" x2="512" y2="376" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="312" y="392" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?)</text>
+        <text x="312" y="406" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- options(request, …): Options</text>
+
+        <!-- Node: CodexBrain -->
+        <rect x="544" y="272" width="208" height="100" rx="6" fill="#f5f5f5"/>
+        <rect x="544" y="272" width="208" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="552" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="566" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLI</text>
+        <text x="648" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">CodexBrain</text>
+        <text x="648" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">codex.ts · codex exec</text>
+        <line x1="544" y1="324" x2="752" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="552" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- command: string[]</text>
+        <line x1="544" y1="348" x2="752" y2="348" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="552" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?)</text>
+
+        <!-- Node: WithCodex -->
+        <rect x="784" y="272" width="208" height="116" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="272" width="208" height="116" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="792" y="278" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="812" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ROUTER</text>
+        <text x="888" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">WithCodex</text>
+        <text x="888" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">codex.ts · isCodex(model)</text>
+        <line x1="784" y1="324" x2="992" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="792" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- main: Brain</text>
+        <text x="792" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- codex: Brain | null</text>
+        <line x1="784" y1="362" x2="992" y2="362" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="792" y="378" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?)</text>
+
+        <!-- Node: FakeBrain -->
+        <rect x="1024" y="272" width="208" height="128" rx="6" fill="#f5f5f5"/>
+        <rect x="1024" y="272" width="208" height="128" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="1032" y="278" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1048" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TEST</text>
+        <text x="1128" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">FakeBrain</text>
+        <text x="1128" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brain.ts</text>
+        <line x1="1024" y1="324" x2="1232" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="1032" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- results: BrainResult[]</text>
+        <text x="1032" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ requests: BrainRequest[]</text>
+        <line x1="1024" y1="362" x2="1232" y2="362" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="1032" y="378" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ queue(...results)</text>
+        <text x="1032" y="392" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?)</text>
+
+        <!-- Callouts -->
+        <text x="304" y="468" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Một hội thoại không sang nhà cung cấp khác: WithCodex bỏ session id của bên kia.</text>
+        <text x="304" y="492" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Agent chỉ giữ session id theo (channel, who) để lần sau nói tiếp.</text>
+
+        <!-- Legend -->
+        <line x1="32" y1="528" x2="1248" y2="528" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="546" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+
+        <rect x="32" y="560" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="54" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Lớp trung tâm</text>
+
+        <rect x="232" y="560" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="254" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+
+        <text x="432" y="569" fill="#4f5d75" font-size="11" font-style="italic" font-family="'Geist', system-ui, sans-serif">Tên nghiêng: lớp abstract</text>
+
+        <line x1="32" y1="589" x2="72" y2="589" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tri-accent)"/>
+        <text x="80" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Kế thừa (extends)</text>
+
+        <line x1="328" y1="589" x2="368" y2="589" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#diamond-open)"/>
+        <text x="376" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tập hợp: giữ, sống độc lập</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

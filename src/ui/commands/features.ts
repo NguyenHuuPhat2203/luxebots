@@ -5,11 +5,11 @@ import { FILE, Flow, gateKey } from "../../flow.ts";
 import { ASK_ONLY } from "../../lobby.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { waitingGate } from "../../orchestrator/state.ts";
-import { type Answered, type Answering, answer, type Reply } from "../asks.ts";
+import { type Answering, type AnswerResult, answer, type SlipAnswer } from "../slips.ts";
 import { type Part, partition, type Say } from "./part.ts";
 
 /** What the funnel says of an answer, as the words of the reply. */
-async function said(done: Answered, say: Say, fid = ""): Promise<void> {
+async function said(done: AnswerResult, say: Say, fid = ""): Promise<void> {
   if ("error" in done) await say(done.error);
   else await say(fid ? `feature ${fid} ${done.note}` : done.note);
 }
@@ -44,11 +44,11 @@ async function gate(
       orch.featureIds().includes(first) ||
       (slip === null && waiting.length !== 1));
   const reason = (named ? rest : arg).trim();
-  const reply: Reply = { approved, reason, chat, kit };
+  const reply: SlipAnswer = { approved, reason, chat, kit };
 
   // A Reject of a change sends the developer to do it again, and Ask mode lends nothing that writes.
   const redo = (key: string): boolean =>
-    !approved && kit?.readonly === true && !orch.pinned && lobby.kindOf(chat, key) === "change";
+    !approved && kit?.readonly === true && !orch.remote && lobby.kindOf(chat, key) === "change";
   if (named && lobby.kindOf(chat, first) !== null) {
     if (redo(first)) return say(ASK_ONLY);
     return said(await answer(host, chat, first, reply), say);
@@ -61,7 +61,7 @@ async function gate(
     // `/approve <word>`: no feature, no slip: do not answer a flow question the chat did not ask
     return say(`nothing named ${first}; \`/approve\` alone answers ${slip}`);
   }
-  if (kit?.readonly && !orch.pinned) return say(ASK_ONLY); // a gate's answer would move a feature onto this chat's tools
+  if (kit?.readonly && !orch.remote) return say(ASK_ONLY); // a gate's answer would move a feature onto this chat's tools
   const fid = named ? first : waiting.length === 1 ? waiting[0] : "";
   if (!fid) {
     return say(
@@ -88,7 +88,7 @@ async function flow(
   const [name, rest] = partition(arg);
   const request = rest.trim();
   if (!name) {
-    let flows = orch.flows();
+    let flows = orch.declaredFlows();
     if (!flows.has("default")) {
       flows = new Map([["default (built in)", new Flow()], ...flows]);
     }
@@ -120,7 +120,7 @@ export function featureCommands(
       if (!host.orch.flowsOn) return say(FLOWS_OFF);
       if (!arg) return say("usage: /delete <feature id>");
       context.clear(arg);
-      const restarted = await host.orch.delete(arg);
+      const restarted = await host.orch.restart(arg);
       reset(arg);
       return say(`${arg}: ${restarted ? "wiped and restarted, cost 0" : "wiped"}`);
     },

@@ -1,7 +1,8 @@
 /**
  * What the human sees of the memory and may change: the overview and one thing in detail, the
- * list the web UI shows, the waiting retirements, forgetting and deleting a fact, and what the
- * Obsidian vault is written from.
+ * list the web UI shows, the retirement requests only a human can settle, forgetting and
+ * deleting a fact, and what the Obsidian vault is written from. A fact is `kept` (approved),
+ * `pending` (waits for a gate) or retired; "current" is both of the first two.
  */
 
 import type { FactRow } from "../wire.ts";
@@ -72,22 +73,22 @@ export class HumanMemory {
     this.facts = facts;
   }
 
-  /** The memory in three lines: how many facts, which things have most, how to look. */
+  /** The memory in a few lines: how many current facts, which things have most, how to look. */
   overview(): string {
-    const live = this.store.all<Pick<FactRec, "id" | "kind" | "source" | "state" | "retiring">>(
+    const current = this.store.all<Pick<FactRec, "id" | "kind" | "source" | "state" | "retiring">>(
       "SELECT id, kind, source, state, retiring FROM fact WHERE state != 'retired'",
     );
     let head: string;
-    if (live.length === 0) {
+    if (current.length === 0) {
       head = "memory: nothing recorded yet";
     } else {
-      const byKind = (k: string) => live.filter((r) => r.kind === k).length;
-      const stale = live.filter(
+      const byKind = (k: string) => current.filter((r) => r.kind === k).length;
+      const stale = current.filter(
         (r) => STALE.includes(r.source) && this.entities.stale(r.id).length > 0,
       ).length;
-      const waiting = live.filter((r) => r.state === "pending" || r.retiring !== null).length;
+      const waiting = current.filter((r) => r.state === "pending" || r.retiring !== null).length;
       head =
-        `memory: ${live.length} facts (project ${byKind("project")}, ` +
+        `memory: ${current.length} current facts (project ${byKind("project")}, ` +
         `reference ${byKind("reference")}, decision ${byKind("decision")}), ` +
         `${stale} changed since written, ${waiting} waiting for a human`;
     }
@@ -99,10 +100,10 @@ export class HumanMemory {
     );
     if (top.length > 0) {
       lines.push(
-        `most facts: ${top.map((t) => `${this.entities.name(t.entity)} (${t.k})`).join(", ")}`,
+        `most current facts: ${top.map((t) => `${this.entities.shown(t.entity)} (${t.k})`).join(", ")}`,
       );
     }
-    const held = this.waiting();
+    const held = this.unownedRequests();
     if (held.length > 0) lines.push(`waiting: ${held.join("; ")}`);
     lines.push(
       "/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · " +
@@ -112,7 +113,7 @@ export class HumanMemory {
     return lines.join("\n");
   }
 
-  /** One fact with everything it is about, or one thing with its facts (the closed ones apart, as history) and its links. */
+  /** One fact with everything it is about, or one thing with its current facts (the retired ones apart, as history) and its links. */
   show(name: string): string {
     const text = name.trim();
     const found = this.entities.find(text); // a path outside the repo: no such entity
@@ -131,15 +132,17 @@ export class HumanMemory {
       "SELECT name, kind FROM entity WHERE id = ?",
       target,
     );
-    const live: string[] = [];
+    const current: string[] = [];
     const gone: string[] = [];
     for (const fact of this.entities.about([target])) {
-      (this.facts.state(fact) !== "retired" ? live : gone).push(this.facts.line(fact));
+      (this.facts.state(fact) !== "retired" ? current : gone).push(this.facts.line(fact));
     }
-    const out = [`${entity.name} (${entity.kind})`, ...live.map((ln) => `- ${ln}`)];
+    const out = [`${entity.name} (${entity.kind})`, ...current.map((ln) => `- ${ln}`)];
     if (gone.length > 0) out.push("retired:", ...gone.map((ln) => `- ${ln}`));
-    const outLinks = this.outEdges(target).map((e) => `${e.rel} -> ${this.entities.name(e.other)}`);
-    const inLinks = this.inEdges(target).map((e) => `${e.rel} <- ${this.entities.name(e.other)}`);
+    const outLinks = this.outEdges(target).map(
+      (e) => `${e.rel} -> ${this.entities.shown(e.other)}`,
+    );
+    const inLinks = this.inEdges(target).map((e) => `${e.rel} <- ${this.entities.shown(e.other)}`);
     if (outLinks.length > 0 || inLinks.length > 0) {
       const groups = [outLinks, inLinks].filter((g) => g.length > 0).map((g) => g.join("; "));
       out.push(`links: ${groups.join(" · ")}`);
@@ -147,7 +150,7 @@ export class HumanMemory {
     return out.join("\n");
   }
 
-  /** The facts that are not retired, newest first, as the web UI lists it. */
+  /** The current facts (kept and waiting for a gate; not the retired ones), newest first, as the web UI lists it. */
   list(): FactRow[] {
     return this.store
       .all<
@@ -182,11 +185,14 @@ export class HumanMemory {
       }));
   }
 
-  /** The retirements no feature owns any more, which only a human can settle. */
-  waiting(): string[] {
+  /** The retirement requests no feature owns any more, which only a human can settle. */
+  unownedRequests(): string[] {
     return this.facts
       .unowned()
-      .map(({ fact, text, ask }) => `retire #${fact} "${text}": ${ask.why} (asked by ${ask.by})`);
+      .map(
+        ({ fact, text, request }) =>
+          `retire #${fact} "${text}": ${request.why} (asked by ${request.by})`,
+      );
   }
 
   /** Close a fact now, whatever its state: the human's word needs no gate. A feature's request to retire it is carried out, and the fact that replaces it is confirmed. */
@@ -194,7 +200,7 @@ export class HumanMemory {
     return this.store.tx(() => this.facts.humanClose(fact, why));
   }
 
-  /** The human declines a waiting retirement: the fact stays. */
+  /** The human declines a retirement request: the fact stays. */
   keep(fact: number): string {
     const kept = this.store.tx(() => this.facts.keep(fact));
     return kept ? `#${fact} stays` : `#${fact} is not waiting to be retired`;
@@ -209,7 +215,7 @@ export class HumanMemory {
     });
   }
 
-  /** Everything the Obsidian vault is written from: each entity with its facts and links (notes of the auto memory brought up to date first). */
+  /** Everything the Obsidian vault is written from: each entity with its facts and links. It writes too: the notes of the auto memory are brought up to date first (`notes.sync`). */
   vault(): Vault {
     this.notes.sync();
     const entities = this.store
@@ -245,7 +251,7 @@ export class HumanMemory {
         )
         .map((e) => ({ rel: "shares a fact with", to: e.entity })),
     ];
-    return links.map((l) => ({ ...l, label: this.entities.name(l.to) }));
+    return links.map((l) => ({ ...l, label: this.entities.shown(l.to) }));
   }
 
   /** The links from an entity, with the entity each leads to. */

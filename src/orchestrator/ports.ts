@@ -5,13 +5,18 @@
  */
 import type { JobUpdate } from "../checks.ts";
 import type { Json } from "../compat.ts";
-import type { AskKind } from "../wire.ts";
+import type { SlipKind } from "../wire.ts";
 import type { Gate } from "./state.ts";
 
 /** A slip that is not a feature's gate (`change`, `tool`). */
-export type SlipKind = Exclude<AskKind, "gate">;
+export type ChatSlipKind = Exclude<SlipKind, "gate">;
 
-export abstract class HumanChannel {
+/**
+ * The humans of a project, as the harness reaches them: it asks, notifies, puts a slip up and
+ * settles it, in a channel (a feature's id or a chat's). `Channels` of `ui/project.ts` is the
+ * real one.
+ */
+export abstract class Humans {
   /** Present a decision to the right human; the answer arrives later as an event. */
   abstract ask(
     feature_id: string,
@@ -21,31 +26,32 @@ export abstract class HumanChannel {
     data?: Json | null,
   ): Promise<void>;
 
-  abstract notify(feature_id: string, text: string): Promise<void>;
+  /** Say `text` in `channel`: a feature's, or a lobby chat's. */
+  abstract notify(channel: string, text: string): Promise<void>;
 
   /**
    * A slip that is not a feature's gate waits for a human in `chat`: `key` names it in the chat
    * (`change:<id>`, `tool:<call>`); the answer arrives through the answer funnel. Nothing by
    * default.
    */
-  slip(_chat: string, _kind: SlipKind, _key: string, _text: string, _data: Json | null): void {}
+  slip(_chat: string, _kind: ChatSlipKind, _key: string, _text: string, _data: Json | null): void {}
 
   /** The slip `key` is over: answered (`approved`), or gone unanswered (null). Nothing by default. */
   settle(_chat: string, _key: string, _approved: boolean | null): void {}
 
-  /** A job the harness runs for `feature_id` (a declared check) says how it goes; nothing by default. */
-  job(_feature_id: string, _job: JobUpdate): void {}
+  /** A job the harness runs for `channel` (a declared check, for a feature or a chat's change) says how it goes; nothing by default. */
+  job(_channel: string, _job: JobUpdate): void {}
 
   /** The developer read the message `id` typed in `chat` while it worked (`BrainRequest.on_delivered`); nothing by default. */
   delivered(_chat: string, _id: string): void {}
 }
 
-export class FakeHumanChannel extends HumanChannel {
+export class FakeHumans extends Humans {
   readonly asked: [string, Gate, string | null][] = [];
   readonly notices: [string, string][] = [];
   readonly texts: string[] = [];
   /** `[chat, kind, key]` of each slip put to a human, and `[chat, key, approved]` of each one settled */
-  readonly slips: [string, SlipKind, string][] = [];
+  readonly slips: [string, ChatSlipKind, string][] = [];
   readonly settled: [string, string, boolean | null][] = [];
   /** `[chat, id]` of each message typed meanwhile that the developer has read */
   readonly read: [string, string][] = [];
@@ -61,11 +67,11 @@ export class FakeHumanChannel extends HumanChannel {
     this.texts.push(text);
   }
 
-  override async notify(feature_id: string, text: string): Promise<void> {
-    this.notices.push([feature_id, text]);
+  override async notify(channel: string, text: string): Promise<void> {
+    this.notices.push([channel, text]);
   }
 
-  override slip(chat: string, kind: SlipKind, key: string, text: string): void {
+  override slip(chat: string, kind: ChatSlipKind, key: string, text: string): void {
     this.slips.push([chat, kind, key]);
     this.texts.push(text);
   }

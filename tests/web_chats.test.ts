@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AskMsg, Chat, FeatureSummary } from "../src/wire.ts";
-import { chatName, groupChats, needsYou, sourceLabel, waitingChats } from "../web/src/chats.ts";
+import type { Chat, FeatureSummary, SlipMsg } from "../src/wire.ts";
+import { chatName, groupChats, sourceLabel, waitingChats, waitingSlips } from "../web/src/chats.ts";
 
 // 2026-11-24 15:00 local time
 const NOW = new Date(2026, 10, 24, 15, 0, 0).getTime() / 1000;
@@ -46,21 +46,21 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   sessions: {},
   ...extra,
 });
-const tool = (chat: string, key = "t1"): AskMsg => ({
+const tool = (chat: string, key = "t1"): SlipMsg => ({
   type: "ask",
   kind: "tool",
   key,
-  feature_id: chat,
-  gate: "tool",
+  channel: chat,
+  gate: null,
   task_id: null,
   text: "Allow Bash?",
   data: { tool: "Bash", tier: "exec", detail: "npm test" },
 });
-const gate = (feature_id: string, name = "spec"): AskMsg => ({
+const gate = (channel: string, name = "spec"): SlipMsg => ({
   type: "ask",
   kind: "gate",
-  key: `${name}:`,
-  feature_id,
+  key: `gate:${name}:`,
+  channel,
   gate: name,
   task_id: null,
   text: `the ${name}`,
@@ -183,7 +183,7 @@ test("test_every_slip_of_the_project_is_listed_for_the_work_pane_with_the_chat_i
     feature("f2", { title: "Orphan" }),
   ];
   const chats = [{ id: "web:b", title: "run the tests" }];
-  const needs = needsYou([tool("web:b"), gate("f1", "plan"), gate("f2")], features, chats);
+  const needs = waitingSlips([tool("web:b"), gate("f1", "plan"), gate("f2")], features, chats);
   assert.deepEqual(
     needs.map((n) => [n.head, n.sub, n.chat]),
     [
@@ -193,5 +193,5 @@ test("test_every_slip_of_the_project_is_listed_for_the_work_pane_with_the_chat_i
     ],
   );
   assert.equal(new Set(needs.map((n) => n.id)).size, 3);
-  assert.deepEqual(needsYou([], features, chats), []);
+  assert.deepEqual(waitingSlips([], features, chats), []);
 });

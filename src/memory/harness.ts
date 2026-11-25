@@ -15,6 +15,7 @@ import {
   now,
   PENDING_HEAD,
   parts,
+  type Verdict,
 } from "./model.ts";
 import type { Store } from "./store.ts";
 
@@ -89,8 +90,9 @@ export class HarnessMemory {
   decided(fid: string, n: number, d: Decision, files: readonly string[]): void {
     const why = d.reason.trim();
     if (d.by !== "human" || (d.approved && why === "")) return;
+    const verdict: Verdict = d.approved ? "approved" : "rejected";
     let text = `${d.gate} gate${d.task ? ` (task ${d.task})` : ""}`;
-    text += d.approved ? ": approved" : ": rejected";
+    text += `: ${verdict}`;
     text += why ? `: ${why}` : "";
     this.store.tx(() => {
       const about: [string, EntityKind, string][] = [[eid("feature", fid), "feature", fid]];
@@ -110,6 +112,7 @@ export class HarnessMemory {
           task: d.task,
           at: now(),
           state: "kept",
+          verdict,
           confirmed: true,
         },
         new Map(about.map(([entity]) => [entity, null])),
@@ -195,7 +198,7 @@ export class HarnessMemory {
         fid,
       );
       for (const { id } of gone) this.facts.erase(id);
-      this.facts.clearAsks(fid);
+      this.facts.clearRequests(fid);
       this.store.run(
         "DELETE FROM edge WHERE src = ? OR src LIKE ?",
         eid("feature", fid),
@@ -217,8 +220,8 @@ export class HarnessMemory {
       const names = this.entities.names(f.id).join(", ");
       lines.push(`+ #${f.id} ${f.kind}: ${f.text} (about ${names}; ${f.source})`);
     }
-    for (const { fact, text, ask } of this.facts.asks(fid, task)) {
-      lines.push(`- #${fact} "${text}": ${ask.why}`);
+    for (const { fact, text, request } of this.facts.retireRequests(fid, task)) {
+      lines.push(`- #${fact} "${text}": ${request.why}`);
     }
     return lines.length > 0 ? `${PENDING_HEAD}\n${lines.join("\n")}` : "";
   }
@@ -233,11 +236,11 @@ export class HarnessMemory {
     this.store.tx(() => {
       if (approved) this.facts.keepPending(fid, task, { confirmed: human });
       else this.facts.dropPending(fid, task);
-      for (const waiting of this.facts.asks(fid, task)) {
+      for (const waiting of this.facts.retireRequests(fid, task)) {
         if (approved && human) {
-          this.facts.retireByHuman(waiting.fact, waiting.ask.why, waiting.ask.replaced_by);
+          this.facts.retireByHuman(waiting.fact, waiting.request.why, waiting.request.replaced_by);
         } else if (approved) {
-          this.facts.releaseAsk(waiting);
+          this.facts.releaseRequest(waiting);
         } else {
           this.facts.keep(waiting.fact);
         }

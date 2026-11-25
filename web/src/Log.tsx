@@ -19,7 +19,7 @@ import "./transcript.css";
 /** A note that reports a failure is drawn in the danger colour. */
 const FAILURE = /\b(error|failed|failure|could not|cannot|denied|unauthori[sz]ed)\b/i;
 
-type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> & {
+type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "gateTexts"> & {
   chat: string;
   subscribe: Subscribe;
   jump: { id: number } | null;
@@ -37,7 +37,7 @@ type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "slips"> &
  *  scrolls to that line and flashes it once the line is on screen, then calls `onJumped`: a row inside a block lands on
  *  the block, which opens; a row inside a collapsed card has no element. A call is running while `running` (the chat's
  *  turn runs, as the server says) and the turn has no top-level `result`; a turn that ended without one (stopped,
- *  failed) shows its open calls as cancelled. The live region says the messages of `chat` that `subscribe` brings (the
+ *  failed) shows its open calls as stopped. The live region says the messages of `chat` that `subscribe` brings (the
  *  stream, and this page's own notes): history never goes through it, so it is never read out. */
 export default function Log(p: Props) {
   return (
@@ -101,7 +101,7 @@ function LogBody(p: Props) {
   useEffect(
     () =>
       subscribe((m) => {
-        if (m.feature_id !== chat) return;
+        if (m.channel !== chat) return;
         const text = spoken(m);
         if (text) setSaid((s) => ({ text: text.slice(0, 300), n: s.n + 1 }));
       }),
@@ -135,7 +135,7 @@ function LogBody(p: Props) {
           {entries.map((m, i) => {
             if ("rows" in m) {
               speaker = "";
-              return <FeatureRun key={m.key} run={m} slips={p.slips} />;
+              return <FeatureRun key={m.key} run={m} gateTexts={p.gateTexts} />;
             }
             if (m.type === "block") return <BlockView key={m.key} b={m} />;
             if (m.type === "reads") {
@@ -200,7 +200,7 @@ function LogBody(p: Props) {
               return (
                 <div
                   key={m.id ?? i}
-                  className={`line sys${FEEDS.includes(m.feature_id) ? " mail" : ""}${bad ? " err" : ""}`}
+                  className={`line sys${FEEDS.includes(m.channel) ? " mail" : ""}${bad ? " err" : ""}`}
                   data-row={m.id}
                 >
                   <Icon name={bad ? "triangle-alert" : "circle-dot"} />

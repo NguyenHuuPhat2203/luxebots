@@ -36,10 +36,10 @@ import { errorText, type Json, pyStr, readJson, splitLines } from "./compat.ts";
 import type {
   BrainRequest,
   BrainResult,
-  FollowUp,
   HarnessTool,
   Image,
   ShellWatch,
+  Steer,
   Trace,
   Ttl,
   Usage,
@@ -257,8 +257,14 @@ export class ClaudeBrain extends Brain {
       hooks.PermissionDenied = [done]; // a call that will not run is over too
     }
     // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
-    // `always-ask` also leaves file edits to it (`default` mode); `write` keeps `acceptEdits`.
+    // `always-ask` also leaves file edits to it (`default` mode); `exec` keeps `acceptEdits`.
     const ask = request.approval !== "yolo" ? request.can_use_tool : null;
+    // A lent tool that writes a file (an editor's edit tools) is asked about as Edit is.
+    const lentWriters = new Set(
+      ask !== null && request.approval === "always-ask"
+        ? request.functions.filter((f) => f.writes !== null).map((f) => `${MCP_PREFIX}${f.name}`)
+        : [],
+    );
     return {
       env: this.processEnv(request),
       // Claude Code's own prompt (tool use, scope, verifying work) with ours after it.
@@ -270,7 +276,9 @@ export class ClaudeBrain extends Brain {
       tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
       allowedTools: [
         ...request.tools.filter((t) => ask === null || !needsApproval(request.approval, t)),
-        ...request.functions.map((f) => `${MCP_PREFIX}${f.name}`),
+        ...request.functions
+          .map((f) => `${MCP_PREFIX}${f.name}`)
+          .filter((t) => !lentWriters.has(t)),
       ],
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       mcpServers:
@@ -278,8 +286,8 @@ export class ClaudeBrain extends Brain {
           ? { [SERVER]: sdkServer(request.functions, request.before_write, request.watch_shell) }
           : {},
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
-      canUseTool: ask === null ? undefined : permit(ask, request.watch_shell),
-      maxTurns: request.max_turns + Math.floor(request.max_turns / 2), // hard stop: 1.5x the budget
+      canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, lentWriters),
+      maxTurns: request.max_calls + Math.floor(request.max_calls / 2), // hard stop: 1.5x the budget
       hooks: request.tools.length > 0 || request.functions.length > 0 ? hooks : undefined,
       includePartialMessages: trace !== undefined,
       maxBudgetUsd: spent + request.max_budget_usd,
@@ -317,7 +325,7 @@ export class ClaudeBrain extends Brain {
     trace?: Trace,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    const budget = new Budget(request.max_turns);
+    const budget = new Budget(request.max_calls);
     const crew = new Crew(request.after_edits);
     const start = this.ledger.get(request.session_id);
     let spent = start;
@@ -452,7 +460,7 @@ const WRAP_UP = (n: number) =>
 
 /**
  * The soft request budget for one run: once the main agent has made `soft` model
- * calls, its next tool result carries a wrap-up notice, once. `max_turns` at 1.5x stays
+ * calls, its next tool result carries a wrap-up notice, once. The SDK's `maxTurns` at 1.5x stays
  * the hard stop.
  */
 export class Budget {
@@ -584,17 +592,24 @@ function shellHooks(watch: ShellWatch): { start: HookCallback; done: HookCallbac
 
 /**
  * The SDK's `canUseTool` over a request's `can_use_tool`. A call of a subagent passes (its
- * spawn was asked, as in omp) and so does a tool of the harness; any other waits for the
- * handler's answer: null runs it, a text denies it and is what the model reads. A shell
- * command that is denied will not run: its watch ends.
+ * spawn was asked, as in omp) and so does a tool of the harness, but one of `lentWriters` (asked
+ * about under its own name, as a write); any other waits for the handler's answer: null runs
+ * it, a text denies it and is what the model reads. A shell command that is denied will not
+ * run: its watch ends.
  */
 function permit(
   ask: NonNullable<BrainRequest["can_use_tool"]>,
   watch: ShellWatch | null,
+  lentWriters: ReadonlySet<string>,
 ): CanUseTool {
   return async (tool, input, { signal, agentID, toolUseID }) => {
-    const why =
-      agentID !== undefined || tool.startsWith(MCP_PREFIX) ? null : await ask(tool, input, signal);
+    const lent = tool.startsWith(MCP_PREFIX);
+    let why: string | null = null;
+    if (agentID === undefined && lentWriters.has(tool)) {
+      why = await ask(tool.slice(MCP_PREFIX.length), input, signal, "write");
+    } else if (agentID === undefined && !lent) {
+      why = await ask(tool, input, signal);
+    }
     if (why !== null && tool === SHELL) await watch?.after(toolUseID, true);
     return why === null
       ? { behavior: "allow", updatedInput: input }
@@ -666,14 +681,14 @@ function prompt(
   done: Event,
   reads: Reads,
 ): string | AsyncIterable<SDKUserMessage> {
-  const more = request.follow_ups;
+  const more = request.steers;
   if (request.images.length === 0 && more === null) return request.instruction;
   async function* stream(): AsyncGenerator<SDKUserMessage> {
     yield user(blocks(request.instruction, request.images), randomUUID()); // a uuid, so Claude Code stamps its replies with the list
     while (more !== null) {
       // Whichever wait loses is aborted: a cancelled wait for the next message takes none.
       const wait = new AbortController();
-      const got: { next?: FollowUp } = {};
+      const got: { next?: Steer } = {};
       const next = more(wait.signal).then((f) => {
         got.next = f;
       });

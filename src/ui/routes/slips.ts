@@ -1,22 +1,22 @@
-/** The slips waiting for a human, and the one route that answers any of them (`../asks.ts`). */
+/** The slips waiting for a human, and the one route that answers any of them (`../slips.ts`). */
 import type { ServerResponse } from "node:http";
 import type { Json } from "../../compat.ts";
-import type { AsksBody } from "../../wire.ts";
-import { answer, listAsks } from "../asks.ts";
+import type { SlipsBody } from "../../wire.ts";
 import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
+import { answer, listSlips } from "../slips.ts";
 
-export function askRoutes(s: Pick<Server, "projects">): Route[] {
+export function slipRoutes(s: Pick<Server, "projects">): Route[] {
   const cur = (req: Req): Project => s.projects.of(req);
 
-  async function asks(req: Req, res: ServerResponse): Promise<void> {
-    const body: AsksBody = { asks: listAsks(cur(req)) };
+  async function waiting(req: Req, res: ServerResponse): Promise<void> {
+    const body: SlipsBody = { slips: listSlips(cur(req)) };
     sendJson(res, body);
   }
 
   /** The web card's answer to any slip: `{channel, key, approved, reason?, output?, scope?}`. */
-  async function reply(req: Req, res: ServerResponse): Promise<void> {
+  async function answered(req: Req, res: ServerResponse): Promise<void> {
     const body = await req.json();
     const { channel, key, approved, output } = body;
     if (typeof channel !== "string" || typeof key !== "string" || key === "") {
@@ -41,7 +41,7 @@ export function askRoutes(s: Pick<Server, "projects">): Route[] {
   }
 
   return [
-    [["GET"], /^\/api\/asks$/, asks],
-    [["POST"], /^\/api\/asks\/answer$/, reply],
+    [["GET"], /^\/api\/slips$/, waiting],
+    [["POST"], /^\/api\/slips\/answer$/, answered],
   ];
 }

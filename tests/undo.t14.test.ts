@@ -6,7 +6,7 @@ import { FakeBrain } from "../src/brain.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
 import { newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -81,7 +81,7 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     result("s-se", CHANGE),
     result("s-se", CHANGE),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -132,7 +132,7 @@ test("test_a_change_to_a_held_path_waits_for_a_human_though_its_checks_pass", as
     result("s-plan", { tasks: [{ ...TASK, files: ["auth/login.py"] }] }),
     result("s-se", CHANGE),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,

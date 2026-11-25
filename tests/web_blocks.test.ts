@@ -41,14 +41,14 @@ let n = 0;
 const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
   ({
     type: "trace",
-    feature_id: "",
+    channel: "",
     role: "software-engineer",
     kind,
     text: "",
     id: ++n,
     ...extra,
   }) as Trace;
-const human = () => ({ type: "human", feature_id: "", text: "go", id: ++n }) as ChannelMsg;
+const human = () => ({ type: "human", channel: "", text: "go", id: ++n }) as ChannelMsg;
 const use = (tool: string, call: string, input: Record<string, unknown> = {}) =>
   trace("tool_use", { tool, call, input, text: tool });
 const res = (call: string, text = "", input: Record<string, unknown> = {}) =>
@@ -101,7 +101,7 @@ test("test_a_background_shell_takes_the_progress_line_of_its_call", () => {
   assert.equal(blocks(ctx)[0].task, task);
 });
 
-test("test_state_is_failed_done_warning_cancelled_pending_running", () => {
+test("test_state_is_failed_done_warning_stopped_pending_running", () => {
   const state = (items: ChannelMsg[], live = true) =>
     blocks(entries([human(), ...items], live))[0].state;
   assert.equal(state([use("Bash", "a"), res("a", "boom", { is_error: true })]), "failed");
@@ -110,15 +110,15 @@ test("test_state_is_failed_done_warning_cancelled_pending_running", () => {
   assert.equal(state([use("Glob", "a"), res("a", "", { files: 0 })]), "warning");
   assert.equal(state([use("Read", "a"), res("a", "x", { truncated: true })]), "warning");
   assert.equal(state([use("Bash", "a"), res("a", "x", { timed_out_ms: 1000 })]), "warning");
-  assert.equal(state([use("Bash", "a"), res("a", "x", { interrupted: true })]), "cancelled");
+  assert.equal(state([use("Bash", "a"), res("a", "x", { interrupted: true })]), "stopped");
   assert.equal(state([trace("delta", { tool: "Bash", call: "a", text: "{" })]), "pending");
   assert.equal(state([use("Bash", "a")]), "running");
-  assert.equal(state([use("Bash", "a")], false), "cancelled");
+  assert.equal(state([use("Bash", "a")], false), "stopped");
   // a call left open by an earlier turn is not running in this one
   const old = entries([human(), use("Bash", "o"), human(), use("Bash", "n")], true);
   assert.deepEqual(
     blocks(old).map((b) => b.state),
-    ["cancelled", "running"],
+    ["stopped", "running"],
   );
   // an error beats an interruption; an error on a Grep with no hit is still failed
   assert.equal(
@@ -157,7 +157,7 @@ test("test_reads_in_a_row_by_one_agent_make_a_group_and_prose_splits_them", () =
   assert.deepEqual(rows([use("Read", "a"), other]), ["human", "block", "block"]);
   // a line no row shows does not split a group
   assert.deepEqual(
-    rows([use("Read", "a"), { type: "state", feature_id: "" } as ChannelMsg, use("Read", "b")]),
+    rows([use("Read", "a"), { type: "state", channel: "" } as ChannelMsg, use("Read", "b")]),
     ["human", "reads"],
   );
   const g = entries([use("Read", "a"), use("Read", "b"), use("Read", "c")], false)[0];
@@ -431,7 +431,7 @@ test("test_thinking_is_never_read_out_to_a_screen_reader", () => {
   assert.equal(spoken(trace("text", { text: "hello" })), "software-engineer: hello");
   assert.equal(spoken(trace("text", { text: "hmm", input: { thinking: true } })), undefined);
   assert.equal(spoken(trace("tool_use", { text: "x" })), undefined);
-  assert.equal(spoken({ type: "notify", feature_id: "", text: "note" } as ChannelMsg), "note");
+  assert.equal(spoken({ type: "notify", channel: "", text: "note" } as ChannelMsg), "note");
 });
 
 test("test_thought_read_and_task_groups_draw_again_only_when_what_they_show_changed", () => {

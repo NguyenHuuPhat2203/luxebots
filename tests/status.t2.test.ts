@@ -7,7 +7,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { Changes } from "../src/changes.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Inbox } from "../src/inbox.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
 import { Retro } from "../src/retro.ts";
 import { compute, render, scorecard } from "../src/stats.ts";
@@ -73,7 +73,7 @@ test("test_retro_status_lists_the_last_proposals_by_number", async () => {
     orch as never,
     brain,
     tmp,
-    new Changes(":memory:", tmp, tmp, new FakeHumanChannel()),
+    new Changes(":memory:", tmp, tmp, new FakeHumans()),
   );
   assert.deepEqual(retro.status(), []);
   await retro.report();

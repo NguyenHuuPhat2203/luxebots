@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { AskMsg, ChangeData, ChannelMsg } from "../src/wire.ts";
+import type { ChangeData, ChannelMsg, SlipKind, SlipMsg } from "../src/wire.ts";
 import {
   type Change,
   changeSlip,
@@ -17,45 +17,41 @@ const trace = (
   chat = "web:1",
 ): ChannelMsg => ({
   type: "trace",
-  feature_id: chat,
+  channel: chat,
   role: "developer",
   kind,
   text: "",
 });
-const ask = (kind: "change" | "tool" | "gate", chat = "web:1"): ChannelMsg => ({
-  type: "ask",
+const slip = (kind: SlipKind, chat = "web:1"): SlipMsg =>
+  kind === "gate"
+    ? { type: "ask", kind, key: "gate:1", channel: chat, gate: "plan", text: "", task_id: null }
+    : { type: "ask", kind, key: `${kind}:1`, channel: chat, gate: null, text: "", task_id: null };
+const decision = (kind: SlipKind, chat = "web:1"): ChannelMsg => ({
+  type: "decision",
   kind,
   key: `${kind}:1`,
-  feature_id: chat,
-  gate: kind,
-  text: "",
-  task_id: null,
-});
-const decision = (gate: string, chat = "web:1"): ChannelMsg => ({
-  type: "decision",
-  key: `${gate}:1`,
-  feature_id: chat,
-  gate,
+  channel: chat,
+  gate: kind === "gate" ? "plan" : null,
   task_id: null,
   approved: true,
 });
 
 test("test_the_change_is_asked_again_when_its_turn_starts_or_ends", () => {
-  assert.equal(touches({ type: "turn", feature_id: "web:1", running: true }, "web:1"), true);
+  assert.equal(touches({ type: "turn", channel: "web:1", running: true }, "web:1"), true);
   assert.equal(
-    touches({ type: "turn", feature_id: "web:1", running: false, ended: "done" }, "web:1"),
+    touches({ type: "turn", channel: "web:1", running: false, ended: "done" }, "web:1"),
     true,
   );
-  assert.equal(touches({ type: "turn", feature_id: "web:2", running: true }, "web:1"), false);
+  assert.equal(touches({ type: "turn", channel: "web:2", running: true }, "web:1"), false);
 });
 
 test("test_the_change_is_asked_again_when_its_slip_comes_or_goes_and_not_for_other_slips", () => {
-  assert.equal(touches(ask("change"), "web:1"), true);
+  assert.equal(touches(slip("change"), "web:1"), true);
   assert.equal(touches(decision("change"), "web:1"), true); // approved, rejected or withdrawn
-  assert.equal(touches(ask("tool"), "web:1"), false);
-  assert.equal(touches(ask("gate"), "web:1"), false);
+  assert.equal(touches(slip("tool"), "web:1"), false);
+  assert.equal(touches(slip("gate"), "web:1"), false);
   assert.equal(touches(decision("tool"), "web:1"), false);
-  assert.equal(touches(ask("change", "web:2"), "web:1"), false); // another chat's change
+  assert.equal(touches(slip("change", "web:2"), "web:1"), false); // another chat's change
 });
 
 test("test_the_change_is_asked_again_after_a_tool_wrote_a_file_and_not_for_other_lines", () => {
@@ -64,8 +60,8 @@ test("test_the_change_is_asked_again_after_a_tool_wrote_a_file_and_not_for_other
     assert.equal(touches(trace(kind), "web:1"), false, kind);
   }
   assert.equal(touches(trace("diff", "web:2"), "web:1"), false);
-  assert.equal(touches({ type: "notify", feature_id: "web:1", text: "hi" }, "web:1"), false);
-  assert.equal(touches({ type: "human", feature_id: "web:1", text: "hi" }, "web:1"), false);
+  assert.equal(touches({ type: "notify", channel: "web:1", text: "hi" }, "web:1"), false);
+  assert.equal(touches({ type: "human", channel: "web:1", text: "hi" }, "web:1"), false);
 });
 
 test("test_totals_and_check_lines_read_off_the_change", () => {
@@ -117,11 +113,11 @@ test("test_the_change_slips_file_rows_get_the_same_notes_as_the_pane", () => {
 });
 
 test("test_the_row_that_leads_to_the_slip_needs_the_slip_to_be_there", () => {
-  const slip = (kind: "change" | "tool" | "gate", chat: string): AskMsg =>
-    ask(kind, chat) as AskMsg;
+  const asMsg = (kind: "change" | "tool" | "gate", chat: string): SlipMsg =>
+    slip(kind, chat) as SlipMsg;
   assert.equal(changeSlip([], "web:1"), undefined); // the change waits, the slip has not reached the page
-  assert.equal(changeSlip([slip("tool", "web:1"), slip("gate", "web:1")], "web:1"), undefined);
-  assert.equal(changeSlip([slip("change", "web:2")], "web:1"), undefined);
+  assert.equal(changeSlip([asMsg("tool", "web:1"), asMsg("gate", "web:1")], "web:1"), undefined);
+  assert.equal(changeSlip([asMsg("change", "web:2")], "web:1"), undefined);
   const mine = slip("change", "web:1");
   assert.equal(changeSlip([slip("change", "web:2"), slip("tool", "web:1"), mine], "web:1"), mine);
 });

@@ -1,9 +1,9 @@
 /**
- * Gate slips and VS Code's question picker: how a slip is put to it as the arguments of a
+ * Slips and VS Code's question picker: how a slip is put to it as the arguments of a
  * `vscode_askQuestions` call, and how what it returns reads back (what was picked, the
- * human's answers to the spec's open questions). The endpoint decides the gate.
+ * human's answers to the spec's open questions). The endpoint decides the slip.
  */
-import type { AskMsg, SpecData } from "../wire.ts";
+import type { SlipMsg, SpecData } from "../wire.ts";
 import { labelOf, type Verb, verbs } from "./lines.ts";
 
 export const ASK_TOOL = "vscode_askQuestions"; // VS Code's own question picker, offered in Agent mode
@@ -31,36 +31,37 @@ interface PickerAnswer {
 type PickerAnswers = Record<string, PickerAnswer | undefined>;
 
 /** The spec a spec gate slip carries; one the slip lacks reads as a spec with no questions. */
-function specOf(ask: AskMsg): SpecData {
+function specOf(ask: SlipMsg): SpecData {
   return (ask.data ?? {}) as SpecData; // the one cast: `data` is the spec as `ask` was given it
 }
 
 /**
- * What the picker calls a slip's question. The answer is read back by it, so it follows the
- * slip's `key` (a feature's gate: `<feature> · <gate>[:<task>]`; a chat's change or tool call:
+ * What the picker calls a slip's question. The answer is read back by it, so it names the
+ * one slip (a feature's gate: `<feature> · <gate>[:<task>]`; a chat's change or tool call:
  * its key), never the gate alone: two slips of one feature or chat do not share one.
  */
-function headerOf(ask: AskMsg): string {
-  return ask.kind === "gate" ? `${ask.feature_id} · ${ask.key.replace(/:$/, "")}` : ask.key;
+function headerOf(ask: SlipMsg): string {
+  if (ask.kind !== "gate") return ask.key;
+  return `${ask.channel} · ${ask.gate}${ask.task_id ? `:${ask.task_id}` : ""}`;
 }
 
 /** The header of the picker that asks what a Reject should change. */
-function whyHeader(ask: AskMsg): string {
-  return `${ask.kind === "gate" ? ask.feature_id : ask.key} · what to change`;
+function whyHeader(ask: SlipMsg): string {
+  return `${headerOf(ask)} · what to change`;
 }
 
 /** The words of a slip's own question. */
-function questionOf(ask: AskMsg): string {
+function questionOf(ask: SlipMsg): string {
   if (ask.kind === "gate") {
     const task = ask.task_id ? ` of task ${ask.task_id}` : "";
-    return `Approve the ${ask.gate}${task} of feature ${ask.feature_id}?`;
+    return `Approve the ${ask.gate}${task} of feature ${ask.channel}?`;
   }
   const [head, ...rest] = ask.text.split("\n");
   return ask.kind === "tool" ? [head, ...rest].join(" ") : `Approve ${head}?`;
 }
 
 /** The answer a picked option of the slip's question gives; null when it names none. */
-export function pickedVerb(ask: AskMsg, choice: string | null): Verb | null {
+export function pickedVerb(ask: SlipMsg, choice: string | null): Verb | null {
   return verbs(ask).find((v) => labelOf(v, ask) === choice) ?? null;
 }
 
@@ -71,8 +72,8 @@ export function pickedVerb(ask: AskMsg, choice: string | null): Verb | null {
  * Enter. Only a picked option decides: free text is what the picker's auto-reply/Autopilot
  * answers with. A picked Reject comes back as one more picker (`rejecting`): what should change.
  */
-export function gateQuestion(ask: AskMsg): PickerArgs {
-  const fid = ask.feature_id;
+export function slipQuestion(ask: SlipMsg): PickerArgs {
+  const fid = ask.channel;
   const gate = ask.gate;
   const task = ask.task_id ? ` of task ${ask.task_id}` : "";
   if (ask.rejecting) {
@@ -120,7 +121,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
  * or the rejection's `what to change`); null when the reply is not that: skipped, malformed,
  * or an auto-reply with no `selected` and `freeText`.
  */
-export function asPicked(answer: string, ask: AskMsg): Picked | null {
+export function asPicked(answer: string, ask: SlipMsg): Picked | null {
   let reply: unknown;
   try {
     reply = JSON.parse(answer);
@@ -148,11 +149,11 @@ const text = (v: unknown): string => (typeof v === "string" ? v : "");
  * The spec with the human's picks on its open questions (`answer`); null when the
  * picker left them all alone (the spec's recommended answers stand).
  */
-export function answered(ask: AskMsg, picked: Picked): SpecData | null {
+export function answered(ask: SlipMsg, picked: Picked): SpecData | null {
   const spec = specOf(ask);
   let hit = false;
   const questions = (spec.questions ?? []).map((q, i) => {
-    const a: PickerAnswer = picked.answers[`${ask.feature_id} · Q${i + 1}`] ?? {};
+    const a: PickerAnswer = picked.answers[`${ask.channel} · Q${i + 1}`] ?? {};
     const got = text(Array.isArray(a.selected) ? a.selected[0] : "") || text(a.freeText);
     hit = hit || got !== "";
     return got ? { ...q, answer: got } : q;

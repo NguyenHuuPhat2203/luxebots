@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AskMsg, BotStatus, FeatureSummary } from "../src/wire.ts";
+import type { BotStatus, FeatureSummary, SlipMsg } from "../src/wire.ts";
 import {
   ack,
   type BellRow,
@@ -8,23 +8,24 @@ import {
   bellRows,
   type Note,
   readAcked,
+  runLive,
   subagentState,
 } from "../web/src/feed.ts";
 import type { Trace } from "../web/src/types.ts";
 
 const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
-  ({ type: "trace", feature_id: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
+  ({ type: "trace", channel: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
 const task = (status: string) => trace("task", { call: "c", input: { status } });
 const result = (async?: boolean) => trace("tool_result", { call: "c", input: { async } });
 
-test("test_subagent_state_is_running_done_or_failed_for_the_card_the_dag_and_the_office", () => {
+test("test_subagent_state_is_running_done_failed_or_stopped_for_the_card_the_dag_and_the_office", () => {
   const table: [string, Trace | undefined, Trace | undefined, string][] = [
     ["nothing yet", undefined, undefined, "running"],
     ["progress line", task("running"), undefined, "running"],
     ["completed", task("completed"), undefined, "done"],
     ["failed", task("failed"), undefined, "failed"],
-    ["killed", task("killed"), undefined, "failed"],
-    ["stopped", task("stopped"), undefined, "failed"],
+    ["killed", task("killed"), undefined, "stopped"],
+    ["stopped", task("stopped"), undefined, "stopped"],
     // a result alone ends a foreground agent, without error
     ["result only", undefined, result(), "done"],
     // the CLI's last progress line says `running`, then the call returns: done, not "✗ running"
@@ -55,18 +56,18 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   ...extra,
 });
 /** The slip of a feature waiting at a gate, as the server lists it. */
-const waiting = (feature_id: string, gate: string, task_id: string | null): AskMsg => ({
+const waiting = (channel: string, gate: string, task_id: string | null): SlipMsg => ({
   type: "ask",
   kind: "gate",
-  key: `${gate}:${task_id ?? ""}`,
-  feature_id,
+  key: `gate:${gate}:${task_id ?? ""}`,
+  channel,
   gate,
   text: "",
   task_id,
 });
 const note = (id: number, at: number, text = `note ${id}`): Note => ({
   id,
-  feature_id: "web:inbox",
+  channel: "web:inbox",
   text,
   at,
 });
@@ -95,11 +96,11 @@ test("test_bell_rows_sort_gates_requests_stopped_features_and_notes_into_tabs", 
   ];
   const notes = [note(1, 100), note(2, 200, "Digest\n • 3 mails"), note(3, 300)];
   const conns = { telegram: bot([{ id: "7", name: "Eve", text: "hi", at: 50 }]) };
-  const asks = [waiting("g1", "plan", null)];
-  const rows = bellRows({ features, asks, notes, conns, seen: 150, acked: ["h2"] });
+  const slips = [waiting("g1", "plan", null)];
+  const rows = bellRows({ features, slips, notes, conns, seen: 150, acked: ["h2"] });
   // needs you: the gate, the stranger, the stopped feature not opened yet
   assert.deepEqual(keys(rows, "need"), [
-    ["g1|plan:", true],
+    ["g1|gate:plan:", true],
     ["r:telegram:7", true],
     ["h1", true],
   ]);
@@ -118,12 +119,7 @@ test("test_bell_rows_sort_gates_requests_stopped_features_and_notes_into_tabs", 
   const [gate, request, stopped] = rows.need;
   assert.deepEqual(
     [gate.head, gate.sub, gate.when, gate.open],
-    [
-      "Waiting for you: the plan gate",
-      "A plan · g1",
-      "gate",
-      { kind: "ask", id: "g1|plan:", chat: "web:c1" },
-    ],
+    ["Plan ready", "A plan · g1", "gate", { kind: "slip", id: "g1|gate:plan:", chat: "web:c1" }],
   );
   assert.deepEqual(
     [request.head, request.sub, request.when, request.open],
@@ -148,7 +144,7 @@ test("test_bell_rows_sort_gates_requests_stopped_features_and_notes_into_tabs", 
 test("test_bell_rows_show_a_gate_name_with_its_task_and_nothing_when_all_is_quiet", () => {
   const rows = bellRows({
     features: [feature("f", { title: "T", waiting: { gate: "change", task_id: "t1" } })],
-    asks: [waiting("f", "change", "t1")],
+    slips: [waiting("f", "change", "t1")],
     notes: [],
     conns: null,
     seen: 0,
@@ -157,7 +153,7 @@ test("test_bell_rows_show_a_gate_name_with_its_task_and_nothing_when_all_is_quie
   assert.equal(rows.need[0].sub, "T · f · t1");
   const quiet = bellRows({
     features: [],
-    asks: [],
+    slips: [],
     notes: [],
     conns: null,
     seen: 0,
@@ -171,7 +167,7 @@ test("test_bell_done_tab_keeps_the_eight_newest_read_notes_and_deployed_features
   const features = Array.from({ length: 12 }, (_, i) =>
     feature(`d${i + 1}`, { state: "deployed", title: `T${i + 1}` }),
   );
-  const done = bellRows({ features, asks: [], notes, conns: null, seen: 100, acked: [] }).done;
+  const done = bellRows({ features, slips: [], notes, conns: null, seen: 100, acked: [] }).done;
   assert.deepEqual(
     done.map((r) => r.key),
     [
@@ -202,4 +198,12 @@ test("test_ack_adds_an_id_as_the_newest_once_and_never_grows_past_the_cap", () =
   assert.equal(next.length, 100);
   assert.equal(next[0], "f1");
   assert.equal(next.at(-1), "new");
+});
+
+test("test_a_declined_feature_is_over_but_no_failure_so_the_bell_does_not_list_it", () => {
+  const features = [feature("n1", { state: "declined", halted: "not now", title: "No" })];
+  const rows = bellRows({ features, slips: [], notes: [], conns: null, seen: 0, acked: [] });
+  assert.deepEqual(rows, { need: [], info: [], done: [] });
+  const run = { key: "k", fid: "n1", role: "qa", rows: [], at: 0, live: false, done: false };
+  assert.equal(runLive(run, features[0]), false);
 });

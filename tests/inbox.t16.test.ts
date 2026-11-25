@@ -3,11 +3,11 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
-import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
+import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { Inbox } from "../src/inbox.ts";
 import { Lobby } from "../src/lobby.ts";
-import type { Mail } from "../src/mailbox.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import type { Mail } from "../src/mail_source.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -61,7 +61,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
       now: () => new Date(2026, 10, 16, 8),
     });
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobbyOf = (inbox: Inbox): Lobby =>
     new Lobby(orch, brain, sessions, human, orch.background, { ...lobbyDeps(), desk: inbox.desk });
@@ -104,6 +104,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   await ask("có mail nào của anh Minh không?", "vscode:1");
   assert.ok(brain.requests.at(-2)?.system_prompt.includes("inbox: the human's own e-mail"));
   assert.ok(brain.requests.at(-1)?.system_prompt.startsWith("You are the inbox desk"));
-  assert.equal(sessions.get("department:inbox:vscode:1", Role.TECH_LEAD), "s-desk2");
+  assert.equal(sessions.get("vscode:1", "department:inbox"), "s-desk2"); // its own session in the chat
+  assert.ok(sessions.open("vscode:1").includes("department:inbox")); // so /new and /compact reach it
   assert.deepEqual(orch.featureIds(), []);
 });

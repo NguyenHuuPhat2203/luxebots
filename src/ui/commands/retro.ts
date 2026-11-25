@@ -3,7 +3,7 @@ import type { Changes } from "../../changes.ts";
 import type { Toolkit } from "../../domain.ts";
 import { FILE } from "../../flow.ts";
 import { ASK_ONLY } from "../../lobby.ts";
-import type { Graph } from "../../memory.ts";
+import type { Memory } from "../../memory.ts";
 import type { Orchestrator } from "../../orchestrator/service.ts";
 import { USAGE as RETRO_USAGE, type Retro } from "../../retro.ts";
 import * as stats from "../../stats.ts";
@@ -38,7 +38,7 @@ export function retroCommands(
   orch: Orchestrator,
   retro: Retro,
   changes: Changes,
-  memory: Graph | null,
+  memory: Memory | null,
   develop: Develop,
 ): Part {
   /**

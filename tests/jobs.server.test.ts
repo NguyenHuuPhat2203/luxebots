@@ -10,13 +10,13 @@ import { unixNow } from "../src/compat.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { LIVE, Lines } from "../src/ui/lines.ts";
-import { ProjectHumanChannel } from "../src/ui/project.ts";
+import { Channels } from "../src/ui/project.ts";
 import { UiLog } from "../src/uilog.ts";
 import type { JobMsg, JobsBody } from "../src/wire.ts";
 import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./helpers.ts";
@@ -26,11 +26,11 @@ const NODE = process.execPath.replaceAll("\\", "/");
 type Update = Parameters<NonNullable<Parameters<typeof checks.run>[3]>>[0];
 
 /** A channel that keeps the jobs it was told of. */
-class Jobs extends FakeHumanChannel {
+class Jobs extends FakeHumans {
   jobs: [string, Update][] = [];
 
-  override job(feature_id: string, job: Update): void {
-    this.jobs.push([feature_id, job]);
+  override job(channel: string, job: Update): void {
+    this.jobs.push([channel, job]);
   }
 }
 
@@ -127,14 +127,20 @@ test("test_a_check_that_passed_on_the_same_files_reports_done_at_once", async ()
 test("test_a_job_is_live_so_no_log_keeps_it_and_a_chat_window_never_sees_it", () => {
   assert.ok(LIVE.includes("job"));
   const log = new UiLog();
-  const channel = new ProjectHumanChannel(log);
-  const q = channel.subscribe();
-  channel.job("web:1", { job: "j1", kind: "check", label: "tests", status: "running", started: 5 });
+  const channels = new Channels(log);
+  const q = channels.subscribe();
+  channels.job("web:1", {
+    job: "j1",
+    kind: "check",
+    label: "tests",
+    status: "running",
+    started: 5,
+  });
   assert.deepEqual(log.load("web:1"), []);
   return q.get().then((msg) => {
     assert.deepEqual(msg, {
       type: "job",
-      feature_id: "web:1",
+      channel: "web:1",
       job: "j1",
       kind: "check",
       label: "tests",
@@ -146,10 +152,10 @@ test("test_a_job_is_live_so_no_log_keeps_it_and_a_chat_window_never_sees_it", ()
 });
 
 test("test_the_jobs_list_keeps_running_ones_and_those_done_within_a_minute", () => {
-  const channel = new ProjectHumanChannel();
+  const channels = new Channels();
   const at = unixNow();
   const job = (id: string, status: JobMsg["status"], ended?: number) =>
-    channel.job("web:1", {
+    channels.job("web:1", {
       job: id,
       kind: "check",
       label: id,
@@ -163,7 +169,7 @@ test("test_the_jobs_list_keeps_running_ones_and_those_done_within_a_minute", () 
   job("changed", "running");
   job("changed", "done", at); // one job, its latest word
   assert.deepEqual(
-    channel
+    channels
       .jobs()
       .map((j) => [j.job, j.status])
       .sort(),
@@ -184,14 +190,11 @@ test("test_the_jobs_route_lists_a_check_while_it_runs_and_after_it_ended", async
   try {
     assert.deepEqual(await jobs(), []);
     const ran = project.orch.runChecks(repo, declare(SLOW), undefined, (j) =>
-      project.channel.job("web:1", j),
+      project.channels.job("web:1", j),
     );
     while ((await jobs()).length === 0) await sleep(10);
     const [running] = await jobs();
-    assert.deepEqual(
-      [running.type, running.feature_id, running.status],
-      ["job", "web:1", "running"],
-    );
+    assert.deepEqual([running.type, running.channel, running.status], ["job", "web:1", "running"]);
     await ran;
     const [done] = await jobs();
     assert.deepEqual([done.job, done.status], [running.job, "done"]); // still listed for a minute

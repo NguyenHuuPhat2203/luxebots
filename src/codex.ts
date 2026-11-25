@@ -77,7 +77,7 @@ function argsOf(arguments_: unknown): Record<string, unknown> | null {
  * prompt names it, so the model does not plan with a team or a limit it does not have. The
  * table names every `BrainRequest` field: a new one does not compile until it is given a
  * note or null. The keys' order is the note's order. A field counts when the caller set
- * it: `max_turns`, `max_budget_usd` and `sandbox` when they differ from `newBrainRequest`'s.
+ * it: `max_calls`, `max_budget_usd` and `sandbox` when they differ from `newBrainRequest`'s.
  * `tools` is null (the read-only sandbox is the limit, and `run` refuses the writers) and
  * so is `claude_code` (Claude Code's repo settings: no meaning here). `approval` is named when
  * it asks (not `yolo`); `can_use_tool` is its handler, so it is null.
@@ -88,12 +88,12 @@ const NOTES = {
   subagents: (r) =>
     r.subagents.length > 0 ? `subagents ${r.subagents.map((s) => s.name).join(", ")}` : null,
   after_edits: (r) => named("after_edits", r.after_edits.length > 0),
-  max_turns: (r) => named("max_turns", r.max_turns !== PLAIN.max_turns),
+  max_calls: (r) => named("max_calls", r.max_calls !== PLAIN.max_calls),
   max_budget_usd: (r) => named("max_budget_usd", r.max_budget_usd !== PLAIN.max_budget_usd),
   sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
   cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
-  follow_ups: (r) => named("follow_ups", r.follow_ups !== null),
-  on_delivered: null, // named with `follow_ups`: Codex reads no message typed meanwhile, so a steer waits for the next turn
+  steers: (r) => named("steers", r.steers !== null),
+  on_delivered: null, // named with `steers`: Codex reads no message typed meanwhile, so a steer waits for the next turn
   before_write: (r) => named("before_write", r.before_write !== null),
   watch_shell: null, // Codex only reads: none of its commands changes a file
   before_stop: (r) => named("before_stop", r.before_stop !== null),

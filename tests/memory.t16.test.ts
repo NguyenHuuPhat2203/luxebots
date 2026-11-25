@@ -4,8 +4,8 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { Graph, Who } from "../src/memory.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Memory, Who } from "../src/memory.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -26,9 +26,9 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
     newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
     newBrainResult({ session_id: "s-dev", text: "done" }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
-  const g = new Graph(path.join(tmpDir(), "memory.db"), null);
+  const g = new Memory(path.join(tmpDir(), "memory.db"), null);
   const orch = new Orchestrator(
     new EventStore(),
     brain,

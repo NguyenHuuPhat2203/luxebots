@@ -8,9 +8,9 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 import { errorText } from "../../compat.ts";
 import { asEffort, EFFORTS } from "../../domain.ts";
-import type { AskMsg, ChannelMsg, Chat } from "../../wire.ts";
+import type { ChannelMsg, Chat, SlipMsg } from "../../wire.ts";
 import { COMMANDS } from "../commands/table.ts";
-import { Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
+import { answerOf, Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
 import { ApiError, type Client, type Stream } from "./client.ts";
 import { Screen, type Terminal, type TerminalInput } from "./screen.ts";
 import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
@@ -70,10 +70,10 @@ export class TuiChat {
   private doing = "";
   private ticker: NodeJS.Timeout | undefined;
   /** The slips waiting for the human, the first one is the one the keys answer. */
-  protected slips: AskMsg[] = [];
-  private readonly drawn = new Set<AskMsg>();
+  protected slips: SlipMsg[] = [];
+  private readonly drawn = new Set<SlipMsg>();
   /** A Reject waits for its reason: the slip it is for. */
-  private reason: AskMsg | null = null;
+  private reason: SlipMsg | null = null;
   /** The lines of the message being composed, but the one in the input. */
   private draft: string[] = [];
   private queued = 0;
@@ -200,11 +200,11 @@ export class TuiChat {
 
   // ---- slips -----------------------------------------------------------------------------
 
-  private title(ask: AskMsg): string {
+  private title(ask: SlipMsg): string {
     return (slipText(ask).split("\n")[0] ?? "").replace(/\*\*|`/g, "");
   }
 
-  private hint(ask: AskMsg): string {
+  private hint(ask: SlipMsg): string {
     const n = verbs(ask).length;
     return ask.kind === "tool"
       ? `1-${n} or y/n, then Enter · Esc denies at once · or type a message to deny it and say why`
@@ -212,7 +212,7 @@ export class TuiChat {
   }
 
   /** A slip as a frame: its text, the numbered choices, and the keys. */
-  private frameOf(ask: AskMsg): string[] {
+  private frameOf(ask: SlipMsg): string[] {
     const md = new Md(this.look);
     const [, ...rest] = slipText(ask).split("\n");
     const choices = verbs(ask)
@@ -245,8 +245,8 @@ export class TuiChat {
     return true;
   }
 
-  protected add(ask: AskMsg): void {
-    if (this.slips.some((s) => s.feature_id === ask.feature_id && s.key === ask.key)) return;
+  protected add(ask: SlipMsg): void {
+    if (this.slips.some((s) => s.channel === ask.channel && s.key === ask.key)) return;
     this.slips.push(ask);
     this.show();
   }
@@ -254,39 +254,38 @@ export class TuiChat {
   /** The slip `key` of `channel` is answered or gone. */
   private drop(channel: string, key: string): void {
     const was = this.slips[0];
-    this.slips = this.slips.filter((s) => !(s.feature_id === channel && s.key === key));
-    if (this.reason && this.reason.feature_id === channel && this.reason.key === key) {
+    this.slips = this.slips.filter((s) => !(s.channel === channel && s.key === key));
+    if (this.reason && this.reason.channel === channel && this.reason.key === key) {
       this.reason = null;
       this.markNow();
     }
     if (this.slips[0] !== was) this.show();
   }
 
-  private async answer(ask: AskMsg, verb: Verb, reason = ""): Promise<void> {
+  private async answer(ask: SlipMsg, verb: Verb, reason = ""): Promise<void> {
     try {
-      const done = await this.client.answer(ask.feature_id, ask.key, {
-        approved: verb === "approve" || verb === "chat",
+      const done = await this.client.answer(ask.channel, ask.key, {
+        ...answerOf(verb),
         reason,
-        scope: verb === "chat" ? "chat" : "once",
       });
-      this.drop(ask.feature_id, ask.key);
+      this.drop(ask.channel, ask.key);
       if (done.note) this.note(done.note);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) this.drop(ask.feature_id, ask.key);
+      if (e instanceof ApiError && e.status === 409) this.drop(ask.channel, ask.key);
       this.fail(e);
     }
     this.sync();
   }
 
   /** What a line that is a digit, `y` or `n` and nothing else answers `ask` with; undefined for any other line. */
-  private verbOf(ask: AskMsg, line: string): Verb | undefined {
+  private verbOf(ask: SlipMsg, line: string): Verb | undefined {
     const word = line.trim().toLowerCase();
     const all = verbs(ask);
     if (/^[1-9]$/.test(word)) return all[Number(word) - 1];
     return word === "y" ? all[0] : word === "n" ? all.at(-1) : undefined;
   }
 
-  private choose(ask: AskMsg, verb: Verb): void {
+  private choose(ask: SlipMsg, verb: Verb): void {
     if (verb === "reject") {
       this.reason = ask;
       this.markNow();
@@ -312,7 +311,7 @@ export class TuiChat {
   private async stop(): Promise<void> {
     try {
       const back = await this.client.stop(this.chat);
-      const texts = [...back.back, ...back.follow].map((m) => m.text);
+      const texts = [...back.back, ...back.follow_ups].map((m) => m.text);
       if (texts.length > 0) this.paste(texts.join("\n"));
     } catch (e) {
       this.fail(e);
@@ -504,7 +503,7 @@ export class TuiChat {
 
   /** What the messages mean to this chat: text, a slip, a turn that starts or ends. */
   private step(msg: ChannelMsg): void {
-    const own = msg.feature_id === this.chat;
+    const own = msg.channel === this.chat;
     if (msg.type === "human") {
       if (!own || !this.echoes()) return;
       this.flush();
@@ -518,12 +517,12 @@ export class TuiChat {
     }
     if (msg.type === "queue") {
       if (own) {
-        this.queued = msg.follow.length;
+        this.queued = msg.cards.length;
         this.paused = msg.paused !== null;
       }
       return;
     }
-    if (msg.type === "decision") this.drop(msg.feature_id, msg.key);
+    if (msg.type === "decision") this.drop(msg.channel, msg.key);
     if (msg.type === "trace" && own && msg.kind === "tool_use" && !msg.parent) {
       this.doing = `${msg.tool ?? "tool"} ${(msg.text.split("\n")[0] ?? "").slice(0, 40)}`.trim();
     }
@@ -549,28 +548,30 @@ export class TuiChat {
   }
 
   /** Read the features that answer to this chat: its gates are its own (a `state` message may have been missed, or come before the chat was opened). */
-  protected async follows(): Promise<void> {
-    for (const f of await this.client.features()) if (f.chat === this.chat) this.lines.follow(f.id);
+  protected async watchFeatures(): Promise<void> {
+    for (const f of await this.client.features()) if (f.chat === this.chat) this.lines.watch(f.id);
+  }
+
+  /** The slips that wait in this chat or in a feature that answers to it (the server's `chatSlips` is the same rule). */
+  protected ofChat(asks: SlipMsg[]): SlipMsg[] {
+    return asks.filter((a) => a.channel === this.chat || this.lines.fids.has(a.channel));
   }
 
   /** The stream is up (again): read what it may have missed, the turn that runs, the slips that wait and the queue. */
   private async resync(again: boolean): Promise<void> {
     try {
       // first: a gate that goes up while the rest is read is then a followed feature's, so its live message is kept
-      await this.follows();
+      await this.watchFeatures();
       const [rows, asks, queues] = await Promise.all([
         this.client.chats(),
-        this.client.asks(),
+        this.client.slips(),
         this.client.queues(),
       ]);
       this.setBusy(rows.find((c) => c.id === this.chat)?.running ?? false);
-      this.queued = queues[this.chat]?.follow.length ?? 0;
+      this.queued = queues[this.chat]?.cards.length ?? 0;
       this.paused = (queues[this.chat]?.paused ?? null) !== null;
-      const mine = asks.filter(
-        (a) => a.feature_id === this.chat || this.lines.fids.has(a.feature_id),
-      );
-      const waiting = (s: AskMsg) =>
-        mine.some((a) => a.feature_id === s.feature_id && a.key === s.key);
+      const mine = this.ofChat(asks);
+      const waiting = (s: SlipMsg) => mine.some((a) => a.channel === s.channel && a.key === s.key);
       const first = this.slips[0];
       this.slips = this.slips.filter(waiting);
       if (this.slips[0] !== first) this.show();
@@ -736,10 +737,8 @@ export class PrintChat extends TuiChat {
         );
         return 1;
       }
-      await this.follows(); // a feature started while the stream was down is the chat's too
-      const waiting = (await this.client.asks()).filter(
-        (a) => a.feature_id === this.chat || this.lines.fids.has(a.feature_id),
-      );
+      await this.watchFeatures(); // a feature started while the stream was down is the chat's too
+      const waiting = this.ofChat(await this.client.slips());
       for (const a of waiting) this.add(a);
       if (waiting.length > 0 || this.slips.length > 0) {
         this.screen.error(

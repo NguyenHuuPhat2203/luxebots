@@ -46,7 +46,7 @@ export function Proc({ b }: { b: Block }) {
 /** KillShell and TaskStop: one line, `[#] Proc kill <id>`. */
 export function Kill({ b }: { b: Block }) {
   return (
-    <Plain state={b.state === "failed" ? "failed" : "cancelled"} head={`Proc kill ${procId(b)}`}>
+    <Plain state={b.state === "failed" ? "failed" : "stopped"} head={`Proc kill ${procId(b)}`}>
       {b.state === "failed" && <Err id={b.key} text={b.result?.text ?? ""} indent />}
     </Plain>
   );

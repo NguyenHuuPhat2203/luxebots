@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Số phận của file developer sửa · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Flowchart · luxebots</p>
+    <h1>Số phận của file developer sửa</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 796" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="change-loop-title change-loop-desc">
+        <title id="change-loop-title">Từ lúc developer của chat ghi file đến Approve hoặc Reject</title>
+        <desc id="change-loop-desc">File developer ghi được giữ lại như trước khi ghi, thành một change đang mở; cuối lượt các check của repo chạy và gửi developer quay lại tối đa ba lần khi đỏ; rồi change tự qua hoặc thành phiếu change để người Approve, giữ file, hoặc Reject, đưa file về như trước và developer làm lại.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Arrows (before the boxes) -->
+        <!-- the turn writes: a file tool, or a shell command -->
+        <line x1="432" y1="80" x2="432" y2="116" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="528" y1="80" x2="528" y2="116" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- both keep the files into the open change -->
+        <line x1="400" y1="188" x2="400" y2="228" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="560" y1="188" x2="560" y2="228" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- the turn is about to stop: the checks -->
+        <line x1="480" y1="308" x2="480" y2="340" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- red and rounds left: back to the developer -->
+        <path d="M350,388 H136 Q128,388 128,380 V64 Q128,56 136,56 H400" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- the turn is over: the rule of the change gate -->
+        <line x1="480" y1="436" x2="480" y2="472" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- passes on its own -->
+        <line x1="320" y1="524" x2="232" y2="524" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- or a slip goes up -->
+        <line x1="480" y1="576" x2="480" y2="616" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Approve keeps the files -->
+        <path d="M380,648 H140 Q132,648 132,640 V552" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Reject -->
+        <line x1="580" y1="648" x2="680" y2="648" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- the developer is asked to do it again; it does not wait -->
+        <path d="M880,648 H904 Q912,648 912,640 V64 Q912,56 904,56 H560" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="488" y="318" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="524" y="327" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BEFORE_STOP</text>
+        <rect x="196" y="368" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="238" y="377" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RED · UP TO 3</text>
+        <rect x="488" y="448" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="518" y="457" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TURN OVER</text>
+        <rect x="258" y="504" width="36" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="276" y="513" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AUTO</text>
+        <rect x="488" y="588" width="36" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="506" y="597" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SLIP</text>
+        <rect x="240" y="628" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="266" y="637" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVE</text>
+        <rect x="608" y="628" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="630" y="637" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECT</text>
+        <rect x="868" y="440" width="36" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="886" y="449" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REDO</text>
+
+        <!-- Node: the developer's turn -->
+        <rect x="400" y="32" width="160" height="48" rx="20" fill="#f5f5f5"/>
+        <rect x="400" y="32" width="160" height="48" rx="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="480" y="53" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lượt của developer</text>
+        <text x="480" y="68" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lobby.ts</text>
+
+        <!-- Node: a file tool writes -->
+        <rect x="256" y="116" width="200" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="256" y="116" width="200" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="264" y="122" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="278" y="131" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOOK</text>
+        <text x="356" y="152" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Công cụ ghi file</text>
+        <text x="356" y="166" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">before_write · undo.ts</text>
+        <text x="356" y="179" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">giữ file như trước khi ghi</text>
+
+        <!-- Node: a shell command runs -->
+        <rect x="504" y="116" width="200" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="504" y="116" width="200" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="512" y="122" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="526" y="131" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOOK</text>
+        <text x="604" y="152" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lệnh shell</text>
+        <text x="604" y="166" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">watch_shell · shadow.ts</text>
+        <text x="604" y="179" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">snapshot git trước và sau</text>
+
+        <!-- Node: the open change (focal) -->
+        <rect x="320" y="228" width="320" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="320" y="228" width="320" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="328" y="234" width="40" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="348" y="243" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHANGE</text>
+        <text x="480" y="262" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Change đang mở</text>
+        <text x="480" y="278" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">changes.ts · events.db</text>
+        <text x="480" y="292" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">các file, undo/, held, hints, rounds</text>
+
+        <!-- Node: decision, red checks with rounds left -->
+        <polygon points="480,340 610,388 480,436 350,388" fill="#f5f5f5"/>
+        <polygon points="480,340 610,388 480,436 350,388" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="480" y="384" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Checks đỏ, còn lượt?</text>
+        <text x="480" y="399" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">turn_checks.ts</text>
+        <text x="480" y="412" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">CHECK_ROUNDS = 3</text>
+
+        <!-- Node: decision, passes on its own -->
+        <polygon points="480,472 640,524 480,576 320,524" fill="#f5f5f5"/>
+        <polygon points="480,472 640,524 480,576 320,524" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="480" y="516" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Xanh, bật auto, không giữ?</text>
+        <text x="480" y="532" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">flow.selfPass</text>
+        <text x="480" y="546" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">auto_approve_change</text>
+
+        <!-- Node: the slip -->
+        <rect x="380" y="616" width="200" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="380" y="616" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="388" y="622" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="402" y="631" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SLIP</text>
+        <text x="480" y="652" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Phiếu change:&lt;id&gt;</text>
+        <text x="480" y="668" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người chọn Approve / Reject</text>
+
+        <!-- Node: files kept -->
+        <rect x="32" y="496" width="200" height="56" rx="20" fill="#f5f5f5"/>
+        <rect x="32" y="496" width="200" height="56" rx="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="132" y="520" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Giữ file</text>
+        <text x="132" y="536" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bỏ undo/ · approved, auto</text>
+
+        <!-- Node: files put back -->
+        <rect x="680" y="620" width="200" height="56" rx="20" fill="#f5f5f5"/>
+        <rect x="680" y="620" width="200" height="56" rx="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="780" y="644" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Reject: file về như trước</text>
+        <text x="780" y="660" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">trừ file sửa sau: edited()</text>
+
+        <!-- Callouts -->
+        <text x="672" y="262" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Mỗi chat chỉ có một change mở,</text>
+        <text x="672" y="282" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">các lượt sau cộng vào nó.</text>
+        <text x="672" y="500" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Developer không chờ phiếu:</text>
+        <text x="672" y="520" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">lượt của nó đã xong.</text>
+
+        <!-- Legend -->
+        <line x1="32" y1="712" x2="928" y2="712" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="730" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+
+        <rect x="32" y="744" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="54" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Change đang mở</text>
+
+        <rect x="228" y="744" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="250" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+
+        <rect x="372" y="744" width="14" height="10" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="394" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bắt đầu, kết thúc</text>
+
+        <polygon points="572,744 579,749 572,754 565,749" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="590" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Quyết định</text>
+
+        <line x1="32" y1="773" x2="60" y2="773" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="68" y="777" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bước kế tiếp</text>
+
+        <line x1="228" y1="773" x2="256" y2="773" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="264" y="777" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Developer làm lại, không ai chờ</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

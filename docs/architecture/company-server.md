@@ -2,6 +2,7 @@
 
 Nhiều người dùng một server: khoá cá nhân, project theo (người, workspace), web UI theo người dùng.
 Quay lại [core.md](core.md).
+Sơ đồ: [runtime](../diagrams/runtime.html), [state-on-disk](../diagrams/state-on-disk.html).
 
 ## Chế độ server công ty, bước 1
 
@@ -45,9 +46,9 @@ Chưa làm (bước 2-5 của spec): hạn mức chi phí, trần số lượt, 
 2. **Project đang xem theo người** (`Projects.current(user)`):
    - lần đầu sau restart là workspace có `events.db` sửa gần nhất của người đó;
    - request editor không nêu workspace cũng dùng project này (bản cá nhân: project mặc định `workspaces/` như cũ).
-3. **`Orchestrator.pinned`** (option của constructor, `buildProject` bật cho mọi project có `state`, thay cách vá riêng ở nút web của bước 1):
+3. **`Orchestrator.remote`** (option của constructor, `buildProject` bật cho mọi project có `owner`, thay cách vá riêng ở nút web của bước 1):
    - `decide` không đổi `Links`, nên feature giữ chat VS Code đã mở nó dù cổng được trả lời ở phiếu web, `/approve`/`/reject` hay câu chữ gõ trong web;
-   - `Lobby` và `Commands.gate` vì vậy chỉ còn chặn `readonly` khi mở feature mới (hoặc khi không `pinned`).
+   - `Lobby` và `Commands.gate` vì vậy chỉ còn chặn `readonly` khi mở feature mới (hoặc khi không `remote`).
 4. `/status` vào `commands.ADMIN` (in thư mục server và tài khoản của key).
 
 Đã thử bằng trình duyệt trên server tạm: sai khoá, đúng khoá, cookie HttpOnly/Strict không đọc được từ `document.cookie`, lệnh gõ ở web trả lời qua SSE, Sign out.

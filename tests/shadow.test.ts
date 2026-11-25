@@ -18,7 +18,7 @@ import { sleep } from "../src/aio.ts";
 import { Changes, changeKey } from "../src/changes.ts";
 import { sdkServer } from "../src/claude.ts";
 import { newHarnessTool } from "../src/domain.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Shadow } from "../src/shadow.ts";
 import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
 import { Undo } from "../src/undo.ts";
@@ -312,7 +312,7 @@ async function terminal(background: boolean) {
     path.join(dir, "events.db"),
     path.join(dir, "state"),
     repo,
-    new FakeHumanChannel(),
+    new FakeHumans(),
   );
   const bridge = new Bridge();
   const kit = toolkit(bridge, [{ function: { name: "run_in_terminal", parameters: {} } }], "mcp");
@@ -364,7 +364,7 @@ test("test_a_background_terminal_call_that_throws_stops_watching_at_once", async
     path.join(dir, "events.db"),
     path.join(dir, "state"),
     repo,
-    new FakeHumanChannel(),
+    new FakeHumans(),
   );
   const term = newHarnessTool({
     name: "run_in_terminal",
@@ -415,7 +415,7 @@ function changesIn(state = "state") {
   const dir = realpathSync.native(tmpDir());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   return {
     dir,
     repo,

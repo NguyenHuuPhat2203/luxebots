@@ -4,7 +4,7 @@ import { AgentError, DeveloperAgent } from "../src/agents.ts";
 import { Event, sleep } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
-import { newBrainResult, newTask, newTraceEvent } from "../src/domain.ts";
+import { newAgentTask, newBrainResult, newTraceEvent } from "../src/domain.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -42,7 +42,7 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
       idleS: idle,
       runS: total,
     });
-    return (await dev.run(newTask({ feature_id: "web:1", instruction: "go", cwd: tmp }))).output;
+    return (await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: tmp }))).output;
   }
 
   // a beat is 20 ms against an idle limit of 0.5 s: a busy machine cannot make steady work look idle

@@ -1,10 +1,10 @@
 /**
  * The project's memory as a typed graph in SQLite: entities (features, their tasks, files,
  * topics, skills, the notes of the auto memory), the facts the team learned about them and how
- * they link; what each agent is shown before it starts. An agent never deletes a fact: one that
- * stops being true is closed with why and what replaced it, so the history stays (only a human
- * deletes). The tools agents remember and recall with are in `memory_tools.ts`, the Obsidian
- * vault in `memory_export.ts`.
+ * they link; what each agent is shown before it starts. An agent never deletes a kept fact: one
+ * that stops being true is retired with why and what replaced it, so the history stays (only a
+ * human deletes it); an agent's own fact that was never approved is dropped. The tools agents
+ * remember and recall with are in `memory_tools.ts`, the Obsidian vault in `memory_export.ts`.
  *
  * `Graph` is the one place that wires the parts in `memory/` over one SQLite file; each caller
  * takes the part it needs: `harness` (what the gates write), `agents` (recall, remember, forget,
@@ -37,7 +37,7 @@ export {
   Who,
 } from "./memory/model.ts";
 
-export class Graph {
+export class Memory {
   /** The file is new, so the event log may be replayed into it once (later, what the human deleted must stay deleted). */
   readonly fresh: boolean;
   readonly harness: HarnessMemory;

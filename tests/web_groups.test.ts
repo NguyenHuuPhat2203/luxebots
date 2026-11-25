@@ -8,7 +8,7 @@ let n = 0;
 const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
   ({
     type: "trace",
-    feature_id: "",
+    channel: "",
     role: "software-engineer",
     kind,
     text: "",
@@ -16,11 +16,11 @@ const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
     ...extra,
   }) as Trace;
 const human = (extra: Partial<ChannelMsg> = {}) =>
-  ({ type: "human", feature_id: "", text: "go", id: ++n, ...extra }) as ChannelMsg;
+  ({ type: "human", channel: "", text: "go", id: ++n, ...extra }) as ChannelMsg;
 const use = (tool: string, text: string, extra: Partial<Trace> = {}) =>
   trace("tool_use", { tool, text, call: `c${n}`, ...extra });
 
-test("turnRunning: traces after the last human and no result", () => {
+test("test_turnRunning_traces_after_the_last_human_and_no_result", () => {
   assert.equal(turnRunning([]), false);
   assert.equal(turnRunning([human()]), false);
   assert.equal(turnRunning([human(), trace("text")]), true);
@@ -30,7 +30,7 @@ test("turnRunning: traces after the last human and no result", () => {
   assert.equal(turnRunning([human(), trace("rate_limit")]), false);
 });
 
-test("diffStat: the file of the +++ line and the lines added and removed", () => {
+test("test_diffStat_the_file_of_the_plus_line_and_the_lines_added_and_removed", () => {
   assert.deepEqual(diffStat("--- a/f.ts\n+++ b/f.ts\n@@ -1 +1,2 @@\n ctx\n+a\n+b\n-c"), {
     file: "f.ts",
     add: 2,

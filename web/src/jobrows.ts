@@ -5,9 +5,8 @@ import type { FeatureSummary, JobMsg, JobView } from "../../src/wire.ts";
 import { fmtDur, fmtTok, inp, relPath } from "./blocks.ts";
 import { clock } from "./dock.ts";
 import { agentInput, agentName, type ChatView, ownedFeatures, subagentState } from "./feed.ts";
-import type { Trace } from "./types.ts";
+import type { RunState, Trace } from "./types.ts";
 
-export type JobStatus = "running" | "done" | "failed" | "cancelled";
 /** `lead`: the chat's own developer (the Agents table only); `agent`: a subagent of the chat; `bash`: a shell in the
  *  background; `flow`: an agent of a feature the chat owns; `check`: a check the harness runs. */
 export type JobKind = "lead" | "agent" | "bash" | "flow" | "check";
@@ -19,7 +18,7 @@ export interface JobRow {
   kind: JobKind;
   name: string;
   label: string;
-  status: JobStatus;
+  status: RunState;
   started?: number;
   ended?: number;
   view?: JobView;
@@ -45,13 +44,13 @@ const WORKING: Record<string, true> = {
 };
 
 /** How a task's last word ends a job; anything else (`running`, `pending`) does not. */
-const ENDS: Record<string, JobStatus> = {
+const ENDS: Record<string, RunState> = {
   completed: "done",
   failed: "failed",
-  killed: "cancelled",
-  stopped: "cancelled",
+  killed: "stopped",
+  stopped: "stopped",
 };
-const endOf = (status?: string): JobStatus | undefined =>
+const endOf = (status?: string): RunState | undefined =>
   status !== undefined && Object.hasOwn(ENDS, status) ? ENDS[status] : undefined;
 
 const clip = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -139,11 +138,11 @@ export function jobRows(p: JobSource): JobRow[] {
     const live = i >= turnFrom && p.turnRuns;
     const state = subagentState(task, result);
     const word = endOf(inp(task).status);
-    const status: JobStatus =
+    const status: RunState =
       state === "running"
         ? live
           ? "running"
-          : "cancelled"
+          : "stopped"
         : word && word !== "done"
           ? word
           : inp(result).is_error
@@ -177,8 +176,8 @@ export function jobRows(p: JobSource): JobRow[] {
     if (type !== undefined ? type !== "local_bash" : calls.has(call)) continue;
     const use = at.get(call);
     const word = endOf(inp(task).status);
-    const status: JobStatus =
-      word ?? (use && use.i >= turnFrom && p.turnRuns ? "running" : "cancelled");
+    const status: RunState =
+      word ?? (use && use.i >= turnFrom && p.turnRuns ? "running" : "stopped");
     const input = (use?.use.input ?? {}) as Record<string, unknown>;
     const said = String(
       input.description || input.command || task.text || use?.use.tool || "shell",
@@ -196,13 +195,13 @@ export function jobRows(p: JobSource): JobRow[] {
   }
   const owned = ownedFeatures(p.features, p.chat);
   for (const j of p.checks) {
-    if (j.feature_id !== p.chat && !owned.includes(j.feature_id)) continue;
+    if (j.channel !== p.chat && !owned.includes(j.channel)) continue;
     out.push({
-      key: `check:${j.feature_id}/${j.job}`,
+      key: `check:${j.channel}/${j.job}`,
       kind: "check",
       name: j.label,
       label: "",
-      status: j.status,
+      status: j.status === "cancelled" ? "stopped" : j.status, // the wire says cancelled
       started: j.started,
       ended: j.ended,
       view: j.view ?? undefined,
@@ -231,13 +230,7 @@ function leadRow(p: JobSource, turnFrom: number, result: Trace | undefined): Job
     kind: "lead",
     name: turn.at(-1)?.role ?? "software-engineer",
     label: clip(firstLine(typed?.text ?? "")),
-    status: p.turnRuns
-      ? "running"
-      : !result
-        ? "cancelled"
-        : inp(result).is_error
-          ? "failed"
-          : "done",
+    status: p.turnRuns ? "running" : !result ? "stopped" : inp(result).is_error ? "failed" : "done",
     started,
     ended: p.turnRuns ? undefined : (result?.at ?? after(started, inp(result).duration_ms)),
     tool: p.turnRuns && ran?.length ? stepOf(ran.at(-1) as Trace) : undefined,
@@ -281,12 +274,12 @@ export const agentsOf = (rows: readonly JobRow[]): JobRow[] =>
 
 /** `2 running - 1 done`; `1 failed`; empty when there is nothing. */
 export function summary(rows: readonly JobRow[]): string {
-  const n = (s: JobStatus) => rows.filter((r) => r.status === s).length;
+  const n = (s: RunState) => rows.filter((r) => r.status === s).length;
   return [
     [n("running"), "running"],
     [n("done"), "done"],
     [n("failed"), "failed"],
-    [n("cancelled"), "stopped"],
+    [n("stopped"), "stopped"],
   ]
     .filter(([c]) => c)
     .map(([c, w]) => `${c} ${w}`)
@@ -306,12 +299,6 @@ export function elapsed(r: JobRow, now: number): string {
   return r.ended === undefined ? "" : fmtDur(Math.max(0, r.ended - r.started) * 1000);
 }
 
-const STOPPED: Record<Exclude<JobStatus, "running">, string> = {
-  done: "done",
-  failed: "failed",
-  cancelled: "stopped",
-};
-
 /** `N tools`, or nothing when the job counts none. */
 const toolsText = (r: JobRow) =>
   r.stats?.tools === undefined ? "" : `${r.stats.tools} tool${r.stats.tools === 1 ? "" : "s"}`;
@@ -320,7 +307,7 @@ const toolsText = (r: JobRow) =>
  *  `review done` and `1m26s`. */
 export function rowText(r: JobRow, now: number): { head: string; time: string } {
   const time = elapsed(r, now);
-  if (r.status !== "running") return { head: `${r.name} ${STOPPED[r.status]}`, time };
+  if (r.status !== "running") return { head: `${r.name} ${r.status}`, time };
   const what = r.label ? `${r.name}: ${r.label}` : r.name;
   const parts = [
     `[${r.kind}] ${what}`,
@@ -346,7 +333,7 @@ export function agentCells(r: JobRow, now: number, root = "") {
   const s = r.stats;
   const doing = r.status === "running" ? stepText(r.tool, undefined, root) : "";
   return {
-    status: r.status === "cancelled" ? "stopped" : r.status,
+    status: r.status,
     name: r.name,
     kind: r.kind === "lead" ? "lead" : r.kind,
     doing: doing || r.label,
@@ -362,7 +349,7 @@ export function agentCells(r: JobRow, now: number, root = "") {
 
 /** The live `job` messages by `<feature>/<job>`, the latest of each. */
 export type Checks = Record<string, JobMsg>;
-const keyOf = (j: JobMsg) => `${j.feature_id}/${j.job}`;
+const keyOf = (j: JobMsg) => `${j.channel}/${j.job}`;
 
 /** A `job` message in: it replaces the earlier word on that job; a job that ended long ago falls away. */
 export function applyJob(prev: Checks, m: JobMsg, now: number): Checks {

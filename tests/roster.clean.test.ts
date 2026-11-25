@@ -6,7 +6,7 @@ import { promptFor } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
@@ -35,7 +35,7 @@ test("test_a_broken_agent_json_skips_its_folder_and_describe_says_why", () => {
     ["good"],
   );
   assert.equal(roster.persona(Role.SOFTWARE_ENGINEER)[0], Role.SOFTWARE_ENGINEER);
-  assert.ok(roster.team().length > 0);
+  assert.ok(roster.consultants().length > 0);
   assert.deepEqual([...roster.departments().keys()], ["it-department", "good"]);
   assert.equal(roster.department("comma"), null);
 
@@ -62,7 +62,7 @@ async function routerRequest(roster: Roster) {
     newBrainResult({ session_id: "r", text: "", structured: route }),
     newBrainResult({ session_id: "d", text: "ok" }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const settings = new Settings(path.join(tmpDir(), "settings.json"));
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster, settings });

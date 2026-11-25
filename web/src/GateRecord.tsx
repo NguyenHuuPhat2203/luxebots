@@ -1,23 +1,28 @@
 import { type ReactNode, useState } from "react";
 
-import type { AskKind, Shots } from "../../src/wire.ts";
-import { slipTitle } from "./asks";
+import type { Shots, SlipKind } from "../../src/wire.ts";
+import { slipTitle } from "./slips";
 
 /** The screenshots a gate's `data` carries (only a done or bugs gate has any). */
-export const shotsOf = (gate: string, data?: object | null) =>
+export const shotsOf = (gate: string | null, data?: object | null) =>
   gate === "done" || gate === "bugs" ? (data as Shots | null | undefined) : null;
 
 /** The top of a slip: the gate (with the feature when the slip is docked for one other than the open one) and what it asks;
  *  `children` is the right-hand side (the stamp, the details button). */
-export function GateHead(p: { kind: AskKind; gate: string; fid?: string; children?: ReactNode }) {
+export function GateHead(p: {
+  kind: SlipKind;
+  gate: string | null;
+  fid?: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="ask-title">
       <span>
         <span className="ask-gate">
-          {p.fid ? `${p.fid} · ` : ""}
+          {p.fid ? ` · ` : ""}
           {p.gate}
         </span>
-        {slipTitle(p.kind, p.gate)}
+        {slipTitle(p)}
       </span>
       {p.children}
     </div>
@@ -41,10 +46,10 @@ export function GateShots({ seen }: { seen: Shots }) {
 }
 
 /** A gate slip in the transcript, as a receipt: what was asked, dimmed and cut to a few lines until opened; the live slip
- *  (AskCard) is where it is signed. */
+ *  (SlipCard) is where it is signed. */
 export default function GateRecord(p: {
-  kind: AskKind;
-  gate: string;
+  kind: SlipKind;
+  gate: string | null;
   text: string;
   data?: object | null;
   id?: number;

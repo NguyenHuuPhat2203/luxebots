@@ -33,7 +33,8 @@ import type { Store } from "./store.ts";
 const RECALL_LINES = 20;
 const BRIEF_LINES = 30;
 const MAX_NOTES = 5; // note lines a search adds after the facts
-const NOT_MINE = "f.feature IS NOT NULLIF(?, '')"; // a brief never shows the reader's own feature (bound once: who.feature; a chat's "" excludes nothing)
+// Keeps the facts of other features: a brief never shows the reader's own feature (bound once: who.feature). A lobby chat has no feature ("", see `Who.inLobby`), so NULLIF makes it `IS NOT NULL`, which every row meets: for a chat nothing is left out.
+const NOT_OWN_FEATURE = "f.feature IS NOT NULLIF(?, '')";
 
 /** A fact an agent states: `kind` and `source` are its claim, checked before anything is written. */
 export interface Memo {
@@ -77,7 +78,7 @@ export class AgentMemory {
     this.facts = facts;
   }
 
-  /** Facts about things (and the neighbours one link away) and what a search finds, as lines; notes of the auto memory come last; `retired` also shows the closed ones. */
+  /** Facts about things (and the neighbours one link away) and what a search finds, as lines; notes of the auto memory come last; `retired` also shows the closed ones. It writes too: it brings the notes up to date (`notes.sync`) and counts the facts it shows as read (`markUsed`). */
   recall(
     who: Who,
     query = "",
@@ -147,14 +148,14 @@ export class AgentMemory {
         task: who.task,
         chat: who.chat,
         at,
-        state: who.pending ? "pending" : "kept",
+        state: who.gated ? "pending" : "kept",
         confirmed: source === "said",
       },
       targets,
     );
     for (const fact of old) this.facts.close(who, fact, `replaced by #${created}`, created, at);
     let out = `remembered #${created}`;
-    if (who.pending) out += " (waiting for the human at the next gate)";
+    if (who.gated) out += " (waiting for the human at the next gate)";
     const similar = this.similar(who, created, text, targets, new Set(replaces));
     if (similar.length > 0) {
       out +=
@@ -207,7 +208,7 @@ export class AgentMemory {
     return { kind, source, targets };
   }
 
-  /** The live facts that share a thing with the new one and read like it (at most 3). */
+  /** The facts `who` sees that share a thing with the new one and read like it (at most 3). */
   private similar(
     who: Who,
     created: number,
@@ -231,7 +232,7 @@ export class AgentMemory {
     return out.map((f) => this.facts.line(f));
   }
 
-  /** Close a fact with why (and what replaces it); the row stays as history. A human's gate decides a retirement asked for inside a feature. */
+  /** Retire a fact with why (and what replaces it); the row stays as history. A feature's own unapproved fact is dropped instead (it was never kept), and a human's gate decides a retirement requested inside a feature. */
   forget(who: Who, fact: number, why: string, replacedBy: number | null = null): Outcome {
     try {
       return this.store.tx(() => {
@@ -267,7 +268,7 @@ export class AgentMemory {
       }
       entries.push(...this.changedBy(who, target, file));
     }
-    return this.handed(entries);
+    return this.handOverMarkingRead(entries);
   }
 
   /** The kept decisions about a file, or about a task that touched or changed it: rejections first, then newest. */
@@ -275,12 +276,12 @@ export class AgentMemory {
     return this.store
       .all<Pick<FactRec, "id">>(
         "SELECT f.id FROM fact f WHERE f.kind = 'decision' AND f.state = 'kept' " +
-          `AND ${NOT_MINE} ` +
+          `AND ${NOT_OWN_FEATURE} ` +
           "AND (EXISTS (SELECT 1 FROM about a WHERE a.fact = f.id AND a.entity = ?) " +
           "OR (f.task IS NOT NULL AND EXISTS (SELECT 1 FROM edge e " +
           "WHERE e.src = 'task:' || f.feature || '/' || f.task " +
           "AND e.rel IN ('touches', 'changed') AND e.dst = ?))) " +
-          "ORDER BY instr(f.text, ': rejected') > 0 DESC, f.at DESC, f.id DESC",
+          "ORDER BY f.verdict IS 'rejected' DESC, f.at DESC, f.id DESC",
         who.feature,
         target,
         target,
@@ -293,7 +294,7 @@ export class AgentMemory {
     return this.store
       .all<Pick<FactRec, "id">>(
         "SELECT f.id FROM fact f JOIN about a ON a.fact = f.id WHERE a.entity = ? " +
-          `AND f.state = 'kept' AND ${NOT_MINE} ` +
+          `AND f.state = 'kept' AND ${NOT_OWN_FEATURE} ` +
           "ORDER BY f.confirmed DESC, f.used DESC, f.at DESC",
         target,
         who.feature,
@@ -343,7 +344,7 @@ export class AgentMemory {
       const name = this.entities.title(eid("feature", fid)) ?? fid;
       const decisions = this.store.all<Pick<FactRec, "id" | "text">>(
         "SELECT f.id, f.text FROM fact f JOIN about a ON a.fact = f.id " +
-          `WHERE a.entity = ? AND f.kind = 'decision' AND f.state = 'kept' AND ${NOT_MINE} ` +
+          `WHERE a.entity = ? AND f.kind = 'decision' AND f.state = 'kept' AND ${NOT_OWN_FEATURE} ` +
           "ORDER BY f.at DESC, f.id DESC LIMIT 2",
         eid("feature", fid),
         who.feature,
@@ -361,7 +362,7 @@ export class AgentMemory {
       if (kind !== "fact" || shown === 8) continue;
       const fact = Number(rest);
       const ok = this.store.get(
-        `SELECT 1 FROM fact f WHERE f.id = ? AND f.state = 'kept' AND ${NOT_MINE}`,
+        `SELECT 1 FROM fact f WHERE f.id = ? AND f.state = 'kept' AND ${NOT_OWN_FEATURE}`,
         fact,
         who.feature,
       );
@@ -371,11 +372,11 @@ export class AgentMemory {
         entries.push({ line: `- ${this.facts.line(fact)}`, facts: [fact] });
       }
     }
-    return this.handed(entries);
+    return this.handOverMarkingRead(entries);
   }
 
-  /** The brief as text: nothing when there are no lines; past the cap the rest is one line that says how many. Only what is shown counts as read. */
-  private handed(lines: readonly Entry[]): string {
+  /** The brief as text: nothing when there are no lines; past the cap the rest is one line that says how many. It writes: only what is shown counts as read (`markUsed`). */
+  private handOverMarkingRead(lines: readonly Entry[]): string {
     if (lines.length === 0) return "";
     let entries = lines;
     if (entries.length > BRIEF_LINES) {

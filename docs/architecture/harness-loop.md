@@ -3,6 +3,7 @@
 Những gì harness tự làm quanh agent: kiểm sau khi agent làm, chạy đúng các bước repo chọn, bật app cho QA thử, ghi lại cho agent sau đọc, đếm kết quả, và việc chạy theo lịch.
 Nguồn ý tưởng và lý do: [khảo sát 2026-11-15](../research/2026-11-15-openmausbot-harness-engineering.md).
 Quay lại [core.md](core.md).
+Sơ đồ: [change-loop](../diagrams/change-loop.html).
 
 ## Lệnh kiểm do repo khai báo (GĐ2)
 
@@ -20,7 +21,7 @@ timeout = 300                               # giây, mặc định 300
 
 - Chỉ đọc `<repo>/.luxebots/checks.toml`.
 - Dùng TOML; Node không có bộ đọc sẵn nên `src/toml.ts` đọc đúng phần `checks.toml` dùng (xem [core.md](core.md)); kế hoạch cũ ghi `checks.yaml`.
-- Mã chia ba module: `src/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `ChangeGate`, `CheckResult`, `text`; `state.ts` chỉ import file này), `src/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
+- Mã chia ba module: `src/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `HoldRules`, `CheckResult`, `text`, `gateKey`/`gateOfKey`; `state.ts` chỉ import file này), `src/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
 - `checks.toml` sai thì báo bằng câu rõ, kèm tên file: `.luxebots/checks.toml: checks.tests: no run`, `staging: no run`, `staging: no url`; `timeout` của check và của staging phải là số (giây), sai thì `checks.tests.timeout: a number of seconds, not "5"` (TOML đã trả về số, không đổi chuỗi thành số).
 - Lệnh chạy **không qua shell**, từ gốc repo: chương trình là file trong repo hoặc tên có trên PATH; dùng dấu `/`, không có pipe hay `&&`.
 - Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`AgentRunner.checking`).
@@ -50,7 +51,7 @@ Cổng không tự qua khi: repo không bật, không có lệnh kiểm, có l�
 Mặc định là tắt, nên nguyên tắc "con người duyệt mọi bước" trong proposal chỉ đổi ở repo nào tự bật.
 Luật "tự qua" nằm ở một hàm thuần, `flow.selfPass` (đổi, có lệnh xanh, repo bật, flow giữ cổng hay không, thứ bị giữ): `state.onChangeDone` và change của chat (mục "Thay đổi của developer ở lobby" dưới đây) cùng gọi nó.
 
-**Thứ luôn để người xem** (2026-11-18, `checks.ChangeGate`, `undo.signals`, `service.marks`). Repo khai báo trong `checks.toml`:
+**Thứ luôn để người xem** (2026-11-18, `checks.hold_rules` (`HoldRules`), `undo.signals`, `service.marks`). Repo khai báo trong `checks.toml` (bảng vẫn tên `[change_gate]`):
 
 ```toml
 [change_gate]
@@ -88,16 +89,16 @@ max_files = 10                                # thay đổi nhiều file hơn th
 
 ## Developer ở lobby sửa tới khi xanh
 
-(2026-11-18, `Lobby.checker`, `BrainRequest.before_stop`, `brain.stop`)
+(2026-11-18, `turnChecks` của `src/turn_checks.ts`, `BrainRequest.before_stop`, `brain.stop`)
 
 - Repo có khai báo lệnh kiểm thì developer ở lobby có một Stop hook: khi nó định kết thúc lượt mà lượt đã đổi repo, harness chạy các lệnh đó.
   - "Đã đổi": fingerprint git khác lúc bắt đầu lượt, nên tính cả file đổi qua Bash; ngoài git thì xét agent chính có ghi file bằng tool file không.
 - Repo không có file `checks.toml` thì developer không có Stop hook. Có file (đọc được hay không, có lệnh hay chưa) thì có hook, và lúc lượt kết thúc nó xét file như khi đó (`Lobby.gate`, `checks.fileOf`). Không lệnh nào chạy, và chat được báo một lần mỗi lượt (2026-11-23):
-  - khi thay đổi đang mở của chat sửa chính `checks.toml` (`flow.checksFileIn`, cùng luật với cổng change của feature): `checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them`. Duyệt xong thì không có gì tự chạy: các lệnh mới chạy lần đầu ở lượt sau có đổi repo. Lệnh kiểm là lệnh chạy được, nên người đọc nó trước; trước đây lobby vẫn chạy ngay lệnh mới trong file, kể cả ở chế độ duyệt `write` (nơi Bash phải hỏi nhưng ghi file thì không);
+  - khi thay đổi đang mở của chat sửa chính `checks.toml` (`flow.checksFileIn`, cùng luật với cổng change của feature): `checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them`. Duyệt xong thì không có gì tự chạy: các lệnh mới chạy lần đầu ở lượt sau có đổi repo. Lệnh kiểm là lệnh chạy được, nên người đọc nó trước; trước đây lobby vẫn chạy ngay lệnh mới trong file, kể cả ở chế độ duyệt `exec` (nơi Bash phải hỏi nhưng ghi file thì không);
   - khi file không đọc được: `checks not run: .luxebots/checks.toml: checks.tests: no run`. Trước đây lượt im lặng bỏ qua lệnh kiểm.
-  - Sửa file bằng Bash có trong thay đổi (xem "Lệnh shell trong thay đổi" bên dưới) khi repo là git work tree; ở `write` và `always-ask` lệnh Bash đó vẫn phải hỏi người, ở `yolo` developer chạy được mọi lệnh. Một thay đổi sửa `checks.toml` bằng Bash nay cũng được phiếu thấy và giữ cho người đọc.
+  - Sửa file bằng Bash có trong thay đổi (xem "Lệnh shell trong thay đổi" bên dưới) khi repo là git work tree; ở `exec` và `always-ask` lệnh Bash đó vẫn phải hỏi người, ở `yolo` developer chạy được mọi lệnh. Một thay đổi sửa `checks.toml` bằng Bash nay cũng được phiếu thấy và giữ cho người đọc.
 - Đỏ thì Stop hook gửi developer lại kèm output (`round n of 3`, câu "do not weaken, skip or delete a check"), tối đa 3 lần.
-- Stop (huỷ lượt) đi tới cả lệnh kiểm đang chạy: `checker` → `orch.runChecks(…, signal)` → `checks.run(…, signal)` dừng cả cây process như khi hết giờ, rồi nhả khoá lệnh kiểm; không còn dòng "checks passed" sau Stop.
+- Stop (huỷ lượt) đi tới cả lệnh kiểm đang chạy: vòng kiểm của lượt (`turnChecks`) → `orch.runChecks(…, signal)` → `checks.run(…, signal)` dừng cả cây process như khi hết giờ, rồi nhả khoá lệnh kiểm; không còn dòng "checks passed" sau Stop.
 - Dừng sớm khi cùng một lỗi lặp lại: output giống hệt lần trước, chỉ trừ thời gian chạy (`0.5s`, `12 ms`) và địa chỉ bộ nhớ.
 - Kết thúc nói ra trong chat: `checks passed: tests`, hoặc `checks still failing (after 3 rounds|the same failure twice): tests`.
 - Hook chạy sau crew (developer phải spawn `review` và `test` trước). Đồng hồ im lặng của lượt đứng yên khi hook đang chạy lệnh kiểm (xem "Retry và giới hạn thời gian" trong [agents.md](agents.md)); timeout của hook là 1 giờ thay vì 60 giây mặc định.
@@ -121,11 +122,11 @@ Developer ở lobby cũng để lại thay đổi, và thay đổi đó có ngư
   - không có gì bị giữ: `[change_gate]`, `signals` của diff (test sửa, kiểm tra bị tắt, cấu hình kiểm bị sửa);
   - không sửa `checks.toml`: lệnh kiểm là một lệnh chạy được, nên người đọc nó trước (mục `held`). Như coder của flow, lobby không chạy lệnh kiểm nào khi thay đổi đang mở sửa file này (2026-11-23).
 
-  Thiếu một điều kiện thì phiếu `change` (key `change:<id>`) hiện qua `HumanChannel.slip`, có log. Chat không có flow nên không có nhánh "flow không giữ cổng".
+  Thiếu một điều kiện thì phiếu `change` (key `change:<id>`) hiện qua `Humans.slip`, có log. Chat không có flow nên không có nhánh "flow không giữ cổng".
 - **Approve:** đóng thay đổi (`by: human`), bỏ bản giữ.
 - **Reject:** (1) trả file về như trước, file bị sửa lại sau lần `seal` cuối thì để nguyên và nêu tên; (2) đóng thay đổi là `rejected` kèm lý do; (3) mở một lượt developer (`Lobby.develop`, cùng bộ tool của chat): "The human sent your change back: <lý do>. The files were put back as they were before it: … Do it again as they asked." Lượt đó ghi file thì mở thay đổi mới.
 - **`seal` chỉ khi có ghi mới:** cột `sealed` nhớ bản giữ đã `seal` sau lần ghi cuối chưa (`keep` đặt 0, `seal` đặt 1). Lượt kết thúc mà không ghi gì không `seal` lại, nên file người sửa tay khi phiếu đang hiện vẫn được nêu tên là "changed since" và Reject không ghi đè. Chi phí không nằm trên phiếu (nó thuộc `/stats`; để phiếu không đổi mỗi lượt, log chỉ giữ một bản của phiếu không đổi).
-- **Sau restart:** thay đổi `open` nạp lại từ DB cùng bản giữ file. Nếu server chết giữa lượt (cột `sealed` còn 0: chưa `seal`, chưa tính danh sách file), lúc nạp harness `seal` rồi tính lại file, `held`, `hints` từ đĩa (như `end`), nên Reject trả file về được; bản đã `seal` thì không `seal` lại. Vòng check đã lưu không tính là phủ lần ghi cuối (`checkedAt: null`), nên một thay đổi nạp lại không tự qua nhờ vòng xanh cũ. Web thấy phiếu từ log và từ `GET /api/asks` ngay. Chat app và hộp chọn của VS Code không được đẩy lại phiếu lúc khởi động (lúc `Projects.resumeAll` chạy ở `openKnown`, chưa nơi nào nghe; server công ty không chạy nó lúc khởi động; project dựng muộn bằng `for()` cũng không): chúng đọc các phiếu đang chờ (`Lobby.asks`) khi lần đầu theo một project (xem [chat-apps.md](chat-apps.md) và [vscode.md](vscode.md)). `Changes.resume()` chỉ còn phục vụ `/settings flows on` (`resumeAll` chạy lại khi đó, khi các nơi nhận đã nghe): đẩy một lần phiếu của thay đổi nạp lại mà chưa ai nghe.
+- **Sau restart:** thay đổi `open` nạp lại từ DB cùng bản giữ file. Nếu server chết giữa lượt (cột `sealed` còn 0: chưa `seal`, chưa tính danh sách file), lúc nạp harness `seal` rồi tính lại file, `held`, `hints` từ đĩa (như `end`), nên Reject trả file về được; bản đã `seal` thì không `seal` lại. Vòng check đã lưu không tính là phủ lần ghi cuối (`checkedAt: null`), nên một thay đổi nạp lại không tự qua nhờ vòng xanh cũ. Web thấy phiếu từ log và từ `GET /api/slips` ngay. Chat app và hộp chọn của VS Code không được đẩy lại phiếu lúc khởi động (lúc `Projects.resumeAll` chạy ở `openKnown`, chưa nơi nào nghe; server công ty không chạy nó lúc khởi động; project dựng muộn bằng `for()` cũng không): chúng đọc các phiếu đang chờ (`Lobby.slips`) khi lần đầu theo một project (xem [chat-apps.md](chat-apps.md) và [vscode.md](vscode.md)). `Changes.resume()` chỉ còn phục vụ `/settings flows on` (`resumeAll` chạy lại khi đó, khi các nơi nhận đã nghe): đẩy một lần phiếu của thay đổi nạp lại mà chưa ai nghe.
 - **Giới hạn:** file ngoài repo, file `.gitignore` bỏ qua, symlink và submodule không có trong bản giữ nên Reject không trả lại được; ngoài git work tree, hay git cũ hơn 2.40, lệnh shell không giữ gì. Reject của một chat chỉ nêu file đã bị chat khác sửa lại, không bảo vệ chúng. File người tự sửa tay khi phiếu `change` đang chờ chỉ được bảo vệ tới lượt kế tiếp có ghi file: lượt đó `Undo.seal()` ghi lại hash của mọi file đang giữ, nên bản sửa tay thành "cái change để lại" và Reject sau đó ghi đè nó bằng bản trước change. Thay đổi làm bằng tool của VS Code có bản giữ từ 2026-11-23 (trước đó thì không). Giới hạn riêng của lệnh shell nằm ở mục sau.
 - Vòng lệnh kiểm của lobby (`CHECK_ROUNDS` = 3) vẫn khác `max_check_rounds` = 2 của coder trong flow.
 - **Xem thay đổi đang mở** (2026-11-24; `Changes.view`, `Changes.diff`, `Undo.patch`, `Undo.edited`, `src/ui/routes/changes.ts`, kiểu `ChangeBody` và `ChangeDiffBody` ở `wire.ts`; test `tests/changes_api.test.ts`, `tests/undo_endings.test.ts`): hai route cho pane Changes của web, không đổi gì trong thay đổi.
@@ -160,13 +161,13 @@ Lệnh shell của developer ở lobby (`Bash` của Claude Code, `run_in_termin
 (2026-11-23; `checks.ts` `JobUpdate`, `src/widgets.ts`, `proc.exec` `onOutput`, `ui/project.ts` `job()` và `jobs()`, `GET /api/jobs`; test `tests/jobs.server.test.ts`, `tests/widgets.test.ts`.)
 
 - Mỗi lệnh kiểm khai báo là một **job**: một tin `job` lúc bắt đầu (`running`), một tin mỗi khi cái nó đọc được đổi (tối đa một tin mỗi giây, `JOB_EVERY_S`, gửi cả khi đầu ra đang im: `proc.exec` gọi `onOutput` mỗi 500 ms, `""` khi không có chữ mới, nên một thay đổi bị giữ lại vì giới hạn đó vẫn đi ra ở lần hỏi đầu tiên sau 1 giây), và một tin cuối (`done`, `failed` hay `cancelled`). Lệnh kiểm dùng lại kết quả (cùng fingerprint, trong `REUSE_S`) báo `done` với `stage` là `not run again`. Một `onOutput` ném lỗi không thay lỗi đã kết thúc lượt chạy.
-- Tin `job` là tin live (`LIVE`), không ghi log; `ProjectHumanChannel.job()` (`src/ui/project.ts`) giữ tin mới nhất của mỗi `<feature>/<job>`, `jobs()` trả job đang chạy và job vừa xong trong 60 s (`JOB_KEPT_S`). `GET /api/jobs` → `{jobs}` cho trang vừa tải. Web gom chúng vào bảng job (xem [web-ui.md](web-ui.md)).
-- Cổng của lobby (developer sửa tới khi xanh) gửi job lên kênh của chat; cổng change của feature gửi lên kênh của feature. Chat app không nhận job vì `job` nằm trong `LIVE` và `Lines` (`src/ui/lines.ts`) bỏ các tin live; không phải vì `HumanChannel.job` không làm gì (chat app đăng ký với `ProjectHumanChannel`).
+- Tin `job` là tin live (`LIVE`), không ghi log; `Channels.job()` (`src/ui/project.ts`) giữ tin mới nhất của mỗi `<feature>/<job>`, `jobs()` trả job đang chạy và job vừa xong trong 60 s (`JOB_KEPT_S`). `GET /api/jobs` → `{jobs}` cho trang vừa tải. Web gom chúng vào bảng job (xem [web-ui.md](web-ui.md)).
+- Cổng của lobby (developer sửa tới khi xanh) gửi job lên kênh của chat; cổng change của feature gửi lên kênh của feature. Chat app không nhận job vì `job` nằm trong `LIVE` và `Lines` (`src/ui/lines.ts`) bỏ các tin live; không phải vì `Humans.job` không làm gì (chat app đăng ký với `Channels`).
 - **Bộ đọc CLI dựng sẵn** (`src/widgets.ts`, thuần, không gọi model): `reader` đọc đầu ra của một lệnh đang chạy khi nó tới, `viewOf` đọc một đầu ra đã xong. Nó nhận `node --test`, `pytest`, `tsc`, `biome`, `ruff`, `eslint`, `vite build` theo lệnh chạy và ra một `JobView`: `stage` (dòng đáng chú ý cuối), `stats` (số test, lỗi, cảnh báo...; nhãn hai tool cùng dùng được thêm tên tool, như `biome errors`, `eslint errors`), thước đo `meter` và `glance` (câu ngắn cho bảng job, như `tests passed 312`). Lệnh lạ chỉ có nhãn dự phòng `lines N`. Dòng cuối chưa có xuống dòng chưa được bộ đọc luật đọc: lúc lệnh kết thúc harness đưa nốt phần còn lại. Khối Bash của một lệnh thường dùng cùng `viewOf` (xem "Trace mang gì cho web" trong [agents.md](agents.md)).
 
 ## Flow do repo khai báo
 
-(2026-11-17, `checks.Flow`, `Orchestrator.startFeature(flow=)`, `state.asks`, lệnh `/flow`)
+(2026-11-17, `checks.Flow`, `Orchestrator.startFeature(flow=)`, `waitingGates`, lệnh `/flow`)
 
 Repo chọn feature chạy những bước nào và người ký ở cổng nào, cũng trong `checks.toml`:
 
@@ -222,7 +223,7 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 
 `/retro` nói bằng lời cái gì lặp lại; `/stats` đếm, chỉ từ event log và bảng `changes`, không gọi model:
 
-- số feature theo trạng thái và tổng chi phí;
+- số feature theo trạng thái và tổng chi phí (feature mà người bảo không ở cổng done tính riêng là `declined`, không gộp vào `halted`; `/stats` và Scorecard có hàng "Declined");
 - tỉ lệ người ký ngay lần đầu được hỏi, theo từng cổng và người làm ra thứ được duyệt (`spec · business-analyst`, `plan · tech-lead`, `change · <role của task>`, `bugs`, `done`). Role của task được `step` ghi vào quyết định (`Decision.role`) lúc replay, kể cả task sửa lỗi `fix<n>-<role>`; `/stats` không đọc ngược id của task. Câu trả lời cho cùng một cổng được hỏi lại sau khi Reject không tính;
 - số cổng tự qua (`by: checks`, `by: flow`);
 - chi phí mỗi thay đổi được duyệt: mọi thứ đã chi (của mọi feature, gồm spec, plan, review, bản làm lại) chia cho số lần cổng change được duyệt (người, `checks` hay `flow`), kèm số lần bị gửi lại (2026-11-18; chỉ số "cost per accepted change" của Macedo);
@@ -276,7 +277,7 @@ Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt cachin
 - Lịch: `daily HH:MM`, `weekly mon..sun HH:MM`, `every <N>m|h` (tối thiểu 5 phút vì mỗi lần chạy là một lượt model).
   Giờ bị lỡ lúc server tắt được chạy bù một lần. Routine mới thêm chạy lần đầu ở mốc kế tiếp; `/routine run <id>` chạy ngay.
   Một phép tính duy nhất: `due(when, last, now)` = `nextRun(when, last) <= now`, nên đồng hồ (`tick`) và cột "next run" của tab Routines không thể lệch nhau.
-  `Routines.run` (private: bên ngoài chỉ có `command("run <id>")`) chia việc theo kind qua bảng `KINDS` (`claudeCode` cũng ở đó): `brief` dựng đề bài và trả `{parts, graph?}` hay `{answer}` khi không có gì để hỏi model, `deliver` đăng ghi chú và Slack; `flags(kind)` là chiều ngược của `kindOf` (4 boolean trong `routines.json`, schema không đổi). Danh sách routine chỉ đọc qua `Routines.status()`. Phần Slack dùng chung với inbox: `slack.deliver` (đăng, lỗi thành ghi chú) và `slack.connect` (kiểm URL, đăng thử, rồi mới lưu).
+  `Routines.run` (private: bên ngoài chỉ có `command("run <id>")`) chia việc theo kind qua bảng `KINDS` (`claudeCode` cũng ở đó): `brief` dựng đề bài và trả `{parts, graph?}` hay `{answer}` khi không có gì để hỏi model, `deliver` đăng ghi chú và Slack. `routines.json` giữ một trường `kind` cho mỗi routine; dạng cũ với bốn boolean (`cleanup`, `report`, `news`, `memory`; `memory` thắng) vẫn đọc được, ghi ra là dạng mới. Danh sách routine chỉ đọc qua `Routines.status()`. Phần Slack dùng chung với inbox: `slack.deliver` (đăng, lỗi thành ghi chú) và `slack.connect` (kiểm URL, đăng thử, rồi mới lưu).
   Constructor của `Routines` là `(file, repo, brain, orch, {memory, links, notify, now?, post?})` (2026-11-23). Routine thuộc kind chạy lệnh kiểm (custom, cleanup, report) coi file checks hỏng (`ValueError`) là "không có lệnh kiểm" và vẫn chạy, như lobby: cả hai gọi `checks.loadOrNone`.
 - Pause/Resume: routine đang dừng (`paused` trong `routines.json`, mặc định false) bị `tick()` bỏ qua, nhưng `/routine run <id>` vẫn chạy nó; dòng liệt kê ghi thêm `paused`.
   `Routines.status()` trả `RoutineStatus[]` cho giao diện (kind, lịch, model, prompt, `slack` chỉ là có/không, lần chạy trước, lần chạy tới `nextRun` = slot đầu tiên sau lần chạy trước, null khi đang dừng, chi phí); không bao giờ có URL Slack.
@@ -324,7 +325,7 @@ Flow tắt: thêm routine cleanup bị từ chối (`ValueError`), routine clean
 - Harness đưa sẵn dữ kiện, agent không tự chạy lệnh:
   - commit từ lần báo cáo trước (`git log`, tối đa 50; lần đầu: 24 giờ qua);
   - thay đổi chưa commit (`git status --short`, tối đa 40 dòng): agent không commit, nên việc của đội AI nằm ở đây cho tới khi người commit;
-  - feature của project có event sau mốc đó: id, tiêu đề, đang ở đâu (chờ người ở cổng nào, halted vì sao), chi phí;
+  - feature của project có event sau mốc đó: id, tiêu đề, đang ở đâu (chờ người ở cổng nào, halted vì sao, hay declined ở cổng done), chi phí;
   - kết quả lệnh kiểm, nếu repo khai báo.
 - Không có việc gì thì `new: false`: ngày không ai làm thì không có báo cáo.
 - Đã chạy thật (2026-11-18, haiku, repo nháp 2 commit và 1 file chưa commit): báo cáo tiếng Việt đúng ba mục, $0.002.
@@ -403,7 +404,7 @@ env = { APP_USER = "test" }
 - **Không đạt** là một finding P1 (các bước, thấy gì, tên ảnh) nên đi qua cổng bugs và vòng sửa như lỗi review. **Cần người nhìn** (bố cục, màu) vào `unverified` kèm tên ảnh.
 - **Cổng done**: đoạn "Seen holding in the running app" liệt kê tiêu chí kèm ảnh, và các tiêu chí đó rời khỏi "Check these yourself" (`state.seenRunning`, tính theo báo cáo QA gần nhất).
   `AskHuman.data = {feature, shots}` ở cổng done và cổng bugs; web vẽ ảnh thu nhỏ (`GET /api/features/<id>/shots/<tên>.png`). Hồ sơ feature có mục cùng tên.
-- Chỉ bản cá nhân. Trên server công ty app và repo nằm ở máy người dùng (`Orchestrator.pinned`, `shots: null`).
+- Chỉ bản cá nhân. Trên server công ty app và repo nằm ở máy người dùng (`Orchestrator.remote`, `shots: null`).
 
 Giới hạn: chỉ app web; QA kết luận từ cây accessibility và chữ, không nhìn ảnh, nên phần tử không có vai trò hay nhãn (canvas 3D) là vô hình với nó;
 đây là kiểm thăm dò, lần sau không tự chạy lại.

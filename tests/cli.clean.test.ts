@@ -14,8 +14,14 @@ import { resolveReal } from "../src/compat.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
 import { home, projectDir } from "../src/home.ts";
 import { IT } from "../src/roster.ts";
-import { ClaimError, claimHeld, dropHeld, readHeld, writeHeld } from "../src/ui/held.ts";
 import type { App } from "../src/ui/server.ts";
+import {
+  ClaimError,
+  claimHome,
+  dropRecord,
+  readRecord,
+  writeRecord,
+} from "../src/ui/server_record.ts";
 import { Users } from "../src/users.ts";
 import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
 import { Keyboard, Term } from "./tui_term.ts";
@@ -245,20 +251,20 @@ test("test_chat_without_a_port_goes_where_the_homes_record_says_on_any_port_and_
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
-    writeHeld({ pid: process.pid, port, kind: "server" });
+    writeRecord({ pid: process.pid, port, kind: "server" });
     const r = await printChat(undefined, () => assert.fail("it builds nothing"));
     assert.equal(r.code, 0);
     assert.match(r.out, /from the server on its own port/);
-    assert.deepEqual(readHeld(), { pid: process.pid, port, kind: "server" }); // not its record: left alone
+    assert.deepEqual(readRecord(), { pid: process.pid, port, kind: "server" }); // not its record: left alone
   } finally {
-    dropHeld(process.pid);
+    dropRecord(process.pid);
     await server.close();
   }
 });
 
 test("test_a_record_nothing_answers_for_is_replaced_by_the_chat_that_builds_its_own_app_and_gone_after", async () => {
   const stale = await freePort();
-  writeHeld({ pid: 2_000_000, port: stale, kind: "server" });
+  writeRecord({ pid: 2_000_000, port: stale, kind: "server" });
   const own = await freePort();
   const r = await printChat(
     undefined,
@@ -269,13 +275,13 @@ test("test_a_record_nothing_answers_for_is_replaced_by_the_chat_that_builds_its_
   assert.equal(r.code, 0);
   assert.match(r.out, /from its own app/);
   assert.match(r.err, new RegExp(`nothing answered on port ${own}`));
-  assert.equal(readHeld(), null); // gone with the app
+  assert.equal(readRecord(), null); // gone with the app
 });
 
 test("test_a_record_a_hard_kill_left_on_this_port_does_not_block_the_start_though_its_pid_lives_on", async () => {
   const own = await freePort();
   // the killed server's pid now belongs to another live process (here: this test's parent)
-  writeHeld({ pid: process.ppid, port: own, kind: "server" });
+  writeRecord({ pid: process.ppid, port: own, kind: "server" });
   const r = await printChat(
     undefined,
     () => personalApp(tmpDir(), reply("from its own app")).app,
@@ -284,7 +290,7 @@ test("test_a_record_a_hard_kill_left_on_this_port_does_not_block_the_start_thoug
   );
   assert.equal(r.code, 0);
   assert.match(r.out, /from its own app/);
-  assert.equal(readHeld(), null); // it took the record over, and dropped it on the way out
+  assert.equal(readRecord(), null); // it took the record over, and dropped it on the way out
 });
 
 test("test_a_chat_records_itself_while_it_runs_a_second_chat_goes_to_it_and_the_record_is_gone_after_quit", async () => {
@@ -308,14 +314,14 @@ test("test_a_chat_records_itself_while_it_runs_a_second_chat_goes_to_it_and_the_
     },
   );
   for (let i = 0; i < 500 && !out.lines().join("\n").includes("/quit leaves"); i++) await sleep(10);
-  assert.deepEqual(readHeld(), { pid: process.pid, port: own, kind: "chat" });
+  assert.deepEqual(readRecord(), { pid: process.pid, port: own, kind: "chat" });
   const second = await printChat(undefined, () => assert.fail("it builds nothing"));
   assert.equal(second.code, 0);
   assert.match(second.out, /said to the second chat/);
   assert.equal(built, 1);
   await kb.type("/quit\r");
   assert.equal(await first, 0);
-  assert.equal(readHeld(), null);
+  assert.equal(readRecord(), null);
 });
 
 test("test_a_chat_that_loses_the_race_for_the_port_connects_to_the_one_that_won", async () => {
@@ -327,7 +333,7 @@ test("test_a_chat_that_loses_the_race_for_the_port_connects_to_the_one_that_won"
       () => {
         // the other chat listens, and records itself, between this one's look and its listen
         winner.listen(port, "127.0.0.1");
-        writeHeld({ pid: process.ppid, port, kind: "chat" });
+        writeRecord({ pid: process.ppid, port, kind: "chat" });
         return personalApp(tmpDir(), new FakeBrain()).app;
       },
       {},
@@ -336,7 +342,7 @@ test("test_a_chat_that_loses_the_race_for_the_port_connects_to_the_one_that_won"
     assert.equal(r.code, 0);
     assert.match(r.out, /from the winner/);
   } finally {
-    dropHeld(process.ppid);
+    dropRecord(process.ppid);
     winner.closeAllConnections();
     winner.close();
   }
@@ -347,7 +353,7 @@ test("test_the_default_command_and_serve_refuse_to_start_beside_a_live_record_an
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
-    writeHeld({ pid: process.ppid, port, kind: "chat" });
+    writeRecord({ pid: process.ppid, port, kind: "chat" });
     const said = new RegExp(
       `already served by a terminal chat \\(pid ${process.ppid}\\) on port ${port}`,
     );
@@ -359,7 +365,7 @@ test("test_the_default_command_and_serve_refuse_to_start_beside_a_live_record_an
     assert.equal(serving.code, 1);
     assert.match(serving.err, said);
   } finally {
-    dropHeld(process.ppid);
+    dropRecord(process.ppid);
     await server.close();
   }
 });
@@ -400,13 +406,13 @@ test("test_chat_with_a_port_beside_a_live_record_on_another_port_builds_nothing_
   try {
     const port = Number(new URL(server.url).port);
     const record = { pid: process.ppid, port, kind: "server" } as const;
-    writeHeld(record);
+    writeRecord(record);
     const r = await printChat(await freePort(), () => assert.fail("it builds nothing"));
     assert.equal(r.code, 1);
     assert.match(r.err, new RegExp(`this home is served on port ${port}: drop --port`));
-    assert.deepEqual(readHeld(), record);
+    assert.deepEqual(readRecord(), record);
   } finally {
-    dropHeld(process.ppid);
+    dropRecord(process.ppid);
     await server.close();
   }
 });
@@ -423,7 +429,7 @@ test("test_a_chat_that_starts_as_a_server_claims_the_home_ends_with_one_app_and_
       undefined,
       () => {
         built++;
-        writeHeld(record); // the server claims the home after the chat looked, before it listens
+        writeRecord(record); // the server claims the home after the chat looked, before it listens
         return personalApp(tmpDir(), reply("from the chat's own app")).app;
       },
       {},
@@ -432,20 +438,20 @@ test("test_a_chat_that_starts_as_a_server_claims_the_home_ends_with_one_app_and_
     assert.equal(r.code, 0);
     assert.match(r.out, /from the server/); // it went to the holder
     assert.equal(built, 1);
-    assert.deepEqual(readHeld(), record); // and did not take or remove the record
+    assert.deepEqual(readRecord(), record); // and did not take or remove the record
     await assert.rejects(fetch(`http://127.0.0.1:${own}/api/status`)); // its own app is gone
   } finally {
-    dropHeld(process.ppid);
+    dropRecord(process.ppid);
     await server.close();
   }
 });
 
 test("test_a_process_drops_only_its_own_record", () => {
-  writeHeld({ pid: process.ppid, port: 1, kind: "server" });
-  dropHeld(process.pid);
-  assert.equal(readHeld()?.pid, process.ppid);
-  dropHeld(process.ppid);
-  assert.equal(readHeld(), null);
+  writeRecord({ pid: process.ppid, port: 1, kind: "server" });
+  dropRecord(process.pid);
+  assert.equal(readRecord()?.pid, process.ppid);
+  dropRecord(process.ppid);
+  assert.equal(readRecord(), null);
 });
 
 test("test_a_record_of_a_dead_process_is_not_live_though_something_answers_on_its_port", async () => {
@@ -453,7 +459,7 @@ test("test_a_record_of_a_dead_process_is_not_live_though_something_answers_on_it
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
-    writeHeld({ pid: 2_000_000, port, kind: "server" }); // left by a hard kill
+    writeRecord({ pid: 2_000_000, port, kind: "server" }); // left by a hard kill
     const own = await freePort();
     let built = 0;
     const r = await printChat(
@@ -468,7 +474,7 @@ test("test_a_record_of_a_dead_process_is_not_live_though_something_answers_on_it
     assert.equal(r.code, 0);
     assert.equal(built, 1);
     assert.match(r.out, /from its own app/);
-    assert.equal(readHeld(), null);
+    assert.equal(readRecord(), null);
   } finally {
     await server.close();
   }
@@ -579,7 +585,7 @@ test("test_a_starter_that_loses_the_claim_has_picked_up_no_cut_off_work", async 
     const r = await printChat(
       undefined,
       () => {
-        writeHeld(record); // the winner claims the home after the chat looked, before it listens
+        writeRecord(record); // the winner claims the home after the chat looked, before it listens
         return personalApp(dir, loser, { repo }).app;
       },
       {},
@@ -589,7 +595,7 @@ test("test_a_starter_that_loses_the_claim_has_picked_up_no_cut_off_work", async 
     assert.match(r.out, /from the winner/);
     assert.equal(loser.requests.length, 0, "a starter that lost picked up nothing");
   } finally {
-    dropHeld(process.ppid);
+    dropRecord(process.ppid);
     await winner.close();
   }
 });
@@ -599,24 +605,24 @@ test("test_a_record_that_other_starters_keep_changing_is_never_written_over_afte
   let n = 0;
   // what answers on the record's port is no luxebots, and each look at it finds the record changed
   const other = createServer((_req, res) => {
-    writeHeld({ pid: process.ppid, port, kind: n++ % 2 === 0 ? "chat" : "server" });
+    writeRecord({ pid: process.ppid, port, kind: n++ % 2 === 0 ? "chat" : "server" });
     res.writeHead(500);
     res.end("no");
   });
   await once(other.listen(port, "127.0.0.1"), "listening");
   try {
-    writeHeld({ pid: process.ppid, port, kind: "server" });
+    writeRecord({ pid: process.ppid, port, kind: "server" });
     // a claim error, which the default command answers with one line and exit 1, not a stack trace
-    await assert.rejects(claimHeld({ pid: process.pid, port: 1, kind: "chat" }), (e) => {
+    await assert.rejects(claimHome({ pid: process.pid, port: 1, kind: "chat" }), (e) => {
       assert.ok(e instanceof ClaimError);
       assert.match(e.message, /server\.json/);
       return true;
     });
-    assert.equal(readHeld()?.pid, process.ppid); // theirs, not ours
+    assert.equal(readRecord()?.pid, process.ppid); // theirs, not ours
     assert.ok(n >= 3);
   } finally {
     other.closeAllConnections();
     other.close();
-    dropHeld(process.ppid);
+    dropRecord(process.ppid);
   }
 });

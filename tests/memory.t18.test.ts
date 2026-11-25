@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { Changes } from "../src/changes.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/domain.ts";
-import { Graph, Who } from "../src/memory.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { Memory, Who } from "../src/memory.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
@@ -23,14 +23,14 @@ import { lobbyDeps, tmpDir, WEB } from "./helpers.ts";
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
-function graph(tmp: string, notes = false): Graph {
+function graph(tmp: string, notes = false): Memory {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  return new Graph(path.join(tmp, "memory.db"), repo, notes ? path.join(tmp, "notes") : null);
+  return new Memory(path.join(tmp, "memory.db"), repo, notes ? path.join(tmp, "notes") : null);
 }
 
-function linted(tmp: string): Graph {
+function linted(tmp: string): Memory {
   const g = graph(tmp, true);
   const h = new Who("human", { chat: "web:1" });
   g.agents.remember(DEV, {
@@ -51,7 +51,7 @@ function linted(tmp: string): Graph {
   db.prepare("UPDATE fact SET used_at = ? WHERE id = 6").run(Date.now() / 1000 - 31 * 86400);
   db.close();
   say("Staging is slow on Mondays", "project", "staging"); // 7
-  const who = new Who("software-engineer", { feature: A, task: "api", pending: true });
+  const who = new Who("software-engineer", { feature: A, task: "api", gated: true });
   g.agents.remember(DEV, {
     text: "Cache lives in Redis",
     kind: "project",
@@ -85,12 +85,12 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
     store,
     new FakeBrain(),
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     { ...lobbyDeps(), memory: g },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
-  const changes = new Changes(":memory:", tmp, tmp, new FakeHumanChannel());
+  const changes = new Changes(":memory:", tmp, tmp, new FakeHumans());
   const retro = new Retro(
     orch,
     new FakeBrain(
@@ -112,12 +112,12 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
   assert.ok(out.includes("the human chose to add this check: run ruff (problem: lint drift)"));
 });
 
-function memoryRoutine(tmp: string, brain: FakeBrain, g: Graph) {
+function memoryRoutine(tmp: string, brain: FakeBrain, g: Memory) {
   const orch = new Orchestrator(
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     { ...lobbyDeps(), memory: g },
   );

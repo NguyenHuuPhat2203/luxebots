@@ -1,5 +1,5 @@
 import { fmtDur } from "../blocks.ts";
-import { slipId } from "../asks.ts";
+import { slipId } from "../slips.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
 import type { ChannelMsg } from "../../../src/wire.ts";
 import type { Trace } from "../types.ts";
@@ -123,15 +123,15 @@ export class Director {
         // one figure holds one paper: a second slip for the same role waits behind it
         if (!this.open.some((g) => g.role === role))
           out.push({ fig: role, role, sub: false, action: { kind: "gate" } });
-        this.open.push({ fid: m.feature_id, slip, role });
+        this.open.push({ fid: m.channel, slip, role });
         this.settle(role, now, out);
       } else if (m.type === "decision") {
         const g = this.open.find((o) => o.slip === slipId(m));
         if (g) this.close(g, m.approved, out, now);
       } else if (m.type === "state") {
-        if (m.state === "halted") this.closeAll(m.feature_id, out, now); // nobody can decide its gates now
-      } else if (m.type === "reset") this.closeAll(m.feature_id, out, now);
-      else if (m.type === "turn" && !m.running) this.endTurn(m.feature_id, out);
+        if (m.state === "halted" || m.state === "declined") this.closeAll(m.channel, out, now); // nobody can decide its gates now
+      } else if (m.type === "reset") this.closeAll(m.channel, out, now);
+      else if (m.type === "turn" && !m.running) this.endTurn(m.channel, out);
     }
     return out;
   }
@@ -273,11 +273,11 @@ export class Director {
     if (m.kind === "task") {
       if (!m.call || !this.calls.has(m.call)) return;
       const state = subagentState(m);
-      if (state !== "running") this.leave(m.call, state === "failed", out);
+      if (state !== "running") this.leave(m.call, state !== "done", out);
       else if (m.text) {
         // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
         const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
-        f.chat = m.feature_id;
+        f.chat = m.channel;
         f.progress = m.text;
         out.push({
           fig: `sub:${m.call}`,
@@ -299,7 +299,7 @@ export class Director {
 
     // a trace is activity: sit back down, drop what the last turn left on the figure
     const f = this.fig(fig, role, sub);
-    f.chat = m.feature_id;
+    f.chat = m.channel;
     f.last = now;
     if (f.idle) {
       f.idle = false;
@@ -328,7 +328,7 @@ export class Director {
           tool,
           text: short(m.text),
           at: now,
-          fid: m.feature_id,
+          fid: m.channel,
         });
         if (tool === "Agent" && m.call) {
           const name = agentName(m);

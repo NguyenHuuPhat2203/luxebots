@@ -19,20 +19,20 @@ import { Browser, BrowserError, NOTE } from "../browser.ts";
 import * as checks from "../checks.ts";
 import { errorText, fixed, type Json, pyG, ValueError } from "../compat.ts";
 import {
+  type AgentTask,
   CODER_ROLES,
-  newTask,
+  newAgentTask,
   Plan,
   planToDict,
   type Report,
   Role,
   type Spec,
-  type Task,
   type Toolkit,
   type TraceEvent,
 } from "../domain.ts";
 import { type CheckResult, checksFileIn, signals } from "../flow.ts";
 import { projectDir } from "../home.ts";
-import { type Graph, Who } from "../memory.ts";
+import { type Memory, Who } from "../memory.ts";
 import { memoryTools } from "../memory_tools.ts";
 import { mapOf } from "../repo.ts";
 import type { Roster } from "../roster.ts";
@@ -43,7 +43,6 @@ import type { RateLimit } from "../wire.ts";
 import { criterionLine } from "./slips.ts";
 import {
   By,
-  type Change,
   type Event,
   EventKind,
   type Feature,
@@ -52,6 +51,7 @@ import {
   type Review,
   RunAgent,
   type RunRecord,
+  type TaskChange,
   taskFiles,
 } from "./state.ts";
 import type { Links } from "./store.ts";
@@ -96,11 +96,11 @@ function marks(
   declared: checks.Checks | ValueError,
   files: string[],
   kept: Undo | null,
-): Pick<Change, "held" | "hints"> {
+): Pick<TaskChange, "held" | "hints"> {
   let { held, hints } = kept ? signals(kept.diffs()) : { held: [], hints: [] };
   // a broken file is on the slip already, as checks
-  if (!(declared instanceof ValueError)) held = [...declared.change_gate.held(files), ...held];
-  const out: Pick<Change, "held" | "hints"> = {};
+  if (!(declared instanceof ValueError)) held = [...declared.hold_rules.held(files), ...held];
+  const out: Pick<TaskChange, "held" | "hints"> = {};
   if (held.length > 0) out.held = held;
   if (hints.length > 0) out.hints = hints;
   return out;
@@ -108,7 +108,7 @@ function marks(
 
 /** What `brief` prepares for an agent job: the task as told, what the harness keeps, whether it resumes. */
 interface Brief {
-  readonly task: Task;
+  readonly task: AgentTask;
   /** a coder's files as they were before the task (null: no undo for this run) */
   readonly kept: Undo | null;
   /** the agent has a session to resume */
@@ -147,7 +147,7 @@ export interface RunnerDeps {
   roster: Roster;
   settings: Settings;
   /** null: the agents remember nothing */
-  memory: Graph | null;
+  memory: Memory | null;
   /** the editor chat a feature's agents use the tools of */
   links: Links;
   repos: Partial<Record<Role, string>>;
@@ -155,7 +155,7 @@ export interface RunnerDeps {
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots: string | null;
   /** Company server: neither the repo nor its app is on this machine. */
-  pinned: boolean;
+  remote: boolean;
   notify: (feature_id: string, text: string) => Promise<void>;
   /** a declared check of a feature's change says how it goes; default: nobody hears */
   job?: (feature_id: string, job: checks.JobUpdate) => void;
@@ -173,12 +173,12 @@ export class AgentRunner {
   private readonly sessions: SessionStore;
   private readonly roster: Roster;
   private readonly settings: Settings;
-  private readonly memory: Graph | null;
+  private readonly memory: Memory | null;
   private readonly links: Links;
   private readonly repos: Partial<Record<Role, string>>;
   private readonly limits: Limits;
   private readonly shots: string | null;
-  private readonly pinned: boolean;
+  private readonly remote: boolean;
   private readonly notify: RunnerDeps["notify"];
   private readonly job: RunnerDeps["job"];
   private readonly feature: RunnerDeps["feature"];
@@ -203,7 +203,7 @@ export class AgentRunner {
     this.repos = deps.repos;
     this.limits = deps.limits;
     this.shots = deps.shots;
-    this.pinned = deps.pinned;
+    this.remote = deps.remote;
     this.notify = deps.notify;
     this.job = deps.job;
     this.feature = deps.feature;
@@ -273,12 +273,12 @@ export class AgentRunner {
   }
 
   /** Model precedence: /settings override for the role > the feature's pick. */
-  private task(feature_id: string, instruction: string, role: Role): Task {
+  private task(feature_id: string, instruction: string, role: Role): AgentTask {
     const f = this.feature(feature_id);
     const o = this.settings.role(role);
     const cwd = this.repos[role] ?? process.cwd();
-    return newTask({
-      feature_id,
+    return newAgentTask({
+      channel: feature_id,
       instruction,
       cwd,
       model: o.model || f.model,
@@ -324,7 +324,7 @@ export class AgentRunner {
     const who = new Who(role, {
       feature: feature_id,
       task: task_id,
-      pending: true,
+      gated: true,
       heard: () => this.heard(feature_id),
     });
     const remembering = this.memory
@@ -334,7 +334,7 @@ export class AgentRunner {
       name,
       prompt,
       kit,
-      subagents: role === Role.TECH_LEAD ? this.roster.team() : undefined,
+      subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],
       beforeWrite: extra.beforeWrite,
@@ -346,7 +346,7 @@ export class AgentRunner {
    * server: neither the repo nor its app is on this machine.
    */
   private stage(role: Role, repo: string): checks.Staging | null {
-    if (role !== Role.QUALITY_ASSURANCE || this.pinned || this.shots === null) return null;
+    if (role !== Role.QUALITY_ASSURANCE || this.remote || this.shots === null) return null;
     const declared = declaredIn(repo);
     return declared instanceof ValueError ? null : declared.staging;
   }
@@ -388,7 +388,7 @@ export class AgentRunner {
       stage: checks.Staging;
       shots: string;
     },
-    task: Task,
+    task: AgentTask,
     trace: (ev: TraceEvent) => void,
     signal: AbortSignal,
   ): Promise<Omit<Ran, "start"> | null> {
@@ -449,7 +449,7 @@ export class AgentRunner {
     const { role, instruction, task_id, undo } = action;
     let task = this.task(feature_id, instruction, role);
     let kept: Undo | null = null;
-    if (CODER_ROLES.has(role) && task_id && !this.pinned) {
+    if (CODER_ROLES.has(role) && task_id && !this.remote) {
       kept = new Undo(path.join(projectDir(task.cwd), "undo", feature_id, task_id), task.cwd);
       if (undo) {
         const told = await this.putBack(feature_id, task_id, kept);
@@ -457,7 +457,7 @@ export class AgentRunner {
       }
     }
     const resumed = this.sessions.get(feature_id, role) !== null;
-    if (!resumed && this.repos[role] !== undefined && !this.pinned) {
+    if (!resumed && this.repos[role] !== undefined && !this.remote) {
       // A first turn gets the repo's files listed: one map instead of each agent
       // listing folders with tools (kept while the files stay the same).
       const files = await mapOf(task.cwd);
@@ -500,7 +500,7 @@ export class AgentRunner {
     const { output, cost, shots } = ran;
     const run = await this.runRecord(feature_id, ran, task, brief.resumed);
     const extra: { run: RunRecord; auto?: boolean } = { run };
-    let out: Change | Review | Spec | Json;
+    let out: TaskChange | Review | Spec | Json;
     if (output instanceof Plan) {
       out = planToDict(output); // the plan is a class, the other outputs are plain objects
     } else if ("verified" in output) {
@@ -562,7 +562,7 @@ export class AgentRunner {
   private async runRecord(
     feature_id: string,
     ran: Ran,
-    task: Task,
+    task: AgentTask,
     resumed: boolean,
   ): Promise<RunRecord> {
     const a = ran.agent;

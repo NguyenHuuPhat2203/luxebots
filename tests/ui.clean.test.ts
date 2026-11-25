@@ -12,12 +12,12 @@ import { resolveReal } from "../src/compat.ts";
 import { ALIASES, type BrainRequest, newBrainResult } from "../src/domain.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import type { ChatBridge } from "../src/ui/chat_bridge.ts";
-import { answered, asPicked, gateQuestion } from "../src/ui/editor_gates.ts";
 import { images } from "../src/ui/editor_messages.ts";
+import { answered, asPicked, slipQuestion } from "../src/ui/editor_picker.ts";
 import { Bridge, type EditorTools, toolkit } from "../src/ui/editor_tools.ts";
-import type { AskMsg } from "../src/wire.ts";
+import type { SlipMsg } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir, withEnv } from "./helpers.ts";
 
 const ROUTE = {
@@ -85,7 +85,7 @@ test("test_a_body_that_is_not_a_json_object_is_a_400_and_runs_nothing", async ()
       ["POST", "/api/project"],
       ["POST", "/api/session"],
       ["PUT", "/api/memory/notes.md"],
-      ["POST", "/api/features/abc/decide"],
+      ["POST", "/api/slips/answer"],
       ["POST", "/api/account"],
     ];
     for (const [method, route] of routes) {
@@ -365,7 +365,7 @@ test("test_a_file_the_editor_writes_for_the_developer_is_in_its_change_and_a_rej
     path.join(dir, "events.db"),
     path.join(dir, "state"),
     repo,
-    new FakeHumanChannel(),
+    new FakeHumans(),
   );
   const bridge = new Bridge();
   const kit = toolkit(bridge, OFFERED.map(fn), "wrap");
@@ -476,10 +476,10 @@ test("test_a_hand_edited_plan_whose_tasks_is_null_is_a_400_not_a_crash", async (
       { tasks: [files] },
       {},
     ]) {
-      const r = await fetch(`${server.url}/api/features/abc/decide`, {
+      const r = await fetch(`${server.url}/api/slips/answer`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ gate: "plan", approved: true, output }),
+        body: JSON.stringify({ channel: "abc", key: "gate:plan:", approved: true, output }),
       });
       assert.equal(r.status, 400, JSON.stringify(output));
       const error = ((await r.json()) as { error: string }).error;
@@ -502,10 +502,10 @@ test("test_a_hand_edited_spec_of_the_wrong_type_is_a_400_not_a_poisoned_log", as
       { questions: [{ question: "q", options: ["a", "b"], recommended: 5 }] },
       { questions: [{ question: "q", options: [1], recommended: 0 }] },
     ]) {
-      const r = await fetch(`${server.url}/api/features/abc/decide`, {
+      const r = await fetch(`${server.url}/api/slips/answer`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ gate: "spec", approved: true, output }),
+        body: JSON.stringify({ channel: "abc", key: "gate:spec:", approved: true, output }),
       });
       assert.equal(r.status, 400, JSON.stringify(output));
       const error = ((await r.json()) as { error: string }).error;
@@ -521,10 +521,10 @@ test("test_an_output_that_is_not_an_object_is_a_400_at_any_gate", async () => {
   try {
     for (const gate of ["spec", "plan", "change"]) {
       for (const output of [[], [1], "x", 7, true]) {
-        const r = await fetch(`${server.url}/api/features/abc/decide`, {
+        const r = await fetch(`${server.url}/api/slips/answer`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ gate, approved: true, output }),
+          body: JSON.stringify({ channel: "abc", key: `gate:${gate}:`, approved: true, output }),
         });
         assert.equal(r.status, 400, `${gate} ${JSON.stringify(output)}`);
         const error = ((await r.json()) as { error: string }).error;
@@ -536,11 +536,11 @@ test("test_an_output_that_is_not_an_object_is_a_400_at_any_gate", async () => {
   }
 });
 
-const SPEC_SLIP: AskMsg = {
+const SPEC_SLIP: SlipMsg = {
   type: "ask",
   kind: "gate",
-  key: "spec:",
-  feature_id: "f1",
+  key: "gate:spec:",
+  channel: "f1",
   gate: "spec",
   text: "slip",
   task_id: null,
@@ -555,7 +555,7 @@ const SPEC_SLIP: AskMsg = {
 const picker = (answers: unknown) => JSON.stringify({ answers });
 
 test("test_the_picker_gets_the_spec_questions_with_the_recommended_option_and_then_the_gate", () => {
-  const { questions } = gateQuestion(SPEC_SLIP);
+  const { questions } = slipQuestion(SPEC_SLIP);
   assert.deepEqual(
     questions.map((q) => q.header),
     ["f1 · Q1", "f1 · Q2", "f1 · spec"],
@@ -567,12 +567,12 @@ test("test_the_picker_gets_the_spec_questions_with_the_recommended_option_and_th
   assert.deepEqual(questions[2].options, [{ label: "Approve" }, { label: "Reject" }]);
   assert.equal(questions[2].allowFreeformInput, false);
   // a gate that is not the spec's asks no question of the spec's; a slip with no spec asks none
-  assert.equal(gateQuestion({ ...SPEC_SLIP, gate: "plan" }).questions.length, 1);
-  assert.equal(gateQuestion({ ...SPEC_SLIP, data: null }).questions.length, 1);
-  const rejecting = gateQuestion({ ...SPEC_SLIP, rejecting: true }).questions;
+  assert.equal(slipQuestion({ ...SPEC_SLIP, gate: "plan" }).questions.length, 1);
+  assert.equal(slipQuestion({ ...SPEC_SLIP, data: null }).questions.length, 1);
+  const rejecting = slipQuestion({ ...SPEC_SLIP, rejecting: true }).questions;
   assert.deepEqual(
     rejecting.map((q) => q.header),
-    ["f1 · what to change"],
+    ["f1 · spec · what to change"],
   );
 });
 
@@ -584,7 +584,7 @@ test("test_the_pickers_reply_reads_as_a_choice_a_reason_and_answers_or_as_nothin
   assert.equal(asPicked(gate(["Reject", "Approve"], ""), SPEC_SLIP)?.choice, null); // two picks decide nothing
   assert.equal(asPicked(gate([], "go ahead"), SPEC_SLIP)?.choice, null); // free text is the auto-reply
   assert.equal(asPicked(gate([], "  go ahead \n"), SPEC_SLIP)?.why, "go ahead");
-  const why = picker({ "f1 · what to change": { selected: [], freeText: " fewer tests " } });
+  const why = picker({ "f1 · spec · what to change": { selected: [], freeText: " fewer tests " } });
   assert.equal(asPicked(why, { ...SPEC_SLIP, rejecting: true })?.why, "fewer tests");
   assert.equal(asPicked(why, SPEC_SLIP), null); // the rejection's reply is not the gate's
   for (const bad of [

@@ -79,7 +79,7 @@
   {
     "read_only": false,
     "name": "forget",
-    "description": "Mark a fact as no longer true, with why (and the fact that replaces it, if any). Nothing is deleted: the history stays.",
+    "description": "Mark a fact as no longer true, with why (and the fact that replaces it, if any). A fact the team kept is retired, never deleted: the history stays. A fact of yours that was not approved yet is dropped.",
     "schema": {
       "type": "object",
       "properties": {

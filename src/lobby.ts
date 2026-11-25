@@ -26,8 +26,9 @@ import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import type { Changes } from "./changes.ts";
 import * as checks from "./checks.ts";
-import { errorText, ValueError } from "./compat.ts";
+import { errorText } from "./compat.ts";
 import {
+  type AgentTask,
   ALIASES,
   type BrainRequest,
   DEFAULT_EFFORT,
@@ -35,18 +36,17 @@ import {
   type Effort,
   type HarnessTool,
   type Image,
-  newTask,
+  newAgentTask,
   Role,
   type Subagent,
-  type Task,
   type Toolkit,
   type TraceEvent,
 } from "./domain.ts";
-import { checksFileIn, text as checksText } from "./flow.ts";
+import type { CheckResult } from "./flow.ts";
 import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "./inbox.ts";
-import { type Graph, Who } from "./memory.ts";
+import { type Memory, Who } from "./memory.ts";
 import { memoryTools } from "./memory_tools.ts";
-import type { HumanChannel } from "./orchestrator/ports.ts";
+import type { Humans } from "./orchestrator/ports.ts";
 import type { Orchestrator } from "./orchestrator/service.ts";
 import { isOpen, waitingGate } from "./orchestrator/state.ts";
 import { fingerprint } from "./repo.ts";
@@ -54,7 +54,8 @@ import { IT, type Roster } from "./roster.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { Settings } from "./settings.ts";
 import { Steering, type Unread } from "./steering.ts";
-import type { AskMsg } from "./wire.ts";
+import { turnChecks } from "./turn_checks.ts";
+import type { SlipMsg } from "./wire.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
@@ -63,27 +64,7 @@ export const ASK_ONLY =
 /** What a developer's turn asks before it may stop (the repo's checks), or null. */
 type BeforeStop = BrainRequest["before_stop"];
 
-/**
- * A developer's turn whose change fails the repo's checks goes back to it this many times
- * before it may end red (a flow's coder: `Limits.max_check_rounds`).
- */
-const CHECK_ROUNDS = 3;
-
 const RANK = { done: 0, stopped: 1, failed: 2 } as const;
-
-const red = (n: number): string =>
-  `The repo's checks fail after your change (round ${n} of ${CHECK_ROUNDS}). Fix the code so they` +
-  " pass; do not weaken, skip or delete a check.\n";
-
-/**
- * What differs between two runs of the same failure: how long it took, an object's address.
- * `\b` and `\d` of Python are Unicode-aware (R12).
- */
-const WORD = "[\\p{L}\\p{N}_]";
-const NOISE = new RegExp(
-  `(?<!${WORD})\\p{Nd}+(\\.\\p{Nd}+)?\\s?(ms|s|sec|seconds?)(?!${WORD})|(?<!${WORD})0x[0-9a-fA-F]+(?!${WORD})`,
-  "gu",
-);
 
 type Hear = (chat: string, role: string, ev: TraceEvent) => void;
 
@@ -92,14 +73,14 @@ export interface SayOptions {
   model?: string | null;
   effort?: Effort | null;
   kit?: Toolkit | null;
-  context?: string;
+  editorContext?: string;
   images?: readonly Image[];
   /** a follow-up: it waits for the chat's running turn, so the tool calls that wait for a human stay up */
-  follow?: boolean;
+  followUp?: boolean;
 }
 
-/** A human's answer to a slip of a chat, as the answer funnel (`ui/asks.ts`) hands it over. */
-export interface Answer {
+/** A human's answer to a slip of a chat, as the answer funnel (`ui/slips.ts`) hands it over. */
+export interface ChatSlipAnswer {
   approved: boolean;
   /** what to change (a Reject), or why a tool call is denied */
   reason: string;
@@ -110,13 +91,14 @@ export interface Answer {
 }
 
 /** One message of a chat with the picks it came with. */
-interface Turn {
+interface Said {
   text: string;
   chat: string;
   model: string | null;
   effort: Effort | null;
   kit: Toolkit | null;
-  context: string;
+  /** what the editor sent with it (open file, selection, attachments): for the developer, not the router */
+  editorContext: string;
   images: readonly Image[];
 }
 
@@ -125,7 +107,7 @@ type Destination<D> = "ask_only" | "decide" | { desk: D } | "department" | "star
 
 /**
  * Where the router's `route` sends a message. Pure: `desk` = the inbox's agent when a mailbox is
- * chosen (or null), `readonly` = ask mode, `pinned` = a company server, `flows` = the feature
+ * chosen (or null), `readonly` = ask mode, `remote` = a company server, `flows` = the feature
  * flow is on (off: `start` and `decide` go to the developer). Ask mode (or a company
  * server's web chat) lends nothing to work with: no new feature, and no answer that would move
  * a feature onto this chat's tools.
@@ -134,11 +116,11 @@ export function classify<D>(
   route: Route,
   desk: D | null,
   readonly: boolean,
-  pinned: boolean,
+  remote: boolean,
   flows: boolean,
 ): Destination<D> {
   const flow = flows && (route.department === IT || route.flow === "decide") ? route.flow : "none";
-  if (flow !== "none" && readonly && (flow === "start" || !pinned)) return "ask_only";
+  if (flow !== "none" && readonly && (flow === "start" || !remote)) return "ask_only";
   if (flow === "decide") return "decide";
   if (route.department === DESK && desk !== null) return { desk };
   if (route.department !== IT) return "department";
@@ -151,7 +133,7 @@ interface LobbyOptions {
   /** the custom departments */
   roster: Roster;
   /** null: the developer remembers nothing */
-  memory: Graph | null;
+  memory: Memory | null;
   cwd?: string | null;
   onTrace?: Hear | null;
   /** The human's words in a chat (a `said` fact quotes them). */
@@ -170,18 +152,18 @@ export class Lobby {
   private readonly orch: Orchestrator;
   private readonly brain: Brain;
   private readonly sessions: SessionStore;
-  private readonly human: HumanChannel;
+  private readonly human: Humans;
   private readonly background: Background;
   private readonly cwd: string;
   private readonly onTrace: Hear | null;
   private readonly said: ((chat: string) => string) | null;
   private readonly settings: Settings;
   private readonly roster: Roster;
-  private readonly memory: Graph | null;
+  private readonly memory: Memory | null;
   /** Mail questions go to the inbox's agent (null: this install has none). */
   private readonly desk: Desk | null;
   /** A chat's turns share its sessions: the next one waits; other chats run alongside. */
-  private readonly turns = new Map<string, Lock>();
+  private readonly locks = new Map<string, Lock>();
   /** The changes the developer's turns leave (null: this lobby keeps none). */
   private readonly changes: Changes | null;
   /** The tool calls the chat's developer waits to make, and what the chat approved for itself. */
@@ -204,7 +186,7 @@ export class Lobby {
     orch: Orchestrator,
     brain: Brain,
     sessions: SessionStore,
-    human: HumanChannel,
+    human: Humans,
     background: Background,
     opts: LobbyOptions,
   ) {
@@ -228,14 +210,22 @@ export class Lobby {
 
   /**
    * `model`/`effort` = the human's explicit pick; null lets the router decide.
-   * Editor turns add `kit` (its tools), `context` (open file, selection, attachments:
+   * Editor turns add `kit` (its tools), `editorContext` (open file, selection, attachments:
    * for the developer, not the router) and `images`. Returns the turn's handle: done when
    * every visible line of this turn is out; aborting it stops the agent (Stop).
    */
   say(text: string, opts: SayOptions = {}): Handle<void> {
-    const { chat = "", model = null, effort = null, kit = null, context = "", images = [] } = opts;
-    const t: Turn = { text, chat, model, effort, kit, context, images };
-    if (!opts.follow) this.denyWaiting(chat, text);
+    const { chat = "", model = null, effort = null, kit = null, images = [] } = opts;
+    const t: Said = {
+      text,
+      chat,
+      model,
+      effort,
+      kit,
+      editorContext: opts.editorContext ?? "",
+      images,
+    };
+    if (!opts.followUp) this.denyWaiting(chat, text);
     return this.track(chat, () =>
       this.background.spawn((signal) => this.alone(chat, (s) => this.turn(t, s), signal)),
     );
@@ -317,8 +307,8 @@ export class Lobby {
     const { chat = "", kit = null } = opts;
     const turn = async (signal: AbortSignal): Promise<void> => {
       const o = this.settings.role(String(Role.SOFTWARE_ENGINEER));
-      const task = newTask({
-        feature_id: chat,
+      const task = newAgentTask({
+        channel: chat,
         instruction: text,
         cwd: this.cwd,
         model: o.model || DEFAULT_MODEL,
@@ -366,8 +356,8 @@ export class Lobby {
   }
 
   /** The slips waiting in the lobby's chats: the developer's changes and the tool calls it waits to make. */
-  asks(): AskMsg[] {
-    return [...(this.changes?.asks() ?? []), ...this.approvals.asks()];
+  slips(): SlipMsg[] {
+    return [...(this.changes?.slips() ?? []), ...this.approvals.slips()];
   }
 
   /** What `key` names in `chat`: the change it has up, a tool call (`tool:`), or null when no slip is up. */
@@ -386,7 +376,7 @@ export class Lobby {
    * happened, or null when no such slip is up. A change kept or sent back; a sent-back one
    * asks the developer to do it again, in a turn of its own (with `kit`, the chat's tools).
    */
-  answerSlip(chat: string, key: string, a: Answer): string | null {
+  answerSlip(chat: string, key: string, a: ChatSlipAnswer): string | null {
     if (key.startsWith("tool:")) return this.approvals.answer(chat, key, a);
     const done = this.changes?.answer(chat, key, a.approved, a.reason) ?? null;
     if (done === null) return null;
@@ -404,10 +394,10 @@ export class Lobby {
     turn: (signal: AbortSignal) => Promise<void>,
     signal: AbortSignal,
   ): Promise<void> {
-    let lock = this.turns.get(chat);
+    let lock = this.locks.get(chat);
     if (lock === undefined) {
       lock = new Lock();
-      this.turns.set(chat, lock);
+      this.locks.set(chat, lock);
     }
     const started = Promise.withResolvers<void>();
     const run = lock.run(async () => {
@@ -427,13 +417,13 @@ export class Lobby {
     }
   }
 
-  private async turn(t: Turn, signal: AbortSignal): Promise<void> {
+  private async turn(t: Said, signal: AbortSignal): Promise<void> {
     const { text, chat, model, effort, kit } = t;
     const desk = this.desk?.ready() ? this.desk : null;
     // the desk's task: the router's model and effort unless the human picked one
-    const deskTask = (base: { model: string; effort: Effort }): Task => ({
-      ...newTask({
-        feature_id: chat,
+    const deskTask = (base: { model: string; effort: Effort }): AgentTask => ({
+      ...newAgentTask({
+        channel: chat,
         instruction: text,
         cwd: this.cwd,
         images: t.images,
@@ -446,19 +436,19 @@ export class Lobby {
       await this.mail(desk, deskTask({ model: ALIASES.haiku, effort: "low" }), signal);
       return;
     }
-    const flows = this.settings.flows();
+    const flows = this.settings.flowsOn();
     const [waiting, open] = this.gates(chat, flows);
     const route = await this.route(text, chat, waiting, open, desk !== null, signal);
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
-    const task = newTask({
-      feature_id: chat,
-      instruction: t.context !== "" ? `${text}\n\n${t.context}` : text,
+    const task = newAgentTask({
+      channel: chat,
+      instruction: t.editorContext !== "" ? `${text}\n\n${t.editorContext}` : text,
       cwd: this.cwd,
       model: o.model || model || route.model,
       effort: o.effort || effort || route.effort,
       images: t.images,
     });
-    const dest = classify(route, desk, kit?.readonly ?? false, this.orch.pinned, flows);
+    const dest = classify(route, desk, kit?.readonly ?? false, this.orch.remote, flows);
     if (typeof dest === "object") {
       await this.mail(dest.desk, deskTask({ model: route.model, effort: route.effort }), signal);
       return;
@@ -495,12 +485,12 @@ export class Lobby {
 
   /** The developer's memory: its tools, and the task with what the memory recalls for it. */
   private remembering(
-    task: Task,
+    task: AgentTask,
     kit: Toolkit | null,
-  ): { functions: readonly HarnessTool[]; task: Task } {
+  ): { functions: readonly HarnessTool[]; task: AgentTask } {
     const g = this.memory;
     if (!g) return { functions: [], task };
-    const chat = task.feature_id;
+    const chat = task.channel;
     const said = this.said;
     const words = task.instruction;
     const who = new Who("developer", { chat, heard: () => (said ? said(chat) : words) });
@@ -512,13 +502,25 @@ export class Lobby {
   }
 
   /**
-   * The repo's checks, as the developer's `before_stop`; none when the repo has no checks file.
-   * Whatever the file holds when the turn ends is what counts: a turn that adds the first
-   * command, breaks the file or edits it is told so in the chat by `checker`.
+   * The repo's checks, as the developer's `before_stop` (`turn_checks.ts`); none when the repo
+   * has no checks file. Whatever the file holds when the turn ends is what counts: a turn that
+   * adds the first command, breaks the file or edits it is told so in the chat.
    */
-  private async gate(task: Task, chat: string, signal: AbortSignal): Promise<BeforeStop> {
+  private async checksAtStop(
+    task: AgentTask,
+    chat: string,
+    signal: AbortSignal,
+  ): Promise<BeforeStop> {
     if (checks.fileOf(task.cwd) === null) return null;
-    return this.checker(task.cwd, chat, await fingerprint(task.cwd), signal);
+    const start = await fingerprint(task.cwd);
+    const host = {
+      notify: (text: string) => this.human.notify(chat, text),
+      run: (declared: checks.Checks, s?: AbortSignal) =>
+        this.orch.runChecks(task.cwd, declared, s, (j) => this.human.job(chat, j)),
+      files: () => this.changes?.files(chat) ?? [],
+      checked: (results: CheckResult[]) => this.changes?.checked(chat, results),
+    };
+    return turnChecks(task.cwd, start, host, signal);
   }
 
   /**
@@ -526,8 +528,12 @@ export class Lobby {
    * the turn ends with the rule of the change gate, which passes it on its own or puts a slip
    * to a human. The developer never waits for the slip.
    */
-  private async developerTurn(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
-    const chat = task.feature_id;
+  private async developerTurn(
+    task: AgentTask,
+    kit: Toolkit | null,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const chat = task.channel;
     this.changes?.begin(chat);
     let ended: "done" | "stopped" | "failed" = "done";
     try {
@@ -541,19 +547,17 @@ export class Lobby {
     }
   }
 
-  private async work(task: Task, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
+  private async work(task: AgentTask, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
     const on = this.onTrace;
-    const trace = on
-      ? (ev: TraceEvent) => on(task.feature_id, Role.SOFTWARE_ENGINEER, ev)
-      : undefined;
-    const chat = task.feature_id;
+    const trace = on ? (ev: TraceEvent) => on(task.channel, Role.SOFTWARE_ENGINEER, ev) : undefined;
+    const chat = task.channel;
     const changes = this.changes;
     const remembered = this.remembering(task, kit);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = this.steering.listen(chat);
     try {
-      const beforeStop = await this.gate(task, chat, signal);
+      const beforeStop = await this.checksAtStop(task, chat, signal);
       // Its own tools only: an editor's file tools write `.claude/` themselves (and show
       // the human the diff); a chat that lends none cannot write at all.
       const g = this.memory;
@@ -565,7 +569,7 @@ export class Lobby {
         subagents: CREW.map((s) => this.ownModel(s)),
         cacheTtl: this.settings.cacheTtl(),
         functions: remembered.functions,
-        followUps: (s) => heard.next(s),
+        steers: (s) => heard.next(s),
         onDelivered: (id) => heard.delivered(id),
         beforeStop,
         beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
@@ -590,13 +594,13 @@ export class Lobby {
       // this one, so an editor's response carries it and it keeps the chat's tools. They
       // are that turn's `pending` until its model has read them, so a Stop in between
       // gives them back (`unread`).
-      const again: Turn = {
+      const again: Said = {
         text: left.map((f) => f.text).join("\n\n"),
         chat,
         model: null,
         effort: null,
         kit,
-        context: "",
+        editorContext: "",
         images: left.flatMap((f) => f.images),
       };
       try {
@@ -605,75 +609,6 @@ export class Lobby {
         this.steering.settle(chat, left, signal.aborted);
       }
     }
-  }
-
-  /**
-   * The developer's `before_stop`: once its turn changed the repo (its git
-   * fingerprint moved from `start`; outside git: a file tool wrote), the repo's declared
-   * checks run. Red sends it back with their output, `CHECK_ROUNDS` times or until the
-   * same failure comes twice; how it ended is said in the chat. None runs while the chat's
-   * open change edits the checks file (a human reads a command before it runs, as at a
-   * feature's change gate), nor when the file does not load: the chat is told why, once.
-   */
-  private checker(
-    cwd: string,
-    chat: string,
-    start: string | null,
-    signal?: AbortSignal,
-  ): (edited: boolean) => Promise<string | null> {
-    let rounds = 0;
-    let last = "";
-    let seen = start;
-    let passed = false;
-    let told = ""; // why the checks did not run, as last said: said once
-    const skip = async (why: string): Promise<null> => {
-      if (why !== told) await this.human.notify(chat, `checks not run: ${why}`);
-      told = why;
-      return null;
-    };
-
-    return async (edited) => {
-      const now = await fingerprint(cwd);
-      const changed = now !== null ? now !== seen : edited && !passed;
-      if (!changed) return null;
-      const own = checksFileIn(this.changes?.files(chat) ?? []);
-      if (own !== null) {
-        return skip(`this change edits ${own}; once it is approved, the next change runs them`);
-      }
-      let declared: checks.Checks;
-      try {
-        declared = checks.load(cwd);
-      } catch (e) {
-        if (!(e instanceof ValueError)) throw e;
-        return skip(e.message); // the human's to fix: not this turn's, in passing
-      }
-      if (declared.commands.size === 0) return null;
-      const results = await this.orch.runChecks(cwd, declared, signal, (j) =>
-        this.human.job(chat, j),
-      );
-      this.changes?.checked(chat, results);
-      const failed = results.filter((c) => c.ok === false).map((c) => c.name);
-      if (failed.length === 0) {
-        seen = now;
-        passed = true;
-        const ran = results.filter((c) => c.ok === true).map((c) => c.name);
-        const gone = results.filter((c) => c.ok === null).map((c) => c.name);
-        let said = `checks passed: ${ran.join(", ") || "-"}`;
-        said += gone.length > 0 ? `; not run: ${gone.join(", ")}` : "";
-        await this.human.notify(chat, said);
-        return null;
-      }
-      const out = checksText(results.filter((c) => c.ok === false));
-      rounds += 1;
-      const same = out.replace(NOISE, "#") === last.replace(NOISE, "#");
-      if (same || rounds > CHECK_ROUNDS) {
-        const why = same ? "the same failure twice" : `after ${CHECK_ROUNDS} rounds`;
-        await this.human.notify(chat, `checks still failing (${why}): ${failed.join(", ")}`);
-        return null;
-      }
-      last = out;
-      return red(rounds) + out;
-    };
   }
 
   /**
@@ -721,8 +656,8 @@ export class Lobby {
     if (text.trim() === "")
       return newRoute({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT }); // images only: nothing to route
     const o = this.settings.role(String(Role.ROUTER));
-    const task = newTask({
-      feature_id: "",
+    const task = newAgentTask({
+      channel: "",
       instruction: text,
       cwd: this.cwd,
       model: o.model || ALIASES.haiku,
@@ -787,11 +722,11 @@ export class Lobby {
   }
 
   /** A custom department answers in its own session per chat; no team, no feature. */
-  private async department(name: string, task: Task, signal: AbortSignal): Promise<void> {
+  private async department(name: string, task: AgentTask, signal: AbortSignal): Promise<void> {
     const a = this.roster.department(name);
     if (a === null) {
       // the router only names known departments; the roster changed since
-      await this.human.notify(task.feature_id, `unknown department ${name}`);
+      await this.human.notify(task.channel, `unknown department ${name}`);
       return;
     }
     // built inside the guarded call: a persona that cannot be read is said in the chat
@@ -804,7 +739,7 @@ export class Lobby {
    * The inbox's agent answers about the human's mail, in its own session per chat.
    * It has tools that read mail and nothing else: mail is text from outside the team.
    */
-  private async mail(desk: Desk, task: Task, signal: AbortSignal): Promise<void> {
+  private async mail(desk: Desk, task: AgentTask, signal: AbortSignal): Promise<void> {
     const agent = () =>
       new DeskAgent(this.brain, this.sessions, {
         name: DESK,
@@ -815,28 +750,24 @@ export class Lobby {
   }
 
   /**
-   * What a department and the desk share: `run` answers `task` in the session
-   * `department:<name>[:<chat>]`; a failure is said in the chat, a Stop goes on up.
+   * What a department and the desk share: `run` answers `task` in the chat, in the session
+   * its agent keeps there (`department:<name>`); a failure is said in the chat, a Stop goes on up.
    */
   private async answer(
     run: (
-      task: Task,
+      task: AgentTask,
       trace: ((ev: TraceEvent) => void) | undefined,
       signal: AbortSignal,
     ) => Promise<unknown>,
     name: string,
-    task: Task,
+    task: AgentTask,
     signal: AbortSignal,
   ): Promise<void> {
-    const chat = task.feature_id;
+    const chat = task.channel;
     const on = this.onTrace;
     const trace = on ? (ev: TraceEvent) => on(chat, name, ev) : undefined;
     try {
-      await run(
-        { ...task, feature_id: `department:${name}${chat ? `:${chat}` : ""}` },
-        trace,
-        signal,
-      );
+      await run(task, trace, signal);
     } catch (e) {
       if (isAbort(e)) throw e;
       this.failures.add(signal);
@@ -849,7 +780,7 @@ export class Lobby {
 function picked(
   model: string | null,
   effort: Effort | null,
-): Partial<Pick<Task, "model" | "effort">> {
+): Partial<Pick<AgentTask, "model" | "effort">> {
   const out: { model?: string; effort?: Effort } = {};
   if (model) out.model = model;
   if (effort) out.effort = effort;

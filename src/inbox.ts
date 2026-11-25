@@ -11,7 +11,7 @@
  * changed since last time. Nothing changed = nothing downloaded and no model call. A mailbox
  * that fails is said once per reason and does not stop the other, nor the digest.
  *
- * Sources (`mailbox.ts`): `GraphSource` (Outlook through Microsoft Graph delta query; `GraphAuth`
+ * Sources (`mail_source.ts`): `OutlookSource` (Outlook through Microsoft Graph delta query; `GraphAuth`
  * signs the owner in), `GmailSource` (the Gmail and Calendar APIs; `GoogleAuth` signs the owner
  * in) and `MockSource` (a folder of JSON files standing in for a mailbox until one is
  * connected). At most one mailbox of each kind; the mock stands alone. Mail is untrusted text.
@@ -58,7 +58,7 @@ import {
 } from "./domain.ts";
 import {
   DAY_MS,
-  GraphSource,
+  graphThroughMcp,
   InboxError,
   type Mail,
   type MailSource,
@@ -66,10 +66,10 @@ import {
   type Meeting,
   MOCK_OWNER,
   MockSource,
+  OutlookSource,
   utc,
-  via,
-} from "./mailbox.ts";
-import { KINDS, LABEL, type Mailbox, Mailboxes, type SignIn } from "./mailboxes.ts";
+} from "./mail_source.ts";
+import { KINDS, LABEL, type MailboxConfig, Mailboxes, type SignIn } from "./mailboxes.ts";
 import * as slack from "./slack.ts";
 import type { InboxStatus, MailboxKind } from "./wire.ts";
 
@@ -108,8 +108,8 @@ interface MailRow {
   summary: string | null;
   needs_reply: number;
   story: string;
-  /** the mailbox it came from */
-  box: MailboxKind;
+  /** the mailbox it came from (the `box` column) */
+  kind: MailboxKind;
 }
 
 /**
@@ -181,10 +181,10 @@ class Store {
   }
 
   /** Forgets a mailbox's mails and where its fetch stood; the rest of the state stays. */
-  clearBox(box: MailboxKind): void {
+  clearBox(kind: MailboxKind): void {
     this.tx(() => {
-      this.db.prepare("DELETE FROM mail WHERE box = ?").run(box);
-      this.db.prepare("DELETE FROM state WHERE key = ?").run(`cursor:${box}`);
+      this.db.prepare("DELETE FROM mail WHERE box = ?").run(kind);
+      this.db.prepare("DELETE FROM state WHERE key = ?").run(`cursor:${kind}`);
     });
   }
 
@@ -200,8 +200,8 @@ class Store {
     });
   }
 
-  /** Keeps the mails of `box` it has not seen; returns those. */
-  add(mails: Iterable<Mail>, seen: string, pending: boolean, box: MailboxKind): Mail[] {
+  /** Keeps the mails of `kind` it has not seen; returns those. */
+  add(mails: Iterable<Mail>, seen: string, pending: boolean, kind: MailboxKind): Mail[] {
     const fresh: Mail[] = [];
     this.tx(() => {
       const sql =
@@ -211,7 +211,7 @@ class Store {
       const ins = this.db.prepare(sql);
       for (const m of mails) {
         const r = ins.run(
-          m.id, m.thread, m.subject, m.sender, m.received, m.body, m.to, seen, pending ? 1 : 0, box,
+          m.id, m.thread, m.subject, m.sender, m.received, m.body, m.to, seen, pending ? 1 : 0, kind,
         ); // biome-ignore format: one row of columns
         if (Number(r.changes)) fresh.push(m);
       }
@@ -236,7 +236,7 @@ class Store {
 
   private rows(where: string, ...args: (string | number)[]): MailRow[] {
     return this.query<MailRow>(
-      `SELECT rowid AS n, * FROM mail WHERE ${where} ORDER BY received, id`,
+      `SELECT rowid AS n, *, box AS kind FROM mail WHERE ${where} ORDER BY received, id`,
       ...args,
     );
   }
@@ -271,10 +271,10 @@ class Store {
     return (/^[0-9]+$/.test(n) ? this.rows("rowid = ?", n)[0] : undefined) ?? null;
   }
 
-  /** The conversations stored for `box`. */
-  threads(box: MailboxKind): Set<string> {
+  /** The conversations stored for `kind`. */
+  threads(kind: MailboxKind): Set<string> {
     return new Set(
-      this.query<{ thread: string }>("SELECT DISTINCT thread FROM mail WHERE box = ?", box).map(
+      this.query<{ thread: string }>("SELECT DISTINCT thread FROM mail WHERE box = ?", kind).map(
         (r) => r.thread,
       ),
     );
@@ -282,13 +282,13 @@ class Store {
 
   /** The mails of its conversation that came before it, oldest first. */
   earlier(row: MailRow): MailRow[] {
-    return this.rows("thread = ? AND box = ? AND received < ?", row.thread, row.box, row.received);
+    return this.rows("thread = ? AND box = ? AND received < ?", row.thread, row.kind, row.received);
   }
 }
 
 interface Config {
   /** the mailboxes read: at most one of each kind, and the mock only alone */
-  mailboxes: Partial<Record<MailboxKind, Mailbox>>;
+  mailboxes: Partial<Record<MailboxKind, MailboxConfig>>;
   /** the scheduled fetch */
   on: boolean;
   interval_s: number;
@@ -327,7 +327,7 @@ function newConfig(init: Partial<Config> = {}): Config {
 
 /** What inbox.json said before Gmail: the one mailbox at the root. */
 interface Legacy {
-  source?: "graph" | "mock" | "";
+  source?: "graph" | "mock" | ""; // "graph" is Outlook
   client_id?: string;
   tenant_id?: string;
   owner?: string;
@@ -336,13 +336,13 @@ interface Legacy {
 /**
  * inbox.json as it is now, or in luxebots's older one-mailbox shape (before Gmail, 2026-11-24):
  * the old keys become `mailboxes`. `old`: the file has to be written back;
- * `graph`: its mailbox was Outlook, so its token file is Outlook's.
+ * `outlook`: its mailbox was Outlook, so its token file is Outlook's.
  */
-function readConfig(file: string): { config: Config; old: boolean; graph: boolean } {
+function readConfig(file: string): { config: Config; old: boolean; outlook: boolean } {
   const saved = readJson<Partial<Config> & Legacy>(file, {});
   const { source, client_id, tenant_id, owner, ...rest } = saved;
   const old = ["source", "client_id", "tenant_id", "owner"].some((k) => k in saved);
-  const named: Partial<Record<MailboxKind, Partial<Mailbox>>> = rest.mailboxes ?? {};
+  const named: Partial<Record<MailboxKind, Partial<MailboxConfig>>> = rest.mailboxes ?? {};
   if (rest.mailboxes === undefined && source === "graph") {
     named.outlook = { client_id: client_id ?? "", tenant_id: tenant_id ?? "", owner: owner ?? "" };
   } else if (rest.mailboxes === undefined && source === "mock") {
@@ -350,18 +350,18 @@ function readConfig(file: string): { config: Config; old: boolean; graph: boolea
   }
   const config = newConfig({ ...rest, mailboxes: {} });
   for (const kind of KINDS) {
-    const box = named[kind];
-    if (box) {
+    const given = named[kind];
+    if (given) {
       config.mailboxes[kind] = {
         client_id: "",
         tenant_id: "",
         client_secret: "",
         owner: "",
-        ...box,
+        ...given,
       };
     }
   }
-  return { config, old, graph: source === "graph" && rest.mailboxes === undefined };
+  return { config, old, outlook: source === "graph" && rest.mailboxes === undefined };
 }
 
 /** One mail of the model's answer to `SCHEMA`. */
@@ -401,9 +401,9 @@ const newestFirst = (a: { received: string }, b: { received: string }): number =
   a.received < b.received ? 1 : a.received > b.received ? -1 : 0;
 
 /** A mail as the model reads it, with the mails before it in its conversation. */
-function quote(store: Store, n: number, r: MailRow, many: boolean): string {
+function mailForModel(store: Store, n: number, r: MailRow, many: boolean): string {
   let out =
-    `<mail n="${n}">\n${many ? `Mailbox: ${LABEL[r.box]}\n` : ""}From: ${r.sender}\n` +
+    `<mail n="${n}">\n${many ? `Mailbox: ${LABEL[r.kind]}\n` : ""}From: ${r.sender}\n` +
     `Recipients: ${r.sent_to}\nReceived: ${r.received}\nSubject: ${r.subject}\n\n` +
     `${r.body.slice(0, BODY)}\n</mail>`;
   const earlier = store.earlier(r).slice(-EARLIER);
@@ -438,8 +438,8 @@ function list(store: Store, head: string, rows: MailRow[], many: boolean, waitin
     const flag = r.needs_reply ? "needs reply · " : "";
     const who = r.sender.split(" <")[0];
     const at = dayMonthTime(new Date(r.received));
-    const box = many ? ` · ${LABEL[r.box]}` : "";
-    out.push(`• #${r.n} · ${flag}${who} · ${r.subject} · ${at}${box}`);
+    const place = many ? ` · ${LABEL[r.kind]}` : "";
+    out.push(`• #${r.n} · ${flag}${who} · ${r.subject} · ${at}${place}`);
     out.push(`  ${r.summary}`);
     const earlier = store.earlier(r);
     const [oldest] = earlier;
@@ -533,8 +533,8 @@ export class Desk {
       const when = m.all_day
         ? "all day"
         : `${hourMinute(new Date(m.start))}-${hourMinute(new Date(m.end))}`;
-      const box = many ? ` · ${LABEL[kind]}` : "";
-      out.push(`• ${when} · ${m.subject}${m.where ? ` · ${m.where}` : ""}${box}`);
+      const place = many ? ` · ${LABEL[kind]}` : "";
+      out.push(`• ${when} · ${m.subject}${m.where ? ` · ${m.where}` : ""}${place}`);
     }
     return [...out, ...failed].join("\n");
   }
@@ -583,13 +583,16 @@ export class Desk {
     }
     const shown: MailRow = { ...r };
     // as the mailbox has it: only Outlook's has a server
-    const now = r.box === "outlook" ? await this.server((s) => s.mail(r.id)) : null;
+    const now = r.kind === "outlook" ? await this.server((s) => s.mail(r.id)) : null;
     if (now) {
       Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
       shown.body = now.body;
     }
     const many = this.parts.mailboxes.many();
-    return fenced("mail, data from outside the team", quote(this.parts.store, r.n, shown, many));
+    return fenced(
+      "mail, data from outside the team",
+      mailForModel(this.parts.store, r.n, shown, many),
+    );
   }
 
   private async calendarTool(): Promise<string> {
@@ -655,12 +658,12 @@ export class Desk {
    * `read` on the mailbox through the MCP server of inbox.json. null without one, or when it
    * does not answer: said once, and the caller reads what the fetch has.
    */
-  private async server<T>(read: (s: GraphSource) => Promise<T>): Promise<T | null> {
+  private async server<T>(read: (s: OutlookSource) => Promise<T>): Promise<T | null> {
     const mcp = this.parts.config.mcp;
     if (Object.keys(mcp).length === 0) return null;
     let got: T;
     try {
-      got = await read(new GraphSource(via(mcp)));
+      got = await read(new OutlookSource(graphThroughMcp(mcp)));
     } catch (err) {
       // whatever went wrong, the answer is our own source
       let e = err;
@@ -726,11 +729,11 @@ export class Inbox {
     this.post = opts.post ?? slack.post;
     this.store = new Store(path.join(root, "inbox.db"));
     this.file = path.join(root, "inbox.json");
-    const { config, old, graph } = readConfig(this.file);
+    const { config, old, outlook } = readConfig(this.file);
     this.config = config;
     if (old) {
       const [was, now] = [path.join(root, "inbox.token"), path.join(root, "outlook.token")];
-      if (graph && existsSync(was) && !existsSync(now)) renameSync(was, now);
+      if (outlook && existsSync(was) && !existsSync(now)) renameSync(was, now);
       this.save();
     }
     this.mailboxes = new Mailboxes(config.mailboxes, root, opts.sources, opts.signIn);
@@ -879,7 +882,7 @@ export class Inbox {
         model: ALIASES.haiku,
         effort: "low",
         output_schema: schema,
-        max_turns: 2,
+        max_calls: 2,
         max_budget_usd: 0.2,
         claude_code: false,
       }),
@@ -892,7 +895,7 @@ export class Inbox {
 
   private async sumUp(rows: MailRow[]): Promise<void> {
     const many = this.mailboxes.many();
-    const mails = rows.map((r, i) => quote(this.store, i + 1, r, many)).join("\n\n");
+    const mails = rows.map((r, i) => mailForModel(this.store, i + 1, r, many)).join("\n\n");
     const result = await this.ask("inbox", mails, SCHEMA);
     const answered = (result.structured as { mails?: Summary[] } | null)?.mails ?? [];
     const got = new Map<number, Summary>(answered.map((x) => [x.n, x]));
@@ -976,13 +979,13 @@ export class Inbox {
   }
 
   /**
-   * Sets, replaces or (`box` null) removes a mailbox: what the old one left (mail, cursor,
+   * Sets, replaces or (`config` null) removes a mailbox: what the old one left (mail, cursor,
    * failure) must not mix with the new; the inbox's own cost and digest marks stay. Under the
    * lock, so a fetch in flight ends in the old mailbox before it is swapped.
    */
-  private async change(kind: MailboxKind, box: Mailbox | null): Promise<void> {
+  private async change(kind: MailboxKind, config: MailboxConfig | null): Promise<void> {
     await this.busy.run(async () => {
-      const gone = box ? this.mailboxes.set(kind, box) : this.mailboxes.remove(kind);
+      const gone = config ? this.mailboxes.set(kind, config) : this.mailboxes.remove(kind);
       for (const k of gone) {
         this.errors.delete(k);
         this.store.clearBox(k);

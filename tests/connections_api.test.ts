@@ -41,7 +41,7 @@ test("test_get_connections_lists_both_apps_without_a_token", async () => {
 
 test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_message", async () => {
   const { project, server } = await personal();
-  const q = project.channel.subscribe();
+  const q = project.channels.subscribe();
   try {
     let r = await post(server.url, "/api/connections/telegram", { command: "allow 7" });
     assert.equal(r.status, 200);
@@ -53,7 +53,7 @@ test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_messag
     );
     // `changed` pushed one message, live: no row id, nothing in the UI log
     const msg = await q.get();
-    assert.deepEqual(msg, { type: "connections", feature_id: "" });
+    assert.deepEqual(msg, { type: "connections", channel: "" });
     assert.deepEqual(project.log.load(""), []);
 
     r = await post(server.url, "/api/connections/telegram", { command: "token 123:abc" });
@@ -65,12 +65,12 @@ test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_messag
     // never a line in a VS Code / Telegram / Discord transcript
     for (const chat of ["", "telegram:7", "vscode:x"]) {
       assert.equal(
-        new Lines(new Set(), chat, true).call({ type: "connections", feature_id: "" }),
+        new Lines(new Set(), chat, true).call({ type: "connections", channel: "" }),
         null,
       );
     }
   } finally {
-    project.channel.unsubscribe(q);
+    project.channels.unsubscribe(q);
     await server.close();
   }
 });

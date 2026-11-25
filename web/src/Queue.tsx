@@ -93,7 +93,7 @@ export default function Queue(p: {
   onTakeBack: (id: string) => void; // a steer back to the composer, if the developer has not got it
   onDelete: (id: string) => void;
   onNext: () => void;
-  busy: boolean; // the chat's turn runs: `Send next` then only runs the queue again
+  turnRuns: boolean; // the chat's turn runs: `Send next` then only runs the queue again
 }) {
   const { follow, steer, paused } = p.queue;
   if (!follow.length && !steer.length) return null;
@@ -116,11 +116,13 @@ export default function Queue(p: {
           <button
             type="button"
             title={
-              p.busy ? "Run the queue again: the next message goes when this turn ends" : undefined
+              p.turnRuns
+                ? "Run the queue again: the next message goes when this turn ends"
+                : undefined
             }
             onClick={p.onNext}
           >
-            {p.busy ? "Resume" : "Send next"}
+            {p.turnRuns ? "Resume" : "Send next"}
           </button>
         </p>
       )}

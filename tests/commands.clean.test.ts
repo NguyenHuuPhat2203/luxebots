@@ -8,7 +8,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { CODER_ROLES, EFFORTS, newBrainResult, Role } from "../src/domain.ts";
 import { memoryDir } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
-import { Graph } from "../src/memory.ts";
+import { Memory } from "../src/memory.ts";
 import type { OAuth } from "../src/oauth.ts";
 import type { Hub } from "../src/ui/chat_bridge.ts";
 import { appCommands } from "../src/ui/commands/apps.ts";
@@ -181,14 +181,14 @@ function commands(said: string[], ...parts: Part[]) {
   return new Commands(parts, async (_chat, text) => void said.push(text));
 }
 
-test("test_one_message_says_a_command_is_off_on_a_company_server", async () => {
+test("test_one_message_says_a_command_is_off_in_an_app_built_without_its_part", async () => {
   const said: string[] = [];
   const c = commands(said, inboxCommands(null, []), routineCommands(null), appCommands(new Map()));
   for (const cmd of ["/inbox", "/routine", "/telegram", "/discord"]) await c.run(cmd, WEB);
   assert.deepEqual(
     said,
     ["/inbox", "/routine", "/telegram", "/discord"].map(
-      (cmd) => `${cmd} is not available on a company server yet`,
+      (cmd) => `${cmd} is not available in this app`,
     ),
   );
 });
@@ -449,8 +449,8 @@ test("test_agents_copy_a_template_once_and_names_the_templates_it_has", async ()
 test("test_memory_answers_by_what_it_holds_a_graph_a_repo_both_or_neither", async () => {
   const log = new UiLog();
   const repo = path.join(tmpDir(), "repo");
-  const graph = new Graph(path.join(tmpDir(), "memory.db"), null);
-  const ask = async (g: Graph | null, where: string | null, arg: string): Promise<string> => {
+  const graph = new Memory(path.join(tmpDir(), "memory.db"), null);
+  const ask = async (g: Memory | null, where: string | null, arg: string): Promise<string> => {
     const out: string[] = [];
     const run = memoryCommands(log, g, where, [])["/memory"];
     await run(arg, { ...WEB, say: async (t) => void out.push(t) });

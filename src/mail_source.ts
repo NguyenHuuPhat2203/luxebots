@@ -1,11 +1,11 @@
 /**
  * Where the inbox's mail comes from: a `MailSource` is a mailbox read-only (`changes`, `thread`,
- * `events`). `GraphSource` is Outlook through Microsoft Graph (sign-in and the GET are
+ * `events`). `OutlookSource` is Outlook through Microsoft Graph (sign-in and the GET are
  * `graph.ts`; the shapes of Graph's mail and calendar entries are read here), `GmailSource` is
  * Gmail and Google Calendar through Google's APIs (sign-in and the GET are `google` and
  * `oauth`; the shapes of Gmail's messages and Calendar's events are read here, their text with
- * `mime.ts`), `MockSource` a folder of JSON files standing in for a mailbox, and `via` answers
- * a `GraphSource`'s GETs through an MCP server. Nothing here knows the `Inbox`; the inbox
+ * `mime.ts`), `MockSource` a folder of JSON files standing in for a mailbox, and `graphThroughMcp` answers
+ * a `OutlookSource`'s GETs through an MCP server. Nothing here knows the `Inbox`; the inbox
  * builds on this module.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { timeout } from "./aio.ts";
 import { comparePaths, type Json, KeyError } from "./compat.ts";
-import { CALENDAR, GMAIL, GoogleError } from "./google.ts";
+import { CALENDAR_URL, GMAIL, GoogleError } from "./google.ts";
 import { GRAPH, type GraphPage } from "./graph.ts";
 import { addresses, bytesText, decodeWords, htmlText } from "./mime.ts";
 
@@ -101,7 +101,7 @@ export function utc(at: Date): string {
 }
 
 /** Python's `urllib.parse.quote`: everything but letters, digits, `_.-~` and `safe`. */
-function quote(s: string, safe = "/"): string {
+function percentEncode(s: string, safe = "/"): string {
   const out = encodeURIComponent(s).replace(
     /[!'()*]/g,
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -109,7 +109,7 @@ function quote(s: string, safe = "/"): string {
   return safe === "/" ? out.replaceAll("%2F", "/") : out;
 }
 
-const quotePlus = (s: string): string => quote(s, "").replaceAll("%20", "+");
+const quotePlus = (s: string): string => percentEncode(s, "").replaceAll("%20", "+");
 
 export abstract class MailSource {
   /**
@@ -276,7 +276,7 @@ const FIELDS =
  * the last round, so a round with nothing new costs one small request. `events` needs
  * `Calendars.Read` as well.
  */
-export class GraphSource extends MailSource {
+export class OutlookSource extends MailSource {
   private readonly getJson: (url: string) => Promise<Json>;
   private readonly now: () => Date;
 
@@ -309,7 +309,7 @@ export class GraphSource extends MailSource {
   }
 
   async thread(thread: string): Promise<Mail[]> {
-    const which = quote(`conversationId eq '${thread}'`);
+    const which = percentEncode(`conversationId eq '${thread}'`);
     const page = await this.read<GraphPage<GraphMessage>>(
       `${GRAPH}/me/messages?$filter=${which}&${FIELDS}&$top=25`,
     );
@@ -318,7 +318,9 @@ export class GraphSource extends MailSource {
 
   /** One mail by the id the mailbox knows it by. */
   async mail(id: string): Promise<Mail> {
-    return toMail(await this.read<GraphMessage>(`${GRAPH}/me/messages/${quote(id, "")}?${FIELDS}`));
+    return toMail(
+      await this.read<GraphMessage>(`${GRAPH}/me/messages/${percentEncode(id, "")}?${FIELDS}`),
+    );
   }
 
   override async events(start: Date, end: Date): Promise<Meeting[]> {
@@ -341,26 +343,33 @@ export class GraphSource extends MailSource {
   }
 }
 
+/** A sender as `Name <address>`; with no name, the bare address. */
+function senderText(name: string, address: string): string {
+  return name ? `${name} <${address}>` : address;
+}
+
+/** Who a mail went to: "to: a@x, b@x; cc: c@x", a list left out when empty. */
+function recipients(to: string[], cc: string[]): string {
+  const lists: [string, string[]][] = [
+    ["to", to],
+    ["cc", cc],
+  ];
+  return lists
+    .filter(([, list]) => list.length > 0)
+    .map(([kind, list]) => `${kind}: ${list.join(", ")}`)
+    .join("; ");
+}
+
 function toMail(m: GraphMessage): Mail {
   const who = m.from?.emailAddress ?? {};
-  const sender = `${who.name ?? ""} <${who.address ?? ""}>`.trim();
-  const to = (
-    [
-      ["to", m.toRecipients],
-      ["cc", m.ccRecipients],
-    ] as const
-  )
-    .filter(([, list]) => list && list.length > 0)
-    .map(
-      ([kind, list]) =>
-        `${kind}: ${(list ?? []).map((r) => r.emailAddress?.address ?? "").join(", ")}`,
-    )
-    .join("; ");
+  const list = (rs?: GraphAddress[]): string[] =>
+    (rs ?? []).map((r) => r.emailAddress?.address ?? "");
+  const to = recipients(list(m.toRecipients), list(m.ccRecipients));
   return {
     id: m.id,
     thread: m.conversationId ?? m.id,
     subject: m.subject || "(no subject)",
-    sender,
+    sender: senderText(who.name ?? "", who.address ?? ""),
     received: m.receivedDateTime,
     body: m.body?.content ?? "",
     to,
@@ -432,20 +441,12 @@ function gmailSender(header: string): string {
     .slice(open + 1)
     .replace(/>.*$/, "")
     .trim();
-  return name ? `${name} <${address}>` : address;
+  return senderText(name, address);
 }
 
 function gmailMail(m: GmailMessage, now: Date): Mail {
   const top = m.payload;
-  const to = (
-    [
-      ["to", addresses(headerOf(top, "To"))],
-      ["cc", addresses(headerOf(top, "Cc"))],
-    ] as const
-  )
-    .filter(([, list]) => list.length > 0)
-    .map(([kind, list]) => `${kind}: ${list.join(", ")}`)
-    .join("; ");
+  const to = recipients(addresses(headerOf(top, "To")), addresses(headerOf(top, "Cc")));
   const html = top && partText(top, "text/html");
   return {
     id: m.id,
@@ -497,7 +498,9 @@ export class GmailSource extends MailSource {
     const mails: Mail[] = [];
     for (const id of ids) {
       try {
-        const m = await this.read<GmailMessage>(`${GMAIL}/messages/${quote(id, "")}?format=full`);
+        const m = await this.read<GmailMessage>(
+          `${GMAIL}/messages/${percentEncode(id, "")}?format=full`,
+        );
         if (!inboxOnly || m.labelIds?.includes("INBOX")) mails.push(gmailMail(m, this.now()));
       } catch (e) {
         if (!(e instanceof GoogleError && e.status === 404)) throw e;
@@ -511,7 +514,9 @@ export class GmailSource extends MailSource {
     const pages: GmailPage[] = [];
     let token: string | undefined;
     do {
-      const page = await this.read<GmailPage>(token ? `${url}&pageToken=${quote(token, "")}` : url);
+      const page = await this.read<GmailPage>(
+        token ? `${url}&pageToken=${percentEncode(token, "")}` : url,
+      );
       pages.push(page);
       token = page.nextPageToken;
     } while (token);
@@ -521,7 +526,7 @@ export class GmailSource extends MailSource {
   async changes(cursor: string | null): Promise<[Mail[], string]> {
     if (cursor) {
       try {
-        const url = `${GMAIL}/history?startHistoryId=${quote(cursor, "")}&historyTypes=messageAdded&labelId=INBOX&maxResults=100`;
+        const url = `${GMAIL}/history?startHistoryId=${percentEncode(cursor, "")}&historyTypes=messageAdded&labelId=INBOX&maxResults=100`;
         const pages = await this.pages(url);
         const ids = new Set(
           pages
@@ -543,7 +548,7 @@ export class GmailSource extends MailSource {
 
   async thread(thread: string): Promise<Mail[]> {
     const t = await this.read<{ messages?: GmailMessage[] }>(
-      `${GMAIL}/threads/${quote(thread, "")}?format=full`,
+      `${GMAIL}/threads/${percentEncode(thread, "")}?format=full`,
     );
     const now = this.now();
     return (t.messages ?? [])
@@ -553,8 +558,8 @@ export class GmailSource extends MailSource {
 
   override async events(start: Date, end: Date): Promise<Meeting[]> {
     // ponytail: the first 50 of the span, no paging; follow nextPageToken if a day has more.
-    const span = `timeMin=${quote(utc(start), "")}&timeMax=${quote(utc(end), "")}`;
-    const url = `${CALENDAR}/calendars/primary/events?${span}&singleEvents=true&orderBy=startTime&maxResults=50`;
+    const span = `timeMin=${percentEncode(utc(start), "")}&timeMax=${percentEncode(utc(end), "")}`;
+    const url = `${CALENDAR_URL}/calendars/primary/events?${span}&singleEvents=true&orderBy=startTime&maxResults=50`;
     const page = await this.read<{ items?: GoogleEvent[] }>(url);
     return (page.items ?? [])
       .filter((e) => e.status !== "cancelled")
@@ -635,8 +640,8 @@ async function _fetch(config: McpServer, pathOf: string, signal: AbortSignal): P
   return first.data;
 }
 
-/** `GraphSource`'s `get`, answered by an MCP server in place of an HTTP call to Graph. */
-export function via(config: McpServer): (url: string) => Promise<Json> {
+/** `OutlookSource`'s `get`, answered by an MCP server in place of an HTTP call to Graph. */
+export function graphThroughMcp(config: McpServer): (url: string) => Promise<Json> {
   return async (url) => {
     const stop = new AbortController();
     try {

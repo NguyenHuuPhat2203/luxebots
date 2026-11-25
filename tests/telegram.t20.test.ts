@@ -85,7 +85,7 @@ function bridge(dir: string, p: Project, allow: number[]): [TelegramProbe, FakeB
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
-    command: async (p_, text, chat) => p_.channel.notify(chat, `ran ${text}`),
+    command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,
@@ -144,7 +144,7 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use", async () =>
   assert.equal(log[1].type, "human");
   assert.equal(log[1].text, "xin chào");
 
-  await p.channel.notify(INBOX_CHAT, "daily digest · 3 mails");
+  await p.channels.notify(INBOX_CHAT, "daily digest · 3 mails");
   await settle(tg);
   assert.ok(bot.sent().at(-1)?.text.endsWith("daily digest · 3 mails\n"));
 
@@ -207,7 +207,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons", async () => {
   );
   const p = repoProject(dir, brain);
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
   await p.orch.waitIdle();
   await settle(tg);
@@ -225,10 +225,11 @@ test("test_a_gate_slip_is_answered_with_its_buttons", async () => {
   const all = () => bot.sent().map((m) => m.text as string);
 
   assert.ok(bot.sent().at(-1)?.text.includes(`Gate <code>spec</code> · ${fid}`));
-  await tg.handle(press("Approve"));
+  const first = press("Approve");
+  await tg.handle(first);
   await p.orch.waitIdle();
   await settle(tg);
-  assert.equal(p.orch.feature(fid).state, State.PLAN_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
   assert.ok(all().join("").includes("spec approved"));
   assert.ok(bot.sent().at(-1)?.text.includes(`Gate <code>plan</code> · ${fid}`));
 
@@ -239,11 +240,13 @@ test("test_a_gate_slip_is_answered_with_its_buttons", async () => {
   await settle(tg);
   assert.ok(brain.requests.at(-1)?.instruction.includes("add logout")); // the tech-lead replans with it
   assert.ok(all().join("").includes("plan rejected: add logout"));
-  const old = press("Approve"); // the slip it answered, again: told to use /approve
-  old.callback_query.data = `a${"0".repeat(8)}`;
-  await tg.handle(old);
+  await tg.handle(first); // the slip it answered, again: told to use /approve
   assert.ok(bot.sent().at(-1)?.text.includes("not waiting any more"));
   assert.ok(!bot.sent().at(-1)?.text.includes("<feature>")); // a chat's change or tool slip has no feature to name
+  const unseen = press("Approve"); // a slip this run never sent (a restart): told so, not that it was answered
+  unseen.callback_query.data = `a${"0".repeat(8)}`;
+  await tg.handle(unseen);
+  assert.ok(bot.sent().at(-1)?.text.includes("before a restart"));
 });
 
 test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () => {
@@ -283,8 +286,8 @@ test("test_stopping_the_bot_does_not_wait_for_a_send_that_never_answers", async 
     method === "sendMessage" ? new Promise<Json>(() => {}) : call(method, wait, params);
   const stop = new AbortController();
   const server = tg.run(stop.signal);
-  await p.channel.notify(CHAT, "one");
-  await p.channel.notify("telegram:43", "two");
+  await p.channels.notify(CHAT, "one");
+  await p.channels.notify("telegram:43", "two");
   await sleep(1300); // the flusher is now stuck in its first send
   assert.ok(tg.peek(CHAT) && tg.peek("telegram:43"));
   const t = Date.now();
@@ -297,7 +300,7 @@ test("test_a_gate_answered_while_the_flow_is_off_says_only_that_it_is_off", asyn
   const dir = tmpDir();
   const p = repoProject(dir, new FakeBrain(result("s-ba", "", SPEC)));
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
   await p.orch.waitIdle();
   await settle(tg);
@@ -313,7 +316,7 @@ test("test_a_gate_answered_while_the_flow_is_off_says_only_that_it_is_off", asyn
   const said = bot.sent().map((m) => m.text as string);
   assert.ok(said.some((t) => t.includes(FLOWS_OFF)));
   assert.ok(!said.some((t) => t.includes(`feature ${fid} ${FLOWS_OFF}`)));
-  assert.equal(p.orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
 });
 
 /** The slips sent so far: a message with a keyboard, its text and its buttons as `[label, callback data]`. */
@@ -339,7 +342,7 @@ const told = (bot: FakeBot): string =>
 test("test_a_tool_slip_has_three_buttons_and_each_answers_its_call", async () => {
   const { dir, project: p, brain, turn } = handApp("always-ask");
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
   const done = await turn(CHAT);
   await settle(tg);
@@ -379,7 +382,7 @@ test("test_a_change_slip_has_approve_and_reject_and_a_reason_sends_the_developer
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(tg);
@@ -436,8 +439,8 @@ test("test_a_reject_reason_denies_the_calls_that_wait_before_it_rejects", async 
   const gate = {
     type: "ask" as const,
     kind: "gate" as const,
-    key: "spec:",
-    feature_id: "f1",
+    key: "gate:spec:",
+    channel: "f1",
     gate: "spec",
     text: "t",
     task_id: null,
@@ -460,7 +463,7 @@ test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waitin
   brain.plan = [BASH];
   const done = await turn(CHAT);
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   await settle(tg);
   const [call] = slips(bot);
   assert.ok(call.text.includes("Allow Bash?"), call.text);
@@ -470,7 +473,7 @@ test("test_a_bridge_that_first_follows_a_project_is_put_the_slips_already_waitin
   assert.deepEqual(brain.told, [null]);
 
   const [late, lateBot] = bridge(dir, p, [ME]); // another bridge, now that the turn left a change
-  late.follow();
+  late.startPumps();
   await settle(late);
   const [change] = slips(lateBot);
   assert.ok(change.text.includes("Change #1: 1 file"), told(lateBot));
@@ -484,7 +487,7 @@ test("test_the_old_buttons_of_a_withdrawn_change_slip_do_not_approve_the_bigger_
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(tg);
@@ -508,7 +511,7 @@ test("test_a_reject_reason_waiting_for_a_withdrawn_change_slip_is_not_spent_on_t
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(tg);
@@ -527,7 +530,7 @@ test("test_a_button_that_is_none_of_ours_does_not_use_up_the_slip", async () => 
   const { dir, repo, project: p, brain, turn } = handApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [tg, bot] = bridge(dir, p, [ME]);
-  tg.follow();
+  tg.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
   await settle(tg);

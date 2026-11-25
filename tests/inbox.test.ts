@@ -9,14 +9,14 @@ import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GraphAuth } from "../src/graph.ts";
 import { Inbox } from "../src/inbox.ts";
 import {
-  GraphSource,
   InboxError,
   type Mail,
   type McpServer,
   type Meeting,
   MOCK_OWNER,
   MockSource,
-} from "../src/mailbox.ts";
+  OutlookSource,
+} from "../src/mail_source.ts";
 import { Box, homeWith, tmpDir } from "./helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
@@ -255,7 +255,7 @@ test("test_graph_source_pages_through_the_delta_and_keeps_its_cursor", async () 
     calls.push(url);
     return pages.shift() as Record<string, unknown>;
   };
-  const src = new GraphSource(get, () => new Date(Date.UTC(2026, 10, 16, 9)));
+  const src = new OutlookSource(get, () => new Date(Date.UTC(2026, 10, 16, 9)));
   const [mails, cursor] = await src.changes(null);
   assert.deepEqual(
     mails.map((m) => m.id),
@@ -446,7 +446,7 @@ test("test_graph_source_reads_the_meetings_of_a_day", async () => {
     };
   };
   const day = new Date(Date.UTC(2026, 10, 16));
-  const meetings = await new GraphSource(get).events(day, new Date(day.getTime() + 86_400_000));
+  const meetings = await new OutlookSource(get).events(day, new Date(day.getTime() + 86_400_000));
   assert.deepEqual(meetings, [
     {
       start: "2026-11-16T02:30:00Z",
@@ -463,7 +463,7 @@ test("test_graph_source_reads_the_meetings_of_a_day", async () => {
   );
 });
 
-test("graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes_it", async () => {
+test("test_graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes_it", async () => {
   const file = path.join(tmpDir(), "inbox.token");
   const claims = Buffer.from(JSON.stringify({ preferred_username: "me@x" })).toString("base64url");
   const sent: [string, string][] = [];
@@ -512,7 +512,7 @@ test("graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes
   );
 });
 
-test("graph_auth_says_when_microsoft_answers_with_something_that_is_not_json", async () => {
+test("test_graph_auth_says_when_microsoft_answers_with_something_that_is_not_json", async () => {
   const http = (async () =>
     new Response("<html>bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
   const open = async (url: string) => {

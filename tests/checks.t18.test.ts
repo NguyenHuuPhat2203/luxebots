@@ -7,7 +7,7 @@ import { Changes } from "../src/changes.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { Gate } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
@@ -41,7 +41,7 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
     }),
     newBrainResult({ session_id: "s-se", text: "", structured: CHANGE, cost_usd: 0.1 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
   const links = new Links();
   const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, repos, {
@@ -61,8 +61,8 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
       featureCommands({ orch, lobby }, contextFor(brain, human, orch), reset),
       retroCommands(
         orch,
-        new Retro(orch, brain, tmp, new Changes(":memory:", tmp, tmp, new FakeHumanChannel())),
-        new Changes(":memory:", tmp, tmp, new FakeHumanChannel()),
+        new Retro(orch, brain, tmp, new Changes(":memory:", tmp, tmp, new FakeHumans())),
+        new Changes(":memory:", tmp, tmp, new FakeHumans()),
         null,
         develop,
       ),

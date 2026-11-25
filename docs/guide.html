@@ -242,7 +242,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <text class="muted" x="152" y="384" style="font-size:10px">repo · 38% · $0.04 · quota 42% · AG 2 · ?</text>
   <rect class="wf-box" x="424" y="56" width="200" height="190" rx="10"/>
   <text class="strong" x="436" y="76">Work</text>
-  <text class="muted" x="436" y="98">Needs you</text>
+  <text class="muted" x="436" y="98">Waiting for you</text>
   <circle cx="442" cy="112" r="4" style="fill:var(--accent)"/><text x="452" y="116">Xuất CSV: phiếu thay đổi</text>
   <text class="muted" x="436" y="140">Progress 2/4</text>
   <text class="muted" x="436" y="170">Jobs · 1 running</text>
@@ -276,7 +276,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>Pane <strong>Chat</strong>: tên chat là dòng đầu có chữ bạn gõ (chat chỉ có ảnh thì tên là <code>1 image</code> hay <code>N images</code>), và menu ⋯ (New session, Compact, Clear history, Save as skill). Khi pane Chats không hiện, tên chat là ô chọn chat và có nút New chat.</li>
   <li>Phiếu vàng: việc đang chờ bạn quyết. Dưới nó là transcript: lời agent, các khối tool, tin của bạn.</li>
   <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm và ô soạn không có chữ lẫn ảnh). Phía trên là hàng chờ tin.</li>
-  <li>Pane <strong>Work</strong>: <strong>Needs you</strong> (mọi phiếu đang chờ của repo; bấm một dòng thì mở chat của nó và đưa phiếu lên), <strong>Progress N/M</strong>, <strong>Jobs</strong> và bảng <strong>Agents</strong>.</li>
+  <li>Pane <strong>Work</strong>: <strong>Waiting for you</strong> (mọi phiếu đang chờ của repo; bấm một dòng thì mở chat của nó và đưa phiếu lên), <strong>Progress N/M</strong>, <strong>Jobs</strong> và bảng <strong>Agents</strong>.</li>
   <li>Nhóm tab <strong>Changes</strong>, <strong>Preview</strong>, <strong>Office</strong>: xem các mục dưới.</li>
   <li>Dòng trạng thái: repo, phần context đã dùng, chi phí của chat, quota, nút <code>AG N</code> (mở pane Work) và <code>?</code> (bảng phím).</li>
 </ol>
@@ -340,9 +340,9 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li><kbd>/</kbd> mở danh sách lệnh. Khi ô soạn trống, <kbd>↑</kbd> và <kbd>↓</kbd> gọi lại các dòng đã gửi.</li>
   <li>Menu ⋯ của chat:
     <ul>
-      <li><strong>New session</strong>: phiên mới (<code>/new</code>).</li>
-      <li><strong>Compact</strong>: thu gọn context (<code>/compact</code>).</li>
-      <li><strong>Clear history</strong>: quên lịch sử, giữ chi phí (<code>/clear</code>).</li>
+      <li><strong>New session</strong>: phiên mới (<code>/new</code>); áp cho cả phiên của phòng ban tuỳ chỉnh và của bàn thư mà chat này đã dùng.</li>
+      <li><strong>Compact</strong>: thu gọn context (<code>/compact</code>), cũng cho các phiên đó.</li>
+      <li><strong>Clear history</strong>: quên lịch sử, giữ chi phí (<code>/clear</code>), cũng quên các phiên đó.</li>
       <li><strong>Save as skill</strong>: lưu những gì chat dạy thành skill (<code>/learn</code>).</li>
     </ul>
   </li>
@@ -439,9 +439,10 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <p>Hỏi bạn trước khi một lệnh tool chạy. Có hay không tuỳ chế độ duyệt (Settings › Models › <strong>Tool approval</strong>, hoặc <code>/settings approval …</code>):</p>
   <ul>
     <li><code>yolo</code> (mặc định, như omp): không hỏi gì.</li>
-    <li><code>write</code>: hỏi trước lệnh shell và trước khi mở subagent.</li>
+    <li><code>exec</code>: hỏi trước lệnh shell và trước khi mở subagent.</li>
     <li><code>always-ask</code>: hỏi thêm cả khi ghi hoặc sửa file.</li>
   </ul>
+  <p>Trong chat VS Code (Agent mode): lệnh terminal do VS Code chạy, nên VS Code hỏi Allow theo cài đặt của chính nó và luxebots không hỏi thêm. Ở <code>always-ask</code>, luxebots hỏi trước mỗi lần sửa file (<code>Allow create_file?</code> kèm đường dẫn); sau đó VS Code vẫn hiện Keep/Undo.</p>
   <p>Ba câu trả lời:</p>
   <ul>
     <li><strong>Approve</strong>: cho lệnh này chạy.</li>
@@ -540,6 +541,7 @@ max_files = 10</code></pre>
 <h3>Trả lời cổng</h3>
 <ul>
   <li>Mỗi cổng là một phiếu vàng. Trả lời trên phiếu, hoặc gõ <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;lý do&gt;</code>.</li>
+  <li>Duyệt cổng <strong>done</strong>: ghi chú nói feature đã xong và việc deploy là của bạn (harness không deploy gì). Từ chối ở cổng done: feature kết thúc ở trạng thái <strong>declined</strong> (<code>DECLINED at the done gate: &lt;lý do&gt;</code>), khác với <strong>halted</strong> là dừng vì có gì đó hỏng; chuông không liệt kê feature declined như feature dừng.</li>
   <li><code>/delete &lt;feature&gt;</code> xoá feature và chạy lại từ yêu cầu ban đầu, chi phí về 0.</li>
 </ul>
 <p>Feature xong để lại hồ sơ <code>docs/features/&lt;id&gt;.md</code> trong repo.</p>
@@ -551,7 +553,7 @@ max_files = 10</code></pre>
   <thead><tr><th>Tab</th><th>Dùng để</th></tr></thead>
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Đăng nhập bằng gói hay API key, và đăng xuất.</td></tr>
-    <tr><td><strong>Models</strong></td><td class="wrap">Model và effort riêng cho từng role; chọn <code>default</code> thì role đó theo ô model của bạn. Ngoài ra: thời gian cache prompt (<code>default</code>, <code>5m</code>, <code>1h</code>), <strong>Feature flow</strong> bật/tắt, <strong>Tool approval</strong> (<code>yolo</code>, <code>write</code>, <code>always-ask</code>).</td></tr>
+    <tr><td><strong>Models</strong></td><td class="wrap">Model và effort riêng cho từng role; chọn <code>default</code> thì role đó theo ô model của bạn. Ngoài ra: thời gian cache prompt (<code>default</code>, <code>5m</code>, <code>1h</code>), <strong>Feature flow</strong> bật/tắt, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>).</td></tr>
     <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, thẻ <strong>Inbox</strong> (thêm, đăng nhập và bỏ hộp Outlook, Gmail; Fetch now; người gửi bỏ qua; số ngày giữ thư; webhook Slack của hộp thư).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Thêm, chạy, tạm dừng, xoá routine; webhook Slack cho từng routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">Số liệu của <code>/stats</code> và đề xuất của <code>/retro</code>. <strong>Refresh</strong> hỏi lại model và tốn một chút tiền.</td></tr>
@@ -572,7 +574,7 @@ max_files = 10</code></pre>
     </ul>
   </li>
   <li><code>/retro</code>: những gì cứ sai lặp lại qua các thay đổi và feature, mỗi cái kèm một đề xuất rule (vào <code>CLAUDE.md</code>) hoặc check (vào <code>checks.toml</code>). <code>/retro apply &lt;n&gt;</code> nhờ developer áp dụng đề xuất số <code>n</code>.</li>
-  <li><code>/stats</code>: số liệu không cần gọi model, gồm tỉ lệ được duyệt ngay lần đầu, số vòng sửa, chi phí, xem theo tuần.</li>
+  <li><code>/stats</code>: số liệu không cần gọi model, gồm tỉ lệ được duyệt ngay lần đầu, số vòng sửa, chi phí, số feature bị từ chối ở cổng done (<strong>Declined</strong>, tính riêng với feature dừng vì lỗi), xem theo tuần.</li>
   <li><code>/learn [điều gì]</code> (hay Save as skill): developer soạn một skill <code>.claude/skills/&lt;tên&gt;/SKILL.md</code> từ những gì chat dạy nó, cho bạn xem, và chỉ lưu khi bạn đồng ý.</li>
   <li><code>/agents</code>: persona tuỳ chỉnh. <code>/agents copy &lt;role&gt;</code> chép một mẫu có sẵn để bạn sửa.</li>
 </ul>
@@ -588,12 +590,12 @@ max_files = 10</code></pre>
     <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Hoàn tất đăng nhập gói bằng mã từ link.</td></tr>
     <tr><td><code>/status</code></td><td></td><td class="wrap">Ai đang đăng nhập, quota.</td></tr>
     <tr><td><code>/logout</code></td><td></td><td class="wrap">Đăng xuất cách đang dùng.</td></tr>
-    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|write|always-ask]</code></td><td class="wrap">Model và effort từng role (cả subagent <code>review</code>, <code>test</code>; <code>codex</code> hay <code>codex:&lt;tên&gt;</code> cho role chỉ đọc), thời gian cache, quy trình feature, chế độ duyệt tool.</td></tr>
+    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask]</code></td><td class="wrap">Model và effort từng role (cả subagent <code>review</code>, <code>test</code>; <code>codex</code> hay <code>codex:&lt;tên&gt;</code> cho role chỉ đọc), thời gian cache, quy trình feature, chế độ duyệt tool.</td></tr>
     <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Persona tuỳ chỉnh; chép mẫu có sẵn để sửa.</td></tr>
-    <tr><td><code>/clear</code></td><td></td><td class="wrap">Quên lịch sử và context của chat, giữ chi phí.</td></tr>
-    <tr><td><code>/new</code></td><td></td><td class="wrap">Phiên mới.</td></tr>
-    <tr><td><code>/compact</code></td><td></td><td class="wrap">Thu gọn context.</td></tr>
-    <tr><td><code>/steer</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Nói ngay với lượt đang chạy, hoặc mở lượt mới bằng tin này.</td></tr>
+    <tr><td><code>/clear</code></td><td></td><td class="wrap">Quên lịch sử và context của chat (cả phiên phòng ban tuỳ chỉnh và bàn thư đã dùng ở chat này), giữ chi phí.</td></tr>
+    <tr><td><code>/new</code></td><td></td><td class="wrap">Phiên mới (cũng cho các phiên đó).</td></tr>
+    <tr><td><code>/compact</code></td><td></td><td class="wrap">Thu gọn context (cũng cho các phiên đó).</td></tr>
+    <tr><td><code>/steer</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Nói ngay với lượt đang chạy, hoặc mở lượt mới bằng tin này (và cho hàng chờ follow-up đang tạm dừng chạy lại).</td></tr>
     <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Cho lệnh tool đang chờ chạy; nếu không có thì giữ thay đổi; nếu không có nữa thì duyệt cổng feature.</td></tr>
     <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Từ chối lệnh tool đang chờ; nếu không có thì trả thay đổi về; nếu không có nữa thì trả cổng feature, kèm điều cần sửa.</td></tr>
     <tr><td><code>/delete</code></td><td class="wrap"><code>&lt;feature&gt;</code></td><td class="wrap">Xoá một feature và chạy lại từ đầu, chi phí về 0.</td></tr>
@@ -843,7 +845,7 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
     <ul>
       <li>Chỉ trong repo là một git work tree, và git phải từ 2.40 trở lên. Ngoài đó, lệnh shell chạy bình thường nhưng không giữ gì.</li>
       <li>Không giữ: file mà <code>.gitignore</code> bỏ qua, file nằm ngoài repo, symlink và submodule.</li>
-      <li>File bạn tự sửa tay trong lúc một lệnh shell của developer đang chạy bị tính vào thay đổi (lệnh chạy nền thì tính tới hết lượt). Việc theo dõi bắt đầu trước khi bạn bấm Allow, nên file bạn sửa trong lúc lệnh chờ Allow cũng tính: với terminal của VS Code, và với Bash ở chế độ duyệt <code>write</code> hay <code>always-ask</code>.</li>
+      <li>File bạn tự sửa tay trong lúc một lệnh shell của developer đang chạy bị tính vào thay đổi (lệnh chạy nền thì tính tới hết lượt). Việc theo dõi bắt đầu trước khi bạn bấm Allow, nên file bạn sửa trong lúc lệnh chờ Allow cũng tính: với terminal của VS Code, và với Bash ở chế độ duyệt <code>exec</code> hay <code>always-ask</code>.</li>
       <li>File mà lệnh của một chat khác ghi trong lúc lệnh của chat này chạy cũng có thể lọt vào thay đổi của chat này.</li>
       <li>Mỗi lệnh shell chậm thêm khoảng 0,35 giây (hai ảnh chụp repo).</li>
     </ul>

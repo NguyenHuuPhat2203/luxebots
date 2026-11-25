@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickedVerb } from "../src/ui/editor_gates.ts";
+import { pickedVerb } from "../src/ui/editor_picker.ts";
 import { Lines, labelOf } from "../src/ui/lines.ts";
-import type { AskMsg, ChannelMsg } from "../src/wire.ts";
+import type { ChannelMsg, SlipMsg } from "../src/wire.ts";
 
-const ask = (fid: string, gate = "spec"): AskMsg => ({
+const ask = (fid: string, gate = "spec"): SlipMsg => ({
   type: "ask",
   kind: "gate",
   key: `${gate}:`,
-  feature_id: fid,
+  channel: fid,
   gate,
   text: "title: T",
   task_id: null,
@@ -35,11 +35,11 @@ test("test_lines_hand_over_the_slips_they_kept_once_and_take_them_back_on_requeu
 test("test_lines_follow_a_feature_by_follow_or_by_a_state_message_naming_their_chat", () => {
   const lines = new Lines([], "vscode:1");
   assert.equal(lines.call(ask("f1")), null); // not theirs yet
-  lines.follow("f1");
+  lines.watch("f1");
   assert.ok(lines.call(ask("f1"))?.includes("Gate `spec` · f1"));
   const state: ChannelMsg = {
     type: "state",
-    feature_id: "f2",
+    channel: "f2",
     state: "spec_drafting",
     cost_usd: 0,
     chat: "vscode:1",
@@ -51,7 +51,7 @@ test("test_lines_follow_a_feature_by_follow_or_by_a_state_message_naming_their_c
 test("test_what_a_lines_is_given_to_follow_is_not_shared_with_the_caller", () => {
   const given = new Set(["f1"]);
   const lines = new Lines(given, "vscode:1");
-  lines.follow("f2");
+  lines.watch("f2");
   assert.deepEqual([...given], ["f1"]);
 });
 
@@ -59,7 +59,7 @@ test("test_a_result_trace_of_the_chat_sets_the_usage_the_editor_reports", () => 
   const lines = new Lines([], "vscode:1");
   lines.call({
     type: "trace",
-    feature_id: "vscode:1",
+    channel: "vscode:1",
     role: "software-engineer",
     kind: "result",
     text: "$0.01",
@@ -68,21 +68,21 @@ test("test_a_result_trace_of_the_chat_sets_the_usage_the_editor_reports", () => 
   assert.deepEqual([lines.usage.context_tokens, lines.usage.output_tokens], [120, 30]);
 });
 
-const CHANGE: AskMsg = {
+const CHANGE: SlipMsg = {
   type: "ask",
   kind: "change",
   key: "change:2",
-  feature_id: "vscode:1",
-  gate: "change",
+  channel: "vscode:1",
+  gate: null,
   text: "Change #2: 1 file (+1 -0), 1 turn\n- a.txt (+1 -0)",
   task_id: null,
 };
-const TOOL: AskMsg = {
+const TOOL: SlipMsg = {
   type: "ask",
   kind: "tool",
   key: "tool:ab12cd34",
-  feature_id: "vscode:1",
-  gate: "tool",
+  channel: "vscode:1",
+  gate: null,
   text: "Allow Bash?\nnpm test",
   task_id: null,
   data: { tool: "Bash", tier: "exec", detail: "npm test" },
@@ -114,9 +114,10 @@ test("test_a_slip_answered_before_the_picker_took_it_is_not_put", () => {
   lines.call(CHANGE);
   lines.call({
     type: "decision",
+    kind: "tool",
     key: TOOL.key,
-    feature_id: "vscode:1",
-    gate: "tool",
+    channel: "vscode:1",
+    gate: null,
     task_id: null,
     approved: true,
   });

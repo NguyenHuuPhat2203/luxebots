@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Một lượt chat, từ lúc gõ đến lúc kết thúc · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Sequence · luxebots</p>
+    <h1>Một lượt chat, từ lúc gõ đến lúc kết thúc</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 796" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="chat-turn-title chat-turn-desc">
+        <title id="chat-turn-title">Một lượt chat của developer</title>
+        <desc id="chat-turn-desc">Người gõ vào cửa sổ, steer() ghi dòng của người rồi gọi Lobby.say; Lobby chọn đường qua RouterAgent, chạy DeveloperAgent trên Brain, trace chảy ngược về cửa sổ, lời gõ giữa chừng đi qua Lobby.tell, checks của repo chạy ở before_stop, và Lobby báo lượt kết thúc.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+          <marker id="arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+          <marker id="arrow-open-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#2e5aa8" stroke-width="1.2"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Fragment OPT: a message typed while the turn runs (steer: told = Lobby.tell true, project.ts) -->
+        <rect x="272" y="412" width="600" height="104" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <rect x="272" y="412" width="40" height="16" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="292" y="424" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">OPT</text>
+        <text x="320" y="444" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">[người gõ khi developer đang chạy]</text>
+
+        <!-- Lifelines -->
+        <line x1="112" y1="104" x2="112" y2="604" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="296" y1="104" x2="296" y2="604" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="480" y1="104" x2="480" y2="604" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="664" y1="104" x2="664" y2="604" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="848" y1="104" x2="848" y2="604" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+
+        <!-- Messages (before the boxes), top to bottom -->
+        <!-- 1 SAY: window -> POST /api/lobby, routes/chat.ts say() calls steer(p, chat, text, ...) -->
+        <line x1="112" y1="140" x2="296" y2="140" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- 2 HUMAN: steer() logs the human line, p.channels.human(...) in project.ts -->
+        <path d="M296,164 H316 Q324,164 324,172 V180 Q324,188 316,188 H296" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 3 LOBBY.SAY: no turn is running (tell was false), so p.lobby.say(text, { ...say, chat }) in project.ts -->
+        <line x1="296" y1="220" x2="480" y2="220" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 4 ROUTE: Lobby.route -> router.run(task, trace, signal) in lobby.ts (RouterAgent), then classify() -->
+        <line x1="480" y1="252" x2="664" y2="252" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 5 RUN: dest "developer" -> developerTurn -> work -> dev.run(remembered.task, trace, signal) in lobby.ts (DeveloperAgent) -->
+        <line x1="480" y1="284" x2="664" y2="284" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 6 BRAIN.RUN: Agent.run -> runOnce -> watched -> this.brain.run(request, seen, sig) in agents.ts -->
+        <line x1="664" y1="316" x2="848" y2="316" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 7 TRACE: the brain's visible steps -> seen() in agents.ts -> Lobby.work's trace -> onTrace -> channels.trace(fid, role, ev) in project.ts -->
+        <line x1="848" y1="348" x2="296" y2="348" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <!-- 8 SSE: Channels pushes every message (trace, delivered, turn) to its subscribers; the web's GET /api/stream -->
+        <line x1="296" y1="380" x2="112" y2="380" stroke="#2e5aa8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open-link)"/>
+        <!-- 9 TELL (opt): p.lobby.tell(chat, text, { id, images }) in project.ts -> Steering.tell via Lobby.tell; the run's `steers` reads it (lobby.ts) -->
+        <line x1="296" y1="472" x2="480" y2="472" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 10 DELIVERED (opt): the model has read it, request.on_delivered?.(s.id) in claude.ts -> heard.delivered (lobby.ts) -> Channels.delivered in project.ts -->
+        <line x1="848" y1="500" x2="296" y2="500" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <!-- 11 BEFORE_STOP: the Stop hook calls beforeStop(crew.edited) in claude.ts; Lobby.checksAtStop (lobby.ts) gives turnChecks (turn_checks.ts) -->
+        <line x1="848" y1="548" x2="480" y2="548" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- 12 TURN ENDED: Lobby.settled -> this.onTurn?.(chat, false, worst) in lobby.ts -> channels.turn(chat, running, ended) in project.ts -->
+        <line x1="480" y1="580" x2="296" y2="580" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+
+        <!-- Message labels -->
+        <rect x="188" y="120" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="204" y="129" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SAY</text>
+        <rect x="330" y="166" width="40" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="350" y="175" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HUMAN</text>
+        <rect x="355" y="200" width="66" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="388" y="209" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LOBBY.SAY</text>
+        <rect x="550" y="232" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="572" y="241" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ROUTE</text>
+        <rect x="556" y="264" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="572" y="273" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RUN</text>
+        <rect x="723" y="296" width="66" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="756" y="305" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BRAIN.RUN</text>
+        <rect x="550" y="328" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="572" y="337" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TRACE</text>
+        <rect x="188" y="360" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="204" y="369" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SSE</text>
+        <rect x="369" y="452" width="38" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="388" y="461" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TELL</text>
+        <rect x="539" y="480" width="66" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="572" y="489" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DELIVERED</text>
+        <rect x="718" y="528" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="756" y="537" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BEFORE_STOP</text>
+        <rect x="352" y="560" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="388" y="569" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TURN ENDED</text>
+
+        <!-- Lifeline head: the window (input) -->
+        <rect x="36" y="32" width="152" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="36" y="32" width="152" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="112" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cửa sổ</text>
+        <text x="112" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Web, TUI, app chat</text>
+
+        <!-- Lifeline head: ui -->
+        <rect x="220" y="32" width="152" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="220" y="32" width="152" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="228" y="38" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="248" y="47" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ROUTES</text>
+        <text x="296" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">steer · Channels</text>
+        <text x="296" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/routes/chat.ts</text>
+        <text x="296" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/project.ts</text>
+
+        <!-- Lifeline head: Lobby (focal) -->
+        <rect x="404" y="32" width="152" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="404" y="32" width="152" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="412" y="38" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="434" y="47" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SERVICE</text>
+        <text x="480" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lobby</text>
+        <text x="480" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lobby.ts</text>
+        <text x="480" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Lock · classify</text>
+
+        <!-- Lifeline head: the agent -->
+        <rect x="588" y="32" width="152" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="588" y="32" width="152" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="596" y="38" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="614" y="47" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+        <text x="664" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Agent</text>
+        <text x="664" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agents.ts</text>
+        <text x="664" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Router · Developer</text>
+
+        <!-- Lifeline head: the brain -->
+        <rect x="772" y="32" width="152" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="772" y="32" width="152" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="780" y="38" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="806" y="47" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PROVIDER</text>
+        <text x="848" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Brain</text>
+        <text x="848" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts</text>
+        <text x="848" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ClaudeBrain</text>
+
+        <!-- Callouts -->
+        <text x="32" y="640" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Mỗi chat chỉ chạy một lượt một lúc: các lượt xếp hàng sau Lock của Lobby.alone.</text>
+        <text x="32" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Checks đỏ đưa developer quay lại tối đa 3 vòng (CHECK_ROUNDS) trước khi lượt được kết thúc.</text>
+
+        <!-- Legend -->
+        <line x1="32" y1="696" x2="928" y2="696" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="714" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+
+        <rect x="32" y="728" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="54" y="737" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Lobby: giữ lượt, chọn đường</text>
+
+        <rect x="260" y="728" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="282" y="737" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+
+        <rect x="420" y="728" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="442" y="737" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+
+        <line x1="32" y1="761" x2="60" y2="761" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="68" y="765" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Lời gọi trong server</text>
+
+        <line x1="228" y1="761" x2="256" y2="761" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="264" y="765" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Lượt kết thúc</text>
+
+        <line x1="380" y1="761" x2="408" y2="761" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="416" y="765" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Qua HTTP</text>
+
+        <line x1="500" y1="761" x2="528" y2="761" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-open-link)"/>
+        <text x="536" y="765" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Đẩy xuống cửa sổ qua SSE</text>
+
+        <line x1="724" y1="761" x2="752" y2="761" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
+        <text x="760" y="765" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tin đẩy về, không đợi trả lời</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

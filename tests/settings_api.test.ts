@@ -87,7 +87,7 @@ test("test_get_of_each_area_has_its_shape", async () => {
 
 test("test_post_runs_the_line_and_answers_with_reply_and_new_status", async () => {
   const { project, server } = await personal();
-  const q = project.channel.subscribe();
+  const q = project.channels.subscribe();
   try {
     const r = await post(server.url, "/api/settings", {
       command: "/settings tech-lead sonnet high",
@@ -134,7 +134,7 @@ test("test_post_runs_the_line_and_answers_with_reply_and_new_status", async () =
     assert.equal(q.size, 0);
     assert.deepEqual(project.log.load(""), []);
   } finally {
-    project.channel.unsubscribe(q);
+    project.channels.unsubscribe(q);
     await server.close();
   }
 });
@@ -282,7 +282,7 @@ test("test_vscode_refuses_a_slack_url_and_runs_nothing", async () => {
 
 test("test_a_command_typed_in_the_chat_still_posts_its_reply_there", async () => {
   const { project, server } = await personal();
-  const q = project.channel.subscribe();
+  const q = project.channels.subscribe();
   try {
     const r = await post(server.url, "/api/lobby", { text: "/settings", chat: "" });
     assert.equal(r.status, 200);
@@ -290,7 +290,7 @@ test("test_a_command_typed_in_the_chat_still_posts_its_reply_there", async () =>
     assert.equal(msg.type, "notify");
     assert.ok(msg.text.includes("no overrides"));
   } finally {
-    project.channel.unsubscribe(q);
+    project.channels.unsubscribe(q);
     await server.close();
   }
 });

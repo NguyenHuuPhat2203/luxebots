@@ -1,14 +1,21 @@
 // What the transcript is made of: pure, no React and no DOM, so node checks it (tests/web_feed.test.ts).
 import type {
-  AskMsg,
+  SlipMsg,
   ChannelMsg,
   Connections,
   FeatureSummary,
   TraceInput,
 } from "../../src/wire.ts";
 import { call } from "./api.ts";
-import { oneLine, slipId, toolOf } from "./asks.ts";
-import { type AgentInput, FEEDS, type ResultInput, type TaskInput, type Trace } from "./types.ts";
+import { oneLine, slipId, slipTitle, toolOf } from "./slips.ts";
+import {
+  type AgentInput,
+  FEEDS,
+  type ResultInput,
+  type RunState,
+  type TaskInput,
+  type Trace,
+} from "./types.ts";
 
 /** Which subagents are lit in the team strip. */
 export type Activity = Record<string, "idle" | "running" | "done">;
@@ -38,12 +45,16 @@ export function subagentDone(task?: Trace, result?: Trace): boolean {
 }
 
 /** How a subagent stands, the one reading the card, the DAG and the office all use: `running` until it is done (see
- *  `subagentDone`); then `failed` when its `task` line ended in anything but `completed` (failed, killed, stopped), else
- *  `done`. A foreground agent whose last `task` line says `running` and whose call then returned is `done`. */
-export function subagentState(task?: Trace, result?: Trace): "running" | "done" | "failed" {
+ *  `subagentDone`); then `stopped` when its `task` line says killed or stopped, `failed` when it says failed, else `done`.
+ *  A foreground agent whose last `task` line says `running` and whose call then returned is `done`. */
+export function subagentState(task?: Trace, result?: Trace): RunState {
   if (!subagentDone(task, result)) return "running";
   const status = taskInput(task).status ?? "";
-  return Object.hasOwn(TERMINAL, status) && status !== "completed" ? "failed" : "done";
+  return status === "killed" || status === "stopped"
+    ? "stopped"
+    : status === "failed"
+      ? "failed"
+      : "done";
 }
 
 /** Append a batch to the transcript. Streaming model:
@@ -55,7 +66,7 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   const out = prev.slice();
   const same = (o: ChannelMsg, m: Trace) =>
     o.type === "trace" &&
-    o.feature_id === m.feature_id &&
+    o.channel === m.channel &&
     o.role === m.role &&
     (o.parent ?? null) === (m.parent ?? null);
   const findLast = (pred: (o: Trace) => boolean, withinTurn = false) => {
@@ -99,7 +110,7 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
 
 /** The channels a batch resets (/clear, /delete). */
 export const resets = (batch: readonly ChannelMsg[]): Set<string> =>
-  new Set(batch.filter((m) => m.type === "reset").map((m) => m.feature_id));
+  new Set(batch.filter((m) => m.type === "reset").map((m) => m.channel));
 
 /** The transcript after a batch of live messages: a `reset` forgets that channel's lines;
  *  `state` and `decision` only drive the feature list and the office, they are no lines. A tool slip is no line either
@@ -107,11 +118,11 @@ export const resets = (batch: readonly ChannelMsg[]): Set<string> =>
  *  ended) is not a second line, as the log keeps it once. */
 export function applyBatch(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   const gone = resets(batch);
-  const again = (m: AskMsg) =>
+  const again = (m: SlipMsg) =>
     m.kind === "change" &&
     prev.some((p) => p.type === "ask" && slipId(p) === slipId(m) && p.text === m.text);
   return merge(
-    gone.size ? prev.filter((m) => !gone.has(m.feature_id)) : prev,
+    gone.size ? prev.filter((m) => !gone.has(m.channel)) : prev,
     batch.filter(
       (m) =>
         m.type !== "reset" &&
@@ -187,9 +198,9 @@ export async function loadHistory(
 }
 
 /** A dated line of a feed chat (inbox, routines): what the bell lists. */
-export type Note = { id: number; feature_id: string; text: string; at: number };
+export type Note = { id: number; channel: string; text: string; at: number };
 export const isNote = (m: ChannelMsg): m is ChannelMsg & Note =>
-  m.type === "notify" && FEEDS.includes(m.feature_id) && !!m.at && m.id !== undefined;
+  m.type === "notify" && FEEDS.includes(m.channel) && !!m.at && m.id !== undefined;
 
 /** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line.
  *  `live`: still going (see `runLive`); `done`: over with no `result` line (see `runDone`). */
@@ -204,15 +215,14 @@ export type Run = {
 };
 const SKIP: Record<string, true> = { delta: true, rate_limit: true, task: true };
 
+/** The states a feature ends in: it was deployed, a human said no at the done gate, or it halted on a failure. */
+const ENDED: Record<string, true> = { deployed: true, declined: true, halted: true };
+
 /** A run with no `result` is live while its feature is still working, however many of its runs go at once (the execute
- *  step runs a feature's coder tasks in parallel). A feature that waits at a gate, halted or deployed has no agent
+ *  step runs a feature's coder tasks in parallel). A feature that waits at a gate, halted, declined or deployed has no agent
  *  running; one that crashed or was stopped spins until its feature next waits or halts. */
 export const runLive = (run: Run, f: FeatureSummary | undefined) =>
-  !run.rows.some((m) => m.kind === "result") &&
-  !!f &&
-  !f.waiting &&
-  f.state !== "halted" &&
-  f.state !== "deployed";
+  !run.rows.some((m) => m.kind === "result") && !!f && !f.waiting && !ENDED[f.state];
 
 /** A run with no `result` whose feature now waits at a gate or is deployed is over and done: its work went to the human
  *  (a real brain sends a `result`, a run that ends at a gate may not). A halted feature, a feature this chat does not
@@ -225,12 +235,12 @@ function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] 
   const runs: Run[] = [];
   for (const m of rows) {
     if (SKIP[m.kind]) continue;
-    const k = `${m.feature_id}/${m.role}`;
+    const k = `${m.channel}/${m.role}`;
     let r = open.get(k);
     if (!r) {
       r = {
         key: `${k}#${m.id ?? runs.length}`,
-        fid: m.feature_id,
+        fid: m.channel,
         role: m.role,
         rows: [],
         at: m.id ?? Infinity,
@@ -261,13 +271,13 @@ export const PENDING_HEAD = "Memory (kept if you approve):";
 export type Item = ChannelMsg | Run;
 /** What the open chat shows, read off the transcript (`chatView`):
  *  - `items`: the chat's lines in order, with each feature run of this chat slotted in by row id;
- *  - `slips`: the texts of this chat's gate slips (a run's result equal to one is shown by the slip);
+ *  - `gateTexts`: the texts of this chat's gate slips (a run's result equal to one is shown by the slip);
  *  - `steps`, `results`, `tasks`, `activity`: the subagents (see `subagents`);
  *  - `turnCalls`, `turnResult`: the developer's current turn (after the last human line), whose Agent calls fan out in parallel;
  *  - `leadBusy`: the developer is streaming or a subagent runs. */
 export interface ChatView {
   items: Item[];
-  slips: Set<string>;
+  gateTexts: Set<string>;
   steps: Map<string, Trace[]>;
   results: Map<string, Trace>;
   tasks: Map<string, Trace>;
@@ -282,18 +292,16 @@ export function chatView(
   features: readonly FeatureSummary[],
   selected: string,
 ): ChatView {
-  const shown = msgs.filter((m) => m.feature_id === selected);
+  const shown = msgs.filter((m) => m.channel === selected);
   const { steps, results, tasks, top, activity } = subagents(shown);
   const fids = ownedFeatures(features, selected);
   const runs = featureRuns(
-    msgs.filter((m): m is Trace => m.type === "trace" && fids.includes(m.feature_id)),
+    msgs.filter((m): m is Trace => m.type === "trace" && fids.includes(m.channel)),
     features,
   );
-  const slips = new Set(
+  const gateTexts = new Set(
     msgs.flatMap((m) =>
-      m.type === "ask" && fids.includes(m.feature_id)
-        ? [m.text.split(`\n\n${PENDING_HEAD}`)[0]]
-        : [],
+      m.type === "ask" && fids.includes(m.channel) ? [m.text.split(`\n\n${PENDING_HEAD}`)[0]] : [],
     ),
   );
   const items: Item[] = [...top];
@@ -313,7 +321,7 @@ export function chatView(
   const leadBusy =
     (last?.type === "trace" && last.role === "software-engineer" && last.kind === "delta") ||
     Object.values(activity).includes("running");
-  return { items, slips, steps, results, tasks, activity, turnCalls, turnResult, leadBusy };
+  return { items, gateTexts, steps, results, tasks, activity, turnCalls, turnResult, leadBusy };
 }
 
 /** The bell's tabs: what needs the human, what is for their information, what is done. */
@@ -321,7 +329,7 @@ export type BellTab = "need" | "info" | "done";
 /** What a bell row opens, as data (Bell does it): a gate's slip, a chat (`ack`: a stopped feature, remembered as opened),
  *  the Connections tab of Settings. */
 export type BellOpen =
-  | { kind: "ask"; id: string; chat: string | null }
+  | { kind: "slip"; id: string; chat: string | null }
   | { kind: "chat"; chat: string | null; ack?: string }
   | { kind: "connections" };
 /** One line of the bell. `when` is a unix time (shown as how long ago) or a fixed word. */
@@ -356,42 +364,37 @@ export const ack = (acked: readonly string[], id: string) =>
  *  stopped features opened once. Pure: Bell keeps the state and draws the rows. */
 export function bellRows(p: {
   features: readonly FeatureSummary[];
-  asks: readonly AskMsg[];
+  slips: readonly SlipMsg[];
   notes: readonly Note[];
   conns: Connections | null;
   seen: number;
   acked: readonly string[];
 }): Record<BellTab, BellRow[]> {
   const name = (f: FeatureSummary) => [f.title, f.id].filter(Boolean).join(" · ");
-  const slip = (a: AskMsg): BellRow => {
-    const f = p.features.find((x) => x.id === a.feature_id);
+  const slip = (a: SlipMsg): BellRow => {
+    const f = p.features.find((x) => x.id === a.channel);
     const tool = toolOf(a);
     const id = slipId(a);
+    const row = { key: id, head: slipTitle(a), fresh: true };
     if (tool)
       return {
-        key: id,
-        head: `Waiting for you: allow ${tool.tool}?`,
+        ...row,
         sub: oneLine(tool.detail).line,
         when: "tool",
-        fresh: true,
-        open: { kind: "ask", id, chat: a.feature_id },
+        open: { kind: "slip", id, chat: a.channel },
       };
     if (a.kind === "change")
       return {
-        key: id,
-        head: "Waiting for you: changes to keep",
+        ...row,
         sub: a.text.split("\n")[0],
         when: "change",
-        fresh: true,
-        open: { kind: "ask", id, chat: a.feature_id },
+        open: { kind: "slip", id, chat: a.channel },
       };
     return {
-      key: id,
-      head: `Waiting for you: the ${a.gate} gate`,
-      sub: [f?.title, a.feature_id, a.task_id].filter(Boolean).join(" · "),
+      ...row,
+      sub: [f?.title, a.channel, a.task_id].filter(Boolean).join(" · "),
       when: "gate",
-      fresh: true,
-      open: { kind: "ask", id, chat: f?.chat ?? null },
+      open: { kind: "slip", id, chat: f?.chat ?? null },
     };
   };
   const stopped = (f: FeatureSummary, fresh: boolean): BellRow => ({
@@ -410,7 +413,7 @@ export function bellRows(p: {
       sub: sub.replace(/^[•\s]+/, ""),
       when: n.at,
       fresh,
-      open: { kind: "chat", chat: n.feature_id },
+      open: { kind: "chat", chat: n.channel },
     };
   };
   const requests = Object.values(p.conns ?? {}).flatMap((s) =>
@@ -428,7 +431,7 @@ export function bellRows(p: {
   const halted = p.features.filter((f) => f.state === "halted");
   return {
     need: [
-      ...p.asks.map(slip),
+      ...p.slips.map(slip),
       ...requests,
       ...halted.filter((f) => !p.acked.includes(f.id)).map((f) => stopped(f, true)),
     ],

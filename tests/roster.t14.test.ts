@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
@@ -36,7 +36,7 @@ test("test_custom_persona_and_consultant_from_files", async () => {
   const [name, prompt] = roster.persona(Role.BUSINESS_ANALYST);
   assert.ok(name === "ba-vn" && prompt === "Bạn là BA nói tiếng Việt.\n\nLuôn hỏi lại khi mơ hồ.");
   assert.equal(roster.persona(Role.SOFTWARE_ENGINEER)[0], "software-engineer");
-  const team = new Map(roster.team().map((s) => [s.name, s]));
+  const team = new Map(roster.consultants().map((s) => [s.name, s]));
   assert.ok(!team.has("business-analyst") && team.get("ba-vn")?.prompt === prompt);
   assert.deepEqual(team.get("writer")?.tools, ["Read"]);
   assert.equal(team.get("writer")?.description, "release notes");
@@ -49,7 +49,7 @@ test("test_custom_persona_and_consultant_from_files", async () => {
     new EventStore(),
     brain,
     sessions,
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     { ...lobbyDeps(), roster },
   );

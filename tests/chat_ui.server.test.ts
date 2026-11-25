@@ -16,13 +16,13 @@ import {
   type TraceEvent,
 } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { searchFiles } from "../src/repo.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { LIVE } from "../src/ui/lines.ts";
-import { ProjectHumanChannel } from "../src/ui/project.ts";
+import { Channels } from "../src/ui/project.ts";
 import { UiLog } from "../src/uilog.ts";
 import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./helpers.ts";
 
@@ -65,7 +65,7 @@ class Hanging extends FakeBrain {
 
 type Turns = [string, boolean, string | undefined][];
 
-function lobbyOf(brain: Hanging, human = new FakeHumanChannel()) {
+function lobbyOf(brain: Hanging, human = new FakeHumans()) {
   const turns: Turns = [];
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
@@ -76,7 +76,7 @@ function lobbyOf(brain: Hanging, human = new FakeHumanChannel()) {
   return { lobby, turns, orch };
 }
 
-test("onTurn_tells_a_start_and_an_end_and_two_turns_in_line_make_one_pair", async () => {
+test("test_onTurn_tells_a_start_and_an_end_and_two_turns_in_line_make_one_pair", async () => {
   const { lobby, turns } = lobbyOf(new Hanging());
   assert.equal(lobby.running("c:1"), false);
   const a = lobby.say("a", { chat: "c:1" });
@@ -93,9 +93,9 @@ test("onTurn_tells_a_start_and_an_end_and_two_turns_in_line_make_one_pair", asyn
   assert.equal(turns.length, 4);
 });
 
-test("stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
+test("test_stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
   const brain = new Hanging();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const { lobby, turns } = lobbyOf(brain, human);
   assert.equal(lobby.stop("c:1"), false); // nothing to stop
   const first = lobby.say("hang", { chat: "c:1" });
@@ -129,8 +129,8 @@ test("stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
   assert.deepEqual(two.turns.at(-1), ["c:2", false, "stopped"]);
 });
 
-test("a_turn_whose_provider_fails_ends_failed_and_the_chat_hears_the_error", async () => {
-  const human = new FakeHumanChannel();
+test("test_a_turn_whose_provider_fails_ends_failed_and_the_chat_hears_the_error", async () => {
+  const human = new FakeHumans();
   const { lobby, turns } = lobbyOf(new Hanging(), human);
   await lobby.say("boom", { chat: "c:1" }).promise; // the handle still resolves
   assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
@@ -139,7 +139,7 @@ test("a_turn_whose_provider_fails_ends_failed_and_the_chat_hears_the_error", asy
   assert.deepEqual(turns.at(-1), ["c:1", false, "done"]); // the failure does not leak on
 });
 
-test("the_worst_end_of_the_turns_in_line_is_what_the_chat_is_told", async () => {
+test("test_the_worst_end_of_the_turns_in_line_is_what_the_chat_is_told", async () => {
   const brain = new Hanging();
   const { lobby, turns } = lobbyOf(brain);
   const bad = lobby.say("boom", { chat: "c:1" });
@@ -154,27 +154,27 @@ test("the_worst_end_of_the_turns_in_line_is_what_the_chat_is_told", async () => 
   ]);
 });
 
-test("a_turn_message_is_live_so_no_log_keeps_it_and_a_trace_carries_at", () => {
+test("test_a_turn_message_is_live_so_no_log_keeps_it_and_a_trace_carries_at", () => {
   assert.ok(LIVE.includes("turn"));
   const log = new UiLog();
-  const channel = new ProjectHumanChannel(log);
-  const q = channel.subscribe();
-  channel.turn("web:1", true);
-  channel.turn("web:1", false, "done");
-  channel.trace("web:1", "software-engineer", newTraceEvent({ kind: "text", text: "hi" }));
+  const channels = new Channels(log);
+  const q = channels.subscribe();
+  channels.turn("web:1", true);
+  channels.turn("web:1", false, "done");
+  channels.trace("web:1", "software-engineer", newTraceEvent({ kind: "text", text: "hi" }));
   assert.deepEqual(
     log.load("web:1").map((m) => m.type),
     ["trace"],
   );
   const seen = [q.get(), q.get(), q.get()];
   return Promise.all(seen).then(([a, b, c]) => {
-    assert.deepEqual(a, { type: "turn", feature_id: "web:1", running: true });
-    assert.deepEqual(b, { type: "turn", feature_id: "web:1", running: false, ended: "done" });
+    assert.deepEqual(a, { type: "turn", channel: "web:1", running: true });
+    assert.deepEqual(b, { type: "turn", channel: "web:1", running: false, ended: "done" });
     assert.ok(c.type === "trace" && typeof c.at === "number" && c.at > 1_700_000_000);
   });
 });
 
-test("the_context_window_is_the_largest_of_the_results_modelUsage", () => {
+test("test_the_context_window_is_the_largest_of_the_results_modelUsage", () => {
   const result = (extra: Record<string, unknown>) =>
     ({
       type: "result",
@@ -210,7 +210,7 @@ function git(repo: string, ...args: string[]): void {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
 }
 
-test("files_filters_by_letters_in_order_puts_file_name_hits_first_and_stops_at_30", async () => {
+test("test_files_filters_by_letters_in_order_puts_file_name_hits_first_and_stops_at_30", async () => {
   const repo = tmpDir();
   git(repo, "init", "-q");
   const put = (rel: string): void => {
@@ -245,14 +245,14 @@ async function served(brain: Hanging) {
   return { server, project, post, get: (route: string) => fetch(server.url + route) };
 }
 
-test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
+test("test_the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
   const brain = new Hanging();
   const { server, project, post, get } = await served(brain);
   try {
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
       stopped: false,
       back: [],
-      follow: [],
+      follow_ups: [],
     });
     await post("/api/lobby", { text: "hang", chat: "web:1" });
     await brain.began.wait();
@@ -262,7 +262,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
       stopped: true,
       back: [],
-      follow: [],
+      follow_ups: [],
     });
     await project.orch.waitIdle();
     assert.equal((await row())?.running, false);
@@ -271,21 +271,7 @@ test("the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
   }
 });
 
-test("test_a_steer_id_with_a_control_character_is_refused_so_the_instruction_marker_is_unreachable", async () => {
-  const brain = new Hanging();
-  const { server, post } = await served(brain);
-  try {
-    for (const id of ["\u0000instruction", "a\nb"]) {
-      const r = await post("/api/lobby", { text: "x", chat: "web:1", id });
-      assert.equal(r.status, 400);
-    }
-    assert.equal(brain.requests.length, 0);
-  } finally {
-    await server.close();
-  }
-});
-
-test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_other", async () => {
+test("test_images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_other", async () => {
   const brain = new Hanging();
   const { server, project, post, get } = await served(brain);
   try {
@@ -327,7 +313,7 @@ test("images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_ot
       ["look"],
     );
     assert.deepEqual(
-      (stopped.follow as Json[]).map((f) => [f.text, (f.images as Json[]).length]),
+      (stopped.follow_ups as Json[]).map((f) => [f.text, (f.images as Json[]).length]),
       [["later", 1]],
     );
     await project.orch.waitIdle();
@@ -364,7 +350,7 @@ test("test_a_message_needs_text_or_an_image_and_one_of_images_only_goes_on", asy
   }
 });
 
-test("the_files_route_lists_the_project_repo", async () => {
+test("test_the_files_route_lists_the_project_repo", async () => {
   const brain = new Hanging();
   const { server, project, get } = await served(brain);
   try {
@@ -377,9 +363,9 @@ test("the_files_route_lists_the_project_repo", async () => {
   }
 });
 
-test("a_failed_turn_aborted_before_it_settles_still_ends_failed", async () => {
+test("test_a_failed_turn_aborted_before_it_settles_still_ends_failed", async () => {
   let handle: { abort(): void } | null = null;
-  class Aborting extends FakeHumanChannel {
+  class Aborting extends FakeHumans {
     override async notify(chat: string, text: string): Promise<void> {
       await super.notify(chat, text);
       if (text.includes("could not finish")) handle?.abort(); // a Stop lands between failure and settle

@@ -279,8 +279,8 @@ export class Entities {
     );
   }
 
-  /** An entity's shown name, as `names` gives it (no line). */
-  name(id: string): string {
+  /** How an entity is referred to in text, as `names` gives it (no line): a feature or a task by its id, not by its stored name (that is `title`). */
+  shown(id: string): string {
     return this.label(id, null, this.title(id));
   }
 

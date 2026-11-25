@@ -193,7 +193,7 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
   const read = (root?: string): string => {
     const lines = bridge.outOf("c", root).lines;
     const tr = (k: Record<string, unknown>) =>
-      ({ type: "trace", feature_id: "c", role: "software-engineer", ...k }) as ChannelMsg;
+      ({ type: "trace", channel: "c", role: "software-engineer", ...k }) as ChannelMsg;
     lines.call(tr({ kind: "tool_use", tool: "Read", call: "r", input: { file_path: file } }));
     return (
       lines.call(tr({ kind: "tool_result", call: "r", text: "", input: { lines: 1 } })) ?? ""

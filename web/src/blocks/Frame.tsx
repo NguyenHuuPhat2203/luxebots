@@ -45,7 +45,7 @@ const MARK: Record<BlockState | "info", { text: string; label: string }> = {
   warning: { text: "[!]", label: "warning" },
   info: { text: "[i]", label: "info" },
   pending: { text: "[ ]", label: "pending" },
-  cancelled: { text: "[#]", label: "cancelled" },
+  stopped: { text: "[#]", label: "stopped" },
   running: { text: "[~]", label: "running" },
 };
 const still = () =>

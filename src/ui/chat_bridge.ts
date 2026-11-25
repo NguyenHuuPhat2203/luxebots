@@ -18,11 +18,11 @@ import { errorText, isOSError, pieces, resolveReal, unixNow } from "../compat.ts
 import type { Image } from "../domain.ts";
 import { INBOX_CHAT } from "../inbox.ts";
 import { ROUTINES_CHAT } from "../routines.ts";
-import type { AskMsg, BotStatus, ChannelMsg } from "../wire.ts";
-import { answer, listAsks, told } from "./asks.ts";
+import type { BotStatus, ChannelMsg, SlipMsg } from "../wire.ts";
 import { APP_ARGS, secretRefusal } from "./commands/table.ts";
-import { Lines, labelOf, slipText, type Verb, verbs } from "./lines.ts";
-import type { Project } from "./project.ts";
+import { answerOf, Lines, labelOf, slipText, type Verb, verbs } from "./lines.ts";
+import { type Project, steer } from "./project.ts";
+import { answer, chatOf, listSlips, outcomeText } from "./slips.ts";
 
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
 export const DIGITS = /^[0-9]+$/;
@@ -69,7 +69,7 @@ export interface Out {
   text: string;
   turn: Handle<void> | null; // its lobby turn, while one runs
   live: boolean; // its developer is writing (a turn a command started too)
-  slips: [Project, AskMsg][];
+  slips: [Project, SlipMsg][];
 }
 
 /** What a transport hands `receive` for one message of a user. */
@@ -100,7 +100,7 @@ export interface Choice {
 const LETTERS: Record<Verb, string> = { approve: "a", chat: "c", reject: "r", deny: "d" };
 
 /** The buttons of the slip `ask`, sent as `key`. */
-export function choices(ask: AskMsg, key: string): Choice[] {
+export function choices(ask: SlipMsg, key: string): Choice[] {
   return verbs(ask).map((verb) => ({ verb, label: labelOf(verb, ask), id: LETTERS[verb] + key }));
 }
 
@@ -259,7 +259,7 @@ export class BotFile<Id extends string | number> {
   }
 }
 
-type Failure = { kind: "poll" | "gateway" | "event" | "send" | "follow"; text: string };
+type Failure = { kind: "poll" | "gateway" | "event" | "send" | "pump"; text: string };
 
 export abstract class ChatBridge<Id extends string | number> {
   /** Every chat's outbox: for the subclasses, which test it through a probe. */
@@ -275,8 +275,8 @@ export abstract class ChatBridge<Id extends string | number> {
   private failure: Failure | null = null;
   private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
   // ponytail: in memory, a slip from before a restart answers "use /approve"
-  private readonly slips = new Map<string, [Project, string, AskMsg]>();
-  private readonly rejecting = new Map<string, [Project, AskMsg]>(); // chat -> slip
+  private readonly slips = new Map<string, [Project, string, SlipMsg]>();
+  private readonly rejecting = new Map<string, [Project, SlipMsg]>(); // chat -> slip
   protected readonly taken = new Set<string>(); // slip keys answered or gone: the last 200 (tests count them)
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
@@ -422,8 +422,8 @@ export abstract class ChatBridge<Id extends string | number> {
     const text = m.text.trim();
     const images = await m.images();
     const p = this.hub.current();
-    this.follow();
-    const say = (t: string) => p.channel.notify(chat, t);
+    this.startPumps();
+    const say = (t: string) => p.channels.notify(chat, t);
 
     if (!text && images.length === 0) {
       await say("luxebots reads text and photos only");
@@ -452,12 +452,11 @@ export abstract class ChatBridge<Id extends string | number> {
   /** Words for the chat's developer: told to the one at work, else a turn of its own that Stop can reach. */
   private async speak(p: Project, chat: string, text: string, images: Image[]): Promise<void> {
     if (!(await this.hub.loggedIn())) {
-      await p.channel.notify(chat, "not logged in: type /login in the web UI");
+      await p.channels.notify(chat, "not logged in: type /login in the web UI");
       return;
     }
-    const told = images.length === 0 && p.lobby.tell(chat, text);
-    p.channel.human(chat, text, told);
-    if (!told) this.out(chat, p.repo).turn = p.lobby.say(text, { chat, images });
+    const sent = steer(p, chat, text, { images });
+    if (!sent.told) this.out(chat, p.repo).turn = sent.turn;
   }
 
   /** What to tell a user whose `text` holds a secret (see `secretRefusal`), or null when it holds none. */
@@ -479,11 +478,11 @@ export abstract class ChatBridge<Id extends string | number> {
 
   /** A `/` command typed in a chat: a pending Reject reason is dropped, then the command runs. */
   private async slash(p: Project, chat: string, text: string): Promise<void> {
-    const say = (t: string) => p.channel.notify(chat, t);
+    const say = (t: string) => p.channels.notify(chat, t);
     const r = this.rejecting.get(chat);
     this.rejecting.delete(chat);
     if (r !== undefined) {
-      const how = r[1].kind === "gate" ? ` ${r[1].feature_id}` : "";
+      const how = r[1].kind === "gate" ? ` ${r[1].channel}` : "";
       await say(`not rejected: \`/reject${how} <what to change>\``);
     }
     const i = text.indexOf(" ");
@@ -527,31 +526,27 @@ export abstract class ChatBridge<Id extends string | number> {
    * The slip a button belongs to, left in place: Discord's Reject reads it to open its modal,
    * and only the modal's submit `takeSlip`s it, so a closed modal leaves the buttons working.
    */
-  protected slip(key: string): [Project, string, AskMsg] | undefined {
+  protected slip(key: string): [Project, string, SlipMsg] | undefined {
     return this.slips.get(key);
   }
 
   /** The slip a button answers (once: it is forgotten), or undefined after a restart. */
-  protected takeSlip(key: string): [Project, string, AskMsg] | undefined {
+  protected takeSlip(key: string): [Project, string, SlipMsg] | undefined {
     const slip = this.slips.get(key);
     this.slips.delete(key);
     return slip;
   }
 
-  /** The slip `key` was sent and is no longer there to answer (it was answered elsewhere or withdrawn): a late press is not a restart's. */
-  protected retired(key: string): void {
-    this.answered(key);
-  }
-
-  /** The slip `key` is answered or gone: remembered (the last 200) so a late press is not taken for a restart's. */
-  protected answered(key: string): void {
+  /** The slip `key` is answered or gone (answered elsewhere, withdrawn): remembered (the last 200) so a late press is not taken for a restart's. */
+  protected markAnswered(key: string): void {
     this.taken.add(key);
     if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
   }
 
-  /** The slip `key` was answered or went away, in this run (a key never seen is a restart's). */
-  protected wasAnswered(key: string): boolean {
-    return this.taken.has(key);
+  /** What a press on the slip `key` finds: it waits (`live`), was answered or gone in this run (`answered`), or was never seen (`unknown`: the app restarted). */
+  protected press(key: string): "live" | "answered" | "unknown" {
+    if (this.slips.has(key)) return "live";
+    return this.taken.has(key) ? "answered" : "unknown";
   }
 
   /** The slips are forgotten (another bot's): so are the keys of the answered ones. */
@@ -560,7 +555,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
-  protected expectReason(chat: string, p: Project, ask: AskMsg): void {
+  protected expectReason(chat: string, p: Project, ask: SlipMsg): void {
     this.rejecting.set(chat, [p, ask]);
   }
 
@@ -576,29 +571,26 @@ export abstract class ChatBridge<Id extends string | number> {
   protected async decide(
     p: Project,
     chat: string,
-    ask: AskMsg,
+    ask: SlipMsg,
     verb: Verb,
     reason = "",
   ): Promise<void> {
-    const done = await answer(p, ask.feature_id, ask.key, {
-      approved: verb === "approve" || verb === "chat",
+    const done = await answer(p, ask.channel, ask.key, {
+      ...answerOf(verb),
       reason,
-      scope: verb === "chat" ? "chat" : "once",
       chat,
     });
-    await p.channel.notify(chat, told(ask, done));
+    await p.channels.notify(chat, outcomeText(ask, done));
   }
 
   /** The part of a slip a Reject sends back: "the plan", "the change". */
-  protected target(ask: AskMsg | undefined): string {
+  protected target(ask: SlipMsg | undefined): string {
     return `the ${ask?.kind === "gate" ? ask.gate : "change"}`;
   }
 
   /** What a Reject asks the human: what should change, in the gate or in the change. */
-  protected what(ask: AskMsg): string {
-    return ask.kind === "gate"
-      ? `${this.target(ask)} of feature ${ask.feature_id}`
-      : this.target(ask);
+  protected what(ask: SlipMsg): string {
+    return ask.kind === "gate" ? `${this.target(ask)} of feature ${ask.channel}` : this.target(ask);
   }
 
   // -- out ------------------------------------------------------------------------------
@@ -621,54 +613,54 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** A follower for every project built since the last look. */
-  protected follow(): void {
+  protected startPumps(): void {
     for (const p of this.hub.projects()) {
       if (!this.pumps.has(p)) {
         const c = new AbortController();
         this.pumps.set(p, c);
         this.pump(p, c.signal).catch((e) => {
-          this.fail("follow", errorText(e));
+          this.fail("pump", errorText(e));
         });
       }
     }
   }
 
   private async pump(p: Project, signal: AbortSignal): Promise<void> {
-    const q = p.channel.subscribe();
+    const q = p.channels.subscribe();
     try {
-      // what waits already: nothing pushes a slip that was there before the bridge followed
-      for (const ask of listAsks(p)) await this.take(p, ask);
+      // what waits already: nothing pushes a slip that was there before the bridge subscribed
+      for (const ask of listSlips(p)) await this.take(p, ask);
       while (true) {
         const msg = await q.get(signal);
         try {
           await this.take(p, msg);
         } catch (e) {
           // one odd message must not stop the rest
-          this.fail("follow", errorText(e));
+          this.fail("pump", errorText(e));
         }
       }
     } catch (e) {
       if (!isAbort(e)) throw e;
     } finally {
-      p.channel.unsubscribe(q);
+      p.channels.unsubscribe(q);
     }
   }
 
   /** `msg` into the outbox of the chat it belongs to, if any. */
   private take(p: Project, msg: ChannelMsg): Promise<void> | void {
-    const fid = msg.feature_id ?? "";
+    const fid = msg.channel ?? "";
     if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
       if (msg.type === "notify" && this.file.reports && this.connected) {
         return this.report(`\n${msg.text}\n`);
       }
       return;
     }
-    const chat = fid.startsWith(this.prefix) ? fid : fid ? p.links.chat(fid) : null;
-    if (!chat?.startsWith(this.prefix)) return;
+    const chat = chatOf(p, fid);
+    if (!chat.startsWith(this.prefix)) return;
     const out = this.out(chat, p.repo);
     const own = msg.type === "trace" && (msg.parent ?? null) === null ? msg.kind : null;
     if (fid !== chat) {
-      out.lines.follow(fid);
+      out.lines.watch(fid);
     } else if (own === "delta") {
       out.live = true;
     } else if (own === "result" || msg.type === "notify") {
@@ -680,12 +672,12 @@ export abstract class ChatBridge<Id extends string | number> {
     if (msg.type === "decision") {
       // answered elsewhere, or withdrawn (a new turn): the buttons of a slip already sent must not answer
       // what the lobby may put up again under the same key, and a Reject reason waiting for it goes nowhere
-      const same = (a: AskMsg) => a.feature_id === fid && a.key === msg.key;
+      const same = (a: SlipMsg) => a.channel === fid && a.key === msg.key;
       out.slips = out.slips.filter(([, a]) => !same(a));
       for (const [key, [q, , a]] of [...this.slips]) {
         if (q === p && same(a)) {
           this.slips.delete(key);
-          this.retired(key);
+          this.markAnswered(key);
         }
       }
       const r = this.rejecting.get(chat);
@@ -693,7 +685,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     for (const ask of out.lines.takeAsks()) {
       // a slip put up again replaces the one still waiting to go out
-      out.slips = out.slips.filter(([, a]) => a.feature_id !== ask.feature_id || a.key !== ask.key);
+      out.slips = out.slips.filter(([, a]) => a.channel !== ask.channel || a.key !== ask.key);
       out.slips.push([p, ask]);
     }
   }
@@ -705,7 +697,7 @@ export abstract class ChatBridge<Id extends string | number> {
   private async flushing(signal: AbortSignal): Promise<void> {
     try {
       while (true) {
-        this.follow(); // every project built since the last tick, connected or not
+        this.startPumps(); // every project built since the last tick, connected or not
         await sleep(1000, signal);
         if (!(this.connected && this.file.on)) continue;
         for (const [chat, out] of [...this.outs]) {

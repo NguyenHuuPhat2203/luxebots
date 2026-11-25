@@ -6,9 +6,9 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { type Approval, type BrainRequest, newBrainResult } from "../src/domain.ts";
 import { IT } from "../src/roster.ts";
-import { answer } from "../src/ui/asks.ts";
 import { settingsStatus } from "../src/ui/commands/setup.ts";
 import type { Project } from "../src/ui/project.ts";
+import { answer } from "../src/ui/slips.ts";
 import type { ToolData } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
 import { CHAT } from "./writer.ts";
@@ -46,7 +46,7 @@ class Asker extends FakeBrain {
       .map(([tool, input]) => request.can_use_tool?.(tool, input, own) ?? Promise.resolve(null));
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
-    if (this.hear) this.heard.push((await request.follow_ups?.(own))?.text ?? "");
+    if (this.hear) this.heard.push((await request.steers?.(own))?.text ?? "");
     return newBrainResult({ session_id: "s-dev", text: "done" });
   }
 }
@@ -80,7 +80,7 @@ function env(mode: Approval = "yolo") {
 /** The tool slips the project waits on: their key and `ToolData` (the slip of a tool call always carries it). */
 const slips = (p: Project): { key: string; data: ToolData }[] =>
   p.lobby
-    .asks()
+    .slips()
     .filter((a) => a.kind === "tool")
     .map((a) => ({ key: a.key, data: a.data as ToolData }));
 
@@ -110,7 +110,7 @@ test("test_always_ask_puts_writes_and_commands_to_the_human_and_lets_reads_run",
 });
 
 test("test_write_asks_only_for_commands_and_subagents", async () => {
-  const { project, brain, turn } = env("write");
+  const { project, brain, turn } = env("exec");
   const done = await turn([READ, EDIT, BASH, AGENT]);
   assert.deepEqual(waiting(project), ["Bash npm test", "Agent review it"]);
   for (const { key } of tools(project)) await answer(project, CHAT, key, { approved: true });
@@ -129,12 +129,12 @@ test("test_yolo_asks_nothing_and_the_request_says_so", async () => {
 });
 
 test("test_a_slip_names_the_tool_and_what_it_would_do_and_the_human_can_see_it_in_the_asks", async () => {
-  const { project, turn } = env("write");
+  const { project, turn } = env("exec");
   const done = await turn([BASH]);
-  const [ask] = project.lobby.asks();
+  const [ask] = project.lobby.slips();
   assert.equal(ask?.kind, "tool");
   assert.match(ask?.key ?? "", /^tool:/);
-  assert.equal(ask?.feature_id, CHAT);
+  assert.equal(ask?.channel, CHAT);
   assert.deepEqual(ask?.data, { tool: "Bash", tier: "exec", detail: "npm test" });
   assert.equal(project.lobby.asking(CHAT).tool, ask?.key);
   assert.equal(project.lobby.kindOf(CHAT, ask?.key ?? ""), "tool");
@@ -143,7 +143,7 @@ test("test_a_slip_names_the_tool_and_what_it_would_do_and_the_human_can_see_it_i
 });
 
 test("test_approving_a_tool_for_the_chat_stops_the_asking_until_new", async () => {
-  const { project, brain, turn } = env("write");
+  const { project, brain, turn } = env("exec");
   let done = await turn([BASH]);
   const [first] = tools(project);
   const note = await answer(project, CHAT, first?.key ?? "", { approved: true, scope: "chat" });
@@ -167,7 +167,7 @@ test("test_approving_a_tool_for_the_chat_stops_the_asking_until_new", async () =
 });
 
 test("test_a_grant_of_one_chat_does_not_reach_another", async () => {
-  const { project, brain } = env("write");
+  const { project, brain } = env("exec");
   brain.plan = [BASH];
   brain.reached = Promise.withResolvers<void>();
   const done = project.lobby.say("go", { chat: CHAT });
@@ -179,7 +179,7 @@ test("test_a_grant_of_one_chat_does_not_reach_another", async () => {
   const next = project.lobby.say("go", { chat: "web:2" });
   await brain.reached.promise;
   assert.deepEqual(
-    project.lobby.asks().map((a) => a.feature_id),
+    project.lobby.slips().map((a) => a.channel),
     ["web:2"],
   );
   await answer(project, "web:2", tools(project)[0]?.key ?? "", { approved: false });
@@ -187,7 +187,7 @@ test("test_a_grant_of_one_chat_does_not_reach_another", async () => {
 });
 
 test("test_a_denied_call_tells_the_model_the_humans_message", async () => {
-  const { project, brain, turn } = env("write");
+  const { project, brain, turn } = env("exec");
   const done = await turn([BASH, AGENT]);
   const [bash, agent] = tools(project);
   assert.deepEqual(
@@ -207,7 +207,7 @@ test("test_a_denied_call_tells_the_model_the_humans_message", async () => {
 });
 
 test("test_reject_with_words_denies_the_waiting_call_with_them", async () => {
-  const { project, brain, turn } = env("write");
+  const { project, brain, turn } = env("exec");
   const done = await turn([BASH]);
   assert.match(await typed(project, "/reject not in this repo"), /denied Bash/);
   await done.promise;
@@ -215,7 +215,7 @@ test("test_reject_with_words_denies_the_waiting_call_with_them", async () => {
 });
 
 test("test_a_message_typed_while_calls_wait_denies_them_and_steers_the_developer", async () => {
-  const { app, project, brain, turn } = env("write");
+  const { app, project, brain, turn } = env("exec");
   const server = await startServer(app);
   try {
     const done = await turn([BASH, AGENT], true);
@@ -249,15 +249,15 @@ test("test_stop_denies_the_calls_that_wait", async () => {
 test("test_settings_approval_sets_the_mode_and_the_models_tab_carries_it", async () => {
   const { project } = env();
   assert.equal(settingsStatus(project.settings).approval, "yolo");
-  assert.match(await typed(project, "/settings approval write"), /^approval: write: /);
-  assert.equal(project.settings.approval(), "write");
-  assert.equal(settingsStatus(project.settings).approval, "write");
-  assert.match(project.settings.describe(), /approval: write: .*\nflows: /);
+  assert.match(await typed(project, "/settings approval exec"), /^approval: exec: /);
+  assert.equal(project.settings.approval(), "exec");
+  assert.equal(settingsStatus(project.settings).approval, "exec");
+  assert.match(project.settings.describe(), /approval: exec: .*\nflows: /);
   assert.match(
     await typed(project, "/settings approval maybe"),
     /^usage: \/settings approval yolo/,
   );
-  assert.equal(project.settings.approval(), "write"); // the refusal set nothing
+  assert.equal(project.settings.approval(), "exec"); // the refusal set nothing
   await typed(project, "/settings approval always-ask");
   assert.equal(project.settings.approval(), "always-ask");
   assert.match(await typed(project, "/settings approval yolo"), /^approval: yolo: /);

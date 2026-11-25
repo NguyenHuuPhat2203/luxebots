@@ -11,7 +11,7 @@ const STEER_USAGE =
  * editor's `kit`). With a `signal` it waits for that turn (the editor's response stays open for
  * it) and stops it with the signal.
  */
-export type Steer = (
+export type SteerFn = (
   chat: string,
   text: string,
   kit: Toolkit | null,
@@ -22,7 +22,7 @@ export type Steer = (
 export function contextCommands(
   context: Context,
   reset: (channel: string) => void,
-  steer: Steer,
+  steer: SteerFn,
 ): Part {
   return {
     "/clear": async (_arg, { chat, say }) => {

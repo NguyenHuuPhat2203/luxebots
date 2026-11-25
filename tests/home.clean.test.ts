@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { home, memoryDir, projectsOf, removeMemoryFile, userProjectDir } from "../src/home.ts";
-import { ProjectHumanChannel } from "../src/ui/project.ts";
+import { Channels } from "../src/ui/project.ts";
 import { tmpDir } from "./helpers.ts";
 
 test("test_a_users_projects_live_under_the_one_home", () => {
@@ -31,13 +31,13 @@ test("test_removing_a_memory_file_says_bad_missing_or_deleted", () => {
 });
 
 test("test_a_note_is_a_notify_the_bell_lists_with_its_time", async () => {
-  const channel = new ProjectHumanChannel();
-  const q = channel.subscribe();
+  const channels = new Channels();
+  const q = channels.subscribe();
   const before = Math.trunc(Date.now() / 1000);
-  channel.note("routines", "report ready");
-  channel.notify("routines", "plain");
-  const note = (await q.get()) as { type: string; feature_id: string; text: string; at: number };
-  assert.deepEqual([note.type, note.feature_id, note.text], ["notify", "routines", "report ready"]);
+  channels.alert("routines", "report ready");
+  channels.notify("routines", "plain");
+  const note = (await q.get()) as { type: string; channel: string; text: string; at: number };
+  assert.deepEqual([note.type, note.channel, note.text], ["notify", "routines", "report ready"]);
   assert.ok(note.at >= before && note.at <= before + 5);
   assert.ok(!("at" in ((await q.get()) as object))); // an ordinary notify has none
 });

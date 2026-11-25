@@ -86,7 +86,7 @@ test("test_use_points_the_web_ui_at_a_project_and_tells_the_one_it_left", async 
   const other = path.join(dir, "other");
   mkdirSync(other);
   const target = projects.for("", other);
-  const q = project.channel.subscribe();
+  const q = project.channels.subscribe();
   assert.equal(projects.current(""), project);
   projects.use(target);
   assert.equal(projects.current(""), target);

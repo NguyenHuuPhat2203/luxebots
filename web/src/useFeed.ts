@@ -13,9 +13,8 @@ import {
 } from "./dock";
 import { applyJob, type Checks, seedJobs } from "./jobrows";
 import { call } from "./api";
-import { applyAsks, fetchAsks, touchesAsks } from "./asks";
+import { applySlips, fetchSlips, touchesSlips } from "./slips";
 import type {
-  AskMsg,
   ChannelMsg,
   Chat,
   Connections,
@@ -23,6 +22,7 @@ import type {
   JobsBody,
   QueueView,
   RateLimit,
+  SlipMsg,
   StatusBody,
 } from "../../src/wire.ts";
 import { markBack as withBack, markRead, type Marks, NO_MARKS, unsteered } from "./steer";
@@ -49,9 +49,9 @@ export function useFeed(status: StatusBody | null) {
     status && { repo: status.repo, repos: status.repos, user: status.user },
   );
   const [chats, setChats] = useState<Chat[]>([]);
-  const [asks, setAsks] = useState<AskMsg[]>([]);
+  const [slips, setSlips] = useState<SlipMsg[]>([]);
   const [ready, setReady] = useState(false); // the first lists of features and slips have come back
-  const asking = useRef(0); // the number of the newest request for the list
+  const listing = useRef(0); // the number of the newest request for the list
   // Which steers the developer read (the stream's `delivered`) and which came back to the composer. ponytail: kept for the
   // life of the page, an id each; a long session may hold thousands, trim if one ever weighs.
   const [marks, setMarks] = useState<Marks>(NO_MARKS);
@@ -75,10 +75,10 @@ export function useFeed(status: StatusBody | null) {
   }, []);
   // The slips waiting for the human: the server's list, asked at the start, after the stream came back and whenever a
   // message may have changed it; the stream's `ask` and `decision` move it meanwhile. An older answer never replaces a newer.
-  const refreshAsks = useCallback(async () => {
-    const n = ++asking.current;
-    const list = await fetchAsks();
-    if (list && n === asking.current) setAsks(list);
+  const refreshSlips = useCallback(async () => {
+    const n = ++listing.current;
+    const list = await fetchSlips();
+    if (list && n === listing.current) setSlips(list);
   }, []);
   const refreshChats = useCallback(async () => {
     const r = await call<Chat[]>("/api/chats");
@@ -121,7 +121,7 @@ export function useFeed(status: StatusBody | null) {
     });
   }, []);
   const notify = useCallback((channel: string, text: string) => {
-    const m: ChannelMsg = { type: "notify", feature_id: channel, text };
+    const m: ChannelMsg = { type: "notify", channel, text };
     for (const fn of listeners.current) fn(m);
     setMsgs((p) => [...p, m]);
   }, []);
@@ -139,7 +139,7 @@ export function useFeed(status: StatusBody | null) {
   const checkJobs = useMemo(() => Object.values(checks), [checks]);
 
   useEffect(() => {
-    Promise.all([refresh(), refreshAsks(), loadConns()]).then(() => setReady(true));
+    Promise.all([refresh(), refreshSlips(), loadConns()]).then(() => setReady(true));
     refreshChats();
     refreshJobs(false);
     refreshQueues();
@@ -153,7 +153,7 @@ export function useFeed(status: StatusBody | null) {
         return;
       }
       refreshJobs(true);
-      refreshAsks();
+      refreshSlips();
       refreshQueues();
       const r = await call<Chat[]>("/api/chats");
       if (!r.ok) return;
@@ -174,9 +174,9 @@ export function useFeed(status: StatusBody | null) {
       // `reset` (/clear, /delete): forget that channel's lines; history reloads on next select.
       for (const id of resets(batch)) loaded.current.delete(id);
       setMsgs((p) => applyBatch(p, batch));
-      if (touchesAsks(batch)) {
-        setAsks((p) => applyAsks(p, batch));
-        refreshAsks();
+      if (touchesSlips(batch)) {
+        setSlips((p) => applySlips(p, batch));
+        refreshSlips();
       }
       const rl = batch.findLast(
         (m): m is Extract<ChannelMsg, { kind: "rate_limit" }> =>
@@ -193,7 +193,7 @@ export function useFeed(status: StatusBody | null) {
       if (m.type === "job") return void setChecks((p) => applyJob(p, m, Date.now() / 1000));
       // `queue`: a chat's follow-ups changed; it is no line of any transcript, the dock reads it
       if (m.type === "queue") {
-        queueAt.current.set(m.feature_id, ++queueSeq.current);
+        queueAt.current.set(m.channel, ++queueSeq.current);
         return void setQueues((p) => applyQueue(p, m));
       }
       // `delivered`: the developer read a steer; it is no line of any transcript, the card and the line's note read it
@@ -213,7 +213,7 @@ export function useFeed(status: StatusBody | null) {
         return;
       }
       for (const fn of listeners.current) fn(m);
-      const mail = m.type === "notify" && FEEDS.includes(m.feature_id);
+      const mail = m.type === "notify" && FEEDS.includes(m.channel);
       if (mail || m.type === "human" || (m.type === "trace" && m.kind === "result")) {
         clearTimeout(chatTimer);
         chatTimer = window.setTimeout(refreshChats, 500);
@@ -242,7 +242,7 @@ export function useFeed(status: StatusBody | null) {
       clearTimeout(timer);
       clearTimeout(chatTimer);
     };
-  }, [refresh, refreshChats, refreshJobs, refreshAsks, refreshQueues, loadConns, setTurns]);
+  }, [refresh, refreshChats, refreshJobs, refreshSlips, refreshQueues, loadConns, setTurns]);
 
   return {
     features,
@@ -261,9 +261,9 @@ export function useFeed(status: StatusBody | null) {
     load,
     notify,
     loadConns,
-    asks,
+    slips,
     ready,
-    refreshAsks,
+    refreshSlips: refreshSlips,
     refreshFeatures: refresh,
     marks,
     markBack,

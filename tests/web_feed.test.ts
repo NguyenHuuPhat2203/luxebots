@@ -19,13 +19,13 @@ import type { Trace } from "../web/src/types.ts";
 const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
   ({
     type: "trace",
-    feature_id: "",
+    channel: "",
     role: "software-engineer",
     kind,
     text: "",
     ...extra,
   }) as Trace;
-const human = (id: number): ChannelMsg => ({ type: "human", feature_id: "", text: "hi", id });
+const human = (id: number): ChannelMsg => ({ type: "human", channel: "", text: "hi", id });
 const reply =
   (body: unknown, status = 200) =>
   async () =>
@@ -81,20 +81,28 @@ test("test_with_history_puts_history_before_live_and_keeps_a_row_once", () => {
     [1, 2, 3, 4],
   );
   // lines with no log id (deltas, local notes) are never taken for each other
-  const notes: ChannelMsg[] = [{ type: "notify", feature_id: "", text: "a" }];
-  assert.equal(withHistory(notes, [{ type: "notify", feature_id: "", text: "b" }]).length, 2);
+  const notes: ChannelMsg[] = [{ type: "notify", channel: "", text: "a" }];
+  assert.equal(withHistory(notes, [{ type: "notify", channel: "", text: "b" }]).length, 2);
 });
 
 test("test_apply_batch_drops_state_lines_and_forgets_a_reset_channel", () => {
   const prev: ChannelMsg[] = [
-    { ...human(1), feature_id: "f1" },
-    { ...human(2), feature_id: "f2" },
+    { ...human(1), channel: "f1" },
+    { ...human(2), channel: "f2" },
   ];
   const batch: ChannelMsg[] = [
-    { type: "reset", feature_id: "f1" },
-    { type: "state", feature_id: "f2", state: "x", cost_usd: 0, chat: null },
-    { type: "decision", key: "g:", feature_id: "f2", gate: "g", task_id: null, approved: true },
-    { ...human(3), feature_id: "f1" },
+    { type: "reset", channel: "f1" },
+    { type: "state", channel: "f2", state: "x", cost_usd: 0, chat: null },
+    {
+      type: "decision",
+      kind: "gate",
+      key: "gate:g:",
+      channel: "f2",
+      gate: "g",
+      task_id: null,
+      approved: true,
+    },
+    { ...human(3), channel: "f1" },
   ];
   assert.deepEqual(
     applyBatch(prev, batch).map((m) => m.id),
@@ -198,22 +206,22 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
 });
 const line = (
   id: number,
-  feature_id: string,
+  channel: string,
   kind: Trace["kind"],
   extra: Partial<Trace> = {},
-): Trace => trace(kind, { id, feature_id, ...extra });
+): Trace => trace(kind, { id, channel, ...extra });
 const asking = (
   id: number,
-  feature_id: string,
+  channel: string,
   gate: string,
   text: string,
   task_id: string | null = null,
 ): ChannelMsg => ({
   type: "ask",
   kind: "gate",
-  key: `${gate}:${task_id ?? ""}`,
+  key: `gate:${gate}:${task_id ?? ""}`,
   id,
-  feature_id,
+  channel,
   gate,
   text,
   task_id,
@@ -221,10 +229,10 @@ const asking = (
 
 test("test_chat_view_slots_a_feature_run_among_the_lines_by_row_id", () => {
   const msgs: ChannelMsg[] = [
-    { type: "human", feature_id: "web:a", text: "go", id: 1 },
+    { type: "human", channel: "web:a", text: "go", id: 1 },
     line(2, "F", "tool_use", { tool: "Read", call: "t1" }),
     line(3, "F", "result", { input: { cost_usd: 0.1 } }),
-    { type: "human", feature_id: "web:a", text: "and?", id: 5 },
+    { type: "human", channel: "web:a", text: "and?", id: 5 },
   ];
   const view = chatView(msgs, [feature("F", { chat: "web:a" })], "web:a");
   assert.deepEqual(
@@ -241,7 +249,7 @@ test("test_chat_view_slots_a_feature_run_among_the_lines_by_row_id", () => {
 
 test("test_chat_view_puts_a_run_last_when_the_lines_have_no_later_row", () => {
   const msgs: ChannelMsg[] = [
-    { type: "human", feature_id: "web:a", text: "go", id: 1 },
+    { type: "human", channel: "web:a", text: "go", id: 1 },
     line(9, "F", "text", { text: "hi" }),
   ];
   const view = chatView(msgs, [feature("F", { chat: "web:a" })], "web:a");
@@ -316,7 +324,7 @@ test("test_chat_view_slips_are_the_gate_texts_without_the_memory_tail", () => {
     [feature("F", { chat: "web:a" }), feature("G", { chat: "web:b" })],
     "web:a",
   );
-  assert.deepEqual([...view.slips], ["the plan"]);
+  assert.deepEqual([...view.gateTexts], ["the plan"]);
 });
 
 test("test_chat_view_reads_the_current_turn_after_the_last_human_line", () => {
@@ -324,7 +332,7 @@ test("test_chat_view_reads_the_current_turn_after_the_last_human_line", () => {
     line(id, "", "tool_use", { tool: "Agent", call: c, input: { subagent_type: "review" } });
   const msgs: ChannelMsg[] = [
     call(1, "old"),
-    { type: "human", feature_id: "", text: "next", id: 2 },
+    { type: "human", channel: "", text: "next", id: 2 },
     call(3, "new"),
     line(4, "", "tool_use", { tool: "Read", call: "r" }),
     line(5, "", "result", { input: { cost_usd: 1 } }),
@@ -365,11 +373,11 @@ test("test_the_input_of_a_trace_reads_as_its_kind_and_defaults_to_empty", () => 
 
 test("test_only_a_dated_line_of_a_feed_chat_is_a_note", () => {
   const note = (
-    feature_id: string,
+    channel: string,
     extra: Partial<Extract<ChannelMsg, { type: "notify" }>> = {},
   ): ChannelMsg => ({
     type: "notify",
-    feature_id,
+    channel,
     text: "mail",
     at: 100,
     id: 1,
@@ -380,5 +388,5 @@ test("test_only_a_dated_line_of_a_feed_chat_is_a_note", () => {
   assert.equal(isNote(note("web:a")), false);
   assert.equal(isNote(note("web:inbox", { at: undefined })), false);
   assert.equal(isNote(note("web:inbox", { id: undefined })), false);
-  assert.equal(isNote({ type: "human", feature_id: "web:inbox", text: "x", id: 1 }), false);
+  assert.equal(isNote({ type: "human", channel: "web:inbox", text: "x", id: 1 }), false);
 });

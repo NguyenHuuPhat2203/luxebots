@@ -5,7 +5,7 @@ import { FakeBrain } from "../src/brain.ts";
 import { ClaudeBrain, type QueryFn } from "../src/claude.ts";
 import { type Image, newBrainRequest, newBrainResult } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -17,7 +17,7 @@ const PNG: Image = { media_type: "image/png", data: Buffer.from("png bytes").toS
 test("test_a_message_of_images_only_reaches_the_developer_without_the_router", async () => {
   const brain = new FakeBrain(newBrainResult({ session_id: "s-dev", text: "seen" }));
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   await lobby.say("", { chat: "web:1", images: [PNG, PNG] }).promise;
@@ -71,7 +71,7 @@ test("test_a_chat_of_images_only_is_titled_by_its_image_count_and_words_win", ()
 test("test_carried_image_only_steers_are_words_of_nothing_for_the_router_and_the_model", async () => {
   const brain = new FakeBrain(newBrainResult({ session_id: "s-dev", text: "seen" }));
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
   // two image-only steers carried into a turn are joined by a blank line

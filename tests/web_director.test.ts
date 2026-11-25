@@ -6,32 +6,33 @@ import type { Trace } from "../web/src/types.ts";
 
 const SE = "software-engineer";
 const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): ChannelMsg =>
-  ({ type: "trace", feature_id: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
-const ask = (feature_id: string, gate: string, task_id: string | null = null): ChannelMsg => ({
+  ({ type: "trace", channel: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
+const gateSlip = (channel: string, gate: string, task_id: string | null = null): ChannelMsg => ({
   type: "ask",
   kind: "gate",
-  key: `${gate}:${task_id ?? ""}`,
-  feature_id,
+  key: `gate:${gate}:${task_id ?? ""}`,
+  channel,
   gate,
   text: "",
   task_id,
 });
-const state = (feature_id: string, s: string): ChannelMsg => ({
+const state = (channel: string, s: string): ChannelMsg => ({
   type: "state",
-  feature_id,
+  channel,
   state: s,
   cost_usd: 0,
   chat: null,
 });
 const decision = (
-  feature_id: string,
+  channel: string,
   gate: string,
   approved: boolean,
   task_id: string | null = null,
 ): ChannelMsg => ({
   type: "decision",
-  key: `${gate}:${task_id ?? ""}`,
-  feature_id,
+  kind: "gate",
+  key: `gate:${gate}:${task_id ?? ""}`,
+  channel,
   gate,
   task_id,
   approved,
@@ -103,21 +104,21 @@ test("test_a_subagent_whose_call_returns_a_plain_result_leaves", () => {
 });
 
 test("test_a_gate_sends_its_role_to_the_table_and_a_decision_releases_it", () => {
-  // ask sends the role to the table; a decision releases it (approved picks nod/shrug)
-  assert.deepEqual(flow(ask("a", "spec")), [["business-analyst", "gate"]]);
-  assert.deepEqual(flow(ask("a", "spec"), decision("a", "spec", false)), [
+  // a slip sends the role to the table; a decision releases it (approved picks nod/shrug)
+  assert.deepEqual(flow(gateSlip("a", "spec")), [["business-analyst", "gate"]]);
+  assert.deepEqual(flow(gateSlip("a", "spec"), decision("a", "spec", false)), [
     ["business-analyst", "gate"],
     ["business-analyst", false],
   ]);
-  assert.deepEqual(flow(ask("a", "plan"), decision("a", "plan", true)), [
+  assert.deepEqual(flow(gateSlip("a", "plan"), decision("a", "plan", true)), [
     ["tech-lead", "gate"],
     ["tech-lead", true],
   ]);
-  assert.deepEqual(flow(ask("a", "change", "T1"), decision("a", "change", true, "T1")), [
+  assert.deepEqual(flow(gateSlip("a", "change", "T1"), decision("a", "change", true, "T1")), [
     [SE, "gate"],
     [SE, true],
   ]);
-  assert.deepEqual(flow(ask("a", "bugs"), decision("a", "bugs", true)), [
+  assert.deepEqual(flow(gateSlip("a", "bugs"), decision("a", "bugs", true)), [
     ["quality-assurance", "gate"],
     ["quality-assurance", true],
   ]);
@@ -125,7 +126,7 @@ test("test_a_gate_sends_its_role_to_the_table_and_a_decision_releases_it", () =>
   // decision for another gate or task
   assert.deepEqual(
     flow(
-      ask("a", "bugs"),
+      gateSlip("a", "bugs"),
       state("a", "executing"),
       state("a", "qa"),
       decision("a", "spec", true),
@@ -137,19 +138,23 @@ test("test_a_gate_sends_its_role_to_the_table_and_a_decision_releases_it", () =>
 
 test("test_two_gates_free_their_own_figure_only_and_one_figure_waits_for_its_last_gate", () => {
   // two features, two gates: each decision frees its own figure only
-  assert.deepEqual(flow(ask("a", "spec"), ask("b", "plan"), decision("b", "plan", true)), [
-    ["business-analyst", "gate"],
-    ["tech-lead", "gate"],
-    ["tech-lead", true],
-  ]);
+  assert.deepEqual(
+    flow(gateSlip("a", "spec"), gateSlip("b", "plan"), decision("b", "plan", true)),
+    [
+      ["business-analyst", "gate"],
+      ["tech-lead", "gate"],
+      ["tech-lead", true],
+    ],
+  );
   // two gates for one figure (two features, or two change tasks): it stays at the table until the last is decided
-  assert.deepEqual(flow(ask("a", "plan"), ask("b", "plan"), decision("a", "plan", true)), [
-    ["tech-lead", "gate"],
-  ]);
+  assert.deepEqual(
+    flow(gateSlip("a", "plan"), gateSlip("b", "plan"), decision("a", "plan", true)),
+    [["tech-lead", "gate"]],
+  );
   assert.deepEqual(
     flow(
-      ask("a", "plan"),
-      ask("b", "plan"),
+      gateSlip("a", "plan"),
+      gateSlip("b", "plan"),
       decision("a", "plan", true),
       decision("b", "plan", false),
     ),
@@ -160,8 +165,8 @@ test("test_two_gates_free_their_own_figure_only_and_one_figure_waits_for_its_las
   );
   assert.deepEqual(
     flow(
-      ask("a", "change", "T1"),
-      ask("a", "change", "T2"),
+      gateSlip("a", "change", "T1"),
+      gateSlip("a", "change", "T2"),
       decision("a", "change", true, "T1"),
       decision("a", "change", true, "T2"),
     ),
@@ -173,11 +178,11 @@ test("test_two_gates_free_their_own_figure_only_and_one_figure_waits_for_its_las
 });
 
 test("test_a_halted_or_wiped_feature_frees_whoever_waits_on_it", () => {
-  assert.deepEqual(flow(ask("a", "done"), state("a", "halted")), [
+  assert.deepEqual(flow(gateSlip("a", "done"), state("a", "halted")), [
     ["devops-engineer", "gate"],
     ["devops-engineer", false],
   ]);
-  assert.deepEqual(flow(ask("a", "spec"), { type: "reset", feature_id: "a" }), [
+  assert.deepEqual(flow(gateSlip("a", "spec"), { type: "reset", channel: "a" }), [
     ["business-analyst", "gate"],
     ["business-analyst", false],
   ]);
@@ -187,16 +192,17 @@ const slip = (chat: string, kind: "change" | "tool", key: string): ChannelMsg =>
   type: "ask",
   kind,
   key,
-  feature_id: chat,
-  gate: kind,
+  channel: chat,
+  gate: null,
   text: "",
   task_id: null,
 });
 const answered = (chat: string, key: string, approved = true): ChannelMsg => ({
   type: "decision",
+  kind: key.startsWith("tool:") ? "tool" : "change",
   key,
-  feature_id: chat,
-  gate: "tool",
+  channel: chat,
+  gate: null,
   task_id: null,
   approved,
 });
@@ -330,7 +336,7 @@ test("test_markers_and_labels_are_cues_on_change_only", () => {
 test("test_waiting_for_the_human_beats_every_marker_until_the_gate_is_closed", () => {
   const x = new Director();
   const at = (ms: number, ...m: ChannelMsg[]) => marks(x.direct(m, ms));
-  assert.deepEqual(at(0, ask("a", "plan")), [["tech-lead", "icon", "wait"]]);
+  assert.deepEqual(at(0, gateSlip("a", "plan")), [["tech-lead", "icon", "wait"]]);
   const TL = (kind: Trace["kind"], extra: Partial<Trace> = {}) =>
     t(kind, { role: "tech-lead", ...extra });
   // error and thinking hide behind the wait
@@ -339,11 +345,11 @@ test("test_waiting_for_the_human_beats_every_marker_until_the_gate_is_closed", (
     [],
   );
   assert.deepEqual(at(2, decision("a", "plan", true)), [["tech-lead", "icon", "error"]]);
-  assert.deepEqual(at(3, ask("a", "plan"), state("a", "halted")), [
+  assert.deepEqual(at(3, gateSlip("a", "plan"), state("a", "halted")), [
     ["tech-lead", "icon", "wait"],
     ["tech-lead", "icon", "error"],
   ]);
-  assert.deepEqual(at(4, ask("b", "plan"), { type: "reset", feature_id: "b" }), [
+  assert.deepEqual(at(4, gateSlip("b", "plan"), { type: "reset", channel: "b" }), [
     ["tech-lead", "icon", "wait"],
     ["tech-lead", "icon", "error"],
   ]);
@@ -388,7 +394,7 @@ test("test_a_role_stands_up_after_twenty_seconds_of_silence_and_sits_on_any_trac
   ); // stand-up undone before the work cue
   // a gate holder never idles; after the decision the timer restarts
   const y = new Director();
-  y.direct([t("text", { text: "hi" }), ask("a", "change", "T1")], 1);
+  y.direct([t("text", { text: "hi" }), gateSlip("a", "change", "T1")], 1);
   assert.deepEqual(y.tick(500_000), []);
   y.direct([decision("a", "change", true, "T1")], 500_000);
   assert.deepEqual(y.tick(510_000), []);
@@ -418,10 +424,10 @@ test("test_seated_desk_roles_stand_up_after_a_quiet_start_and_acting_keeps_them_
 });
 
 test("test_a_stopped_turn_ends_its_chats_open_tools_and_thinking_and_leaves_other_chats_alone", () => {
-  const turn = (feature_id: string): ChannelMsg => ({ type: "turn", feature_id, running: false });
+  const turn = (channel: string): ChannelMsg => ({ type: "turn", channel, running: false });
   const d = new Director();
-  d.direct([t("tool_use", { tool: "Grep", text: "toCsv", call: "g1", feature_id: "web:1" })], 1);
-  d.direct([t("tool_use", { tool: "Read", text: "b.ts", call: "r1", feature_id: "web:2" })], 2);
+  d.direct([t("tool_use", { tool: "Grep", text: "toCsv", call: "g1", channel: "web:1" })], 1);
+  d.direct([t("tool_use", { tool: "Read", text: "b.ts", call: "r1", channel: "web:2" })], 2);
   // another chat's turn ends: the figure still shows the latest tool
   assert.deepEqual(marks(d.direct([turn("web:3")], 3)), []);
   // web:2's turn ends: its tool goes, the label falls back to web:1's open Grep
@@ -432,8 +438,8 @@ test("test_a_stopped_turn_ends_its_chats_open_tools_and_thinking_and_leaves_othe
   assert.deepEqual(marks(d.direct([turn("web:1")], 5)), [[SE, "label", null]]);
   // a turn that starts is no end; a stalled "thinking" ends with its turn too
   const e = new Director();
-  e.direct([t("delta", { feature_id: "web:1" })], 1);
-  assert.deepEqual(marks(e.direct([{ type: "turn", feature_id: "web:1", running: true }], 2)), []);
+  e.direct([t("delta", { channel: "web:1" })], 1);
+  assert.deepEqual(marks(e.direct([{ type: "turn", channel: "web:1", running: true }], 2)), []);
   assert.deepEqual(marks(e.direct([turn("web:1")], 3)), [[SE, "icon", null]]);
   // a subagent of that chat walks out
   const s = new Director();
@@ -442,10 +448,10 @@ test("test_a_stopped_turn_ends_its_chats_open_tools_and_thinking_and_leaves_othe
       t("tool_use", {
         tool: "Agent",
         call: "c1",
-        feature_id: "web:1",
+        channel: "web:1",
         input: { subagent_type: "review" },
       }),
-      t("tool_use", { tool: "Read", parent: "c1", feature_id: "web:1" }),
+      t("tool_use", { tool: "Read", parent: "c1", channel: "web:1" }),
     ],
     1,
   );

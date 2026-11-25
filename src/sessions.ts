@@ -1,54 +1,74 @@
 /**
- * SessionStore = Repository mapping (feature_id, role) → provider session id.
+ * SessionStore = Repository mapping (channel, who) → provider session id. A channel is a
+ * feature's id or a lobby chat's; `who` names the conversation kept in it: a role
+ * (`software-engineer` is a feature's coder and a chat's developer), or `department:<name>`
+ * for a custom department and the inbox's desk.
  *
- * Lets an agent resume its own conversation on the next webhook for the same feature.
+ * Lets an agent resume its own conversation the next time it runs in the same channel.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readJson } from "./compat.ts";
-import { Role } from "./domain.ts";
 
 export abstract class SessionStore {
-  abstract get(feature_id: string, role: Role): string | null;
+  abstract get(channel: string, who: string): string | null;
 
-  abstract set(feature_id: string, role: Role, session_id: string): void;
+  abstract set(channel: string, who: string, session_id: string): void;
 
-  /** Forget the session: the role starts a fresh conversation next turn. */
-  abstract clear(feature_id: string, role: Role): void;
+  /** Forget the session: `who` starts a fresh conversation next turn. */
+  abstract clear(channel: string, who: string): void;
 
-  /** Roles with an open session on this channel. */
-  roles(feature_id: string): Role[] {
-    return Object.values(Role).filter((r) => {
-      const id = this.get(feature_id, r);
-      return id !== null && id !== "";
-    });
+  /** Every key the store holds (`key`). */
+  protected abstract keys(): string[];
+
+  /** Who has an open session on this channel. */
+  open(channel: string): string[] {
+    const head = SessionStore.key(channel, "");
+    return this.keys()
+      .filter((k) => k.startsWith(head))
+      .map((k) => k.slice(head.length))
+      .filter((who) => this.get(channel, who));
   }
 
-  clearAll(feature_id: string): Role[] {
-    const roles = this.roles(feature_id);
-    for (const r of roles) this.clear(feature_id, r);
-    return roles;
+  clearAll(channel: string): string[] {
+    const open = this.open(channel);
+    for (const who of open) this.clear(channel, who);
+    return open;
   }
 
-  protected static key(feature_id: string, role: Role): string {
-    return `${feature_id}:${role}`;
+  protected static key(channel: string, who: string): string {
+    return `${channel}:${who}`;
   }
 }
 
 export class InMemorySessionStore extends SessionStore {
   private readonly data = new Map<string, string>();
 
-  get(feature_id: string, role: Role): string | null {
-    return this.data.get(SessionStore.key(feature_id, role)) ?? null;
+  get(channel: string, who: string): string | null {
+    return this.data.get(SessionStore.key(channel, who)) ?? null;
   }
 
-  set(feature_id: string, role: Role, session_id: string): void {
-    this.data.set(SessionStore.key(feature_id, role), session_id);
+  set(channel: string, who: string, session_id: string): void {
+    this.data.set(SessionStore.key(channel, who), session_id);
   }
 
-  clear(feature_id: string, role: Role): void {
-    this.data.delete(SessionStore.key(feature_id, role));
+  clear(channel: string, who: string): void {
+    this.data.delete(SessionStore.key(channel, who));
   }
+
+  protected keys(): string[] {
+    return [...this.data.keys()];
+  }
+}
+
+/**
+ * A key as the file holds it, read as today's. A build from before sessions had names kept a
+ * department's (and the desk's) conversation on a channel of its own, `department:<name>[:<chat>]`,
+ * under the tech-lead's role: it is the chat's `department:<name>`.
+ */
+export function currentKey(key: string): string {
+  const m = /^department:([^:]+)(?::(.*))?:tech-lead$/s.exec(key);
+  return m === null ? key : `${m[2] ?? ""}:department:${m[1]}`;
 }
 
 /**
@@ -65,20 +85,24 @@ export class JsonSessionStore extends SessionStore {
     this.path = file;
   }
 
-  get(feature_id: string, role: Role): string | null {
-    return this.load().get(SessionStore.key(feature_id, role)) ?? null;
+  get(channel: string, who: string): string | null {
+    return this.load().get(SessionStore.key(channel, who)) ?? null;
   }
 
-  set(feature_id: string, role: Role, session_id: string): void {
+  set(channel: string, who: string, session_id: string): void {
     const data = this.load();
-    data.set(SessionStore.key(feature_id, role), session_id);
+    data.set(SessionStore.key(channel, who), session_id);
     this.save(data);
   }
 
-  clear(feature_id: string, role: Role): void {
+  clear(channel: string, who: string): void {
     const data = this.load();
-    data.delete(SessionStore.key(feature_id, role));
+    data.delete(SessionStore.key(channel, who));
     this.save(data);
+  }
+
+  protected keys(): string[] {
+    return [...this.load().keys()];
   }
 
   private save(data: Map<string, string>): void {
@@ -87,6 +111,7 @@ export class JsonSessionStore extends SessionStore {
   }
 
   private load(): Map<string, string> {
-    return new Map(Object.entries(readJson<Record<string, string>>(this.path, {})));
+    const held = readJson<Record<string, string>>(this.path, {});
+    return new Map(Object.entries(held).map(([k, id]) => [currentKey(k), id]));
   }
 }

@@ -6,7 +6,7 @@ import type { Trace } from "../web/src/types.ts";
 
 const SE = "software-engineer";
 const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): ChannelMsg =>
-  ({ type: "trace", feature_id: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
+  ({ type: "trace", channel: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
 const agent = (call: string) =>
   t("tool_use", { tool: "Agent", call, input: { subagent_type: "review" } });
 /** The status cues only: [fig, icon]. */

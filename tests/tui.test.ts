@@ -21,7 +21,7 @@ import { Client } from "../src/ui/tui/client.ts";
 import { Screen } from "../src/ui/tui/screen.ts";
 import { width } from "../src/ui/tui/style.ts";
 import { Users } from "../src/users.ts";
-import type { AskMsg, StatusBody } from "../src/wire.ts";
+import type { SlipMsg, StatusBody } from "../src/wire.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
 import { escapes, Keyboard, sgrCodes, Term } from "./tui_term.ts";
 import { Writer } from "./writer.ts";
@@ -80,7 +80,7 @@ class Dev extends FakeBrain {
     this.acts.set(instruction, async (r, say, signal) => {
       say("working\n");
       began.set();
-      const steer = await r.follow_ups?.(signal);
+      const steer = await r.steers?.(signal);
       if (steer) {
         this.heard.push(steer.text);
         r.on_delivered?.(steer.id);
@@ -143,7 +143,7 @@ interface Server {
 
 async function serverOf(
   make: Brain | ((repo: string) => Brain),
-  approval?: "write" | "always-ask",
+  approval?: "exec" | "always-ask",
 ): Promise<Server> {
   const dir = tmpDir();
   const repo = path.join(dir, "repo");
@@ -219,7 +219,7 @@ async function open(
 }
 
 /** A server and a chat on it, both to be closed. */
-async function rig(brain: Brain, o: { approval?: "write" | "always-ask"; columns?: number } = {}) {
+async function rig(brain: Brain, o: { approval?: "exec" | "always-ask"; columns?: number } = {}) {
   const server = await serverOf(brain, o.approval);
   const t = await open(server, brain, o);
   return {
@@ -344,7 +344,7 @@ test("test_esc_stops_the_turn_and_the_steer_it_had_not_read_comes_back_to_the_in
 test("test_a_tool_slip_is_a_frame_with_numbered_choices_and_a_digit_answers_it", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const t = await rig(brain, { approval: "write" });
+  const t = await rig(brain, { approval: "exec" });
   try {
     await t.say("run it");
     await t.until("the slip", () => t.screen().includes("╰─"));
@@ -355,7 +355,7 @@ test("test_a_tool_slip_is_a_frame_with_numbered_choices_and_a_digit_answers_it",
     assert.match(frame, /needs you: Allow Bash\? · 1-3 or y\/n/); // the status row says it too
     await t.say("1");
     await t.until("it ran", () => t.screen().includes("ran npm test"));
-    assert.equal(t.project.lobby.asks().length, 0);
+    assert.equal(t.project.lobby.slips().length, 0);
     assert.doesNotMatch(t.screen(), /needs you/);
   } finally {
     await t.finish();
@@ -366,7 +366,7 @@ test("test_n_denies_a_tool_call_and_the_model_reads_the_denial_and_esc_denies_to
   const brain = new Dev();
   brain.asking("first");
   brain.asking("second");
-  const t = await rig(brain, { approval: "write" });
+  const t = await rig(brain, { approval: "exec" });
   try {
     await t.say("first");
     await t.until("a slip", () => t.screen().includes("needs you"));
@@ -387,7 +387,7 @@ test("test_approving_for_the_chat_lets_the_next_call_through_without_a_slip", as
   const brain = new Dev();
   brain.asking("first");
   brain.asking("second");
-  const t = await rig(brain, { approval: "write" });
+  const t = await rig(brain, { approval: "exec" });
   try {
     await t.say("first");
     await t.until("a slip", () => t.screen().includes("needs you"));
@@ -405,13 +405,13 @@ test("test_approving_for_the_chat_lets_the_next_call_through_without_a_slip", as
 test("test_a_lone_digit_that_is_no_choice_says_so_and_the_slip_waits", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const t = await rig(brain, { approval: "write", columns: 120 });
+  const t = await rig(brain, { approval: "exec", columns: 120 });
   try {
     await t.say("run it");
     await t.until("a slip", () => t.screen().includes("needs you"));
     await t.say("4");
     await t.until("the word", () => t.screen().includes("there is no choice 4: 1-3, or y/n"));
-    assert.equal(t.project.lobby.asks().length, 1); // still waiting, nothing denied
+    assert.equal(t.project.lobby.slips().length, 1); // still waiting, nothing denied
     assert.deepEqual(brain.turns, ["run it"]); // and "4" went to no one
     assert.ok(!t.screen().includes("denied"));
     await t.say("1");
@@ -424,13 +424,13 @@ test("test_a_lone_digit_that_is_no_choice_says_so_and_the_slip_waits", async () 
 test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_only_a_line_of_one_of_them_answers", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const t = await rig(brain, { approval: "write", columns: 120 });
+  const t = await rig(brain, { approval: "exec", columns: 120 });
   try {
     await t.say("run it");
     await t.until("a slip", () => t.screen().includes("needs you"));
     await t.type("yes but run lint first"); // not one key: typed
     assert.equal(t.out.lines().at(-1), "> yes but run lint first");
-    assert.equal(t.project.lobby.asks().length, 1); // nothing was approved at the y
+    assert.equal(t.project.lobby.slips().length, 1); // nothing was approved at the y
     await t.kb.enter(); // a reply: the call is denied, and the text goes to the developer
     await t.until("denied with the text", () =>
       t.screen().includes("denied: the human sent a message instead: yes but run lint first"),
@@ -457,11 +457,11 @@ test("test_text_and_enter_while_a_tool_call_waits_denies_it_and_sends_the_text",
   brain.acts.set("run it", async (r, say, signal) => {
     const denied = await r.can_use_tool?.("Bash", { command: "npm test" }, signal as AbortSignal);
     say(`${denied}\n`);
-    const steer = await r.follow_ups?.(signal);
+    const steer = await r.steers?.(signal);
     if (steer) brain.heard.push(steer.text);
     return "ok";
   });
-  const t = await rig(brain, { approval: "write" });
+  const t = await rig(brain, { approval: "exec" });
   try {
     await t.say("run it");
     await t.until("a slip", () => t.screen().includes("needs you"));
@@ -492,7 +492,7 @@ test("test_reject_asks_for_a_reason_at_its_own_prompt_and_sends_it_and_esc_cance
     assert.match(t.screen(), /reject: say what to change/);
     await t.kb.esc(); // never mind
     await t.until("back to the prompt", () => t.out.lines().at(-1) === ">");
-    assert.equal(project.lobby.asks().length, 1); // still waiting
+    assert.equal(project.lobby.slips().length, 1); // still waiting
     await t.say("n"); // reject again
     await t.until("the reason prompt again", () => t.out.lines().at(-1) === "reject>");
     await t.say("make it smaller");
@@ -517,7 +517,7 @@ test("test_approving_a_change_by_key_keeps_it", async () => {
     await t.until("the change slip", () => t.screen().includes("needs you: Change #1"));
     await t.say("y");
     await t.until("kept", () => t.screen().includes("change #1 approved"));
-    assert.equal(project.lobby.asks().length, 0);
+    assert.equal(project.lobby.slips().length, 0);
   } finally {
     await t.close();
     await server.close();
@@ -833,7 +833,7 @@ async function flaky(brain: Brain) {
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const { app, project, projects } = personalApp(dir, brain, { repo });
-  project.settings.setApproval("write");
+  project.settings.setApproval("exec");
   const gate = { refuse: false, failing: new Map<string, number>() };
   const http = createServer((req, res) => {
     const url = req.url ?? "";
@@ -894,7 +894,7 @@ test("test_a_dropped_stream_comes_back_and_a_slip_that_came_up_meanwhile_is_not_
     go.resolve(); // the call comes while the terminal hears nothing
     await t.until(
       "the slip is waiting in the server",
-      () => server.project.lobby.asks().length === 1,
+      () => server.project.lobby.slips().length === 1,
     );
     await sleep(100);
     assert.doesNotMatch(t.screen(), /needs you/); // not heard
@@ -943,7 +943,7 @@ test("test_a_turn_that_ended_while_the_stream_was_down_is_not_shown_as_running_a
 // ---- print mode ---------------------------------------------------------------------------
 
 /** `luxebots chat -p text` on a server: what it wrote, the error stream, and the exit code. */
-async function printed(brain: Brain, text: string, approval?: "write") {
+async function printed(brain: Brain, text: string, approval?: "exec") {
   const server = await serverOf(brain, approval);
   const out = new PassThrough();
   const err = new PassThrough();
@@ -1021,13 +1021,13 @@ test("test_print_mode_exits_1_when_the_turn_is_stopped", async () => {
 test("test_print_mode_exits_1_with_the_slip_when_a_tool_call_waits_for_a_human_and_stops_the_turn", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const r = await printed(brain, "run it", "write");
+  const r = await printed(brain, "run it", "exec");
   try {
     assert.equal(r.code, 1);
     assert.match(r.stdout, /╭─ Allow Bash\?/);
     assert.match(r.stdout, /npm test/);
     assert.match(r.stderr, /a tool call waits for a human/);
-    assert.equal(r.server.project.lobby.asks().length, 0); // the turn that waited for it is stopped
+    assert.equal(r.server.project.lobby.slips().length, 0); // the turn that waited for it is stopped
     assert.equal(r.server.project.lobby.running(r.server.project.log.chats([])[0].id), false);
   } finally {
     await r.server.close();
@@ -1057,7 +1057,7 @@ test("test_print_mode_exits_1_with_the_slip_when_a_change_waits_after_the_turn",
     });
     assert.equal(code, 1);
     assert.match(stdout, /Change #1: 1 file/);
-    assert.equal(project.lobby.asks().length, 1);
+    assert.equal(project.lobby.slips().length, 1);
   } finally {
     await server.close();
   }
@@ -1127,7 +1127,7 @@ test("test_without_a_terminal_and_without_text_the_chat_says_it_needs_one_and_ex
 test("test_no_color_prints_no_escape_code_but_the_cursor_ones_and_colour_is_gold_for_the_human_only", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const server = await serverOf(brain, "write");
+  const server = await serverOf(brain, "exec");
   const plain = await open(server, brain, { env: { NO_COLOR: "1" } });
   try {
     await plain.say("run it");
@@ -1364,9 +1364,9 @@ test("test_a_company_server_ignores_the_header", async () => {
 test("test_a_slip_is_a_waiting_ask_with_its_kind_and_the_stream_carries_it_to_a_client_of_the_folder", async () => {
   const brain = new Dev();
   brain.asking("run it");
-  const server = await serverOf(brain, "write");
+  const server = await serverOf(brain, "exec");
   const client = new Client(server.url, server.repo, 20);
-  const heard: AskMsg[] = [];
+  const heard: SlipMsg[] = [];
   const stream = client.stream(
     (m) => {
       if (m.type === "ask") heard.push(m);
@@ -1379,9 +1379,9 @@ test("test_a_slip_is_a_waiting_ask_with_its_kind_and_the_stream_carries_it_to_a_
     for (let i = 0; i < 300 && heard.length === 0; i++) await sleep(10);
     assert.equal(heard.length, 1);
     assert.equal(heard[0].kind, "tool");
-    assert.equal(heard[0].feature_id, "tui:aaaabbbb");
+    assert.equal(heard[0].channel, "tui:aaaabbbb");
     assert.deepEqual(
-      (await client.asks()).map((a) => a.key),
+      (await client.slips()).map((a) => a.key),
       [heard[0].key],
     );
     const done = await client.answer("tui:aaaabbbb", heard[0].key, { approved: true });
@@ -1475,7 +1475,7 @@ test("test_print_mode_that_loses_the_stream_mid_turn_reconnects_and_sees_the_tur
     const run = printVia(server, "work");
     await began.wait();
     const subscribers = (): unknown[] => [
-      ...(Reflect.get(server.project.channel, "subs") as Set<unknown>), // the hub's listeners
+      ...(Reflect.get(server.project.channels, "subs") as Set<unknown>), // the hub's listeners
     ];
     const old = subscribers();
     drop();
@@ -1646,14 +1646,14 @@ test("test_print_mode_that_lost_the_stream_while_its_feature_started_still_repor
     const run = printVia(server, "work");
     await began.wait();
     const subscribers = (): unknown[] => [
-      ...(Reflect.get(server.project.channel, "subs") as Set<unknown>),
+      ...(Reflect.get(server.project.channels, "subs") as Set<unknown>),
     ];
     const old = subscribers();
     drop();
     const fid = await server.project.orch.startFeature("build it", {
       chat: server.project.log.chats([])[0].id,
     });
-    await until(() => server.project.orch.feature(fid).state === State.SPEC_REVIEW);
+    await until(() => server.project.orch.feature(fid).state === State.SPEC_GATE);
     heal();
     await until(() => {
       const now = subscribers();

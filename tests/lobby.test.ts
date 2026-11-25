@@ -4,7 +4,7 @@ import { Event } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, type Trace } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -20,7 +20,7 @@ const ROUTE = {
   reason: "",
 };
 
-test("a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs", async () => {
+test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs", async () => {
   // Stop: the developer is aborted, its chat hears `stopped`, and the chat's lock is let
   // go, so the turn queued behind it, and the one typed afterwards, both run.
   class Hanging extends FakeBrain {
@@ -51,7 +51,7 @@ test("a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs
   }
 
   const brain = new Hanging();
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());

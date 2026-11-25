@@ -30,10 +30,17 @@ import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
 import { DiscordChat } from "./ui/discord_chat.ts";
 import { EditorEndpoint } from "./ui/editor_chat.ts";
 import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
-import { ClaimError, claimHeld, dropHeld, type Held, holder, liveHeld } from "./ui/held.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
+import {
+  ClaimError,
+  claimHome,
+  dropRecord,
+  holder,
+  liveRecord,
+  type ServerRecord,
+} from "./ui/server_record.ts";
 import { SlackChat } from "./ui/slack_chat.ts";
 import { TelegramChat } from "./ui/telegram_chat.ts";
 import { runChat } from "./ui/tui/chat.ts";
@@ -94,10 +101,10 @@ export function compose(
     known: () => projects.known(""),
     switch: (ws) => projects.use(projects.for("", ws)),
     loggedIn: () => auth.loggedIn(),
-    changed: () => projects.current("").channel.push({ type: "connections", feature_id: "" }),
+    changed: () => projects.current("").channels.push({ type: "connections", channel: "" }),
   };
   const inbox =
-    personal?.inbox?.((text) => projects.current("").channel.note(INBOX_CHAT, text)) ?? null;
+    personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text)) ?? null;
   const apps = new Map((personal?.bots?.(hub) ?? []).map((b) => [b.name, b] as const));
   const shared: Shared = { auth, inbox, apps, nothing, editorKit: (chat) => editor.kit(chat) };
   projects = new Projects(brain, shared, personal?.repo ?? null);
@@ -197,13 +204,13 @@ function runUser(
 const DEFAULT_PORT = 8765;
 
 /**
- * Listen on `port` (it rejects when the port is taken), claim the home (`HeldElsewhere` when a
+ * Listen on `port` (it rejects when the port is taken), claim the home (`HomeTaken` when a
  * live record names another process), and only then start the app's lifespan: a process that
  * loses the claim has picked up no work. Once it listens, the home's record says this process
  * holds the app, until the server closes. A request that comes before `start` is answered: its
  * project is built when asked for, and `start` leaves a built one as it is.
  */
-async function bind(app: App, port: number, kind: Held["kind"]): Promise<Server> {
+async function bind(app: App, port: number, kind: ServerRecord["kind"]): Promise<Server> {
   const server = createServer(app.handler);
   const listening = Promise.withResolvers<void>();
   server.once("error", listening.reject);
@@ -217,13 +224,13 @@ async function bind(app: App, port: number, kind: Held["kind"]): Promise<Server>
     await app.stop(); // what a request started meanwhile
   };
   try {
-    await claimHeld({ pid, port: typeof at === "object" && at ? at.port : port, kind });
+    await claimHome({ pid, port: typeof at === "object" && at ? at.port : port, kind });
   } catch (e) {
     // a live record names another process: it keeps the home, this app was one too many
     await end();
     throw e;
   }
-  const drop = () => dropHeld(pid);
+  const drop = () => dropRecord(pid);
   process.once("exit", drop);
   server.once("close", () => {
     process.off("exit", drop);
@@ -272,7 +279,7 @@ async function listen(app: App, port: number): Promise<Server> {
   const server = await bind(app, port, "server");
   onSignals(async () => {
     await shutdown(server, () => app.stop());
-    dropHeld(process.pid);
+    dropRecord(process.pid);
   }, 0);
   return server;
 }
@@ -319,8 +326,8 @@ async function look(port: number, repo: string): Promise<unknown> {
 async function rival(port: number, named: boolean, repo: string): Promise<number | null> {
   const end = Date.now() + 3000;
   do {
-    const held = named ? null : await liveHeld();
-    if (held) return held.port;
+    const live = named ? null : await liveRecord();
+    if (live) return live.port;
     const seen = await look(port, repo);
     if (seen === null) return port;
     if (seen instanceof ApiError) return null;
@@ -338,12 +345,12 @@ async function rival(port: number, named: boolean, repo: string): Promise<number
  */
 export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
   const repo = resolveReal(d.cwd);
-  let port = a.port ?? (await liveHeld())?.port ?? d.fallbackPort ?? DEFAULT_PORT;
+  let port = a.port ?? (await liveRecord())?.port ?? d.fallbackPort ?? DEFAULT_PORT;
   let found = await look(port, repo);
   let own: { app: App; server: Server } | null = null;
   if (found !== null && !(found instanceof ApiError)) {
     // nothing answers where it was told to look: but a live app of this home is elsewhere
-    const elsewhere = a.port === undefined ? null : await liveHeld();
+    const elsewhere = a.port === undefined ? null : await liveRecord();
     if (elsewhere !== null && elsewhere.port !== a.port) {
       d.err.write(`luxebots chat: this home is served on port ${elsewhere.port}: drop --port\n`);
       return 1;
@@ -379,7 +386,7 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
   const stopServer = async () => {
     if (!mine) return;
     await shutdown(mine.server, () => mine.app.stop());
-    dropHeld(process.pid); // not left to the close event, which comes later
+    dropRecord(process.pid); // not left to the close event, which comes later
   };
   const offSignals = onSignals(stopServer, 130);
   try {
@@ -482,9 +489,9 @@ async function run(argv: string[]): Promise<number> {
   if (cmd === "serve" && users.all().length === 0) {
     throw new UsageError("no users yet: luxebots user add <name> --admin");
   }
-  const held = await liveHeld();
-  if (held) {
-    console.error(`luxebots: this home is already served by ${holder(held)}`);
+  const live = await liveRecord();
+  if (live) {
+    console.error(`luxebots: this home is already served by ${holder(live)}`);
     return 1;
   }
   const parts = realParts(cmd === "serve", users);

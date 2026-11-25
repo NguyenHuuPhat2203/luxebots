@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { agentInput, agentName, resultInput, subagentState, taskInput } from "./feed";
 import type { TaskSummary } from "../../src/wire.ts";
-import type { Trace } from "./types";
+import type { RunState, Trace } from "./types";
 
 const W = 190,
   H = 34,
@@ -15,7 +15,7 @@ export type Node = {
   label?: string;
   meta?: string;
   depends_on: string[];
-  status: TaskSummary["status"] | "failed";
+  status: TaskSummary["status"] | RunState;
 };
 
 /** Column = longest dependency chain before the node; rows = order within column. */
@@ -146,7 +146,7 @@ export const LeadDag = memo(function LeadDag(p: {
       label: agentInput(c).description ?? name,
       depends_on: ["developer"],
       status: state,
-      meta: parts.join("  ") || (state === "running" ? "running" : "done"),
+      meta: parts.join("  ") || state,
     });
   }
   return <DagView nodes={nodes} />;

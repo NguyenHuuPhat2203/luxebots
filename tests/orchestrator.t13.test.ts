@@ -81,7 +81,7 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
   const [ask] = step(f, finished("F1", Role.BUSINESS_ANALYST, SPEC)) as AskHuman[];
   assert.ok(ask.gate === Gate.SPEC && ask.data === f.spec);
   assert.deepEqual(ask.data, SPEC);
-  assert.equal(f.state, State.SPEC_REVIEW);
+  assert.equal(f.state, State.SPEC_GATE);
 
   const edited = { ...SPEC, title: "T2" };
   assert.equal(
@@ -109,7 +109,7 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
     Role.QUALITY_ASSURANCE,
   );
   assert.ok(step(f, finished("F1", Role.QUALITY_ASSURANCE, SERVICE_BUG))[0] instanceof AskHuman);
-  assert.equal(f.state, State.BUG_REVIEW);
+  assert.equal(f.state, State.BUGS_GATE);
 
   // service bug → only the owner reworks, then straight back to staging/QA
   const fix = step(f, approved("F1", Gate.BUGS)) as RunAgent[];
@@ -227,10 +227,12 @@ test("test_cost_limit_halts_and_unknown_event_is_ignored", () => {
   assert.ok((ignored[0] as { text: string }).text.startsWith("ignored"));
 });
 
-test("test_declining_deploy_halts_the_feature", () => {
-  const f = new Feature("F7", { state: State.DONE_REVIEW });
-  const out = step(f, newEvent("F7", EventKind.REJECTED, { gate: "done", reason: "not today" }));
-  assert.ok(f.state === State.HALTED && (out[0] as { text: string }).text.includes("not today"));
+test("test_a_no_at_the_done_gate_declines_the_feature_and_is_no_halt", () => {
+  const f = new Feature("F7", { state: State.DONE_GATE });
+  const [said] = step(f, newEvent("F7", EventKind.REJECTED, { gate: "done", reason: "not today" }));
+  assert.equal(f.state, State.DECLINED);
+  assert.equal(f.halted, "not today");
+  assert.ok(said.kind === "notify" && said.text.includes("not today"));
 });
 
 test("test_which_chat_a_feature_answers_to_survives_a_restart", () => {

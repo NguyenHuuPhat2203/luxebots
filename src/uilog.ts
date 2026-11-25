@@ -5,7 +5,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps } from "./compat.ts";
 import { gateKey } from "./flow.ts";
-import type { AskMsg, ChannelMsg, Chat, Hit } from "./wire.ts";
+import type { ChannelMsg, Chat, Hit, SlipMsg } from "./wire.ts";
 
 /**
  * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`), "tui" (`tui:<hex>`,
@@ -22,21 +22,33 @@ export function chatSource(channel: string, apps: Iterable<string>): string | nu
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
 export const SEARCH = "/search ";
 
+/** A message as the log holds it: a build from before `channel` had that name wrote it as `feature_id`. */
+type Stored = ChannelMsg & { feature_id?: string };
+
 /**
- * A log row's message: what `ProjectHumanChannel.push` wrote, given the row's `id` when it is known.
- * An `ask` logged before slips had kinds is a gate's (`kind` missing), and its `key` is
- * built from its gate and task.
+ * A log row's message: what `Channels.push` wrote, given the row's `id` when it is known.
+ * An `ask` logged before slips had kinds is a gate's (`kind` missing); a gate's `key` is built
+ * from its gate and task, and a chat's slip has no gate, so a row from before keys named their
+ * kind reads like a new one.
  */
 function row(msg: string, id?: number): ChannelMsg {
-  const m = JSON.parse(msg) as ChannelMsg; // the one cast: the log only holds what `push` wrote
+  const m = JSON.parse(msg) as Stored; // the one cast: the log only holds what `push` wrote
+  if (m.feature_id !== undefined) {
+    m.channel = m.feature_id;
+    delete m.feature_id;
+  }
   if (m.type === "ask") {
     m.kind ??= "gate";
-    m.key ??= gateKey(m.gate, m.task_id ?? null);
+    if (m.kind === "gate") m.key = gateKey(m.gate, m.task_id ?? null);
+    else m.gate = null;
   }
   return id === undefined ? m : { ...m, id };
 }
 
-/** What humans saw per channel (traces, asks, notes). Never replayed into state. */
+/**
+ * What humans saw per channel (traces, asks, notes). Never replayed into state. The table's
+ * column is still called `feature_id`, the channel's first name: an older build goes on reading the file.
+ */
 export class UiLog {
   private db: DatabaseSync;
 
@@ -49,25 +61,25 @@ export class UiLog {
     this.db.exec("CREATE INDEX IF NOT EXISTS log_feature ON log(feature_id, id)");
   }
 
-  append(feature_id: string, msg: Json): number {
+  append(channel: string, msg: Json): number {
     const r = this.db
       .prepare("INSERT INTO log(feature_id, msg) VALUES (?, ?)")
-      .run(feature_id, pyDumps(msg));
+      .run(channel, pyDumps(msg));
     return Number(r.lastInsertRowid || 0);
   }
 
-  load(feature_id: string): ChannelMsg[] {
+  load(channel: string): ChannelMsg[] {
     const rows = this.db
       .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id")
-      .all(feature_id) as { id: number; msg: string }[];
+      .all(channel) as { id: number; msg: string }[];
     return rows.map((r) => row(r.msg, Number(r.id)));
   }
 
   /** The slip `key` of the channel as it was last put to a human, or null: what a card shows. */
-  lastAsk(feature_id: string, key: string): AskMsg | null {
+  lastSlip(channel: string, key: string): SlipMsg | null {
     const rows = this.db
       .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id DESC")
-      .iterate(feature_id) as Iterable<{ id: number; msg: string }>;
+      .iterate(channel) as Iterable<{ id: number; msg: string }>;
     for (const r of rows) {
       const m = row(r.msg, Number(r.id));
       if (m.type === "ask" && m.key === key) return m;
@@ -94,8 +106,8 @@ export class UiLog {
     return texts.reverse().join("\n");
   }
 
-  clear(feature_id: string): void {
-    this.db.prepare("DELETE FROM log WHERE feature_id = ?").run(feature_id);
+  clear(channel: string): void {
+    this.db.prepare("DELETE FROM log WHERE feature_id = ?").run(channel);
   }
 
   /**

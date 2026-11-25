@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
 import { newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   EventKind,
@@ -91,7 +91,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     result(PASS, { session_id: "s-qa", cost_usd: 0.1 }),
     result(PASS, { session_id: "s-sec", cost_usd: 0.1 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const store = new EventStore(path.join(tmp, "events.db"));
   const orch = new Orchestrator(
     store,
@@ -121,7 +121,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   assert.equal(kinds.at(-1), EventKind.AGENT_FINISHED);
   assert.deepEqual(human.asked.at(-1), ["F5", Gate.DONE, null]);
   const replayed = orch.feature("F5");
-  assert.ok(replayed.state === State.DONE_REVIEW && Math.abs(replayed.cost_usd - 0.5) < 1e-9);
+  assert.ok(replayed.state === State.DONE_GATE && Math.abs(replayed.cost_usd - 0.5) < 1e-9);
   assert.equal(brain.requests[2].cwd, tmp);
   assert.ok(brain.requests.every((r) => r.model === "claude-opus-5-5" && r.effort === "high"));
 });
@@ -133,7 +133,7 @@ test("test_provider_error_is_retried_then_halts", async () => {
     result(null, { session_id: "s3", is_error: true, error: "down" }),
     result(null, { session_id: "s4", is_error: true, error: "still down" }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -186,7 +186,7 @@ test("test_work_cut_off_by_a_restart_is_started_again", async () => {
   store.append(newEvent("F21", EventKind.REQUESTED, { request: "r" }));
   store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC)); // waits at its spec gate
   const brain = new FakeBrain(result(CHANGE, { session_id: "s-ai", cost_usd: 0.1 }));
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
   const orch = new Orchestrator(
     store,
@@ -231,7 +231,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   );
   const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
   settings.setCacheTtl("1h");
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const store = new EventStore();
   const orch = new Orchestrator(
     store,
@@ -271,7 +271,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   assert.equal(orch.feature("F30").state, State.HALTED);
 });
 
-test("a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_starts_over", async () => {
+test("test_a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_starts_over", async () => {
   /** A brain that never answers until its run is aborted (FakeBrain ignores the signal). */
   class Hanging extends FakeBrain {
     started = 0;
@@ -295,7 +295,7 @@ test("a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_starts
     }
   }
   const brain = new Hanging(result(SPEC, { session_id: "s-ba" }));
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -308,12 +308,12 @@ test("a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_starts
   const fid = await orch.startFeature("r");
   await brain.began.promise;
   assert.ok(orch.running(fid));
-  assert.equal(await orch.delete(fid), true);
+  assert.equal(await orch.restart(fid), true);
   await orch.waitIdle();
 
   assert.equal(brain.stopped, 1); // the old run was stopped, not left to finish later
   assert.equal(brain.started, 2); // and the feature began again from its request
   assert.deepEqual(human.asked, [[fid, Gate.SPEC, null]]);
-  assert.equal(orch.feature(fid).state, State.SPEC_REVIEW);
+  assert.equal(orch.feature(fid).state, State.SPEC_GATE);
   assert.ok(!human.notices.some(([, t]) => t.includes("failed")));
 });

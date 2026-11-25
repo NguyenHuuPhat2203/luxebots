@@ -62,18 +62,18 @@ test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", as
     functions: [fn],
     subagents: [newSubagent({ name: "review", description: "d", prompt: "p" })],
     after_edits: ["review"],
-    max_turns: 12,
+    max_calls: 12,
     max_budget_usd: 1,
     sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
     cache_ttl: "1h",
-    follow_ups: async () => ({ id: "m", text: "more", images: [] }),
+    steers: async () => ({ id: "m", text: "more", images: [] }),
     before_write: () => undefined,
     before_stop: async () => null,
   });
   assert.equal(
     stdin.match(NOTE)?.[1],
-    "tools recall; subagents review; after_edits; max_turns; max_budget_usd; sandbox; " +
-      "cache_ttl; follow_ups; before_write; before_stop",
+    "tools recall; subagents review; after_edits; max_calls; max_budget_usd; sandbox; " +
+      "cache_ttl; steers; before_write; before_stop",
   );
 });
 
@@ -81,7 +81,7 @@ test("test_a_request_that_asks_before_tools_run_names_approval_in_the_unavailabl
   const asks = async () => null;
   const yolo = await sent({ can_use_tool: asks }); // yolo asks nothing: no note
   assert.equal(yolo.stdin, "SYS\n\nINS");
-  const { stdin } = await sent({ approval: "write", can_use_tool: asks });
+  const { stdin } = await sent({ approval: "exec", can_use_tool: asks });
   assert.equal(stdin.match(NOTE)?.[1], "approval");
 });
 

@@ -4,8 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { sleep } from "../src/aio.ts";
-import { ASK_TOOL } from "../src/ui/editor_gates.ts";
 import { chatId } from "../src/ui/editor_messages.ts";
+import { ASK_TOOL } from "../src/ui/editor_picker.ts";
 import { BASH, handApp, waiting } from "./hand.ts";
 import { startServer } from "./helpers.ts";
 

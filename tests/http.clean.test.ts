@@ -97,25 +97,19 @@ test("test_authed_lets_a_personal_install_through_and_a_company_server_only_with
   }
 });
 
-test("test_a_decision_naming_a_gate_that_does_not_exist_is_a_400_not_a_500", async () => {
+test("test_an_answer_naming_a_gate_that_does_not_exist_is_a_409_not_a_500", async () => {
   const { app } = personalApp(tmpDir(), new FakeBrain());
   const logged = mock.method(console, "error", () => {});
   const server = await startServer(app);
   try {
-    const cases: [object, string][] = [
-      [{ gate: "nope", approved: true }, "invalid gate: 'nope' is not a valid Gate"],
-      [{ approved: true }, "invalid gate: None is not a valid Gate"],
-      [{ gate: 7 }, "invalid gate: 7 is not a valid Gate"],
-    ];
-    for (const [body, said] of cases) {
-      const r = await fetch(`${server.url}/api/features/abc/decide`, {
+    for (const key of ["gate:nope:", "gate::", "nope"]) {
+      const r = await fetch(`${server.url}/api/slips/answer`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ channel: "abc", key, approved: true }),
       });
-      assert.equal(r.status, 400, JSON.stringify(body));
-      const error = ((await r.json()) as { error: string }).error;
-      assert.equal(error, said);
+      assert.equal(r.status, 409, key);
+      assert.deepEqual(await r.json(), { error: `nothing waits at ${key} in abc` });
     }
     assert.equal(logged.mock.callCount(), 0); // a mistake of the sender, not a fault in the server
   } finally {
@@ -128,10 +122,15 @@ test("test_a_plan_the_human_edited_wrongly_is_a_400_with_the_reason", async () =
   const { app } = personalApp(tmpDir(), new FakeBrain());
   const server = await startServer(app);
   try {
-    const r = await fetch(`${server.url}/api/features/abc/decide`, {
+    const r = await fetch(`${server.url}/api/slips/answer`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ gate: "plan", approved: true, output: { tasks: [{}] } }),
+      body: JSON.stringify({
+        channel: "abc",
+        key: "gate:plan:",
+        approved: true,
+        output: { tasks: [{}] },
+      }),
     });
     assert.equal(r.status, 400);
     assert.deepEqual(await r.json(), { error: "invalid plan: missing id" });

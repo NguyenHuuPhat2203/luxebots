@@ -68,7 +68,7 @@ export class Hand extends FakeBrain {
       .map(([tool, input]) => request.can_use_tool?.(tool, input, own) ?? Promise.resolve(null));
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
-    if (this.hear) this.heard.push(textOf(await request.follow_ups?.(own)));
+    if (this.hear) this.heard.push(textOf(await request.steers?.(own)));
     await request.before_stop?.(true);
     return newBrainResult({ session_id: "s-dev", text: "done" });
   }
@@ -96,7 +96,7 @@ export function handApp(mode: Approval = "yolo") {
 /** The slips of `kind` the project waits on, as `[key, text]`. */
 export const waiting = (p: Project, kind: "tool" | "change"): [string, string][] =>
   p.lobby
-    .asks()
+    .slips()
     .filter((a) => a.kind === kind)
     .map((a) => [a.key, a.text]);
 

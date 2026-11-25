@@ -3,9 +3,10 @@
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
 import type { ChannelMsg, JobView, TraceInput } from "../../src/wire.ts";
 import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
-import type { Trace } from "./types.ts";
+import type { RunState, Trace } from "./types.ts";
 
-export type BlockState = "pending" | "running" | "done" | "failed" | "warning" | "cancelled";
+/** A tool call's state: the `RunState`s, and `pending` (its arguments still stream in) and `warning` (done, with a caveat). `stopped`: its turn ended before it did, or the call says it was interrupted. */
+export type BlockState = RunState | "pending" | "warning";
 
 /** One tool call: `row` is the first line it showed (the live argument stream, or the `tool_use`), `use` the settled call,
  *  `stream` the arguments still arriving, `result` the `tool_result` or `diff` the call ended in, `task` its progress line
@@ -66,9 +67,9 @@ const EDITS: Record<string, true> = {
   Write: true,
 };
 
-/** How a call stands: failed on `is_error`; with a result done, unless it says it stopped (cancelled) or came back with a
+/** How a call stands: failed on `is_error`; with a result done, unless it says it stopped or came back with a
  *  warning (a Grep or Glob without a hit, a cut answer, a timeout); without one pending while its arguments stream in,
- *  running while its turn runs (`running`), else cancelled. An `Agent` call stands as its subagent does (`subagentState`). */
+ *  running while its turn runs (`running`), else stopped. An `Agent` call stands as its subagent does (`subagentState`). */
 function blockState(
   b: Pick<Block, "tool" | "use" | "stream" | "result" | "task">,
   running: boolean,
@@ -80,18 +81,18 @@ function blockState(
     return s === "running" ? "running" : s;
   }
   if (b.result) {
-    if (r.interrupted) return "cancelled";
+    if (r.interrupted) return "stopped";
     const none = (b.tool === "Grep" && r.matches === 0) || (b.tool === "Glob" && r.files === 0);
     return none || r.truncated || typeof r.timed_out_ms === "number" ? "warning" : "done";
   }
   if (b.stream && !b.use) return "pending";
-  return running ? "running" : "cancelled";
+  return running ? "running" : "stopped";
 }
 
 const SHOWN: Record<string, true> = { human: true, notify: true, ask: true, trace: true };
 
 /** The chat's items as entries (see the file's head). `live`: the chat's turn runs; a call without a result from an
- *  earlier turn is cancelled, not running. Only top-level lines become blocks: a subagent's own lines are not in `items`.
+ *  earlier turn is stopped, not running. Only top-level lines become blocks: a subagent's own lines are not in `items`.
  *  A diff that names no call (an old log) goes to the last edit call still open. What no row shows (`state`, `turn`,
  *  quota lines…) is left out, so it never splits a group. */
 export function entries(items: readonly Item[], live: boolean, ctx?: BlockContext): Entry[] {
@@ -493,9 +494,6 @@ export function spoken(m: ChannelMsg): string | undefined {
   return m.kind === "text" || m.kind === "result" ? `${m.role}: ${m.text}` : undefined;
 }
 
-/** How a subagent stands in the Task block: `stopped` is one the human or the CLI ended, or one whose turn was stopped
- *  before it said anything. */
-export type TaskState = "running" | "done" | "failed" | "stopped";
 /** One subagent row of a Task block: what the row says, as numbers and text (the component only draws it). `start` and
  *  `ms` are the call's time (ms since the epoch) and how long the subagent ran (counted to `now` while it runs). */
 export interface TaskRow {
@@ -503,7 +501,7 @@ export interface TaskRow {
   call: string;
   name: string;
   desc: string;
-  state: TaskState;
+  state: RunState;
   tools: number;
   req?: number;
   tok?: number;
@@ -522,7 +520,7 @@ export function taskRow(b: Block, steps: readonly Trace[], now: number, live: bo
   const t = inp(b.task);
   const r = inp(b.result);
   const sub = subagentState(b.task, b.result);
-  const state: TaskState =
+  const state: RunState =
     sub === "running"
       ? live || b.task || b.result
         ? "running"
@@ -563,7 +561,7 @@ export function taskRow(b: Block, steps: readonly Trace[], now: number, live: bo
 /** The rows a folded Task block shows: all of them when `max` holds them; else the first `max` by claim (failed, running,
  *  then the rest in order), drawn failed first and running last. `hidden` of them are left out, `done` of those finished
  *  and `running` still going. */
-export function foldTasks<T extends { state: TaskState }>(rows: readonly T[], max = 4) {
+export function foldTasks<T extends { state: RunState }>(rows: readonly T[], max = 4) {
   if (rows.length <= max) return { shown: rows.slice(), hidden: 0, done: 0, running: 0 };
   const claim = (r: T) => (r.state === "failed" ? 0 : r.state === "running" ? 1 : 2);
   const place = (r: T) => (r.state === "failed" ? 0 : r.state === "running" ? 2 : 1);
@@ -579,11 +577,11 @@ export function foldTasks<T extends { state: TaskState }>(rows: readonly T[], ma
   return { shown, hidden: rest.length, done: rest.length - running, running };
 }
 
-/** The Task block's own state: running while one runs, else failed if one failed, cancelled if one stopped, else done. */
-export function taskState(rows: readonly TaskRow[]): "running" | "failed" | "cancelled" | "done" {
+/** The Task block's own state: running while one runs, else failed if one failed, stopped if one stopped, else done. */
+export function taskState(rows: readonly TaskRow[]): RunState {
   if (rows.some((r) => r.state === "running")) return "running";
   if (rows.some((r) => r.state === "failed")) return "failed";
-  return rows.some((r) => r.state === "stopped") ? "cancelled" : "done";
+  return rows.some((r) => r.state === "stopped") ? "stopped" : "done";
 }
 export const taskTitle = (rows: readonly unknown[]) =>
   `Task ${rows.length} ${rows.length === 1 ? "agent" : "agents"}`;
@@ -591,7 +589,7 @@ export const taskTitle = (rows: readonly unknown[]) =>
 /** The Task block's bottom line: `[1 succeeded - 1 failed - 12 req - 1m02s]`, only what is not zero; the time runs from the
  *  first call to the last end (to `now` while one runs). */
 export function taskFooter(rows: readonly TaskRow[], now: number): string {
-  const n = (s: TaskState) => rows.filter((r) => r.state === s).length;
+  const n = (s: RunState) => rows.filter((r) => r.state === s).length;
   const starts = rows.flatMap((r) => (r.start ? [r.start] : []));
   const first = Math.min(...starts);
   const last = rows.some((r) => r.state === "running")

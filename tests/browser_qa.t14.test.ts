@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
 import { FILE } from "../src/flow.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { type Feature, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -32,7 +32,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
   const tmp = tmpDir();
   const claim = { ...PASS, verified: [{ criterion: 2, shot: "tabs.png" }] };
 
-  async function flow(repo: string): Promise<[Feature, FakeBrain, FakeHumanChannel]> {
+  async function flow(repo: string): Promise<[Feature, FakeBrain, FakeHumans]> {
     const task = { id: "ui", role: "ui-engineer", instruction: "i", depends_on: [], files: [] };
     const res = (structured: unknown) => newBrainResult({ session_id: "s", text: "", structured });
     const brain = new FakeBrain(
@@ -42,7 +42,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
       res(claim),
       res(PASS),
     );
-    const human = new FakeHumanChannel();
+    const human = new FakeHumans();
     const orch = new Orchestrator(
       new EventStore(),
       brain,
@@ -63,7 +63,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
   }
 
   const first = await flow(tmp);
-  assert.ok(first[0].state === State.DONE_REVIEW && first[0].reports[0][1].verified.length === 0);
+  assert.ok(first[0].state === State.DONE_GATE && first[0].reports[0][1].verified.length === 0);
   assert.equal(first[1].requests[3].functions.length, 0);
   assert.ok(!first[1].requests[3].instruction.includes("browser_"));
 
@@ -74,7 +74,7 @@ test("test_qa_is_believed_only_for_screenshots_the_harness_saw_it_take", async (
     "utf-8",
   );
   const [f, brain, human] = await flow(tmp);
-  assert.ok(f.state === State.DONE_REVIEW && f.reports[0][1].verified.length === 0);
+  assert.ok(f.state === State.DONE_GATE && f.reports[0][1].verified.length === 0);
   assert.equal(brain.requests[3].functions.length, 0);
   assert.ok(
     human.notices.some(([, n]) => n.includes("QA reads only, the app was not started: not found")),

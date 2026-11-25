@@ -33,7 +33,7 @@ test("test_lines_hide_tool_json_and_repeated_text", () => {
   // block again plus a tool_use marker. The chat window must see the words once and the
   // tool as a marker, never the JSON.
   const tr = (kind: string, k: Msg = {}, role = "software-engineer", fid = ""): Channel =>
-    loose({ type: "trace", feature_id: fid, role, kind, ...k });
+    loose({ type: "trace", channel: fid, role, kind, ...k });
 
   const seq = [
     tr("delta", { text: "", tool: null, input: { start: true } }),
@@ -57,7 +57,7 @@ test("test_lines_hide_tool_json_and_repeated_text", () => {
 test("test_a_chat_app_gets_a_short_tool_line_and_none_of_the_blocks_long_text_or_thinking", () => {
   // The log keeps a call's text and result whole for the web blocks; a chat window still sees one line.
   const tr = (kind: string, k: Msg = {}): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", kind, ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", kind, ...k });
   const long = "x".repeat(5000);
   const seq = [
     tr("delta", { text: "", input: { start: true, thinking: true } }),
@@ -74,7 +74,7 @@ test("test_a_chat_app_gets_a_short_tool_line_and_none_of_the_blocks_long_text_or
 
 test("test_a_thinking_block_starting_after_open_text_sends_a_chat_app_nothing", () => {
   const tr = (kind: string, k: Msg = {}): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", kind, ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", kind, ...k });
   const out = show(new Lines(new Set()), [
     tr("delta", { text: "Reading" }), // a line left unterminated
     tr("delta", { text: "", input: { start: true, thinking: true } }),
@@ -90,23 +90,23 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
   const lines = new Lines(new Set());
 
   const t = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "e7b1dd97", role: "business-analyst", input: null, ...k });
+    loose({ type: "trace", channel: "e7b1dd97", role: "business-analyst", input: null, ...k });
 
   const state = {
     type: "state" as const,
-    feature_id: "e7b1dd97",
+    channel: "e7b1dd97",
     state: "spec_drafting",
     cost_usd: 0,
   };
-  assert.equal(lines.call({ ...state, feature_id: "0ther000", chat: "web:9" }), null);
+  assert.equal(lines.call({ ...state, channel: "0ther000", chat: "web:9" }), null);
   assert.ok(lines.call({ ...state, chat: "" }) === null);
   assert.deepEqual(lines.fids, new Set(["e7b1dd97"]));
-  assert.equal(lines.call({ ...t({ kind: "text", text: "no" }), feature_id: "0ther000" }), null);
+  assert.equal(lines.call({ ...t({ kind: "text", text: "no" }), channel: "0ther000" }), null);
   const ask = {
     type: "ask" as const,
     kind: "gate" as const,
-    key: "spec:",
-    feature_id: "e7b1dd97",
+    key: "gate:spec:",
+    channel: "e7b1dd97",
     gate: "spec",
     text: "title: T",
     task_id: null,
@@ -141,7 +141,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
 test("test_rate_limit_trace_does_not_end_a_streamed_block", () => {
   const asLine = new Lines(new Set());
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "conversationalist", ...k });
+    loose({ type: "trace", channel: "", role: "conversationalist", ...k });
   asLine.call(tr({ kind: "delta", text: "→ it-department", input: { start: true } }));
   assert.equal(asLine.call(tr({ kind: "delta", text: "→ it-department" })), "→ it-department");
   assert.equal(asLine.call(tr({ kind: "rate_limit", text: "allowed", input: {} })), null);
@@ -150,7 +150,7 @@ test("test_rate_limit_trace_does_not_end_a_streamed_block", () => {
   // the next speaker's block starts on its own line (the general's `→ it` was unterminated)
   const lead: Channel = {
     type: "trace",
-    feature_id: "",
+    channel: "",
     role: "software-engineer",
     kind: "delta",
     input: { start: true },
@@ -217,7 +217,7 @@ test("test_a_late_tool_use_does_not_leak_the_next_calls_json", () => {
   // Grep's JSON must stay hidden (it showed up as `", "path": "d:\\..."` in the chat).
   const lines = new Lines(new Set());
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const seq = [
     tr({ kind: "delta", text: "", tool: "Read", input: { start: true } }),
     tr({ kind: "delta", text: '{"file_path": "app.py"}', input: { json: true } }),
@@ -252,7 +252,7 @@ test("test_calls_the_editor_draws_itself_get_no_marker", () => {
   // app.py`), so a marker showed them twice; Claude's own tools (Agent) it never sees.
   const lines = new Lines(new Set(), "", false, new Set(["read_file", "replace_string_in_file"]));
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const seq = [
     tr({
       kind: "tool_use",
@@ -310,7 +310,7 @@ function call(
   { text = "", kind = "tool_result", root = "" } = {},
 ): string {
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   return show(new Lines(new Set(), "", false, new Set(), root), [
     tr({ kind: "tool_use", tool, call: "c", input: args }),
     tr({ kind, call: "c", text, input: result }),
@@ -464,7 +464,7 @@ test("test_a_stopped_call_and_a_call_the_turn_ended_on_are_marked_stopped", () =
     "\n`[#] Bash Serve - 3.0s`\n",
   );
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const out = show(new Lines(new Set()), [
     tr({ kind: "tool_use", tool: "Read", call: "p1", input: { file_path: "a.ts" } }),
     tr({
@@ -480,7 +480,7 @@ test("test_a_stopped_call_and_a_call_the_turn_ended_on_are_marked_stopped", () =
 
 test("test_a_subagent_is_a_task_row_and_a_background_one_has_a_second_line_when_it_ends", () => {
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const use = (call: string, desc: string) =>
     tr({
       kind: "tool_use",
@@ -583,7 +583,7 @@ test("test_the_server_formatters_equal_the_webs", () => {
 
 test("test_calls_kept_between_requests_still_end_in_a_line", () => {
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const calls = new Calls();
   const first = new Lines(new Set(), "", false, new Set(), "", calls);
   assert.equal(
@@ -612,7 +612,7 @@ test("test_calls_kept_between_requests_still_end_in_a_line", () => {
 
 test("test_a_result_whose_call_was_never_seen_is_printed_from_the_result_alone", () => {
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const lines = new Lines(new Set());
   assert.equal(
     show(lines, [
@@ -655,7 +655,7 @@ test("test_a_newline_in_a_description_does_not_break_the_inline_code", () => {
 });
 
 test("test_a_codex_call_without_input_takes_its_target_from_the_tool_use_text", () => {
-  const tr = (k: Msg): Channel => loose({ type: "trace", feature_id: "", role: "reviewer", ...k });
+  const tr = (k: Msg): Channel => loose({ type: "trace", channel: "", role: "reviewer", ...k });
   const out = show(new Lines(new Set()), [
     tr({ kind: "tool_use", tool: "Bash", call: "x", text: "ls -la\nmore" }),
     tr({ kind: "tool_result", call: "x", text: "boom", input: { is_error: true, exit_code: 2 } }),
@@ -667,9 +667,9 @@ test("test_a_codex_call_without_input_takes_its_target_from_the_tool_use_text", 
 
 test("test_a_turn_that_ended_without_a_result_stops_its_open_calls_once_and_not_in_the_next_turn", () => {
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "c", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "c", role: "software-engineer", ...k });
   const turn = (running: boolean): Channel =>
-    loose({ type: "turn", feature_id: "c", running, ...(running ? {} : { ended: "stopped" }) });
+    loose({ type: "turn", channel: "c", running, ...(running ? {} : { ended: "stopped" }) });
   const lines = new Lines(new Set(), "c");
   assert.equal(show(lines, [turn(true)]), "");
   assert.equal(
@@ -685,12 +685,12 @@ test("test_a_turn_that_ended_without_a_result_stops_its_open_calls_once_and_not_
   );
   // another chat's turn end is not this chat's
   show(lines, [tr({ kind: "tool_use", tool: "Read", call: "q", input: { file_path: "a" } })]);
-  assert.equal(show(lines, [loose({ type: "turn", feature_id: "other", running: false })]), "");
+  assert.equal(show(lines, [loose({ type: "turn", channel: "other", running: false })]), "");
 });
 
 test("test_an_unseen_result_of_a_drawn_tool_prints_nothing_and_of_another_tool_its_name", () => {
   const tr = (k: Msg): Channel =>
-    loose({ type: "trace", feature_id: "", role: "software-engineer", ...k });
+    loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const lines = new Lines(new Set(), "", false, new Set(["read_file"]));
   assert.equal(
     show(lines, [

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mail từ nhà cung cấp tới bàn thư · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · luxebots</p>
+    <h1>Mail từ nhà cung cấp tới bàn thư</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="inbox-title inbox-desc">
+        <title id="inbox-title">Đường của mail từ nhà cung cấp tới Desk và vào chat</title>
+        <desc id="inbox-desc">Inbox hỏi MailSource mail nào mới, MailSource đọc Outlook hoặc Gmail qua Mailboxes và OAuth, Inbox tóm tắt rồi báo vào chat web:inbox, còn câu hỏi về mail của người đi qua Lobby tới Desk, nơi đọc mail bằng ba công cụ chỉ đọc.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <text x="32" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Chỉ có ở bản cài cá nhân: server công ty không có inbox</text>
+        <!-- Arrows (before the boxes) -->
+        <path d="M288,152 H208" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <path d="M544,152 H464" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M340,288 V208" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M340,368 V416" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M288,464 H208" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M632,208 V288" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M544,328 H512 Q504,328 504,320 V196 Q504,188 496,188 H464" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M720,152 H768" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <path d="M812,208 V288" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+        <path d="M884,288 V208" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <path d="M768,336 H720" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="222" y="134" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="248" y="143" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">GET · MCP</text>
+        <rect x="486" y="134" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="508" y="143" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CHANGES</text>
+        <rect x="346" y="242" width="40" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="366" y="251" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BUILDS</text>
+        <rect x="346" y="386" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="368" y="395" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SIGN-IN</text>
+        <rect x="228" y="446" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="244" y="455" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SEAL</text>
+        <rect x="638" y="242" width="40" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="658" y="251" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BUILDS</text>
+        <rect x="512" y="250" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="528" y="259" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READ</text>
+        <rect x="728" y="134" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="744" y="143" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALERT</text>
+        <rect x="780" y="242" width="26" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="793" y="251" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SAY</text>
+        <rect x="890" y="242" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="912" y="251" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ANSWER</text>
+        <rect x="730" y="318" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="746" y="327" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TOOLS</text>
+        <rect x="32" y="96" width="176" height="112" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="96" width="176" height="112" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="120" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Nhà cung cấp mail</text>
+        <text x="120" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Microsoft Graph</text>
+        <text x="120" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Google: Gmail, Calendar</text>
+        <text x="120" y="178" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MCP server (Outlook)</text>
+        <rect x="288" y="96" width="176" height="112" rx="6" fill="#f5f5f5"/>
+        <rect x="288" y="96" width="176" height="112" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="296" y="102" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="318" y="111" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SOURCE</text>
+        <text x="376" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MailSource</text>
+        <text x="376" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mail_source.ts</text>
+        <text x="376" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">OutlookSource</text>
+        <text x="376" y="178" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">GmailSource · mime.ts</text>
+        <text x="376" y="192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MockSource</text>
+        <rect x="544" y="96" width="176" height="112" rx="6" fill="#f5f5f5"/>
+        <rect x="544" y="96" width="176" height="112" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="552" y="102" width="50" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="577" y="111" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SERVICE</text>
+        <text x="632" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Inbox</text>
+        <text x="632" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">inbox.ts</text>
+        <text x="632" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">đọc mail, tóm tắt</text>
+        <text x="632" y="178" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">giữ trong inbox.db</text>
+        <rect x="768" y="96" width="160" height="112" rx="6" fill="#f5f5f5"/>
+        <rect x="768" y="96" width="160" height="112" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="848" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Chat web:inbox</text>
+        <text x="848" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">INBOX_CHAT</text>
+        <text x="848" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Channels.alert</text>
+        <rect x="288" y="288" width="176" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="288" y="288" width="176" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="296" y="294" width="56" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="324" y="303" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">REGISTRY</text>
+        <text x="376" y="326" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Mailboxes</text>
+        <text x="376" y="342" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mailboxes.ts</text>
+        <text x="376" y="356" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MailboxConfig</text>
+        <rect x="288" y="416" width="176" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="288" y="416" width="176" height="96" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="296" y="422" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="312" y="431" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AUTH</text>
+        <text x="376" y="454" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">OAuth</text>
+        <text x="376" y="470" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">oauth.ts</text>
+        <text x="376" y="484" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">GraphAuth · graph.ts</text>
+        <text x="376" y="498" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">GoogleAuth · google.ts</text>
+        <rect x="32" y="416" width="176" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="32" y="416" width="176" height="96" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="33" y1="508" x2="207" y2="508" stroke="#4f5d75" stroke-width="1"/>
+        <text x="120" y="454" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Tệp token</text>
+        <text x="120" y="470" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">outlook.token</text>
+        <text x="120" y="484" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">gmail.token</text>
+        <text x="120" y="498" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DPAPI</text>
+        <rect x="544" y="288" width="176" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="544" y="288" width="176" height="96" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="552" y="294" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="568" y="303" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DESK</text>
+        <text x="632" y="326" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Desk</text>
+        <text x="632" y="342" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">inbox.ts</text>
+        <text x="632" y="356" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">inbox_list · inbox_read</text>
+        <text x="632" y="370" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">inbox_calendar</text>
+        <rect x="768" y="288" width="160" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="768" y="288" width="160" height="96" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="776" y="294" width="38" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="795" y="303" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">LOBBY</text>
+        <text x="848" y="326" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lobby</text>
+        <text x="848" y="342" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lobby.ts</text>
+        <text x="848" y="356" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DeskAgent · agents.ts</text>
+        <!-- Callouts -->
+        <text x="544" y="448" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Inbox chỉ đọc: không gửi, không xoá,</text>
+        <text x="544" y="468" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">không đánh dấu mail.</text>
+        <text x="544" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Một mailbox lỗi không làm dừng</text>
+        <text x="544" y="524" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">mailbox kia.</text>
+        <!-- Legend -->
+        <line x1="32" y1="556" x2="928" y2="556" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="574" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <rect x="32" y="588" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="54" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Dịch vụ inbox</text>
+        <rect x="200" y="588" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="222" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <rect x="368" y="588" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="390" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+        <rect x="536" y="588" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="537" y1="595" x2="549" y2="595" stroke="#4f5d75" stroke-width="1"/>
+        <text x="558" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+        <rect x="720" y="588" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="742" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bên ngoài server</text>
+        <line x1="32" y1="617" x2="60" y2="617" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="68" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tin báo vào chat</text>
+        <line x1="200" y1="617" x2="228" y2="617" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="236" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Gọi trong server</text>
+        <line x1="368" y1="617" x2="396" y2="617" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="404" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ra khỏi server</text>
+        <line x1="560" y1="617" x2="588" y2="617" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+        <text x="596" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Người gõ vào chat</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

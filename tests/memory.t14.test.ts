@@ -5,8 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { newBrainResult, Role } from "../src/domain.ts";
-import { BRIEF_HEAD, Graph, NOTHING, PENDING_HEAD, Who } from "../src/memory.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { BRIEF_HEAD, Memory, NOTHING, PENDING_HEAD, Who } from "../src/memory.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -51,8 +51,8 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
   const repos = Object.fromEntries(
     [Role.SOFTWARE_ENGINEER, Role.TECH_LEAD, Role.BUSINESS_ANALYST].map((r) => [r, tmp]),
   );
-  const memory = new Graph(path.join(tmp, file), tmp);
-  const human = new FakeHumanChannel();
+  const memory = new Memory(path.join(tmp, file), tmp);
+  const human = new FakeHumans();
   const orch = new Orchestrator(
     store ?? new EventStore(path.join(tmp, "events.db")),
     brain,
@@ -122,7 +122,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them", async () 
     second.memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"),
   );
 
-  await second.orch.delete("F6");
+  await second.orch.restart("F6");
   assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
   await second.orch.waitIdle();
 });
@@ -148,7 +148,7 @@ test("test_the_gate_slip_lists_what_the_run_asks_to_remember", async () => {
   const { orch, memory, human } = flow(tmp, brain);
   writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
   memory.agents.remember(
-    new Who("software-engineer", { feature: "F7", task: "api", pending: true }),
+    new Who("software-engineer", { feature: "F7", task: "api", gated: true }),
     {
       text: "the client retries twice",
       kind: "project",
@@ -179,7 +179,7 @@ test("test_a_restart_does_not_settle_old_gates_again", async () => {
   await orch.waitIdle();
 
   writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
-  const who = new Who("software-engineer", { feature: "F8", task: "api", pending: true });
+  const who = new Who("software-engineer", { feature: "F8", task: "api", gated: true });
   assert.equal(
     g.agents
       .remember(who, {

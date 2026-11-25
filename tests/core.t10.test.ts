@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { AgentError, CoderAgent, ReviewAgent, TechLeadAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
 import type { BrainRequest, BrainResult, Trace } from "../src/domain.ts";
-import { BugKind, newBrainResult, newTask, newTraceEvent, Role } from "../src/domain.ts";
+import { BugKind, newAgentTask, newBrainResult, newTraceEvent, Role } from "../src/domain.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -35,7 +35,7 @@ test("test_qa_agent_parses_and_resumes_its_own_session", async () => {
     }),
   );
   const qa = new ReviewAgent(brain, new InMemorySessionStore(), Role.QUALITY_ASSURANCE);
-  const task = newTask({ feature_id: "FEAT-1", instruction: "run acceptance tests", cwd: "." });
+  const task = newAgentTask({ channel: "FEAT-1", instruction: "run acceptance tests", cwd: "." });
 
   const { output: first, cost } = await qa.run(task);
   const { output: second } = await qa.run(task);
@@ -86,7 +86,7 @@ test("test_a_change_lists_the_files_its_coder_was_seen_writing", async () => {
   );
   const coder = new CoderAgent(brain, new InMemorySessionStore(), Role.SOFTWARE_ENGINEER);
   const { output: change } = await coder.run(
-    newTask({ feature_id: "F", instruction: "x", cwd: tmpDir() }),
+    newAgentTask({ channel: "F", instruction: "x", cwd: tmpDir() }),
   );
   assert.deepEqual(change.files, ["a.py", "sub/d.py"]);
 });
@@ -102,7 +102,7 @@ test("test_brain_error_becomes_agent_error_but_session_is_kept", async () => {
   );
 
   await assert.rejects(
-    qa.run(newTask({ feature_id: "FEAT-2", instruction: "x", cwd: "." })),
+    qa.run(newAgentTask({ channel: "FEAT-2", instruction: "x", cwd: "." })),
     (e) => e instanceof AgentError && /quality-assurance: max turns/.test(e.message),
   );
   assert.equal(sessions.get("FEAT-2", Role.QUALITY_ASSURANCE), "s9");
@@ -117,7 +117,7 @@ test("test_plan_agent_turns_invalid_plan_into_agent_error", async () => {
     new InMemorySessionStore(),
   );
   await assert.rejects(
-    agent.run(newTask({ feature_id: "F", instruction: "plan", cwd: "." })),
+    agent.run(newAgentTask({ channel: "F", instruction: "plan", cwd: "." })),
     (e) => e instanceof AgentError && /invalid plan/.test(e.message),
   );
 });
@@ -130,7 +130,7 @@ test("test_a_plan_with_a_missing_key_is_an_invalid_plan_agent_error", async () =
     new InMemorySessionStore(),
   );
   await assert.rejects(
-    agent.run(newTask({ feature_id: "F", instruction: "plan", cwd: "." })),
+    agent.run(newAgentTask({ channel: "F", instruction: "plan", cwd: "." })),
     (e) => e instanceof AgentError && /invalid plan: missing role/.test(e.message),
   );
 });

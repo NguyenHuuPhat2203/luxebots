@@ -1,14 +1,14 @@
 /**
- * Context windows = Claude sessions, one per (channel, role). A channel is a feature id
- * or "" for the lobby. Nothing here touches feature state or cost.
+ * Context windows = provider sessions, one per (channel, who) of the `SessionStore`. A channel
+ * is a feature's id or a lobby chat's. Nothing here touches feature state or cost.
  */
 import { isAbort } from "./aio.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Background } from "./background.ts";
 import type { Brain } from "./brain.ts";
 import { errorText, fixed } from "./compat.ts";
-import { newBrainRequest, type Role } from "./domain.ts";
-import type { HumanChannel } from "./orchestrator/ports.ts";
+import { newBrainRequest } from "./domain.ts";
+import type { Humans } from "./orchestrator/ports.ts";
 import type { SessionStore } from "./sessions.ts";
 import type { UiLog } from "./uilog.ts";
 
@@ -16,7 +16,7 @@ export class Context {
   private readonly sessions: SessionStore;
   private readonly log: UiLog;
   private readonly brain: Brain;
-  private readonly human: HumanChannel;
+  private readonly human: Humans;
   private readonly background: Background;
   private readonly cwd: string;
   private readonly approvals: Approvals | null;
@@ -26,7 +26,7 @@ export class Context {
     sessions: SessionStore,
     log: UiLog,
     brain: Brain,
-    human: HumanChannel,
+    human: Humans,
     background: Background,
     cwd?: string,
     approvals: Approvals | null = null,
@@ -40,31 +40,31 @@ export class Context {
     this.approvals = approvals;
   }
 
-  /** Every role starts a fresh conversation next turn; history stays. */
-  new(channel: string): Role[] {
+  /** Everyone with a session in the channel starts a fresh conversation next turn; history stays. */
+  new(channel: string): string[] {
     this.approvals?.forget(channel);
     return this.sessions.clearAll(channel);
   }
 
-  /** Forget history (what humans saw) and context; state and cost stay. */
-  clear(channel: string): Role[] {
+  /** Forget history (what humans saw: the channel's UI log) and context; state and cost stay. */
+  clear(channel: string): string[] {
     this.log.clear(channel);
     return this.new(channel);
   }
 
   /** Ask each open session to compress its window (Claude Code `/compact`). */
-  compact(channel: string): Role[] {
-    const roles = this.sessions.roles(channel);
-    for (const r of roles) this.background.spawn(() => this.compactOne(channel, r));
-    return roles;
+  compact(channel: string): string[] {
+    const open = this.sessions.open(channel);
+    for (const who of open) this.background.spawn(() => this.compactOne(channel, who));
+    return open;
   }
 
-  private async compactOne(channel: string, role: Role): Promise<void> {
+  private async compactOne(channel: string, role: string): Promise<void> {
     const req = newBrainRequest({
       system_prompt: "",
       instruction: "/compact",
       cwd: this.cwd,
-      max_turns: 1,
+      max_calls: 1,
       session_id: this.sessions.get(channel, role),
     });
     try {

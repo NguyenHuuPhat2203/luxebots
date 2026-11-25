@@ -6,8 +6,8 @@ import { FakeBrain } from "../src/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/domain.ts";
 import { GraphAuth } from "../src/graph.ts";
 import { Inbox } from "../src/inbox.ts";
-import { type Mail, MOCK_OWNER } from "../src/mailbox.ts";
-import type { Mailbox } from "../src/mailboxes.ts";
+import { type Mail, MOCK_OWNER } from "../src/mail_source.ts";
+import type { MailboxConfig } from "../src/mailboxes.ts";
 import type { MailboxKind } from "../src/wire.ts";
 import { Box, homeWith, tmpDir } from "./helpers.ts";
 
@@ -164,7 +164,7 @@ function microsoft() {
     );
   };
   const auths: GraphAuth[] = [];
-  const signIn = (_kind: "outlook" | "gmail", file: string, box: Mailbox) => {
+  const signIn = (_kind: "outlook" | "gmail", file: string, box: MailboxConfig) => {
     const auth = new GraphAuth(file, box.client_id, box.tenant_id, http, open);
     auths.push(auth);
     return auth;

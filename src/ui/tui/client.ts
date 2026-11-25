@@ -5,12 +5,12 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
-  AskMsg,
-  AsksBody,
   ChannelMsg,
   Chat,
   FeatureSummary,
   QueueView,
+  SlipMsg,
+  SlipsBody,
   StatusBody,
   StopBody,
 } from "../../wire.ts";
@@ -34,7 +34,7 @@ export interface Sending {
   effort?: string;
 }
 
-/** The answer to a slip (`POST /api/asks/answer`). */
+/** The answer to a slip (`POST /api/slips/answer`). */
 export interface Answer {
   approved: boolean;
   reason?: string;
@@ -127,12 +127,12 @@ export class Client {
     return this.post("/api/lobby/stop", { chat });
   }
 
-  async asks(): Promise<AskMsg[]> {
-    return (await this.get<AsksBody>("/api/asks")).asks;
+  async slips(): Promise<SlipMsg[]> {
+    return (await this.get<SlipsBody>("/api/slips")).slips;
   }
 
   answer(channel: string, key: string, reply: Answer): Promise<{ note: string }> {
-    return this.post("/api/asks/answer", { channel, key, ...reply });
+    return this.post("/api/slips/answer", { channel, key, ...reply });
   }
 
   chats(): Promise<Chat[]> {

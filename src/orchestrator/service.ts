@@ -16,12 +16,12 @@ import { errorText, isOSError, type Json, pyRepr, ValueError } from "../compat.t
 import { type Effort, Role, type Toolkit, type TraceEvent } from "../domain.ts";
 import type { CheckResult, Flow } from "../flow.ts";
 import { projectDir } from "../home.ts";
-import type { Graph, HarnessMemory } from "../memory.ts";
+import type { HarnessMemory, Memory } from "../memory.ts";
 import type { Roster } from "../roster.ts";
 import type { SessionStore } from "../sessions.ts";
 import type { Settings } from "../settings.ts";
 import type { RateLimit } from "../wire.ts";
-import type { HumanChannel } from "./ports.ts";
+import type { Humans } from "./ports.ts";
 import { PATH, record } from "./record.ts";
 import { AgentRunner, cutOff, type Sleep } from "./runner.ts";
 import {
@@ -33,6 +33,7 @@ import {
   Feature,
   Gate,
   inFlight,
+  isOpen,
   type Limits,
   newEvent,
   type Payloads,
@@ -71,9 +72,9 @@ interface OrchestratorOptions {
   links?: Links;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots?: string | null;
-  memory?: Graph | null;
-  /** Company server (see `Orchestrator.pinned`). */
-  pinned?: boolean;
+  memory?: Memory | null;
+  /** Company server (see `Orchestrator.remote`). */
+  remote?: boolean;
   /** Waits out an agent's retry back-off and the quota window; a test passes one that does not wait. */
   sleep?: Sleep;
   /** chat -> the tools its editor lends, or null: the server's editor endpoint */
@@ -110,22 +111,22 @@ export class Orchestrator {
   private readonly settings: Settings;
   private readonly store: EventStore;
   private readonly sessions: SessionStore;
-  private readonly human: HumanChannel;
+  private readonly human: Humans;
   private readonly repos: Partial<Record<Role, string>>;
   private readonly limits: Limits;
   private readonly onState: OrchestratorOptions["onState"];
-  private readonly memory: Graph | null;
+  private readonly memory: Memory | null;
   /**
    * Request origin rules the tools: a feature last started/decided from an editor chat
    * runs its agents with that editor's tools (`links.editor`: feature -> chat;
    * the `editorKit` option: chat -> its Toolkit). Else: built-ins.
    */
   private readonly links: Links;
-  private readonly _pinned: boolean;
+  private readonly _remote: boolean;
   private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
   /** feature -> the actions `execute` was asked for while the flow was off, for `resume()` to run. */
-  private readonly held = new Map<string, Action[]>();
+  private readonly frozen = new Map<string, Action[]>();
   private remembered = false;
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
@@ -139,7 +140,7 @@ export class Orchestrator {
     store: EventStore,
     brain: Brain,
     sessions: SessionStore,
-    human: HumanChannel,
+    human: Humans,
     repos: Partial<Record<Role, string>>,
     opts: OrchestratorOptions,
   ) {
@@ -151,7 +152,7 @@ export class Orchestrator {
     this.repos = repos;
     this.limits = opts.limits ?? DEFAULT_LIMITS;
     this.onState = opts.onState ?? null;
-    this._pinned = opts.pinned ?? false;
+    this._remote = opts.remote ?? false;
     this.background = opts.background ?? new Background();
     this.links = opts.links ?? new Links();
     this.shots = opts.shots ?? null;
@@ -165,7 +166,7 @@ export class Orchestrator {
       repos,
       limits: this.limits,
       shots: this.shots,
-      pinned: this._pinned,
+      remote: this._remote,
       notify: (fid, text) => human.notify(fid, text),
       job: (fid, j) => human.job(fid, j),
       feature: (fid) => this.feature(fid),
@@ -177,15 +178,15 @@ export class Orchestrator {
 
   /** Whether the gated flow is on (`/settings flows`), read live. */
   get flowsOn(): boolean {
-    return this.settings.flows();
+    return this.settings.flowsOn();
   }
 
   /**
    * Company server: a feature keeps the editor chat that started it, wherever its
    * gates are answered (there are no built-ins to move to).
    */
-  get pinned(): boolean {
-    return this._pinned;
+  get remote(): boolean {
+    return this._remote;
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
@@ -242,7 +243,7 @@ export class Orchestrator {
   }
 
   /** The flows this project's repo declares; a broken file raises ValueError. */
-  flows(): Map<string, Flow> {
+  declaredFlows(): Map<string, Flow> {
     const repo = this.repos[Role.TECH_LEAD];
     return repo ? checks.load(repo).flows : new Map();
   }
@@ -257,24 +258,24 @@ export class Orchestrator {
    * off run first, even with a job in flight, and on a company server too.
    */
   async resume(): Promise<number> {
-    if (!this.settings.flows()) return 0; // frozen while the flow is off
+    if (!this.settings.flowsOn()) return 0; // frozen while the flow is off
     this.rememberAll();
     let started = 0;
     // What was asked while the flow was off, whether or not the feature has a job running:
     // the log alone cannot say it (a job in flight still counts it as dispatched).
-    const held = [...this.held];
-    this.held.clear();
+    const held = [...this.frozen];
+    this.frozen.clear();
     for (const [fid, actions] of held) {
       const feature = this.feature(fid);
-      if (feature.state === State.HALTED) continue;
+      if (!isOpen(feature)) continue;
       await this.human.notify(fid, `continuing: ${actions.map(actionName).join(", ")}`);
       for (const a of actions) await this.execute(feature, a);
       started += actions.length;
     }
-    for (const fid of this._pinned ? [] : this.store.featureIds()) {
+    for (const fid of this._remote ? [] : this.store.featureIds()) {
       if (held.some(([id]) => id === fid)) continue;
-      // A halted feature has nothing in flight; one whose log cannot be replayed is halted by `feature`.
-      if (this.feature(fid).state === State.HALTED) continue;
+      // A feature that ended has nothing in flight; one whose log cannot be replayed is halted by `feature`.
+      if (!isOpen(this.feature(fid))) continue;
       const actions = inFlight(fid, this.store.load(fid), this.limits);
       if (actions.length === 0 || this.running(fid)) continue;
       await this.human.notify(
@@ -392,7 +393,7 @@ export class Orchestrator {
    */
   private async writeRecord(f: Readonly<Feature>): Promise<void> {
     const repo = this.repos[Role.TECH_LEAD];
-    if (repo === undefined || this._pinned) return;
+    if (repo === undefined || this._remote) return;
     const rel = PATH.replace("{id}", f.id);
     try {
       mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
@@ -429,13 +430,13 @@ export class Orchestrator {
    * not move a feature that is already running.
    */
   async startFeature(request: string, opts: StartOptions = {}): Promise<string> {
-    if (!this.settings.flows()) throw new ValueError(FLOWS_OFF);
+    if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
     const { model = null, effort = null, bypass = false, chat = "", editor = false } = opts;
     const flow = opts.flow ?? "";
     let declared: Map<string, Flow>;
     let broken = "";
     try {
-      declared = this.flows();
+      declared = this.declaredFlows();
     } catch (e) {
       if (!(e instanceof ValueError)) throw e;
       if (flow) throw e;
@@ -468,21 +469,21 @@ export class Orchestrator {
    * the feature does not wait there. `at` = the (gate, task) answered, default the
    * oldest waiting; `chat` = the chat it was answered in (`editor`: with its tools
    * for the agents this sets off), null = the web card; `output` = the spec/plan as
-   * the human edited it.
+   * the human edited it. A `ValueError` (`FLOWS_OFF`) while the flow is off, as `startFeature`.
    */
   async decide(
     feature_id: string,
     approved: boolean,
     opts: DecideOptions = {},
   ): Promise<string | null> {
-    if (!this.settings.flows()) return FLOWS_OFF;
+    if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
     const { reason = "", at = null, chat = null, editor = false, output = null } = opts;
     const waiting = waitingGates(this.feature(feature_id));
     if (waiting.length === 0 || (at && !waiting.some((w) => w[0] === at[0] && w[1] === at[1]))) {
       return null;
     }
     const [gate, task_id] = at ?? waiting[0];
-    if (this._pinned) {
+    if (this._remote) {
       // the feature keeps the chat that started it
     } else if (chat === null) {
       this.links.web(feature_id);
@@ -502,7 +503,7 @@ export class Orchestrator {
    * from its original request. Returns false when there was nothing to restart. An agent
    * still working on it is stopped first, and has stopped when its events are forgotten.
    */
-  async delete(feature_id: string): Promise<boolean> {
+  async restart(feature_id: string): Promise<boolean> {
     for (let live = this.live(feature_id); live.length > 0; live = this.live(feature_id)) {
       for (const job of live) job.abort();
       await Promise.allSettled(live.map((job) => job.promise));
@@ -510,7 +511,7 @@ export class Orchestrator {
     const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
     this.sessions.clearAll(feature_id);
     this.store.delete(feature_id);
-    this.held.delete(feature_id);
+    this.frozen.delete(feature_id);
     this._features.delete(feature_id);
     this.dropUndo(feature_id);
     if (this.memory) this.memory.harness.dropFeature(feature_id);
@@ -547,8 +548,8 @@ export class Orchestrator {
     const fid = feature.id;
     // Frozen while the flow is off: no agent, staging, deploy or slip. The event stays in the
     // log, so `resume()` re-derives the work when the flow is on again.
-    if (!this.settings.flows() && action.kind !== "notify") {
-      this.held.set(fid, [...(this.held.get(fid) ?? []), action]);
+    if (!this.settings.flowsOn() && action.kind !== "notify") {
+      this.frozen.set(fid, [...(this.frozen.get(fid) ?? []), action]);
       return;
     }
     switch (action.kind) {

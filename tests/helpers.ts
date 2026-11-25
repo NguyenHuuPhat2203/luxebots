@@ -10,8 +10,8 @@ import { compose, type Personal } from "../src/cli.ts";
 import { Context } from "../src/context.ts";
 import { home } from "../src/home.ts";
 import { Inbox } from "../src/inbox.ts";
-import { type Mail, MailSource } from "../src/mailbox.ts";
-import type { HumanChannel } from "../src/orchestrator/ports.ts";
+import { type Mail, MailSource } from "../src/mail_source.ts";
+import type { Humans } from "../src/orchestrator/ports.ts";
 import type { Orchestrator } from "../src/orchestrator/service.ts";
 import { Links } from "../src/orchestrator/store.ts";
 import { Roster } from "../src/roster.ts";
@@ -183,7 +183,7 @@ export function personalApp(
 export const WEB: Call = { chat: "", kit: null, admin: true, via: "web" };
 
 /** A `Context` of its own (memory-only sessions and log) over `orch`'s background tasks. */
-export function contextFor(brain: Brain, human: HumanChannel, orch: Orchestrator): Context {
+export function contextFor(brain: Brain, human: Humans, orch: Orchestrator): Context {
   return new Context(new InMemorySessionStore(), new UiLog(), brain, human, orch.background);
 }
 
@@ -257,7 +257,7 @@ export class Box extends MailSource {
   }
 }
 
-type FailKind = "poll" | "gateway" | "event" | "send" | "follow";
+type FailKind = "poll" | "gateway" | "event" | "send" | "pump";
 
 /**
  * A chat app whose transport does nothing: the base class does all the rest. `reachText` is the

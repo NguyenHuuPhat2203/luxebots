@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Process và nơi chúng chạy · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1280px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Deployment · luxebots</p>
+    <h1>Process và nơi chúng chạy</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="runtime-title runtime-desc">
+        <title id="runtime-title">Process và nơi chúng chạy</title>
+        <desc id="runtime-desc">Một home chỉ có một app: process nghe cổng ghi server.json rồi mới chạy; trình duyệt, terminal chat và VS Code nói chuyện với nó qua HTTP và SSE, nó chạy các tiến trình con (claude, codex, check, app dưới test, trình duyệt QA) và nói ra các dịch vụ nhắn tin và mail; server công ty khác bản cá nhân ở khoá từng người, không Codex, không bot và không đọc đĩa của server.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Zone: the human's windows -->
+        <rect x="32" y="32" width="208" height="288" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="64" y="36" width="144" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="136" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cửa sổ của người</text>
+
+        <!-- Zone: the luxebots process -->
+        <rect x="320" y="32" width="576" height="408" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="484" y="36" width="248" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="608" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Process luxebots (một app mỗi home)</text>
+
+        <!-- Zone: outside the server -->
+        <rect x="976" y="32" width="272" height="288" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="1056" y="36" width="112" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="1112" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Bên ngoài server</text>
+
+        <!-- Arrows (before the boxes) -->
+        <!-- windows into the server: across the process boundary -->
+        <line x1="224" y1="100" x2="336" y2="100" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <line x1="224" y1="184" x2="336" y2="184" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <line x1="224" y1="268" x2="336" y2="268" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- the server claims the home before it starts (headline path) -->
+        <line x1="456" y1="280" x2="456" y2="336" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <!-- inside the process -->
+        <line x1="576" y1="120" x2="656" y2="120" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="576" y1="240" x2="656" y2="240" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- out of the process -->
+        <line x1="880" y1="120" x2="992" y2="120" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <line x1="880" y1="240" x2="992" y2="240" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- Arrow labels -->
+        <rect x="248" y="80" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="280" y="89" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTP · SSE</text>
+        <rect x="248" y="164" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="280" y="173" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTP · SSE</text>
+        <rect x="248" y="248" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="280" y="257" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">POST · SSE</text>
+        <rect x="464" y="298" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="486" y="307" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CLAIM</text>
+        <rect x="596" y="100" width="40" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="616" y="109" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RUN</text>
+        <rect x="586" y="220" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="616" y="229" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LIFESPAN</text>
+        <rect x="914" y="100" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="936" y="109" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">STDIO</text>
+        <rect x="900" y="220" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="936" y="229" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS · WSS</text>
+
+        <!-- Window: browser -->
+        <rect x="48" y="72" width="176" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="72" width="176" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="136" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Trình duyệt</text>
+        <text x="136" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">web/dist · React</text>
+
+        <!-- Window: terminal chat -->
+        <rect x="48" y="144" width="176" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="144" width="176" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="136" y="164" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Terminal chat</text>
+        <text x="136" y="180" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">luxebots chat</text>
+        <text x="136" y="196" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">đọc server.json → cổng</text>
+        <text x="136" y="212" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">hoặc tự dựng app light</text>
+
+        <!-- Window: VS Code -->
+        <rect x="48" y="240" width="176" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="240" width="176" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="136" y="264" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">VS Code</text>
+        <text x="136" y="280" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Custom Endpoint</text>
+
+        <!-- Node: HTTP server (focal) -->
+        <rect x="336" y="72" width="240" height="208" rx="6" fill="#f5f5f5"/>
+        <rect x="336" y="72" width="240" height="208" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="344" y="78" width="40" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="364" y="87" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SERVER</text>
+        <text x="456" y="112" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">HTTP server</text>
+        <text x="456" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/server.ts · 127.0.0.1:8765</text>
+        <text x="456" y="152" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">GET /api/stream · SSE</text>
+        <text x="456" y="172" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">POST /v1/chat/completions</text>
+        <text x="456" y="192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Projects.of(req) · ui/projects.ts</text>
+        <text x="456" y="212" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">cá nhân: x-luxebots-repo</text>
+        <text x="456" y="232" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">công ty: Bearer hc_… · cookie</text>
+        <text x="456" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">công ty: users.ts, SHA-256</text>
+
+        <!-- Node: server.json (store) -->
+        <rect x="336" y="336" width="240" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="336" y="336" width="240" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="337" y1="412" x2="575" y2="412" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="344" y="342" width="32" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
+        <text x="360" y="351" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FILE</text>
+        <text x="456" y="368" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ai giữ home</text>
+        <text x="456" y="384" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">&lt;home&gt;/server.json · pid port kind</text>
+        <text x="456" y="400" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người đến sau bị từ chối</text>
+
+        <!-- Node: brain and runs -->
+        <rect x="656" y="72" width="224" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="656" y="72" width="224" height="96" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="664" y="78" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="678" y="87" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RUN</text>
+        <text x="768" y="106" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Brain và các run</text>
+        <text x="768" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts · codex.ts · checks.ts</text>
+        <text x="768" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">browser.ts · proc.ts</text>
+        <text x="768" y="156" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">công ty: không Codex, không browser</text>
+
+        <!-- Node: bots, inbox, routines (optional) -->
+        <rect x="656" y="192" width="224" height="120" rx="6" fill="#f5f5f5"/>
+        <rect x="656" y="192" width="224" height="120" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="664" y="198" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="688" y="207" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OPTIONAL</text>
+        <text x="768" y="226" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Bot, Inbox, routines</text>
+        <text x="768" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/telegram_chat.ts · inbox.ts</text>
+        <text x="768" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/discord_chat.ts · routines.ts</text>
+        <text x="768" y="292" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/slack_chat.ts</text>
+        <text x="768" y="244" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chỉ cá nhân, không bản light</text>
+
+        <!-- Node: child processes -->
+        <rect x="992" y="72" width="240" height="112" rx="6" fill="#f5f5f5"/>
+        <rect x="992" y="72" width="240" height="112" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="1000" y="78" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1018" y="87" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHILD</text>
+        <text x="1112" y="106" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Tiến trình con</text>
+        <text x="1112" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude (Agent SDK) · codex exec</text>
+        <text x="1112" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">check của repo · app dưới test</text>
+        <text x="1112" y="156" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">trình duyệt Playwright của QA</text>
+
+        <!-- Node: third-party services -->
+        <rect x="992" y="200" width="240" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="992" y="200" width="240" height="96" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="1000" y="206" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1020" y="215" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">REMOTE</text>
+        <text x="1112" y="234" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Dịch vụ bên thứ ba</text>
+        <text x="1112" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Telegram getUpdates · Discord</text>
+        <text x="1112" y="268" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Slack Socket Mode · webhook</text>
+        <text x="1112" y="284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Microsoft Graph · Google</text>
+
+        <!-- Callouts -->
+        <text x="32" y="484" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Terminal chat không thấy app nào thì tự dựng bản light</text>
+        <text x="32" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">trong process của nó: không chạy gì khi không ai hỏi.</text>
+        <text x="656" y="484" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Server công ty chỉ nghe 127.0.0.1, sau reverse proxy; mọi</text>
+        <text x="656" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">request cần khoá riêng, và agent không chạm đĩa server.</text>
+
+        <!-- Legend -->
+        <line x1="32" y1="548" x2="1248" y2="548" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="566" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+
+        <rect x="32" y="580" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="54" y="589" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">App của home</text>
+
+        <rect x="232" y="580" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="254" y="589" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+
+        <rect x="408" y="580" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="430" y="589" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+
+        <rect x="584" y="580" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <line x1="585" y1="587" x2="597" y2="587" stroke="#4f5d75" stroke-width="1"/>
+        <text x="606" y="589" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+
+        <rect x="776" y="580" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="798" y="589" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bên ngoài server</text>
+
+        <rect x="32" y="604" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="54" y="613" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chỉ có khi bật</text>
+
+        <line x1="232" y1="609" x2="260" y2="609" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="268" y="613" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Nhận home, ghi server.json</text>
+
+        <line x1="480" y1="609" x2="508" y2="609" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="516" y="613" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Gọi trong process</text>
+
+        <line x1="660" y1="609" x2="688" y2="609" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="696" y="613" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ra khỏi process (HTTP, SSE, WSS, STDIO)</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

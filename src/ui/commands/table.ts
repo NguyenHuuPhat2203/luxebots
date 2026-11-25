@@ -36,7 +36,7 @@ export const COMMANDS: readonly CommandRow[] = [
   [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
-      " approval yolo|write|always-ask]",
+      " approval yolo|exec|always-ask]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> codex" +
       " or codex:<name> puts a role that only reads on Codex); cache: how long conversations" +
       " stay cached",

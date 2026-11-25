@@ -4,13 +4,13 @@ import { DeveloperAgent } from "../src/agents.ts";
 import { FakeBrain } from "../src/brain.ts";
 import {
   type BrainResult,
+  newAgentTask,
   newBrainResult,
   newHarnessTool,
-  newTask,
   Toolkit,
 } from "../src/domain.ts";
 import { Lobby } from "../src/lobby.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
@@ -59,7 +59,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
     result(start, { session_id: "s-r2" }),
     result(SPEC, { session_id: "s-ba2", cost_usd: 0.1 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const links = new Links();
   const orch = new Orchestrator(
@@ -85,7 +85,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   brain.queue(result({ ...ok, feature_id: b }, { session_id: "s-r3" }));
   await lobby.say("ok", { chat: "web:1" }).promise;
   await orch.waitIdle();
-  assert.deepEqual(new Set([a, b].map((f) => orch.feature(f).state)), new Set([State.SPEC_REVIEW]));
+  assert.deepEqual(new Set([a, b].map((f) => orch.feature(f).state)), new Set([State.SPEC_GATE]));
   assert.ok((human.notices.at(-1) as [string, string])[1].startsWith("Which gate?"));
   brain.queue(
     result({ ...ok, feature_id: a }, { session_id: "s-r4" }),
@@ -94,8 +94,8 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   );
   await lobby.say(`ok ${a}`, { chat: "web:1" }).promise;
   await orch.waitIdle();
-  assert.equal(orch.feature(a).state, State.PLAN_REVIEW);
-  assert.equal(orch.feature(b).state, State.SPEC_REVIEW);
+  assert.equal(orch.feature(a).state, State.PLAN_GATE);
+  assert.equal(orch.feature(b).state, State.SPEC_GATE);
   const commands = new Commands(
     [featureCommands({ orch, lobby }, contextFor(brain, human, orch), () => {})],
     say,
@@ -111,7 +111,7 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
 });
 
 test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_gates", async () => {
-  // Company server (`Orchestrator.pinned`): there are no built-ins to fall back on, so a
+  // Company server (`Orchestrator.remote`): there are no built-ins to fall back on, so a
   // gate answered on the web (the card, or words typed in the web UI, which lends no tools)
   // leaves the feature's agents on the tools of the editor chat that started it. The web
   // still cannot start a feature.
@@ -125,7 +125,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
     result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
     result({ tasks: [PLAN_TASK] }, { session_id: "s-plan", cost_usd: 0.1 }),
   );
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(
     new EventStore(),
@@ -133,7 +133,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
     sessions,
     human,
     {},
-    { ...lobbyDeps(), pinned: true, editorKit: (chat) => (chat === "vscode:1" ? kit : NO_TOOLS) },
+    { ...lobbyDeps(), remote: true, editorKit: (chat) => (chat === "vscode:1" ? kit : NO_TOOLS) },
   );
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
 
@@ -168,7 +168,7 @@ test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_ga
 
 test("test_ask_mode_answers_but_never_starts_a_feature", async () => {
   const brain = new FakeBrain(result({ ...ROUTE, flow: "start" }, { session_id: "s-r" }));
-  const human = new FakeHumanChannel();
+  const human = new FakeHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
@@ -181,6 +181,6 @@ test("test_ask_mode_answers_but_never_starts_a_feature", async () => {
   const crew = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
   const dev = new DeveloperAgent(crew, sessions, { kit: ASK });
   assert.deepEqual(dev.tools, ["Read", "Glob", "Grep", "Agent"]); // no edits, no shell
-  await dev.run(newTask({ feature_id: "web:9", instruction: "go", cwd: "." }));
+  await dev.run(newAgentTask({ channel: "web:9", instruction: "go", cwd: "." }));
   assert.ok(crew.requests[0].subagents.every((s) => s.tools.join() === "Read,Glob,Grep")); // nor for the crew
 });

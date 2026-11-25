@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brain.ts";
 import { Changes } from "../src/changes.ts";
 import { BugKind, type Finding, Role } from "../src/domain.ts";
-import { FakeHumanChannel } from "../src/orchestrator/ports.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
-import { Feature } from "../src/orchestrator/state.ts";
+import { Feature, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { evidence, Retro } from "../src/retro.ts";
 import { InMemorySessionStore } from "../src/sessions.ts";
@@ -35,6 +35,7 @@ test("test_evidence_names_a_review_finding_a_failed_check_and_a_halt", () => {
       [Role.SOFTWARE_ENGINEER, review(finding("No test for export", 2))], // the same finding, said again
     ],
     check_failed: ["tests", "lint", "tests"],
+    state: State.HALTED,
     halted: "out of budget",
   });
   assert.deepEqual(evidence([f]), [
@@ -51,12 +52,12 @@ test("test_a_report_with_too_little_to_compare_says_so_without_asking_the_model"
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumanChannel(),
+    new FakeHumans(),
     {},
     lobbyDeps(),
   );
   const tmp = tmpDir();
-  const changes = new Changes(":memory:", tmp, tmp, new FakeHumanChannel());
+  const changes = new Changes(":memory:", tmp, tmp, new FakeHumans());
   const said = await new Retro(orch, brain, tmp, changes).report();
   assert.equal(
     said,

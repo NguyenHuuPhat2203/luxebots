@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vòng đời một feature · luxebots</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      /* Instrument Serif has no Vietnamese: the title and the callouts are set whole in Noto Serif */
+      --font-serif:    'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1280px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">State machine · luxebots</p>
+    <h1>Vòng đời một feature</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 852" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="feature-flow-title feature-flow-desc">
+        <title id="feature-flow-title">Vòng đời một feature trong flow có cổng</title>
+        <desc id="feature-flow-desc">Mười lăm state của một feature, từ NEW qua spec, plan, thực thi, kiểm tra tới DEPLOYED hoặc DECLINED, cùng event hay điều kiện chuyển từng state sang state kế; bốn state cổng và cổng change trong EXECUTING chờ người ký, mọi lỗi dẫn tới HALTED.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Zone: spec and plan -->
+        <rect x="24" y="32" width="696" height="284" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="320" y="36" width="104" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="372" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Spec và plan</text>
+
+        <!-- Zone: execution -->
+        <rect x="768" y="156" width="280" height="176" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="870" y="160" width="76" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="908" y="172" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Thực thi</text>
+
+        <!-- Zone: verification and release -->
+        <rect x="24" y="360" width="1232" height="296" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="570" y="364" width="140" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="640" y="376" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Kiểm và phát hành</text>
+
+        <!-- Arrows (before the boxes) -->
+        <!-- spec -->
+        <line x1="184" y1="116" x2="312" y2="116" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="456" y1="104" x2="552" y2="104" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="552" y1="128" x2="456" y2="128" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="348" y1="148" x2="348" y2="236" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M600,148 V176 Q600,184 592,184 H428 Q420,184 420,192 V236" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- plan -->
+        <line x1="456" y1="256" x2="552" y2="256" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="552" y1="280" x2="456" y2="280" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M384,300 V336 Q384,344 392,344 H832 Q840,344 840,336 V316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="696" y1="268" x2="792" y2="268" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- executing: one loop per event that keeps it in the state -->
+        <path d="M824,220 V212 Q824,204 832,204 H848 Q856,204 856,212 V220" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M912,220 V212 Q912,204 920,204 H936 Q944,204 944,212 V220" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M984,220 V212 Q984,204 992,204 H1008 Q1016,204 1016,212 V220" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- executing to staging, and the fix round back -->
+        <path d="M1032,292 H1096 Q1104,292 1104,300 V396" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M936,564 H1196 Q1204,564 1204,556 V252 Q1204,244 1196,244 H1032" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M744,596 V616 Q744,624 736,624 H48 Q40,624 40,616 V276 Q40,268 48,268 H312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- verification -->
+        <line x1="1032" y1="428" x2="936" y2="428" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="792" y1="428" x2="696" y2="428" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="552" y1="428" x2="456" y2="428" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="840" y1="460" x2="840" y2="532" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="888" y1="532" x2="888" y2="460" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="600" y1="460" x2="600" y2="532" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="648" y1="532" x2="648" y2="460" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- release -->
+        <line x1="312" y1="428" x2="216" y2="428" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="384" y1="460" x2="384" y2="532" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="312" y1="564" x2="216" y2="564" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="218" y="98" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="248" y="107" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REQUESTED</text>
+        <rect x="464" y="86" width="80" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="504" y="95" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AGENT_FINISHED</text>
+        <rect x="480" y="134" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="504" y="143" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECTED</text>
+        <rect x="356" y="186" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="378" y="195" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO_SIGN</text>
+        <rect x="484" y="166" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="510" y="175" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVED</text>
+        <rect x="464" y="238" width="80" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="504" y="247" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AGENT_FINISHED</text>
+        <rect x="480" y="286" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="504" y="295" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECTED</text>
+        <rect x="590" y="326" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="612" y="335" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO_SIGN</text>
+        <rect x="718" y="250" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="744" y="259" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVED</text>
+        <rect x="800" y="186" width="80" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="840" y="195" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">AGENT_FINISHED</text>
+        <rect x="904" y="186" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="928" y="195" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVED</text>
+        <rect x="976" y="186" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1000" y="195" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECTED</text>
+        <rect x="1112" y="336" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1146" y="345" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALL_TASKS_IN</text>
+        <rect x="1090" y="226" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1114" y="235" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVED</text>
+        <rect x="144" y="250" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="176" y="259" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">INTEGRATION</text>
+        <rect x="946" y="410" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="984" y="419" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">STAGING_READY</text>
+        <rect x="722" y="410" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="744" y="419" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MOVE_ON</text>
+        <rect x="482" y="410" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="504" y="419" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MOVE_ON</text>
+        <rect x="240" y="410" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="264" y="419" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECTED</text>
+        <rect x="786" y="490" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="810" y="499" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BLOCKING</text>
+        <rect x="894" y="490" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="918" y="499" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECTED</text>
+        <rect x="546" y="490" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="570" y="499" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BLOCKING</text>
+        <rect x="654" y="490" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="678" y="499" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REJECTED</text>
+        <rect x="392" y="490" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="416" y="499" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">APPROVED</text>
+        <rect x="240" y="546" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="264" y="555" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DEPLOYED</text>
+
+        <!-- Node: NEW (start) -->
+        <rect x="72" y="84" width="112" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="72" y="84" width="112" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="80" y="90" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="96" y="99" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">START</text>
+        <circle cx="100" cy="124" r="6" fill="#2d3142"/>
+        <text x="148" y="128" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">NEW</text>
+
+        <!-- Node: SPEC_DRAFTING -->
+        <rect x="312" y="84" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="312" y="84" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="320" y="90" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="336" y="99" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+        <text x="384" y="124" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SPEC_DRAFTING</text>
+        <text x="384" y="138" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">BUSINESS_ANALYST</text>
+
+        <!-- Node: SPEC_GATE -->
+        <rect x="552" y="84" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="552" y="84" width="144" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="560" y="90" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="574" y="99" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="624" y="124" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SPEC_GATE</text>
+        <text x="624" y="138" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · spec</text>
+
+        <!-- Node: PLANNING -->
+        <rect x="312" y="236" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="312" y="236" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="320" y="242" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="336" y="251" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+        <text x="384" y="276" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PLANNING</text>
+        <text x="384" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">TECH_LEAD</text>
+
+        <!-- Node: PLAN_GATE -->
+        <rect x="552" y="236" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="552" y="236" width="144" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="560" y="242" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="574" y="251" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="624" y="276" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PLAN_GATE</text>
+        <text x="624" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · plan</text>
+
+        <!-- Node: EXECUTING (focal: a coder works, and the change gate is signed here, task by task) -->
+        <rect x="792" y="220" width="240" height="96" rx="6" fill="#f5f5f5"/>
+        <rect x="792" y="220" width="240" height="96" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <rect x="800" y="226" width="68" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="834" y="235" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT + GATE</text>
+        <text x="912" y="260" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">EXECUTING</text>
+        <text x="912" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">coder chạy từng task</text>
+        <text x="912" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">cổng change theo task</text>
+        <text x="912" y="304" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">selfPass có thể tự qua</text>
+
+        <!-- Node: STAGING -->
+        <rect x="1032" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="1032" y="396" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="1040" y="402" width="42" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1061" y="411" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HARNESS</text>
+        <text x="1104" y="436" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">STAGING</text>
+        <text x="1104" y="450" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">BringUpStaging</text>
+
+        <!-- Node: QA -->
+        <rect x="792" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="792" y="396" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="800" y="402" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="816" y="411" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+        <text x="864" y="436" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">QA</text>
+        <text x="864" y="450" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">QUALITY_ASSURANCE</text>
+
+        <!-- Node: SECURITY -->
+        <rect x="552" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="552" y="396" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="560" y="402" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="576" y="411" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+        <text x="624" y="436" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SECURITY</text>
+        <text x="624" y="450" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DEVOPS_ENGINEER</text>
+
+        <!-- Node: DONE_GATE -->
+        <rect x="312" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="312" y="396" width="144" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="320" y="402" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="334" y="411" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="384" y="436" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">DONE_GATE</text>
+        <text x="384" y="450" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · done</text>
+
+        <!-- Node: DECLINED (end) -->
+        <rect x="72" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="72" y="396" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="80" y="402" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="92" y="411" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">END</text>
+        <circle cx="94" cy="436" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
+        <circle cx="94" cy="436" r="5" fill="#2d3142"/>
+        <text x="112" y="440" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">DECLINED</text>
+        <text x="112" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">người từ chối</text>
+
+        <!-- Node: BUGS_GATE -->
+        <rect x="552" y="532" width="384" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="552" y="532" width="384" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="560" y="538" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="574" y="547" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="744" y="572" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">BUGS_GATE</text>
+        <text x="744" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · bugs</text>
+
+        <!-- Node: DEPLOYING -->
+        <rect x="312" y="532" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="312" y="532" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="320" y="538" width="42" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="341" y="547" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HARNESS</text>
+        <text x="384" y="572" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">DEPLOYING</text>
+        <text x="384" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Deploy</text>
+
+        <!-- Node: DEPLOYED (end) -->
+        <rect x="72" y="532" width="144" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="72" y="532" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="80" y="538" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="92" y="547" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">END</text>
+        <circle cx="94" cy="572" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
+        <circle cx="94" cy="572" r="5" fill="#2d3142"/>
+        <text x="112" y="576" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">DEPLOYED</text>
+        <text x="112" y="590" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">người tự deploy</text>
+
+        <!-- Node: HALTED (end, reached from any state: see the callout) -->
+        <rect x="1040" y="84" width="200" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="1040" y="84" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="1048" y="90" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="1060" y="99" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">END</text>
+        <circle cx="1062" cy="124" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
+        <circle cx="1062" cy="124" r="5" fill="#2d3142"/>
+        <text x="1080" y="128" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">HALTED</text>
+        <text x="1080" y="142" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">có gì đó hỏng</text>
+
+        <!-- Callouts -->
+        <text x="736" y="104" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Từ mọi state, AGENT_FAILED, cost vượt</text>
+        <text x="736" y="124" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">max_cost_usd hay log không replay được</text>
+        <text x="736" y="144" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">đều dẫn tới HALTED.</text>
+        <text x="32" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Repo có thể bỏ bước spec, qa, security và cổng spec, plan, change, bugs (không bỏ done): khi đó flow đi tắt, không vẽ riêng.</text>
+
+        <!-- Legend -->
+        <line x1="32" y1="712" x2="1248" y2="712" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="730" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+
+        <rect x="32" y="744" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="54" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Vừa làm việc, vừa ký cổng change theo task</text>
+
+        <rect x="348" y="744" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="370" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server: agent hoặc harness làm việc</text>
+
+        <rect x="692" y="744" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="714" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chờ người ký</text>
+
+        <circle cx="816" cy="749" r="5" fill="#2d3142"/>
+        <text x="828" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bắt đầu</text>
+
+        <circle cx="904" cy="749" r="6" fill="none" stroke="#2d3142" stroke-width="1"/>
+        <circle cx="904" cy="749" r="3.5" fill="#2d3142"/>
+        <text x="918" y="753" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái cuối</text>
+
+        <line x1="32" y1="773" x2="60" y2="773" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="68" y="777" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chuyển state; nhãn là event hoặc điều kiện của chuyển</text>
+
+        <text x="32" y="801" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">NO_SIGN: bypass, hoặc flow không giữ cổng. MOVE_ON: không còn finding chặn, vòng sửa không tiến triển, hoặc hết max_fix_rounds; cổng done liệt kê finding còn mở.</text>
+        <text x="32" y="819" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">INTEGRATION: có finding kind integration, tech lead lập plan sửa. BLOCKING: có finding chặn. ALL_TASKS_IN: mọi task đã qua cổng change.</text>
+        <text x="32" y="837" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">AGENT_FINISHED ở EXECUTING: check đỏ thì coder làm lại; check xanh và repo cho tự qua (selfPass) thì cổng change qua không cần người.</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

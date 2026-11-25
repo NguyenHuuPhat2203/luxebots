@@ -38,7 +38,7 @@ export function settingsRoutes(
       if (admin && !req.user.admin) {
         sendJson(res, { error: "this is for the server's admin" }, 403);
       } else if (spec.here && !spec.here(cur(req))) {
-        sendJson(res, { error: "not available on a company server" }, 404);
+        sendJson(res, { error: "not available in this app" }, 404);
       } else return false;
       return true;
     };

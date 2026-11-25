@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { abortable, Event } from "../src/aio.ts";
 import { FakeBrain } from "../src/brain.ts";
-import { type BrainRequest, type FollowUp, INSTRUCTION, newBrainResult } from "../src/domain.ts";
+import { type BrainRequest, INSTRUCTION, newBrainResult, type Steer } from "../src/domain.ts";
 import { IT } from "../src/roster.ts";
 import type { ChannelMsg } from "../src/wire.ts";
 import { personalApp, startServer, tmpDir } from "./helpers.ts";
@@ -33,7 +33,7 @@ class Listener extends FakeBrain {
   release = Promise.withResolvers<void>();
   readFirst = false;
   reads = 0;
-  heard: FollowUp[] = [];
+  heard: Steer[] = [];
   /** the instruction of each developer turn, in order */
   turns: string[] = [];
   /** with it, the "work" turn asks to run this command first and ends when the answer is in */
@@ -50,7 +50,7 @@ class Listener extends FakeBrain {
   failOn: string | null = null;
 
   private async read(request: BrainRequest, signal?: AbortSignal): Promise<void> {
-    const f = await request.follow_ups?.(signal);
+    const f = await request.steers?.(signal);
     if (!f) return;
     this.heard.push(f);
     request.on_delivered?.(f.id);
@@ -104,7 +104,7 @@ async function env() {
     return log.filter((m) => m.type === "human") as Extract<ChannelMsg, { type: "human" }>[];
   };
   /** what the channel said live since the last call */
-  const q = project.channel.subscribe();
+  const q = project.channels.subscribe();
   const live = async (type: ChannelMsg["type"]): Promise<ChannelMsg[]> => {
     const out: ChannelMsg[] = [];
     while (q.size > 0) out.push(await q.get());
@@ -146,9 +146,7 @@ test("test_a_steer_with_an_image_goes_into_the_running_turn_and_is_delivered_whe
     const line = (await humans()).find((m) => m.text === "also this");
     assert.equal(line?.told, true);
     assert.equal(line?.client, "s1");
-    assert.deepEqual(await live("delivered"), [
-      { type: "delivered", feature_id: CHAT, client: "s1" },
-    ]);
+    assert.deepEqual(await live("delivered"), [{ type: "delivered", channel: CHAT, client: "s1" }]);
   } finally {
     await server.close();
   }
@@ -203,7 +201,7 @@ test("test_stop_gives_back_the_steers_the_developer_was_not_told_it_had_read", a
         { id: "b", text: "second", images: [PNG] }, // its images come back too
         { id: "c", text: "third", images: [] },
       ],
-      follow: [],
+      follow_ups: [],
     });
     await idle();
     assert.deepEqual(brain.turns, ["work"]); // given back, not run as a turn of their own
@@ -214,7 +212,7 @@ test("test_stop_gives_back_the_steers_the_developer_was_not_told_it_had_read", a
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: false,
       back: [],
-      follow: [],
+      follow_ups: [],
     });
   } finally {
     await server.close();
@@ -254,7 +252,7 @@ test("test_steer_with_text_tells_the_running_turn_or_else_starts_one", async () 
 test("test_a_follow_up_leaves_the_waiting_tool_calls_up_and_a_steer_denies_them", async () => {
   const brain = new Listener();
   const { app, project } = personalApp(tmpDir(), brain);
-  project.settings.setApproval("write");
+  project.settings.setApproval("exec");
   brain.command = "npm test"; // the developer asks to run it, and waits for the answer
   brain.reads = 1;
   const server = await startServer(app);
@@ -265,7 +263,7 @@ test("test_a_follow_up_leaves_the_waiting_tool_calls_up_and_a_steer_denies_them"
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat: CHAT, ...body }),
       });
-    const waiting = () => project.lobby.asks().filter((a) => a.kind === "tool").length;
+    const waiting = () => project.lobby.slips().filter((a) => a.kind === "tool").length;
     await say({ text: "work" });
     await brain.began.wait();
     assert.equal(waiting(), 1);
@@ -296,7 +294,7 @@ test("test_a_steer_that_arrives_as_the_turn_ends_is_exactly_one_more_turn_and_is
     assert.deepEqual(brain.turns, ["work", "late"]); // one extra turn, not two, not none
     assert.deepEqual(brain.heard, []); // the first run never read it
     assert.deepEqual(await live("delivered"), [
-      { type: "delivered", feature_id: CHAT, client: "late" },
+      { type: "delivered", channel: CHAT, client: "late" },
     ]);
   } finally {
     await server.close();
@@ -315,7 +313,7 @@ test("test_stop_during_the_turn_a_late_steer_became_gives_it_back_unread", async
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: true,
       back: [{ id: "late", text: "late", images: [] }],
-      follow: [],
+      follow_ups: [],
     });
     await idle();
     assert.deepEqual(await live("delivered"), []);
@@ -335,12 +333,12 @@ test("test_stop_after_the_model_read_the_carried_steers_does_not_give_them_back"
     await send({ text: "work" });
     await brain.hung.wait();
     assert.deepEqual(await live("delivered"), [
-      { type: "delivered", feature_id: CHAT, client: "late" },
+      { type: "delivered", channel: CHAT, client: "late" },
     ]); // said at the first answer, not when the run ends
     assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
       stopped: true,
       back: [], // work already done is not sent back to be sent again
-      follow: [],
+      follow_ups: [],
     });
     await idle();
     assert.deepEqual(await live("delivered"), []); // and not said twice
@@ -359,7 +357,7 @@ test("test_a_carried_steer_is_reported_when_the_turn_that_took_it_fails", async 
     await idle();
     assert.deepEqual(brain.turns, ["work", "late"]); // it ran, once
     assert.deepEqual(await live("delivered"), [
-      { type: "delivered", feature_id: CHAT, client: "late" },
+      { type: "delivered", channel: CHAT, client: "late" },
     ]); // neither left waiting nor given back
   } finally {
     await server.close();
@@ -381,8 +379,8 @@ test("test_two_quick_steers_keep_their_order_whether_read_in_the_turn_or_drained
       ["one", "two"],
     );
     assert.deepEqual(await live("delivered"), [
-      { type: "delivered", feature_id: CHAT, client: "1" },
-      { type: "delivered", feature_id: CHAT, client: "2" },
+      { type: "delivered", channel: CHAT, client: "1" },
+      { type: "delivered", channel: CHAT, client: "2" },
     ]);
     // the turn reads none: they are drained into one more turn, in the order sent
     brain.reads = 0;
@@ -397,8 +395,8 @@ test("test_two_quick_steers_keep_their_order_whether_read_in_the_turn_or_drained
     await idle();
     assert.deepEqual(brain.turns, ["work", "three\n\nfour"]);
     assert.deepEqual(await live("delivered"), [
-      { type: "delivered", feature_id: CHAT, client: "3" },
-      { type: "delivered", feature_id: CHAT, client: "4" },
+      { type: "delivered", channel: CHAT, client: "3" },
+      { type: "delivered", channel: CHAT, client: "4" },
     ]);
   } finally {
     await server.close();

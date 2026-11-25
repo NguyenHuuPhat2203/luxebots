@@ -44,18 +44,21 @@ import {
 export const State = {
   NEW: "new",
   SPEC_DRAFTING: "spec_drafting",
-  SPEC_REVIEW: "spec_review", // gate 1
+  SPEC_GATE: "spec_gate", // gate 1
   PLANNING: "planning",
-  PLAN_REVIEW: "plan_review", // gate 2
+  PLAN_GATE: "plan_gate", // gate 2
   EXECUTING: "executing", // gate 3 per task
   STAGING: "staging",
   QA: "qa",
   SECURITY: "security",
-  BUG_REVIEW: "bug_review", // gate 4
-  DONE_REVIEW: "done_review", // gate 5
+  BUGS_GATE: "bugs_gate", // gate 4
+  DONE_GATE: "done_gate", // gate 5
   DEPLOYING: "deploying",
   DEPLOYED: "deployed",
+  /** something went wrong: an agent failed, the cost limit, a log that cannot be replayed */
   HALTED: "halted",
+  /** a human said no at the done gate: an end, not a failure */
+  DECLINED: "declined",
 } as const;
 export type State = (typeof State)[keyof typeof State];
 
@@ -174,10 +177,18 @@ export class AskHuman {
   }
 }
 
+/**
+ * The place where a staging environment would be brought up. Nothing is: QA starts the repo's
+ * own app for its run (`AgentRunner`), so the service answers `STAGING_READY` at once.
+ */
 export class BringUpStaging {
   readonly kind = "staging";
 }
 
+/**
+ * The place where a deploy would run. Nothing does: deploying is the human's act, so the
+ * service answers `DEPLOYED` at once and the feature is marked done.
+ */
 export class Deploy {
   readonly kind = "deploy";
 }
@@ -226,7 +237,7 @@ export const DEFAULT_LIMITS = newLimits();
  * A coder's change as the feature keeps it: what the coder reported, with what the
  * service added: the results of the repo's checks, what is held for a human, and hints.
  */
-export interface Change extends Changeset {
+export interface TaskChange extends Changeset {
   checks?: CheckResult[];
   held?: string[];
   hints?: string[];
@@ -281,8 +292,8 @@ interface FeatureInit {
   plan?: Plan | null;
   done_tasks?: Set<string>;
   dispatched?: Set<string>;
-  changes?: Map<string, Change>;
-  shipped?: Map<string, Change>;
+  changes?: Map<string, TaskChange>;
+  shipped?: Map<string, TaskChange>;
   reports?: [Role, Review][];
   findings?: Finding[];
   findings_by?: Role | null;
@@ -312,9 +323,9 @@ export class Feature {
   done_tasks: Set<string>;
   dispatched: Set<string>;
   /** this round's tasks */
-  changes: Map<string, Change>;
+  changes: Map<string, TaskChange>;
   /** every approved change */
-  shipped: Map<string, Change>;
+  shipped: Map<string, TaskChange>;
   /** (reviewer, report) */
   reports: [Role, Review][];
   /** the blocking ones a fix round works on */
@@ -323,7 +334,7 @@ export class Feature {
   findings_by: Role | null;
   fix_round: number;
   cost_usd: number;
-  /** why it stopped, when it did */
+  /** why it stopped, when it did: what went wrong (`HALTED`), or the human's reason (`DECLINED`) */
   halted: string;
   /** the plan as approved, before any fix round replaced it */
   planned: Plan | null;
@@ -393,9 +404,9 @@ export class Feature {
   }
 }
 
-/** Neither deployed nor halted: still on its way. */
+/** Neither deployed, halted nor declined: still on its way. */
 export const isOpen = (f: Feature): boolean =>
-  f.state !== State.DEPLOYED && f.state !== State.HALTED;
+  f.state !== State.DEPLOYED && f.state !== State.HALTED && f.state !== State.DECLINED;
 
 /** The feature's plan; a handler that needs one runs only once it has been made. */
 export function planOf(f: Feature): Plan {
@@ -446,11 +457,11 @@ function reviewState(role: Role): State {
 }
 
 const GATE_AT: Partial<Record<State, Gate>> = {
-  [State.SPEC_REVIEW]: Gate.SPEC,
-  [State.PLAN_REVIEW]: Gate.PLAN,
+  [State.SPEC_GATE]: Gate.SPEC,
+  [State.PLAN_GATE]: Gate.PLAN,
   [State.EXECUTING]: Gate.CHANGE,
-  [State.BUG_REVIEW]: Gate.BUGS,
-  [State.DONE_REVIEW]: Gate.DONE,
+  [State.BUGS_GATE]: Gate.BUGS,
+  [State.DONE_GATE]: Gate.DONE,
 };
 
 /**
@@ -517,7 +528,7 @@ export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Act
 /**
  * The work a feature's log shows as started and never answered (an agent run, staging,
  * a deploy): what a process that stopped mid-run has to start again. A feature waiting
- * at a gate, halted or deployed has none.
+ * at a gate, halted, declined or deployed has none.
  */
 export function inFlight(
   feature_id: string,
@@ -559,8 +570,12 @@ export function inFlight(
   return isOpen(f) ? [...open.values()] : [];
 }
 
-/** A human signs at this gate: the flow keeps it, and `bypass` drops spec and plan. */
-function asks(f: Feature, gate: Gate): boolean {
+/**
+ * A human signs at this gate: the flow keeps it, and `bypass` drops spec and plan. The one rule
+ * every handler asks. (A change the repo holds is still put to a human at a gate the flow
+ * dropped: that is `selfPass`'s `held`, not this.)
+ */
+function signs(f: Feature, gate: Gate): boolean {
   return f.gates.has(gate) && !(f.bypass && (gate === Gate.SPEC || gate === Gate.PLAN));
 }
 
@@ -596,7 +611,7 @@ function same(a: Finding[], b: Finding[]): boolean {
 }
 
 function askDone(f: Feature, limits: Limits): Action[] {
-  f.state = State.DONE_REVIEW;
+  f.state = State.DONE_GATE;
   return [new AskHuman(Gate.DONE, doneText(f, limits), null, shotsOf(f))];
 }
 
@@ -709,8 +724,8 @@ function isQuestion(q: unknown): q is Question {
 function onSpecDone(f: Feature, e: Event): Action[] {
   const spec = cleanSpec(outputOf<unknown>(e));
   f.spec = spec;
-  if (!asks(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
-  f.state = State.SPEC_REVIEW;
+  if (!signs(f, Gate.SPEC)) return startPlanning(f, `Plan the approved spec:\n${dump(spec)}`);
+  f.state = State.SPEC_GATE;
   return [new AskHuman(Gate.SPEC, specText(spec), null, spec)];
 }
 
@@ -739,8 +754,8 @@ function startPlanning(f: Feature, instruction: string): Action[] {
 function onPlanDone(f: Feature, e: Event): Action[] {
   const out = outputOf<Json>(e);
   f.plan = planFromDict(out);
-  if (!asks(f, Gate.PLAN)) return startExecuting(f);
-  f.state = State.PLAN_REVIEW;
+  if (!signs(f, Gate.PLAN)) return startExecuting(f);
+  f.state = State.PLAN_GATE;
   return [new AskHuman(Gate.PLAN, describe(out), null, out)];
 }
 
@@ -798,10 +813,10 @@ function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
   const p = payloadOf(e, EventKind.AGENT_FINISHED);
   const task_id = taskIdOf(f, p);
   const task = taskOf(f, task_id);
-  const reported = outputOf<Change>(e);
+  const reported = outputOf<TaskChange>(e);
   const files = taskFiles(f, task_id, reported.files ?? []);
   f.touched.set(task_id, files);
-  const change: Change = { ...reported, files };
+  const change: TaskChange = { ...reported, files };
   const results = change.checks ?? [];
   const failed = results.filter((c) => c.ok === false);
   f.check_failed.push(...failed.map((c) => c.name));
@@ -822,7 +837,7 @@ function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
     changed: change.status === "changed",
     results,
     auto: p.auto === true,
-    keepsGate: f.gates.has(Gate.CHANGE),
+    keepsGate: signs(f, Gate.CHANGE),
     held: change.held ?? [],
   });
   const by: By | null = verdict.by;
@@ -897,13 +912,13 @@ function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
   } else if (blocking.length > 0) {
     f.findings = blocking;
     f.findings_by = role;
-    if (!f.gates.has(Gate.BUGS)) {
+    if (!signs(f, Gate.BUGS)) {
       const why = `the ${f.flow} flow keeps no bugs gate`;
       own(f, Gate.BUGS, null, why, By.FLOW);
       const said = `bugs: ${why}; fixing ${blocking.length} finding(s)`;
       return [new Notify(said), ...onBugsConfirmed(f)];
     }
-    f.state = State.BUG_REVIEW;
+    f.state = State.BUGS_GATE;
     const head = report.summary ? `${report.summary}\n\n` : "";
     const shots = role === Role.QUALITY_ASSURANCE ? shotsOf(f) : null; // of this very review
     return [new AskHuman(Gate.BUGS, head + findingsText(blocking), null, shots)];
@@ -961,33 +976,32 @@ function onDoneApproved(f: Feature): Action[] {
 
 function onDeployed(f: Feature): Action[] {
   f.state = State.DEPLOYED;
-  return [new Notify(`${f.id} deployed to prod`)];
+  return [new Notify(`${f.id} is done: approved at the done gate (the deploy itself is yours)`)];
 }
 
 function onDoneRejected(f: Feature, e: Event): Action[] {
-  return halt(
-    f,
-    `deploy declined: ${payloadOf(e, EventKind.REJECTED).reason || "no reason given"}`,
-  );
+  f.state = State.DECLINED;
+  f.halted = payloadOf(e, EventKind.REJECTED).reason || "no reason given";
+  return [new Notify(`DECLINED at the done gate: ${f.halted}`)];
 }
 
 const HANDLERS = new Map<string, Handler>([
   [`${State.NEW}|${EventKind.REQUESTED}`, onRequested],
   [`${State.SPEC_DRAFTING}|${EventKind.AGENT_FINISHED}`, onSpecDone],
-  [`${State.SPEC_REVIEW}|${EventKind.APPROVED}`, onSpecApproved],
-  [`${State.SPEC_REVIEW}|${EventKind.REJECTED}`, onSpecRejected],
+  [`${State.SPEC_GATE}|${EventKind.APPROVED}`, onSpecApproved],
+  [`${State.SPEC_GATE}|${EventKind.REJECTED}`, onSpecRejected],
   [`${State.PLANNING}|${EventKind.AGENT_FINISHED}`, onPlanDone],
-  [`${State.PLAN_REVIEW}|${EventKind.APPROVED}`, onPlanApproved],
-  [`${State.PLAN_REVIEW}|${EventKind.REJECTED}`, onPlanRejected],
+  [`${State.PLAN_GATE}|${EventKind.APPROVED}`, onPlanApproved],
+  [`${State.PLAN_GATE}|${EventKind.REJECTED}`, onPlanRejected],
   [`${State.EXECUTING}|${EventKind.AGENT_FINISHED}`, onChangeDone],
   [`${State.EXECUTING}|${EventKind.APPROVED}`, onChangeApproved],
   [`${State.EXECUTING}|${EventKind.REJECTED}`, onChangeRejected],
   [`${State.STAGING}|${EventKind.STAGING_READY}`, onStagingReady],
   [`${State.QA}|${EventKind.AGENT_FINISHED}`, onReviewDone],
   [`${State.SECURITY}|${EventKind.AGENT_FINISHED}`, onReviewDone],
-  [`${State.BUG_REVIEW}|${EventKind.APPROVED}`, onBugsConfirmed],
-  [`${State.BUG_REVIEW}|${EventKind.REJECTED}`, onBugsRejected],
-  [`${State.DONE_REVIEW}|${EventKind.APPROVED}`, onDoneApproved],
-  [`${State.DONE_REVIEW}|${EventKind.REJECTED}`, onDoneRejected],
+  [`${State.BUGS_GATE}|${EventKind.APPROVED}`, onBugsConfirmed],
+  [`${State.BUGS_GATE}|${EventKind.REJECTED}`, onBugsRejected],
+  [`${State.DONE_GATE}|${EventKind.APPROVED}`, onDoneApproved],
+  [`${State.DONE_GATE}|${EventKind.REJECTED}`, onDoneRejected],
   [`${State.DEPLOYING}|${EventKind.DEPLOYED}`, onDeployed],
 ]);

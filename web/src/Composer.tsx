@@ -63,18 +63,18 @@ export default function Composer(p: {
   waiting: Waiting[];
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
-  busy: boolean; // the open chat's turn runs: Stop shows, Enter steers (App decides)
+  turnRuns: boolean; // the open chat's turn runs: Stop shows, Enter steers (App decides)
   history: readonly string[]; // this chat's sent lines, oldest first (Up/Down in an empty input)
   refill: { text: string; images: readonly Pic[]; n: number } | null; // App puts messages back (Edit, Esc, Alt+Up) before the typed text; a new `n` each time
   queued: boolean; // a queued message can be taken back (Alt+Up)
   slip: { tool: string; since: number } | null; // a tool call waits in this chat, and since when (ms, `Date.now()`)
-  onSend: (d: Draft) => void; // Enter (Ctrl/Cmd+Enter when not busy); `/` lines too, always with images []
-  onFollowUp: (d: Draft) => void; // Ctrl/Cmd+Enter or Ctrl+Q while busy: after the turn
+  onSend: (d: Draft) => void; // Enter (Ctrl/Cmd+Enter when no turn runs); `/` lines too, always with images []
+  onFollowUp: (d: Draft) => void; // Ctrl/Cmd+Enter or Ctrl+Q while a turn runs: after the turn
   onDequeue: () => void; // Alt+Up or Shift+Up
   onApprove: (approved: boolean) => void; // the waiting tool call: Ctrl+Enter, Esc
-  onStop: () => void; // Esc (nothing open) or the Stop button, while busy
+  onStop: () => void; // Esc (nothing open) or the Stop button, while a turn runs
   onOpen: (ui: Opens, text: string) => void;
-  onTyping: (typing: boolean) => void; // there is text or an image in the input (was onBusy)
+  onTyping: (typing: boolean) => void; // there is text or an image in the input
 }) {
   const [text, setText] = useState("");
   const [caret, setCaret] = useState(0);
@@ -192,7 +192,7 @@ export default function Composer(p: {
     if (isBox(t) || Object.hasOwn(OPENS, t)) return choose(t);
     const slash = t.startsWith("/");
     const d = { text: t, images: slash ? [] : images };
-    if (followUp && p.busy && !slash) p.onFollowUp(d);
+    if (followUp && p.turnRuns && !slash) p.onFollowUp(d);
     else p.onSend(d);
     setText("");
     setWalk(null);
@@ -223,10 +223,10 @@ export default function Composer(p: {
   };
   const imagesOf = (l: FileList | null) =>
     Array.from(l ?? []).filter((f) => f.type.startsWith("image/"));
-  const stop = isStop(!!p.busy, text, images.length);
+  const stop = isStop(!!p.turnRuns, text, images.length);
   const denying = !!p.slip && deniesOnSend(text, images.length);
   const keyState = () => ({
-    busy: p.busy,
+    turnRuns: p.turnRuns,
     empty: text.trim() === "" && images.length === 0,
     queued: p.queued,
     walking: text === "" || walk !== null,

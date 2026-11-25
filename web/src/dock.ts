@@ -10,6 +10,7 @@ import type {
   QueuePause,
   QueueView,
 } from "../../src/wire.ts";
+import { type Todo, todosOf } from "./blocks.ts";
 import { resultInput } from "./feed.ts";
 import type { Trace } from "./types.ts";
 
@@ -33,12 +34,12 @@ export function applyTurns(t: Turns, batch: readonly ChannelMsg[]): Turns {
     if (m.type !== "turn") continue;
     const running = new Set(out.running);
     const ended = { ...out.ended };
-    if (m.running) running.add(m.feature_id);
+    if (m.running) running.add(m.channel);
     else {
-      running.delete(m.feature_id);
-      ended[m.feature_id] = { ended: m.ended ?? "done", n: (ended[m.feature_id]?.n ?? 0) + 1 };
+      running.delete(m.channel);
+      ended[m.channel] = { ended: m.ended ?? "done", n: (ended[m.channel]?.n ?? 0) + 1 };
     }
-    out = { running, known: new Set(out.known).add(m.feature_id), ended };
+    out = { running, known: new Set(out.known).add(m.channel), ended };
   }
   return out;
 }
@@ -107,7 +108,7 @@ export const PAUSE_TEXT: Record<Pause, string> = {
 
 /** The queue a tab shows: the server's follow-ups and pause (`view`, shared by every tab) with this tab's `local` steers. */
 export const shownQueue = (local: Queue | undefined, view: QueueView | undefined): Queue => ({
-  follow: view?.follow ?? [],
+  follow: view?.cards ?? [],
   steer: local?.steer ?? [],
   paused: view?.paused ?? null,
 });
@@ -132,10 +133,8 @@ export function applyQueue(
   views: Readonly<Record<string, QueueView>>,
   m: Extract<ChannelMsg, { type: "queue" }>,
 ): Record<string, QueueView> {
-  const { [m.feature_id]: _old, ...rest } = views;
-  return m.follow.length
-    ? { ...rest, [m.feature_id]: { follow: m.follow, paused: m.paused } }
-    : rest;
+  const { [m.channel]: _old, ...rest } = views;
+  return m.cards.length ? { ...rest, [m.channel]: { cards: m.cards, paused: m.paused } } : rest;
 }
 
 /** A follow-up the server gave back whole, as a message for the composer (an image keeps no name on the wire). */
@@ -242,42 +241,25 @@ export function dropOldQueues(store: Pick<Storage, "length" | "key" | "removeIte
 export function sentLines(msgs: readonly ChannelMsg[], chat: string, max = 100): string[] {
   const out: string[] = [];
   for (const m of msgs) {
-    if (m.type === "human" && m.feature_id === chat && m.text && out.at(-1) !== m.text) {
+    if (m.type === "human" && m.channel === chat && m.text && out.at(-1) !== m.text) {
       out.push(m.text);
     }
   }
   return out.slice(-max);
 }
 
-export type Todo = {
-  content: string;
-  activeForm: string;
-  status: "pending" | "in_progress" | "completed";
-};
-
 /** The checklist of the chat's latest top-level `TodoWrite` call; null when the agent wrote none. */
 export function latestTodos(msgs: readonly ChannelMsg[], chat: string): Todo[] | null {
   const call = msgs.findLast(
     (m): m is Trace =>
       m.type === "trace" &&
-      m.feature_id === chat &&
+      m.channel === chat &&
       m.kind === "tool_use" &&
       m.tool === "TodoWrite" &&
       !m.parent,
   );
-  const list = (call?.input as { todos?: unknown } | null | undefined)?.todos;
-  if (!Array.isArray(list)) return null;
-  return list.flatMap((t: Partial<Todo> | null) =>
-    t && typeof t.content === "string"
-      ? [
-          {
-            content: t.content,
-            activeForm: typeof t.activeForm === "string" ? t.activeForm : t.content,
-            status: t.status === "completed" || t.status === "in_progress" ? t.status : "pending",
-          } satisfies Todo,
-        ]
-      : [],
-  );
+  const args = (call?.input ?? {}) as Record<string, unknown>;
+  return Array.isArray(args.todos) ? todosOf(args) : null;
 }
 
 export const todosDone = (todos: readonly Todo[]) =>
@@ -302,7 +284,7 @@ export function contextOf(msgs: readonly ChannelMsg[], chat: string): Context | 
   const r = msgs.findLast(
     (m): m is Trace =>
       m.type === "trace" &&
-      m.feature_id === chat &&
+      m.channel === chat &&
       m.kind === "result" &&
       m.role === "software-engineer" &&
       !m.parent &&
