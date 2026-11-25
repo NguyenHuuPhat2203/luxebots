@@ -1,0 +1,148 @@
+# luxebots
+
+An agentic software engineering harness with a human in the loop. A team of role-based AI agents plans, writes, tests and reviews code in your repository, and nothing is kept until you approve it.
+
+You talk to it from a web UI, a terminal, VS Code, Telegram, Discord or Slack. Every surface is a window on the same chats.
+
+## What it does
+
+- **A developer agent per chat.** By default each chat has one developer: the only agent that edits files in the repo. You give it work, steer it while it runs, and keep or reject what it changed.
+- **Changes wait for you.** What a turn left in the repo is one change with its diff and the result of the repo's checks. Approve keeps it; Reject puts every file back as it was.
+- **A gated feature flow (optional, off by default).** A request runs through spec (business analyst), plan (tech lead), code (engineers), QA and a security review. You sign at the gates: spec, plan, change, bugs, done. A repo can declare shorter flows of its own.
+- **Checks the repo declares.** The harness runs your test, lint and build commands after an agent's work and sends a red result back to the agent before it reaches you.
+- **QA in the running app.** The QA agent gets a browser on your app, started for the length of its run.
+- **Tool approval.** Choose whether shell commands, subagents and file writes ask you first.
+- **Memory.** Agents recall and record facts about the project in a local graph; you can read, change and export it.
+- **Inbox and routines.** Read-only summaries of Outlook and Gmail, and scheduled read-only runs of a project that can post to Slack.
+- **A company server.** One server for several people, each with a personal key.
+
+## Requirements
+
+- Node.js 24 or later. The server runs the TypeScript sources directly; there is no build step for it.
+- A Claude subscription or an Anthropic API key. You sign in from the web UI.
+- Optional: the Codex CLI, as a second provider for the roles that only read.
+- Optional: Microsoft Edge, Chrome or Chromium for QA's browser (`LUXEBOTS_BROWSER`, default `msedge`).
+
+## Quick start
+
+```sh
+npm install
+cd web && npm install && npm run build && cd ..
+npm start                 # http://127.0.0.1:8765
+npm start -- --port 8766  # another port
+```
+
+The web UI is built once into `web/dist`, and again after each update of the code. The server listens on `127.0.0.1` only.
+
+Open the address, go to Settings, Account, and sign in with a subscription or an API key (one at a time). Keys, sign-in codes and bot tokens are entered in the web UI only.
+
+A chat typed in the web UI works in `workspaces/` under the folder the server started in. To work in another repo, pick it in the Workspace box (Open a folder).
+
+## Where you can chat
+
+**Terminal.** The same chats and the same developer, in the folder you run it from:
+
+```sh
+node /path/to/luxebots/src/cli.ts chat                  # interactive
+node /path/to/luxebots/src/cli.ts chat --continue       # reopen the last chat of this folder
+node /path/to/luxebots/src/cli.ts chat -p "run the tests"  # one message, print, exit
+```
+
+It joins the app that already runs for this home, or builds a light one when none does.
+
+**VS Code (Copilot Chat).** With the server running, copy the entry of `docs/vscode.chatLanguageModels.json` into your user `chatLanguageModels.json` and pick the `luxebots` model. In Agent mode the developer edits files and runs commands through VS Code's own tools, in the workspace VS Code has open.
+
+**Telegram, Discord, Slack.** Connect a bot in Settings, Connections. A direct message to the bot is a chat; slips arrive as buttons.
+
+## Declaring your repo
+
+Everything the harness reads about a repo is in `.luxebots/checks.toml`:
+
+```toml
+auto_approve_change = false   # true: a change whose checks all pass skips its gate
+
+[checks.tests]
+run = ["npm", "test"]         # run without a shell, from the repo root
+timeout = 300                 # seconds
+
+[change_gate]                 # what always waits for a human
+paths = ["auth/", "migrations/**", ".env*"]
+max_files = 10
+
+[staging]                     # the app QA tests in a browser
+run = "npm run dev"
+url = "http://127.0.0.1:5173"
+
+[flows.hotfix]
+about = "small urgent fix"
+steps = ["plan", "code", "qa"]     # of: spec, plan, code, qa, security
+gates = ["plan", "done"]           # of: spec, plan, change, bugs, done
+```
+
+A change that edits a test, silences a check or touches a path of `[change_gate]` is always put to a human, whatever the checks say.
+
+## The feature flow
+
+Turn it on with `/settings flows on`, then:
+
+```
+/flow                      list the repo's flows
+/flow <name> <request>     start a feature
+/approve <feature>         answer the waiting gate
+/reject <feature> <why>
+```
+
+Each gate is a slip in the chat that started the feature. Approving the done gate ends the feature; the deploy itself is yours.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/login`, `/code`, `/logout`, `/status` | Sign in and out, see who is signed in and the quota left |
+| `/settings` | Model and effort per role, prompt cache, feature flow, tool approval |
+| `/agents` | Custom personas; copy a built-in one to edit |
+| `/new`, `/clear`, `/compact` | Start over, or shorten, a chat's conversation |
+| `/steer` | Tell the running turn something now |
+| `/flow`, `/approve`, `/reject` | Start a feature on one of the repo's flows, answer its gates |
+| `/delete` | Wipe a feature and restart it |
+| `/memory`, `/search` | The project's memory; search every chat and feature of the project |
+| `/learn` | Turn what a chat taught the developer into a repo skill |
+| `/retro`, `/stats` | What keeps going wrong, and the scorecard |
+| `/inbox`, `/routine` | Mail summaries and scheduled runs |
+
+## Company server
+
+```sh
+npm run user -- add alice --admin   # prints a personal key once
+npm run user -- add bob
+npm run serve                       # refuses to start without a user
+```
+
+Each person signs in with their key in the web UI, or sets it as the `apiKey` of the `luxebots` model in VS Code. A company server has no chat apps, inbox, routines, repo checks or Codex, and runs nothing on the server's own disk.
+
+## State
+
+luxebots keeps its own state in `.luxebots/` under the install folder (override with `LUXEBOTS_HOME`): sign-in, sessions, event logs, memory, undo copies. It is git-ignored. One app runs per home; a second one refuses to start.
+
+## Development
+
+```sh
+npm run check    # tsc --noEmit
+npm run lint     # Biome
+npm test         # node --test, no network
+cd web && npm run build
+```
+
+Sources are in `src/` (server, TypeScript on Node 24), `web/` (React and Vite) and `tests/`. `CLAUDE.md` has the module map, the layer rule and the house rules.
+
+## Documentation
+
+- `docs/guide.html`: the user guide, one page.
+- `docs/architecture/`: design documents, starting at `core.md`.
+- `docs/diagrams/`: the architecture as diagrams, starting at `system-overview.html`.
+
+The guide and the design documents are written in Vietnamese.
+
+## License
+
+MIT. See `LICENSE`.
