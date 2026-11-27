@@ -144,7 +144,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <section id="cai-dat">
 <h2>Cài và chạy</h2>
 <p>Cần <strong>Node 24</strong> trở lên. Server chạy thẳng file <code>.ts</code>, không cần build. Riêng web UI phải build một lần (vào <code>web/dist</code>), và build lại sau mỗi lần cập nhật mã.</p>
-<pre><code>cd D:/Side_Projects/luxebots
+<pre><code>cd luxebots                  <span class="c"># thư mục bạn đã clone</span>
 npm install
 cd web &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
 npm start                    <span class="c"># http://127.0.0.1:8765</span>
@@ -642,9 +642,9 @@ max_files = 10</code></pre>
 <h2>Terminal: <code>luxebots chat</code></h2>
 <p>Cùng chat và cùng developer như trên web, nhưng gõ trong terminal. Chat terminal làm trong <strong>thư mục bạn đang đứng</strong> khi chạy lệnh, và hiện ở danh sách Chats của web với nhãn Terminal.</p>
 <pre><code>cd D:/Work/my-app
-node D:/Side_Projects/luxebots/src/cli.ts chat                  <span class="c"># chat tương tác trong my-app</span>
-node D:/Side_Projects/luxebots/src/cli.ts chat --continue       <span class="c"># mở lại chat terminal gần nhất của thư mục này</span>
-node D:/Side_Projects/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gửi một tin, in kết quả, thoát</span></code></pre>
+node /path/to/luxebots/src/cli.ts chat                  <span class="c"># chat tương tác trong my-app</span>
+node /path/to/luxebots/src/cli.ts chat --continue       <span class="c"># mở lại chat terminal gần nhất của thư mục này</span>
+node /path/to/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gửi một tin, in kết quả, thoát</span></code></pre>
 <p>Đứng trong thư mục luxebots thì dùng <code>npm run chat</code>. Các cờ: <code>--continue</code>, <code>--model</code>, <code>--effort</code> (<code>low</code>, <code>medium</code> hay <code>high</code>), <code>-p</code>, <code>--port</code>.</p>
 <ul>
   <li><strong>Nó nối vào app nào?</strong> Nếu home đã có một server (hoặc một chat terminal khác) đang chạy, chat nối vào đó, trên bất cứ cổng nào. Chưa có thì chat tự chạy một app nhẹ ở cổng 8765 rồi dừng khi bạn thoát. App nhẹ làm việc trong thư mục hiện tại, không có hộp thư, không có app chat, và không tự làm gì khi không ai gọi (không chạy tiếp việc dở, không routine). <code>--port N</code> nghĩa là đúng cổng đó; nếu không có luxebots nào trả lời ở N mà home đang chạy ở cổng khác thì bị từ chối (nếu luxebots trả lời ở N thì chat nối vào đó). Có <code>--port</code> thì chat không đọc <code>server.json</code> để tìm cổng.</li>

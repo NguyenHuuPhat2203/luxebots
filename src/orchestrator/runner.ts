@@ -12,12 +12,10 @@ import {
   agent,
   type Done,
   type FlowOutput,
-} from "../agents.ts";
-import { isAbort, Lock, sleep as realSleep } from "../aio.ts";
-import { type Brain, BrainError } from "../brain.ts";
-import { Browser, BrowserError, NOTE } from "../browser.ts";
-import * as checks from "../checks.ts";
-import { errorText, fixed, type Json, pyG, ValueError } from "../compat.ts";
+} from "../agents/agents.ts";
+import type { Roster } from "../agents/roster.ts";
+import { type Brain, BrainError } from "../brains/brain.ts";
+import type { SessionStore } from "../brains/sessions.ts";
 import {
   type AgentTask,
   CODER_ROLES,
@@ -29,17 +27,19 @@ import {
   type Spec,
   type Toolkit,
   type TraceEvent,
-} from "../domain.ts";
-import { type CheckResult, checksFileIn, signals } from "../flow.ts";
-import { projectDir } from "../home.ts";
-import { type Memory, Who } from "../memory.ts";
-import { memoryTools } from "../memory_tools.ts";
-import { mapOf } from "../repo.ts";
-import type { Roster } from "../roster.ts";
-import type { SessionStore } from "../sessions.ts";
-import type { Settings } from "../settings.ts";
-import { Undo } from "../undo.ts";
-import type { RateLimit } from "../wire.ts";
+} from "../core/domain.ts";
+import { type CheckResult, checksFileIn, signals } from "../core/flow.ts";
+import { projectDir } from "../core/home.ts";
+import type { Settings } from "../core/settings.ts";
+import type { RateLimit } from "../core/wire.ts";
+import { type Memory, Who } from "../memory/index.ts";
+import { memoryTools } from "../memory/tools.ts";
+import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
+import * as checks from "../repo/checks.ts";
+import { mapOf } from "../repo/repo.ts";
+import { Undo } from "../repo/undo.ts";
+import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
+import { errorText, fixed, type Json, pyG, ValueError } from "../std/compat.ts";
 import { criterionLine } from "./slips.ts";
 import {
   By,

@@ -9,7 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type BlockState, pathParts, relPath } from "../blocks.ts";
-import "../blocks.css";
+import "../styles/blocks.css";
 
 /** The one clock the spinners and the running times share: it ticks every 100 ms and only while something runs. */
 let tick = 0;

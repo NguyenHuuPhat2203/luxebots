@@ -3,9 +3,10 @@
  *
  * Humans answer through the adapter by emitting APPROVED/REJECTED events.
  */
-import type { JobUpdate } from "../checks.ts";
-import type { Json } from "../compat.ts";
-import type { SlipKind } from "../wire.ts";
+
+import type { SlipKind } from "../core/wire.ts";
+import type { JobUpdate } from "../repo/checks.ts";
+import type { Json } from "../std/compat.ts";
 import type { Gate } from "./state.ts";
 
 /** A slip that is not a feature's gate (`change`, `tool`). */

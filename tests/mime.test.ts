@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addresses, bytesText, decodeWords, htmlText } from "../src/mime.ts";
+import { addresses, bytesText, decodeWords, htmlText } from "../src/mail/mime.ts";
 
 test("test_a_b_encoded_word_is_decoded", () => {
   assert.equal(decodeWords("=?UTF-8?B?SMOgIE7hu5lp?="), "Hà Nội");

@@ -6,7 +6,7 @@
  * wrote that was never approved (a `pending` fact) was never kept: when the feature that wrote
  * it forgets it, it is dropped (`close`).
  */
-import { ValueError } from "../compat.ts";
+import { ValueError } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import {
   day,

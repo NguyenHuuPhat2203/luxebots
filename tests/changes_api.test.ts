@@ -3,14 +3,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { MAX_DIFF } from "../src/changes.ts";
-import type { BrainRequest, BrainResult } from "../src/domain.ts";
-import { FILE } from "../src/flow.ts";
-import { Users } from "../src/users.ts";
-import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/wire.ts";
+import { MAX_DIFF } from "../src/chat/changes.ts";
+import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
+import { FILE } from "../src/core/flow.ts";
+import { Users } from "../src/core/users.ts";
+import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/core/wire.ts";
 import { diffLines } from "../web/src/blocks.ts";
-import { companyApp, personalApp, startServer, tmpDir } from "./helpers.ts";
-import { CHAT, GREEN, node, Writer } from "./writer.ts";
+import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { CHAT, GREEN, node, Writer } from "./support/writer.ts";
 
 /** A developer that deletes `gone.txt` (kept first, as a file tool would) in its first turn, before it writes its script. */
 class Remover extends Writer {

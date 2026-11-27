@@ -1,5 +1,5 @@
 // What the page knows of the messages it steered into a running turn: pure, no React and no DOM, so node checks it
-// (tests/web_steer.test.ts). A steer is sent with a client id; the stream's `delivered {client}` says the developer read
+// (tests/web/steer.test.ts). A steer is sent with a client id; the stream's `delivered {client}` says the developer read
 // it, and Esc may give it back. The transcript's line for it (`human`, `told`) says only that it was sent while the
 // developer worked.
 

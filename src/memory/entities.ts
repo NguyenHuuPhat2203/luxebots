@@ -5,7 +5,14 @@
  */
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isFile, isOSError, relativeTo, resolveReal, sha256Hex, ValueError } from "../compat.ts";
+import {
+  isFile,
+  isOSError,
+  relativeTo,
+  resolveReal,
+  sha256Hex,
+  ValueError,
+} from "../std/compat.ts";
 import {
   ABOUT_ERROR,
   type AboutRec,

@@ -1,7 +1,7 @@
 // What the jobs panel and the Agents table are made of: pure, no React and no DOM, so node checks it
-// (tests/web_jobs.test.ts). `jobRows` reads every job of the open chat off its lines and the live `job` messages; `jobs`
+// (tests/web/jobs.test.ts). `jobRows` reads every job of the open chat off its lines and the live `job` messages; `jobs`
 // is what the panel shows of them at a time, `agentsOf` what the Agents table lists, and the rest is how a row reads.
-import type { FeatureSummary, JobMsg, JobView } from "../../src/wire.ts";
+import type { FeatureSummary, JobMsg, JobView } from "../../src/core/wire.ts";
 import { fmtDur, fmtTok, inp, relPath } from "./blocks.ts";
 import { clock } from "./dock.ts";
 import { agentInput, agentName, type ChatView, ownedFeatures, subagentState } from "./feed.ts";

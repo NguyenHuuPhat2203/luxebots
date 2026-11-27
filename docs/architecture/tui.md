@@ -4,14 +4,14 @@
 Quay lại [core.md](core.md).
 Sơ đồ: [runtime](../diagrams/runtime.html), [channels](../diagrams/channels.html).
 
-(2026-11-24; `src/ui/tui/` gồm `client.ts`, `screen.ts`, `chat.ts`, `style.ts`; `src/ui/server_record.ts`; lệnh `chat` trong `src/cli.ts`; test `tests/tui.test.ts`, `tests/tui_style.test.ts`, `tests/cli.clean.test.ts`.)
+(2026-11-24; `src/ui/tui/` gồm `client.ts`, `screen.ts`, `chat.ts`, `style.ts`; `src/ui/server_record.ts`; lệnh `chat` trong `src/cli.ts`; test `tests/tui.test.ts`, `tests/tui_style.test.ts`, `tests/cli.test.ts`.)
 
 ## Là gì và không là gì
 
 - TUI là **một client của HTTP API** mà web dùng (`/api/stream`, `/api/lobby`, `/api/slips`, `/api/chats`, `/api/log`, `/api/files`, `/api/status`). Nó không import `Lobby`, `Orchestrator` hay `Brain`; mọi thứ nó biết về một lượt đến từ tin `ChannelMsg` của luồng SSE, và chữ của tin được `Lines` (`ui/lines.ts`) dựng, cùng bộ dựng với chat app.
 - TUI **không phải một `Humans`**. `Humans` là cổng một chiều từ hệ thống ra người (`ask`, `notify`, `slip`...), và mỗi project có đúng một cái: `Channels` (`ui/project.ts`), ghi log và phát tin cho mọi nơi đang nghe. Web, VS Code, app chat đều chỉ `subscribe()` vào nó, không cái nào kế thừa `Humans`. Lớp con thứ hai thì orchestrator phải nói với hai channel và log bị ghi hai lần. TUI cũng là một người nghe, nằm ngoài process server (hay trong process của chính nó, xem "Một app cho mỗi home"). Tin người gõ và câu trả lời phiếu không đi qua cổng này: chúng vào `lobby.say`/`lobby.tell` và phễu `answer` (`ui/slips.ts`).
 - Nhờ vậy hàng đợi follow-up, steer, phiếu và `/stop` chạy y như ở web: server giữ, TUI chỉ gọi.
-- Chat id là `tui:<8 hex>`; `chatSource` của `uilog.ts` nhận `tui`, nên chat hiện ở pane Chats của web với nhãn "Terminal".
+- Chat id là `tui:<8 hex>`; `chatSource` của `core/uilog.ts` nhận `tui`, nên chat hiện ở pane Chats của web với nhãn "Terminal".
 - Thư mục chạy `luxebots chat` là repo của chat: nó gửi header `x-luxebots-repo` (xem "Project theo header" trong [auth-and-settings.md](auth-and-settings.md)). Không có cờ `--repo`.
 
 ## Lớp
@@ -70,7 +70,7 @@ Lệnh riêng của terminal (phần còn lại của dòng `/…` đi tới ser
 
 ## Một app cho mỗi home
 
-(`src/ui/server_record.ts`; test `tests/cli.clean.test.ts`.)
+(`src/ui/server_record.ts`; test `tests/cli.test.ts`.)
 
 - Process đang giữ một home ghi mình vào `<home>/server.json` (`ServerRecord` = `{pid, port, kind}`, `kind` là `server` hay `chat`) khi nó nghe xong, và tự xoá bản ghi của chính nó khi dừng (`dropRecord(pid)` chỉ xoá bản của pid đó). `bind` làm theo thứ tự **nghe, ghi bản ghi (`claimHome`), rồi mới `app.start()`**: người thua không nhặt lại việc nào bị cắt ngang. Một request đến trước `start` vẫn được trả lời (project của nó được dựng khi cần; `openKnown` bỏ qua project đã dựng). Bản ghi được tạo bằng ghi độc quyền (`wx`) nên hai process khởi động cùng lúc không thể cùng ghi: người thua đóng server của mình. Bản ghi tên đúng cổng mà process này vừa bind là cũ bất kể pid. Người khởi động không bao giờ ghi đè hay xoá bản ghi mà nó không xét là cũ: bản ghi của người khác vừa ghi thì để nguyên, và sau ba lần mất file vào tay các người khởi động khác `claimHome` ném lỗi nêu `server.json` (`cannot claim this home: …`) thay vì ghi đè.
 - **Còn sống** = pid tồn tại (`process.kill(pid, 0)`; EPERM cũng tính là còn) **và** luxebots trả lời ở cổng đó (`/api/status`, 401 cũng tính). Bản ghi chết (kill cứng, cổng bị server khác lấy) thì coi như không có.

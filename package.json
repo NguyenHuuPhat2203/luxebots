@@ -11,7 +11,7 @@
     "serve": "node src/cli.ts serve",
     "chat": "node src/cli.ts chat",
     "user": "node src/cli.ts user",
-    "test": "node --test --import ./tests/setup.ts \"tests/**/*.test.ts\"",
+    "test": "node --test --import ./tests/support/setup.ts \"tests/**/*.test.ts\"",
     "check": "tsc --noEmit -p .",
     "lint": "biome check",
     "fmt": "biome format --write"

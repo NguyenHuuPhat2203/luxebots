@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OSError } from "../src/compat.ts";
 import {
   LIMIT,
   SlackError,
@@ -8,7 +7,8 @@ import {
   type SocketTiming,
   Web,
   type WebSocketLike,
-} from "../src/slack_bot.ts";
+} from "../src/integrations/slack_bot.ts";
+import { OSError } from "../src/std/compat.ts";
 
 const BOT = "xoxb-SECRET-BOT-TOKEN";
 const APP = "xapp-SECRET-APP-TOKEN";

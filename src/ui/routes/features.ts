@@ -1,10 +1,10 @@
 /** The features of the project on screen: their summaries and QA's screenshots (a gate is answered as any slip: `routes/slips.ts`). */
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { isFile } from "../../compat.ts";
-import { Role } from "../../domain.ts";
+import { Role } from "../../core/domain.ts";
+import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
 import { title, waitingGate } from "../../orchestrator/state.ts";
-import type { FeatureSummary, TaskSummary } from "../../wire.ts";
+import { isFile } from "../../std/compat.ts";
 import { type Req, type Route, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";

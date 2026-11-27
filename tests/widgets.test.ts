@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { reader, viewOf } from "../src/widgets.ts";
-import type { JobView } from "../src/wire.ts";
+import type { JobView } from "../src/core/wire.ts";
+import { reader, viewOf } from "../src/repo/widgets.ts";
 
 const fixture = (name: string): string =>
-  readFileSync(path.join(import.meta.dirname, "fixtures", "widgets", name), "utf8");
+  readFileSync(path.join(import.meta.dirname, "support", "fixtures", "widgets", name), "utf8");
 
 const stat = (view: JobView | null, label: string): string | undefined =>
   view?.stats?.find((s) => s.label === label)?.value;
@@ -237,6 +237,9 @@ test("test_an_unknown_command_falls_back_to_a_line_count_and_the_last_line", () 
 });
 
 test("test_the_module_is_pure", () => {
-  const source = readFileSync(path.join(import.meta.dirname, "..", "src", "widgets.ts"), "utf8");
+  const source = readFileSync(
+    path.join(import.meta.dirname, "..", "src", "repo", "widgets.ts"),
+    "utf8",
+  );
   assert.doesNotMatch(source, /\bDate\b|\bperformance\b|from "node:|process\./);
 });

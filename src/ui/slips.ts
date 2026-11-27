@@ -6,12 +6,13 @@
  * chat's change and a tool call wait for go to the lobby. The first answer wins: the next finds
  * nothing waiting.
  */
-import { type Json, ValueError } from "../compat.ts";
-import { planFromDict, type Toolkit } from "../domain.ts";
-import { gateKey, gateOfKey } from "../flow.ts";
+
+import { planFromDict, type Toolkit } from "../core/domain.ts";
+import { gateKey, gateOfKey } from "../core/flow.ts";
+import type { SlipMsg } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/service.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
-import type { SlipMsg } from "../wire.ts";
+import { type Json, ValueError } from "../std/compat.ts";
 import type { Project } from "./project.ts";
 
 /** What the funnel needs of a project to answer. */

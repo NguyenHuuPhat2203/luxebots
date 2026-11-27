@@ -98,23 +98,23 @@
         <path d="M296,164 H316 Q324,164 324,172 V180 Q324,188 316,188 H296" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
         <!-- 3 LOBBY.SAY: no turn is running (tell was false), so p.lobby.say(text, { ...say, chat }) in project.ts -->
         <line x1="296" y1="220" x2="480" y2="220" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 4 ROUTE: Lobby.route -> router.run(task, trace, signal) in lobby.ts (RouterAgent), then classify() -->
+        <!-- 4 ROUTE: Lobby.route -> router.run(task, trace, signal) in chat/lobby.ts (RouterAgent), then classify() -->
         <line x1="480" y1="252" x2="664" y2="252" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 5 RUN: dest "developer" -> developerTurn -> work -> dev.run(remembered.task, trace, signal) in lobby.ts (DeveloperAgent) -->
+        <!-- 5 RUN: dest "developer" -> developerTurn -> work -> dev.run(remembered.task, trace, signal) in chat/lobby.ts (DeveloperAgent) -->
         <line x1="480" y1="284" x2="664" y2="284" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 6 BRAIN.RUN: Agent.run -> runOnce -> watched -> this.brain.run(request, seen, sig) in agents.ts -->
+        <!-- 6 BRAIN.RUN: Agent.run -> runOnce -> watched -> this.brain.run(request, seen, sig) in agents/agents.ts -->
         <line x1="664" y1="316" x2="848" y2="316" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 7 TRACE: the brain's visible steps -> seen() in agents.ts -> Lobby.work's trace -> onTrace -> channels.trace(fid, role, ev) in project.ts -->
+        <!-- 7 TRACE: the brain's visible steps -> seen() in agents/agents.ts -> Lobby.work's trace -> onTrace -> channels.trace(fid, role, ev) in project.ts -->
         <line x1="848" y1="348" x2="296" y2="348" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
         <!-- 8 SSE: Channels pushes every message (trace, delivered, turn) to its subscribers; the web's GET /api/stream -->
         <line x1="296" y1="380" x2="112" y2="380" stroke="#2e5aa8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open-link)"/>
-        <!-- 9 TELL (opt): p.lobby.tell(chat, text, { id, images }) in project.ts -> Steering.tell via Lobby.tell; the run's `steers` reads it (lobby.ts) -->
+        <!-- 9 TELL (opt): p.lobby.tell(chat, text, { id, images }) in project.ts -> Steering.tell via Lobby.tell; the run's `steers` reads it (chat/lobby.ts) -->
         <line x1="296" y1="472" x2="480" y2="472" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 10 DELIVERED (opt): the model has read it, request.on_delivered?.(s.id) in claude.ts -> heard.delivered (lobby.ts) -> Channels.delivered in project.ts -->
+        <!-- 10 DELIVERED (opt): the model has read it, request.on_delivered?.(s.id) in brains/claude.ts -> heard.delivered (chat/lobby.ts) -> Channels.delivered in project.ts -->
         <line x1="848" y1="500" x2="296" y2="500" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
-        <!-- 11 BEFORE_STOP: the Stop hook calls beforeStop(crew.edited) in claude.ts; Lobby.checksAtStop (lobby.ts) gives turnChecks (turn_checks.ts) -->
+        <!-- 11 BEFORE_STOP: the Stop hook calls beforeStop(crew.edited) in brains/claude.ts; Lobby.checksAtStop (chat/lobby.ts) gives turnChecks (chat/turn_checks.ts) -->
         <line x1="848" y1="548" x2="480" y2="548" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 12 TURN ENDED: Lobby.settled -> this.onTurn?.(chat, false, worst) in lobby.ts -> channels.turn(chat, running, ended) in project.ts -->
+        <!-- 12 TURN ENDED: Lobby.settled -> this.onTurn?.(chat, false, worst) in chat/lobby.ts -> channels.turn(chat, running, ended) in project.ts -->
         <line x1="480" y1="580" x2="296" y2="580" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
 
         <!-- Message labels -->
@@ -164,7 +164,7 @@
         <rect x="412" y="38" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="434" y="47" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SERVICE</text>
         <text x="480" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lobby</text>
-        <text x="480" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lobby.ts</text>
+        <text x="480" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chat/lobby.ts</text>
         <text x="480" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Lock · classify</text>
 
         <!-- Lifeline head: the agent -->
@@ -173,7 +173,7 @@
         <rect x="596" y="38" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="614" y="47" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
         <text x="664" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Agent</text>
-        <text x="664" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agents.ts</text>
+        <text x="664" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agents/agents.ts</text>
         <text x="664" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Router · Developer</text>
 
         <!-- Lifeline head: the brain -->
@@ -182,7 +182,7 @@
         <rect x="780" y="38" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="806" y="47" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PROVIDER</text>
         <text x="848" y="68" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Brain</text>
-        <text x="848" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts</text>
+        <text x="848" y="84" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/claude.ts</text>
         <text x="848" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ClaudeBrain</text>
 
         <!-- Callouts -->

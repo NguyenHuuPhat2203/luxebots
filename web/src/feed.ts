@@ -1,11 +1,11 @@
-// What the transcript is made of: pure, no React and no DOM, so node checks it (tests/web_feed.test.ts).
+// What the transcript is made of: pure, no React and no DOM, so node checks it (tests/web/feed.test.ts).
 import type {
   SlipMsg,
   ChannelMsg,
   Connections,
   FeatureSummary,
   TraceInput,
-} from "../../src/wire.ts";
+} from "../../src/core/wire.ts";
 import { call } from "./api.ts";
 import { oneLine, slipId, slipTitle, toolOf } from "./slips.ts";
 import {

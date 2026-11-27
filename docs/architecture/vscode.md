@@ -6,7 +6,7 @@ Sơ đồ: [editor-tools](../diagrams/editor-tools.html), [channels](../diagrams
 
 ## VS Code Copilot Chat làm ô chat
 
-(2026-11-06, `ui/editor_chat.ts` `POST /v1/chat/completions`):
+(2026-11-06, `ui/editor/chat.ts` `POST /v1/chat/completions`):
 luxebots xuất hiện trong model picker của Copilot Chat qua BYOK Custom Endpoint (`docs/vscode.chatLanguageModels.json`, dán vào `%APPDATA%/Code/User/chatLanguageModels.json`).
 
 Server nghe trên máy người dùng nên mọi tab trình duyệt đều với tới được nó. `SameOrigin` (2026-11-16, middleware của `createApp`)
@@ -24,7 +24,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 ## Agent mode: tool chạy trong VS Code
 
-(2026-11-11, `ui/editor_tools.ts`, `domain.Toolkit`):
+(2026-11-11, `ui/editor/tools.ts`, `domain.Toolkit`):
 
 1. Request Copilot có `tools` -> `toolkit()` cho `DeveloperAgent` một bộ tool thay built-in trong lượt đó.
    - Tool gọi ra -> response kết thúc bằng `tool_calls` + `finish_reason: "tool_calls"`, VS Code chạy (diff Keep/Undo, xác nhận của nó).
@@ -34,7 +34,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
    - Thiếu hint thì Claude Code chạy từng call, mỗi call một vòng Copilot (đo 2026-11-11: 6 `read_file` mất 5,3 s; xem `docs/research/2026-11-11-batch-read-write.md`).
 4. Ghi file và terminal đi từng call, theo thứ tự: `multi_replace_string_in_file` và `apply_patch` không bao giờ được cho mượn, kể cả khi Copilot đưa (quyết định 2026-11-11).
    - Mỗi tool ghi file (`replace_string_in_file`, `insert_edit_into_file`, `create_file`, file ở `filePath`; `vscode_edit`, `vscode_write` của `wrap`, file ở `file_path`) nêu file nó ghi (`HarnessTool.writes`): `brain.sdkServer` đưa file cho `before_write` trước khi call đi tới VS Code (2026-11-23). Nhờ đó thay đổi của developer trong chat VS Code có phiếu `change` như trên web, Reject trả file về, và một coder của feature chạy từ VS Code cũng được hoàn tác (xem "Reject là hoàn tác thật" và "Thay đổi của developer ở lobby" trong [harness-loop.md](harness-loop.md)). Keep/Undo của VS Code vẫn dùng được: file đã Undo giống bản trước nên Reject không còn gì để trả. Chưa chạy thật với VS Code: điều này dựa vào việc VS Code ghi bản sửa xuống đĩa (lệnh kiểm của lượt cũng dựa vào đó) và tự tải lại file mà Reject ghi lại khi người chưa sửa nó trong editor.
-5. Chế độ `LUXEBOTS_EDITOR_TOOLS` (CLI đọc biến một lần ở `realParts`, đổi thành union `"mcp" | "wrap" | "native"` (`EditorTools` của `ui/editor_tools.ts`) rồi đưa vào `EditorEndpoint` làm option `tools`; không đọc lại mỗi request; biến rỗng hay không đặt là `mcp`, một giá trị khác ba chữ đó là lỗi dùng sai (mã 2, câu nêu ba giá trị), không còn lặng lẽ thành `wrap`; `tests/ui.clean.test.ts` kiểm cả ba chế độ, `tests/cli.clean.test.ts` kiểm lỗi và biến rỗng):
+5. Chế độ `LUXEBOTS_EDITOR_TOOLS` (CLI đọc biến một lần ở `realParts`, đổi thành union `"mcp" | "wrap" | "native"` (`EditorTools` của `ui/editor/tools.ts`) rồi đưa vào `EditorEndpoint` làm option `tools`; không đọc lại mỗi request; biến rỗng hay không đặt là `mcp`, một giá trị khác ba chữ đó là lỗi dùng sai (mã 2, câu nêu ba giá trị), không còn lặng lẽ thành `wrap`; `tests/editor_tools.test.ts` kiểm cả ba chế độ, `tests/cli.test.ts` kiểm lỗi và biến rỗng):
    - `mcp` (mặc định, kiểu OpenCode/Amp: tắt mọi built-in file tool, tool của VS Code giữ nguyên tên/schema qua MCP in-process; crew nhận tool thay thế theo `STANDS_IN`, vd Read -> `read_file`, Bash -> `run_in_terminal`),
    - `wrap` (fallback: Read/Glob/Grep built-in, `vscode_edit`/`vscode_write` nhận tham số kiểu Edit/Write rồi gọi `replace_string_in_file`/`create_file`; terminal giữ schema của nó),
    - `native` (bỏ qua tool VS Code, sửa thẳng đĩa như cũ).
@@ -48,7 +48,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 ## VS Code: chat, ngữ cảnh, ảnh, token, Stop
 
-(2026-11-11, `ui/editor_chat.ts`):
+(2026-11-11, `ui/editor/chat.ts`):
 
 - Mỗi cuộc hội thoại Copilot = một chat `vscode:<sha1(workspace + request đầu)[:8]>` (`chat_id`; Copilot không gửi id hội thoại; trùng câu mở đầu trong cùng workspace thì chung chat, Copilot tóm tắt history dài thì sang chat mới).
 - Developer nhận thêm `<editorContext>`, `<attachments>`, `<tagged_files>` của tin cuối (file đang mở, vùng chọn, `#file`/`#sym`) nối sau yêu cầu; router chỉ thấy yêu cầu.
@@ -74,7 +74,7 @@ VS Code và script không gửi `Origin` nên đi qua; web UI gửi `Origin` c�
 
 ## Phiếu trong hộp chọn của VS Code
 
-(2026-11-23, `ui/editor_picker.ts`, `ui/editor_chat.ts`, `ui/lines.ts`; phiếu và phễu: [lobby-and-gates.md](lobby-and-gates.md)):
+(2026-11-23, `ui/editor/picker.ts`, `ui/editor/chat.ts`, `ui/lines.ts`; phiếu và phễu: [lobby-and-gates.md](lobby-and-gates.md)):
 
 Mọi phiếu của chat (cổng của feature, `change` của developer, lệnh `tool` đang chờ phép) ra cùng một đường: `Lines` (`box`) giữ phiếu, `EditorTurn` gửi mỗi phiếu thành một lời gọi `vscode_askQuestions`, kết quả quay về theo `tool_call_id` (`EditorTurn.slips` → `answerSlips` → `answerSlip`).
 - **Câu hỏi và lựa chọn theo `kind`** (`slipQuestion`): gate như cũ (câu hỏi mở của spec rồi Approve/Reject); change: Approve, Reject (câu hỏi `Approve Change #n: …?`); tool: `Approve`, `Approve <tool> for this chat`, `Deny` (câu hỏi `Allow Bash? npm test`). `allowFreeformInput: false` ở mọi câu của phiếu: chỉ một lựa chọn được bấm mới quyết, free text là auto-reply nên không quyết gì.
@@ -127,6 +127,6 @@ Mọi phiếu của chat (cổng của feature, `change` của developer, lệnh
   - restart thì lời gọi đang treo mất.
 - Ask mode (Copilot không gửi tool) = `editor_tools.ASK`: developer chỉ đọc, không mở feature và không trả lời cổng (`domain.ASK_ONLY`); một tin Ask trong chat đang Agent không đổi tool của feature. `/approve` và `/reject` vẫn trả lời phiếu `tool` và Approve phiếu `change` của chính chat (Ask mode giữ `Agent`, nên với `/settings approval exec` hay `always-ask` mỗi lần sinh subagent là một phiếu `tool` và hộp chọn không có để bấm); Reject một phiếu `change` bị từ chối bằng `ASK_ONLY` (nó trả file về rồi mở lượt "làm lại" mà bộ tool chỉ đọc không ghi được: phiếu và file giữ nguyên, không có lượt nào); việc trả lời một cổng của feature cũng bị từ chối bằng `ASK_ONLY`.
 - `LUXEBOTS_EDITOR_TOOLS=native` tắt cả cơ chế (đọc một lần lúc khởi động).
-- `EditorEndpoint` chỉ biết `EditorHost = { projects, loggedIn, nothing }` và một option `{ tools }`; `newTurn` gọi `admit` (tin có chữ, không lộ bí mật, đã đăng nhập: không thì trả lỗi 400/409), `chatOf` (`EditorChat` của chat, và tool request mời), `startJobs` (dòng `human`, lệnh hoặc lượt developer), `watched` (các feature chat đang chạy, để `Lines` đi theo) và `reply` (stream hay một khối). Các hàm đọc tin của editor (`lastUserText`, `editorCwd`, `chatId`, `environment`, `editorContext`, `images`, kiểu `EditorMessage`) nằm ở `ui/editor_messages.ts`; `tools` có kiểu `ToolDef` (`editor_tools.ts`).
+- `EditorEndpoint` chỉ biết `EditorHost = { projects, loggedIn, nothing }` và một option `{ tools }`; `newTurn` gọi `admit` (tin có chữ, không lộ bí mật, đã đăng nhập: không thì trả lỗi 400/409), `chatOf` (`EditorChat` của chat, và tool request mời), `startJobs` (dòng `human`, lệnh hoặc lượt developer), `watched` (các feature chat đang chạy, để `Lines` đi theo) và `reply` (stream hay một khối). Các hàm đọc tin của editor (`lastUserText`, `editorCwd`, `chatId`, `environment`, `editorContext`, `images`, kiểu `EditorMessage`) nằm ở `ui/editor/messages.ts`; `tools` có kiểu `ToolDef` (`ui/editor/tools.ts`).
 - Web UI có thẻ chạy agent (`FeatureRun.tsx`, kiểu omp) cho feature có `chat` là chat đang mở.
 - Probe `last_request.json` đã gỡ (2026-11-15); `chat_id` vẫn băm câu mở đầu.

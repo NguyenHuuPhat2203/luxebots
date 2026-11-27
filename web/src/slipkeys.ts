@@ -1,5 +1,5 @@
 // What the composer's keys know of the tool call that waits in the open chat: pure, no React, so node checks it
-// (tests/web_slipkeys.test.ts). `useSlipKeys.ts` holds it in a ref. The key decisions themselves (which key means what,
+// (tests/web/slipkeys.test.ts). `useSlipKeys.ts` holds it in a ref. The key decisions themselves (which key means what,
 // the half second guard) are `composerKey` in `compose.ts`; this keeps when the slip came up and that one answer is out.
 
 /** `id`: the tool slip in front (`slipId`), "" when none. `at`: when it came up (ms). `keyed`: the slip a key answered

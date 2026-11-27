@@ -6,7 +6,7 @@ Sơ đồ: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## CLI + home
 
-(2026-11-06, `src/home.ts`):
+(2026-11-06, `src/core/home.ts`):
 
 - Package đổi tên `harness` → `luxebots`; bản TypeScript chạy thẳng bằng Node 24, không có bước build cho server.
 - `luxebots [--port]` = `node src/cli.ts [--port]` (`npm start`); `node src/cli.ts serve`, `user` xem [core.md](core.md).
@@ -22,15 +22,15 @@ Sơ đồ: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## Identity riêng
 
-(`src/auth.ts`):
+(`src/brains/auth.ts`):
 
-- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `options.env` của SDK, do `ClaudeBrain` dựng trong `src/claude.ts`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
+- `CLAUDE_CONFIG_DIR=~/.luxebots/claude` cho mọi process `claude` (qua `options.env` của SDK, do `ClaudeBrain` dựng trong `src/brains/claude.ts`) — session/settings/credential của harness tách khỏi `~/.claude` của host.
 - Lệnh `/` trong ô chat (cùng `POST /api/lobby`) không tới agent: `/login` (hiện link OAuth), `/code <mã>`, `/status`, `/logout`, `/settings`, `/clear`, `/new`, `/compact`, `/delete <fid>`.
 - Nói với lead khi chưa login → 409.
 
 ## Login: subscription hoặc Anthropic API key, chỉ một
 
-(2026-11-10, `auth.ts`, `ui/commands/auth.ts`, `web/src/CommandBox.tsx`):
+(2026-11-10, `brains/auth.ts`, `ui/commands/auth.ts`, `web/src/components/CommandBox.tsx`):
 
 - `/login subscription` → xoá key, nếu chưa đăng nhập thì OAuth (`/code`).
 - `/login api <key>` → kiểm tra bằng 1 call `GET /v1/models` (401 → từ chối, giữ nguyên subscription) → `claude auth logout` trên `.luxebots/claude` → lưu `.luxebots/anthropic_api_key` → `ANTHROPIC_API_KEY` trong `ClaudeAuth.env` (dict `ClaudeBrain` giữ tham chiếu: lượt sau dùng luôn).
@@ -45,7 +45,7 @@ Sơ đồ: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## /settings
 
-(`src/settings.ts`, `.luxebots/settings.json`):
+(`src/core/settings.ts`, `.luxebots/settings.json`):
 
 - `/settings <role> <model|sonnet|opus|haiku> [low|medium|high]`, `/settings <role> default`.
 - `/settings <role> codex` hoặc `codex:<model>`: role chỉ đọc (business-analyst, tech-lead, quality-assurance, devops-engineer, router) chạy trên Codex CLI, dùng login Codex của người dùng ở `~/.codex`; coder và crew bị từ chối. Xem "Codex" trong [agents.md](agents.md).
@@ -54,7 +54,7 @@ Sơ đồ: [state-on-disk](../diagrams/state-on-disk.html).
 - `/settings flows on|off`: bật/tắt flow có cổng (spec → plan → code → QA/review → người ký ở các cổng). Lưu ở khoá `flows` của `settings.json` (`{"on": true}`; dạng cũ `"true"` vẫn đọc); file không nói gì thì **tắt**. `Settings.flowsOn()` / `setFlows(on)`; `describe()` luôn có dòng `flows: feature flow on|off`, kể cả khi không có override nào. `GET /api/settings` trả thêm `flows: boolean`. Đọc trực tiếp mỗi lần dùng, nên đổi khi server chạy là có hiệu lực ngay. Tắt thì: `Orchestrator.startFeature` ném `ValueError` (câu chữ nói cách bật), `resume()` không chạy lại gì, `decide()` ném `FLOWS_OFF` ("the feature flow is off: turn it on with /settings flows on"; đường trả lời phiếu trả 409 cùng câu đó), `GET /api/features` trả `[]`.
 - `/settings approval yolo|exec|always-ask` (2026-11-23): tool nào của developer ở lobby phải chờ người duyệt trước khi chạy, như approval mode của omp. `yolo` (mặc định) không hỏi gì; `exec` hỏi lệnh chạy (Bash, sinh subagent); `always-ask` hỏi cả ghi file (Edit, Write, và tool sửa file mà editor cho mượn). Terminal của editor thì harness không bao giờ hỏi: VS Code tự hỏi theo luật của nó. Lưu ở khoá `approval` của `settings.json` (`{"mode": "exec"}`; `write`, tên cũ của `exec`, vẫn đọc); file không nói gì thì `yolo`. `Settings.approval()` / `setApproval(mode)`; `describe()` có dòng `approval: <chế độ>: <ý nghĩa>` khi chế độ khác `yolo`, `/settings approval <chế độ>` trả đúng dòng đó, và `GET /api/settings` trả thêm `approval`. Đọc mỗi lượt developer bắt đầu, nên đổi có hiệu lực từ lượt kế (lượt đang chạy giữ chế độ nó bắt đầu). Chế độ lạ hoặc thiếu thì lệnh in cách dùng và không đổi gì. Phiếu `tool:<id>`, quyền "cho chat này" và tin của người lúc có lệnh chờ: xem "Duyệt tool trước khi chạy (approval)" trong [agents.md](agents.md).
 - Dạng `settings.json`: `{roles: {<tên>: {model, effort}}, cache?, flows?: {on}, approval?}`. Dạng cũ (role nằm cạnh các khoá `cache`/`flows`/`approval`) vẫn đọc được; ghi ra luôn là dạng mới.
-- Bảng alias model (`ALIASES`, `modelOf(alias)`) và các TTL hợp lệ (`TTLS`, `asTtl`) nằm ở `domain.ts`, cạnh `DEFAULT_MODEL`; `settings.ts` chỉ giữ file override. `settings.json` sửa tay mà có TTL lạ (vd. `"2h"`) thì `cacheTtl()` coi như `default` (như effort lạ), không đưa thẳng vào env của `claude`. File hỏng (`settings.json`, file session, ledger chi phí) báo lỗi có tên file.
+- Bảng alias model (`ALIASES`, `modelOf(alias)`) và các TTL hợp lệ (`TTLS`, `asTtl`) nằm ở `core/domain.ts`, cạnh `DEFAULT_MODEL`; `core/settings.ts` chỉ giữ file override. `settings.json` sửa tay mà có TTL lạ (vd. `"2h"`) thì `cacheTtl()` coi như `default` (như effort lạ), không đưa thẳng vào env của `claude`. File hỏng (`settings.json`, file session, ledger chi phí) báo lỗi có tên file.
 
 ### API của hai mục Account và Models
 
@@ -89,7 +89,7 @@ Chat và lobby dùng cùng lựa chọn.
 (2026-11-06, `ui/project.ts` `Project`/`buildProject`):
 
 - Mỗi repo = 1 `Project` (orchestrator, lobby, context, events.db, sessions.json riêng trong `<home>/projects/<slug>/`). `Projects` (`ui/projects.ts`) giữ các project đã dựng và project đang xem của từng người; `Projects.for(user, workspace)` là chỗ duy nhất gọi `buildProject(repo, brain, owner, shared)` (`owner: UserWorkspace | null`, null trên bản cá nhân), với `shared = { auth, inbox, apps, editorKit, nothing }` do `compose` dựng một lần (inbox vào option của `Lobby`, `editorKit` vào option của `Orchestrator`, không còn setter).
-- Home chỉ có một nguồn là `home()` (`LUXEBOTS_HOME`): `createApp`, `buildProject` và `Projects` không nhận `root`; `projectsOf(user)` và `userProjectDir(user, workspace)` của `home.ts` nằm cạnh `projectDir`. Lúc khởi động `Projects.openKnown()` dựng mọi project đã biết còn trên đĩa rồi chạy tiếp việc bị cắt ngang.
+- Home chỉ có một nguồn là `home()` (`LUXEBOTS_HOME`): `createApp`, `buildProject` và `Projects` không nhận `root`; `projectsOf(user)` và `userProjectDir(user, workspace)` của `core/home.ts` nằm cạnh `projectDir`. Lúc khởi động `Projects.openKnown()` dựng mọi project đã biết còn trên đĩa rồi chạy tiếp việc bị cắt ngang.
 - CLI dựng project mặc định `workspaces/` ngay từ đầu; `/v1/chat/completions` đọc workspace VS Code gửi:
   - Ask: `Current working directory` trong `<environment_context>` ở system prompt;
   - Agent: `the following folders:\n- <path>` trong `<workspace_info>` ở user message đầu;
@@ -98,4 +98,4 @@ Chat và lobby dùng cùng lựa chọn.
   - Bản cá nhân: `POST /api/project` nhận mọi thư mục, gõ bằng đường dẫn đầy đủ qua mục "Open a folder…" của picker (2026-11-23; bỏ khoảng trắng và dấu ngoặc kép bao quanh; đường dẫn tương đối → 400 `not a full path: …`, thư mục không có → 400 `not a directory: …`). Trước đó picker chỉ có các repo đã có project, nên một repo mới phải qua VS Code trước. Project dựng ra ghi `repo.txt`, nên repo ở lại trong `repos`.
   - Server công ty: chỉ các workspace của chính người đó (`unknown workspace: …` cho cái khác); không gõ đường dẫn, vì thư mục của người dùng không nằm trên máy server.
 - Tất cả `/api/*` + SSE trỏ vào project đang active của người gọi (`Projects.current(user)`; bản cá nhân chỉ có một người).
-- **Project theo header** (2026-11-24; `Projects.of(req)`, `REPO_HEADER` ở `wire.ts`): ở bản cá nhân, một request có thể nêu thư mục của nó bằng header `x-luxebots-repo` (đường dẫn đầy đủ, mã hoá `%` vì header chỉ chứa Latin-1; server giải mã, nếu không phải mã `%` hợp lệ thì dùng nguyên văn). Chat terminal gửi nó trên mọi lời gọi. Server dùng project của thư mục đó (dựng lần đầu), còn project mà web đang xem **không đổi**. Thư mục không phải đường dẫn đầy đủ hay không có thì 400 với cùng lý do như `POST /api/project` (`folderRefusal`). Server công ty bỏ qua header. Mọi route của `routes/*.ts` lấy project qua `projects.of(req)`.
+- **Project theo header** (2026-11-24; `Projects.of(req)`, `REPO_HEADER` ở `core/wire.ts`): ở bản cá nhân, một request có thể nêu thư mục của nó bằng header `x-luxebots-repo` (đường dẫn đầy đủ, mã hoá `%` vì header chỉ chứa Latin-1; server giải mã, nếu không phải mã `%` hợp lệ thì dùng nguyên văn). Chat terminal gửi nó trên mọi lời gọi. Server dùng project của thư mục đó (dựng lần đầu), còn project mà web đang xem **không đổi**. Thư mục không phải đường dẫn đầy đủ hay không có thì 400 với cùng lý do như `POST /api/project` (`folderRefusal`). Server công ty bỏ qua header. Mọi route của `routes/*.ts` lấy project qua `projects.of(req)`.

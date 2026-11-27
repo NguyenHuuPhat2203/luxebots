@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { sleep } from "../src/aio.ts";
-import { chatId } from "../src/ui/editor_messages.ts";
-import { ASK_TOOL } from "../src/ui/editor_picker.ts";
-import { BASH, handApp, waiting } from "./hand.ts";
-import { startServer } from "./helpers.ts";
+import { sleep } from "../src/std/aio.ts";
+import { chatId } from "../src/ui/editor/messages.ts";
+import { ASK_TOOL } from "../src/ui/editor/picker.ts";
+import { BASH, handApp, waiting } from "./support/hand.ts";
+import { startServer } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies and chunks are JSON, read by key
 type Json = Record<string, any>;

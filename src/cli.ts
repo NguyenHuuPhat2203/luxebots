@@ -17,19 +17,22 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { timeout } from "./aio.ts";
-import { ClaudeAuth } from "./auth.ts";
-import type { Brain } from "./brain.ts";
-import { ClaudeBrain } from "./claude.ts";
-import { CodexBrain, WithCodex } from "./codex.ts";
-import { errorText, resolveReal, ValueError } from "./compat.ts";
-import { asEffort, EFFORTS } from "./domain.ts";
-import { home } from "./home.ts";
-import { INBOX_CHAT, Inbox } from "./inbox.ts";
-import type { ChatBridge, Hub } from "./ui/chat_bridge.ts";
-import { DiscordChat } from "./ui/discord_chat.ts";
-import { EditorEndpoint } from "./ui/editor_chat.ts";
-import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor_tools.ts";
+import { ClaudeAuth } from "./brains/auth.ts";
+import type { Brain } from "./brains/brain.ts";
+import { ClaudeBrain } from "./brains/claude.ts";
+import { CodexBrain, WithCodex } from "./brains/codex.ts";
+import { asEffort, EFFORTS } from "./core/domain.ts";
+import { home } from "./core/home.ts";
+import { Users } from "./core/users.ts";
+import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
+import { timeout } from "./std/aio.ts";
+import { errorText, resolveReal, ValueError } from "./std/compat.ts";
+import type { ChatBridge, Hub } from "./ui/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
+import { SlackChat } from "./ui/chat_apps/slack_chat.ts";
+import { TelegramChat } from "./ui/chat_apps/telegram_chat.ts";
+import { EditorEndpoint } from "./ui/editor/chat.ts";
+import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor/tools.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, createApp } from "./ui/server.ts";
@@ -41,12 +44,9 @@ import {
   liveRecord,
   type ServerRecord,
 } from "./ui/server_record.ts";
-import { SlackChat } from "./ui/slack_chat.ts";
-import { TelegramChat } from "./ui/telegram_chat.ts";
 import { runChat } from "./ui/tui/chat.ts";
 import { ApiError, Client } from "./ui/tui/client.ts";
 import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
-import { Users } from "./users.ts";
 
 const USAGE =
   "usage: luxebots [-h] [--port PORT] {serve,user,chat} ...\n" +

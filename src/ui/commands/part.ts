@@ -1,5 +1,5 @@
 /** What a slash command is made of: the call it is run in, and a part (the commands of one area). */
-import type { Toolkit } from "../../domain.ts";
+import type { Toolkit } from "../../core/domain.ts";
 
 export type Say = (text: string) => Promise<void>;
 

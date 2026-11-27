@@ -1,4 +1,4 @@
-// The slips waiting for the human, as data: pure, no React and no DOM, so node checks it (tests/web_slips.test.ts).
+// The slips waiting for the human, as data: pure, no React and no DOM, so node checks it (tests/web/slips.test.ts).
 // A slip is an `ask` message of kind `gate` (a feature's gate), `change` (what a chat's developer left) or `tool` (a call
 // waiting to run); the server's list of them is `GET /api/slips`, and the stream says when it changed.
 import type {
@@ -8,7 +8,7 @@ import type {
   ChangeData,
   ChannelMsg,
   ToolData,
-} from "../../src/wire.ts";
+} from "../../src/core/wire.ts";
 import { call } from "./api.ts";
 
 /** What names one slip: its channel and its key (a key is unique only inside its channel). */

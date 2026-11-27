@@ -6,9 +6,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Writable } from "node:stream";
-import { errorText } from "../../compat.ts";
-import { asEffort, EFFORTS } from "../../domain.ts";
-import type { ChannelMsg, Chat, SlipMsg } from "../../wire.ts";
+import { asEffort, EFFORTS } from "../../core/domain.ts";
+import type { ChannelMsg, Chat, SlipMsg } from "../../core/wire.ts";
+import { errorText } from "../../std/compat.ts";
 import { COMMANDS } from "../commands/table.ts";
 import { answerOf, Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
 import { ApiError, type Client, type Stream } from "./client.ts";

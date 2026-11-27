@@ -2,18 +2,18 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { sleep } from "../src/aio.ts";
-import { FakeBrain } from "../src/brain.ts";
-import { OSError } from "../src/compat.ts";
-import { newBrainResult } from "../src/domain.ts";
-import { INBOX_CHAT } from "../src/inbox.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { newBrainResult } from "../src/core/domain.ts";
+import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
-import type { Hub, Out } from "../src/ui/chat_bridge.ts";
+import { sleep } from "../src/std/aio.ts";
+import { OSError } from "../src/std/compat.ts";
+import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
+import { SlackChat, type SocketApi, type WebApi } from "../src/ui/chat_apps/slack_chat.ts";
 import type { Project } from "../src/ui/project.ts";
-import { SlackChat, type SocketApi, type WebApi } from "../src/ui/slack_chat.ts";
-import { BASH, EDIT, handApp, until, waiting } from "./hand.ts";
-import { personalApp, tmpDir } from "./helpers.ts";
-import { SlackProbe } from "./probes.ts";
+import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
+import { personalApp, tmpDir } from "./support/helpers.ts";
+import { SlackProbe } from "./support/probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack payloads are JSON, read by key
 type Json = Record<string, any>;

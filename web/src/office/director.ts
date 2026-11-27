@@ -1,7 +1,7 @@
 import { fmtDur } from "../blocks.ts";
 import { slipId } from "../slips.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
-import type { ChannelMsg } from "../../../src/wire.ts";
+import type { ChannelMsg } from "../../../src/core/wire.ts";
 import type { Trace } from "../types.ts";
 
 export type Icon = "wait" | "error" | "think" | "done";

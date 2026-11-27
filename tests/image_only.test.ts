@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { FakeBrain } from "../src/brain.ts";
-import { ClaudeBrain, type QueryFn } from "../src/claude.ts";
-import { type Image, newBrainRequest, newBrainResult } from "../src/domain.ts";
-import { Lobby } from "../src/lobby.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { InMemorySessionStore } from "../src/brains/sessions.ts";
+import { Lobby } from "../src/chat/lobby.ts";
+import { type Image, newBrainRequest, newBrainResult } from "../src/core/domain.ts";
+import { UiLog } from "../src/core/uilog.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
-import { UiLog } from "../src/uilog.ts";
-import { lobbyDeps, tmpDir } from "./helpers.ts";
+import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
 const PNG: Image = { media_type: "image/png", data: Buffer.from("png bytes").toString("base64") };
 

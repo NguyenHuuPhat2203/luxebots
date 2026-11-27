@@ -1,4 +1,4 @@
-import type { ChannelMsg, MailboxKind, StatusBody, TraceInput } from "../../src/wire.ts";
+import type { ChannelMsg, MailboxKind, StatusBody, TraceInput } from "../../src/core/wire.ts";
 
 export type Role =
   | "business-analyst"
@@ -19,17 +19,17 @@ export const ROLES: Role[] = [
   "quality-assurance",
   "devops-engineer",
 ];
-/** The models a person picks from (= src/domain.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
+/** The models a person picks from (= src/core/domain.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
 export const MODELS = [
   { id: "claude-sonnet-5-5", alias: "sonnet", label: "sonnet 5.5" },
   { id: "claude-opus-5-5", alias: "opus", label: "opus 5.5" },
   { id: "claude-haiku-5-5", alias: "haiku", label: "haiku 5.5" },
 ];
-/** `auto` (the router chooses), then the efforts of EFFORTS in src/domain.ts. */
+/** `auto` (the router chooses), then the efforts of EFFORTS in src/core/domain.ts. */
 export const EFFORTS = ["auto", "low", "medium", "high"];
-/** The prompt cache lifetimes: `default`, then TTLS of src/domain.ts. */
+/** The prompt cache lifetimes: `default`, then TTLS of src/core/domain.ts. */
 export const CACHES = ["default", "5m", "1h"];
-/** What `/settings approval` takes (= APPROVALS in src/domain.ts), each with what the developer asks the human before. */
+/** What `/settings approval` takes (= APPROVALS in src/core/domain.ts), each with what the developer asks the human before. */
 export const APPROVALS = [
   { mode: "yolo", asks: "nothing, every tool runs" },
   { mode: "exec", asks: "shell commands and subagents" },
@@ -56,11 +56,11 @@ export type RunState = "running" | "done" | "failed" | "stopped";
 /** What GET /api/status says about the requester: the project their UI shows, the ones they
  *  can switch to, and (company server) who they are; `user: ""` is a personal install. */
 export type Me = Pick<StatusBody, "repo" | "repos" | "user">;
-/** The chat the inbox posts to (= src/inbox.ts INBOX_CHAT). */
+/** The chat the inbox posts to (= src/mail/inbox.ts INBOX_CHAT). */
 export const INBOX = "web:inbox";
-/** The chat the routines post to (= src/routines.ts ROUTINES_CHAT). */
+/** The chat the routines post to (= src/reports/routines.ts ROUTINES_CHAT). */
 export const ROUTINES = "web:routines";
-/** What each mailbox is called (= src/mailboxes.ts LABEL). */
+/** What each mailbox is called (= src/mail/mailboxes.ts LABEL). */
 export const MAILBOX_NAMES: Readonly<Record<MailboxKind, string>> = {
   outlook: "Outlook",
   gmail: "Gmail",

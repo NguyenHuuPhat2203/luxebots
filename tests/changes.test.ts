@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { Changes, changeKey } from "../src/changes.ts";
-import { type CheckResult, FILE, selfPass } from "../src/flow.ts";
+import { Changes, changeKey } from "../src/chat/changes.ts";
+import { type CheckResult, FILE, selfPass } from "../src/core/flow.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { AUTO, CHAT, chatEnv, GREEN, node } from "./writer.ts";
+import { AUTO, CHAT, chatEnv, GREEN, node } from "./support/writer.ts";
 
 test("test_a_first_write_opens_a_change_and_the_next_turns_add_to_it", async () => {
   const e = chatEnv();

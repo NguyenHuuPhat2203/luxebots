@@ -1,12 +1,12 @@
 /** /retro /stats /learn: what keeps going wrong, the scorecard, and what a chat taught. */
-import type { Changes } from "../../changes.ts";
-import type { Toolkit } from "../../domain.ts";
-import { FILE } from "../../flow.ts";
-import { ASK_ONLY } from "../../lobby.ts";
-import type { Memory } from "../../memory.ts";
+import type { Changes } from "../../chat/changes.ts";
+import { ASK_ONLY } from "../../chat/lobby.ts";
+import type { Toolkit } from "../../core/domain.ts";
+import { FILE } from "../../core/flow.ts";
+import type { Memory } from "../../memory/index.ts";
 import type { Orchestrator } from "../../orchestrator/service.ts";
-import { USAGE as RETRO_USAGE, type Retro } from "../../retro.ts";
-import * as stats from "../../stats.ts";
+import { USAGE as RETRO_USAGE, type Retro } from "../../reports/retro.ts";
+import * as stats from "../../reports/stats.ts";
 import { type Asked, type Part, words } from "./part.ts";
 
 /**

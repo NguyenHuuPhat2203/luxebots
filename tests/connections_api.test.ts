@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { FakeBrain } from "../src/brain.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { Users } from "../src/core/users.ts";
 import { Lines } from "../src/ui/lines.ts";
-import { Users } from "../src/users.ts";
-import { chatsOf, companyApp, personalApp, startServer, tmpDir } from "./helpers.ts";
+import { chatsOf, companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;

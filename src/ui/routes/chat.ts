@@ -1,12 +1,12 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import { loadOrNone } from "../../checks.ts";
-import { type Json, resolveReal } from "../../compat.ts";
-import { asEffort, asImageType, type Image } from "../../domain.ts";
-import { searchFiles } from "../../repo.ts";
-import { chatSource } from "../../uilog.ts";
-import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../wire.ts";
+import { asEffort, asImageType, type Image } from "../../core/domain.ts";
+import { chatSource } from "../../core/uilog.ts";
+import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
+import { loadOrNone } from "../../repo/checks.ts";
+import { searchFiles } from "../../repo/repo.ts";
+import { type Json, resolveReal } from "../../std/compat.ts";
 import { field, type Req, type Route, sendJson, sse } from "../http.ts";
 import { type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";

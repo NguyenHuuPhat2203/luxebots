@@ -10,7 +10,7 @@ import {
   moreHead,
   moreTail,
 } from "../blocks.ts";
-import JobView from "../JobView";
+import JobView from "../components/JobView.tsx";
 import { Bar, Body, dash, Frame, Glyph, Lines, More, useClock, useExpand } from "./Frame";
 
 const CMD = 6; // command lines before the fold

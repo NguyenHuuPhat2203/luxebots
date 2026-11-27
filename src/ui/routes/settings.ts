@@ -3,8 +3,8 @@
  * connections, and the command palette: each area's POST runs one line through `Commands`.
  */
 import type { ServerResponse } from "node:http";
-import { card } from "../../stats.ts";
-import type { AccountStatus, Connections, ScorecardBody } from "../../wire.ts";
+import type { AccountStatus, Connections, ScorecardBody } from "../../core/wire.ts";
+import { card } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
 import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
 import { field, type Req, type Route, type RouteHandler, sendJson } from "../http.ts";

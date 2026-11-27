@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { FakeBrain } from "../src/brain.ts";
-import { OSError } from "../src/compat.ts";
-import type { ChatBridge, Hub } from "../src/ui/chat_bridge.ts";
-import { DiscordChat, type RestApi } from "../src/ui/discord_chat.ts";
-import { type BotApi, TelegramChat } from "../src/ui/telegram_chat.ts";
-import { personalApp, tmpDir } from "./helpers.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { OSError } from "../src/std/compat.ts";
+import type { ChatBridge, Hub } from "../src/ui/chat_apps/chat_bridge.ts";
+import { DiscordChat, type RestApi } from "../src/ui/chat_apps/discord_chat.ts";
+import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
+import { personalApp, tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API and Discord payloads are JSON, read by key
 type Json = Record<string, any>;

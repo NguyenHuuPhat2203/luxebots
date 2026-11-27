@@ -84,7 +84,7 @@
         <path d="M784,524 H544 Q536,524 536,516 V440 Q536,432 528,432 H464" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#uml-tri-accent)"/>
         <path d="M784,656 H520 Q512,656 512,648 V464 Q512,456 504,456 H464" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#uml-tri-accent)"/>
 
-        <!-- Class: Agent (focal, abstract), src/agents.ts -->
+        <!-- Class: Agent (focal, abstract), src/agents/agents.ts -->
         <rect x="64" y="312" width="400" height="196" rx="6" fill="#f5f5f5"/>
         <rect x="64" y="312" width="400" height="196" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
         <rect x="72" y="318" width="48" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
@@ -102,7 +102,7 @@
         <text x="72" y="482" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"># runOnce(task: AgentTask, …): BrainResult</text>
         <text x="72" y="498" fill="#4f5d75" font-size="9" font-style="italic" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): T</text>
 
-        <!-- Class: BusinessAnalystAgent, src/agents.ts -->
+        <!-- Class: BusinessAnalystAgent, src/agents/agents.ts -->
         <rect x="784" y="32" width="400" height="84" rx="6" fill="#f5f5f5"/>
         <rect x="784" y="32" width="400" height="84" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="792" y="38" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -113,7 +113,7 @@
         <line x1="784" y1="92" x2="1184" y2="92" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
         <text x="792" y="106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Spec</text>
 
-        <!-- Class: TechLeadAgent, src/agents.ts -->
+        <!-- Class: TechLeadAgent, src/agents/agents.ts -->
         <rect x="784" y="132" width="400" height="84" rx="6" fill="#f5f5f5"/>
         <rect x="784" y="132" width="400" height="84" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="792" y="138" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -124,7 +124,7 @@
         <line x1="784" y1="192" x2="1184" y2="192" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
         <text x="792" y="206" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Plan</text>
 
-        <!-- Class: CoderAgent, src/agents.ts -->
+        <!-- Class: CoderAgent, src/agents/agents.ts -->
         <rect x="784" y="232" width="400" height="132" rx="6" fill="#f5f5f5"/>
         <rect x="784" y="232" width="400" height="132" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="792" y="238" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -138,7 +138,7 @@
         <text x="792" y="338" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(task, trace?, signal?): Done&lt;Changeset&gt;</text>
         <text x="792" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Changeset</text>
 
-        <!-- Class: ReviewAgent, src/agents.ts -->
+        <!-- Class: ReviewAgent, src/agents/agents.ts -->
         <rect x="784" y="388" width="400" height="100" rx="6" fill="#f5f5f5"/>
         <rect x="784" y="388" width="400" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="792" y="394" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -150,7 +150,7 @@
         <line x1="784" y1="464" x2="1184" y2="464" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
         <text x="792" y="478" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Report</text>
 
-        <!-- Class: RouterAgent, src/agents.ts -->
+        <!-- Class: RouterAgent, src/agents/agents.ts -->
         <rect x="784" y="504" width="400" height="116" rx="6" fill="#f5f5f5"/>
         <rect x="784" y="504" width="400" height="116" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="792" y="510" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -163,7 +163,7 @@
         <line x1="784" y1="596" x2="1184" y2="596" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
         <text x="792" y="610" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Route</text>
 
-        <!-- Class: TextAgent (abstract), src/agents.ts, with its three subclasses listed -->
+        <!-- Class: TextAgent (abstract), src/agents/agents.ts, with its three subclasses listed -->
         <rect x="784" y="636" width="400" height="132" rx="6" fill="#f5f5f5"/>
         <rect x="784" y="636" width="400" height="132" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="792" y="642" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>

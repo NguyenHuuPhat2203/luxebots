@@ -3,15 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { abortable, Event, sleep } from "../src/aio.ts";
-import { FakeBrain } from "../src/brain.ts";
-import { type BrainRequest, newBrainResult } from "../src/domain.ts";
-import { FollowUpQueue, type QueueItem } from "../src/queue.ts";
-import { IT } from "../src/roster.ts";
+import { IT } from "../src/agents/roster.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { FollowUpQueue, type QueueItem } from "../src/chat/queue.ts";
+import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
+import type { ChannelMsg, QueueView } from "../src/core/wire.ts";
+import { abortable, Event, sleep } from "../src/std/aio.ts";
 import type { Project } from "../src/ui/project.ts";
-import type { ChannelMsg, QueueView } from "../src/wire.ts";
-import { personalApp, startServer, tmpDir } from "./helpers.ts";
-import { CHAT } from "./writer.ts";
+import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { CHAT } from "./support/writer.ts";
 
 const ROUTE = {
   department: IT,

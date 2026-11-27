@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { SlipMsg } from "../../src/wire.ts";
+import type { SlipMsg } from "../../src/core/wire.ts";
 import { type Answer, slipId, toolOf } from "./slips";
 import { canAnswer, claimAnswer, NO_SLIP, releaseAnswer, seeSlip } from "./slipkeys";
 

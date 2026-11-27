@@ -13,8 +13,8 @@ import type {
   SlipsBody,
   StatusBody,
   StopBody,
-} from "../../wire.ts";
-import { REPO_HEADER } from "../../wire.ts";
+} from "../../core/wire.ts";
+import { REPO_HEADER } from "../../core/wire.ts";
 
 /** The server answered, with what went wrong: its `error`, else its status. */
 export class ApiError extends Error {

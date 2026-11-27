@@ -8,23 +8,28 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { abortable, Event } from "../src/aio.ts";
-import { type Brain, BrainError, FakeBrain } from "../src/brain.ts";
-import { resolveReal } from "../src/compat.ts";
-import { type BrainRequest, newBrainResult, newTraceEvent, type Trace } from "../src/domain.ts";
+import { IT } from "../src/agents/roster.ts";
+import { type Brain, BrainError, FakeBrain } from "../src/brains/brain.ts";
+import {
+  type BrainRequest,
+  newBrainResult,
+  newTraceEvent,
+  type Trace,
+} from "../src/core/domain.ts";
+import { Users } from "../src/core/users.ts";
+import type { SlipMsg, StatusBody } from "../src/core/wire.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { IT } from "../src/roster.ts";
+import { abortable, Event } from "../src/std/aio.ts";
+import { resolveReal } from "../src/std/compat.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { Projects } from "../src/ui/projects.ts";
 import { runChat } from "../src/ui/tui/chat.ts";
 import { Client } from "../src/ui/tui/client.ts";
 import { Screen } from "../src/ui/tui/screen.ts";
 import { width } from "../src/ui/tui/style.ts";
-import { Users } from "../src/users.ts";
-import type { SlipMsg, StatusBody } from "../src/wire.ts";
-import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./helpers.ts";
-import { escapes, Keyboard, sgrCodes, Term } from "./tui_term.ts";
-import { Writer } from "./writer.ts";
+import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { escapes, Keyboard, sgrCodes, Term } from "./support/tui_term.ts";
+import { Writer } from "./support/writer.ts";
 
 // readline draws a terminal only when TERM says there is one; this shell may say `dumb`
 process.env.TERM = "xterm";

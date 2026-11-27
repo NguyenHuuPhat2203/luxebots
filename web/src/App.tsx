@@ -8,18 +8,18 @@ import {
   useRef,
   useState,
 } from "react";
-import Account from "./Account";
-import SlipCard from "./SlipCard";
-import Bell from "./Bell";
+import Account from "./components/Account.tsx";
+import SlipCard from "./components/SlipCard.tsx";
+import Bell from "./components/Bell.tsx";
 import { RepoRoot } from "./blocks/Frame";
 import { changeSlip } from "./changes";
-import ChangesPane from "./ChangesPane";
-import ChatHead from "./ChatHead";
-import ChatsPane from "./ChatsPane";
+import ChangesPane from "./components/ChangesPane.tsx";
+import ChatHead from "./components/ChatHead.tsx";
+import ChatsPane from "./components/ChatsPane.tsx";
 import { waitingSlips } from "./chats";
-import Composer, { type Draft } from "./Composer";
-import Connections from "./Connections";
-import { LeadDag } from "./Dag";
+import Composer, { type Draft } from "./components/Composer.tsx";
+import Connections from "./components/Connections.tsx";
+import { LeadDag } from "./components/Dag.tsx";
 import {
   contextOf,
   gather,
@@ -33,14 +33,14 @@ import {
   showProgress,
 } from "./dock";
 import { chatView, ownedFeatures } from "./feed";
-import Icon from "./Icon";
-import Log from "./Log";
-import Memory from "./Memory";
-import Models from "./Models";
-import Routines from "./Routines";
-import Scorecard from "./Scorecard";
-import Search from "./Search";
-import Settings from "./Settings";
+import Icon from "./components/Icon.tsx";
+import Log from "./components/Log.tsx";
+import Memory from "./components/Memory.tsx";
+import Models from "./components/Models.tsx";
+import Routines from "./components/Routines.tsx";
+import Scorecard from "./components/Scorecard.tsx";
+import Search from "./components/Search.tsx";
+import Settings from "./components/Settings.tsx";
 import { lobbyBody, post, type Sending } from "./api";
 import {
   type Answer,
@@ -52,22 +52,28 @@ import {
   slipId,
   slipSays,
 } from "./slips";
-import Queue, { useQueues } from "./Queue";
+import Queue, { useQueues } from "./components/Queue.tsx";
 import { useSlipKeys } from "./useSlipKeys";
-import Jobs from "./Jobs";
+import Jobs from "./components/Jobs.tsx";
 import { agentsOf, jobRows } from "./jobrows";
-import PaneArea, { usePanes } from "./PaneArea";
-import PreviewPane from "./PreviewPane";
+import PaneArea, { usePanes } from "./components/PaneArea.tsx";
+import PreviewPane from "./components/PreviewPane.tsx";
 import type { PaneId } from "./panes";
-import TopBar from "./TopBar";
-import Work from "./Work";
-import StatusLine from "./StatusLine";
-import TeamStrip from "./TeamStrip";
-import TodoPanel from "./TodoPanel";
-import type { QueuedMsg, SlipMsg, StatusBody, StopBody, WithdrawBody } from "../../src/wire.ts";
+import TopBar from "./components/TopBar.tsx";
+import Work from "./components/Work.tsx";
+import StatusLine from "./components/StatusLine.tsx";
+import TeamStrip from "./components/TeamStrip.tsx";
+import TodoPanel from "./components/TodoPanel.tsx";
+import type {
+  QueuedMsg,
+  SlipMsg,
+  StatusBody,
+  StopBody,
+  WithdrawBody,
+} from "../../src/core/wire.ts";
 import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
 import { useFeed } from "./useFeed";
-import "./dock.css";
+import "./styles/dock.css";
 
 const Office = lazy(() => import("./office/Office")); // three.js loads as its own chunk, after the page
 

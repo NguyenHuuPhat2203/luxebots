@@ -6,7 +6,7 @@ Sơ đồ: [runtime](../diagrams/runtime.html), [state-on-disk](../diagrams/stat
 
 ## Chế độ server công ty, bước 1
 
-(2026-11-12, spec `docs/plans/2026-11-12-company-server.md`; `users.ts`, `cli.ts` (`compose`), `ui/{server,projects,http}.ts`, `ui/editor_tools.ts`, `brain.ts`):
+(2026-11-12; `core/users.ts`, `cli.ts` (`compose`), `ui/{server,projects,http}.ts`, `ui/editor/tools.ts`, `brains/brain.ts`):
 `luxebots serve [--port]` chạy cho nhiều người, vẫn nghe `127.0.0.1` (đứng sau reverse proxy).
 Bản cá nhân `luxebots` không đổi hành vi.
 

@@ -98,7 +98,7 @@
         <rect x="552" y="70" width="48" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="576" y="79" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ABSTRACT</text>
         <text x="772" y="96" fill="#2d3142" font-size="12" font-weight="600" font-style="italic" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Brain</text>
-        <text x="772" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brain.ts</text>
+        <text x="772" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/brain.ts</text>
         <line x1="544" y1="116" x2="1000" y2="116" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="552" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?): Promise&lt;BrainResult&gt;</text>
 
@@ -108,7 +108,7 @@
         <rect x="40" y="70" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="64" y="79" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ABSTRACT</text>
         <text x="152" y="96" fill="#2d3142" font-size="12" font-weight="600" font-style="italic" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Agent</text>
-        <text x="152" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agents.ts</text>
+        <text x="152" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">agents/agents.ts</text>
         <line x1="32" y1="116" x2="272" y2="116" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="40" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- brain: Brain</text>
         <text x="40" y="146" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- sessions: SessionStore</text>
@@ -121,7 +121,7 @@
         <rect x="40" y="278" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="64" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ABSTRACT</text>
         <text x="152" y="304" fill="#2d3142" font-size="12" font-weight="600" font-style="italic" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SessionStore</text>
-        <text x="152" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sessions.ts</text>
+        <text x="152" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/sessions.ts</text>
         <line x1="32" y1="324" x2="272" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="40" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ get(channel, who): string | null</text>
         <text x="40" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ set(channel, who, session_id)</text>
@@ -138,7 +138,7 @@
         <rect x="312" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="326" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SDK</text>
         <text x="408" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ClaudeBrain</text>
-        <text x="408" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude.ts</text>
+        <text x="408" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/claude.ts</text>
         <line x1="304" y1="324" x2="512" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="312" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- ledger: Ledger</text>
         <text x="312" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- denied: readonly string[]</text>
@@ -153,7 +153,7 @@
         <rect x="552" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="566" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLI</text>
         <text x="648" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">CodexBrain</text>
-        <text x="648" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">codex.ts · codex exec</text>
+        <text x="648" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/codex.ts · codex exec</text>
         <line x1="544" y1="324" x2="752" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="552" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- command: string[]</text>
         <line x1="544" y1="348" x2="752" y2="348" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
@@ -165,7 +165,7 @@
         <rect x="792" y="278" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="812" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ROUTER</text>
         <text x="888" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">WithCodex</text>
-        <text x="888" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">codex.ts · isCodex(model)</text>
+        <text x="888" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/codex.ts · isCodex(model)</text>
         <line x1="784" y1="324" x2="992" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="792" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- main: Brain</text>
         <text x="792" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- codex: Brain | null</text>
@@ -178,7 +178,7 @@
         <rect x="1032" y="278" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="1048" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TEST</text>
         <text x="1128" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">FakeBrain</text>
-        <text x="1128" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brain.ts</text>
+        <text x="1128" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/brain.ts</text>
         <line x1="1024" y1="324" x2="1232" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="1032" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- results: BrainResult[]</text>
         <text x="1032" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ requests: BrainRequest[]</text>

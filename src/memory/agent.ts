@@ -3,7 +3,7 @@
  * is handed before it starts. Never the run's own feature in a brief, and never what waits for
  * a gate.
  */
-import { ValueError } from "../compat.ts";
+import { ValueError } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
 import {

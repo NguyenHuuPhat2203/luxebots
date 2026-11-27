@@ -1,7 +1,8 @@
 /** /inbox and /routine: what runs unasked. Null on a company server. */
-import type { Inbox } from "../../inbox.ts";
-import type { Routines } from "../../routines.ts";
-import { chatSource } from "../../uilog.ts";
+
+import { chatSource } from "../../core/uilog.ts";
+import type { Inbox } from "../../mail/inbox.ts";
+import type { Routines } from "../../reports/routines.ts";
 import { type Call, type Part, unavailableCommands, words } from "./part.ts";
 
 /**

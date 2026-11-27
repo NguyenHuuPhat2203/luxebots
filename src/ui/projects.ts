@@ -1,10 +1,10 @@
 /** The projects of one process: which are built, which one each user's web UI shows. */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import type { Brain } from "../brain.ts";
-import { errorText, isDir, isFile, resolveReal } from "../compat.ts";
-import { projectDir, projectsOf, userProjectDir } from "../home.ts";
-import { REPO_HEADER } from "../wire.ts";
+import type { Brain } from "../brains/brain.ts";
+import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
+import { REPO_HEADER } from "../core/wire.ts";
+import { errorText, isDir, isFile, resolveReal } from "../std/compat.ts";
 import { BadRequest, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
 

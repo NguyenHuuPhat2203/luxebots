@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { Background } from "../src/background.ts";
-import { home, memoryDir, memoryFiles, projectDir, slug } from "../src/home.ts";
-import { Settings } from "../src/settings.ts";
-import { LOCAL, Users } from "../src/users.ts";
-import { tmpDir, withEnv } from "./helpers.ts";
+import {
+  home,
+  memoryDir,
+  memoryFiles,
+  projectDir,
+  projectsOf,
+  removeMemoryFile,
+  slug,
+  userProjectDir,
+} from "../src/core/home.ts";
+import { Settings } from "../src/core/settings.ts";
+import { LOCAL, Users } from "../src/core/users.ts";
+import { Background } from "../src/std/background.ts";
+import { Channels } from "../src/ui/project.ts";
+import { tmpDir, withEnv } from "./support/helpers.ts";
 
 test("test_slug_turns_a_path_into_one_folder_name", () => {
   assert.equal(slug("D:\\Work\\my-app\\workspaces"), "D-Work-my-app-workspaces");
@@ -94,4 +104,40 @@ test("test_memory_files_list_the_index_first_then_by_name", () => {
     memoryFiles(repo).map((f) => path.basename(f)),
     ["MEMORY.md", "Z.md", "a.MD", "b.md"],
   );
+});
+
+test("test_a_users_projects_live_under_the_one_home", () => {
+  assert.equal(projectsOf(""), path.join(home(), "projects"));
+  assert.equal(projectsOf("alice"), path.join(home(), "users", "alice", "projects"));
+  assert.equal(
+    userProjectDir("alice", "C:\\Users\\dev\\app"),
+    path.join(home(), "users", "alice", "projects", "C-Users-dev-app"),
+  );
+  assert.equal(userProjectDir("alice", ""), path.join(projectsOf("alice"), "web"));
+});
+
+test("test_removing_a_memory_file_says_bad_missing_or_deleted", () => {
+  const repo = tmpDir();
+  const file = path.join(memoryDir(repo), "notes.md");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, "x");
+  assert.equal(removeMemoryFile(repo, "../notes.md"), "bad");
+  assert.equal(removeMemoryFile(repo, "notes.txt"), "bad");
+  assert.equal(removeMemoryFile(repo, "other.md"), "missing");
+  assert.equal(existsSync(file), true);
+  assert.equal(removeMemoryFile(repo, "notes.md"), "deleted");
+  assert.equal(existsSync(file), false);
+  assert.equal(removeMemoryFile(repo, "notes.md"), "missing");
+});
+
+test("test_a_note_is_a_notify_the_bell_lists_with_its_time", async () => {
+  const channels = new Channels();
+  const q = channels.subscribe();
+  const before = Math.trunc(Date.now() / 1000);
+  channels.alert("routines", "report ready");
+  channels.notify("routines", "plain");
+  const note = (await q.get()) as { type: string; channel: string; text: string; at: number };
+  assert.deepEqual([note.type, note.channel, note.text], ["notify", "routines", "report ready"]);
+  assert.ok(note.at >= before && note.at <= before + 5);
+  assert.ok(!("at" in ((await q.get()) as object))); // an ordinary notify has none
 });

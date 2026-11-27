@@ -1,0 +1,163 @@
+/**
+ * The inbox's mailboxes: `MailboxConfig` is the settings of one, `Mailboxes` the registry of them: which
+ * there are (at most one of each kind, the mock alone), how each is signed in to and read from,
+ * and whose mail it is. `Mailboxes` holds the `mailboxes` object
+ * of inbox.json and changes it in place, because the inbox's config and its agent share it; it
+ * saves nothing and keeps no mail: the inbox does, for what `set` and `remove` say is forgotten.
+ *
+ * Token files, one per real mailbox, are <home>/outlook.token and <home>/gmail.token.
+ */
+import path from "node:path";
+import type { MailboxKind } from "../core/wire.ts";
+import { GoogleAuth, googleGet } from "./google.ts";
+import { GraphAuth, graphGet } from "./graph.ts";
+import type { OAuth } from "./oauth.ts";
+import { GmailSource, InboxError, type MailSource, MockSource, OutlookSource } from "./source.ts";
+
+/** The order of mailboxes everywhere: fetch, status, calendar. */
+export const KINDS: readonly MailboxKind[] = ["outlook", "gmail", "mock"];
+/** How a mailbox is named to the human and to the model. */
+export const LABEL: Record<MailboxKind, string> = {
+  outlook: "Outlook",
+  gmail: "Gmail",
+  mock: "mock",
+};
+
+/** The kinds that sign in to a service. */
+export type Real = "outlook" | "gmail";
+
+/**
+ * One mailbox as inbox.json keeps it: Outlook uses `client_id` and `tenant_id`, Gmail `client_id`
+ * and `client_secret`, the mock only `owner`. `owner`: the address that signed in; whether a mail
+ * is theirs to answer.
+ */
+export interface MailboxConfig {
+  client_id: string;
+  tenant_id: string;
+  client_secret: string;
+  owner: string;
+}
+
+/** Builds the owner's sign-in to a mailbox over its token file. */
+export type SignIn = (kind: Real, file: string, config: MailboxConfig) => OAuth;
+
+function signInTo(kind: Real, file: string, config: MailboxConfig): OAuth {
+  return kind === "outlook"
+    ? new GraphAuth(file, config.client_id, config.tenant_id)
+    : new GoogleAuth(file, config.client_id, config.client_secret);
+}
+
+export class Mailboxes {
+  private readonly configs: Partial<Record<MailboxKind, MailboxConfig>>;
+  private readonly root: string;
+  private readonly sources: Partial<Record<MailboxKind, MailSource>>;
+  private readonly makeAuth: SignIn;
+  /** each real mailbox's sign-in, kept: each use of it unseals the token file */
+  private readonly auths: Partial<Record<MailboxKind, OAuth>> = {};
+
+  /** `configs`: the object of inbox.json, never replaced. `sources`, `makeAuth`: tests replace them. */
+  constructor(
+    configs: Partial<Record<MailboxKind, MailboxConfig>>,
+    root: string,
+    sources: Partial<Record<MailboxKind, MailSource>> = {},
+    makeAuth: SignIn = signInTo,
+  ) {
+    this.configs = configs;
+    this.root = root;
+    this.sources = sources;
+    this.makeAuth = makeAuth;
+    for (const kind of this.kinds()) this.dial(kind);
+  }
+
+  /** The kinds set up, in the order of `KINDS`. */
+  kinds(): MailboxKind[] {
+    return KINDS.filter((k) => this.configs[k]);
+  }
+
+  /** More than one mailbox: the mails and meetings name theirs. */
+  many(): boolean {
+    return this.kinds().length > 1;
+  }
+
+  /** The real mailboxes set up. */
+  real(): Real[] {
+    return this.kinds().filter((k): k is Real => k !== "mock");
+  }
+
+  has(kind: MailboxKind): boolean {
+    return Boolean(this.configs[kind]);
+  }
+
+  owner(kind: MailboxKind): string {
+    return this.configs[kind]?.owner ?? "";
+  }
+
+  /** Whose mail it is, as the model reads it: one address, or each with its mailbox. */
+  owners(): string {
+    const kinds = this.kinds();
+    if (kinds.length === 1) return this.owner(kinds[0] as MailboxKind) || "unknown";
+    const known = kinds.filter((k) => this.owner(k));
+    return known.map((k) => `${this.owner(k)} (${LABEL[k]})`).join(", ") || "unknown";
+  }
+
+  private dial(kind: MailboxKind): void {
+    const config = this.configs[kind];
+    if (config && kind !== "mock") {
+      this.auths[kind] = this.makeAuth(kind, path.join(this.root, `${kind}.token`), config);
+    }
+  }
+
+  /** What a configured mailbox is read from. */
+  source(kind: MailboxKind): MailSource {
+    const given = this.sources[kind];
+    if (given) return given;
+    if (kind === "mock") return new MockSource(path.join(this.root, "inbox-mock"));
+    const auth = this.auths[kind];
+    if (!auth) throw new InboxError(`no ${LABEL[kind]} mailbox`);
+    return kind === "outlook"
+      ? new OutlookSource(async (url) => graphGet(url, await auth.token()))
+      : new GmailSource(async (url) => googleGet(url, await auth.token()));
+  }
+
+  private drop(kind: MailboxKind): void {
+    this.auths[kind]?.retire(); // its token is not for the next one
+    delete this.auths[kind];
+    delete this.configs[kind];
+  }
+
+  /**
+   * Sets or replaces a mailbox. The mock stands alone: it takes the real ones away, and they
+   * take it. Returns the kinds whose mail and cursor the caller forgets.
+   */
+  set(kind: MailboxKind, config: MailboxConfig): MailboxKind[] {
+    const gone: MailboxKind[] = [
+      kind,
+      ...(kind === "mock" ? (["outlook", "gmail"] as const) : ["mock" as const]),
+    ];
+    for (const k of gone) this.drop(k);
+    this.configs[kind] = config;
+    this.dial(kind);
+    return gone;
+  }
+
+  /** Removes a mailbox and its sign-in. Returns the kinds whose mail the caller forgets. */
+  remove(kind: MailboxKind): MailboxKind[] {
+    this.drop(kind);
+    return [kind];
+  }
+
+  /**
+   * Signs in to a real mailbox (the browser opens): who signed in, and with which provider.
+   * null: the mailbox was replaced or removed while the owner was in the browser, and nothing
+   * is kept.
+   */
+  async signIn(kind: Real): Promise<{ who: string; provider: string } | null> {
+    const auth = this.auths[kind];
+    const config = this.configs[kind];
+    if (!auth || !config) throw new InboxError(`no ${LABEL[kind]} mailbox`);
+    const who = await auth.login();
+    if (auth !== this.auths[kind]) return null;
+    config.owner = who;
+    return { who, provider: auth.provider };
+  }
+}

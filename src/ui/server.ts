@@ -1,8 +1,8 @@
 /** The HTTP server: the routes of the web UI and the editor endpoint, and what runs unasked (the lifespan). */
 import type { RequestListener } from "node:http";
-import { isAbort, sleep } from "../aio.ts";
-import type { Users } from "../users.ts";
-import type { EditorEndpoint } from "./editor_chat.ts";
+import type { Users } from "../core/users.ts";
+import { isAbort, sleep } from "../std/aio.ts";
+import type { EditorEndpoint } from "./editor/chat.ts";
 import { authed, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { changeRoutes } from "./routes/changes.ts";

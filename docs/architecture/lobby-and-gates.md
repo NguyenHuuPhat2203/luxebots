@@ -31,8 +31,8 @@ Trong chat VS Code mỗi agent của feature chỉ còn `` `[/] role fid` `` và
 (2026-11-11):
 
 - web: phiếu ở đầu pane Chat là danh sách 2 mục Approve / Reject (chuột, hoặc ↑↓ + Enter; Reject mở ô "cần sửa gì", Esc lùi), giữ details và sửa spec/plan; palette có `/approve`, `/reject` mở danh sách feature đang chờ.
-- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`slipQuestion` của `ui/editor_picker.ts`: các câu hỏi mở của spec nếu có, đọc qua `SpecData` của `wire.ts`, rồi Approve/Reject với `allowFreeformInput: false`)
-  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.slips` → `answerSlips`/`answerSlip`, đọc bằng `asPicked`/`answered` cũng của `editor_picker.ts`: câu trả lời hỏng hay thiếu `selected`/`freeText` thì phiếu còn chờ). Tiêu đề ô "cần sửa gì" của một cổng là `<feature> · <gate>[:<task>] · what to change`.
+- VS Code Agent mode: khi Copilot mời tool `vscode_askQuestions`, phiếu cổng được gửi ra như một lời gọi tool đó (`slipQuestion` của `ui/editor/picker.ts`: các câu hỏi mở của spec nếu có, đọc qua `SpecData` của `core/wire.ts`, rồi Approve/Reject với `allowFreeformInput: false`)
+  và VS Code hiện hộp chọn của chính nó; kết quả quay về theo `tool_call_id` (`EditorTurn.slips` → `answerSlips`/`answerSlip`, đọc bằng `asPicked`/`answered` cũng của `ui/editor/picker.ts`: câu trả lời hỏng hay thiếu `selected`/`freeText` thì phiếu còn chờ). Tiêu đề ô "cần sửa gì" của một cổng là `<feature> · <gate>[:<task>] · what to change`.
 - Approve duyệt ngay.
 - Reject gửi thêm một hộp chỉ có ô nhập "cần sửa gì" (`ask["rejecting"]`, giống web): có chữ thì reject kèm lý do đó, bỏ qua thì quay lại Approve/Reject như Esc trên web.
 - Chỉ một lựa chọn được bấm mới duyệt; bỏ qua (hoặc auto-reply/Autopilot, chỉ trả free text) thì cổng vẫn chờ và chat nhắc lệnh.
@@ -74,7 +74,7 @@ không lớp nào suy trạng thái từ câu chữ.
 
 ## Tin gõ từ chat web: gửi, follow-up, Stop
 
-(2026-11-24; `src/ui/routes/chat.ts`, `src/queue.ts`, `wire.ts` `QueueView`/`QueuedMsg`/`StopBody`; test `tests/chat_ui.server.test.ts`, `tests/queue.test.ts`.)
+(2026-11-24; `src/ui/routes/chat.ts`, `src/chat/queue.ts`, `core/wire.ts` `QueueView`/`QueuedMsg`/`StopBody`; test `tests/chat_ui.test.ts`, `tests/queue.test.ts`.)
 
 | Route | Làm gì |
 |---|---|
@@ -91,7 +91,7 @@ không lớp nào suy trạng thái từ câu chữ.
 
 ## Phiếu chung (ask)
 
-(2026-11-23; `wire.ts` `SlipKind`/`SlipMsg`, `Humans.slip/settle`, `ui/slips.ts`, `ui/routes/slips.ts`, `Lobby.slips/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/slips.test.ts`.)
+(2026-11-23; `core/wire.ts` `SlipKind`/`SlipMsg`, `Humans.slip/settle`, `ui/slips.ts`, `ui/routes/slips.ts`, `Lobby.slips/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/slips.test.ts`.)
 
 Một phiếu là `(kênh, key)`: kênh (`channel`) là feature id hoặc chat id, `key` là thứ câu trả lời nhắm tới, duy nhất trong kênh và luôn mở đầu bằng kind của nó. Phiếu không còn gắn với feature (`feature_id` chỉ còn chỉ một feature thật).
 
@@ -152,4 +152,4 @@ Server đẩy `{"type":"reset","channel"}` để UI bỏ transcript cache.
 - Mảng nhận null thì mọi lệnh của nó trả `unavailable(lệnh)` ("… is not available in this app": app dựng không có phần đó, kể cả app riêng của chat terminal).
 - Mỗi lần gọi mang `Call = { chat, kit, admin, via, say?, signal? }`: `via` là `"web"`, `"editor"` hay `"app"` (nơi gõ lệnh); `say` trả lời ở nơi khác chat (các tab Settings thu câu trả lời); `signal` làm lệnh nhờ developer một lượt (`/learn`, `/retro apply`, và `/steer` khi không có lượt nào nhận tin) đợi lượt đó và dừng nó khi bị huỷ (`develop(chat, text, kit, signal?)` và `steering(…)` của `buildProject`, cùng dùng `watch`). `steer(p, chat, text)` của `ui/project.ts` trả `{told: true}` (tin đã vào lượt đang chạy) hoặc `{told: false, turn}` (handle của lượt nó mở), và khi mở lượt thì chạy lại hàng đợi follow-up đang dừng, nên `/steer` làm đúng như tin gõ ở web. Chat app không qua `Commands` cho `/steer <text>` và cho tin thường: `ChatBridge.slash`/`speak` gọi `steer()` (tin có ảnh cũng vào lượt đang chạy như chữ), nên `out.turn` được đặt và Stop thấy lượt đó.
 - `Commands.run` giữ chính sách chung ở một chỗ: `/logout` và lệnh của app bị từ chối khi `via` là `"app"` và tin gõ trong chat của một app (`appBarred(lệnh, tên các app)` của `ui/commands/table.ts`; bí mật là luật khác, `secretRefusal(tin, via)`, mỗi đường vào hỏi lấy), `ADMIN` cho admin, lệnh lạ in `HELP`, và khối bắt lỗi ("`<lệnh> failed: …`"). Một lệnh chỉ có trong một mảng (trùng thì `Commands` ném lỗi lúc dựng).
-- `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `secretRefusal`, `appBarred`. Test `tests/commands.clean.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng; nó cũng kiểm câu trả lời của `/settings` (vai lạ, effort sai, codex chỉ đọc), `/new`, `/compact`, `/delete`, `/agents copy` và `/memory` theo việc có đồ thị và repo hay không.
+- `ui/commands/table.ts` vẫn là bảng duy nhất sau `/help` và palette: `COMMANDS`, `HELP`, `APP_ARGS`, `appRows`, `ADMIN`, `secretRefusal`, `appBarred`. Test `tests/commands.test.ts` giữ hai chiều: hợp khoá của mọi mảng phủ đủ mọi tên của `COMMANDS` và không có tên nào ngoài bảng; nó cũng kiểm câu trả lời của `/settings` (vai lạ, effort sai, codex chỉ đọc), `/new`, `/compact`, `/delete`, `/agents copy` và `/memory` theo việc có đồ thị và repo hay không.

@@ -1,13 +1,13 @@
 /** Steering as omp does it, server side: a steer goes into the running turn, a follow-up waits for it, and the web UI hears when the developer has read a steer. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abortable, Event } from "../src/aio.ts";
-import { FakeBrain } from "../src/brain.ts";
-import { type BrainRequest, INSTRUCTION, newBrainResult, type Steer } from "../src/domain.ts";
-import { IT } from "../src/roster.ts";
-import type { ChannelMsg } from "../src/wire.ts";
-import { personalApp, startServer, tmpDir } from "./helpers.ts";
-import { CHAT } from "./writer.ts";
+import { IT } from "../src/agents/roster.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { type BrainRequest, INSTRUCTION, newBrainResult, type Steer } from "../src/core/domain.ts";
+import type { ChannelMsg } from "../src/core/wire.ts";
+import { abortable, Event } from "../src/std/aio.ts";
+import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { CHAT } from "./support/writer.ts";
 
 const ROUTE = {
   department: IT,

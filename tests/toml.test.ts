@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ValueError } from "../src/compat.ts";
-import { parseToml } from "../src/toml.ts";
+import { ValueError } from "../src/std/compat.ts";
+import { parseToml } from "../src/std/toml.ts";
 
 test("test_toml_reads_everything_the_checks_file_uses", () => {
   const text = `# a comment

@@ -4,11 +4,11 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { CanUseTool, Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { AgentError, DeveloperAgent } from "../src/agents.ts";
-import { sleep } from "../src/aio.ts";
-import { Approvals } from "../src/approvals.ts";
-import { FakeBrain } from "../src/brain.ts";
-import { ClaudeBrain, MCP_PREFIX, type QueryFn } from "../src/claude.ts";
+import { AgentError, DeveloperAgent } from "../src/agents/agents.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { ClaudeBrain, MCP_PREFIX, type QueryFn } from "../src/brains/claude.ts";
+import { InMemorySessionStore } from "../src/brains/sessions.ts";
+import { Approvals } from "../src/chat/approvals.ts";
 import {
   APPROVALS,
   type Approval,
@@ -20,11 +20,11 @@ import {
   newHarnessTool,
   type Trace,
   tierOf,
-} from "../src/domain.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
-import { Settings } from "../src/settings.ts";
-import type { ToolData } from "../src/wire.ts";
-import { tmpDir } from "./helpers.ts";
+} from "../src/core/domain.ts";
+import { Settings } from "../src/core/settings.ts";
+import type { ToolData } from "../src/core/wire.ts";
+import { sleep } from "../src/std/aio.ts";
+import { tmpDir } from "./support/helpers.ts";
 
 const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent"];
 

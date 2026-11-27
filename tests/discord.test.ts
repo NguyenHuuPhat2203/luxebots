@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { syncBuiltinESMExports } from "node:module";
 import { mock, test } from "node:test";
-import { OSError, pieces } from "../src/compat.ts";
-import { Gateway, type GatewayTiming, LIMIT, Rest, type WebSocketLike } from "../src/discord.ts";
+import {
+  Gateway,
+  type GatewayTiming,
+  LIMIT,
+  Rest,
+  type WebSocketLike,
+} from "../src/integrations/discord.ts";
+import { OSError, pieces } from "../src/std/compat.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 

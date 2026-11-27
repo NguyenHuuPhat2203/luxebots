@@ -1,5 +1,5 @@
-// What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/web_changes.test.ts).
-import type { SlipMsg, ChangeBody, ChannelMsg } from "../../src/wire.ts";
+// What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/web/changes.test.ts).
+import type { SlipMsg, ChangeBody, ChannelMsg } from "../../src/core/wire.ts";
 
 /** The open change of a chat, as `GET /api/changes` gives it. */
 export type Change = NonNullable<ChangeBody["change"]>;

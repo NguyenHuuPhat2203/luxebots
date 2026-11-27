@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { OSError } from "../src/compat.ts";
-import { GoogleAuth, GoogleError, googleGet } from "../src/google.ts";
-import { tmpDir } from "./helpers.ts";
+import { GoogleAuth, GoogleError, googleGet } from "../src/mail/google.ts";
+import { OSError } from "../src/std/compat.ts";
+import { tmpDir } from "./support/helpers.ts";
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const CAL_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";

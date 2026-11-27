@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Json } from "../src/compat.ts";
-import { GoogleError } from "../src/google.ts";
-import { GmailSource, utc } from "../src/mail_source.ts";
+import { GoogleError } from "../src/mail/google.ts";
+import { GmailSource, utc } from "../src/mail/source.ts";
+import type { Json } from "../src/std/compat.ts";
 
 const NOW = new Date("2026-11-24T10:00:00Z");
 const b64 = (s: string | Buffer) => Buffer.from(s).toString("base64url");

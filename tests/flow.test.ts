@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fnmatch, HoldRules } from "../src/flow.ts";
+import { fnmatch, HoldRules } from "../src/core/flow.ts";
 
 test("test_a_bracket_set_in_a_change_gate_path_works_as_in_fnmatch_a_leading_bracket_included", () => {
   const held = (pattern: string, file: string) =>

@@ -38,7 +38,7 @@ Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D 
 
 Office nhận **SSE thô** (`App.subscribe`), không phải transcript đã merge (tool_use thay dòng live tại chỗ nên không xuất hiện qua `msgs`).
 
-Check: `tests/web_director.test.ts` (`node:test`, chạy trong `npm test`; `director.ts` dùng `TERMINAL`, `subagentDone`, `agentName`, `web/src/feed.ts` và `fmtDur` của `web/src/blocks.ts`, nên quy tắc "subagent đã xong" và cách ghi thời lượng chỉ có một bản). `npm run build` trong `web/` kiểm kiểu phần còn lại.
+Check: `tests/web/director.test.ts` (`node:test`, chạy trong `npm test`; `director.ts` dùng `TERMINAL`, `subagentDone`, `agentName`, `web/src/feed.ts` và `fmtDur` của `web/src/blocks.ts`, nên quy tắc "subagent đã xong" và cách ghi thời lượng chỉ có một bản). `npm run build` trong `web/` kiểm kiểu phần còn lại.
 
 Đã chạy thật 2026-11-17 (trình duyệt, cue giả lập qua `Director`): lead ra kệ lấy sách → về đọc; SE/QA gõ laptop sáng; subagent vào cửa, xếp hàng trước bàn, `+N` khi quá 4; BA và tech-lead cầm giấy ra bàn họp mỗi người một chỗ; theme tối; quota đỏ; reduced motion nhảy thẳng tới chỗ. Cảnh thành phố (2026-11-23) xem bằng trình duyệt qua một trang chỉ dựng `Stage`, ban ngày và chạng vạng, góc mặc định và góc xoay rộng; khoảng 338 nghìn tam giác mỗi khung (cả lượt đổ bóng; bản vườn cũ khoảng 390 nghìn).
 

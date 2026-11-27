@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ChannelMsg, RateLimit } from "../../src/wire.ts";
+import type { ChannelMsg, RateLimit } from "../../src/core/wire.ts";
 import { call, post } from "./api.ts";
 
 /** The raw event feed of the stream: every message as it came; returns the stop. */

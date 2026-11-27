@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { BrainError, FakeBrain } from "../src/brains/brain.ts";
+import { traceMessage } from "../src/brains/claude.ts";
+import { InMemorySessionStore } from "../src/brains/sessions.ts";
+import { Lobby } from "../src/chat/lobby.ts";
+import {
+  type BrainRequest,
+  type BrainResult,
+  newBrainResult,
+  newTraceEvent,
+  type Trace,
+  type TraceEvent,
+} from "../src/core/domain.ts";
+import { UiLog } from "../src/core/uilog.ts";
+import { FakeHumans } from "../src/orchestrator/ports.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
+import { searchFiles } from "../src/repo/repo.ts";
+import { Event } from "../src/std/aio.ts";
+import { LIVE } from "../src/ui/lines.ts";
+import { Channels } from "../src/ui/project.ts";
+import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
+type Json = Record<string, any>;
+
+const ROUTE = {
+  department: "it-department",
+  model: "sonnet",
+  effort: "medium",
+  flow: "none",
+  feature_id: "",
+  approved: false,
+  reason: "",
+};
+
+/** The router gets a route, the developer a text; a developer asked "hang" never answers until aborted. */
+class Hanging extends FakeBrain {
+  began = new Event();
+
+  override async run(
+    request: BrainRequest,
+    _trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    this.requests.push(request);
+    if (!request.claude_code) {
+      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    }
+    if (request.instruction === "boom") throw new BrainError("provider down");
+    if (request.instruction === "hang") {
+      const hung = Promise.withResolvers<never>();
+      signal?.addEventListener("abort", () => hung.reject(signal.reason));
+      this.began.set();
+      return hung.promise;
+    }
+    return newBrainResult({ session_id: "s-dev", text: "done" });
+  }
+}
+
+type Turns = [string, boolean, string | undefined][];
+
+function lobbyOf(brain: Hanging, human = new FakeHumans()) {
+  const turns: Turns = [];
+  const sessions = new InMemorySessionStore();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+    ...lobbyDeps(),
+    onTurn: (chat, running, ended) => turns.push([chat, running, ended]),
+  });
+  return { lobby, turns, orch };
+}
+
+test("test_onTurn_tells_a_start_and_an_end_and_two_turns_in_line_make_one_pair", async () => {
+  const { lobby, turns } = lobbyOf(new Hanging());
+  assert.equal(lobby.running("c:1"), false);
+  const a = lobby.say("a", { chat: "c:1" });
+  const b = lobby.say("b", { chat: "c:1" });
+  assert.equal(lobby.running("c:1"), true);
+  assert.deepEqual(turns, [["c:1", true, undefined]]);
+  await Promise.all([a.promise, b.promise]);
+  assert.deepEqual(turns, [
+    ["c:1", true, undefined],
+    ["c:1", false, "done"],
+  ]);
+  assert.equal(lobby.running("c:1"), false);
+  await lobby.develop("again", { chat: "c:1" }).promise; // develop is tracked too
+  assert.equal(turns.length, 4);
+});
+
+test("test_stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
+  const brain = new Hanging();
+  const human = new FakeHumans();
+  const { lobby, turns } = lobbyOf(brain, human);
+  assert.equal(lobby.stop("c:1"), false); // nothing to stop
+  const first = lobby.say("hang", { chat: "c:1" });
+  await brain.began.wait();
+  const queued = lobby.say("never", { chat: "c:1" });
+  assert.equal(lobby.stop("c:1"), true);
+  await assert.rejects(first.promise, { name: "AbortError" });
+  await assert.rejects(queued.promise, { name: "AbortError" });
+  assert.deepEqual(turns, [
+    ["c:1", true, undefined],
+    ["c:1", false, "stopped"],
+  ]);
+  assert.deepEqual(
+    human.notices.filter(([c, t]) => c === "c:1" && t === "stopped"),
+    [["c:1", "stopped"]], // one Stop, one line
+  );
+  assert.ok(!brain.requests.some((r) => r.instruction === "never"));
+  assert.equal(lobby.stop("c:1"), false);
+
+  // stopped while still waiting behind a turn that goes on: the last one to end says how
+  const brain2 = new Hanging();
+  const two = lobbyOf(brain2);
+  const run = two.lobby.say("hang", { chat: "c:2" });
+  await brain2.began.wait();
+  const waiting = two.lobby.say("w", { chat: "c:2" });
+  waiting.abort();
+  await assert.rejects(waiting.promise, { name: "AbortError" });
+  assert.deepEqual(two.turns, [["c:2", true, undefined]]); // one is still running
+  run.abort();
+  await assert.rejects(run.promise, { name: "AbortError" });
+  assert.deepEqual(two.turns.at(-1), ["c:2", false, "stopped"]);
+});
+
+test("test_a_turn_whose_provider_fails_ends_failed_and_the_chat_hears_the_error", async () => {
+  const human = new FakeHumans();
+  const { lobby, turns } = lobbyOf(new Hanging(), human);
+  await lobby.say("boom", { chat: "c:1" }).promise; // the handle still resolves
+  assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
+  assert.ok(human.notices.some(([c, t]) => c === "c:1" && t.includes("provider down")));
+  await lobby.say("fine", { chat: "c:1" }).promise;
+  assert.deepEqual(turns.at(-1), ["c:1", false, "done"]); // the failure does not leak on
+});
+
+test("test_the_worst_end_of_the_turns_in_line_is_what_the_chat_is_told", async () => {
+  const brain = new Hanging();
+  const { lobby, turns } = lobbyOf(brain);
+  const bad = lobby.say("boom", { chat: "c:1" });
+  const hung = lobby.say("hang", { chat: "c:1" });
+  await brain.began.wait();
+  await bad.promise;
+  hung.abort();
+  await assert.rejects(hung.promise, { name: "AbortError" });
+  assert.deepEqual(turns, [
+    ["c:1", true, undefined],
+    ["c:1", false, "failed"], // failed, not the stopped that came last
+  ]);
+});
+
+test("test_a_turn_message_is_live_so_no_log_keeps_it_and_a_trace_carries_at", () => {
+  assert.ok(LIVE.includes("turn"));
+  const log = new UiLog();
+  const channels = new Channels(log);
+  const q = channels.subscribe();
+  channels.turn("web:1", true);
+  channels.turn("web:1", false, "done");
+  channels.trace("web:1", "software-engineer", newTraceEvent({ kind: "text", text: "hi" }));
+  assert.deepEqual(
+    log.load("web:1").map((m) => m.type),
+    ["trace"],
+  );
+  const seen = [q.get(), q.get(), q.get()];
+  return Promise.all(seen).then(([a, b, c]) => {
+    assert.deepEqual(a, { type: "turn", channel: "web:1", running: true });
+    assert.deepEqual(b, { type: "turn", channel: "web:1", running: false, ended: "done" });
+    assert.ok(c.type === "trace" && typeof c.at === "number" && c.at > 1_700_000_000);
+  });
+});
+
+test("test_the_context_window_is_the_largest_of_the_results_modelUsage", () => {
+  const result = (extra: Record<string, unknown>) =>
+    ({
+      type: "result",
+      subtype: "success",
+      duration_ms: 1,
+      duration_api_ms: 1,
+      is_error: false,
+      num_turns: 1,
+      session_id: "s1",
+      result: "ok",
+      total_cost_usd: 0,
+      usage: {
+        input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+        output_tokens: 0,
+      },
+      ...extra,
+    }) as unknown as SDKMessage;
+  const run = (m: SDKMessage): TraceEvent | undefined => {
+    const out: TraceEvent[] = [];
+    traceMessage(m, (e) => out.push(e));
+    return out.find((e) => e.kind === "result");
+  };
+  const modelUsage = { haiku: { contextWindow: 200_000 }, opus: { contextWindow: 1_000_000 } };
+  const input = (m: SDKMessage): Json => (run(m)?.input ?? {}) as Json;
+  assert.equal(input(result({ modelUsage })).context_window, 1_000_000);
+  assert.ok(!("context_window" in input(result({})))); // none reported: none set
+});
+
+function git(repo: string, ...args: string[]): void {
+  execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+}
+
+test("test_files_filters_by_letters_in_order_puts_file_name_hits_first_and_stops_at_30", async () => {
+  const repo = tmpDir();
+  git(repo, "init", "-q");
+  const put = (rel: string): void => {
+    mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    writeFileSync(path.join(repo, rel), "x");
+  };
+  for (const f of ["src/lobby.ts", "src/Other.ts", "lib/obby/readme.md", "docs/notes.md"]) put(f);
+  put("ignored.log");
+  writeFileSync(path.join(repo, ".gitignore"), "*.log\n");
+  git(repo, "add", "src/lobby.ts"); // tracked; the rest is untracked but listed
+  assert.deepEqual(await searchFiles(repo, "LOBBY"), ["src/lobby.ts", "lib/obby/readme.md"]);
+  assert.deepEqual(await searchFiles(repo, "lby"), ["lib/obby/readme.md", "src/lobby.ts"]); // neither name holds it: path order
+  assert.deepEqual(await searchFiles(repo, "nothing-like-this"), []);
+  assert.ok(!(await searchFiles(repo, "")).includes("ignored.log"));
+  for (let n = 0; n < 40; n++) put(`many/f${String(n).padStart(2, "0")}.txt`);
+  assert.equal((await searchFiles(repo, "f")).length, 30);
+  assert.deepEqual(await searchFiles(tmpDir(), "a"), []); // not a git repo
+});
+
+const PNG = { media_type: "image/png", data: Buffer.from("png bytes").toString("base64") };
+
+async function served(brain: Hanging) {
+  const dir = tmpDir();
+  const { app, project } = personalApp(dir, brain, { auth: new FakeAuth() });
+  const server = await startServer(app);
+  const post = (route: string, body: unknown) =>
+    fetch(server.url + route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  return { server, project, post, get: (route: string) => fetch(server.url + route) };
+}
+
+test("test_the_web_stop_route_and_the_running_flag_of_the_chat_list", async () => {
+  const brain = new Hanging();
+  const { server, project, post, get } = await served(brain);
+  try {
+    assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
+      stopped: false,
+      back: [],
+      follow_ups: [],
+    });
+    await post("/api/lobby", { text: "hang", chat: "web:1" });
+    await brain.began.wait();
+    const row = async () =>
+      ((await (await get("/api/chats")).json()) as Json[]).find((c) => c.id === "web:1");
+    assert.equal((await row())?.running, true);
+    assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
+      stopped: true,
+      back: [],
+      follow_ups: [],
+    });
+    await project.orch.waitIdle();
+    assert.equal((await row())?.running, false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_images_are_checked_at_the_server_and_a_message_with_one_steers_like_any_other", async () => {
+  const brain = new Hanging();
+  const { server, project, post, get } = await served(brain);
+  try {
+    const status = async (body: Json) => (await post("/api/lobby", body)).status;
+    const chat = "web:1";
+    assert.equal(await status({ text: "x", chat, images: [PNG, PNG, PNG, PNG, PNG] }), 400);
+    assert.equal(
+      await status({ text: "x", chat, images: [{ ...PNG, media_type: "image/bmp" }] }),
+      400,
+    );
+    assert.equal(
+      await status({ text: "x", chat, images: [{ media_type: "image/png", data: 5 }] }),
+      400,
+    );
+    assert.equal(await status({ text: "x", chat, images: "no" }), 400);
+    assert.equal(await status({ text: "/help", chat, images: [PNG] }), 400); // a command takes none
+    const big = { ...PNG, data: Buffer.alloc(5 * 1024 * 1024 + 1).toString("base64") };
+    assert.equal(await status({ text: "x", chat, images: [big] }), 413);
+    assert.equal(brain.requests.length, 0); // none of them reached an agent
+
+    // the developer is at work: an image steers like text; a follow-up waits in the queue
+    assert.equal(await status({ text: "hang", chat }), 200);
+    await brain.began.wait();
+    assert.equal(await status({ text: "look", chat, images: [PNG, PNG, PNG, PNG] }), 200);
+    assert.equal(await status({ text: "later", chat, images: [PNG], kind: "follow_up" }), 200);
+    const human = ((await (await get(`/api/log?channel=${chat}`)).json()) as Json[]).filter(
+      (m) => m.type === "human",
+    );
+    const said = (text: string) => human.find((m) => m.text === text);
+    assert.equal(said("look")?.told, true);
+    assert.equal(said("look")?.images, 4); // the bubble shows how many came with the text
+    assert.equal(said("later"), undefined); // the server writes its line when it sends it
+    assert.equal(said("hang")?.images, undefined); // none: no field
+    assert.equal(project.lobby.running(chat), true);
+    const stopped = (await (await post("/api/lobby/stop", { chat })).json()) as Json;
+    assert.equal(stopped.stopped, true); // both turns of the chat; the steer comes back, so does the follow-up
+    assert.deepEqual(
+      (stopped.back as Json[]).map((b) => b.text),
+      ["look"],
+    );
+    assert.deepEqual(
+      (stopped.follow_ups as Json[]).map((f) => [f.text, (f.images as Json[]).length]),
+      [["later", 1]],
+    );
+    await project.orch.waitIdle();
+    assert.ok(!brain.requests.some((r) => ["look", "later"].includes(r.instruction)));
+
+    // free chat: the images go to the developer
+    assert.equal(await status({ text: "see", chat: "web:2", images: [PNG] }), 200);
+    await project.orch.waitIdle();
+    const dev = brain.requests.find((r) => r.claude_code && r.instruction.startsWith("see"));
+    assert.deepEqual(dev?.images, [PNG]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_message_needs_text_or_an_image_and_one_of_images_only_goes_on", async () => {
+  const brain = new Hanging();
+  const { server, project, post } = await served(brain);
+  try {
+    const empty = await post("/api/lobby", { text: "  ", chat: "web:1" });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(await empty.json(), { error: "a message needs text or an image" });
+    assert.equal(brain.requests.length, 0);
+    assert.equal(
+      (await post("/api/lobby", { text: "", chat: "web:1", images: [PNG] })).status,
+      200,
+    );
+    await project.orch.waitIdle();
+    const dev = brain.requests.find((r) => r.claude_code);
+    assert.deepEqual(dev?.images, [PNG]);
+    assert.ok(!brain.requests.some((r) => !r.claude_code)); // no router for it
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_the_files_route_lists_the_project_repo", async () => {
+  const brain = new Hanging();
+  const { server, project, get } = await served(brain);
+  try {
+    git(project.repo, "init", "-q");
+    writeFileSync(path.join(project.repo, "alpha.ts"), "x");
+    assert.deepEqual(await (await get("/api/files?q=alp")).json(), ["alpha.ts"]);
+    assert.deepEqual(await (await get("/api/files?q=zzz")).json(), []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_failed_turn_aborted_before_it_settles_still_ends_failed", async () => {
+  let handle: { abort(): void } | null = null;
+  class Aborting extends FakeHumans {
+    override async notify(chat: string, text: string): Promise<void> {
+      await super.notify(chat, text);
+      if (text.includes("could not finish")) handle?.abort(); // a Stop lands between failure and settle
+    }
+  }
+  const { lobby, turns } = lobbyOf(new Hanging(), new Aborting());
+  const h = lobby.say("boom", { chat: "c:1" });
+  handle = h;
+  await h.promise.catch(() => {});
+  assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
+});

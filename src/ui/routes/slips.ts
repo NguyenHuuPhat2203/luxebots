@@ -1,7 +1,7 @@
 /** The slips waiting for a human, and the one route that answers any of them (`../slips.ts`). */
 import type { ServerResponse } from "node:http";
-import type { Json } from "../../compat.ts";
-import type { SlipsBody } from "../../wire.ts";
+import type { SlipsBody } from "../../core/wire.ts";
+import type { Json } from "../../std/compat.ts";
 import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";

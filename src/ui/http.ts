@@ -2,9 +2,9 @@
 import { readFileSync } from "node:fs";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { isAbort } from "../aio.ts";
-import type { Json } from "../compat.ts";
-import { LOCAL, type User, type Users } from "../users.ts";
+import { LOCAL, type User, type Users } from "../core/users.ts";
+import { isAbort } from "../std/aio.ts";
+import type { Json } from "../std/compat.ts";
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 

@@ -1,6 +1,7 @@
 /** /settings /agents: which model each role runs on, and the custom agents. */
-import { CREW } from "../../agents.ts";
-import { isCodex } from "../../codex.ts";
+import { CREW } from "../../agents/agents.ts";
+import type { Roster } from "../../agents/roster.ts";
+import { isCodex } from "../../brains/codex.ts";
 import {
   ALIASES,
   APPROVALS,
@@ -10,10 +11,9 @@ import {
   CODER_ROLES,
   EFFORTS,
   Role,
-} from "../../domain.ts";
-import type { Roster } from "../../roster.ts";
-import { APPROVAL_NOTE, type Settings } from "../../settings.ts";
-import type { SettingsStatus } from "../../wire.ts";
+} from "../../core/domain.ts";
+import { APPROVAL_NOTE, type Settings } from "../../core/settings.ts";
+import type { SettingsStatus } from "../../core/wire.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
 /** /settings | /settings <role> <model> [effort] | /settings <role> default */

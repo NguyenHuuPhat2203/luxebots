@@ -3,7 +3,7 @@
  * (`Outcome`), the rows of its three tables, how an entity id and a name are spelt, and the
  * limits and texts that agents read. Pure data and small functions, no I/O.
  */
-import { isoDate } from "../compat.ts";
+import { isoDate } from "../std/compat.ts";
 
 export const KINDS = ["project", "reference", "decision"] as const;
 export const SOURCES = ["said", "read", "decided", "inferred"] as const;

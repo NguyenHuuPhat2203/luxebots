@@ -4,7 +4,7 @@
  * The harness's own log never reaches an agent; a file in the repo does, so the next
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
-import { fixed } from "../compat.ts";
+import { fixed } from "../std/compat.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
 import { By, DEFAULT_LIMITS, type Feature, type Limits, oneLine, title } from "./state.ts";
 

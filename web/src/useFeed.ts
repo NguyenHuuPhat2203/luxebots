@@ -24,7 +24,7 @@ import type {
   RateLimit,
   SlipMsg,
   StatusBody,
-} from "../../src/wire.ts";
+} from "../../src/core/wire.ts";
 import { markBack as withBack, markRead, type Marks, NO_MARKS, unsteered } from "./steer";
 import { FEEDS, type Me } from "./types";
 

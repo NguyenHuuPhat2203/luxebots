@@ -3,7 +3,7 @@
  * rules about where a command may be typed: the admin's, and the secrets that never go
  * through a chat.
  */
-import type { CommandRow } from "../../wire.ts";
+import type { CommandRow } from "../../core/wire.ts";
 import type { AppCommand, Via } from "./part.ts";
 
 /** What every chat app's `/<name>` takes (`ChatBridge.command`). */

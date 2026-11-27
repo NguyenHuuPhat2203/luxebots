@@ -4,7 +4,7 @@
     "includes": [
       "src/**/*.ts",
       "tests/**/*.ts",
-      "!tests/fixtures",
+      "!tests/support/fixtures",
       "web/src/**/*.ts",
       "web/src/**/*.tsx"
     ]

@@ -1,7 +1,7 @@
 /** /login /code /status /logout: the Claude Code identity the harness runs on. */
-import type { ClaudeAuth } from "../../auth.ts";
-import { pyReprJson } from "../../compat.ts";
-import { describe } from "../../domain.ts";
+import type { ClaudeAuth } from "../../brains/auth.ts";
+import { describe } from "../../core/domain.ts";
+import { pyReprJson } from "../../std/compat.ts";
 import { type Part, partition, type Say } from "./part.ts";
 
 /** Never echoes `arg`: for `api` it is the key. Commands are not logged. */

@@ -5,7 +5,7 @@
  * perform. No I/O here, so the whole proposal flow is testable without mocks and a
  * feature can be rebuilt from its event log by replaying `step`.
  */
-import { errorText, fixed, type Json, ValueError } from "../compat.ts";
+
 import {
   asEffort,
   BugKind,
@@ -28,8 +28,9 @@ import {
   type Spec,
   type Usage,
   Verify,
-} from "../domain.ts";
-import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../flow.ts";
+} from "../core/domain.ts";
+import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
+import { errorText, fixed, type Json, ValueError } from "../std/compat.ts";
 import {
   blocks,
   changeText,

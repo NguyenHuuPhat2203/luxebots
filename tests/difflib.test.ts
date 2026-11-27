@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SequenceMatcher } from "../src/difflib.ts";
+import { SequenceMatcher } from "../src/std/difflib.ts";
 
 // Expected values come from Python's difflib (3.12), run read-only.
 const words = (s: string): string[] => (s === "" ? [] : s.split(" "));

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { RateLimit } from "../../../src/wire.ts";
+import type { RateLimit } from "../../../src/core/wire.ts";
 import type { Subscribe } from "../shared";
 import { ROLE_COLOR } from "./colors";
 import { Director } from "./director";

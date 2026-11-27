@@ -1,6 +1,6 @@
 /** /clear /new /compact /steer: the lobby chat's context window, and the turn that runs in it. */
-import type { Context } from "../../context.ts";
-import type { Toolkit } from "../../domain.ts";
+import type { Context } from "../../chat/context.ts";
+import type { Toolkit } from "../../core/domain.ts";
 import type { Part } from "./part.ts";
 
 const STEER_USAGE =

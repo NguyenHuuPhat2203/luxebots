@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
-import type { Queue } from "../src/aio.ts";
-import { newBrainResult } from "../src/domain.ts";
+import { newBrainResult } from "../src/core/domain.ts";
+import { UiLog } from "../src/core/uilog.ts";
+import type { ChannelMsg, SlipsBody } from "../src/core/wire.ts";
 import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
+import type { Queue } from "../src/std/aio.ts";
 import type { Project } from "../src/ui/project.ts";
 import { Channels } from "../src/ui/project.ts";
 import { answer, listSlips } from "../src/ui/slips.ts";
-import { UiLog } from "../src/uilog.ts";
-import type { ChannelMsg, SlipsBody } from "../src/wire.ts";
-import { personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
-import { CHAT, Writer } from "./writer.ts";
+import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { CHAT, Writer } from "./support/writer.ts";
 
 const SPEC = {
   title: "T",

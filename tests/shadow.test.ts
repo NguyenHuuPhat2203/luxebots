@@ -14,16 +14,16 @@ import path from "node:path";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { sleep } from "../src/aio.ts";
-import { Changes, changeKey } from "../src/changes.ts";
-import { sdkServer } from "../src/claude.ts";
-import { newHarnessTool } from "../src/domain.ts";
+import { sdkServer } from "../src/brains/claude.ts";
+import { Changes, changeKey } from "../src/chat/changes.ts";
+import { newHarnessTool } from "../src/core/domain.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { Shadow } from "../src/shadow.ts";
-import { Bridge, toolkit } from "../src/ui/editor_tools.ts";
-import { Undo } from "../src/undo.ts";
-import { tmpDir, withEnv } from "./helpers.ts";
-import { CHAT, chatEnv } from "./writer.ts";
+import { Shadow } from "../src/repo/shadow.ts";
+import { Undo } from "../src/repo/undo.ts";
+import { sleep } from "../src/std/aio.ts";
+import { Bridge, toolkit } from "../src/ui/editor/tools.ts";
+import { tmpDir, withEnv } from "./support/helpers.ts";
+import { CHAT, chatEnv } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });

@@ -5,9 +5,10 @@
  * apps' bots) is a `Part` that holds only what it touches; `Commands` runs one line through
  * the parts and keeps the policy that is the same for all of them.
  */
-import { isAbort } from "../../aio.ts";
-import { errorText } from "../../compat.ts";
-import { chatSource } from "../../uilog.ts";
+
+import { chatSource } from "../../core/uilog.ts";
+import { isAbort } from "../../std/aio.ts";
+import { errorText } from "../../std/compat.ts";
 import { type AppCommand, type Call, type Part, partition, type Say } from "./part.ts";
 import { ADMIN, appBarred, HELP, ROUTE } from "./table.ts";
 

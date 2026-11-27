@@ -5,7 +5,7 @@
  * `pending` (waits for a gate) or retired; "current" is both of the first two.
  */
 
-import type { FactRow } from "../wire.ts";
+import type { FactRow } from "../core/wire.ts";
 import type { Entities } from "./entities.ts";
 import { Facts } from "./facts.ts";
 import {

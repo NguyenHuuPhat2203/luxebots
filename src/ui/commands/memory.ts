@@ -2,11 +2,11 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { pyRepr } from "../../compat.ts";
-import { memoryFiles, projectDir, removeMemoryFile } from "../../home.ts";
-import type { Memory } from "../../memory.ts";
-import { exportVault } from "../../memory_export.ts";
-import { SEARCH, type UiLog } from "../../uilog.ts";
+import { memoryFiles, projectDir, removeMemoryFile } from "../../core/home.ts";
+import { SEARCH, type UiLog } from "../../core/uilog.ts";
+import { exportVault } from "../../memory/export.ts";
+import type { Memory } from "../../memory/index.ts";
+import { pyRepr } from "../../std/compat.ts";
 import { type Part, partition, words } from "./part.ts";
 
 /** What `/memory` says where the project's files are on the server's disk, not here. */

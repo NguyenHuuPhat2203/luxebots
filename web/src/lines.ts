@@ -1,5 +1,5 @@
 /** The command lines the Settings forms send: the same text a person would type. */
-import type { RoutineKind } from "../../src/wire.ts";
+import type { RoutineKind } from "../../src/core/wire.ts";
 
 /** `/settings <role> <model> [effort]`, or `/settings <role> default`; "default" is the empty pick. */
 export function settingsLine(role: string, model: string, effort: string): string {

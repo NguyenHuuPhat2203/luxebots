@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { ChannelMsg as Channel } from "../src/core/wire.ts";
 import {
   chatId,
   editorContext,
   editorCwd,
   images,
   lastUserText,
-} from "../src/ui/editor_messages.ts";
+} from "../src/ui/editor/messages.ts";
 import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
-import type { ChannelMsg as Channel } from "../src/wire.ts";
 import { fmtBytes as webBytes, fmtDur as webDur, fmtTok as webTok } from "../web/src/blocks.ts";
-import { tmpDir } from "./helpers.ts";
+import { tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: messages are JSON, as the editor sends them
 type Msg = Record<string, any>;

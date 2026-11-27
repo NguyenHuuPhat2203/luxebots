@@ -1,4 +1,4 @@
-// The layout of the panes: pure, no React and no DOM, so node checks it (tests/web_panes.test.ts). The screen is a tree:
+// The layout of the panes: pure, no React and no DOM, so node checks it (tests/web/panes.test.ts). The screen is a tree:
 // a group of tabs (the panes that share one place, one of them shown) or a split (kids side by side or one above the
 // other, each with its share of the room). Every operation takes a layout and returns a new one that keeps the
 // invariants: a pane is in the tree at most once, `chat` is always in it, no group is empty, no split has fewer than two

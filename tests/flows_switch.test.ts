@@ -2,22 +2,22 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
-import { sleep } from "../src/aio.ts";
-import { FakeBrain } from "../src/brain.ts";
-import { ValueError } from "../src/compat.ts";
-import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/domain.ts";
-import { FILE } from "../src/flow.ts";
-import { projectDir } from "../src/home.ts";
-import { Memory } from "../src/memory.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { InMemorySessionStore } from "../src/brains/sessions.ts";
+import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { FILE } from "../src/core/flow.ts";
+import { projectDir } from "../src/core/home.ts";
+import { Settings } from "../src/core/settings.ts";
+import { Memory } from "../src/memory/index.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
-import { Routines } from "../src/routines.ts";
-import { InMemorySessionStore } from "../src/sessions.ts";
-import { Settings } from "../src/settings.ts";
+import { Routines } from "../src/reports/routines.ts";
+import { sleep } from "../src/std/aio.ts";
+import { ValueError } from "../src/std/compat.ts";
 import type { Project } from "../src/ui/project.ts";
-import { lobbyDeps, personalApp, startServer, tmpDir, WEB } from "./helpers.ts";
+import { lobbyDeps, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",

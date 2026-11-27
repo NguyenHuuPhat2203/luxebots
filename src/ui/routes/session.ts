@@ -3,7 +3,7 @@
  * and other sites cannot send; the browser's EventSource takes no header.
  */
 import type { ServerResponse } from "node:http";
-import type { Users } from "../../users.ts";
+import type { Users } from "../../core/users.ts";
 import { COOKIE, field, type Req, type Route, sendJson } from "../http.ts";
 
 export function sessionRoutes(users: Users | null): Route[] {

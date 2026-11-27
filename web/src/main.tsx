@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { StatusBody } from "../../src/wire.ts";
+import type { StatusBody } from "../../src/core/wire.ts";
 import App from "./App";
 import { call } from "./api";
-import Login from "./Login";
+import Login from "./components/Login.tsx";
 import { initialTheme } from "./shared";
-import "./app.css";
+import "./styles/app.css";
 
 document.documentElement.dataset.theme = initialTheme(); // before the sign-in screen too
 

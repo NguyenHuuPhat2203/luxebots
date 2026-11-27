@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { pyDumps } from "../compat.ts";
+import { pyDumps } from "../std/compat.ts";
 import { asEventKind, type Event } from "./state.ts";
 
 interface Link {

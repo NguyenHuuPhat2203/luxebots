@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { SequenceMatcher } from "../src/difflib.ts";
-import { endingLines, endingsText, Undo } from "../src/undo.ts";
-import { tmpDir } from "./helpers.ts";
+import { endingLines, endingsText, Undo } from "../src/repo/undo.ts";
+import { SequenceMatcher } from "../src/std/difflib.ts";
+import { tmpDir } from "./support/helpers.ts";
 
 /** What `edited()` names must be exactly what `restore()` leaves as it is. */
 function parity(undo: Undo, expected: string[]) {

@@ -1,0 +1,53 @@
+import type { ChatBridge, Out } from "../../src/ui/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "../../src/ui/chat_apps/discord_chat.ts";
+import { SlackChat } from "../../src/ui/chat_apps/slack_chat.ts";
+import { TelegramChat } from "../../src/ui/chat_apps/telegram_chat.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: a TypeScript mixin's constructor takes any[]
+type Bridge = abstract new (...args: any[]) => ChatBridge<string | number>;
+
+/** Reaches the outbox the subclasses see, which a test needs to drive a flush by hand. */
+function probing<B extends Bridge>(Base: B) {
+  abstract class Probe extends Base {
+    peek(chat: string): Out | undefined {
+      return this.outs.get(chat);
+    }
+    /** The chat's outbox, made when it has none. */
+    box(chat: string): Out {
+      return this.out(chat);
+    }
+    async flushAll(): Promise<void> {
+      for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
+    }
+    /** A sent slip was answered, withdrawn or answered elsewhere. */
+    override markAnswered(key: string): void {
+      super.markAnswered(key);
+    }
+    /** `startPumps` and `flush` are the bridge's own: a test reaches them here. */
+    override startPumps(): void {
+      super.startPumps();
+    }
+    override async flush(chat: string, out: Out): Promise<void> {
+      await super.flush(chat, out);
+    }
+  }
+  return Probe;
+}
+
+export class TelegramProbe extends probing(TelegramChat) {}
+export class DiscordProbe extends probing(DiscordChat) {
+  /** How many answered keys the bridge remembers. */
+  remembered(): number {
+    return this.taken.size;
+  }
+}
+export class SlackProbe extends probing(SlackChat) {
+  /** Waits for the work every envelope started (the ack went out first). */
+  async settled(): Promise<void> {
+    while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
+  }
+  /** How many slips' messages and answered keys the bridge holds. */
+  held(): [number, number] {
+    return [this.posted.size, this.taken.size];
+  }
+}

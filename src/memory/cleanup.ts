@@ -2,7 +2,7 @@
  * The clean-up: what a routine finds in the memory without a model (`lint`), what a model
  * proposes from it, and what the human applies one by one.
  */
-import { pyStr } from "../compat.ts";
+import { pyStr } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
 import {

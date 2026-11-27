@@ -93,7 +93,7 @@
         <text x="108" y="122" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Luồng có cổng và bên điều khiển nó</text>
         <rect x="108" y="140" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="149" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">8</text>
-        <text x="140" y="149" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">lobby · context · routines · retro · stats</text>
+        <text x="140" y="149" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{lobby,context} · reports/*</text>
         <text x="118" y="177" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">7</text>
         <rect x="108" y="168" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="140" y="177" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">orchestrator</text>
@@ -103,37 +103,38 @@
         <text x="108" y="222" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Nhà cung cấp, agent và hộp thư</text>
         <rect x="108" y="240" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="249" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">6</text>
-        <text x="140" y="249" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">roster · inbox</text>
+        <text x="140" y="249" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/roster · mail/inbox</text>
         <rect x="108" y="268" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="277" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
-        <text x="140" y="277" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents · mailboxes</text>
+        <text x="140" y="277" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/agents · mail/mailboxes</text>
         <rect x="108" y="296" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="305" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">4</text>
-        <text x="140" y="305" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">codex · claude · memory_tools · memory_export · mail_source</text>
+        <text x="140" y="305" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{codex,claude} · mail/source</text>
 
         <!-- Tier: domain and state (ranks 2-3) -->
         <rect x="96" y="332" width="832" height="88" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <text x="108" y="350" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Miền và trạng thái</text>
         <rect x="108" y="368" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="377" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">3</text>
-        <text x="140" y="377" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brain · sessions · settings · browser · memory · graph · google · uilog · changes · approvals · steering · queue · turn_checks</text>
+        <text x="140" y="377" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{brain,sessions} · core/{settings,uilog} · repo/browser · memory · mail/{graph,google}</text>
+        <text x="140" y="390" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{changes,approvals,steering,queue,turn_checks}</text>
         <rect x="108" y="396" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="405" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">2</text>
-        <text x="140" y="405" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">domain · home · users · background · checks · auth · shadow</text>
+        <text x="140" y="405" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">core/{domain,home,users} · std/background · repo/{checks,shadow} · brains/auth</text>
 
         <!-- Tier: primitives and tools (ranks 0-1) -->
         <rect x="96" y="432" width="832" height="88" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <text x="108" y="450" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Nguyên liệu và công cụ, chưa biết gì về miền</text>
         <rect x="108" y="468" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="477" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">1</text>
-        <text x="140" y="477" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">repo · undo · slack · telegram · discord · slack_bot · toml · proc · flow · widgets · oauth · mime</text>
+        <text x="140" y="477" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">repo/{repo,undo,widgets} · std/{toml,proc} · core/flow · mail/{oauth,mime} · integrations/*</text>
         <rect x="108" y="496" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="118" y="505" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">0</text>
-        <text x="140" y="505" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">aio · compat · difflib · wire</text>
+        <text x="140" y="505" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">std/{aio,compat,difflib} · core/wire</text>
 
         <!-- Callout -->
-        <text x="96" y="552" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Một module chỉ import module ở hạng thấp hơn, cùng hạng cũng không được;</text>
-        <text x="96" y="572" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">tests/layers.test.ts kiểm tra điều đó.</text>
+        <text x="96" y="552" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Một module chỉ import module ở hạng thấp hơn, cùng hạng hay cùng thư mục cũng không được;</text>
+        <text x="96" y="572" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">thư mục là khu vực, không phải tầng. tests/layers.test.ts kiểm tra điều đó.</text>
 
         <!-- Legend -->
         <line x1="32" y1="604" x2="928" y2="604" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>

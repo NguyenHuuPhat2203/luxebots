@@ -6,7 +6,7 @@
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { home } from "../home.ts";
+import { home } from "../core/home.ts";
 
 export interface ServerRecord {
   readonly pid: number;

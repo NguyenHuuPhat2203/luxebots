@@ -15,7 +15,7 @@ import {
   taskTitle,
 } from "../blocks.ts";
 import { colorFor } from "../office/colors";
-import Transcript, { Prose } from "../Transcript";
+import Transcript, { Prose } from "../components/Transcript.tsx";
 import { ROLES, type RunState, type Trace } from "../types.ts";
 import BlockView from "./BlockView";
 import { Bar, Body, dash, Glyph, Lines, More, useClock, useExpand, useRel } from "./Frame";

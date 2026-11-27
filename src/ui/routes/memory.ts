@@ -2,10 +2,10 @@
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { readText } from "../../compat.ts";
-import { memoryFile, memoryFiles, removeMemoryFile } from "../../home.ts";
-import type { Outcome } from "../../memory.ts";
-import type { MemoryBody } from "../../wire.ts";
+import { memoryFile, memoryFiles, removeMemoryFile } from "../../core/home.ts";
+import type { MemoryBody } from "../../core/wire.ts";
+import type { Outcome } from "../../memory/index.ts";
+import { readText } from "../../std/compat.ts";
 import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";

@@ -5,80 +5,123 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 
 ## Map
 
-`src/` (one line per module, from its JSDoc):
+`src/` is folders by area, with `cli.ts` at its root: the entry point (`main`, and `chat` for `luxebots chat`); its `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`. One line per module, from its JSDoc.
+
+`std/`: what Node lacks, and child processes.
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
 - `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates and `unixNow`, `splitLines`, `byCodePoint`, `pyRepr`/`pyReprJson`/`pyStr`/`pyType`/`pyInt`, `fixed` (an f-string's rounding, half-to-even) and `pyG`, `relativeTo`, `readJson` (a broken file's error names it), `readText`, `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
-- `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them; also a check's live view (`JobView`) and the `job` message with `JobsBody`.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered (`onOutput` hands over new text every 500 ms), stop it with everything it started.
-- `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `HoldRules` (its `[change_gate]`: what keeps a change for a human), a check's result and its text, `signals` (review hints read from a diff), `fnmatch`, and a gate slip's key (`gateKey`, `gateOfKey`). Pure.
-- `widgets.ts`: what a known CLI's output says (test counts, type errors, build time), read without a model: `reader` for a live command, `viewOf` for a finished output. Pure.
+- `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them (`stop` aborts them and waits).
+
+`core/`: the values every area shares, and where luxebots keeps its own state.
 - `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports; also the model aliases (`ALIASES`, `modelOf`) and the cache TTLs (`Ttl`, `asTtl`).
+- `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them; also a check's live view (`JobView`) and the `job` message with `JobsBody`.
+- `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `HoldRules` (its `[change_gate]`: what keeps a change for a human), a check's result and its text, `signals` (review hints read from a diff), `fnmatch`, and a gate slip's key (`gateKey`, `gateOfKey`). Pure.
+- `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
+- `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
+- `settings.ts`: per-role model/effort overrides edited with `/settings`.
+- `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
+
+`repo/`: what the harness reads of, runs in and keeps of the repo it works in.
+- `repo.ts`: what the harness reads of a repo without a model: a fingerprint of its files and a short map of them; `searchFiles` for the composer's `@`.
+- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`); each check runs as a live job that reports `job` updates (`JobUpdate`).
+- `widgets.ts`: what a known CLI's output says (test counts, type errors, build time), read without a model: `reader` for a live command, `viewOf` for a finished output. Pure.
+- `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
+- `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and the diffs of the change (`core/flow.ts` reads review hints from them); `patch` is one file as a unified diff and `edited` the files a Reject would leave, both for the Changes pane. Lines are compared without their endings, which are counted apart.
+- `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
+
+`brains/`: the model providers.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
 - `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
 - `sessions.ts`: `SessionStore` = (channel, who) → provider session id, so an agent resumes its conversation; a channel is a feature's id or a chat's, `who` a role or `department:<name>`.
-- `memory.ts`: the entry point of `memory/`: `Memory` wires its parts over one SQLite file (`node:sqlite`); a caller takes the part it needs (`harness`, `agents`, `human`, `cleanup`).
-- `memory/`: `model` types and constants, `store` the SQL, `entities`, `notes`, `facts` (the only writer of a fact), `harness` what the gates write, `agent` what an agent recalls, remembers and is briefed with, `human` what a human sees and changes, `cleanup` lint, propose and apply.
-- `memory_tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `AgentMemory`.
-- `memory_export.ts`: the graph written as an Obsidian vault (`exportVault`).
+- `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
+
+`agents/`: the agents.
+- `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
+- `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
+- `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
+
+`memory/`: the project's memory, one package.
+- `index.ts`: the entry point: `Memory` wires its parts over one SQLite file (`node:sqlite`); a caller takes the part it needs (`harness`, `agents`, `human`, `cleanup`).
+- The parts: `model` types and constants, `store` the SQL, `entities`, `notes`, `facts` (the only writer of a fact), `harness` what the gates write, `agent` what an agent recalls, remembers and is briefed with, `human` what a human sees and changes, `cleanup` lint, propose and apply.
+- `tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `AgentMemory`.
+- `export.ts`: the graph written as an Obsidian vault (`exportVault`).
+
+`mail/`: the owner's mail, read-only.
 - `oauth.ts`: the owner's sign-in to a mail provider as far as it is the same for all: authorization code with PKCE in the system browser, DPAPI-sealed token file, refresh (`OAuth`).
 - `graph.ts`: Microsoft Graph without the mail: `GraphAuth` (Outlook's sign-in on `OAuth`) and the authenticated GET; the inbox builds its Outlook source on it.
 - `google.ts`: Google without the mail: `GoogleAuth` (Gmail's sign-in on `OAuth`) and the authenticated GET; the Gmail source builds on it.
 - `mime.ts`: the MIME text of a Gmail message: encoded words, charsets, HTML to text, address lists; pure.
-- `agents.ts`: agents = behaviour kinds over a Brain (Template Method), roles = data (personas).
-- `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
-- `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them (`stop` aborts them and waits).
-- `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
-- `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department; a handle per running turn of a chat (`stop`, `running`, `onTurn`).
-- `settings.ts`: per-role model/effort overrides edited with `/settings`.
-- `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
-- `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
-- `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
-- `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
-- `repo.ts`: what the harness reads of a repo without a model: a fingerprint of its files and a short map of them; `searchFiles` for the composer's `@`.
-- `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and the diffs of the change (`flow.ts` reads review hints from them); `patch` is one file as a unified diff and `edited` the files a Reject would leave, both for the Changes pane. Lines are compared without their endings, which are counted apart.
-- `changes.ts`: what a chat's developer left in the repo since a human last looked, kept as one change (an `Undo` of its own, the checks' verdict, the cost); passes on its own by `flow.selfPass` or puts a `change` slip to a human, and Reject puts the files back. `shellWatch` adds what the developer's shell commands changed, found with `shadow.ts`. `view` and `diff` answer the Changes pane while the change is open.
-- `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
-- `approvals.ts`: tool calls that wait for a human before they run (`/settings approval`): `tool` slips, grants for the rest of a chat, a denial the model reads.
-- `steering.ts`: what the human types while a chat's developer works: each chat's queue, the steers not yet read, the ones carried into its next turn, `delivered` when the model has read one; the lobby keeps one `Steering`.
-- `queue.ts`: the follow-ups a human queued in a chat while its developer worked, kept by the server (`<project>/queue.json`): one card is sent for each turn that ends `done`; it pauses when a turn stops or fails and after a restart.
-- `turn_checks.ts`: the repo's checks at the end of a chat developer's turn (its `before_stop`): red sends it back a few times; the lobby gives it the chat's side.
-- `slack.ts`: a note posted to a Slack channel through an incoming webhook (send only); `deliver` (post, notify on failure) and `connect` (check, test post, save) are the helpers its callers share.
-- `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
-- `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
-- `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
-- `checks.ts`: what a repo declares for the harness: checks, its app for QA, its flows, `[change_gate]` (`.luxebots/checks.toml`); each check runs as a live job that reports `job` updates (`JobUpdate`).
-- `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
-- `mail_source.ts`: where mail comes from: `MailSource` (`OutlookSource` through Microsoft Graph, Gmail, a mock one, an MCP server for Outlook), `Mail`, `Meeting`, `InboxError`; no service.
+- `source.ts`: where mail comes from: `MailSource` (`OutlookSource` through Microsoft Graph, Gmail, a mock one, an MCP server for Outlook), `Mail`, `Meeting`, `InboxError`; no service.
 - `mailboxes.ts`: `Mailboxes`, the inbox's registry: which mailboxes exist (at most one of each kind; the mock stands alone), each one's `MailboxConfig`, sign-in and source, whose mail it is.
 - `inbox.ts`: the service over `mailboxes.ts`: reads the owner's Outlook and Gmail inboxes read-only (sign-in in the browser, PKCE) and sums mail up; a mailbox that fails does not stop the other; `Desk` is its agent's side (desk tools, persona, MCP fallback) and answers mail questions.
+
+`integrations/`: the APIs of Slack, Telegram and Discord; their chat windows are in `ui/chat_apps/`.
+- `slack.ts`: a note posted to a Slack channel through an incoming webhook (send only); `deliver` (post, notify on failure) and `connect` (check, test post, save) are the helpers its callers share.
+- `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
+- `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
+- `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
+
+`orchestrator/`: the gated flow only, one package: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
+
+`chat/`: a chat and its developer's turn.
+- `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department; a handle per running turn of a chat (`stop`, `running`, `onTurn`).
+- `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
+- `steering.ts`: what the human types while a chat's developer works: each chat's queue, the steers not yet read, the ones carried into its next turn, `delivered` when the model has read one; the lobby keeps one `Steering`.
+- `queue.ts`: the follow-ups a human queued in a chat while its developer worked, kept by the server (`<project>/queue.json`): one card is sent for each turn that ends `done`; it pauses when a turn stops or fails and after a restart.
+- `approvals.ts`: tool calls that wait for a human before they run (`/settings approval`): `tool` slips, grants for the rest of a chat, a denial the model reads.
+- `changes.ts`: what a chat's developer left in the repo since a human last looked, kept as one change (an `Undo` of its own, the checks' verdict, the cost); passes on its own by `flow.selfPass` or puts a `change` slip to a human, and Reject puts the files back. `shellWatch` adds what the developer's shell commands changed, found with `repo/shadow.ts`. `view` and `diff` answer the Changes pane while the change is open.
+- `turn_checks.ts`: the repo's checks at the end of a chat developer's turn (its `before_stop`): red sends it back a few times; the lobby gives it the chat's side.
+
+`reports/`: what a project is told about itself.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
 - `retro.ts`: what keeps going wrong across the developer's changes and the features, with a rule or a check proposed for each (`/retro`).
 - `stats.ts`: the scorecard: how the chat developer's changes and a project's features went, in numbers from its event logs.
-- `orchestrator/`: the gated flow only: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
-- `ui/`: `server.ts` node:http app (`createApp`: routes, lifespan; `light`: nothing runs unasked), `projects.ts` `Projects` (the registry of projects; `of(req)` picks a project by the `x-luxebots-repo` header on a personal install), `server_record.ts` the home's record `<home>/server.json` (who runs the app: `readRecord`, `claimHome`, `liveRecord`, `dropRecord`), `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `static`), `http.ts` request/reply/SSE plumbing and `router`/`authed`, `project.ts` `Project`, `buildProject`, `steer` (the one way a typed message reaches a chat's developer) and `Channels` (a project's channels, its one `Humans`: it logs and sends to every subscriber, which is what the web's stream, the terminal chat, the chat apps and the editor endpoint are: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`), `slips.ts` the slips waiting for a human, whose chat a slip is, and the one funnel every answer goes through (`GET /api/slips`, `POST /api/slips/answer`, `/approve`, `/reject`, buttons, the picker), `lines.ts` `Lines` (a chat window's text; its messages are `ChannelMsg` of `wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged), `editor_chat.ts` the VS Code endpoint, `editor_messages.ts` how it reads an editor request's messages and `editor_picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `commands/` slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `retro`, `memory`, `apps`), `editor_tools.ts` VS Code runs the tools, `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`) on it, `tui/` the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting); `cli.ts` is the entry point (`main`, and `chat` for `luxebots chat`) and `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`.
-- `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
+
+`ui/`: the app and every window on it, one package.
+- `server.ts`: node:http app (`createApp`: routes, lifespan; `light`: nothing runs unasked); `http.ts` request/reply/SSE plumbing and `router`/`authed`; `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `static`).
+- `projects.ts`: `Projects` (the registry of projects; `of(req)` picks a project by the `x-luxebots-repo` header on a personal install); `server_record.ts` the home's record `<home>/server.json` (who runs the app: `readRecord`, `claimHome`, `liveRecord`, `dropRecord`).
+- `project.ts`: `Project`, `buildProject`, `steer` (the one way a typed message reaches a chat's developer) and `Channels` (a project's channels, its one `Humans`: it logs and sends to every subscriber, which is what the web's stream, the terminal chat, the chat apps and the editor endpoint are: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`).
+- `slips.ts`: the slips waiting for a human, whose chat a slip is, and the one funnel every answer goes through (`GET /api/slips`, `POST /api/slips/answer`, `/approve`, `/reject`, buttons, the picker).
+- `lines.ts`: `Lines` (a chat window's text; its messages are `ChannelMsg` of `core/wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged).
+- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `retro`, `memory`, `apps`).
+- `editor/`: VS Code. `chat.ts` the endpoint, `messages.ts` how it reads an editor request's messages, `picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `tools.ts` VS Code runs the tools.
+- `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`).
+- `tui/`: the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting).
 
 Elsewhere:
-- `web/`: React + TS (Vite) web UI, dark theme by default; the screen is panes the human arranges (Chats, Chat, Work, Changes, Preview, Office; drag a tab, drag a splitter, the Panes menu in the top bar). `panes.ts` (pure: the layout tree and its operations, saved in `localStorage["panes"]`), `PaneArea.tsx` (the layout on screen; the Chat pane is built once and laid over its slot), `TopBar.tsx`, `ChatsPane.tsx` with `chats.ts` (the chat list grouped, and Work's "Waiting for you": the waiting slips), `ChatHead.tsx`, `Work.tsx`, `ChangesPane.tsx` with `changes.ts` (the open change and one file's diff; `Loader`), `PreviewPane.tsx` with `preview.ts` (which addresses may load). `web/src/office/` is the 3D office (three.js, every shape built in code, no asset files; `city.ts` the rooftop city around it). Pure modules checked by node tests: `md.ts` (the markdown reader; `Markdown.tsx` draws it), `compose.ts` (composer and the `KEYS` table), `dock.ts` (the queue: the server's follow-up cards with this tab's steers; progress, status line), `steer.ts` (the steering queue: what was steered into a running turn, `delivered`, giving it back on Esc), `slips.ts` (the slips waiting for the human, from `GET /api/slips` and the stream; `SlipCard.tsx` draws one), `alerts.ts` (what is new to raise as a desktop notification: new "Needs you" rows of the bell and turn ends), `feed.ts` (transcript view), `blocks.ts` (the omp-style tool blocks: `entries` makes them from the chat's lines; `blocks/` draws them: `Frame` and the renderers, the Task block, folded thinking), `jobrows.ts` (the rows of the jobs panel, `Jobs.tsx`, and of the `Agents` table, `Agents.tsx`).
-- `tests/`: `node:test` suite; `FakeBrain`, no network; test names are `test_` sentences (`tests/setup.ts` isolates `LUXEBOTS_HOME`).
-- `docs/architecture/`: design docs (Vietnamese); `docs/plans/`: spec, plan, porting rules; `docs/research/`: audits and research reports; `docs/guide.html`: the user guide (Vietnamese, one page); `docs/diagrams/`: the architecture as diagrams, one self-contained HTML file per diagram and one question per diagram (inline SVG, drawn by hand with the diagram-design skill's default skin). Their index and conventions (what each box and arrow means, the budget, the file rules) are in `docs/architecture/core.md`, section "Sơ đồ"; `tests/diagrams.test.ts` checks the file rules and that every source file a diagram names exists. Redraw one when what it shows changes; a new one goes into the index.
+- `web/`: React + TS (Vite) web UI, dark theme by default; the screen is panes the human arranges (Chats, Chat, Work, Changes, Preview, Office; drag a tab, drag a splitter, the Panes menu in the top bar). In `web/src/`: `main.tsx` and `App.tsx` at the root with the pure modules and the hooks, `components/` every other component, `styles/` the CSS, `blocks/` the tool blocks, `office/` the 3D office. `panes.ts` (pure: the layout tree and its operations, saved in `localStorage["panes"]`), `components/PaneArea.tsx` (the layout on screen; the Chat pane is built once and laid over its slot), `TopBar.tsx`, `ChatsPane.tsx` with `chats.ts` (the chat list grouped, and Work's "Waiting for you": the waiting slips), `ChatHead.tsx`, `Work.tsx`, `ChangesPane.tsx` with `changes.ts` (the open change and one file's diff; `Loader`), `PreviewPane.tsx` with `preview.ts` (which addresses may load). `web/src/office/` is the 3D office (three.js, every shape built in code, no asset files; `city.ts` the rooftop city around it). Pure modules checked by node tests: `md.ts` (the markdown reader; `Markdown.tsx` draws it), `compose.ts` (composer and the `KEYS` table), `dock.ts` (the queue: the server's follow-up cards with this tab's steers; progress, status line), `steer.ts` (the steering queue: what was steered into a running turn, `delivered`, giving it back on Esc), `slips.ts` (the slips waiting for the human, from `GET /api/slips` and the stream; `SlipCard.tsx` draws one), `alerts.ts` (what is new to raise as a desktop notification: new "Needs you" rows of the bell and turn ends), `feed.ts` (transcript view), `blocks.ts` (the omp-style tool blocks: `entries` makes them from the chat's lines; `blocks/` draws them: `Frame` and the renderers, the Task block, folded thinking), `jobrows.ts` (the rows of the jobs panel, `Jobs.tsx`, and of the `Agents` table, `Agents.tsx`).
+- `tests/`: `node:test` suite; `FakeBrain`, no network; test names are `test_` sentences. A file is named after what it tests (`<subject>.test.ts`); the server's tests are at the root, the web's pure modules' in `tests/web/`, and `tests/support/` holds the helpers, the fixtures and `setup.ts` (it isolates `LUXEBOTS_HOME`).
+- `docs/architecture/`: design docs (Vietnamese); `docs/research/`: research notes and what is left to do; `docs/guide.html`: the user guide (Vietnamese, one page); `docs/diagrams/`: the architecture as diagrams, one self-contained HTML file per diagram and one question per diagram (inline SVG, drawn by hand with the diagram-design skill's default skin). Their index and conventions (what each box and arrow means, the budget, the file rules) are in `docs/architecture/core.md`, section "Sơ đồ"; `tests/diagrams.test.ts` checks the file rules and that every source file a diagram names exists. Redraw one when what it shows changes; a new one goes into the index.
 
 ## Layers
 
-`aio/compat/difflib/wire → repo/undo/slack/telegram/discord/slack_bot/toml/proc/flow/widgets/oauth/mime → domain/home/users/background/checks/auth/shadow → brain/sessions/settings/browser/memory/graph/google/uilog/changes/approvals/steering/queue/turn_checks → codex/claude/memory_tools/memory_export/mail_source → agents/mailboxes → roster/inbox → orchestrator → lobby/context/routines/retro/stats → ui (with cli)`.
-A module imports only from layers before its own: never from an outer layer, and not from another module of its own layer either. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Files of one package (`memory`, `orchestrator`, `ui`) may import each other.
+A folder is an area, not a layer: the layers run across the folders, inner to outer.
+
+1. `std/aio`, `std/compat`, `std/difflib`, `core/wire`
+2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `integrations/*`
+3. `core/domain`, `core/home`, `core/users`, `std/background`, `repo/checks`, `repo/shadow`, `brains/auth`
+4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
+5. `brains/codex`, `brains/claude`, `mail/source`
+6. `agents/agents`, `mail/mailboxes`
+7. `agents/roster`, `mail/inbox`
+8. `orchestrator`
+9. `chat/lobby`, `chat/context`, `reports/*`
+10. `ui` (with `cli.ts`)
+
+A module imports only from layers before its own: never from an outer layer, and not from another module of its own layer either, though it sits in the same folder. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Files of one package (`memory`, `orchestrator`, `ui`) may import each other.
 
 ## Checks
 
 From the repo root:
 - `npm run check` (`tsc --noEmit`, TypeScript 7)
 - `npm run lint` (Biome)
-- `npm test` (`node --test`, one file: `node --test --import ./tests/setup.ts tests/<file>.test.ts`)
+- `npm test` (`node --test`, one file: `node --test --import ./tests/support/setup.ts tests/<file>.test.ts`)
 
-Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `npm test`):
+Web UI, in `web/` (the director check is `tests/web/director.test.ts`, part of `npm test`):
 - `npm run build` (to `web/dist`, which the server serves)
 
 ## Run
@@ -91,7 +134,7 @@ Web UI, in `web/` (the director check is `tests/web_director.test.ts`, part of `
 
 ## Rules
 
-- No third-party package beyond the approved list in the spec. Ask the human before installing anything; never `npm install -g`, `npm link` or `npx` an unknown package. A refused package freezes the part that needed it.
+- No third-party package beyond those in `package.json` and `web/package.json`. Ask the human before installing anything; never `npm install -g`, `npm link` or `npx` an unknown package. A refused package freezes the part that needed it.
 - Never restart a running luxebots or hrstcrew server without asking the human: it breaks their VS Code chats.
 - Harness state lives in `.luxebots/` (git-ignored). Never delete `.luxebots/claude`, never run `/login` or `/logout`, never touch the host `~/.claude` or hrstcrew's `.hrstcrew/`.
 - Agents never commit; the human does. Commit message: one line `type(scope): message`.

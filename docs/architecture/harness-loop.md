@@ -7,7 +7,7 @@ Sơ đồ: [change-loop](../diagrams/change-loop.html).
 
 ## Lệnh kiểm do repo khai báo (GĐ2)
 
-(2026-11-16, `src/checks.ts`, `AgentRunner.gateChecks`, `state.onChangeDone`)
+(2026-11-16, `src/repo/checks.ts`, `AgentRunner.gateChecks`, `state.onChangeDone`)
 
 Repo khai báo lệnh trong `<repo>/.luxebots/checks.toml`; harness chạy, model không chọn lệnh và không bỏ qua được:
 
@@ -20,8 +20,8 @@ timeout = 300                               # giây, mặc định 300
 ```
 
 - Chỉ đọc `<repo>/.luxebots/checks.toml`.
-- Dùng TOML; Node không có bộ đọc sẵn nên `src/toml.ts` đọc đúng phần `checks.toml` dùng (xem [core.md](core.md)); kế hoạch cũ ghi `checks.yaml`.
-- Mã chia ba module: `src/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `HoldRules`, `CheckResult`, `text`, `gateKey`/`gateOfKey`; `state.ts` chỉ import file này), `src/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
+- Dùng TOML; Node không có bộ đọc sẵn nên `src/std/toml.ts` đọc đúng phần `checks.toml` dùng (xem [core.md](core.md)); kế hoạch cũ ghi `checks.yaml`.
+- Mã chia ba module: `src/core/flow.ts` (thuần, không file hay tiến trình: `STEPS`, `GATES`, `Flow`, `HoldRules`, `CheckResult`, `text`, `gateKey`/`gateOfKey`; `state.ts` chỉ import file này), `src/std/proc.ts` (chạy, đợi và dừng tiến trình con, không biết gì về check) và `src/repo/checks.ts` (đọc `checks.toml`, chạy lệnh kiểm, bật app).
 - `checks.toml` sai thì báo bằng câu rõ, kèm tên file: `.luxebots/checks.toml: checks.tests: no run`, `staging: no run`, `staging: no url`; `timeout` của check và của staging phải là số (giây), sai thì `checks.tests.timeout: a number of seconds, not "5"` (TOML đã trả về số, không đổi chuỗi thành số).
 - Lệnh chạy **không qua shell**, từ gốc repo: chương trình là file trong repo hoặc tên có trên PATH; dùng dấu `/`, không có pipe hay `&&`.
 - Chạy sau mỗi task của coder có `status: changed`, lần lượt từng lệnh, một lượt chạy mỗi lúc cho cả project (`AgentRunner.checking`).
@@ -68,11 +68,11 @@ max_files = 10                                # thay đổi nhiều file hơn th
 - Test mới (file test mới, hoặc chỉ thêm dòng) chỉ là thông tin: mục `Also` trên phiếu.
 - Hai danh sách nằm trong change (`held`, `hints`), nên QA và security cũng thấy.
 - Thay đổi làm bằng tool của editor (VS Code) không có bản giữ nên không có diff; luật `paths`, `max_files` vẫn áp dụng.
-- Nguồn: `gate.yaml` của repo loop-engineering (Greyling); Böckeler, "Maintainability sensors for coding agents" (2026-05-27): "Looking at the exceptions AI created (suppressed warnings, increased thresholds) was a good point to start my code review"; Jain (2026-10-13): agent phải sửa phần cài đặt chứ không hạ kỳ vọng của test. Xem [khảo sát 2026-11-18](../research/2026-11-18-loop-graph-harness-engineering.md).
+- Nguồn: `gate.yaml` của repo loop-engineering (Greyling); Böckeler, "Maintainability sensors for coding agents" (2026-05-27): "Looking at the exceptions AI created (suppressed warnings, increased thresholds) was a good point to start my code review"; Jain (2026-10-13): agent phải sửa phần cài đặt chứ không hạ kỳ vọng của test.
 
 ## Reject là hoàn tác thật
 
-(2026-11-18, `src/undo.ts`, `BrainRequest.before_write`, `brain.keep`, `RunAgent.undo`, `AgentRunner.putBack`)
+(2026-11-18, `src/repo/undo.ts`, `BrainRequest.before_write`, `brain.keep`, `RunAgent.undo`, `AgentRunner.putBack`)
 
 - Trước mỗi lần tool file của Claude Code (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) ghi một file, hook PreToolUse giữ lại bản của file đó lúc trước task (chỉ lần ghi đầu tiên của task; file chưa có thì ghi nhận là chưa có).
 - Tool ghi file của editor (VS Code: `replace_string_in_file`, `insert_edit_into_file`, `create_file`; ở chế độ `wrap`: `vscode_edit`, `vscode_write`) cũng được giữ như vậy (2026-11-23): mỗi tool đó nêu file nó ghi (`HarnessTool.writes`), và server MCP trong tiến trình (`claude.sdkServer`) đưa file cho `before_write` trước khi gửi lệnh cho editor. Trên server công ty, đường dẫn của editor nằm trên máy người dùng, ngoài thư mục của server, nên không có gì được giữ.
@@ -89,7 +89,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
 
 ## Developer ở lobby sửa tới khi xanh
 
-(2026-11-18, `turnChecks` của `src/turn_checks.ts`, `BrainRequest.before_stop`, `brain.stop`)
+(2026-11-18, `turnChecks` của `src/chat/turn_checks.ts`, `BrainRequest.before_stop`, `brain.stop`)
 
 - Repo có khai báo lệnh kiểm thì developer ở lobby có một Stop hook: khi nó định kết thúc lượt mà lượt đã đổi repo, harness chạy các lệnh đó.
   - "Đã đổi": fingerprint git khác lúc bắt đầu lượt, nên tính cả file đổi qua Bash; ngoài git thì xét agent chính có ghi file bằng tool file không.
@@ -108,7 +108,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
 
 ## Thay đổi của developer ở lobby: duyệt và hoàn tác
 
-(2026-11-23; `src/changes.ts` `Changes`, `flow.ts` `selfPass`, `Lobby.developerTurn`, `Undo.changed`, `Undo.stamp`; test `tests/changes.test.ts`, `tests/final_fixes.test.ts`.)
+(2026-11-23; `src/chat/changes.ts` `Changes`, `core/flow.ts` `selfPass`, `Lobby.developerTurn`, `Undo.changed`, `Undo.stamp`; test `tests/changes.test.ts`, `tests/lobby_developer.test.ts`.)
 
 Developer ở lobby cũng để lại thay đổi, và thay đổi đó có người duyệt như cổng change của feature, nhưng **developer không dừng chờ**: phiếu hiện ra khi lượt kết thúc, còn lượt kế tiếp vẫn chạy được.
 
@@ -129,7 +129,7 @@ Developer ở lobby cũng để lại thay đổi, và thay đổi đó có ngư
 - **Sau restart:** thay đổi `open` nạp lại từ DB cùng bản giữ file. Nếu server chết giữa lượt (cột `sealed` còn 0: chưa `seal`, chưa tính danh sách file), lúc nạp harness `seal` rồi tính lại file, `held`, `hints` từ đĩa (như `end`), nên Reject trả file về được; bản đã `seal` thì không `seal` lại. Vòng check đã lưu không tính là phủ lần ghi cuối (`checkedAt: null`), nên một thay đổi nạp lại không tự qua nhờ vòng xanh cũ. Web thấy phiếu từ log và từ `GET /api/slips` ngay. Chat app và hộp chọn của VS Code không được đẩy lại phiếu lúc khởi động (lúc `Projects.resumeAll` chạy ở `openKnown`, chưa nơi nào nghe; server công ty không chạy nó lúc khởi động; project dựng muộn bằng `for()` cũng không): chúng đọc các phiếu đang chờ (`Lobby.slips`) khi lần đầu theo một project (xem [chat-apps.md](chat-apps.md) và [vscode.md](vscode.md)). `Changes.resume()` chỉ còn phục vụ `/settings flows on` (`resumeAll` chạy lại khi đó, khi các nơi nhận đã nghe): đẩy một lần phiếu của thay đổi nạp lại mà chưa ai nghe.
 - **Giới hạn:** file ngoài repo, file `.gitignore` bỏ qua, symlink và submodule không có trong bản giữ nên Reject không trả lại được; ngoài git work tree, hay git cũ hơn 2.40, lệnh shell không giữ gì. Reject của một chat chỉ nêu file đã bị chat khác sửa lại, không bảo vệ chúng. File người tự sửa tay khi phiếu `change` đang chờ chỉ được bảo vệ tới lượt kế tiếp có ghi file: lượt đó `Undo.seal()` ghi lại hash của mọi file đang giữ, nên bản sửa tay thành "cái change để lại" và Reject sau đó ghi đè nó bằng bản trước change. Thay đổi làm bằng tool của VS Code có bản giữ từ 2026-11-23 (trước đó thì không). Giới hạn riêng của lệnh shell nằm ở mục sau.
 - Vòng lệnh kiểm của lobby (`CHECK_ROUNDS` = 3) vẫn khác `max_check_rounds` = 2 của coder trong flow.
-- **Xem thay đổi đang mở** (2026-11-24; `Changes.view`, `Changes.diff`, `Undo.patch`, `Undo.edited`, `src/ui/routes/changes.ts`, kiểu `ChangeBody` và `ChangeDiffBody` ở `wire.ts`; test `tests/changes_api.test.ts`, `tests/undo_endings.test.ts`): hai route cho pane Changes của web, không đổi gì trong thay đổi.
+- **Xem thay đổi đang mở** (2026-11-24; `Changes.view`, `Changes.diff`, `Undo.patch`, `Undo.edited`, `src/ui/routes/changes.ts`, kiểu `ChangeBody` và `ChangeDiffBody` ở `core/wire.ts`; test `tests/changes_api.test.ts`, `tests/undo_endings.test.ts`): hai route cho pane Changes của web, không đổi gì trong thay đổi.
   - `GET /api/changes?chat=` → `{change}`: `files` (`{file, added, removed, endings, edited}`), `checks` (vòng cuối, có thể cũ hơn file), `held`, `hints`, `waiting` (phiếu đang chờ). Danh sách đọc từ file như hiện giờ, nên lượt còn chạy thì thấy những gì đã ghi tới lúc đó. `change` là `null` khi chat không có thay đổi mở, hay chưa file nào khác bản giữ (thay đổi mở ở lần `keep` đầu, trước khi lần ghi xong). Thiếu `chat` là chat web mặc định. Công ty cũng trả lời như vậy.
   - `GET /api/changes/diff?chat=&file=` → `{file, diff, endings, binary, truncated}`: diff unified (3 dòng ngữ cảnh, `--- file` / `+++ file` rồi các hunk `@@ -a,b +c,d @@`; cùng dạng trace `diff` nên web đọc bằng `diffLines`) từ bản giữ **trước** thay đổi tới file bây giờ, tức đúng thứ Reject trả lại. File phải nằm trong `Undo.changed()` và trong manifest (so `Object.hasOwn`; tên chỉ được so, không nối vào đường dẫn repo); không thì 404 `{error}`. File nhị phân (có NUL ở một phía) → `binary: true`, `diff` rỗng. Quá `MAX_DIFF` = 2000 dòng thì cắt và `truncated: true`. File mới (`@@ -0,0 +1,N @@`) và file bị xoá (`@@ -1,N +0,0 @@`) đều có diff.
   - **Dấu xuống dòng**: `Undo` tách mỗi file thành chữ và dấu xuống dòng của từng dòng (cùng ký tự ngắt như `splitLines`) và so chữ, nên một file chỉ đổi CRLF sang LF không có hunk và không làm `+A -R` nhảy. Những dòng cùng chữ mà đổi dấu được đếm riêng theo loại (`Endings`: `{from, to, lines}`): `files[].endings` là số dòng, `ChangeDiffBody.endings` là câu `Line endings changed: CRLF to LF, 240 lines` (nhiều loại nối bằng `; `, `no line end` là dòng cuối được thêm hay mất dấu). Phiếu `change` ghi `(+0 -0, line endings of 3 lines)`; `ChangeData.files[].endings` chỉ có khi lớn hơn 0.
@@ -138,13 +138,13 @@ Developer ở lobby cũng để lại thay đổi, và thay đổi đó có ngư
 
 ## Lệnh shell trong thay đổi
 
-(2026-11-24; `src/shadow.ts` `Shadow`, `Changes.shellWatch`, `BrainRequest.watch_shell`, `HarnessTool.shell`; test `tests/shadow.test.ts` (cả phần quanh `Changes`), `tests/claude.clean.test.ts` (hook của Bash).)
+(2026-11-24; `src/repo/shadow.ts` `Shadow`, `Changes.shellWatch`, `BrainRequest.watch_shell`, `HarnessTool.shell`; test `tests/shadow.test.ts` (cả phần quanh `Changes`), `tests/claude.test.ts` (hook của Bash).)
 
 Lệnh shell của developer ở lobby (`Bash` của Claude Code, `run_in_terminal` của editor) có thể sửa file mà không tool ghi nào báo trước. Harness thấy chúng bằng ảnh chụp thư mục làm việc trước và sau lệnh.
 
 - **Quanh một lệnh:** `before` chụp trước khi lệnh chạy, `after` chụp lại rồi giữ từng file khác đi, kèm nội dung lúc trước, vào `Undo` của thay đổi (như một lần ghi file), nên Reject trả nó về. Cửa sổ luôn đóng: sau kết quả, sau lỗi (`PostToolUseFailure`), khi lệnh bị từ chối (`PermissionDenied`, hay `canUseTool` trả lời từ chối) và khi lượt kết thúc. Lệnh chạy nền (`run_in_background`, `isBackground`) trả về ngay, nên cửa sổ của nó mở tới cuối lượt, trừ khi chắc là không có gì chạy nền: `Bash` bị từ chối hay lỗi, hay lời gọi terminal của editor ném lỗi; khi đó `after(id, true)` đóng cửa sổ ngay. Lời gọi terminal của editor mà VS Code trả về một câu (người bấm Deny, hay editor không chạy kịp) không phân biệt được với một lệnh đã chạy, nên cửa sổ nền của nó vẫn mở tới cuối lượt. Cuối lượt, `Changes.end` đóng mọi cửa sổ còn của chat (lặp tới khi hết, kể cả một `before` còn đang mở lúc `end` chạy) rồi mới bỏ trạng thái của lượt, nên không cửa sổ nào sống sang lượt sau. File mà tool ghi file giữ *sau khi* một cửa sổ cùng chat mở và cửa sổ đó cũng thấy đổi thì lấy bản "trước" của cửa sổ (tool đã đọc đĩa sau khi lệnh nền sửa, nên bản nó giữ không phải bản gốc). Lệnh của subagent cũng được theo dõi.
 - **Chỉ developer ở lobby:** `Lobby.work` đưa `watch_shell` cho developer của chat; coder của flow, crew chỉ đọc và Codex không nhận (`CodexBrain` đặt `watch_shell: null` và không nêu nó trong dòng "Unavailable on this engine").
-- **Chụp bằng git, không đụng git của repo:** `shadow.ts` chạy git với `GIT_DIR` là một thư mục bare của riêng nó (`<project>/shadow/git`), `GIT_WORK_TREE` là repo, chỉ mục và kho object riêng (`<project>/shadow/`); object của repo đọc qua alternates, `info/exclude` của repo được chép sang mỗi lần chụp. Cấu hình, `info/attributes` và chỉ mục chung của repo không bao giờ được đọc hay ghi, nên không byte nào trong `.git` của repo đổi.
+- **Chụp bằng git, không đụng git của repo:** `repo/shadow.ts` chạy git với `GIT_DIR` là một thư mục bare của riêng nó (`<project>/shadow/git`), `GIT_WORK_TREE` là repo, chỉ mục và kho object riêng (`<project>/shadow/`); object của repo đọc qua alternates, `info/exclude` của repo được chép sang mỗi lần chụp. Cấu hình, `info/attributes` và chỉ mục chung của repo không bao giờ được đọc hay ghi, nên không byte nào trong `.git` của repo đổi.
 - **Nội dung đúng từng byte:** thuộc tính đọc từ cây rỗng (`GIT_ATTR_SOURCE`) và `core.autocrlf` tắt, nên file CRLF vẫn CRLF dù `.gitattributes` hay cấu hình git của người dùng nói gì. Git chạy với `LC_ALL=C` để đọc đúng thông báo lỗi của nó.
 - **Cách chụp:** `add -A` dưới thư mục làm việc rồi `write-tree`; file đổi là `diff-tree` giữa hai cây. Danh sách file lấy từ chính cửa sổ của lệnh; nội dung "trước" lấy từ cửa sổ mở sớm nhất còn mở **của cùng chat**, nên một lệnh nền đã ghi file trước lệnh này không làm mất bản trước đó, và file một chat khác ghi trước đó không bị lấy.
 - **Khoá và dọn:** mọi lệnh git của một project chạy dưới một khoá (hai cửa sổ không dùng chỉ mục cùng lúc). Kho object chỉ lớn lên; quá 512 MB thì xoá (cùng chỉ mục), khi không có cửa sổ nào mở. Kích thước đọc từ thư mục bằng lời gọi bất đồng bộ (không chạy thêm git, không chặn server), và được xem ở ba lúc: khi cửa sổ đầu tiên mở, sau mỗi 50 lần chụp (chỉ khi không cửa sổ nào mở), và khi một lượt có theo dõi lệnh kết thúc (`Shadow.settle`, lúc cửa sổ của chat đã đóng; cửa sổ của chat khác còn mở thì chưa xoá). Cần git từ 2.40 (`GIT_ATTR_SOURCE`) và repo sha1.
@@ -158,12 +158,12 @@ Lệnh shell của developer ở lobby (`Bash` của Claude Code, `run_in_termin
 
 ## Lệnh kiểm báo tiến độ sống
 
-(2026-11-23; `checks.ts` `JobUpdate`, `src/widgets.ts`, `proc.exec` `onOutput`, `ui/project.ts` `job()` và `jobs()`, `GET /api/jobs`; test `tests/jobs.server.test.ts`, `tests/widgets.test.ts`.)
+(2026-11-23; `repo/checks.ts` `JobUpdate`, `src/repo/widgets.ts`, `proc.exec` `onOutput`, `ui/project.ts` `job()` và `jobs()`, `GET /api/jobs`; test `tests/jobs.test.ts`, `tests/widgets.test.ts`.)
 
 - Mỗi lệnh kiểm khai báo là một **job**: một tin `job` lúc bắt đầu (`running`), một tin mỗi khi cái nó đọc được đổi (tối đa một tin mỗi giây, `JOB_EVERY_S`, gửi cả khi đầu ra đang im: `proc.exec` gọi `onOutput` mỗi 500 ms, `""` khi không có chữ mới, nên một thay đổi bị giữ lại vì giới hạn đó vẫn đi ra ở lần hỏi đầu tiên sau 1 giây), và một tin cuối (`done`, `failed` hay `cancelled`). Lệnh kiểm dùng lại kết quả (cùng fingerprint, trong `REUSE_S`) báo `done` với `stage` là `not run again`. Một `onOutput` ném lỗi không thay lỗi đã kết thúc lượt chạy.
 - Tin `job` là tin live (`LIVE`), không ghi log; `Channels.job()` (`src/ui/project.ts`) giữ tin mới nhất của mỗi `<feature>/<job>`, `jobs()` trả job đang chạy và job vừa xong trong 60 s (`JOB_KEPT_S`). `GET /api/jobs` → `{jobs}` cho trang vừa tải. Web gom chúng vào bảng job (xem [web-ui.md](web-ui.md)).
 - Cổng của lobby (developer sửa tới khi xanh) gửi job lên kênh của chat; cổng change của feature gửi lên kênh của feature. Chat app không nhận job vì `job` nằm trong `LIVE` và `Lines` (`src/ui/lines.ts`) bỏ các tin live; không phải vì `Humans.job` không làm gì (chat app đăng ký với `Channels`).
-- **Bộ đọc CLI dựng sẵn** (`src/widgets.ts`, thuần, không gọi model): `reader` đọc đầu ra của một lệnh đang chạy khi nó tới, `viewOf` đọc một đầu ra đã xong. Nó nhận `node --test`, `pytest`, `tsc`, `biome`, `ruff`, `eslint`, `vite build` theo lệnh chạy và ra một `JobView`: `stage` (dòng đáng chú ý cuối), `stats` (số test, lỗi, cảnh báo...; nhãn hai tool cùng dùng được thêm tên tool, như `biome errors`, `eslint errors`), thước đo `meter` và `glance` (câu ngắn cho bảng job, như `tests passed 312`). Lệnh lạ chỉ có nhãn dự phòng `lines N`. Dòng cuối chưa có xuống dòng chưa được bộ đọc luật đọc: lúc lệnh kết thúc harness đưa nốt phần còn lại. Khối Bash của một lệnh thường dùng cùng `viewOf` (xem "Trace mang gì cho web" trong [agents.md](agents.md)).
+- **Bộ đọc CLI dựng sẵn** (`src/repo/widgets.ts`, thuần, không gọi model): `reader` đọc đầu ra của một lệnh đang chạy khi nó tới, `viewOf` đọc một đầu ra đã xong. Nó nhận `node --test`, `pytest`, `tsc`, `biome`, `ruff`, `eslint`, `vite build` theo lệnh chạy và ra một `JobView`: `stage` (dòng đáng chú ý cuối), `stats` (số test, lỗi, cảnh báo...; nhãn hai tool cùng dùng được thêm tên tool, như `biome errors`, `eslint errors`), thước đo `meter` và `glance` (câu ngắn cho bảng job, như `tests passed 312`). Lệnh lạ chỉ có nhãn dự phòng `lines N`. Dòng cuối chưa có xuống dòng chưa được bộ đọc luật đọc: lúc lệnh kết thúc harness đưa nốt phần còn lại. Khối Bash của một lệnh thường dùng cùng `viewOf` (xem "Trace mang gì cho web" trong [agents.md](agents.md)).
 
 ## Flow do repo khai báo
 
@@ -206,9 +206,9 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 
 ## Báo cáo vòng lái
 
-(2026-11-16, `src/retro.ts`, `personas/retro/SOUL.md`, lệnh `/retro`)
+(2026-11-16, `src/reports/retro.ts`, `personas/retro/SOUL.md`, lệnh `/retro`)
 
-- `/retro` (trước là `/steer`; 2026-11-23 đổi tên, `src/retro.ts`, `Retro`): gom "bằng chứng" từ mọi feature và mọi thay đổi của chat (`Changes.all()`), mỗi dòng một sự kiện:
+- `/retro` (trước là `/steer`; 2026-11-23 đổi tên, `src/reports/retro.ts`, `Retro`): gom "bằng chứng" từ mọi feature và mọi thay đổi của chat (`Changes.all()`), mỗi dòng một sự kiện:
   lý do Reject ở cổng, finding của reviewer, lệnh kiểm đỏ, lý do dừng (`Feature.halted`); và của thay đổi trong chat: `change #n · a human sent it back: <lý do>` (`ChatChange.reason` của thay đổi bị trả lại), `change #n · check `<tên>` failed Nx` (check đỏ trong các vòng của thay đổi). Không có feature thì báo cáo vẫn đọc được thay đổi.
 - Một lượt haiku không tool, không session, nhận thêm `CLAUDE.md` của repo, trả tối đa 5 vấn đề lặp lại (từ 2 sự kiện trở lên).
   Mỗi vấn đề kèm đúng một đề xuất: `rule` (một hai dòng cho `CLAUDE.md`) hoặc `check` (một lệnh cho `checks.toml`).
@@ -219,7 +219,7 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 
 ## Bảng điểm
 
-(2026-11-17, `src/stats.ts`, lệnh `/stats`)
+(2026-11-17, `src/reports/stats.ts`, lệnh `/stats`)
 
 `/retro` nói bằng lời cái gì lặp lại; `/stats` đếm, chỉ từ event log và bảng `changes`, không gọi model:
 
@@ -230,20 +230,20 @@ Harness chỉ ghi file; commit vẫn là việc của người. Server công ty 
 - mỗi feature đã deploy: chi phí trung bình, số vòng sửa trung bình, trung vị thời gian từ yêu cầu tới deploy (gồm cả lúc chờ người);
 - lệnh kiểm nào đỏ bao nhiêu lần;
 - khi có từ hai tuần trở lên: mỗi tuần (theo ngày feature bắt đầu, 6 tuần gần nhất) có bao nhiêu feature, bao nhiêu đã deploy, tỉ lệ ký lần đầu, chi phí mỗi feature. Đây là chỗ xem một luật mới từ `/retro apply` có giúp không;
-- phần "Changes" (2026-11-23; `Scorecard.changes: ChangeNumbers | null`, null khi chat chưa có thay đổi nào): đọc các `ChatChange` của `src/changes.ts` (không cần feature, nên chat chỉ có developer vẫn có số):
+- phần "Changes" (2026-11-23; `Scorecard.changes: ChangeNumbers | null`, null khi chat chưa có thay đổi nào): đọc các `ChatChange` của `src/chat/changes.ts` (không cần feature, nên chat chỉ có developer vẫn có số):
   - số thay đổi, và đóng bởi ai: `by_checks` (`auto`, check xanh tự qua), `by_human` (Approve), `sent_back` (Reject), `open`;
   - tỉ lệ duyệt ngay lần đầu: (duyệt bởi check + bởi người) / (đã đóng); một thay đổi bị trả lại và làm lại là thay đổi mới, nên lần làm lại không che lần trượt;
   - check nào hỏng bao nhiêu lần (đếm theo từng vòng check của thay đổi);
   - chi phí mỗi thay đổi được duyệt: tổng chi phí mọi thay đổi (cả bị trả lại) chia cho số được duyệt; chia theo tuần (ngày mở thay đổi, 6 tuần gần nhất, khi có từ hai tuần). Phần feature giữ nguyên; không có feature thì dòng đầu là `stats: no feature yet` rồi tới phần Changes.
 
 Thời gian lấy từ cột `at` của bảng `events` (`EventStore.spans`). `Scorecard.deployed_means.median_s` là trung vị bằng giây; `/stats` và web tự đổi ra phút hoặc giờ.
-`Scorecard.cache` là `CacheNumbers | null` (`src/wire.ts`; null khi chưa có số token nào), web đọc theo khoá của kiểu đó. `compute(features, spans, made)` chia ra `deployedMeans`, `byWeek` và `changeNumbers`; `firstAnswers` trả `{gate, who, approved}`. `Retro.proposals` chỉ đọc; test đi qua `Retro.report()` với `FakeBrain`.
+`Scorecard.cache` là `CacheNumbers | null` (`src/core/wire.ts`; null khi chưa có số token nào), web đọc theo khoá của kiểu đó. `compute(features, spans, made)` chia ra `deployedMeans`, `byWeek` và `changeNumbers`; `firstAnswers` trả `{gate, who, approved}`. `Retro.proposals` chỉ đọc; test đi qua `Retro.report()` với `FakeBrain`.
 
 API (2026-11-22; đổi tên 2026-11-23): `GET /api/scorecard` → `{stats: card(orch, changes) | null, retro: Retro.status()}`: số liệu có cấu trúc của `/stats` (cùng `compute`, nên khớp chữ của lệnh) và đề xuất của báo cáo `/retro` gần nhất. `POST /api/scorecard` chỉ nhận `/retro` trơn (báo cáo, gọi model); `/retro apply <n>` bắt đầu một lượt của developer trong một chat nên bị 400. Trả `{reply, status}`; câu trả lời được thu lại, không đăng vào chat.
 
 ## Cache
 
-(2026-11-17, `src/repo.ts`, `checks.run`, `Orchestrator.features`, `runRecord`, `stats.cache`, `/settings cache`)
+(2026-11-17, `src/repo/repo.ts`, `checks.run`, `Orchestrator.features`, `runRecord`, `stats.cache`, `/settings cache`)
 
 Hai loại: prompt cache ở phía Anthropic (tiền model) và cache của chính harness (thời gian).
 Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt caching](https://code.claude.com/docs/en/prompt-caching).
@@ -269,7 +269,7 @@ Nguồn về prompt cache của Claude Code: [How Claude Code uses prompt cachin
 
 ## Routine: việc chạy theo lịch
 
-(2026-11-16, `src/routines.ts`, `personas/routine/SOUL.md`, lệnh `/routine`)
+(2026-11-16, `src/reports/routines.ts`, `personas/routine/SOUL.md`, lệnh `/routine`)
 
 - Một đồng hồ chung trong `lifespan` của server (`server.CLOCK` = 5 giây) gọi `Inbox.round()` và `Routines.tick()` của từng project.
   Lịch viết cứng của inbox (`Inbox.run`) đã bỏ.
@@ -300,7 +300,7 @@ Flow tắt: thêm routine cleanup bị từ chối (`ValueError`), routine clean
 
 (`MemoryCleanUp.lint`, `MemoryCleanUp.propose`, `MemoryCleanUp.apply`, `routines.PROPOSE`)
 
-`/routine memory <when> [model]` dọn bộ nhớ của project (đồ thị fact trong `src/memory.ts`), không có đề bài riêng:
+`/routine memory <when> [model]` dọn bộ nhớ của project (đồ thị fact trong `src/memory/index.ts`), không có đề bài riêng:
 
 - Harness tự kiểm trước, không gọi model (`MemoryCleanUp.lint`); mỗi phát hiện là một dòng bắt đầu bằng loại của nó:
   - `stale #n`: fact `read` hoặc `inferred` mà file nó dựa vào đã đổi hoặc mất;
@@ -344,7 +344,7 @@ Flow tắt: thêm routine cleanup bị từ chối (`ValueError`), routine clean
 
 ### Slack
 
-(2026-11-18, `src/slack.ts`)
+(2026-11-18, `src/integrations/slack.ts`)
 
 Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thêm vào một kênh Slack, qua **incoming webhook**: Slack cấp một URL cho một kênh khi thêm app vào workspace. Chỉ gửi, không đọc gì về.
 
@@ -375,7 +375,7 @@ Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thê
 
 ## QA thử trên app đang chạy
 
-(2026-11-16, `src/browser.ts`, `checks.serve`, `AgentRunner.once`; thiết kế, so sánh engine và số đo: `docs/plans/2026-11-16-qa-browser.md`)
+(2026-11-16, `src/repo/browser.ts`, `checks.serve`, `AgentRunner.once`)
 
 Tiêu chí `verify: run` trước đây luôn rơi vào mục "Check these yourself" ở cổng done. Khi repo khai báo app, QA tự làm tiêu chí đó trên app và chụp ảnh làm chứng.
 

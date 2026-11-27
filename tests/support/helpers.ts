@@ -1,0 +1,317 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type RequestListener } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Roster } from "../../src/agents/roster.ts";
+import { ClaudeAuth } from "../../src/brains/auth.ts";
+import { type Brain, FakeBrain } from "../../src/brains/brain.ts";
+import { InMemorySessionStore } from "../../src/brains/sessions.ts";
+import { Context } from "../../src/chat/context.ts";
+import { compose, type Personal } from "../../src/cli.ts";
+import { home } from "../../src/core/home.ts";
+import { Settings } from "../../src/core/settings.ts";
+import { UiLog } from "../../src/core/uilog.ts";
+import type { Users } from "../../src/core/users.ts";
+import type { MailboxKind } from "../../src/core/wire.ts";
+import { Inbox } from "../../src/mail/inbox.ts";
+import { type Mail, MailSource } from "../../src/mail/source.ts";
+import type { Humans } from "../../src/orchestrator/ports.ts";
+import type { Orchestrator } from "../../src/orchestrator/service.ts";
+import { Links } from "../../src/orchestrator/store.ts";
+import { abortable, sleep } from "../../src/std/aio.ts";
+import { ChatBridge, type Hub } from "../../src/ui/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "../../src/ui/chat_apps/discord_chat.ts";
+import { type BotApi, TelegramChat } from "../../src/ui/chat_apps/telegram_chat.ts";
+import type { Call } from "../../src/ui/commands/part.ts";
+import type { EditorTools } from "../../src/ui/editor/tools.ts";
+import type { Project } from "../../src/ui/project.ts";
+import type { Projects } from "../../src/ui/projects.ts";
+import type { App } from "../../src/ui/server.ts";
+
+const made: string[] = [];
+
+process.on("exit", () => {
+  for (const dir of made) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // a file still held open (Windows): the OS temp cleaner gets it
+    }
+  }
+});
+
+/** A fresh temporary directory, removed when the process exits (pytest's `tmp_path`). */
+export function tmpDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "luxebots-"));
+  made.push(dir);
+  return dir;
+}
+
+/** A home whose inbox.json has these mailboxes (their owners, or none) and what else `extra` says. */
+export function homeWith(
+  kinds: Partial<Record<MailboxKind, string>> | MailboxKind[],
+  extra: object = {},
+): string {
+  const owners = Array.isArray(kinds) ? Object.fromEntries(kinds.map((k) => [k, ""])) : kinds;
+  const mailboxes = Object.fromEntries(
+    Object.entries(owners).map(([k, owner]) => [
+      k,
+      { client_id: "", tenant_id: "", client_secret: "", owner },
+    ]),
+  );
+  const root = tmpDir();
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, ...extra }), "utf-8");
+  return root;
+}
+
+/** Run `fn` with env vars set (`undefined` unsets), then put them back (`monkeypatch.setenv`). */
+export async function withEnv<T>(
+  vars: Record<string, string | undefined>,
+  fn: () => T | Promise<T>,
+): Promise<T> {
+  const before = new Map(Object.keys(vars).map((k) => [k, process.env[k]]));
+  const apply = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  for (const [k, v] of Object.entries(vars)) apply(k, v);
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of before) apply(k, v);
+  }
+}
+
+/** What the tests need of an app from `createApp`: its request handler and its shutdown. */
+interface Servable {
+  handler: RequestListener;
+  stop?(): Promise<void>;
+}
+
+/** The app on a free port of this machine (starlette's `TestClient`): call it with `fetch`. */
+export async function startServer(app: Servable): Promise<{ url: string; close(): Promise<void> }> {
+  const server = createServer(app.handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    async close() {
+      await app.stop?.();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+/** `ClaudeAuth` that is logged in (or not, with `ok = false`) and never runs `claude`. */
+export class FakeAuth extends ClaudeAuth {
+  ok = true;
+
+  constructor() {
+    super("unused");
+  }
+
+  override async status(): Promise<Record<string, unknown>> {
+    return { loggedIn: this.ok };
+  }
+
+  /** Answers from `ok` at every call: the real one keeps its answer for 30 s. */
+  override async loggedIn(): Promise<boolean> {
+    return this.ok;
+  }
+}
+
+/** A bot of the Telegram Bot API that answers from memory: `getMe` names it "crewbot". */
+const FAKE_BOT: BotApi = {
+  call: async (method) => {
+    if (method === "getMe") return { username: "crewbot" };
+    await sleep(10); // a long poll that comes back empty
+    return [];
+  },
+  download: async () => new Uint8Array(),
+};
+
+/** A personal install's mailbox and chat bots: they dial nothing out. */
+export function chatsOf(brain: Brain): {
+  inbox: (note: (text: string) => void) => Inbox;
+  bots: (hub: Hub) => ChatBridge<string | number>[];
+} {
+  return {
+    inbox: (note) => new Inbox(home(), brain, note),
+    bots: (hub) => [new TelegramChat(home(), hub, () => FAKE_BOT), new DiscordChat(home(), hub)],
+  };
+}
+
+/** A personal install built through `compose`, the way the CLI builds one, over `repo` (default `<dir>/repo`). */
+export interface PersonalApp {
+  app: App;
+  projects: Projects;
+  /** the default project */
+  project: Project;
+  repo: string;
+}
+
+export function personalApp(
+  dir: string,
+  brain: Brain,
+  opts: Partial<Pick<Personal, "inbox" | "bots">> & {
+    auth?: ClaudeAuth;
+    repo?: string;
+    period?: number;
+    editorTools?: EditorTools;
+  } = {},
+): PersonalApp {
+  flowsOn();
+  const repo = opts.repo ?? path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const personal = { repo, inbox: opts.inbox ?? null, bots: opts.bots ?? null };
+  const { app, projects } = compose(
+    {
+      auth: opts.auth ?? new FakeAuth(),
+      brain,
+      users: null,
+      personal,
+      editorTools: opts.editorTools,
+    },
+    opts.period,
+  );
+  return { app, projects, project: projects.for("", ""), repo };
+}
+
+/** Where a command is typed in the web UI's default chat: the owner's, no editor tools. */
+export const WEB: Call = { chat: "", kit: null, admin: true, via: "web" };
+
+/** A `Context` of its own (memory-only sessions and log) over `orch`'s background tasks. */
+export function contextFor(brain: Brain, human: Humans, orch: Orchestrator): Context {
+  return new Context(new InMemorySessionStore(), new UiLog(), brain, human, orch.background);
+}
+
+/** A company server for `users` built through `compose`, with no editor tools to lend and nothing on its disk. */
+export function companyApp(
+  users: Users,
+  brain: Brain = new FakeBrain(),
+  auth: ClaudeAuth = new FakeAuth(),
+): { app: App; projects: Projects } {
+  flowsOn();
+  return compose({ auth, brain, users, personal: null });
+}
+
+/** What a `Lobby` is given beside its brain: this home's default `Settings` and `Roster`, no memory. */
+interface LobbyDeps {
+  settings: Settings;
+  roster: Roster;
+  memory: null;
+}
+
+/** Turns the gated feature flow on (it is off by default) in `settings`: a test that runs a feature starts here. */
+export function flowsOn(
+  settings: Settings = new Settings(path.join(home(), "settings.json")),
+): Settings {
+  settings.setFlows(true);
+  return settings;
+}
+
+export function lobbyDeps(): LobbyDeps {
+  return {
+    settings: flowsOn(),
+    roster: new Roster(),
+    memory: null,
+  };
+}
+
+/** What a project built by hand shares between its `Orchestrator`, `Lobby` and `Project`: `lobbyDeps` and a `Links`. */
+export function projectDeps(): LobbyDeps & { links: Links } {
+  return { ...lobbyDeps(), links: new Links() };
+}
+
+/** A `sleep` that does not wait (but still stops at an abort): the orchestrator's retry back-off in a test. */
+export const noWait = (_ms: number, signal?: AbortSignal): Promise<void> =>
+  abortable(Promise.resolve(), signal);
+
+/** A mailbox that brings what it is given, or fails when told to. */
+export class Box extends MailSource {
+  /** what the next fetch brings */
+  inbox: Mail[] = [];
+  /** whole conversations as the mailbox knows them (older mails, other folders) */
+  history: Record<string, Mail[]> = {};
+  /** the cursor of each fetch so far */
+  cursors: (string | null)[] = [];
+  /** a fetch fails with this text while it is set */
+  fails = "";
+
+  get fetches(): number {
+    return this.cursors.length;
+  }
+
+  async changes(cursor: string | null): Promise<[Mail[], string]> {
+    this.cursors.push(cursor);
+    if (this.fails) throw new Error(this.fails);
+    const out = this.inbox;
+    this.inbox = [];
+    return [out, `c${this.cursors.length}`];
+  }
+
+  async thread(thread: string): Promise<Mail[]> {
+    return this.history[thread] ?? [];
+  }
+}
+
+type FailKind = "poll" | "gateway" | "event" | "send" | "pump";
+
+/**
+ * A chat app whose transport does nothing: the base class does all the rest. `reachText` is the
+ * steps to reach the bot, when a test needs some.
+ */
+export class NullBridge extends ChatBridge<string> {
+  protected readonly noBot = "no bot";
+  protected readonly hello = null;
+  protected readonly limit = 4000;
+  private readonly reachText: string;
+
+  constructor(root: string, hub: Hub, name = "fake", reachText = "") {
+    super(root, hub, name);
+    this.reachText = reachText;
+  }
+  protected override get reach(): string {
+    return this.reachText;
+  }
+  protected get connected(): boolean {
+    return true;
+  }
+  protected async serve(): Promise<void> {}
+  protected async sendText(): Promise<void> {}
+  protected async writing(): Promise<void> {}
+  protected async sendSlip(): Promise<void> {}
+  protected reportChat(user: string): string {
+    return `${this.name}:${user}`;
+  }
+  protected parseUser(text: string): string | null {
+    return text || null;
+  }
+  protected async connect(): Promise<{ name: string; link: string }> {
+    return { name: "bot", link: "" };
+  }
+  protected drop(): void {}
+  /** What a transport does when something fails. */
+  failing(kind: FailKind, text: string): void {
+    this.fail(kind, text);
+  }
+  clearing(kind: FailKind): void {
+    this.clear(kind);
+  }
+  noting(kind: FailKind, text: string): void {
+    this.note(kind, text);
+  }
+  /** One message of the owner (user 7), as a transport would hand it to `receive`. */
+  async hear(text: string): Promise<void> {
+    await this.receive({
+      user: "7",
+      who: "Owner",
+      chat: `${this.name}:9`,
+      text,
+      images: async () => [],
+      reply: async () => {},
+    });
+  }
+}

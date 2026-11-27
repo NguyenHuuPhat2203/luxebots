@@ -7,31 +7,31 @@ Bảng đổi tên của đợt dọn nằm trong các file `docs/architecture/`
 
 | Việc | Ở đâu | Đã làm | Còn lại |
 |---|---|---|---|
-| Hỏi duyệt cho tool của editor | `src/claude.ts` (`lentWriters`, `permit`), `needsApproval` trong `src/domain.ts` | Đã bịt: ở `always-ask`, tool cho mượn có ghi file (`HarnessTool.writes`) thành phiếu `tool` trước khi ghi. Có test ở mức `ClaudeBrain.options` và `Approvals` | Chưa chạy trong VS Code thật: cần thử một lần sửa file ở `always-ask` (phiếu hiện trong hộp chọn, Approve thì file được ghi). Terminal của editor vẫn để VS Code hỏi |
+| Hỏi duyệt cho tool của editor | `src/brains/claude.ts` (`lentWriters`, `permit`), `needsApproval` trong `src/core/domain.ts` | Đã bịt: ở `always-ask`, tool cho mượn có ghi file (`HarnessTool.writes`) thành phiếu `tool` trước khi ghi. Có test ở mức `ClaudeBrain.options` và `Approvals` | Chưa chạy trong VS Code thật: cần thử một lần sửa file ở `always-ask` (phiếu hiện trong hộp chọn, Approve thì file được ghi). Terminal của editor vẫn để VS Code hỏi |
 | Một file `events.db` cho ba store | `src/ui/project.ts` (`STATE_DB`): `UiLog`, `EventStore`, `Changes` | Thêm hằng và chú thích | Tách file cần migration; bản cũ và `Projects.current` đọc file này |
-| Memory của company server nằm ngoài thư mục user | header `src/home.ts` | Ghi rõ layout | Chưa dời thư mục |
+| Memory của company server nằm ngoài thư mục user | header `src/core/home.ts` | Ghi rõ layout | Chưa dời thư mục |
 | Bước staging và deploy không làm gì | `BringUpStaging`, `Deploy` trong `src/orchestrator/` | Sửa lời (không còn "deployed to prod"), ghi là chỗ chờ | State và action còn đó để event log cũ replay được |
-| Role `devops-engineer` thật ra là security reviewer | `src/domain.ts` (`Role`) | Sửa doc | Tên role giữ nguyên (nằm trong `settings.json`, persona, event log) |
-| Developer của chat chạy dưới `Role.SOFTWARE_ENGINEER` | `src/agents.ts` (`DeveloperAgent`) | Ghi là chủ ý | Nhãn trace, `/settings` và session vẫn dùng chung với coder của flow |
-| `classify`: doc và chiều của cờ không khớp | `src/lobby.ts:115` | Đổi tên tham số thành `remote` | Chưa soát lại doc với logic |
+| Role `devops-engineer` thật ra là security reviewer | `src/core/domain.ts` (`Role`) | Sửa doc | Tên role giữ nguyên (nằm trong `settings.json`, persona, event log) |
+| Developer của chat chạy dưới `Role.SOFTWARE_ENGINEER` | `src/agents/agents.ts` (`DeveloperAgent`) | Ghi là chủ ý | Nhãn trace, `/settings` và session vẫn dùng chung với coder của flow |
+| `classify`: doc và chiều của cờ không khớp | `src/chat/lobby.ts:115` | Đổi tên tham số thành `remote` | Chưa soát lại doc với logic |
 
 ## 2. Chưa động tới
 
 **Server**
-- Chọn provider rải ở ba chỗ: `PREFIX` và `isCodex` trong `src/codex.ts`, `ALIASES` trong `src/domain.ts`.
-- Chữ "sandbox" dùng nhiều nghĩa (`src/agents.ts`, `src/claude.ts`, `src/codex.ts`, `src/domain.ts`).
+- Chọn provider rải ở ba chỗ: `PREFIX` và `isCodex` trong `src/brains/codex.ts`, `ALIASES` trong `src/core/domain.ts`.
+- Chữ "sandbox" dùng nhiều nghĩa (`src/agents/agents.ts`, `src/brains/claude.ts`, `src/brains/codex.ts`, `src/core/domain.ts`).
 - Steer được mang sang lượt sau và thẻ follow-up trong queue chạy với `kit` khác nhau.
-- `src/domain.ts` vẫn chứa `planFromDict`, `describe`, `Toolkit` (không phải dữ liệu thuần của domain).
+- `src/core/domain.ts` vẫn chứa `planFromDict`, `describe`, `Toolkit` (không phải dữ liệu thuần của domain).
 - Memory vẫn in chữ "waiting …" cho fact đang chờ cổng.
 
 **Mail**
-- Cột `seen` của bảng `mail` (`src/inbox.ts`): tên không nói là "lúc đồng bộ".
+- Cột `seen` của bảng `mail` (`src/mail/inbox.ts`): tên không nói là "lúc đồng bộ".
 - Cách đếm của `sync()` và `tick()`, và xử lý lỗi trong `Desk`.
 
 **Chat app và editor**
 - Vòng đời Reject khác nhau ở từng app; tên `live`/`draft`.
 - Phần gateway trùng nhau giữa Discord và Slack.
-- `src/ui/editor_chat.ts:304` gọi `lobby.tell` trực tiếp, không qua `steer()`, vì luồng của nó khác.
+- `src/ui/editor/chat.ts:304` gọi `lobby.tell` trực tiếp, không qua `steer()`, vì luồng của nó khác.
 
 **Web**
 - Discriminator của `Run`; tên `feed`/`useFeed`; các động từ của pane.

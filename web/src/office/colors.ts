@@ -1,4 +1,4 @@
-// Who wears which colour: pure, no three.js, so node checks it (tests/web_types.clean.test.ts).
+// Who wears which colour: pure, no three.js, so node checks it (tests/web/types.test.ts).
 
 /** Stable hash of a name (custom agents pick colours / looks from it). */
 export function hash(name: string): number {

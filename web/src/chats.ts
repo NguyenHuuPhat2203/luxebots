@@ -1,5 +1,5 @@
-// What the Chats and Work panes list: pure, no React and no DOM, so node checks it (tests/web_chats.test.ts).
-import type { SlipMsg, Chat, FeatureSummary } from "../../src/wire.ts";
+// What the Chats and Work panes list: pure, no React and no DOM, so node checks it (tests/web/chats.test.ts).
+import type { SlipMsg, Chat, FeatureSummary } from "../../src/core/wire.ts";
 import { slipId, slipTitle } from "./slips.ts";
 import { INBOX, ROUTINES } from "./types.ts";
 

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { clipText } from "../src/brain.ts";
-import { newRunTrace, traceMessage } from "../src/claude.ts";
-import type { TraceEvent } from "../src/domain.ts";
+import { clipText } from "../src/brains/brain.ts";
+import { newRunTrace, traceMessage } from "../src/brains/claude.ts";
+import type { TraceEvent } from "../src/core/domain.ts";
 
 // What the blocks of the web UI read: hand-made SDK messages, the shapes of sdk-tools.d.ts / sdk.d.ts.
 const msg = (m: unknown) => m as SDKMessage;

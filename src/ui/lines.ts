@@ -1,6 +1,7 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
-import { fixed, relativeTo } from "../compat.ts";
-import type { ChannelMsg, SlipMsg, TraceInput } from "../wire.ts";
+
+import type { ChannelMsg, SlipMsg, TraceInput } from "../core/wire.ts";
+import { fixed, relativeTo } from "../std/compat.ts";
 
 type Trace = Extract<ChannelMsg, { type: "trace" }>;
 

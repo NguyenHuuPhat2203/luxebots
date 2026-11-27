@@ -3,10 +3,11 @@
  * slips (spec, change, bugs, done), what the reviews left open, and the prompt of a review.
  * Pure: no I/O, and nothing here changes a feature.
  */
-import { fixed, pyDumps, splitLines } from "../compat.ts";
-import { type Criterion, describe, type Finding, Role, type Spec } from "../domain.ts";
-import { text as checksText } from "../flow.ts";
-import type { Shots } from "../wire.ts";
+
+import { type Criterion, describe, type Finding, Role, type Spec } from "../core/domain.ts";
+import { text as checksText } from "../core/flow.ts";
+import type { Shots } from "../core/wire.ts";
+import { fixed, pyDumps, splitLines } from "../std/compat.ts";
 import type { Feature, Limits, Review, TaskChange } from "./state.ts";
 
 /** `json.dumps(obj, indent=2)`: how an object is put in a prompt. */

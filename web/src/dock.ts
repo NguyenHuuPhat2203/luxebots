@@ -1,5 +1,5 @@
 // What the dock above the composer and the status line below it are made of: pure, no React and no DOM, so node
-// checks it (tests/web_dock.test.ts): which chats run, the queue of typed messages (the server's follow-ups with this
+// checks it (tests/web/dock.test.ts): which chats run, the queue of typed messages (the server's follow-ups with this
 // tab's steers), the sent lines, the agent's checklist and the context numbers. (What runs now, the jobs panel's rows,
 // is `jobrows.ts`.)
 import type {
@@ -9,7 +9,7 @@ import type {
   QueuedMsg,
   QueuePause,
   QueueView,
-} from "../../src/wire.ts";
+} from "../../src/core/wire.ts";
 import { type Todo, todosOf } from "./blocks.ts";
 import { resultInput } from "./feed.ts";
 import type { Trace } from "./types.ts";

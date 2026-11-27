@@ -2,7 +2,7 @@
 
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { isFile } from "../../compat.ts";
+import { isFile } from "../../std/compat.ts";
 import { type Req, type Route, sendFile, sendPlain } from "../http.ts";
 
 const DIST = path.resolve(import.meta.dirname, "..", "..", "..", "web", "dist");

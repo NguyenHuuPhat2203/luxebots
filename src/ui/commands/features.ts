@@ -1,8 +1,8 @@
 /** /approve /reject /flow /delete: the slips waiting for a human, a feature's flows and its start and end. */
-import type { Context } from "../../context.ts";
-import type { Toolkit } from "../../domain.ts";
-import { FILE, Flow, gateKey } from "../../flow.ts";
-import { ASK_ONLY } from "../../lobby.ts";
+import type { Context } from "../../chat/context.ts";
+import { ASK_ONLY } from "../../chat/lobby.ts";
+import type { Toolkit } from "../../core/domain.ts";
+import { FILE, Flow, gateKey } from "../../core/flow.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { waitingGate } from "../../orchestrator/state.ts";
 import { type Answering, type AnswerResult, answer, type SlipAnswer } from "../slips.ts";

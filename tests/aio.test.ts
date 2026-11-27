@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abortable, Event, isAbort, Lock, Queue, sleep, spawn, timeout } from "../src/aio.ts";
+import { abortable, Event, isAbort, Lock, Queue, sleep, spawn, timeout } from "../src/std/aio.ts";
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 

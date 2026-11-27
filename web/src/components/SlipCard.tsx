@@ -1,0 +1,302 @@
+import { useEffect, useId, useRef, useState } from "react";
+import type { SlipMsg, SpecData } from "../../../src/core/wire.ts";
+import {
+  type Answer,
+  takesFocus,
+  changeOf,
+  checkLine,
+  checksNote,
+  choices,
+  oneLine,
+  reasonHint,
+  reasonRequired,
+  slipId,
+  toolOf,
+} from "../slips.ts";
+import { fileNotes } from "../changes.ts";
+import { GateHead, GateShots, shotsOf } from "./GateRecord.tsx";
+
+/** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
+ *  state of the checks. */
+function ChangeBody({ slip }: { slip: SlipMsg }) {
+  const d = changeOf(slip);
+  if (!d) return null;
+  return (
+    <div className="ask-body">
+      <ul className="ask-files">
+        {d.files.map((f) => (
+          <li key={f.file}>
+            <span>
+              {f.file}
+              {fileNotes(f).map((n) => (
+                <small key={n.word} className="ask-note" title={n.title}>
+                  {n.word}
+                </small>
+              ))}
+            </span>
+            <span>
+              +{f.added} −{f.removed}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="ask-sub">{checksNote(d)}</div>
+      {d.checks.length > 0 && (
+        <div className="ask-checks">
+          {d.checks.map((c) => (
+            <span key={c.name} data-ok={String(c.ok)}>
+              {checkLine(c)}
+            </span>
+          ))}
+        </div>
+      )}
+      {d.held.length > 0 && (
+        <>
+          <div className="ask-sub">Held for you:</div>
+          <ul className="ask-held">
+            {d.held.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The call a chat's developer waits to make: the tool and the first line of what it would do. */
+function ToolBody({ slip }: { slip: SlipMsg }) {
+  const d = toolOf(slip);
+  if (!d) return null;
+  return (
+    <div className="ask-body">
+      <div className="ask-call" title={d.detail}>
+        <span className="ask-sub">{d.tool}</span> {oneLine(d.detail).line}
+      </div>
+    </div>
+  );
+}
+
+/** A slip waiting for the human: a feature's gate, what a chat's developer changed, or a tool call waiting to run. It is
+ *  one line (what + the choices); "details" opens the whole text and - for a spec or plan gate - an editor whose JSON is
+ *  sent as `output` and replaces the agent's version. A spec's open questions show as choices, the recommended one picked;
+ *  a different pick goes out as the question's `answer`. A change shows its files, what is held and its checks; a tool
+ *  call its tool and what it would do, with "approve this tool for this chat" beside Approve. The decision is a picker
+ *  (click, or ↑↓ + Enter when it has focus); the no (Reject, or Deny for a call) asks what to change (Enter sends, Esc
+ *  goes back; a Deny may say nothing). The slip is stamped only once the server took the answer: when it refuses
+ *  (`onAnswer` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and
+ *  send again. In the transcript a gate is a GateRecord. */
+export default function SlipCard(p: {
+  slip: SlipMsg;
+  composerHasText: boolean; // the human has text in the composer
+  fid?: string; // the feature the head names (`headFeature`): a gate docked from another chat's feature
+  /** Says the card is being answered (`true`) or no longer is: a card being answered keeps the dock (`frontOf`). */
+  onAnswering: (slipId: string, answering: boolean) => void;
+  /** Resolves null when the server took the answer, else the reason it refused. */
+  onAnswer: (a: Answer) => Promise<string | null>;
+}) {
+  const { slip } = p;
+  const [reason, setReason] = useState("");
+  const qs = slip.gate === "spec" ? ((slip.data as SpecData | null)?.questions ?? []) : [];
+  const seen = shotsOf(slip.gate, slip.data);
+  const editable = slip.kind === "gate" && (slip.gate === "spec" || slip.gate === "plan");
+  const [picked, setPicked] = useState(() =>
+    qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)),
+  );
+  const [cur, setCur] = useState(0); // the choice the picker is on
+  const [rejecting, setRejecting] = useState(false);
+  const picks = useRef<HTMLUListElement>(null);
+  const id = useId();
+  // a new slip takes focus unless the human is mid-sentence in the composer, or it is a tool call (its keys are the
+  // composer's: Ctrl+Enter, Esc, a message; the listbox would take them) (read once, as the slip opens)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on purpose: a slip that is open never steals the focus later
+  useEffect(() => {
+    if (takesFocus(slip.kind, p.composerHasText)) picks.current?.focus();
+  }, []);
+  const [done, setDone] = useState<null | boolean>(null);
+  const [sending, setSending] = useState(false); // the answer is on its way: a second click waits
+  const [refused, setRefused] = useState(""); // why the server kept the last answer, until the next try
+  // While the human answers it (the reject box is open, or an answer is on its way) it asks to keep the dock, so a
+  // tool call that comes up does not unmount it with its typed reason; it lets go when done or unmounted.
+  const answeringNow = rejecting || sending;
+  const { onAnswering } = p;
+  const slipRef = slipId(slip);
+  useEffect(() => {
+    if (!answeringNow) return;
+    onAnswering(slipRef, true);
+    return () => onAnswering(slipRef, false);
+  }, [answeringNow, slipRef, onAnswering]);
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState<string | null>(null); // null = not editing
+  const parsed = (() => {
+    if (edit === null) return undefined;
+    try {
+      return JSON.parse(edit) as object;
+    } catch {
+      return null; // invalid JSON
+    }
+  })();
+  const tool = toolOf(slip);
+  const long = tool ? oneLine(tool.detail).more : false;
+  const options = choices(slip, edit !== null);
+  const go = async (approved: boolean, scope?: "chat") => {
+    if (sending) return;
+    const answered = picked.some((x, i) => x !== qs[i].recommended)
+      ? { ...slip.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
+      : undefined;
+    setRefused("");
+    setSending(true);
+    const error = await p.onAnswer({
+      approved,
+      reason: approved ? "" : reason.trim(),
+      output: approved ? (parsed ?? answered) : undefined,
+      scope,
+    });
+    setSending(false);
+    if (error === null) setDone(approved);
+    else setRefused(error);
+  };
+  const choose = (i: number) => {
+    const c = options[i];
+    if (!c.approve) setRejecting(true);
+    else if (parsed !== null) go(true, c.scope);
+  };
+  return (
+    <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
+      <GateHead kind={slip.kind} gate={slip.gate} fid={p.fid}>
+        {done !== null ? (
+          <span className="ask-stamp">{done ? "Approved" : tool ? "Denied" : "Rejected"}</span>
+        ) : (
+          (slip.kind !== "tool" || long) && (
+            <button type="button" className="edit" onClick={() => setOpen(!open)}>
+              {open ? "less" : "details"}
+            </button>
+          )
+        )}
+      </GateHead>
+      {slip.kind === "change" && <ChangeBody slip={slip} />}
+      {tool && <ToolBody slip={slip} />}
+      {open &&
+        (edit === null ? (
+          <pre className="ask-text">{tool ? tool.detail : slip.text}</pre>
+        ) : (
+          <textarea
+            className={`ask-edit${parsed === null ? " bad" : ""}`}
+            value={edit}
+            onChange={(e) => setEdit(e.target.value)}
+            aria-label="Edited JSON"
+          />
+        ))}
+      {parsed === null && (
+        <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>
+      )}
+      {refused && (
+        <div className="ask-err" role="alert">
+          {refused}
+        </div>
+      )}
+      {open && seen && <GateShots seen={seen} />}
+      {open && done === null && slip.data && editable && (
+        <div className="ask-row">
+          <button
+            type="button"
+            className="edit"
+            onClick={() => setEdit(edit === null ? JSON.stringify(slip.data, null, 2) : null)}
+          >
+            {edit === null ? "Edit" : "Discard edits"}
+          </button>
+        </div>
+      )}
+      {done === null && qs.length > 0 && (
+        <ol className="ask-qs">
+          {qs.map((q, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: questions have no id, and `picked` is kept by their place
+            <li key={i}>
+              <span>{q.question}</span>
+              <span className="ask-opts" role="radiogroup" aria-label={q.question}>
+                {q.options.map((o, j) => (
+                  // biome-ignore lint/a11y/useSemanticElements: a styled toggle button; a native radio input would need its own look
+                  <button
+                    type="button"
+                    // biome-ignore lint/suspicious/noArrayIndexKey: options are plain strings that can repeat, and `picked` holds their place
+                    key={j}
+                    role="radio"
+                    aria-checked={picked[i] === j}
+                    className={j === q.recommended ? "rec" : ""}
+                    title={j === q.recommended ? "Recommended" : undefined}
+                    onClick={() => setPicked(picked.map((x, k) => (k === i ? j : x)))}
+                  >
+                    {o}
+                  </button>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {done === null &&
+        (rejecting ? (
+          <input
+            // biome-ignore lint/a11y/noAutofocus: the box opens on the human's no and its one field takes focus
+            autoFocus
+            className="ask-reject"
+            placeholder={reasonHint(slip)}
+            aria-label={tool ? "Why deny it" : "What should change"}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (reason.trim() || !reasonRequired(slip))) go(false);
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setRejecting(false);
+                setTimeout(() => picks.current?.focus());
+              }
+            }}
+          />
+        ) : (
+          <ul
+            className="picks"
+            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
+            role="listbox"
+            tabIndex={0}
+            ref={picks}
+            aria-label="Decision"
+            aria-activedescendant={`${id}-${cur}`}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setCur((cur + 1) % options.length);
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setCur((cur + options.length - 1) % options.length);
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                choose(cur);
+              }
+            }}
+          >
+            {options.map((o, i) => (
+              // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
+              <li
+                key={o.label}
+                id={`${id}-${i}`}
+                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+                role="option"
+                aria-selected={i === cur}
+                className={i === cur ? "cur" : ""}
+                onMouseEnter={() => setCur(i)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(i);
+                }}
+              >
+                <b>{o.label}</b>
+              </li>
+            ))}
+          </ul>
+        ))}
+    </div>
+  );
+}

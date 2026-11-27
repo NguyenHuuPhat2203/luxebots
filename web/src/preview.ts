@@ -1,4 +1,4 @@
-// What the Preview pane may load: pure, no React and no DOM, so node checks it (tests/web_preview.test.ts). The pane frames
+// What the Preview pane may load: pure, no React and no DOM, so node checks it (tests/web/preview.test.ts). The pane frames
 // the app the developer is building, which runs on this machine: an address anywhere else is refused, not framed.
 
 /** An address as typed: the URL to load, or why it is refused. */

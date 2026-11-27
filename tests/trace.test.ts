@@ -14,8 +14,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { isAbort, Queue } from "../src/aio.ts";
-import { BrainError, costLine, FakeBrain } from "../src/brain.ts";
+import { BrainError, costLine, FakeBrain } from "../src/brains/brain.ts";
 import {
   Budget,
   ClaudeBrain,
@@ -24,8 +23,8 @@ import {
   type QueryFn,
   sdkServer,
   traceMessage,
-} from "../src/claude.ts";
-import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/domain.ts";
+} from "../src/brains/claude.ts";
+import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/core/domain.ts";
 import {
   INSTRUCTION,
   newBrainRequest,
@@ -33,8 +32,9 @@ import {
   newHarnessTool,
   newSandboxPolicy,
   newSubagent,
-} from "../src/domain.ts";
-import { tmpDir, withEnv } from "./helpers.ts";
+} from "../src/core/domain.ts";
+import { isAbort, Queue } from "../src/std/aio.ts";
+import { tmpDir, withEnv } from "./support/helpers.ts";
 
 // The Python tests build claude_agent_sdk dataclasses (UserMessage, StreamEvent, ...). The TS
 // SDK's messages are the raw wire shapes, so these helpers build those instead:
