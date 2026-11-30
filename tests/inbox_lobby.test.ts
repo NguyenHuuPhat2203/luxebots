@@ -108,3 +108,37 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
   assert.ok(sessions.open("vscode:1").includes("department:inbox")); // so /new and /compact reach it
   assert.deepEqual(orch.featureIds(), []);
 });
+
+test("test_no_one_in_a_discord_server_reaches_the_owners_mail", async () => {
+  const box = new Box();
+  box.inbox = [OFFER];
+  const named = routed({ ...ROUTE, department: "inbox" }); // a router that names it anyway
+  const answer = newBrainResult({ session_id: "s-dev", text: "not here" });
+  const brain = new FakeBrain(
+    summed(["Minh offers 3% off", true, ""]),
+    named,
+    answer,
+    named,
+    answer,
+  );
+  const root = tmpDir();
+  const mock = { client_id: "", tenant_id: "", client_secret: "", owner: "" };
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes: { mock } }));
+  const inbox = new Inbox(root, brain, () => {}, { sources: { mock: box } });
+  await inbox.sync();
+  assert.ok(inbox.desk.ready()); // the owner's desk is there: they are kept from it, not missing it
+  const sessions = new InMemorySessionStore();
+  const human = new FakeHumans();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+    ...lobbyDeps(),
+    desk: inbox.desk,
+  });
+  for (const seat of ["guest", "member"] as const) {
+    await lobby.say("u9: any mail from Minh?", { chat: `discord:${seat}`, seat }).promise;
+    const [router, answer] = brain.requests.slice(-2);
+    assert.ok(!router.system_prompt.includes("inbox: the human's own e-mail"));
+    assert.ok(!answer.system_prompt.startsWith("You are the inbox desk"));
+    assert.ok(!answer.functions.some((f) => f.name.startsWith("inbox_")), seat);
+  }
+});

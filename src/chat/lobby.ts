@@ -35,7 +35,7 @@ import {
   newAgentTask,
   Role,
   type Subagent,
-  type Toolkit,
+  Toolkit,
   type TraceEvent,
 } from "../core/domain.ts";
 import type { CheckResult } from "../core/flow.ts";
@@ -61,6 +61,39 @@ import { turnChecks } from "./turn_checks.ts";
 export const ASK_ONLY =
   "Ask mode is read-only: switch to Agent mode to start a feature or answer a gate";
 
+/**
+ * Who speaks in a chat when it is not the owner (or someone the owner speaks for): `member`, a
+ * person the owner allowed, asking in a server channel the owner opened for work (the developer
+ * works, but no mail, no gate answered in words, and every change waits for the owner);
+ * `guest`, anyone else in a server (read-only, see `GUEST`).
+ */
+export type Seat = "member" | "guest";
+
+/**
+ * What a guest's turn runs with: someone other than the owner, asking in a Discord server's
+ * thread that everyone there reads. The read tools only (no edit, no shell), the usual places
+ * of secrets closed to them, and from the lobby no mail, no memory and no feature.
+ */
+const GUEST = new Toolkit(
+  [],
+  { Edit: [], Write: [], Bash: [] },
+  true,
+  "# Who asks\n" +
+    "A member of the owner's team asks in a Discord thread, and everyone there reads the" +
+    " answer. This turn is read-only: answer from the repo. Nothing is written, no command" +
+    " runs and no feature starts here; a change is the owner's to ask for. Never quote a" +
+    " secret (a key, a token, a password, a private URL), even when a file shows one.",
+  [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc"]
+    .map((f) => `Read(**/${f})`)
+    .concat("Read(**/secrets/**)"),
+);
+
+/** What a guest hears when the router takes their words for a feature or a gate's answer. */
+const GUEST_ONLY = "read-only here: a feature or a gate's answer is for the owner of this bot";
+
+/** What a member hears when the router takes their words for a gate's answer. */
+const OWNER_ONLY = "a gate is answered by the owner of this bot, in the web UI";
+
 /** What a developer's turn asks before it may stop (the repo's checks), or null. */
 type BeforeStop = BrainRequest["before_stop"];
 
@@ -77,6 +110,8 @@ export interface SayOptions {
   images?: readonly Image[];
   /** a follow-up: it waits for the chat's running turn, so the tool calls that wait for a human stay up */
   followUp?: boolean;
+  /** not the owner speaking (a chat app's server channel); absent: the owner */
+  seat?: Seat;
 }
 
 /** A human's answer to a slip of a chat, as the answer funnel (`ui/slips.ts`) hands it over. */
@@ -100,6 +135,7 @@ interface Said {
   /** what the editor sent with it (open file, selection, attachments): for the developer, not the router */
   editorContext: string;
   images: readonly Image[];
+  seat: Seat | null;
 }
 
 /** Where a message goes; the desk carries the agent that answers it. */
@@ -224,6 +260,7 @@ export class Lobby {
       kit,
       editorContext: opts.editorContext ?? "",
       images,
+      seat: opts.seat ?? null,
     };
     if (!opts.followUp) this.denyWaiting(chat, text);
     return this.track(chat, () =>
@@ -314,7 +351,7 @@ export class Lobby {
         model: o.model || DEFAULT_MODEL,
         effort: o.effort || DEFAULT_EFFORT,
       });
-      await this.developerTurn(task, kit, signal);
+      await this.developerTurn(task, kit, signal, null);
     };
     return this.track(chat, () =>
       this.background.spawn((signal) => this.alone(chat, turn, signal)),
@@ -418,8 +455,9 @@ export class Lobby {
   }
 
   private async turn(t: Said, signal: AbortSignal): Promise<void> {
-    const { text, chat, model, effort, kit } = t;
-    const desk = this.desk?.ready() ? this.desk : null;
+    const { text, chat, model, effort, seat } = t;
+    const kit = seat === "guest" ? GUEST : t.kit;
+    const desk = seat === null && this.desk?.ready() ? this.desk : null; // the owner's mail
     // the desk's task: the router's model and effort unless the human picked one
     const deskTask = (base: { model: string; effort: Effort }): AgentTask => ({
       ...newAgentTask({
@@ -455,13 +493,14 @@ export class Lobby {
     }
     switch (dest) {
       case "ask_only":
-        await this.human.notify(chat, ASK_ONLY);
+        await this.human.notify(chat, seat === "guest" ? GUEST_ONLY : ASK_ONLY);
         break;
       case "decide":
-        await this.decide(chat, text, route, waiting, kit);
+        if (seat === null) await this.decide(chat, text, route, waiting, kit);
+        else await this.human.notify(chat, OWNER_ONLY);
         break;
       case "department":
-        await this.department(route.department, task, signal);
+        await this.department(route.department, task, seat === "guest", signal);
         break;
       case "start": {
         const fid = await this.orch.startFeature(text, {
@@ -474,7 +513,7 @@ export class Lobby {
         break;
       }
       case "developer":
-        await this.developerTurn(task, kit, signal);
+        await this.developerTurn(task, kit, signal, seat);
         break;
       default: {
         const never: never = dest;
@@ -487,9 +526,10 @@ export class Lobby {
   private remembering(
     task: AgentTask,
     kit: Toolkit | null,
+    seat: Seat | null,
   ): { functions: readonly HarnessTool[]; task: AgentTask } {
     const g = this.memory;
-    if (!g) return { functions: [], task };
+    if (!g || seat === "guest") return { functions: [], task }; // a guest's words are not the owner's
     const chat = task.channel;
     const said = this.said;
     const words = task.instruction;
@@ -526,18 +566,20 @@ export class Lobby {
   /**
    * The chat's developer works (`work`), and what it leaves in the repo is kept as a change:
    * the turn ends with the rule of the change gate, which passes it on its own or puts a slip
-   * to a human. The developer never waits for the slip.
+   * to a human (always, when someone but the owner asked: `seat`). The developer never waits
+   * for the slip.
    */
   private async developerTurn(
     task: AgentTask,
     kit: Toolkit | null,
     signal: AbortSignal,
+    seat: Seat | null,
   ): Promise<void> {
     const chat = task.channel;
-    this.changes?.begin(chat);
+    this.changes?.begin(chat, seat !== null);
     let ended: "done" | "stopped" | "failed" = "done";
     try {
-      await this.work(task, kit, signal);
+      await this.work(task, kit, signal, seat);
     } catch (e) {
       ended = isAbort(e) ? "stopped" : "failed";
       throw e;
@@ -547,12 +589,17 @@ export class Lobby {
     }
   }
 
-  private async work(task: AgentTask, kit: Toolkit | null, signal: AbortSignal): Promise<void> {
+  private async work(
+    task: AgentTask,
+    kit: Toolkit | null,
+    signal: AbortSignal,
+    seat: Seat | null,
+  ): Promise<void> {
     const on = this.onTrace;
     const trace = on ? (ev: TraceEvent) => on(task.channel, Role.SOFTWARE_ENGINEER, ev) : undefined;
     const chat = task.channel;
     const changes = this.changes;
-    const remembered = this.remembering(task, kit);
+    const remembered = this.remembering(task, kit, seat);
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = this.steering.listen(chat);
@@ -602,6 +649,7 @@ export class Lobby {
         kit,
         editorContext: "",
         images: left.flatMap((f) => f.images),
+        seat,
       };
       try {
         await this.turn(again, signal);
@@ -721,8 +769,13 @@ export class Lobby {
     );
   }
 
-  /** A custom department answers in its own session per chat; no team, no feature. */
-  private async department(name: string, task: AgentTask, signal: AbortSignal): Promise<void> {
+  /** A custom department answers in its own session per chat; no team, no feature. `guest`: with the guest's kit. */
+  private async department(
+    name: string,
+    task: AgentTask,
+    guest: boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
     const a = this.roster.department(name);
     if (a === null) {
       // the router only names known departments; the roster changed since
@@ -731,7 +784,11 @@ export class Lobby {
     }
     // built inside the guarded call: a persona that cannot be read is said in the chat
     const agent = () =>
-      new DepartmentAgent(this.brain, this.sessions, { name: a.name, prompt: a.prompt });
+      new DepartmentAgent(this.brain, this.sessions, {
+        name: a.name,
+        prompt: a.prompt,
+        kit: guest ? GUEST : null,
+      });
     await this.answer((t, trace, s) => agent().run(t, trace, s), name, task, signal);
   }
 

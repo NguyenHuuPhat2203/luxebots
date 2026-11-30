@@ -9,6 +9,9 @@ import { type Json, OSError, reason } from "../std/compat.ts";
 const API = "https://discord.com/api/v10";
 const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
 export const DIRECT_MESSAGES = 1 << 12;
+export const GUILD_MESSAGES = 1 << 9;
+/** Privileged: a server's messages come with their words only when the owner turned it on (a mention always does). */
+export const MESSAGE_CONTENT = 1 << 15;
 export const LIMIT = 2000; // characters per message
 
 const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]); // the token or the request is wrong: retrying cannot help

@@ -288,7 +288,8 @@ test("test_discord_link_is_the_invite_and_empty_when_the_application_call_fails"
   const app = discord(dir);
   assert.equal(app.bridge.status().link, ""); // old config
   const said = await app.bridge.command("token 1:new");
-  const invite = "https://discord.com/oauth2/authorize?client_id=4242&scope=bot&permissions=0";
+  const invite =
+    "https://discord.com/oauth2/authorize?client_id=4242&scope=bot&permissions=309237713920";
   assert.equal(app.bridge.status().link, invite);
   assert.ok(said.includes(`Invite link: ${invite}`) && said.includes("send it a message"));
   assert.equal(JSON.parse(readFileSync(app.file, "utf-8")).link, invite);

@@ -53,6 +53,7 @@ import {
   newSubagent,
   planFromDict,
   Role,
+  type SandboxPolicy,
   type Ttl,
   Verify,
 } from "../core/domain.ts";
@@ -200,6 +201,12 @@ function equipped(
   };
 }
 
+/** `policy` with `denied` (a lent kit's deny rules) on top of its own. */
+function withDenied(policy: SandboxPolicy, denied: readonly string[]): SandboxPolicy {
+  if (denied.length === 0) return policy;
+  return { ...policy, denied_commands: [...policy.denied_commands, ...denied] };
+}
+
 /** What a run returns: the parsed output, its cost in USD (the orchestrator enforces budgets), the tokens it used. */
 export interface Done<T> {
   readonly output: T;
@@ -224,6 +231,8 @@ export abstract class Agent<T> {
   private readonly afterEdits: readonly string[];
   /** `Toolkit.note` of the kit it was lent */
   private readonly note: string;
+  /** `Toolkit.denied` of the kit it was lent */
+  private readonly denied: readonly string[];
   private readonly cacheTtl: Ttl | null;
   private readonly steers: BrainRequest["steers"];
   private readonly onDelivered: BrainRequest["on_delivered"];
@@ -279,6 +288,7 @@ export abstract class Agent<T> {
     this.functions = gear.functions;
     this.subagents = gear.subagents;
     this.note = gear.note;
+    this.denied = opts.kit?.denied ?? [];
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
     this.steers = opts.steers ?? null;
@@ -317,7 +327,7 @@ export abstract class Agent<T> {
       output_schema: this.outputSchema,
       max_calls: this.maxCalls,
       max_budget_usd: this.maxBudgetUsd,
-      sandbox: newSandboxPolicy(),
+      sandbox: withDenied(newSandboxPolicy(), this.denied),
       subagents: this.subagents.map((s) => ({ ...s, prompt: `${s.prompt}\n\n${COMMON}${note}` })),
       after_edits: this.afterEdits,
       functions: this.functions,

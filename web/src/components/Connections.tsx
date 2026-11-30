@@ -36,11 +36,12 @@ const APPS: Record<
         and make a New Application.
       </>,
       <>
-        Bot, then Reset Token: copy it and paste it below. No privileged intent or Interactions
-        Endpoint URL is needed.
+        Bot, then Reset Token: copy it and paste it below. Turn on Message Content Intent there too,
+        so a thread goes on without a mention. No Interactions Endpoint URL is needed.
       </>,
     ],
-    reach: " Invite the bot to a server you are in, open its profile there, and message it.",
+    reach:
+      " Invite the bot to a server you are in, open its profile there, and message it. In a channel of that server, anyone may mention it: it answers in a thread, reading only. In a channel opened with /discord channel add <channel id>, it writes code for the people you allowed, and what it does waits for you here.",
   },
   slack: {
     steps: [

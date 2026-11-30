@@ -406,24 +406,28 @@ export function fenced(what: string, text: string): string {
  * `swap` stays (the Agent tool, Read in the fallback). `readonly`: the editor lends nothing
  * to write with (VS Code Ask mode). `note`: what the agents must know about where those
  * tools act (company server: the workspace is on the user's machine), added to the system
- * prompt of each agent and subagent.
+ * prompt of each agent and subagent. `denied`: Claude Code deny rules added to each run
+ * (`Read(**\/.env)`), on top of the sandbox's.
  */
 export class Toolkit {
   readonly functions: readonly HarnessTool[];
   readonly swap: Readonly<Record<string, readonly string[]>>;
   readonly readonly: boolean;
   readonly note: string;
+  readonly denied: readonly string[];
 
   constructor(
     functions: readonly HarnessTool[],
     swap: Readonly<Record<string, readonly string[]>>,
     readonly_ = false,
     note = "",
+    denied: readonly string[] = [],
   ) {
     this.functions = functions;
     this.swap = swap;
     this.readonly = readonly_;
     this.note = note;
+    this.denied = denied;
   }
 
   /** An agent's tool names with its file built-ins swapped: same scope, editor's tools. */

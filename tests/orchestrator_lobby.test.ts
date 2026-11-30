@@ -522,6 +522,39 @@ test("test_a_gate_is_never_decided_on_a_guess", async () => {
   await orch.waitIdle(); // leave no job behind
 });
 
+test("test_a_member_starts_a_feature_but_its_gates_are_the_owners", async () => {
+  const brain = new FakeBrain(
+    result({ ...ROUTE, flow: "start" }, { session_id: "s-r1" }),
+    result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
+  );
+  const human = new FakeHumans();
+  const sessions = new InMemorySessionStore();
+  const links = new Links();
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    {},
+    { ...lobbyDeps(), links },
+  );
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
+  await lobby.say("u1: build a login API", { chat: "discord:7", seat: "member" }).promise;
+  await orch.waitIdle();
+  const [fid] = links.features("discord:7");
+  assert.equal(orch.feature(fid).state, State.SPEC_GATE);
+  brain.queue(
+    result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r2" }),
+  );
+  await lobby.say("u1: ok", { chat: "discord:7", seat: "member" }).promise;
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).state, State.SPEC_GATE);
+  assert.deepEqual(human.notices.at(-1), [
+    "discord:7",
+    "a gate is answered by the owner of this bot, in the web UI",
+  ]);
+});
+
 test("test_on_a_company_server_a_feature_keeps_its_editor_whoever_answers_its_gates", async () => {
   // Company server (`Orchestrator.remote`): there are no built-ins to fall back on, so a
   // gate answered on the web (the card, or words typed in the web UI, which lends no tools)

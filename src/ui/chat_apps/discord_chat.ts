@@ -6,15 +6,29 @@
  * Stop button. The inbox digest and the routines' reports go to every allowed user's DM.
  * What does not depend on Discord is `ChatBridge`'s.
  *
- * Personal install only, DMs only (no guild channel, no slash command registered with Discord).
- * Messages come over the Gateway. `<home>/discord.json` = token, on/off, allowed user ids (as
- * strings: snowflakes pass JS's safe integers), reports on/off. The token is set in the web UI
- * (Connections, or `/discord token` typed in its composer), never typed in Discord and refused on
- * the VS Code path.
+ * In a server, a message that mentions the bot or replies to it opens a thread, which is a chat
+ * of its own (`discord:<thread id>`), and every message there goes on with it. In a channel the
+ * owner opened for work (`/discord channel add`) only allowed users talk, as members: the
+ * developer works, and its changes and slips wait for the owner in the web UI. Anywhere else
+ * anyone asks, as a guest: the developer only reads. No command is taken in a server, and no
+ * button but Stop.
+ *
+ * Personal install only, no slash command registered with Discord. Messages come over the
+ * Gateway. `<home>/discord.json` = token, on/off, allowed user ids (as strings: snowflakes pass
+ * JS's safe integers), reports on/off. The token is set in the web UI (Connections, or
+ * `/discord token` typed in its composer), never typed in Discord and refused on the VS Code path.
  */
 
+import type { Seat } from "../../chat/lobby.ts";
 import { asImageType, type Image } from "../../core/domain.ts";
-import { DIRECT_MESSAGES, Gateway, LIMIT, Rest } from "../../integrations/discord.ts";
+import {
+  DIRECT_MESSAGES,
+  Gateway,
+  GUILD_MESSAGES,
+  LIMIT,
+  MESSAGE_CONTENT,
+  Rest,
+} from "../../integrations/discord.ts";
 import { sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json } from "../../std/compat.ts";
 import {
@@ -48,7 +62,11 @@ export interface GatewayApi {
 
 interface Parts {
   rest?: (token: string) => RestApi;
-  gateway?: (token: string, onEvent: (type: string, data: Json) => Promise<void>) => GatewayApi;
+  gateway?: (
+    token: string,
+    onEvent: (type: string, data: Json) => Promise<void>,
+    intents: number,
+  ) => GatewayApi;
   /** Milliseconds, for the edit rate; tests move it. */
   clock?: () => number;
 }
@@ -56,10 +74,14 @@ interface Parts {
 // What is read of Discord's payloads. Aliases, not interfaces: `Json` payloads cast to them.
 type DUser = { id: string; username?: string; global_name?: string | null; bot?: boolean };
 type DMessage = {
+  id: string;
+  type?: number; // 0 a message, 19 a reply; the rest are Discord's own notices
   channel_id: string;
   guild_id?: string;
   content?: string;
   author?: DUser;
+  mentions?: DUser[];
+  referenced_message?: { author?: DUser } | null; // what it replies to
   attachments?: { url: string; content_type?: string }[];
 };
 type Interaction = {
@@ -86,20 +108,34 @@ interface Live {
 
 const STOP = [{ type: 1, components: [{ type: 2, style: 2, label: "Stop", custom_id: "stop" }] }];
 const NO_MENTION = { parse: [] };
+const INTENTS = DIRECT_MESSAGES | GUILD_MESSAGES | MESSAGE_CONTENT;
+// View Channel, Send Messages, Read Message History, Create Public Threads, Send Messages in Threads
+const PERMISSIONS = (1n << 10n) | (1n << 11n) | (1n << 16n) | (1n << 35n) | (1n << 38n);
 // A bot shares no server with its owner, so it cannot be messaged until it joins one.
 const REACH =
-  " the bot to a server you are in (it needs no permissions), open its profile there and send it" +
-  " a message: it waits under Connections in the web UI until you Allow it (or /discord allow <id>).";
+  " the bot to a server you are in, open its profile there and send it a message: it waits" +
+  " under Connections in the web UI until you Allow it (or /discord allow <id>). In a channel" +
+  " of that server anyone may mention it: it answers in a thread, reading only; in a channel" +
+  " opened with /discord channel add, it writes code for the people you allowed.";
+const NO_CONTENT =
+  "no Message Content intent: in a thread, only a mention or a reply reaches the bot (turn it" +
+  " on under Bot in the Developer Portal, then /discord off and on)";
+const WORK_ONLY =
+  "luxebots: in this channel I work only with the people the owner allowed; ask me in another channel.";
+const OWNER_ANSWERS = "only the owner of this bot answers this, in the web UI";
+
+/** A server channel as the bot knows it: a thread it opened (`ours`), and the channel it is in (itself when not a thread). */
+type Place = { ours: boolean; parent: string };
 
 export class DiscordChat extends ChatBridge<string> {
   private rest: RestApi | null;
   private readonly clock: () => number;
 
   protected readonly noBot =
-    "Discord: no bot yet. Make one in the Discord developer portal (no privileged intent and no" +
-    " Interactions Endpoint URL needed), then paste its token under Connections in the web" +
-    " UI (or type /discord token <it> there): the reply has its invite link." +
-    " Add" +
+    "Discord: no bot yet. Make one in the Discord developer portal (turn on its Message Content" +
+    " intent so a thread goes on without a mention; no Interactions Endpoint URL needed), then" +
+    " paste its token under Connections in the web UI (or type /discord token <it> there): the" +
+    " reply has its invite link. Add" +
     REACH;
   protected readonly hello = null;
 
@@ -114,11 +150,14 @@ export class DiscordChat extends ChatBridge<string> {
   private token: string;
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
+  private readonly places = new Map<string, Place>(); // a server channel, as far as the bot knows it
+  private me = ""; // the bot's user id, once asked
+  private intents = INTENTS; // without Message Content when the portal refused it
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
     super(root, hub, "discord");
     this.makeRest = parts.rest ?? ((t) => new Rest(t));
-    this.makeGateway = parts.gateway ?? ((t, on) => new Gateway(t, DIRECT_MESSAGES, on));
+    this.makeGateway = parts.gateway ?? ((t, on, intents) => new Gateway(t, intents, on));
     this.clock = parts.clock ?? (() => performance.now());
     this.token = this.file.token;
     this.rest = this.token ? this.makeRest(this.token) : null;
@@ -133,6 +172,13 @@ export class DiscordChat extends ChatBridge<string> {
     return this.rest !== null;
   }
 
+  /** The last failure, and that a thread needs a mention while the Message Content intent is off. */
+  override get error(): string {
+    const e = super.error;
+    if (this.intents & MESSAGE_CONTENT) return e;
+    return e ? `${e}; ${NO_CONTENT}` : NO_CONTENT;
+  }
+
   // -- in -------------------------------------------------------------------------------
 
   /** One Gateway session per token, until the token changes, the bot is off or `signal` aborts. */
@@ -140,6 +186,7 @@ export class DiscordChat extends ChatBridge<string> {
     while (!signal.aborted) {
       const rest = this.rest;
       if (!(rest && this.file.on)) {
+        this.intents = INTENTS; // on again: the owner may have turned the intent on meanwhile
         await sleep(2000, signal);
         continue;
       }
@@ -147,7 +194,11 @@ export class DiscordChat extends ChatBridge<string> {
       const end = new AbortController();
       const abort = () => end.abort();
       signal.addEventListener("abort", abort);
-      const gateway = this.makeGateway(this.token, (type, data) => this.event(type, data));
+      const gateway = this.makeGateway(
+        this.token,
+        (type, data) => this.event(type, data),
+        this.intents,
+      );
       const watch = setInterval(() => {
         if (this.rest !== rest || !this.file.on) end.abort();
         // a drop it is retrying shows in /discord while it lasts, unless a send failed meanwhile
@@ -162,6 +213,10 @@ export class DiscordChat extends ChatBridge<string> {
         this.clear("gateway");
       }
       if (signal.aborted) return;
+      if (gateway.error.endsWith(" 4014") && this.intents & MESSAGE_CONTENT) {
+        this.intents &= ~MESSAGE_CONTENT; // not turned on in the portal: a mention still comes whole
+        continue;
+      }
       // the run ends for good only on abort or a fatal close: a wrong token, retrying cannot help
       if (gateway.error && !end.signal.aborted) {
         this.fail("gateway", gateway.error);
@@ -180,15 +235,104 @@ export class DiscordChat extends ChatBridge<string> {
       void this.interact(data);
       return;
     }
+    if (type !== "MESSAGE_CREATE") return;
     const d = data as DMessage;
-    if (type !== "MESSAGE_CREATE" || d.guild_id) return; // DMs only
+    if (d.author?.bot) return; // its own messages and other bots'
+    const to: { at: string; seat?: Seat } | null = d.guild_id
+      ? await this.asked(d)
+      : { at: String(d.channel_id) };
+    if (to === null) return;
     try {
-      await this.message(d);
+      await this.message(d, to.at, to.seat);
     } catch (e) {
       await this.failed(e, async () => {
-        if (d.channel_id) await this.post(String(d.channel_id), `failed: ${errorText(e)}`);
+        await this.post(to.at, `failed: ${errorText(e)}`);
       });
     }
+  }
+
+  /**
+   * Where a server's message is answered (`at`) and who asks there (`seat`): in the thread it
+   * opens when it mentions the bot or replies to it, or in the thread the bot opened that it
+   * was written in; null when it is not for the bot. A channel the owner opened for work takes
+   * only allowed users, as members; anywhere else, everyone is a guest. Never throws: what
+   * fails is recorded.
+   */
+  private async asked(m: DMessage): Promise<{ at: string; seat: Seat } | null> {
+    if ((m.type ?? 0) !== 0 && m.type !== 19) return null; // a thread opened, a pin: Discord's own
+    if (!m.content && !m.attachments?.length) return null; // no Message Content intent: words unseen
+    try {
+      const me = await this.myId();
+      const channel = String(m.channel_id);
+      const called =
+        (m.mentions ?? []).some((u) => String(u.id) === me) ||
+        String(m.referenced_message?.author?.id ?? "") === me;
+      const here = await this.place(channel);
+      if (!(called || here.ours)) return null;
+      const work = this.file.channels.includes(here.parent);
+      if (work && !this.allowed(String(m.author?.id ?? ""))) {
+        if (called) await this.post(channel, WORK_ONLY);
+        return null;
+      }
+      const at = here.ours ? channel : await this.thread(m, channel, here.parent);
+      return { at, seat: work ? "member" : "guest" };
+    } catch (e) {
+      this.fail("event", errorText(e));
+      return null;
+    }
+  }
+
+  /** The bot's user id, asked once. */
+  private async myId(): Promise<string> {
+    if (!this.me) this.me = String(((await this.api().call("GET", "/users/@me")) as DUser).id);
+    return this.me;
+  }
+
+  /** What `channel` is: a thread this bot opened, and the channel it is in (asked of Discord once: a restart forgets). */
+  private async place(channel: string): Promise<Place> {
+    let p = this.places.get(channel);
+    if (p === undefined) {
+      try {
+        const c = (await this.api().call("GET", `/channels/${channel}`)) as {
+          type?: number;
+          owner_id?: string;
+          parent_id?: string | null;
+        };
+        const thread = c.type === 10 || c.type === 11 || c.type === 12;
+        p = thread
+          ? { ours: String(c.owner_id ?? "") === this.me, parent: String(c.parent_id ?? "") }
+          : { ours: false, parent: channel };
+      } catch (e) {
+        if (!isOSError(e)) throw e;
+        p = { ours: false, parent: channel }; // a channel the bot cannot see
+      }
+      this.places.set(channel, p);
+    }
+    return p;
+  }
+
+  /** The thread a question opens on its message; where it is when Discord opens none there (a thread already). */
+  private async thread(m: DMessage, channel: string, parent: string): Promise<string> {
+    const name = this.words(m).split("\n")[0].slice(0, 80) || "question";
+    try {
+      const t = (await this.api().call("POST", `/channels/${channel}/messages/${m.id}/threads`, {
+        name,
+        auto_archive_duration: 1440,
+      })) as { id: string };
+      this.places.set(String(t.id), { ours: true, parent });
+      return String(t.id);
+    } catch (e) {
+      if (!isOSError(e)) throw e;
+      return channel;
+    }
+  }
+
+  /** What a message says, without the bot's mention. */
+  private words(m: DMessage): string {
+    const text = m.content ?? "";
+    return m.guild_id
+      ? text.replace(/<@!?(\d+)>/g, (t, id) => (id === this.me ? "" : t)).trim()
+      : text;
   }
 
   /** One interaction, answered; a failure is recorded, never thrown. */
@@ -200,14 +344,15 @@ export class DiscordChat extends ChatBridge<string> {
     }
   }
 
-  private async message(m: DMessage): Promise<void> {
-    if (m.author?.bot) return; // its own messages and other bots'
+  /** A message, answered in `channel`: a DM, or a server's thread, where its author has a `seat`. */
+  private async message(m: DMessage, channel: string, seat?: Seat): Promise<void> {
     const author = m.author as DUser;
     await this.receive({
       user: String(author.id),
       who: String(author.global_name || author.username || author.id),
-      chat: this.prefix + String(m.channel_id),
-      text: m.content ?? "",
+      chat: this.prefix + channel,
+      text: this.words(m),
+      seat,
       images: async (): Promise<Image[]> => {
         const out: Image[] = [];
         for (const a of m.attachments ?? []) {
@@ -219,7 +364,7 @@ export class DiscordChat extends ChatBridge<string> {
         return out;
       },
       reply: async (text) => {
-        await this.post(String(m.channel_id), text);
+        await this.post(channel, text);
       },
     });
   }
@@ -254,7 +399,7 @@ export class DiscordChat extends ChatBridge<string> {
 
   private async interaction(d: Interaction): Promise<void> {
     if (d.guild_id) {
-      await this.answer(d, 6); // DMs only: nothing runs, but Discord is answered
+      await this.serverPress(d);
       return;
     }
     const user = String(d.user?.id ?? d.member?.user?.id ?? "");
@@ -266,6 +411,26 @@ export class DiscordChat extends ChatBridge<string> {
     if (d.type === 3) await this.button(d, id);
     else if (d.type === 5 && id.startsWith("why")) await this.modal(d, id.slice(3));
     else await this.answer(d, 6); // every interaction gets one answer
+  }
+
+  /**
+   * A button in a server's thread: Stop, pressed by anyone there (by an allowed user in a
+   * channel opened for work); a slip's button, refused: only the owner answers, in the web UI.
+   */
+  private async serverPress(d: Interaction): Promise<void> {
+    const id = d.data?.custom_id ?? "";
+    if (id !== "stop") {
+      if (verbOf(id) !== null) await this.answer(d, 4, { content: OWNER_ANSWERS, flags: 64 });
+      else await this.answer(d, 6);
+      return;
+    }
+    await this.answer(d, 6);
+    const channel = String(d.channel_id);
+    if (!this.outs.get(this.prefix + channel)?.turn) return; // nothing runs there
+    const work = this.file.channels.includes((await this.place(channel)).parent);
+    if (!work || this.allowed(String(d.member?.user?.id ?? d.user?.id ?? ""))) {
+      this.stop(this.prefix + channel);
+    }
   }
 
   /** A button: Stop, Approve, or Reject (opens the modal that asks why). */
@@ -446,21 +611,45 @@ export class DiscordChat extends ChatBridge<string> {
 
   // -- /discord -------------------------------------------------------------------------
 
+  /** `/discord channel add|remove <channel id>` opens a server channel for work or closes it; the rest is the base's. */
+  override async command(arg: string): Promise<string> {
+    const w = arg.split(/\s+/).filter(Boolean);
+    if (w[0] === "channel" && (w[1] === "add" || w[1] === "remove") && w.length === 3) {
+      if (!DIGITS.test(w[2])) return "a channel id is digits: Copy Channel ID in Discord";
+      this.file.channel(w[2], w[1] === "add");
+      return this.opened();
+    }
+    const said = await super.command(arg);
+    if (said.startsWith("usage:")) return `${said} or /discord channel add|remove <channel id>`;
+    return w.length === 0 && this.connected ? `${said}\n${this.opened()}` : said;
+  }
+
+  /** The channels open for work, as `/discord` says them. */
+  private opened(): string {
+    const ids = this.file.channels;
+    return ids.length > 0
+      ? `work channels (allowed users have code written there): ${ids.join(", ")}`
+      : "no work channel yet (/discord channel add <channel id>): in a server, the bot only reads";
+  }
+
   protected parseUser(text: string): string | null {
     return DIGITS.test(text) ? text : null; // a snowflake stays a string
   }
 
   protected async connect(token: string): Promise<{ name: string; link: string }> {
     const rest = this.makeRest(token);
-    const me = (await rest.call("GET", "/users/@me")) as { username: string };
+    const me = (await rest.call("GET", "/users/@me")) as DUser & { username: string };
     this.rest = rest;
     this.dms.clear(); // a DM channel belongs to one bot: the new token opens its own
     this.lives.clear();
+    this.places.clear();
+    this.me = String(me.id);
+    this.intents = INTENTS;
     this.token = token;
     let link = ""; // the token is good: the steps come without the link when this fails
     try {
       const { id: app } = (await rest.call("GET", "/applications/@me")) as { id: string };
-      link = `https://discord.com/oauth2/authorize?client_id=${app}&scope=bot&permissions=0`;
+      link = `https://discord.com/oauth2/authorize?client_id=${app}&scope=bot&permissions=${PERMISSIONS}`;
     } catch (e) {
       if (!isOSError(e)) throw e;
     }
@@ -471,6 +660,8 @@ export class DiscordChat extends ChatBridge<string> {
     this.rest = null;
     this.dms.clear();
     this.lives.clear();
+    this.places.clear();
+    this.me = "";
     this.token = "";
   }
 }

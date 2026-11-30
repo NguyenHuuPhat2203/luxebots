@@ -86,6 +86,16 @@ for (const [why, toml, files, before] of WAITS) {
   });
 }
 
+test("test_a_change_a_member_asked_for_waits_for_the_owner_even_when_the_repo_opted_in", async () => {
+  const e = chatEnv(AUTO);
+  e.brain.script = { "a.txt": "x\n" };
+  await e.lobby.say("u1: do it", { chat: CHAT, seat: "member" }).promise;
+  await e.orch.waitIdle();
+  const [c] = e.changes.all();
+  assert.equal(c.state, "open");
+  assert.deepEqual(e.human.slips, [[CHAT, "change", changeKey(c.id)]]);
+});
+
 test("test_a_slip_names_what_is_held_and_the_checks", async () => {
   const e = chatEnv(`${AUTO}[change_gate]\npaths = ["secret/"]\n`);
   await e.turn({ "secret/k.txt": "x\n" });

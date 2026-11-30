@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { GUILD_MESSAGES, MESSAGE_CONTENT } from "../src/integrations/discord.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { sleep } from "../src/std/aio.ts";
@@ -19,6 +20,7 @@ import { DiscordProbe } from "./support/probes.ts";
 type Json = Record<string, any>;
 
 const ME = "1234567890123456789"; // a snowflake: beyond a JS safe integer
+const BOT = "4040"; // the bot's own user id
 const CHANNEL = "555";
 const CHAT = `discord:${CHANNEL}`;
 const ROUTE = {
@@ -50,6 +52,8 @@ class FakeRest implements RestApi {
   token = "";
   n = 0;
   dmId = "dm9"; // the channel `POST /users/@me/channels` opens
+  threadId = "777"; // the thread a question opens
+  threads = new Map<string, { owner_id: string; parent_id: string }>(); // threads Discord knows of
   noApp = false; // `GET /applications/@me` fails
   failPosts = false; // every message call fails
 
@@ -67,7 +71,13 @@ class FakeRest implements RestApi {
       throw new OSError("Discord answered 401 401: Unauthorized");
     }
     this.calls.push([method, path, body]);
-    if (path === "/users/@me") return { username: "crewbot" };
+    if (path === "/users/@me") return { id: BOT, username: "crewbot" };
+    if (method === "GET" && path.startsWith("/channels/")) {
+      const id = path.split("/")[2];
+      const t = this.threads.get(id);
+      return t ? { id, type: 11, ...t } : { id, type: 0 };
+    }
+    if (path.endsWith("/threads")) return { id: this.threadId };
     if (path === "/users/@me/channels") return { id: this.dmId };
     if (path === "/applications/@me") {
       if (this.noApp) throw new OSError("Discord answered 403 Forbidden");
@@ -88,7 +98,7 @@ class FakeRest implements RestApi {
 
   posts(): Json[] {
     return this.calls
-      .filter(([m, p]) => m === "POST" && p.includes("/messages"))
+      .filter(([m, p]) => m === "POST" && p.includes("/messages") && !p.endsWith("/threads"))
       .map(([, , b]) => b);
   }
 
@@ -110,15 +120,23 @@ class FakeGateway {
   feed: ((type: string, data: Json) => Promise<void>) | null = null;
   last: Session | null = null; // the session made last
   failWith = "";
+  once = false; // only the next session fails
+  intents: number[] = []; // each session's
 
-  make = (_token: string, onEvent: (type: string, data: Json) => Promise<void>): Session => {
+  make = (
+    _token: string,
+    onEvent: (type: string, data: Json) => Promise<void>,
+    intents: number,
+  ): Session => {
     this.made++;
     this.feed = onEvent;
+    this.intents.push(intents);
     const g: Session = {
       error: "",
       run: async (signal) => {
         if (this.failWith) {
           g.error = this.failWith;
+          if (this.once) this.failWith = "";
           return;
         }
         const { promise, resolve } = Promise.withResolvers<void>();
@@ -230,6 +248,152 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use", async () => {
     }),
   );
   assert.deepEqual(rest.downloads, ["https://cdn/a.png"]);
+});
+
+/** A message in a server channel, by `user`. */
+const said = (channel: string, user: string, content: string, extra: Json = {}): Json => ({
+  id: `q-${content.length}`,
+  channel_id: channel,
+  guild_id: "g1",
+  author: { id: user, username: `u${user}` },
+  content,
+  ...extra,
+});
+
+test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_and_the_developer_only_reads", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    result("s-route", "", ROUTE),
+    result("s-dev", "X reads the file."),
+    result("s-route2", "", ROUTE),
+    result("s-dev", "Y too."),
+  );
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]); // the asker is not allowed: a server needs no Allow
+  const thread = `discord:${rest.threadId}`;
+
+  await dc.event(
+    "MESSAGE_CREATE",
+    said("600", "999", `<@${BOT}> how does X work?`, { mentions: [{ id: BOT }] }),
+  );
+  assert.deepEqual(rest.to("POST", "/channels/600/messages/"), [
+    { name: "how does X work?", auto_archive_duration: 1440 },
+  ]);
+  assert.ok(!rest.posts().some((m) => m.content.includes("I asked the owner")));
+  await dc.peek(thread)?.turn?.promise;
+  const dev = brain.requests[1];
+  assert.equal(dev.instruction, "u999: how does X work?");
+  assert.ok(!dev.tools.some((t) => ["Edit", "Write", "Bash"].includes(t)), dev.tools.join());
+  assert.ok(dev.sandbox.denied_commands.includes("Read(**/.env)"));
+  assert.ok(dev.system_prompt.includes("read-only"));
+
+  // in its thread, anyone goes on without a mention
+  await dc.event("MESSAGE_CREATE", said(rest.threadId, "998", "and Y?"));
+  await dc.peek(thread)?.turn?.promise;
+  assert.equal(brain.requests[3].instruction, "u998: and Y?");
+
+  // a command is not taken from a server, and nothing else there is for the bot
+  await dc.event("MESSAGE_CREATE", said(rest.threadId, "998", "/discord allow 998"));
+  await settle(dc);
+  assert.ok(rest.posts().some((m) => m.content.includes("commands go in a DM")));
+  assert.ok(!(await dc.command("")).includes("998"));
+  await dc.event("MESSAGE_CREATE", said("600", "998", "lunch?"));
+  await dc.event("MESSAGE_CREATE", said("600", "998", "", { type: 18 }));
+  assert.equal(dc.peek("discord:600"), undefined);
+  assert.equal(brain.requests.length, 4);
+});
+
+test("test_a_reply_to_the_bot_asks_too_and_a_mention_in_a_thread_discord_will_not_split_is_answered_there", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "ok"));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const call = rest.call.bind(rest);
+  rest.call = async (method, path, body) => {
+    if (path.endsWith("/threads"))
+      throw new OSError("Discord answered 400 Cannot execute action on this channel type");
+    return call(method, path, body);
+  };
+  await dc.event(
+    "MESSAGE_CREATE",
+    said("650", "999", "why?", { type: 19, referenced_message: { author: { id: BOT } } }),
+  );
+  const out = dc.peek("discord:650");
+  assert.ok(out?.turn);
+  await out.turn.promise;
+  assert.equal(brain.requests[1].instruction, "u999: why?");
+});
+
+test("test_a_portal_without_the_message_content_intent_leaves_mentions_working_and_says_so", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, , gateway] = bridge(dir, p, [ME]);
+  gateway.failWith = "Discord closed the connection with 4014";
+  gateway.once = true;
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  await until(() => gateway.made === 2);
+  assert.equal(gateway.intents[0] & MESSAGE_CONTENT, MESSAGE_CONTENT);
+  assert.equal(gateway.intents[1] & MESSAGE_CONTENT, 0);
+  assert.equal(gateway.intents[1] & GUILD_MESSAGES, GUILD_MESSAGES);
+  assert.ok(dc.error.startsWith("no Message Content intent"), dc.error);
+  stop.abort();
+  await server;
+});
+
+test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_only_the_owner_answers_slips", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    result("s-route", "", ROUTE),
+    result("s-dev", "fixed"),
+    result("s-route2", "", ROUTE),
+    result("s-dev", "fixed too"),
+  );
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  assert.ok((await dc.command("channel add 700")).includes("700"));
+  assert.ok((await dc.command("")).includes("work channels"));
+  const mention = { mentions: [{ id: BOT }] };
+
+  // someone the owner did not allow is told once, in the channel, and nothing runs
+  await dc.event("MESSAGE_CREATE", said("700", "999", `<@${BOT}> fix it`, mention));
+  assert.ok(rest.posts().at(-1)?.content.includes("only with the people the owner allowed"));
+  assert.equal(rest.to("POST", "/channels/700/messages/").length, 0);
+
+  await dc.event("MESSAGE_CREATE", said("700", ME, `<@${BOT}> fix the bug`, mention));
+  await dc.peek(`discord:${rest.threadId}`)?.turn?.promise;
+  const dev = brain.requests[1];
+  assert.equal(dev.instruction.split("\n")[0], `u${ME}: fix the bug`);
+  assert.ok(
+    ["Edit", "Write", "Bash"].every((t) => dev.tools.includes(t)),
+    dev.tools.join(),
+  );
+
+  // in the work thread a stranger is not heard, even without a mention
+  await dc.event("MESSAGE_CREATE", said(rest.threadId, "999", "do this instead"));
+  assert.equal(brain.requests.length, 2);
+
+  // a thread of the work channel the bot opened before a restart is still a work thread
+  rest.threads.set("888", { owner_id: BOT, parent_id: "700" });
+  await dc.event("MESSAGE_CREATE", said("888", ME, "and the other one"));
+  await dc.peek("discord:888")?.turn?.promise;
+  assert.ok(["Edit", "Write", "Bash"].every((t) => brain.requests[3].tools.includes(t)));
+
+  // a slip's button in a server answers nothing: the owner does, in the web UI
+  await dc.interact({
+    id: "i9",
+    token: "tok",
+    type: 3,
+    channel_id: rest.threadId,
+    guild_id: "g1",
+    member: { user: { id: ME } },
+    data: { custom_id: "aabcd1234" },
+  });
+  assert.deepEqual(rest.answers().at(-1), {
+    type: 4,
+    data: { content: "only the owner of this bot answers this, in the web UI", flags: 64 },
+  });
+  assert.ok((await dc.command("channel remove 700")).includes("no work channel"));
 });
 
 test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_and_closed", async () => {
@@ -666,11 +830,13 @@ test("test_a_new_token_answers_with_the_invite_link_and_the_steps", async () => 
   const rest = new FakeRest();
   const dc = new DiscordChat(dir, hub, { rest: rest.make, gateway: new FakeGateway().make });
   const none = await dc.command("");
-  assert.ok(none.includes("Interactions Endpoint") && none.includes("send it a message"));
+  assert.ok(none.includes("Message Content") && none.includes("send it a message"));
   const said = await dc.command("token 123.good");
   assert.ok(said.startsWith("connected as @crewbot."));
   assert.ok(
-    said.includes("https://discord.com/oauth2/authorize?client_id=4242&scope=bot&permissions=0"),
+    said.includes(
+      "https://discord.com/oauth2/authorize?client_id=4242&scope=bot&permissions=309237713920",
+    ),
   );
   assert.ok(said.includes("send it a message") && said.includes("/discord allow <id>"));
   assert.ok(!said.includes("123.good"));

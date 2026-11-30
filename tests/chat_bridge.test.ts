@@ -162,6 +162,7 @@ test("test_connected_and_disconnected_write_the_token_and_forget_the_requests", 
   assert.equal(bot.knock(3, "C", "hi", "c"), "asked"); // a new bot greets them again
   assert.deepEqual(Object.keys(saved(file)).sort(), [
     "allow",
+    "channels",
     "link",
     "name",
     "names",

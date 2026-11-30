@@ -37,6 +37,20 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
   assert.equal(classify(route("legal", "decide"), null, false, false, true), "decide");
 });
 
+test("test_a_guest_in_a_discord_server_starts_no_feature", async () => {
+  const routed = newBrainResult({ session_id: "s-r", text: "", structured: route(IT, "start") });
+  const brain = new FakeBrain(routed);
+  const human = new FakeHumans();
+  const sessions = new InMemorySessionStore();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
+  await lobby.say("u2: build a login page", { chat: "discord:2", seat: "guest" }).promise;
+  assert.deepEqual(human.notices, [
+    ["discord:2", "read-only here: a feature or a gate's answer is for the owner of this bot"],
+  ]);
+  assert.deepEqual(orch.featureIds(), []);
+});
+
 test("test_classify_sends_start_and_decide_to_the_developer_while_the_flow_is_off", () => {
   assert.equal(classify(route(IT, "start"), null, false, false, false), "developer");
   assert.equal(classify(route(IT, "decide"), null, false, false, false), "developer");

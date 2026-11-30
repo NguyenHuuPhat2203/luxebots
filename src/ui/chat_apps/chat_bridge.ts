@@ -13,6 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Seat } from "../../chat/lobby.ts";
 import type { Image } from "../../core/domain.ts";
 import type { BotStatus, ChannelMsg, SlipMsg } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
@@ -50,6 +51,7 @@ interface Config<Id extends string | number> {
   names: Record<string, string>; // user id -> the name last seen
   requests: Request[]; // strangers waiting, 20 at most
   reports: boolean; // the inbox digest and the routines' reports go to the app too
+  channels: string[]; // Discord: the server channels opened for work, where an allowed user has code written
 }
 
 /** What the server lends the bridge: it owns the projects and the commands. */
@@ -80,6 +82,8 @@ interface Incoming<Id extends string | number> {
   text: string; // as typed, or the caption of an image
   images: () => Promise<Image[]>; // fetched only for an allowed user
   reply: (text: string) => Promise<void>; // plain text back to where it came from
+  /** Someone in a server channel (see `Seat`): no `/` command runs, and the model hears who speaks. */
+  seat?: Seat;
 }
 
 /** What a chat is told when it presses a slip that a restart made it forget. */
@@ -134,6 +138,7 @@ export class BotFile<Id extends string | number> {
       link: saved.link ?? "",
       names: saved.names ?? {},
       requests: saved.requests ?? [],
+      channels: saved.channels ?? [],
     };
   }
 
@@ -157,6 +162,9 @@ export class BotFile<Id extends string | number> {
   }
   get requests(): readonly Request[] {
     return this.config.requests;
+  }
+  get channels(): readonly string[] {
+    return this.config.channels;
   }
 
   /**
@@ -237,6 +245,14 @@ export class BotFile<Id extends string | number> {
 
   set(field: "on" | "reports", v: boolean): void {
     this.config[field] = v;
+    this.save();
+  }
+
+  /** The server channel `id` is opened for work (`on`) or no longer. */
+  channel(id: string, on: boolean): void {
+    const c = this.config;
+    c.channels = c.channels.filter((x) => x !== id);
+    if (on) c.channels.push(id);
     this.save();
   }
 
@@ -417,7 +433,7 @@ export abstract class ChatBridge<Id extends string | number> {
 
   /** One message of an allowed user, or the first of a stranger. */
   protected async receive(m: Incoming<Id>): Promise<void> {
-    if (!(await this.admit(m))) return;
+    if (!(m.seat === "guest" || (await this.admit(m)))) return;
     const chat = m.chat;
     const text = m.text.trim();
     const images = await m.images();
@@ -435,7 +451,8 @@ export abstract class ChatBridge<Id extends string | number> {
       return;
     }
     if (text.startsWith("/")) {
-      await this.slash(p, chat, text);
+      if (m.seat) await say("commands go in a DM with the bot, from its owner");
+      else await this.slash(p, chat, text);
       return;
     }
     const r = this.rejecting.get(chat);
@@ -446,16 +463,23 @@ export abstract class ChatBridge<Id extends string | number> {
       await this.decide(r[0], chat, r[1], "reject", text);
       return;
     }
-    await this.speak(p, chat, text, images);
+    // in a server's thread several people speak: the model hears who
+    await this.speak(p, chat, m.seat ? `${m.who}: ${text}` : text, images, m.seat);
   }
 
   /** Words for the chat's developer: told to the one at work, else a turn of its own that Stop can reach. */
-  private async speak(p: Project, chat: string, text: string, images: Image[]): Promise<void> {
+  private async speak(
+    p: Project,
+    chat: string,
+    text: string,
+    images: Image[],
+    seat?: Seat,
+  ): Promise<void> {
     if (!(await this.hub.loggedIn())) {
       await p.channels.notify(chat, "not logged in: type /login in the web UI");
       return;
     }
-    const sent = steer(p, chat, text, { images });
+    const sent = steer(p, chat, text, { images, seat });
     if (!sent.told) this.out(chat, p.repo).turn = sent.turn;
   }
 

@@ -113,8 +113,11 @@ export class Changes {
   private readonly host: Slips;
   /** chat -> the change it has open */
   private readonly open = new Map<string, Entry>();
-  /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, and what the change held before its first write */
-  private readonly live = new Map<string, { depth: number; wrote: boolean; from: string }>();
+  /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, what the change held before its first write, and whether it waits for a human whatever the repo says (someone but the owner asked) */
+  private readonly live = new Map<
+    string,
+    { depth: number; wrote: boolean; from: string; held: boolean }
+  >();
   private readonly shadow: Shadow;
   /** shell command id -> its window, while it is watched (`from`: what the change held before the turn's first write, when this command is a turn's first) */
   private readonly shells = new Map<
@@ -250,14 +253,15 @@ export class Changes {
     };
   }
 
-  /** A developer turn of `chat` begins: its change, if one was waiting, is being added to. */
-  begin(chat: string): void {
+  /** A developer turn of `chat` begins: its change, if one was waiting, is being added to. `held`: it never passes on its own. */
+  begin(chat: string, held = false): void {
     const l = this.live.get(chat);
     if (l !== undefined) {
       l.depth += 1;
+      l.held ||= held;
       return;
     }
-    this.live.set(chat, { depth: 1, wrote: false, from: "" });
+    this.live.set(chat, { depth: 1, wrote: false, from: "", held });
     const e = this.open.get(chat);
     if (e?.asked) {
       e.asked = false;
@@ -422,7 +426,7 @@ export class Changes {
     const verdict = selfPass({
       changed: true,
       results: this.fresh(e) ?? [],
-      auto: declared?.auto_approve_change ?? false,
+      auto: (declared?.auto_approve_change ?? false) && !l.held,
       keepsGate: true, // a chat has no flow that could keep none
       held: rec.held,
     });

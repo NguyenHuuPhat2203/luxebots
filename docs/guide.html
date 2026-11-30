@@ -724,8 +724,11 @@ node /path/to/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gử
   <div class="box">
     <h3>Discord</h3>
     <ul>
-      <li>Vào Developer Portal, tạo <strong>New Application</strong>, mở <strong>Bot</strong>, bấm <strong>Reset Token</strong>, chép token rồi dán vào thẻ. Không cần privileged intent.</li>
-      <li>Bot chỉ nhắn được cho bạn khi hai bên chung một server. Hãy mời bot vào server của bạn, mở profile của nó và nhắn riêng.</li>
+      <li>Vào Developer Portal, tạo <strong>New Application</strong>, mở <strong>Bot</strong>, bấm <strong>Reset Token</strong>, chép token rồi dán vào thẻ. Bật luôn <strong>Message Content Intent</strong> ở đó.</li>
+      <li>Bot chỉ nhắn được cho bạn khi hai bên chung một server. Hãy mời bot vào server của bạn bằng link trong thẻ, mở profile của nó và nhắn riêng.</li>
+      <li>Trong một kênh của server đó, @mention bot hoặc reply vào tin của nó: bot mở một thread và trả lời trong đó; nhắn tiếp trong thread không cần mention. Ở kênh thường, ai cũng hỏi được và bot chỉ đọc repo: không sửa code, không chạy lệnh, không đọc hộp thư hay bộ nhớ.</li>
+      <li>Kênh làm việc: bật Developer Mode của Discord, chuột phải kênh, <strong>Copy Channel ID</strong>, rồi gõ <code>/discord channel add &lt;id&gt;</code> ở web UI (<code>remove</code> để tắt). Ở đó chỉ người được Allow nói chuyện với bot, và bot sửa code cho họ. Mọi thay đổi, cổng và lệnh cần duyệt đều chờ bạn ở web UI; nút trong Discord không duyệt được.</li>
+      <li>Trong server, bot không nhận lệnh <code>/</code>.</li>
     </ul>
   </div>
   <div class="box">
