@@ -294,6 +294,14 @@ for (const tool of ["Edit", "Write", "Bash"]) {
   });
 }
 
+test("test_refuses_a_run_whose_reads_must_stay_in_its_repo", async () => {
+  const dir = tmpDir();
+  await assert.rejects(
+    () => new CodexBrain([process.execPath]).run(req(dir, { read_root: dir })),
+    (e) => e instanceof Unsupported && /inside the repo/.test(e.message),
+  );
+});
+
 test("test_missing_binary", async () => {
   await assert.rejects(
     () => new CodexBrain([""]).run(req(tmpDir())),

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { ChannelMsg } from "../src/core/wire.ts";
-import { BotFile, type Hub } from "../src/ui/chat_apps/chat_bridge.ts";
+import { BotFile, type Hub, type Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import { TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { NullBridge, tmpDir } from "./support/helpers.ts";
 
@@ -204,4 +204,31 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
   assert.equal(read(a), "`[+] Read web/x.ts - 1 lines`"); // their first message
   assert.equal(read(), "`[+] Read web/x.ts - 1 lines`"); // a digest: the repo stays
   assert.equal(read(b), `\`[+] Read ${file} - 1 lines\``); // `/repo` switched the project: the file is outside it
+});
+
+test("test_text_the_model_writes_while_a_whole_message_goes_out_follows_it", async () => {
+  /** A transport whose send takes a while: the model goes on writing meanwhile. */
+  class Slow extends NullBridge {
+    protected override readonly limit = 10;
+    readonly sent: string[] = [];
+    meanwhile = "";
+    box(chat: string): Out {
+      return this.out(chat);
+    }
+    override async flush(chat: string, out: Out): Promise<void> {
+      await super.flush(chat, out);
+    }
+    protected override async sendText(chat: string, text: string): Promise<void> {
+      this.out(chat).text += this.meanwhile;
+      this.meanwhile = "";
+      this.sent.push(text);
+    }
+  }
+  const bridge = new Slow(tmpDir(), hub());
+  const out = Object.assign(bridge.box("c"), { text: "0123456789abc", live: true });
+  bridge.meanwhile = "def";
+  await bridge.flush("c", out); // a whole message goes out; "abc" is still being written
+  out.live = false;
+  await bridge.flush("c", out);
+  assert.deepEqual(bridge.sent, ["0123456789", "abcdef"]);
 });

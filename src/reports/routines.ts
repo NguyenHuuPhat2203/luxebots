@@ -18,7 +18,7 @@
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { personaPrompt, READ_TOOLS } from "../agents/agents.ts";
+import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import { ALIASES, modelOf, newBrainRequest } from "../core/domain.ts";
 import { text as checksText } from "../core/flow.ts";
@@ -86,7 +86,6 @@ const PROPOSE =
   " topics` line gives them, the first folded into the second. `text` is the new fact of a" +
   " rewrite, else empty. Your proposals replace the" +
   " earlier ones: list again every proposal from your last report that still holds.";
-const WEB = ["WebSearch", "WebFetch"]; // a news routine's only tools: no file, no command
 const LISTED = 40; // lines of `git status` a report routine is handed
 const SCHEMA = {
   type: "object",
@@ -282,7 +281,7 @@ const KINDS: Record<
   },
   news: {
     persona: "news",
-    tools: WEB,
+    tools: WEB_TOOLS, // a news routine's only tools: no file, no command
     schema: SCHEMA,
     runsChecks: false,
     claudeCode: false,

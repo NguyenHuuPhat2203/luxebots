@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type {
@@ -219,6 +219,47 @@ test("test_a_write_that_before_write_refuses_is_denied_with_its_text_for_the_mod
 
 test("test_without_before_write_no_file_is_kept", async () => {
   assert.equal((await hooksOf({})).PreToolUse, undefined);
+});
+
+test("test_a_turn_that_reads_only_its_repo_is_denied_every_read_outside_it", async () => {
+  const repo = tmpDir();
+  mkdirSync(path.join(repo, "src"));
+  symlinkSync(tmpDir(), path.join(repo, "link"), "junction"); // a folder inside that leads out
+  const hooks = await hooksOf({ cwd: repo, read_root: repo });
+  const reads = hooks.PreToolUse?.find((m) => m.matcher === "Read|Grep|Glob")?.hooks[0];
+  const denied = async (tool: string, input: Record<string, unknown>) =>
+    "hookSpecificOutput" in (await run(reads, preTool(tool, input)));
+  const up = path.dirname(repo);
+  for (const [tool, input] of [
+    ["Read", { file_path: path.join(repo, "src", "a.ts") }],
+    ["Read", { file_path: "src/a.ts" }],
+    ["Grep", { pattern: "x" }],
+    ["Grep", { pattern: "x", path: "src" }],
+    ["Glob", { pattern: "src/**/*.ts" }],
+    ["Glob", { pattern: "**/*.md", path: path.join(repo, "src") }],
+  ] as const) {
+    assert.equal(await denied(tool, input), false, `${tool} ${JSON.stringify(input)}`);
+  }
+  for (const [tool, input] of [
+    ["Read", { file_path: path.join(repo, "..", "secret.json") }],
+    ["Read", { file_path: "~/.ssh/id_rsa" }],
+    ["Read", { file_path: path.join(repo, "link", "a.txt") }],
+    ["Grep", { pattern: "x", path: up }],
+    ["Glob", { pattern: "../**/*.json" }],
+    ["Glob", { pattern: "{src,..}/*.json" }],
+    ["Glob", { pattern: "**/*.json", path: up }],
+    ["Glob", { pattern: `${up.replaceAll("\\", "/")}/**/*.json` }],
+  ] as const) {
+    assert.equal(await denied(tool, input), true, `${tool} ${JSON.stringify(input)}`);
+  }
+  assert.deepEqual(await run(reads, preTool("Read", { file_path: "~/x" })), {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason:
+        "~/x is outside the repo: in this chat only the repo's own files are read.",
+    },
+  });
 });
 
 test("test_before_stop_sends_the_agent_back_to_work_with_its_text", async () => {

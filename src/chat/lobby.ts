@@ -73,21 +73,25 @@ export type Seat = "member" | "guest";
 
 /**
  * What a guest's turn runs with: someone other than the owner, asking in a Discord server's
- * thread that everyone there reads. The read tools only (no edit, no shell), the usual places
- * of secrets closed to them, and from the lobby no mail, no memory and no feature.
+ * thread that everyone there reads. The read tools only (no edit, no shell), reading only inside
+ * the repo (`confined`), the usual places of secrets closed to them, a web search but no page
+ * opened from this machine, and from the lobby no mail, no memory and no feature.
  */
 const GUEST = new Toolkit(
   [],
-  { Edit: [], Write: [], Bash: [] },
+  { Edit: [], Write: [], Bash: [], WebFetch: [] },
   true,
   "# Who asks\n" +
     "A member of the owner's team asks in a Discord thread, and everyone there reads the" +
-    " answer. This turn is read-only: answer from the repo. Nothing is written, no command" +
-    " runs and no feature starts here; a change is the owner's to ask for. Never quote a" +
-    " secret (a key, a token, a password, a private URL), even when a file shows one.",
+    " answer. This turn is read-only: answer from the repo's own files, and from a web search" +
+    " for what lies outside it (here no page is opened: say what the results show, with their" +
+    " links). Nothing is written, no command runs and no feature starts here; a change is the" +
+    " owner's to ask for. Never quote a secret (a key, a token, a password, a private URL)," +
+    " even when a file shows one.",
   [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc"]
     .map((f) => `Read(**/${f})`)
     .concat("Read(**/secrets/**)"),
+  true,
 );
 
 /** What a guest hears when the router takes their words for a feature or a gate's answer. */

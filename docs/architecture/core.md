@@ -247,6 +247,10 @@ Module nền và dịch vụ chung của `src/`:
   - lần ghi bằng tool file vào file mà thay đổi chưa duyệt của việc khác đang giữ bị từ chối, kể cả ở chat của chủ; `before_write` trả lý do (`string | null`);
   - task của plan chờ khi file nó khai đang bị giữ, hay gắn chặt (co-change trong git) với file của một việc đang chạy lượt;
   - lệnh kiểm đỏ trong lúc việc khác có phần sửa dở thì không tính và chạy lại khi việc đó dừng (tối đa 10 phút).
+- Web và guest (2026-12-03, [agents.md](agents.md) "Web", [chat-apps.md](chat-apps.md) "Kênh của server"):
+  - developer của chat có `WebSearch` và `WebFetch` (trước đó chỉ routine news có web); server công ty chặn `WebFetch`, vì trang được tải từ server;
+  - guest của server Discord chỉ có `WebSearch`, và chỉ đọc trong repo (`BrainRequest.read_root`, hook PreToolUse; trước đó lượt guest đọc được mọi file trên máy, kể cả `.luxebots/`);
+  - app chat (Telegram, Discord, Slack) không còn làm mất chữ model viết trong lúc một tin trọn đang được gửi (`ChatBridge.flush`).
 
 Đã để lại có chủ ý: màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu (`ai-engineer` đã rời dải vàng sang xanh chanh, link dùng màu chữ, và `colorFor` bỏ dải vàng nên không agent nào khác mặc vàng); `toFixed` của web.
 

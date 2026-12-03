@@ -611,6 +611,7 @@ test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
   assert.equal(o.includePartialMessages, false);
   assert.deepEqual(o.settingSources, ["project"]);
   assert.ok(o.disallowedTools?.includes("Bash") && o.disallowedTools.includes("Write"));
+  assert.ok(o.disallowedTools?.includes("WebFetch") && !o.disallowedTools.includes("WebSearch")); // a page is fetched from the server
   assert.deepEqual(o.sandbox?.network?.allowedDomains, ["example.com"]);
   assert.equal(o.sandbox?.failIfUnavailable, true);
   assert.equal(o.permissionMode, "acceptEdits");
