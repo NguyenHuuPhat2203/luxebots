@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Từ tin của server tới màn hình web · luxebots</title>
+  <title>From server messages to the web screen · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Architecture · luxebots</p>
-    <h1>Từ tin của server tới màn hình web</h1>
+    <h1>From server messages to the web screen</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 960 624" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="web-ui-title web-ui-desc">
-        <title id="web-ui-title">Cách trang web biến tin của server thành màn hình</title>
-        <desc id="web-ui-desc">Trang nhận tin ChannelMsg qua một luồng SSE và gọi REST qua call(); Feed giữ transcript và trạng thái, các module thuần biến tin thành dữ liệu để vẽ, bố cục panes đặt sáu pane, và pane Office đọc thẳng luồng tin qua subscribe.</desc>
+        <title id="web-ui-title">How the web page turns server messages into a screen</title>
+        <desc id="web-ui-desc">The page receives ChannelMsg messages over one SSE stream and calls REST through call(); Feed keeps the transcript and the state, the pure modules turn messages into data to draw, the panes layout places six panes, and the Office pane reads the message stream directly through subscribe.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -79,7 +79,7 @@
         <!-- Zone: the browser page -->
         <rect x="176" y="32" width="752" height="444" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <rect x="420" y="36" width="264" height="16" rx="2" fill="#f5f5f5"/>
-        <text x="552" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Trình duyệt · trang React (web/src)</text>
+        <text x="552" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Browser · React page (web/src)</text>
 
         <!-- Arrows (before the boxes) -->
         <!-- the server pushes the stream -->
@@ -165,7 +165,7 @@
         <rect x="440" y="68" width="192" height="92" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
         <rect x="448" y="74" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="462" y="83" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PURE</text>
-        <text x="536" y="104" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Module thuần</text>
+        <text x="536" y="104" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Pure modules</text>
         <text x="536" y="120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">blocks · slips · dock · steer</text>
         <text x="536" y="134" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">alerts · chats · changes</text>
         <text x="536" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">jobrows · md · compose</text>
@@ -201,32 +201,32 @@
         <text x="536" y="400" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">office/director.ts · three.js</text>
 
         <!-- Callout -->
-        <text x="32" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Các module thuần không biết React hay DOM, nên node kiểm tra được.</text>
+        <text x="32" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">The pure modules know nothing of React or the DOM, so node can test them.</text>
 
         <!-- Legend -->
         <line x1="32" y1="528" x2="928" y2="528" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="546" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="546" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="560" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Feed của trang</text>
+        <text x="54" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The page's feed</text>
 
         <rect x="228" y="560" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="250" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người: mã chạy trong trình duyệt</text>
+        <text x="250" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The human's windows: code in the browser</text>
 
         <rect x="552" y="560" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="574" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="574" y="569" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
         <line x1="32" y1="589" x2="60" y2="589" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <text x="68" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tin ChannelMsg từ luồng</text>
+        <text x="68" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">ChannelMsg from stream</text>
 
         <line x1="228" y1="589" x2="256" y2="589" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="264" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Dữ liệu trong trang</text>
+        <text x="264" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Data in the page</text>
 
         <line x1="408" y1="589" x2="436" y2="589" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <text x="444" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Qua mạng (SSE, REST)</text>
+        <text x="444" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Over network (SSE, REST)</text>
 
         <line x1="624" y1="589" x2="652" y2="589" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-        <text x="660" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Câu trả lời GET nạp lại feed</text>
+        <text x="660" y="593" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">A GET answer reloads the feed</text>
       </svg>
     </div>
   </div>

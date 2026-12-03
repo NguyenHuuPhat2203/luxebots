@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Luật của nhạc trưởng · luxebots</title>
+  <title>The conductor's rule · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -61,13 +61,13 @@
 </head>
 <body>
   <div class="frame">
-    <p class="eyebrow">Flowchart · luxebots · đề xuất</p>
-    <h1>Luật của nhạc trưởng: một việc được ghi file khi nào</h1>
+    <p class="eyebrow">Flowchart · luxebots · proposal</p>
+    <h1>The conductor's rule: when a job may write a file</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 960 584" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="orchestra-rule-title orchestra-rule-desc">
-        <title id="orchestra-rule-title">Một việc được ghi file khi nào</title>
-        <desc id="orchestra-rule-desc">Task của plan đã khai file nên được xếp trước khi chạy: một file đang bị việc khác giữ, hay gắn chặt theo co-change với một việc đang chạy, thì task chờ; lượt chat chỉ biết file lúc ghi, nên một lần ghi vào file việc khác đang giữ bị từ chối kèm lý do; việc được ghi thì giữ file tới khi thay đổi được Approve hay Reject, rồi nhả để việc đang chờ được xét lại.</desc>
+        <title id="orchestra-rule-title">When a job may write a file</title>
+        <desc id="orchestra-rule-desc">A plan task has declared its files, so it is queued before it runs: if a file is held by another job, or tightly coupled by co-change to a running job, the task waits; a chat turn only knows its file when it writes, so a write to a file another job holds is refused with the reason; a job that may write holds the file until the change is approved or rejected, then releases it so the waiting jobs are looked at again.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -111,84 +111,84 @@
         <!-- Node: a plan task about to start -->
         <rect x="120" y="32" width="200" height="48" rx="20" fill="#f5f5f5"/>
         <rect x="120" y="32" width="200" height="48" rx="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="220" y="53" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Task của plan sắp chạy</text>
-        <text x="220" y="68" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">dispatchReady · files đã khai</text>
+        <text x="220" y="53" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Plan task about to run</text>
+        <text x="220" y="68" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">dispatchReady · files declared</text>
 
         <!-- Node: a chat turn about to write -->
         <rect x="680" y="32" width="200" height="48" rx="20" fill="#f5f5f5"/>
         <rect x="680" y="32" width="200" height="48" rx="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="780" y="53" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lượt chat sắp ghi file</text>
-        <text x="780" y="68" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">before_write · mọi chat</text>
+        <text x="780" y="53" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Chat turn about to write</text>
+        <text x="780" y="68" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">before_write · every chat</text>
 
         <!-- Node: decision, a declared file is held -->
         <polygon points="220,124 360,176 220,228 80,176" fill="#f5f5f5"/>
         <polygon points="220,124 360,176 220,228 80,176" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="220" y="173" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">File đang bị việc khác giữ?</text>
-        <text x="220" y="189" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">giữ tới Approve hay Reject</text>
+        <text x="220" y="173" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">File held by another job?</text>
+        <text x="220" y="189" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">held until Approve or Reject</text>
 
         <!-- Node: decision, coupled with a running job -->
         <polygon points="220,284 360,336 220,388 80,336" fill="#f5f5f5"/>
         <polygon points="220,284 360,336 220,388 80,336" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="220" y="333" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Gắn chặt với việc đang chạy?</text>
-        <text x="220" y="349" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">co-change ≥ 0.5 · ≥ 3 commit</text>
+        <text x="220" y="333" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Coupled with a running job?</text>
+        <text x="220" y="349" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">co-change ≥ 0.5 · ≥ 3 commits</text>
 
         <!-- Node: decision, the chat's file is held -->
         <polygon points="780,124 920,176 780,228 640,176" fill="#f5f5f5"/>
         <polygon points="780,124 920,176 780,228 640,176" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="780" y="173" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">File đang bị việc khác giữ?</text>
-        <text x="780" y="189" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">giữ tới Approve hay Reject</text>
+        <text x="780" y="173" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">File held by another job?</text>
+        <text x="780" y="189" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">held until Approve or Reject</text>
 
         <!-- Node: the task waits -->
         <rect x="420" y="144" width="160" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="420" y="144" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="428" y="150" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="442" y="159" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">WAIT</text>
-        <text x="500" y="177" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Chờ</text>
-        <text x="500" y="191" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">xếp sau việc đang giữ</text>
-        <text x="500" y="203" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">xét lại khi file được nhả</text>
+        <text x="500" y="177" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Wait</text>
+        <text x="500" y="191" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">queued behind the holder</text>
+        <text x="500" y="203" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">retried when file is freed</text>
 
         <!-- Node: the write is refused -->
         <rect x="680" y="272" width="200" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="680" y="272" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="688" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="702" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DENY</text>
-        <text x="780" y="305" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Từ chối lần ghi</text>
-        <text x="780" y="319" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">model đọc: file nào, ai giữ</text>
-        <text x="780" y="331" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chủ duyệt việc đang giữ trước</text>
+        <text x="780" y="305" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Refuse the write</text>
+        <text x="780" y="319" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">model sees: file, holder</text>
+        <text x="780" y="331" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">owner approves holder first</text>
 
         <!-- Node: written and held (focal) -->
         <rect x="380" y="424" width="240" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="380" y="424" width="240" height="64" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
         <rect x="388" y="430" width="36" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="406" y="439" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLAIM</text>
-        <text x="500" y="457" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ghi, giữ file</text>
-        <text x="500" y="471" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">giữ tới khi Approve hay Reject</text>
-        <text x="500" y="483" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">rồi nhả: việc chờ được xét lại</text>
+        <text x="500" y="457" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Write, hold the file</text>
+        <text x="500" y="471" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">held until Approve or Reject</text>
+        <text x="500" y="483" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">released, waiting jobs retried</text>
 
         <!-- Callouts -->
-        <text x="680" y="372" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Lệnh shell chỉ thấy được sau khi chạy:</text>
-        <text x="680" y="392" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">chỉ báo trong chat, không chặn.</text>
-        <text x="648" y="452" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Reject trả file về, nên hai thay đổi</text>
-        <text x="648" y="472" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">chưa duyệt không được chung một file.</text>
+        <text x="680" y="372" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Shell commands are seen after they run:</text>
+        <text x="680" y="392" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">a note in the chat only, no block.</text>
+        <text x="648" y="452" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Reject puts files back, so two changes</text>
+        <text x="648" y="472" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">not yet approved cannot share a file.</text>
 
         <!-- Legend -->
         <line x1="32" y1="520" x2="928" y2="520" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="538" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="538" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="550" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Giữ file (claim): mới</text>
+        <text x="54" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">File claim: new</text>
 
         <rect x="220" y="550" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="242" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="242" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
         <rect x="388" y="550" width="14" height="10" rx="5" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="410" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bắt đầu</text>
+        <text x="410" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Start</text>
 
         <polygon points="496,550 503,555 496,560 489,555" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="512" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Quyết định</text>
+        <text x="512" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Decision</text>
 
         <line x1="608" y1="555" x2="636" y2="555" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="644" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bước kế tiếp</text>
+        <text x="644" y="559" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Next step</text>
       </svg>
     </div>
   </div>

@@ -1,102 +1,102 @@
-# Văn phòng 3D
+# 3D office
 
-Cảnh văn phòng 3D, director (SSE → cue), trạng thái từng role, cách dựng hình.
-Quay lại [core.md](core.md).
+The 3D office scene, the director (SSE → cue), the state of each role, how the shapes are built.
+Back to [core.md](core.md).
 
-## Văn phòng 3D
+## 3D office
 
-(`web/src/office/`, pane Office: một tab của nhóm cột phải, hay nơi người dùng kéo nó tới (xem "Bố cục" trong [web-ui.md](web-ui.md)). `three` lazy-load thành chunk riêng ~150 KB gzip khi tab Office được chọn lần đầu; pane không hiện thì không được dựng: chuyển tab đi thì `Stage.dispose()` giải phóng cảnh, về lại thì dựng lại, các figure ngồi vào bàn như lúc tải trang. Phím `Ctrl+\` mở hay đóng pane.)
+(`web/src/office/`, the Office pane: a tab of the right column's group, or wherever the user drags it (see "Layout" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; a pane that is not shown is not built: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load. The `Ctrl+\` key opens or closes the pane.)
 
-Lịch sử: 3D với GLB Kenney (2026-11-10) → 2D canvas (2026-11-16) → 3D dựng thủ tục (2026-11-17). Bản này không có file asset nào: mọi thứ ghép từ hình khối bo tròn trong code.
+History: 3D with Kenney GLB (2026-11-10) → 2D canvas (2026-11-16) → procedural 3D (2026-11-17). This version has no asset file: everything is put together from rounded shapes in code.
 
-- `colors.ts`: ai mặc màu nào, thuần (không three, nên node kiểm được): `ROLE_COLOR`, `colorFor` (agent custom), `hash`, và `Look`, `LOOK`, `lookFor` (gương mặt của từng role: da, tóc, kính, tai nghe, mũ, robot) mà `chibi.ts` vẽ 3D và `Avatar.tsx` vẽ SVG của web. Nhãn của chibi dùng Inter.
-- `world.ts`: sơ đồ sàn (dữ liệu) + dựng cảnh.
-  - `Kit`: bộ hình khối dùng chung (hộp bo cạnh `RoundedBoxGeometry`, cầu, chỏm cầu, trụ, viên nang, vòng), màu phẳng `MeshLambertMaterial`; geometry và material cache theo khoá, giải phóng một lần. Hình nhỏ dùng ít mặt hơn.
-  - Ngoài nhà = thành phố nhìn từ sân thượng, dựng trong `city.ts` (`buildCity(scene, kit, owned, doorZ)` trả `{ dusk(on), drift(t) }`; `world.ts` chỉ gọi nó). Không còn bãi cỏ, cây, vườn:
-    - sân thượng: sàn bê tông có khe, tường thấp có lan can kính, lối ván gỗ từ cửa nhà tới **chòi thang máy** (có cửa và bảng đèn; subagent bước ra từ cửa này, `world.door`, x=14), 3 máy lạnh, tháp nước, cột ăng-ten, 4 tấm pin mặt trời, ghế dài, 3 chậu cây, đèn dây trên 3 cột (dọc mép trái và mép sau, sau tường văn phòng nên không che bàn);
-    - quanh sân thượng: khoảng 125 nhà hộp màu pastel, hai kiểu cửa sổ, texture canvas dùng chung; vòng nhà gần nhất thấp hơn sân thượng của ta (đỉnh dưới -12) để camera mặc định nhìn qua mái; tháp cao chỉ đứng hai bên, thành đường chân trời khi xoay camera; nhà phía sau bị hạ để không che tầm nhìn tới cầu;
-    - mặt đất cách rất xa bên dưới (`GROUND` = -120): lưới phố 24 đơn vị, hàng nghìn đèn đường lúc chạng vạng, xe chạy trên phố;
-    - vịnh (1400 × 300) có **cầu treo** ở z=-250 (tháp, cáp, thanh treo, đèn dọc mặt cầu, xe) và bờ xa với dải nhà ở hai hàng; sương mù (150 đến 560) pha màu vào chân trời;
-    - vòm trời vẽ sau mọi thứ (`depthWrite: false`, `renderOrder = -1`), nên nhà quá bán kính vòm vẫn không bị cắt;
-    - chạng vạng (`dusk(true)`, theme tối): cửa sổ phát sáng (ấm và lạnh, khoảng một phần năm tầng sáng hẳn), đèn phố, đèn cầu, đèn dây, sao và trăng, vệt phản chiếu mềm trên mặt nước dưới đèn cầu và bờ xa; mây ẩn đi. Ban ngày: bầu trời xanh, mây trắng, nhà pastel, cửa sổ không sáng;
-    - camera mặc định nhìn xuống khoảng 35 độ, mép trên khung cao nhất chỉ tới 20 độ dưới đường chân trời, nên trời, sao, trăng và đường chân trời chỉ thấy khi xoay camera; trong khung mặc định thấy mái nhà gần, cầu ở xa và bờ xa;
-    - `drift(t)`: mây trôi, xe chạy (phố và cầu), đèn báo nhấp nháy (cột ăng-ten, tháp nước, 6 nhà cao nhất, tháp cầu); không cấp phát mới mỗi khung. `Stage` không gọi `drift` khi `still` (reduced motion) nên cả ba đứng yên;
-    - không nhà nào đổ hay nhận bóng; ánh sáng vẫn một `DirectionalLight` đổ bóng.
-  - Nhà: bệ + sàn ván (một texture vẽ bằng canvas), tường kem có chân tường xanh bạc hà, tường sau có 3 cửa sổ, bảng việc, đồng hồ, kệ sách; tường phải có cửa mở; góc nghỉ có sofa bên trái; thảm + bàn họp tròn + 3 ghế; chậu cây, đèn cây, thùng rác.
-  - Bàn mỗi role: mặt bàn trắng, sọc màu role, laptop (nắp sáng xanh khi gõ), sách, cốc, ghế màu role.
-  - Ánh sáng: `HemisphereLight` + một `DirectionalLight` đổ bóng mềm; theme tối là buổi tối (trời xanh đậm, đèn trong phòng `glow` bật).
-- `chibi.ts`: figure 3D ghép từ `Kit` (đầu tròn to, thân viên nang màu role, tay chân viên nang, mắt chớp, má hồng), mỗi role một gương mặt (tech-lead đeo kính, ai-engineer là robot, devops đội mũ bảo hộ, software-engineer đeo tai nghe…; agent custom lấy từ hash tên). Pose idle/walk/sit/read/write/type/hold/pick/nod/shrug là một dãy số góc khớp (`aim`), khớp trượt dần về đó; `overlay` vẽ thẻ tên, dòng việc, ô ký hiệu, bong bóng thoại.
-- `director.ts` thuần: SSE message → cue:
-  - Read/Glob/Grep → `fetch` ra kệ lấy sách về đọc;
+- `colors.ts`: who wears which colour, pure (no three, so node can check it): `ROLE_COLOR`, `colorFor` (custom agent), `hash`, and `Look`, `LOOK`, `lookFor` (the face of each role: skin, hair, glasses, headset, hat, robot) which `chibi.ts` draws in 3D and `Avatar.tsx` draws as the web's SVG. The chibi's labels use Inter.
+- `world.ts`: the floor plan (data) + building the scene.
+  - `Kit`: the shared set of shapes (a box with rounded edges `RoundedBoxGeometry`, sphere, spherical cap, cylinder, capsule, ring), flat colour `MeshLambertMaterial`; geometry and material are cached by key, released once. Small shapes use fewer faces.
+  - Outside the house = a city seen from a rooftop, built in `city.ts` (`buildCity(scene, kit, owned, doorZ)` returns `{ dusk(on), drift(t) }`; `world.ts` only calls it). No more lawn, trees or garden:
+    - the rooftop: a concrete floor with joints, a low wall with a glass railing, a wooden boardwalk from the house door to the **elevator hut** (with a door and a light panel; a subagent steps out of this door, `world.door`, x=14), 3 air conditioners, a water tower, an antenna mast, 4 solar panels, a bench, 3 potted plants, string lights on 3 posts (along the left edge and the back edge, behind the office wall so they do not hide the desks);
+    - around the rooftop: about 125 pastel box houses, two window styles, a shared canvas texture; the ring of nearest houses is lower than our rooftop (top below -12) so that the default camera looks over the roofs; tall towers stand only at the two sides, forming the skyline when the camera turns; the houses behind are lowered so that they do not block the view to the bridge;
+    - the ground is very far below (`GROUND` = -120): a street grid of 24 units, thousands of street lights at dusk, cars running on the streets;
+    - the bay (1400 × 300) has a **suspension bridge** at z=-250 (towers, cables, hangers, lights along the deck, cars) and a far shore with a strip of houses in two rows; fog (150 to 560) blends colour into the horizon;
+    - the sky dome is drawn behind everything (`depthWrite: false`, `renderOrder = -1`), so houses beyond the dome's radius are still not cut;
+    - dusk (`dusk(true)`, dark theme): the windows glow (warm and cool, about one fifth of the floors fully lit), street lights, bridge lights, string lights, stars and the moon, a soft reflection streak on the water under the bridge lights and the far shore; the clouds hide. By day: a blue sky, white clouds, pastel houses, windows not lit;
+    - the default camera looks down about 35 degrees, the top edge of the frame reaches at most 20 degrees below the horizon, so the sky, stars, moon and the horizon are seen only when the camera is turned; in the default frame you see the near roofs, the bridge far away and the far shore;
+    - `drift(t)`: clouds drift, cars run (streets and bridge), warning lights blink (the antenna mast, the water tower, the 6 tallest houses, the bridge towers); nothing new is allocated each frame. `Stage` does not call `drift` when `still` (reduced motion), so all three stand still;
+    - no house casts or receives a shadow; the lighting is still one shadow-casting `DirectionalLight`.
+  - The house: a base + a plank floor (one texture drawn with canvas), cream walls with a mint-green baseboard, the back wall has 3 windows, a job board, a clock, a bookshelf; the right wall has an open door; the rest corner has a sofa on the left; a rug + a round meeting table + 3 chairs; a potted plant, a floor lamp, a trash bin.
+  - Each role's desk: a white top, a stripe in the role's colour, a laptop (the lid glows blue while typing), books, a cup, a chair in the role's colour.
+  - Lighting: `HemisphereLight` + one `DirectionalLight` casting a soft shadow; the dark theme is evening (deep blue sky, the room's lights `glow` on).
+- `chibi.ts`: a 3D figure put together from `Kit` (a big round head, a capsule body in the role's colour, capsule arms and legs, blinking eyes, pink cheeks), one face per role (tech-lead wears glasses, ai-engineer is a robot, devops wears a hard hat, software-engineer wears a headset…; a custom agent takes it from the hash of its name). The poses idle/walk/sit/read/write/type/hold/pick/nod/shrug are a row of joint-angle numbers (`aim`), and the joints slide toward it; `overlay` draws the name tag, the job line, the sign cell, the speech bubble.
+- `director.ts` is pure: SSE message → cue:
+  - Read/Glob/Grep → `fetch` goes to the shelf to get a book and read it;
   - Edit/Write/diff → `write`;
-  - Bash/Agent/mcp → `type` laptop sáng;
-  - Agent → subagent bước ra từ cửa chòi thang máy ở cuối lối ván (`world.door`), đứng trước bàn của role nó, `task` terminal → đi ra;
-  - `ask` → cầm giấy ra bàn họp;
-  - `state` sau review → `release` nod/shrug về bàn.
-  - suy nghĩ đã lưu (`text` có `input.thinking`) không bao giờ thành lời nói của figure.
-- `stage.ts`: `WebGLRenderer` + `OrbitControls` (xoay, zoom), và một canvas 2D phủ lên trên cho nhãn (chữ nét, không qua texture). Hàng đợi hành vi per figure (gộp cùng loại, tối đa 6); đường đi theo lối trống gần hơn trong hai lối (`AISLE` phía trước, `BACK` dọc tường sau) và cột trống bên phải mỗi bàn. `resize` lùi camera cho vừa phòng, giữ nguyên góc nhìn. `world` và `figures` là private: ngoài `Stage` chỉ có `dispatch`, `resize`, `setQuotaHit`, `setDusk(on)` và `dispose`. Nắp laptop sáng và cuốn sách trên bàn do `world.deskBusy(role, {laptop, book})` đổi, không phải `Stage` sờ vào vật liệu. Theme tối đi vào bằng `setDusk`: `Office.tsx` đọc `data-theme` của trang lúc mở và mỗi khi nó đổi (`MutationObserver`), không có vòng hỏi mỗi khung hình. `Chibi` nhận `still` (reduced motion) và `seated` làm tham số constructor; `walk(path)` không có callback.
+  - Bash/Agent/mcp → `type` the laptop lights up;
+  - Agent → the subagent steps out of the elevator hut's door at the end of the boardwalk (`world.door`), stands in front of its role's desk, a terminal `task` → walks out;
+  - `ask` → takes a paper to the meeting table;
+  - `state` after review → `release` nod/shrug back to the desk.
+  - a stored thought (`text` with `input.thinking`) never becomes a figure's speech.
+- `stage.ts`: `WebGLRenderer` + `OrbitControls` (rotate, zoom), and a 2D canvas laid over the top for the labels (sharp text, not through a texture). A behaviour queue per figure (merging the same kind, at most 6); the path takes the freer of the two aisles (`AISLE` at the front, `BACK` along the back wall) and the free column to the right of each desk. `resize` pulls the camera back to fit the room, keeping the viewing angle. `world` and `figures` are private: outside `Stage` there are only `dispatch`, `resize`, `setQuotaHit`, `setDusk(on)` and `dispose`. The laptop lid glow and the book on the desk are changed by `world.deskBusy(role, {laptop, book})`, not by `Stage` touching the materials. The dark theme comes in through `setDusk`: `Office.tsx` reads the page's `data-theme` when it opens and each time it changes (`MutationObserver`), with no loop asking on every frame. `Chibi` takes `still` (reduced motion) and `seated` as constructor parameters; `walk(path)` has no callback.
 
-Office nhận **SSE thô** (`App.subscribe`), không phải transcript đã merge (tool_use thay dòng live tại chỗ nên không xuất hiện qua `msgs`).
+The office receives the **raw SSE** (`App.subscribe`), not the merged transcript (a tool_use replaces the live line in place, so it does not appear through `msgs`).
 
-Check: `tests/web/director.test.ts` (`node:test`, chạy trong `npm test`; `director.ts` dùng `TERMINAL`, `subagentDone`, `agentName`, `web/src/feed.ts` và `fmtDur` của `web/src/blocks.ts`, nên quy tắc "subagent đã xong" và cách ghi thời lượng chỉ có một bản). `npm run build` trong `web/` kiểm kiểu phần còn lại.
+Check: `tests/web/director.test.ts` (`node:test`, runs in `npm test`; `director.ts` uses `TERMINAL`, `subagentDone`, `agentName`, `web/src/feed.ts` and `fmtDur` of `web/src/blocks.ts`, so the rule "the subagent is done" and the way a duration is written have only one copy). `npm run build` in `web/` checks the types of the rest.
 
-Đã chạy thật 2026-11-17 (trình duyệt, cue giả lập qua `Director`): lead ra kệ lấy sách → về đọc; SE/QA gõ laptop sáng; subagent vào cửa, xếp hàng trước bàn, `+N` khi quá 4; BA và tech-lead cầm giấy ra bàn họp mỗi người một chỗ; theme tối; quota đỏ; reduced motion nhảy thẳng tới chỗ. Cảnh thành phố (2026-11-23) xem bằng trình duyệt qua một trang chỉ dựng `Stage`, ban ngày và chạng vạng, góc mặc định và góc xoay rộng; khoảng 338 nghìn tam giác mỗi khung (cả lượt đổ bóng; bản vườn cũ khoảng 390 nghìn).
+Run for real 2026-11-17 (browser, cues simulated through `Director`): the lead goes to the shelf for a book → goes back to read; SE/QA type with the laptop lit; a subagent enters the door, lines up in front of the desk, `+N` past 4; BA and tech-lead take a paper to the meeting table, each to a seat of their own; dark theme; quota red; reduced motion jumps straight to the spot. The city scene (2026-11-23) was viewed in a browser through a page that builds only `Stage`, by day and at dusk, the default angle and a wide turned angle; about 338 thousand triangles per frame (the whole shadow pass included; the old garden version about 390 thousand).
 
-## Ai làm / ai chờ tôi / cái gì kẹt / tốn bao nhiêu
+## Who is working / who waits on me / what is stuck / what it costs
 
-(2026-11-11, tham khảo `docs/research/2026-11-11-office-references.md`):
-`Director` (vẫn thuần, thời gian chỉ vào qua `now`) phát thêm cue `status`, `label`, `idle`, chỉ khi đổi.
+(2026-11-11, see `docs/research/2026-11-11-office-references.md`):
+`Director` (still pure, time comes in only through `now`) emits the extra cues `status`, `label`, `idle`, only when they change.
 
-**Ô ký hiệu** cạnh đầu (`badge.ts`, icon Lucide `hand`/`x`/`ellipsis`/`check` vẽ lên canvas, màu đọc từ CSS var lúc đặt), ưu tiên:
+The **sign cell** beside the head (`badge.ts`, Lucide icons `hand`/`x`/`ellipsis`/`check` drawn onto the canvas, the colour read from a CSS var when set), by priority:
 
-1. chờ người (`--accent-ink`, figure cầm giấy cổng, tới `decision`/`halted`/`declined`/`reset`)
-2. lỗi (`--danger`: `tool_result.input.is_error` tới `tool_use`/`diff` kế, `result.input.is_error` tới trace kế, subagent `task` failed/killed)
-3. đang nghĩ (`--muted`: có `delta`, không tool nào đang chạy)
-4. xong (`--success`, `result` top-level không lỗi, mờ sau 4 s).
+1. waiting for a human (`--accent-ink`, the figure holds the gate slip, until `decision`/`halted`/`declined`/`reset`)
+2. error (`--danger`: `tool_result.input.is_error` until the next `tool_use`/`diff`, `result.input.is_error` until the next trace, subagent `task` failed/killed)
+3. thinking (`--muted`: there is a `delta`, no tool is running)
+4. done (`--success`, a top-level `result` without error, fades after 4 s).
 
-Đang làm thì không có ký hiệu (dáng người đã nói).
+While working there is no sign (the posture already says it).
 
-**Nhãn** (thẻ tên, dòng việc, bong bóng) vẽ trên canvas 2D phủ ngoài: `Stage.drawLabels` chiếu đỉnh đầu mỗi figure ra màn hình. Nhãn không đè nhau: nhãn nào chạm nhãn đã đặt thì bị đẩy lên trên (role có bàn đặt trước nên nhãn của họ đứng yên).
+The **labels** (name tag, job line, bubble) are drawn on the outer 2D canvas: `Stage.drawLabels` projects each figure's head top onto the screen. Labels do not overlap: a label that touches an already placed label is pushed up (the roles have their desks placed first, so their labels stay still).
 
-**Dòng việc** trên thẻ tên:
+The **job line** on the name tag:
 
-- tool đang chạy `Edit app.ts · 12s` (basename/lệnh cắt ngắn, đếm từ `tool_use` tới `tool_result`),
-- xong lượt `$0.04 · 31s` (`cost_usd`, `duration_ms`) rồi mờ;
-- subagent hiện text `task`;
-- khi lượt của một chat kết thúc (tin `turn` `running: false`: xong, bị Stop hay lỗi) thì tool đang bay, đồng hồ của nhãn và trạng thái "đang nghĩ" của mọi role có trace trong chat đó được kết thúc như một `result` sẽ làm (lượt bị huỷ không gửi `tool_result`), và subagent của chat đó đi ra. Tool và nghĩ của chat khác giữ nguyên. `useFeed` chuyển tin `turn` tới `subscribe`, `Office` đưa nó vào `Director`.
+- a running tool `Edit app.ts · 12s` (basename/command cut short, counted from `tool_use` to `tool_result`),
+- a finished turn `$0.04 · 31s` (`cost_usd`, `duration_ms`) and then fades;
+- a subagent shows the `task` text;
+- when a chat's turn ends (the `turn` message `running: false`: done, stopped by Stop, or failed), the in-flight tool, the label's clock and the "thinking" state of every role that has a trace in that chat are ended as a `result` would do (a cancelled turn sends no `tool_result`), and that chat's subagents walk out. The tools and thinking of other chats are left as they are. `useFeed` passes the `turn` message to `subscribe`, and `Office` feeds it into `Director`.
 
-**Rảnh = đứng**:
+**Idle = standing**:
 
-- `Director.tick` mỗi giây (từ `Office.tsx`), role không trace 20 s (`IDLE_MS`), không tool đang bay (vd chờ Keep/Undo), không ở cổng → đứng cạnh bàn;
-- trace mới → ngồi lại trước cue việc;
-- `seat()` tính mọi role có bàn từ lúc mở trang nên văn phòng yên thì cả đội đứng (ngồi luôn nghĩa là bận hoặc chờ).
-- Delta không phát cue (chỉ khi đổi trạng thái).
+- `Director.tick` every second (from `Office.tsx`), a role with no trace for 20 s (`IDLE_MS`), no tool in flight (for example waiting for Keep/Undo), not at a gate → stands beside its desk;
+- a new trace → sits back down before the job cue;
+- `seat()` computes every role that has a desk from the page opening, so when the office is quiet the whole team stands (always sitting means busy or waiting).
+- A delta emits no cue (only a change of state does).
 
-**Subagent** cùng role xếp hàng ngang trước bàn role đó, quay mặt ra phòng (4 chỗ, quá thì huy hiệu `+N`; chỗ trống không dồn lên, ponytail); cả hàng chung một thẻ tên; tối đa 3 bong bóng thoại, bóng mới đẩy bóng cũ nhất. Subagent lớn dần lên ở cửa chòi thang máy khi tới và nhỏ dần khi đi. Subagent rời đi với dấu lỗi (và người gọi nó cũng có dấu lỗi) khi `subagentState` của nó là `failed`: dòng `task` kết thúc bằng `failed`, `killed` hay `stopped`, cùng một cách đọc với card và DAG ở web (`feed.ts`).
+**Subagents** of the same role line up side by side in front of that role's desk, facing out to the room (4 places, past that a `+N` badge; a free place does not shift up, ponytail); the whole row shares one name tag; at most 3 speech bubbles, a new bubble pushes out the oldest. A subagent grows from small at the elevator hut's door when it arrives and shrinks when it leaves. A subagent leaves with an error sign (and its caller also has an error sign) when its `subagentState` is `failed`: the `task` line ends with `failed`, `killed` or `stopped`, read the same way as the web's card and DAG (`feed.ts`).
 
-**Reduced motion**: vẫn một vòng render, cờ `still` ở `Stage`/`Chibi`:
+**Reduced motion**: still one render loop, the `still` flag on `Stage`/`Chibi`:
 
-- đi bộ thành nhảy tới chỗ, mây, xe và đèn báo đứng yên (không gọi `drift`), camera không trượt quán tính,
-- pose là khung tĩnh, không chớp mắt,
-- ký hiệu biến mất thay vì mờ,
-- quota hết: đèn đỏ sáng đứng (bình thường thì nhấp nháy).
+- walking becomes a jump to the spot, clouds, cars and warning lights stand still (`drift` is not called), the camera does not glide by inertia,
+- poses are static frames, no eye blinking,
+- the sign disappears instead of fading,
+- quota out: the red light stays lit (normally it blinks).
 
-**Tab** `(N) luxebots` khi N feature có `waiting` (`App.tsx`).
+**Tab** `(N) luxebots` when N features have `waiting` (`App.tsx`).
 
-## Khách và cổng
+## Guests and gates
 
-Agent custom nhận bàn khách (`GUEST_AT`, 4 chỗ, cấp theo thứ tự xuất hiện), màu hash từ tên (`colorFor` trong `colors.ts`, bỏ dải vàng, hue 35 đến 55, là màu phía con người, dải tím, dải đỏ và dải xanh lá để tên không giống dấu trạng thái). Màu role (`ROLE_COLOR`, cùng hue với các `.r-*` của `app.css`): ai-engineer là xanh chanh `#84cc16`, không phải vàng; tech-lead còn vàng, chờ chủ repo quyết.
-Router không có figure.
+A custom agent gets a guest desk (`GUEST_AT`, 4 places, given in order of appearance), a colour hashed from its name (`colorFor` in `colors.ts`, skipping the yellow range, hue 35 to 55, which is the colour of the human side, the purple range, the red range and the green range so that a name does not look like a status sign). The role colours (`ROLE_COLOR`, the same hue as the `.r-*` of `app.css`): ai-engineer is lime green `#84cc16`, not yellow; tech-lead still has yellow, waiting for the repo's owner to decide.
+The router has no figure.
 
-Tool của VS Code cũng có cue (2026-11-11, `director.ts`):
+VS Code's tools also have cues (2026-11-11, `director.ts`):
 
-- `read_file`, `grep_search`, `file_search`… → đi lấy sách;
-- `replace_string_in_file`, `create_file`, `apply_patch`, `vscode_edit`… → viết.
+- `read_file`, `grep_search`, `file_search`… → go get a book;
+- `replace_string_in_file`, `create_file`, `apply_patch`, `vscode_edit`… → write.
 
-Cổng (2026-11-11):
+Gates (2026-11-11):
 
-- `ask` → figure cầm giấy ra bàn họp, mỗi người một chỗ (`world.meeting`, không đứng chồng nhau). Phiếu gate đi tới bàn của role theo `GATE_ROLE`; phiếu `change` và `tool` của một chat (2026-11-23) đi tới bàn `software-engineer`, vì đó là developer của chat (`kind` quyết định, không phải `gate`);
-- phiếu được quyết (`decision` khớp `slipId` = kênh + `key`, từ bất kỳ đâu; một `decision` cho phiếu không mở thì không đóng gì) thì về bàn, `approved` chọn gật hay nhún vai. Một phiếu đưa lên lại cùng `key` (thay đổi của chat sau một lượt) vẫn là một tờ giấy;
-- `state=halted`, `declined` hoặc `reset` đóng mọi phiếu của kênh đó.
-- Role còn phiếu khác đang chờ (2 feature, 2 task change, 2 lệnh tool) thì ở lại bàn tới phiếu cuối; giữ quá 10 phút thì tự về bàn.
-- Sau khi tải lại trang `open` rỗng: director chỉ nghe tin live, nên phiếu đang chờ lúc đó không có người cầm giấy (như cổng trước đây); phiếu thật vẫn ở `gate-dock` và chuông, lấy từ `GET /api/slips`.
+- `ask` → the figure takes a paper to the meeting table, each to a seat of their own (`world.meeting`, no standing on top of each other). A gate slip goes to the role's desk by `GATE_ROLE`; a chat's `change` and `tool` slips (2026-11-23) go to the `software-engineer` desk, because that is the chat's developer (`kind` decides, not `gate`);
+- when a slip is decided (a `decision` matching `slipId` = channel + `key`, from anywhere; a `decision` for a slip that is not open closes nothing) the figure goes back to the desk, and `approved` chooses a nod or a shrug. A slip put up again with the same `key` (a chat's change after a turn) is still one paper;
+- `state=halted`, `declined` or `reset` closes every slip of that channel.
+- A role that still has other slips waiting (2 features, 2 change tasks, 2 tool commands) stays at the meeting table until the last slip; held for more than 10 minutes, it goes back to the desk by itself.
+- After a page reload `open` is empty: the director listens only to live messages, so a slip that was waiting then has no one holding a paper (like the gate before); the real slip is still in the `gate-dock` and the bell, taken from `GET /api/slips`.

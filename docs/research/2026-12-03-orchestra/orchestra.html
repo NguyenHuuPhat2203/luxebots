@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Ai ghi vào repo: hôm nay và khi có nhạc trưởng · luxebots</title>
+  <title>Who writes to the repo: today and with a conductor · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -61,13 +61,13 @@
 </head>
 <body>
   <div class="frame">
-    <p class="eyebrow">Architecture delta · luxebots · đề xuất</p>
-    <h1>Ai ghi vào repo: hôm nay và khi có nhạc trưởng</h1>
+    <p class="eyebrow">Architecture delta · luxebots · proposal</p>
+    <h1>Who writes to the repo: today and with a conductor</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 1280 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="orchestra-title orchestra-desc">
-        <title id="orchestra-title">Ai ghi vào repo, hôm nay và khi có nhạc trưởng</title>
-        <desc id="orchestra-desc">Hôm nay coder của feature và developer của mọi chat (web, VS Code, thread Discord) ghi thẳng vào một cây làm việc và chỉ các task trong cùng một feature tránh nhau; đề xuất thêm một nhạc trưởng cho cả project mà mọi lần ghi phải qua, một đồ thị co-change đọc từ git log, và cho lệnh kiểm biết ai đang sửa dở để một lượt đỏ chen ngang được chạy lại thay vì tính cho việc đang kiểm.</desc>
+        <title id="orchestra-title">Who writes to the repo, today and with a conductor</title>
+        <desc id="orchestra-desc">Today a feature's coder and the developer of every chat (web, VS Code, Discord thread) write straight into one working tree, and only the tasks of the same feature avoid each other; the proposal adds one conductor for the whole project that every write must pass through, a co-change graph read from the git log, and lets the checks know who is mid-edit so that a red run that cut in can be run again instead of being counted against the job being checked.</desc>
         <defs>
           <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#bf4520"/></marker>
@@ -77,12 +77,12 @@
         <rect width="100%" height="100%" fill="#f5f5f5"/>
 
         <!-- Panel headings and rules -->
-        <text x="32" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Hôm nay</text>
-        <text x="32" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">task trong một feature tránh nhau; ngoài ra không ai tránh ai</text>
-        <text x="480" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Thay đổi</text>
-        <text x="480" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">3 thành phần · 5 mũi tên</text>
-        <text x="848" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Có nhạc trưởng</text>
-        <text x="848" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">bước 1–2: vẫn một cây làm việc</text>
+        <text x="32" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Today</text>
+        <text x="32" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">tasks within one feature avoid each other; nobody else does</text>
+        <text x="480" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Changes</text>
+        <text x="480" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">3 parts · 5 arrows</text>
+        <text x="848" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">With a conductor</text>
+        <text x="848" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">steps 1–2: still one working tree</text>
         <path d="M448,16 V536 M832,16 V536" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
 
         <!-- Arrows (before the boxes) -->
@@ -127,15 +127,15 @@
         <rect x="48" y="96" width="160" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="48" y="96" width="160" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="60" y="111" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="60" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Coder của feature</text>
+        <text x="60" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Feature coder</text>
         <text x="60" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">orchestrator/runner.ts</text>
-        <text x="60" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">khai file trước: files</text>
+        <text x="60" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">declares first: files</text>
 
         <!-- Today: a chat's developer -->
         <rect x="256" y="96" width="160" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="256" y="96" width="160" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="268" y="111" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="268" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Developer của chat</text>
+        <text x="268" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Chat developer</text>
         <text x="268" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">chat/lobby.ts</text>
         <text x="268" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">web · VS Code · Discord</text>
 
@@ -144,29 +144,29 @@
         <rect x="304" y="352" width="112" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <path d="M305,364 V404" fill="none" stroke="#4f5d75" stroke-width="3"/>
         <text x="316" y="367" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">~ CHANGED</text>
-        <text x="316" y="388" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Lệnh kiểm</text>
+        <text x="316" y="388" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Checks</text>
         <text x="316" y="404" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">repo/checks.ts</text>
 
         <!-- Today: the working tree -->
         <rect x="48" y="464" width="368" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="48" y="464" width="368" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
         <text x="60" y="479" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="60" y="500" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Cây làm việc của repo</text>
-        <text x="60" y="516" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">một thư mục; mọi việc ghi vào đây</text>
+        <text x="60" y="500" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Repo working tree</text>
+        <text x="60" y="516" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">one folder; every job writes here</text>
 
         <!-- After: the flow's coder -->
         <rect x="864" y="96" width="160" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="96" width="160" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="876" y="111" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="876" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Coder của feature</text>
+        <text x="876" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Feature coder</text>
         <text x="876" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">orchestrator/runner.ts</text>
-        <text x="876" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">khai file trước: files</text>
+        <text x="876" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">declares first: files</text>
 
         <!-- After: a chat's developer -->
         <rect x="1072" y="96" width="160" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="1072" y="96" width="160" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="1084" y="111" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="1084" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Developer của chat</text>
+        <text x="1084" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Chat developer</text>
         <text x="1084" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">chat/lobby.ts</text>
         <text x="1084" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">web · VS Code · Discord</text>
 
@@ -175,106 +175,106 @@
         <rect x="864" y="224" width="368" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
         <rect x="868" y="228" width="360" height="72" rx="4" fill="none" stroke="#bf4520" stroke-width="0.8"/>
         <text x="880" y="242" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">+ ADDED</text>
-        <text x="880" y="263" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Nhạc trưởng</text>
-        <text x="880" y="279" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">orchestrator/conductor.ts (mới)</text>
-        <text x="880" y="292" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">giữ file theo việc, cho cả project</text>
+        <text x="880" y="263" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Conductor</text>
+        <text x="880" y="279" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">orchestrator/conductor.ts (new)</text>
+        <text x="880" y="292" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">holds files per job, for the whole project</text>
 
         <!-- After: the co-change graph (added) -->
         <rect x="864" y="352" width="160" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="352" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="868" y="356" width="152" height="56" rx="4" fill="none" stroke="#4f5d75" stroke-width="0.8"/>
         <text x="876" y="369" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">+ ADDED</text>
-        <text x="876" y="390" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Đồ thị co-change</text>
-        <text x="876" y="405" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">repo/cochange.ts (mới)</text>
+        <text x="876" y="390" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Co-change graph</text>
+        <text x="876" y="405" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">repo/cochange.ts (new)</text>
 
         <!-- After: the checks (changed) -->
         <rect x="1120" y="352" width="112" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="1120" y="352" width="112" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <path d="M1121,364 V404" fill="none" stroke="#4f5d75" stroke-width="3"/>
         <text x="1132" y="367" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">~ CHANGED</text>
-        <text x="1132" y="388" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Lệnh kiểm</text>
+        <text x="1132" y="388" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Checks</text>
         <text x="1132" y="404" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">repo/checks.ts</text>
 
         <!-- After: the working tree -->
         <rect x="864" y="464" width="368" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="464" width="368" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
         <text x="876" y="479" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="876" y="500" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Cây làm việc của repo</text>
-        <text x="876" y="516" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">một thư mục; mọi việc ghi vào đây</text>
+        <text x="876" y="500" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Repo working tree</text>
+        <text x="876" y="516" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">one folder; every job writes here</text>
 
         <!-- Ledger -->
         <text x="480" y="102" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">01</text>
         <text x="512" y="100" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · conductor</text>
-        <text x="512" y="120" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Nhạc trưởng giữ file cho cả project</text>
+        <text x="512" y="120" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Conductor holds files project-wide</text>
         <path d="M512,132 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="154" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">02</text>
         <text x="512" y="152" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · cochange</text>
-        <text x="512" y="172" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Đồ thị co-change đọc từ git log</text>
+        <text x="512" y="172" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Co-change graph read from git log</text>
         <path d="M512,184 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="206" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">03</text>
         <text x="512" y="204" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">REWIRED · WRITE, coder</text>
-        <text x="512" y="224" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Coder ghi qua nhạc trưởng</text>
+        <text x="512" y="224" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Coder writes through the conductor</text>
         <path d="M512,236 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="258" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">04</text>
         <text x="512" y="256" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">REWIRED · WRITE, developer</text>
-        <text x="512" y="276" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Developer của mọi chat cũng vậy</text>
+        <text x="512" y="276" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Every chat's developer does too</text>
         <path d="M512,288 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="310" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">05</text>
         <text x="512" y="308" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · MAY WRITE</text>
-        <text x="512" y="328" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Chỉ ghi file không việc nào khác giữ</text>
+        <text x="512" y="328" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Writes only files no other job holds</text>
         <path d="M512,340 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="362" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">06</text>
         <text x="512" y="360" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · WEIGHTS</text>
-        <text x="512" y="380" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">File hay đổi cùng nhau thì chờ nhau</text>
+        <text x="512" y="380" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Co-changing files wait on each other</text>
         <path d="M512,392 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="414" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">07</text>
         <text x="512" y="412" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · MID-TURN</text>
-        <text x="512" y="432" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Lệnh kiểm biết ai đang sửa dở</text>
+        <text x="512" y="432" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Checks know who is mid-edit</text>
         <path d="M512,444 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">08</text>
         <text x="512" y="464" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">CHANGED · checks</text>
-        <text x="512" y="484" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Đỏ lúc có người sửa dở: chạy lại sau</text>
+        <text x="512" y="484" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Red during someone's edit: rerun later</text>
         <text x="480" y="514" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">UNCHANGED</text>
-        <text x="480" y="532" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Coder · Developer · Cây làm việc · READS ALL</text>
+        <text x="480" y="532" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Coder · Developer · Working tree · READS ALL</text>
 
         <!-- Callouts -->
-        <text x="48" y="568" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Không ai xếp lượt giữa các feature,</text>
-        <text x="48" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">các chat và các thread Discord.</text>
-        <text x="864" y="568" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Không thêm file: claim dựng lại từ</text>
-        <text x="864" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">events.db khi server bật lại.</text>
+        <text x="48" y="568" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Nobody orders turns between features,</text>
+        <text x="48" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">chats and Discord threads.</text>
+        <text x="864" y="568" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">No new file: claims are rebuilt from</text>
+        <text x="864" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">events.db when the server starts again.</text>
 
         <!-- Legend -->
         <line x1="32" y1="616" x2="1248" y2="616" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="634" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="634" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="646" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Nhạc trưởng: điều mới chính</text>
+        <text x="54" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Conductor: main addition</text>
 
         <rect x="248" y="646" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="270" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="270" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs inside the server</text>
 
         <rect x="412" y="646" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-        <text x="434" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bên ngoài server</text>
+        <text x="434" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Outside the server</text>
 
         <rect x="572" y="645" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="1"/>
         <rect x="574" y="647" width="16" height="8" rx="1" fill="none" stroke="#4f5d75" stroke-width="0.8"/>
-        <text x="600" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">+ ADDED: thêm</text>
+        <text x="600" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">+ ADDED: new</text>
 
         <rect x="716" y="645" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="1"/>
         <path d="M717,647 V655" fill="none" stroke="#4f5d75" stroke-width="3"/>
-        <text x="744" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">~ CHANGED: đổi</text>
+        <text x="744" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">~ CHANGED: edited</text>
 
         <rect x="864" y="645" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="1"/>
-        <text x="892" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">= UNCHANGED: như cũ</text>
+        <text x="892" y="655" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">= UNCHANGED: as before</text>
 
         <line x1="32" y1="679" x2="60" y2="679" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="68" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ghi, đọc, báo</text>
+        <text x="68" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Write, read, tell</text>
 
         <line x1="248" y1="679" x2="276" y2="679" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="8 3 2 3" marker-end="url(#arrow)"/>
-        <text x="284" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">REWIRED: nối sang đầu khác</text>
+        <text x="284" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">REWIRED: moved to another end</text>
 
         <line x1="572" y1="679" x2="600" y2="679" stroke="#4f5d75" stroke-width="2" marker-end="url(#arrow)"/>
-        <text x="608" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Mũi tên mới</text>
+        <text x="608" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">New arrow</text>
       </svg>
     </div>
   </div>

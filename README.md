@@ -141,8 +141,6 @@ Sources are in `src/` (server, TypeScript on Node 24), `web/` (React and Vite) a
 - `docs/architecture/`: design documents, starting at `core.md`.
 - `docs/diagrams/`: the architecture as diagrams, starting at `system-overview.html`.
 
-The guide and the design documents are written in Vietnamese.
-
 ## License
 
 MIT. See `LICENSE`.

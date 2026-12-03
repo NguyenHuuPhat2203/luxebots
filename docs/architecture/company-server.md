@@ -1,57 +1,57 @@
-# Chế độ server công ty
+# Company server mode
 
-Nhiều người dùng một server: khoá cá nhân, project theo (người, workspace), web UI theo người dùng.
-Quay lại [core.md](core.md).
-Sơ đồ: [runtime](../diagrams/runtime.html), [state-on-disk](../diagrams/state-on-disk.html).
+Many users on one server: personal keys, a project per (user, workspace), a web UI per user.
+Back to [core.md](core.md).
+Diagrams: [runtime](../diagrams/runtime.html), [state-on-disk](../diagrams/state-on-disk.html).
 
-## Chế độ server công ty, bước 1
+## Company server mode, step 1
 
 (2026-11-12; `core/users.ts`, `cli.ts` (`compose`), `ui/{server,projects,http}.ts`, `ui/editor/tools.ts`, `brains/brain.ts`):
-`luxebots serve [--port]` chạy cho nhiều người, vẫn nghe `127.0.0.1` (đứng sau reverse proxy).
-Bản cá nhân `luxebots` không đổi hành vi.
+`luxebots serve [--port]` runs for many users and still listens on `127.0.0.1` (it sits behind a reverse proxy).
+The personal install `luxebots` behaves as before.
 
-1. **Khoá cá nhân** (`Users`, `<home>/users.json`):
-   - `luxebots user add <tên> [--admin]` in khoá `hc_…` một lần, chỉ lưu SHA-256;
-   - `user add` lại = đổi khoá, `user remove` = thu hồi, có hiệu lực ngay (file đọc mỗi request).
-   - Mọi route `/api/*` và `/v1/chat/completions` cần `Authorization: Bearer <khoá>` (`authed(users, routes)` của `ui/http.ts`), sai → 401; `/` và `/assets` để mở.
-2. **Project theo (người, workspace)** (`Projects.for`):
-   - workspace lấy nguyên văn từ prompt của VS Code (`editorCwd(remote=True)`, không kiểm tra đĩa server);
-   - state ở `<home>/users/<tên>/projects/<slug>/`, thư mục làm việc của `claude` là `…/cwd` luôn trống;
-   - biến "project đang mở" thành theo từng người (`Projects.active`, qua `Projects.current(user)` và `use(p)`).
-   - Chat id băm cả đường dẫn `cwd` nên hai người cùng tên workspace, cùng câu mở đầu không chung chat; kết quả tool chỉ được nhận từ đúng chủ lượt (khác → 410).
-3. **Không tool nào chạm đĩa server**:
-   - `new ClaudeBrain({ disk: false })` đưa Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash vào `disallowedTools` cho mọi lượt (chặn cuối, đã đo: main agent, subagent tự định nghĩa và `general-purpose` đều "No such tool available"); từ 2026-12-03 cả `WebFetch`, vì trang được tải từ server (`WebSearch` chạy ở phía nhà cung cấp model nên vẫn dùng được);
-   - phía trên, server luôn dùng mode `mcp`, và khi editor không cho mượn gì (Ask mode, web, request không stream, chat chưa thấy sau restart) agent nhận `NO_TOOLS` (bỏ hết built-in file/shell, `readonly` nên không mở feature hay trả lời cổng bằng lệnh).
-4. **Ghi chú workspace** (`Toolkit.note`, `remoteNote`, `AgentOptions.kit`): nối vào system prompt của mọi agent và subagent:
-   - gốc workspace,
-   - khối `<environment_info>` của Copilot (OS, shell; thiếu thì đoán theo dạng đường dẫn),
-   - "thư mục của process là thư mục trống trên server",
-   - "đọc `CLAUDE.md` trước khi sửa".
-5. **Lệnh admin** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/status`, `/settings`, `/agents` chỉ người có `--admin`. Quyền của từng khu Settings suy ra từ đó (khu có lệnh trong `ADMIN` thì 403 với người khác), không khai lần hai.
-6. Nút duyệt cổng trên web giữ feature ở tool của chat VS Code đã mở nó (server không có built-in để lùi về).
-7. Các rào của bản cá nhân (2026-12-03) ở đây: project luôn được tin (`Trust` không có file: repo nằm ở máy người dùng, server không đọc `CLAUDE.md` hay `checks.toml` nào), nên `/trust` không đổi gì; luật `Host` chỉ áp cho bản cá nhân, server công ty đứng sau reverse proxy với tên riêng và mọi route cần khoá; home vẫn được niêm (`sealHome`) lúc `serve` khởi động.
+1. **Personal keys** (`Users`, `<home>/users.json`):
+   - `luxebots user add <name> [--admin]` prints the `hc_…` key once and stores only its SHA-256;
+   - `user add` again = change the key, `user remove` = revoke it, effective at once (the file is read on every request).
+   - Every `/api/*` route and `/v1/chat/completions` needs `Authorization: Bearer <key>` (`authed(users, routes)` of `ui/http.ts`), a wrong key gets 401; `/` and `/assets` stay open.
+2. **A project per (user, workspace)** (`Projects.for`):
+   - the workspace is taken verbatim from VS Code's prompt (`editorCwd(remote=True)`, the server's disk is not checked);
+   - state lives in `<home>/users/<name>/projects/<slug>/`, and `claude`'s working folder is `…/cwd`, always empty;
+   - "the open project" becomes per user (`Projects.active`, through `Projects.current(user)` and `use(p)`).
+   - The chat id hashes the whole `cwd` path, so two users with the same workspace name and the same opening sentence do not share a chat; a tool result is accepted only from the owner of the turn (anyone else gets 410).
+3. **No tool touches the server's disk**:
+   - `new ClaudeBrain({ disk: false })` puts Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash into `disallowedTools` for every turn (the last barrier, measured: the main agent, a self-defined subagent and `general-purpose` all answer "No such tool available"); since 2026-12-03 `WebFetch` too, because the page would be fetched from the server (`WebSearch` runs on the model provider's side, so it stays usable);
+   - above that, the server always uses `mcp` mode, and when the editor lends nothing (Ask mode, web, a request without streaming, a chat not seen since a restart) the agent gets `NO_TOOLS` (all built-in file/shell tools dropped, `readonly`, so it opens no feature and answers no gate with a command).
+4. **Workspace note** (`Toolkit.note`, `remoteNote`, `AgentOptions.kit`): appended to the system prompt of every agent and subagent:
+   - the workspace root,
+   - Copilot's `<environment_info>` block (OS, shell; guessed from the form of the path when missing),
+   - "the process's folder is an empty folder on the server",
+   - "read `CLAUDE.md` before editing".
+5. **Admin commands** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/status`, `/settings`, `/agents` only for a user with `--admin`. The right to each Settings area follows from it (an area with a command in `ADMIN` answers 403 to anyone else), declared once.
+6. The approve button for a gate on the web keeps the feature at the tool of the VS Code chat that opened it (the server has no built-in tool to fall back to).
+7. The barriers of the personal install (2026-12-03) here: a project is always trusted (`Trust` has no file: the repo is on the user's machine, the server reads no `CLAUDE.md` or `checks.toml`), so `/trust` changes nothing; the `Host` rule applies only to the personal install, the company server sits behind a reverse proxy with its own name and every route needs a key; the home is still sealed (`sealHome`) when `serve` starts.
 
-Probe `last_request.json` tắt ở chế độ server.
+The `last_request.json` probe is off in server mode.
 
-Chưa làm (bước 2-5 của spec): hạn mức chi phí, trần số lượt, đăng nhập web UI, triển khai, thử từ máy thứ hai.
+Not done yet (steps 2-5 of the spec): cost quota, a cap on turns, web UI sign-in, deployment, a try from a second machine.
 
-## Chế độ server công ty, bước 3: web UI theo người dùng
+## Company server mode, step 3: web UI per user
 
 (2026-11-13, `ui/server.ts`, `web/src/{main,Login,TopBar}.tsx`, `orchestrator/service.ts`):
 
-1. **Đăng nhập web**:
-   - `authed` nhận khoá từ header Bearer hoặc cookie `luxebots_key`;
-   - `POST /api/session {key}` đặt cookie (HttpOnly, SameSite=Strict, Secure khi request là HTTPS, 30 ngày), `DELETE /api/session` xoá; cookie vì `EventSource` của trình duyệt không gửi được header.
-   - `main.tsx` gọi `/api/status` một lần mỗi lần tải trang: 401 → `Login`, còn lại → `App` nhận luôn body đó (bản cá nhân không bao giờ 401); `App` và `useFeed` không gọi lại.
-   - `/api/status` thêm `user`, `admin`; `TopBar` hiện tên và nút Sign out khi `user` khác rỗng, picker ẩn khi chưa có workspace.
-2. **Project đang xem theo người** (`Projects.current(user)`):
-   - lần đầu sau restart là workspace có `events.db` sửa gần nhất của người đó;
-   - request editor không nêu workspace cũng dùng project này (bản cá nhân: project mặc định `workspaces/` như cũ).
-3. **`Orchestrator.remote`** (option của constructor, `buildProject` bật cho mọi project có `owner`, thay cách vá riêng ở nút web của bước 1):
-   - `decide` không đổi `Links`, nên feature giữ chat VS Code đã mở nó dù cổng được trả lời ở phiếu web, `/approve`/`/reject` hay câu chữ gõ trong web;
-   - `Lobby` và `Commands.gate` vì vậy chỉ còn chặn `readonly` khi mở feature mới (hoặc khi không `remote`).
-4. `/status` vào `commands.ADMIN` (in thư mục server và tài khoản của key).
+1. **Web sign-in**:
+   - `authed` takes the key from the Bearer header or the cookie `luxebots_key`;
+   - `POST /api/session {key}` sets the cookie (HttpOnly, SameSite=Strict, Secure when the request is HTTPS, 30 days), `DELETE /api/session` clears it; a cookie because the browser's `EventSource` cannot send a header.
+   - `main.tsx` calls `/api/status` once per page load: 401 → `Login`, anything else → `App` takes that body as it is (the personal install never answers 401); `App` and `useFeed` do not call it again.
+   - `/api/status` adds `user`, `admin`; `TopBar` shows the name and a Sign out button when `user` is not empty, and the picker is hidden while there is no workspace.
+2. **The project a user is viewing** (`Projects.current(user)`):
+   - the first time after a restart it is the workspace with that user's most recently modified `events.db`;
+   - an editor request that names no workspace also uses this project (personal install: the default project `workspaces/` as before).
+3. **`Orchestrator.remote`** (a constructor option, `buildProject` turns it on for every project that has an `owner`, replacing the separate patch on the web button of step 1):
+   - `decide` does not change `Links`, so a feature keeps the VS Code chat that opened it even when the gate is answered on a web slip, with `/approve`/`/reject` or with words typed in the web;
+   - `Lobby` and `Commands.gate` therefore only block `readonly` when opening a new feature (or when not `remote`).
+4. `/status` goes into `commands.ADMIN` (it prints the server's folder and the key's account).
 
-Đã thử bằng trình duyệt trên server tạm: sai khoá, đúng khoá, cookie HttpOnly/Strict không đọc được từ `document.cookie`, lệnh gõ ở web trả lời qua SSE, Sign out.
+Tried in a browser on a temporary server: a wrong key, a right key, the HttpOnly/Strict cookie not readable from `document.cookie`, a command typed on the web answered over SSE, Sign out.
 
-Chưa làm: bước 2 (hạn mức, trần số lượt), 4 (triển khai), 5 (thử từ máy thứ hai).
+Not done yet: step 2 (quota, cap on turns), 4 (deployment), 5 (a try from a second machine).

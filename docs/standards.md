@@ -1,135 +1,135 @@
-# Chuẩn của project
+# Project standards
 
-(2026-12-04. Viết lại từ `CLAUDE.md`, cấu hình công cụ, các test canh luật, lịch sử 324 commit trên `origin/main`, bốn PR đầu, và bản review PR #4.)
+(2026-12-04. Written from `CLAUDE.md`, the tool configuration, the tests that guard rules, the 324 commits on `origin/main`, the first four pull requests, and the review of PR #4.)
 
-Đây là danh sách một thay đổi được soi theo khi review. Mỗi luật có nguồn:
+This is the list a change is reviewed against. Each rule names its source:
 
-- **[máy]**: công cụ hoặc test chặn, sai là đỏ.
-- **[luật]**: ghi trong `CLAUDE.md`.
-- **[quen]**: không ghi ở đâu, nhưng cả mã nguồn làm vậy. Lệch là tạo ra quy ước thứ hai.
+- **[tool]**: a tool or a test stops it; breaking it is red.
+- **[rule]**: written in `CLAUDE.md`.
+- **[habit]**: written nowhere, but the whole code base does it. Departing from it makes a second convention.
 
-Luật ở đây mâu thuẫn với `CLAUDE.md` thì `CLAUDE.md` đúng, và file này phải sửa.
+Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is fixed.
 
-## 1. Công cụ và lệnh kiểm
+## 1. Tools and checks
 
-| Việc | Lệnh | Luật |
+| What | Command | Rule |
 | --- | --- | --- |
-| Kiểu | `npm run check` (`tsc --noEmit`) | [máy] `strict`; `erasableSyntaxOnly` nên không `enum`, không `namespace`, không parameter property; `verbatimModuleSyntax` nên kiểu phải `import type`; import ghi đủ đuôi `.ts` |
-| Định dạng và lint | `npm run lint` (Biome) | [máy] thụt 2 dấu cách, dòng 100 cột, bộ luật `recommended`; sửa bằng `npx biome check --write <file>` |
-| Test | `npm test`, một file: `node --test --import ./tests/support/setup.ts tests/<file>.test.ts` | [máy] |
-| Web UI | `cd web && npm run build` | [máy] `tsc --noEmit && vite build` ra `web/dist` |
-| Xuống dòng | `.gitattributes` | [máy] mọi file LF |
+| Types | `npm run check` (`tsc --noEmit`) | [tool] `strict`; `erasableSyntaxOnly`, so no `enum`, no `namespace`, no parameter property; `verbatimModuleSyntax`, so a type is an `import type`; an import carries its `.ts` ending |
+| Format and lint | `npm run lint` (Biome) | [tool] indent of 2 spaces, lines of 100 columns, the `recommended` rule set; fix with `npx biome check --write <file>` |
+| Tests | `npm test`, one file: `node --test --import ./tests/support/setup.ts tests/<file>.test.ts` | [tool] |
+| Web UI | `cd web && npm run build` | [tool] `tsc --noEmit && vite build` into `web/dist` |
+| Line endings | `.gitattributes` | [tool] every file is LF |
 
-- [luật] Node 24, chạy thẳng TypeScript, server không có bước build.
-- [luật] Không thêm package ngoài `package.json` và `web/package.json`. Cần thì hỏi chủ repo trước.
-- [luật] Không khởi động lại server luxebots đang chạy khi chưa hỏi; không đụng `.luxebots/claude`, `~/.claude`.
+- [rule] Node 24 runs the TypeScript directly; the server has no build step.
+- [rule] No package beyond those in `package.json` and `web/package.json`. Ask the repo's owner before adding one.
+- [rule] Never restart a running luxebots server without asking; never touch `.luxebots/claude` or `~/.claude`.
 
-## 2. Kiến trúc
+## 2. Architecture
 
-- [máy] **Tầng.** `src/` chia thư mục theo khu vực, tầng chạy xuyên qua các thư mục. Một module chỉ import module ở tầng trước nó; không import tầng ngoài, không import module cùng tầng dù cùng thư mục. Riêng `memory`, `orchestrator`, `ui` là package, file bên trong import nhau được. `tests/layers.test.ts` (`LAYERS`) canh luật này.
-- [luật] **Module mới** phải vào `LAYERS`, vào danh sách tầng và bản đồ của `CLAUDE.md`, và vào `docs/architecture/core.md` (dòng "Phụ thuộc").
-- [luật] **Đặt chỗ:** đụng `events` hay state thì ở Orchestrator; session id ở Context; prompt tự do ở Lobby; đăng nhập ở Auth; chuỗi lệnh ở `ui/commands`.
-- [quen] **Module thuần giữ thuần.** `orchestrator/state.ts` là máy trạng thái thuần: không I/O, không đồng hồ, không số ngẫu nhiên (thứ ngẫu nhiên sinh ở service rồi ghi vào event để replay tất định). `core/flow.ts` và `orchestrator/slips.ts` thuần. `core/wire.ts` chỉ có kiểu. `core/domain.ts` chỉ có dữ liệu, không import SDK.
-- [quen] **State machine thêm theo bảng.** State và event mới đi qua bảng `HANDLERS`, payload khai trong `Payloads`, action là dữ liệu thuần do `service.ts` thực thi. Log cũ phải replay được: trường mới là tuỳ chọn và có nhánh cho log chưa có nó.
-- [quen] **Cộng tác viên trả event.** Việc dài của flow nằm trong một lớp riêng trả về event, `Orchestrator` chỉ `handle`: `AgentRunner` (một job agent), `Conductor` (ai giữ file nào), `Shipping` (phần git). Việc mới cùng cỡ thì thêm cộng tác viên, không thêm method vào `Orchestrator`.
-- [quen] **Pattern đã dùng**, dùng lại trước khi nghĩ cái mới: Strategy (`Brain`, `GitHost`), Template Method (`Agent`), State + Command (`state.ts`), event sourcing (`EventStore`), Port/Adapter (`Humans`).
-- [quen] **Một chỗ cho một luật.** Hai module cần cùng một luật kiểm (tên ref git, id feature) thì luật nằm ở module tầng trong và cả hai import nó. Chép regex sang file thứ hai là lỗi: bản chép sẽ lệch.
+- [tool] **Layers.** `src/` is folders by area, and the layers run across the folders. A module imports only modules of the layers before its own: never an outer layer, and not a module of its own layer either, though it sits in the same folder. `memory`, `orchestrator` and `ui` are packages whose files may import each other. `tests/layers.test.ts` (`LAYERS`) enforces it.
+- [rule] **A new module** goes into `LAYERS`, into the layer list and the map of `CLAUDE.md`, and into `docs/architecture/core.md` (section "Layers").
+- [rule] **Where a thing lives:** what touches `events` or state is in the Orchestrator; a session id in Context; a free prompt in the Lobby; sign-in in Auth; a command's string in `ui/commands`.
+- [habit] **A pure module stays pure.** `orchestrator/state.ts` is a pure state machine: no I/O, no clock, no random number (what is random is made in the service and written into the event, so a replay is deterministic). `core/flow.ts` and `orchestrator/slips.ts` are pure. `core/wire.ts` holds types only. `core/domain.ts` holds data only and imports no SDK.
+- [habit] **The state machine grows by its table.** A new state or event goes through the `HANDLERS` table, its payload is declared in `Payloads`, and an action is plain data that `service.ts` carries out. An old log must still replay: a new field is optional and has a branch for the log that lacks it.
+- [habit] **A collaborator returns an event.** A long piece of the flow's work lives in a class of its own that returns an event, and `Orchestrator` only calls `handle`: `AgentRunner` (one agent job), `Conductor` (which job holds which file), `Shipping` (the git part). New work of that size is a new collaborator, not a new method on `Orchestrator`.
+- [habit] **The patterns in use**, to be reused before a new one is thought of: Strategy (`Brain`, `GitHost`), Template Method (`Agent`), State + Command (`state.ts`), event sourcing (`EventStore`), Port/Adapter (`Humans`).
+- [habit] **One home for one rule.** When two modules need the same check (a git ref's name, a feature's id), the rule lives in the inner-layer module and both import it. A regex copied into a second file is a bug: the copy drifts.
 
-## 3. OOP và SOLID, như project này áp dụng
+## 3. OOP and SOLID, as this project applies them
 
-- **S.** Một lớp một lý do để đổi. Dấu hiệu phải tách: lớp nhận thêm trường và khoá riêng cho một việc mới, hay header của file không còn tả đúng nó.
-- **O.** Khác biệt giữa các biến thể nằm trong một bảng `Record<Kiểu, …>`, không rải `x === "a" ? … : …` ra nhiều file. Ví dụ: `PROVIDERS` trong `integrations/git_host.ts`. Thêm biến thể là thêm một mục, thiếu thì lỗi biên dịch.
-- **L.** Bản giả hiện thực đúng interface của bản thật và nằm cạnh nó trong mã chính: `FakeBrain`, `FakeHumans`, `FakeGitHost`.
-- **I.** Interface hẹp theo người dùng nó. Phải dựng đối số giả để gọi một method (project `"_/_"` để hỏi tài khoản) nghĩa là method đó nằm sai interface.
-- **D.** Thứ chạm ra ngoài được đưa vào: `fetchFn`, `sleep`, `now`, `hosts`, `query`. Không gọi thẳng `Date.now()` hay `fetch` ở nơi test cần điều khiển.
-- **Đóng gói bí mật.** Không có hàm đọc token. Bí mật chỉ rời module dưới dạng thứ việc đó cần (`resolve()` trả `auth` và `scrub`), `status()` không bao giờ trả nó, và chữ lỗi được xoá token ngay tại nơi sinh ra.
-- **Lỗi bằng lớp, không bằng cờ.** Mỗi loại lỗi một lớp (`BrainError` và `Unsupported`, `WorktreeError` và `Unreachable`, `GitHostError` và `HostDown`). Không truyền `true/false` vào constructor để nói lỗi có đáng thử lại không.
-- **Giá trị bất biến.** Kiểu dữ liệu dùng `readonly`; trạng thái đổi được nằm trong lớp giữ nó, không lộ ra ngoài.
+- **S.** A class has one reason to change. The signs that it must be split: it takes on fields and a lock of its own for a new job, or the file's header no longer describes it.
+- **O.** What differs between variants sits in one `Record<Kind, …>` table, not in `x === "a" ? … : …` spread over many files. Example: `PROVIDERS` in `integrations/git_host.ts`. A new variant is a new entry, and a missing one is a compile error.
+- **L.** A fake implements the real interface and lives beside it in the main code: `FakeBrain`, `FakeHumans`, `FakeGitHost`.
+- **I.** An interface is as narrow as its user needs. Having to make up an argument to call a method (a project `"_/_"` to ask for the account) means the method sits on the wrong interface.
+- **D.** What reaches outside is passed in: `fetchFn`, `sleep`, `now`, `hosts`, `query`. No direct `Date.now()` or `fetch` where a test needs to steer it.
+- **Secrets stay enclosed.** There is no function that reads a token. A secret leaves its module only as what the job needs (`resolve()` returns `auth` and `scrub`), `status()` never returns it, and an error's text is scrubbed of the token where it is made.
+- **An error is a class, not a flag.** Each kind of error has its class (`BrainError` and `Unsupported`, `WorktreeError` and `Unreachable`, `GitHostError` and `HostDown`). No `true/false` passed to a constructor to say whether the error is worth a retry.
+- **Values do not change.** Data types use `readonly`; state that changes lives inside the class that keeps it and is not exposed.
 
 ## 4. Clean code
 
-- Hàm làm một việc. Hàm quá một màn hình với nhiều lối thoát giống nhau thì tách (ví dụ đã tách: `ship` và `push`).
-- Không trùng lặp: cùng một dạng logic ở hai nơi thì rút ra một hàm.
-- Không thêm quy ước thứ hai. Đã có `repo.gitRun` cho truy vấn git thì dùng nó; cần runner khác thì ghi rõ vì sao trong JSDoc.
-- Không viết sẵn cho nhu cầu chưa có: không tham số tuỳ chọn mà mọi nơi gọi đều truyền, không trường vừa `?` vừa `| null`.
-- Tham số boolean đứng trần ở nơi gọi (`poll(true)`) thay bằng object (`poll({ force: true })`).
-- Không code chết, không `catch {}` nuốt lỗi mà không ghi vì sao bỏ qua.
-- Lớp nghiệp vụ không chứa câu chữ của UI: orchestrator ném lỗi hoặc trả dữ liệu, câu trả lời do `ui/commands` viết.
-- Chỗ cố ý làm đơn giản và có trần thì ghi `// ponytail: <trần>, <khi nào nâng>`.
-- Sửa lỗi ở gốc, tại hàm mọi nơi gọi đi qua, không vá từng nơi gọi.
+- A function does one thing. A function longer than a screen, with several exits that look alike, is split (already split this way: `ship` and `push`).
+- No duplication: the same shape of logic in two places becomes one function.
+- No second convention. `repo.gitRun` exists for git queries, so it is used; a runner of another kind says why in its JSDoc.
+- Nothing written ahead of a need: no optional parameter that every caller passes, no field that is both `?` and `| null`.
+- A bare boolean argument at a call (`poll(true)`) becomes an object (`poll({ force: true })`).
+- No dead code, and no `catch {}` that swallows an error without saying why it may be ignored.
+- The business layer holds no UI wording: the orchestrator throws or returns data, and `ui/commands` writes the answer.
+- A deliberate simplification with a ceiling is marked `// ponytail: <the ceiling>, <when to raise it>`.
+- A bug is fixed at its root, in the function every caller goes through, not at each caller.
 
-## 5. Đặt tên
+## 5. Naming
 
-| Thứ | Quy ước | Ví dụ |
+| What | Convention | Example |
 | --- | --- | --- |
-| File server | `snake_case.ts`, tên là thứ nó chứa | `git_config.ts`, `turn_checks.ts` |
-| File web | component `PascalCase.tsx`, module thuần `lowercase.ts` | `ChatsPane.tsx`, `chats.ts` |
-| Lớp, kiểu | `PascalCase`, danh từ; không `Manager`, `Helper`, `Util` | `Shipping`, `Conductor`, `Place` |
-| Hàm, biến | `camelCase`, ngắn, nói nó là gì hay làm gì | `fence`, `sealed`, `hostingOn()` |
-| Hằng | `UPPER_SNAKE` | `WORKTREE_DENIED`, `FEATURE_ID` |
-| Trường lưu xuống đĩa hay gửi qua dây | `snake_case` | `read_root`, `poll_interval_s`, `merged_by` |
-| State, event | hằng `UPPER_SNAKE`, giá trị `snake_case` | `WAITING_MERGE: "waiting_merge"` |
-| Test | `test_` + một câu nói một hành vi | `test_a_Lock_is_released_when_its_function_throws` |
-| File test | `<thứ được test>.test.ts` | `worktree.test.ts` |
+| Server file | `snake_case.ts`, named after what it holds | `git_config.ts`, `turn_checks.ts` |
+| Web file | a component is `PascalCase.tsx`, a pure module `lowercase.ts` | `ChatsPane.tsx`, `chats.ts` |
+| Class, type | `PascalCase`, a noun; no `Manager`, `Helper`, `Util` | `Shipping`, `Conductor`, `Place` |
+| Function, variable | `camelCase`, short, says what it is or does | `fence`, `sealed`, `hostingOn()` |
+| Constant | `UPPER_SNAKE` | `WORKTREE_DENIED`, `FEATURE_ID` |
+| Field written to disk or sent over the wire | `snake_case` | `read_root`, `poll_interval_s`, `merged_by` |
+| State, event | an `UPPER_SNAKE` constant with a `snake_case` value | `WAITING_MERGE: "waiting_merge"` |
+| Test | `test_` and one sentence that states one behaviour | `test_a_Lock_is_released_when_its_function_throws` |
+| Test file | `<what it tests>.test.ts` | `worktree.test.ts` |
 
-- [quen] Một khái niệm một tên. Không alias (`type PR = FeaturePR`), không gọi cùng một thứ bằng ba từ.
-- [quen] Không viết tắt mà mã nguồn chưa dùng (`wtLocks`). Tên boolean nói cái gì đang bật (`flowsOn()`, `hostingOn()`), không phải `on()`.
-- [luật] Tên sản phẩm và tính năng không chứa "Claude".
-- [quen] Câu trả lời của lệnh và câu báo lỗi: tiếng Anh, chữ thường, không chấm cuối, nói thẳng điều xảy ra và việc cần làm (`usage: /git retry <feature id>`, `checks not run: <lý do>`).
+- [habit] One concept, one name. No alias (`type PR = FeaturePR`), and no three words for one thing.
+- [habit] No abbreviation the code base does not already use (`wtLocks`). A boolean's name says what is on (`flowsOn()`, `hostingOn()`), not `on()`.
+- [rule] Product and feature names never contain "Claude".
+- [habit] A command's answer and an error message: English, lower case, no full stop at the end, saying plainly what happened and what to do (`usage: /git retry <feature id>`, `checks not run: <why>`).
 
-## 6. Comment và JSDoc
+## 6. Comments and JSDoc
 
-- [luật] Mã, comment, docstring bằng tiếng Anh.
-- [luật] Mỗi module mở đầu bằng một JSDoc nói module **là gì**, một hai câu thường. Dòng của nó trong bản đồ `CLAUDE.md` lấy từ đúng câu đó. Không viết header thành danh sách tính năng.
-- [quen] Comment nói **vì sao**, không kể lại code, không kể lịch sử thay đổi.
-- [quen] JSDoc của field và tham số ngắn, viết thường, nói giá trị đặc biệt nghĩa là gì (`null: nothing here to trust`).
+- [rule] Everything written is English: code, comments, docstrings and docs.
+- [rule] A module opens with a JSDoc that says what the module **is**, in one or two plain sentences. Its line in the map of `CLAUDE.md` comes from that sentence. A header is not a list of features.
+- [habit] A comment says **why**. It does not retell the code or the history of a change.
+- [habit] The JSDoc of a field or a parameter is short and lower case, and says what a special value means (`null: nothing here to trust`).
 
-## 7. Test
+## 7. Tests
 
-- [luật] `node:test`, dùng `FakeBrain`, không bao giờ gọi mạng. Repo git tạm và remote bare trên đĩa thì được.
-- [máy] `tests/support/setup.ts` cô lập `LUXEBOTS_HOME`; test không được ghi vào home thật.
-- [luật] Tên file theo thứ được test; test của server ở gốc `tests/`, của module thuần web ở `tests/web/`, đồ dùng chung ở `tests/support/`.
-- [quen] Mỗi test một hành vi mà người dùng module thấy được. Không test dây nối, chữ trong mã nguồn, giá trị mặc định tình cờ, hay "không ném lỗi".
-- [quen] Hành vi mà spec của tính năng nêu thì có test ở đúng tầng đó; đường lỗi và đường khởi động lại cũng tính.
-- [quen] Đổi thứ một hàm trả về thì chạy test của các nơi gọi nó.
+- [rule] `node:test`, with `FakeBrain`, never the network. A temporary git repo and a bare remote on disk are fine.
+- [tool] `tests/support/setup.ts` isolates `LUXEBOTS_HOME`; a test never writes into the real home.
+- [rule] A file is named after what it tests; the server's tests are at the root of `tests/`, the web's pure modules' in `tests/web/`, shared helpers in `tests/support/`.
+- [habit] One test, one behaviour that a user of the module can see. No test of wiring, of source text, of an incidental default, or of "does not throw".
+- [habit] A behaviour the feature's spec names has a test at that layer; the error path and the restart path count too.
+- [habit] When what a function returns changes, the tests of its callers are run.
 
-## 8. Tài liệu
+## 8. Documentation
 
-- [luật] `docs/` viết tiếng Việt, kể cả spec và plan.
-- [luật] Đổi hành vi thì sửa file tương ứng trong `docs/architecture/`; người dùng thấy được thì sửa cả `docs/guide.html`.
-- [quen] Mục trong docs kiến trúc mở bằng ngày và ký hiệu trong ngoặc, ví dụ "(2026-12-03, `src/repo/trust.ts` `Trust`)", rồi nói hành vi và lý do.
-- [máy] Sơ đồ ở `docs/diagrams/`: mỗi file một sơ đồ, một câu hỏi, SVG vẽ tay, tự chứa. `tests/diagrams.test.ts` kiểm luật file và kiểm mọi file nguồn sơ đồ nêu tên có tồn tại.
-- [luật] Đổi mã làm một sơ đồ sai thì vẽ lại sơ đồ đó; sơ đồ mới vào chỉ mục ở `core.md`, mục "Sơ đồ".
+- [rule] `docs/` is written in English, markdown and HTML alike, specs and plans included.
+- [rule] A behaviour change updates the matching file in `docs/architecture/`, and `docs/guide.html` when a user would see it.
+- [habit] An entry in the architecture docs opens with its date and its symbols in brackets, for example "(2026-12-03, `src/repo/trust.ts` `Trust`)", then states the behaviour and the reason.
+- [tool] Diagrams are in `docs/diagrams/`: one diagram per file, one question per diagram, SVG drawn by hand, self-contained. `tests/diagrams.test.ts` checks the file rules and that every source file a diagram names exists.
+- [rule] A code change that makes a diagram wrong redraws that diagram; a new diagram goes into the index in `core.md`, section "Diagrams".
 
 ## 9. Web UI
 
-- [luật] Không màu tím. Một màu nhấn là vàng, phía con người. Phiếu cổng là phần tử đậm duy nhất.
-- [quen] Kiểu của dữ liệu từ server lấy bằng `import type` từ `src/core/wire.ts`, không chép tay.
-- [quen] Logic nằm trong module thuần có test ở `tests/web/`; component chỉ vẽ.
-- [máy] Server phục vụ `web/dist`, nên đổi `web/src` thì build lại.
+- [rule] No violet. One accent colour, gold, the human side. The gate slip is the only bold element.
+- [habit] The type of what the server sends comes by `import type` from `src/core/wire.ts`, never copied by hand.
+- [habit] Logic lives in a pure module with tests in `tests/web/`; a component only draws.
+- [tool] The server serves `web/dist`, so a change in `web/src` needs a build.
 
-## 10. Bảo mật
+## 10. Security
 
-- Token, khoá, URL webhook chỉ nhập ở web UI; `secretRefusal` (`ui/commands/table.ts`) chặn chúng ở editor và app chat.
-- File chứa bí mật ghi với mode `0600`; không in bí mật ra log, lỗi, event hay câu trả lời.
-- Hook canh gác hỏng thì từ chối lần gọi, không cho qua.
-- Chữ của người lạ (trang web, repo chưa `/trust`, người không phải chủ) không tự làm thứ gì chạy hay được lưu lại. Chi tiết ở `docs/architecture/core.md`, mục "Rà bảo mật và injection".
+- A token, a key or a webhook URL is typed only in the web UI; `secretRefusal` (`ui/commands/table.ts`) refuses it in the editor and in the chat apps.
+- A file that holds a secret is written with mode `0600`; a secret is never printed to a log, an error, an event or an answer.
+- A guard hook that breaks refuses the call. It never lets it through.
+- A stranger's words (a web page, a repo not yet under `/trust`, anyone but the owner) make nothing run and nothing kept on their own. The details are in `docs/architecture/core.md`, section "Security and injection review".
 
-## 11. Git và host (GitHub)
+## 11. Git and the host (GitHub)
 
-Host: `github.com/NguyenHuuPhat2203/luxebots`, nhánh mặc định `main`, chưa bật bảo vệ nhánh.
+Host: `github.com/NguyenHuuPhat2203/luxebots`, default branch `main`, no branch protection yet.
 
-### Commit
+### Commits
 
-- [luật] Một dòng: `type(scope): message`. Không có thân. Cả 319 commit không phải merge trên `main` đều đúng dạng này.
-- **`type`** (số lần đã dùng): `fix` 128, `feat` 70, `refactor` 53, `docs` 47, `test` 16, `chore` 4, `style` 1. Không dùng loại khác.
-- **`scope`**: một từ chữ thường, là khu vực hay module bị đổi: `web`, `chat`, `orchestrator`, `inbox`, `ui`, `discord`, `checks`, `git`, `security`…
-- **`message`**: tiếng Anh, chữ thường, không chấm cuối. Nói hành vi sau thay đổi, không nói cách làm. Dài bao nhiêu cũng được nếu cần cho đủ nghĩa: trung bình trong lịch sử là 115 ký tự, không có giới hạn 72.
-- Một commit một thay đổi trọn nghĩa, đã qua `check`, `lint` và test.
-- [luật] Agent không tự commit; chỉ commit khi chủ repo bảo.
-- Không commit `.luxebots/`, `web/dist/`, `workspaces/`, hay bí mật (đã có trong `.gitignore`).
+- [rule] One line: `type(scope): message`. No body. All 319 non-merge commits on `main` have this form.
+- **`type`** (times used so far): `fix` 128, `feat` 70, `refactor` 53, `docs` 47, `test` 16, `chore` 4, `style` 1. No other type is used.
+- **`scope`**: one lower-case word, the area or module that changed: `web`, `chat`, `orchestrator`, `inbox`, `ui`, `discord`, `checks`, `git`, `security`…
+- **`message`**: English, lower case, no full stop at the end. It states the behaviour after the change, not how it was made. It is as long as its meaning needs: the average in the history is 115 characters, and there is no limit of 72.
+- One commit is one whole change that passed `check`, `lint` and the tests.
+- [rule] Agents never commit on their own; a commit is made only when the repo's owner says so.
+- Never commit `.luxebots/`, `web/dist/`, `workspaces/`, or a secret (`.gitignore` already lists them).
 
-Ví dụ trong lịch sử:
+Examples from the history:
 
 ```
 fix(brains): agents never get the login's claude.ai connectors, so a chat app's guest cannot reach the owner's meetings, docs or store
@@ -137,31 +137,31 @@ refactor(ui): rename WebHumanChannel to ProjectChannel, the one channel of a pro
 docs(readme): add the README and the MIT license
 ```
 
-### Nhánh
+### Branches
 
-- Tách từ `origin/main`, tên `feat/<chủ-đề>` hoặc `fix/<chủ-đề>` (đã dùng: `feat/conductor`, `feat/chat-web`, `fix/claudeai-connectors-off`, `feat/git-hosting-pr`).
-- Trước khi mở PR: lấy `origin/main` mới về và merge vào nhánh, xử lý conflict bằng cách giữ ý của cả hai bên, rồi chạy lại đủ bốn lệnh kiểm.
+- Cut from `origin/main`, named `feat/<topic>` or `fix/<topic>` (used so far: `feat/conductor`, `feat/chat-web`, `fix/claudeai-connectors-off`, `feat/git-hosting-pr`).
+- Before a pull request: fetch `origin/main` and merge it into the branch, resolve a conflict by keeping what both sides meant, then run all four checks again.
 
-### Pull request
+### Pull requests
 
-- Tiêu đề là dòng commit chính, cùng dạng `type(scope): message`.
-- Thân có ba phần: **Why** (vấn đề, kèm cái đã quan sát được), **What** (thay đổi, theo hành vi), **Verification** (từng lệnh đã chạy với con số, và những gì **chưa** kiểm).
-- PR đổi hành vi phải kèm docs kiến trúc, `guide.html` và sơ đồ liên quan trong chính PR đó, không để sau.
-- Gộp bằng **merge commit** (`Merge pull request #N from <owner>/<nhánh>`), như cả bốn PR đã gộp. Không squash: lịch sử giữ từng commit.
-- Không force-push lên `main`. Đẩy thẳng lên `main` chỉ khi chủ repo quyết, và phải là fast-forward.
+- The title is the main commit's line, in the same `type(scope): message` form.
+- The body has three parts: **Why** (the problem, with what was observed), **What** (the change, by behaviour), **Verification** (each command that was run with its numbers, and what was **not** checked).
+- A pull request that changes behaviour carries the architecture docs, `guide.html` and the diagrams it affects in the same pull request, not later.
+- It is merged with a **merge commit** (`Merge pull request #N from <owner>/<branch>`), as all four merged so far were. No squash: the history keeps each commit.
+- No force-push to `main`. A direct push to `main` happens only when the repo's owner decides it, and it must be a fast-forward.
 
-### Commit do luxebots tạo trong repo của người dùng
+### The commits luxebots makes in a user's repo
 
-Khác với commit của chính project này. Khi một feature được ship, luxebots commit trên nhánh `luxebots/<fid>-<4 hex>[-<slug>]` với dòng đầu `feat(<fid>): <tên feature>` và thân là một dòng cho mỗi task (`commitText` trong `src/orchestrator/ship.ts`).
+These are not this project's own commits. When a feature ships, luxebots commits on the branch `luxebots/<fid>-<4 hex>[-<slug>]` with the first line `feat(<fid>): <the feature's title>` and a body of one line per task (`commitText` in `src/orchestrator/ship.ts`).
 
-## 12. Danh sách trước khi mở PR
+## 12. Before opening a pull request
 
-1. `npm run check`, `npm run lint`, `npm test`, `cd web && npm run build` đều xanh.
-2. Module mới đã vào `LAYERS`, `CLAUDE.md`, `core.md`.
-3. Không còn nhánh rẽ theo biến thể ngoài bảng của nó; không regex hay luật bị chép hai nơi.
-4. Tên: một khái niệm một tên, không viết tắt mới, test là câu một hành vi.
-5. Header JSDoc của file mới nói nó là gì; comment nói vì sao.
-6. Hành vi trong spec đều có test, kể cả đường lỗi và khởi động lại.
-7. Docs kiến trúc, `guide.html`, sơ đồ đã cập nhật; docs bằng tiếng Việt.
-8. Không bí mật trong diff, log hay câu trả lời.
-9. Commit và tiêu đề PR đúng `type(scope): message`; thân PR có Why, What, Verification.
+1. `npm run check`, `npm run lint`, `npm test` and `cd web && npm run build` are all green.
+2. A new module is in `LAYERS`, `CLAUDE.md` and `core.md`.
+3. No branch on a variant outside its table; no regex or rule copied into two places.
+4. Names: one concept one name, no new abbreviation, a test is a sentence of one behaviour.
+5. A new file's JSDoc header says what it is; a comment says why.
+6. Every behaviour in the spec has a test, the error path and the restart path included.
+7. The architecture docs, `guide.html` and the diagrams are up to date, and in English.
+8. No secret in the diff, in a log or in an answer.
+9. The commits and the pull request's title are `type(scope): message`; the body has Why, What and Verification.

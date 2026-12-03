@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Vòng đời một feature · luxebots</title>
+  <title>Life cycle of a feature · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">State machine · luxebots</p>
-    <h1>Vòng đời một feature</h1>
+    <h1>Life cycle of a feature</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 1280 1020" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="feature-flow-title feature-flow-desc">
-        <title id="feature-flow-title">Vòng đời một feature trong flow có cổng</title>
-        <desc id="feature-flow-desc">Mười tám state của một feature, từ NEW qua spec, plan, thực thi, kiểm tra; sau cổng done, feature có git snapshot đi qua SHIPPING và WAITING_MERGE để chờ merge, feature không có thì vào DEPLOYING ngay, rồi tới DEPLOYED hoặc DECLINED; mỗi chuyển có event hay điều kiện của nó. Bốn state cổng, cổng change trong EXECUTING và SHIP_FAILED chờ người, mọi lỗi dẫn tới HALTED.</desc>
+        <title id="feature-flow-title">Life cycle of a feature in the gated flow</title>
+        <desc id="feature-flow-desc">The eighteen states of a feature, from NEW through spec, plan, execution and checking; after the done gate, a feature with a git snapshot goes through SHIPPING and WAITING_MERGE to wait for a merge, a feature without one goes straight to DEPLOYING, then to DEPLOYED or DECLINED; each transition has its event or condition. Four gate states, the change gate in EXECUTING and SHIP_FAILED wait for the human, and every failure leads to HALTED.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -79,17 +79,17 @@
         <!-- Zone: spec and plan -->
         <rect x="24" y="32" width="696" height="284" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <rect x="320" y="36" width="104" height="16" rx="2" fill="#f5f5f5"/>
-        <text x="372" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Spec và plan</text>
+        <text x="372" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Spec and plan</text>
 
         <!-- Zone: execution -->
         <rect x="768" y="156" width="280" height="176" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <rect x="870" y="160" width="76" height="16" rx="2" fill="#f5f5f5"/>
-        <text x="908" y="172" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Thực thi</text>
+        <text x="908" y="172" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Execution</text>
 
         <!-- Zone: verification and release -->
         <rect x="24" y="360" width="1232" height="428" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <rect x="570" y="364" width="140" height="16" rx="2" fill="#f5f5f5"/>
-        <text x="640" y="376" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Kiểm và phát hành</text>
+        <text x="640" y="376" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Check and release</text>
 
         <!-- Arrows (before the boxes) -->
         <!-- spec -->
@@ -217,7 +217,7 @@
         <rect x="560" y="90" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
         <text x="574" y="99" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
         <text x="624" y="124" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SPEC_GATE</text>
-        <text x="624" y="138" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · spec</text>
+        <text x="624" y="138" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">human signs · spec</text>
 
         <!-- Node: PLANNING -->
         <rect x="312" y="236" width="144" height="64" rx="6" fill="#f5f5f5"/>
@@ -233,7 +233,7 @@
         <rect x="560" y="242" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
         <text x="574" y="251" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
         <text x="624" y="276" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PLAN_GATE</text>
-        <text x="624" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · plan</text>
+        <text x="624" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">human signs · plan</text>
 
         <!-- Node: EXECUTING (focal: a coder works, and the change gate is signed here, task by task) -->
         <rect x="792" y="220" width="240" height="96" rx="6" fill="#f5f5f5"/>
@@ -241,9 +241,9 @@
         <rect x="800" y="226" width="68" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="834" y="235" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT + GATE</text>
         <text x="912" y="260" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">EXECUTING</text>
-        <text x="912" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">coder chạy từng task</text>
-        <text x="912" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">cổng change theo task</text>
-        <text x="912" y="304" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">selfPass có thể tự qua</text>
+        <text x="912" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">coder runs each task</text>
+        <text x="912" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">change gate per task</text>
+        <text x="912" y="304" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">selfPass can self-pass</text>
 
         <!-- Node: STAGING -->
         <rect x="1032" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
@@ -275,7 +275,7 @@
         <rect x="320" y="402" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
         <text x="334" y="411" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
         <text x="384" y="436" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">DONE_GATE</text>
-        <text x="384" y="450" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · done</text>
+        <text x="384" y="450" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">human signs · done</text>
 
         <!-- Node: DECLINED (end) -->
         <rect x="72" y="396" width="144" height="64" rx="6" fill="#f5f5f5"/>
@@ -285,7 +285,7 @@
         <circle cx="94" cy="436" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
         <circle cx="94" cy="436" r="5" fill="#2d3142"/>
         <text x="112" y="440" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">DECLINED</text>
-        <text x="112" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">người từ chối</text>
+        <text x="112" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">human rejects</text>
 
         <!-- Node: BUGS_GATE -->
         <rect x="552" y="532" width="384" height="64" rx="6" fill="#f5f5f5"/>
@@ -293,7 +293,7 @@
         <rect x="560" y="538" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
         <text x="574" y="547" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
         <text x="744" y="572" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">BUGS_GATE</text>
-        <text x="744" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người ký · bugs</text>
+        <text x="744" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">human signs · bugs</text>
 
         <!-- Node: DEPLOYING -->
         <rect x="312" y="532" width="144" height="64" rx="6" fill="#f5f5f5"/>
@@ -311,7 +311,7 @@
         <circle cx="94" cy="572" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
         <circle cx="94" cy="572" r="5" fill="#2d3142"/>
         <text x="112" y="576" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">DEPLOYED</text>
-        <text x="112" y="590" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">người tự deploy</text>
+        <text x="112" y="590" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">human deploys it</text>
 
         <!-- Node: SHIPPING -->
         <rect x="552" y="668" width="144" height="64" rx="6" fill="#f5f5f5"/>
@@ -335,7 +335,7 @@
         <rect x="800" y="674" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
         <text x="814" y="683" fill="rgba(90,101,128,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
         <text x="864" y="708" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SHIP_FAILED</text>
-        <text x="864" y="722" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">người thử lại</text>
+        <text x="864" y="722" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">human retries</text>
 
         <!-- Node: HALTED (end, reached from any state: see the callout) -->
         <rect x="1040" y="84" width="200" height="64" rx="6" fill="#f5f5f5"/>
@@ -345,42 +345,42 @@
         <circle cx="1062" cy="124" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
         <circle cx="1062" cy="124" r="5" fill="#2d3142"/>
         <text x="1080" y="128" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">HALTED</text>
-        <text x="1080" y="142" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">có gì đó hỏng</text>
+        <text x="1080" y="142" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">something broke</text>
 
         <!-- Callouts -->
-        <text x="736" y="104" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Từ mọi state, AGENT_FAILED, cost vượt</text>
-        <text x="736" y="124" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">max_cost_usd hay log không replay được</text>
-        <text x="736" y="144" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">đều dẫn tới HALTED.</text>
-        <text x="32" y="816" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Repo có thể bỏ bước spec, qa, security và cổng spec, plan, change, bugs (không bỏ done): khi đó flow đi tắt, không vẽ riêng.</text>
+        <text x="736" y="104" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">From every state, AGENT_FAILED, cost over</text>
+        <text x="736" y="124" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">max_cost_usd or a log that cannot replay</text>
+        <text x="736" y="144" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">all lead to HALTED.</text>
+        <text x="32" y="816" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A repo may drop the spec, qa and security steps and the spec, plan, change and bugs gates (not done): the flow then takes a shortcut, not drawn separately.</text>
 
         <!-- Legend -->
         <line x1="32" y1="844" x2="1248" y2="844" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="862" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="862" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="876" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Vừa làm việc, vừa ký cổng change theo task</text>
+        <text x="54" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Works and signs the change gate per task</text>
 
         <rect x="348" y="876" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="370" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server: agent hoặc harness làm việc</text>
+        <text x="370" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server: agent or harness works</text>
 
         <rect x="692" y="876" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="714" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chờ người ký hoặc thử lại</text>
+        <text x="714" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Human signs or retries</text>
 
         <circle cx="884" cy="881" r="5" fill="#2d3142"/>
-        <text x="896" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bắt đầu</text>
+        <text x="896" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Start</text>
 
         <circle cx="976" cy="881" r="6" fill="none" stroke="#2d3142" stroke-width="1"/>
         <circle cx="976" cy="881" r="3.5" fill="#2d3142"/>
-        <text x="990" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái cuối</text>
+        <text x="990" y="885" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">End state</text>
 
         <line x1="32" y1="905" x2="60" y2="905" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="68" y="909" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chuyển state; nhãn là event hoặc điều kiện của chuyển</text>
+        <text x="68" y="909" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">State transition; the label is the event or condition of the transition</text>
 
-        <text x="32" y="933" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">NO_SIGN: bypass, hoặc flow không giữ cổng. MOVE_ON: không còn finding chặn, vòng sửa không tiến triển, hoặc hết max_fix_rounds; cổng done liệt kê finding còn mở.</text>
-        <text x="32" y="951" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">INTEGRATION: có finding kind integration, tech lead lập plan sửa. BLOCKING: có finding chặn. ALL_TASKS_IN: mọi task đã qua cổng change.</text>
-        <text x="32" y="969" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">AGENT_FINISHED ở EXECUTING: check đỏ thì coder làm lại; check xanh và repo cho tự qua (selfPass) thì cổng change qua không cần người.</text>
-        <text x="32" y="987" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">GIT và NO_GIT: cổng done được ký (APPROVED) khi feature có hay không có git snapshot. SHIPPING: commit, push, mở hoặc nhận MR/PR; lỗi tạm thời thử lại sau 5, 20, 60 giây.</text>
-        <text x="32" y="1005" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">WAITING_MERGE: poll tới khi MR/PR được merge hoặc đóng. SHIP_FAILED: lỗi không tạm thời, người sửa nguyên nhân rồi /git retry (hoặc nút Retry).</text>
+        <text x="32" y="933" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">NO_SIGN: bypass, or the flow keeps no gate. MOVE_ON: no blocking finding is left, the fix loop makes no progress, or max_fix_rounds is used up; the done gate lists the findings still open.</text>
+        <text x="32" y="951" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">INTEGRATION: a finding of kind integration exists, the tech lead drafts a fix plan. BLOCKING: a blocking finding exists. ALL_TASKS_IN: every task has passed the change gate.</text>
+        <text x="32" y="969" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">AGENT_FINISHED in EXECUTING: red checks send the coder back to redo it; green checks and a repo that allows self-pass (selfPass) let the change gate pass without a human.</text>
+        <text x="32" y="987" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">GIT and NO_GIT: the done gate is signed (APPROVED) when the feature has or has no git snapshot. SHIPPING: commit, push, open or accept an MR/PR; a transient error retries after 5, 20, 60 seconds.</text>
+        <text x="32" y="1005" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">WAITING_MERGE: poll until the MR/PR is merged or closed. SHIP_FAILED: a non-transient error, the human fixes the cause and then runs /git retry (or presses the Retry button).</text>
       </svg>
     </div>
   </div>

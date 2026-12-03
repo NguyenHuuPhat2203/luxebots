@@ -1,285 +1,285 @@
 # Agents
 
-Persona, router, developer và crew của nó, Bash, COMMON.md, retry, quy tắc chất lượng GĐ1.
-Quay lại [core.md](core.md).
-Sơ đồ: [agents](../diagrams/agents.html), [brains](../diagrams/brains.html), [memory](../diagrams/memory.html).
+Persona, router, the developer and its crew, Bash, COMMON.md, retry, Phase 1 quality rules.
+Back to [core.md](core.md).
+Diagrams: [agents](../diagrams/agents.html), [brains](../diagrams/brains.html), [memory](../diagrams/memory.html).
 
 ## Bash
 
-**developer có** (2026-11-11, `DeveloperAgent.tools = WRITE_TOOLS + ("Bash", "Agent")`, crew `review`/`test` không có Bash).
-Coder/QA của flow vẫn **tắt** (`tools = WRITE_TOOLS`/`READ_TOOLS`, bật lại bằng `+ ("Bash",)`).
+**The developer has it** (2026-11-11, `DeveloperAgent.tools = WRITE_TOOLS + ("Bash", "Agent")`, the `review`/`test` crew have no Bash).
+The flow's coder/QA still have it **off** (`tools = WRITE_TOOLS`/`READ_TOOLS`, turn it back on with `+ ("Bash",)`).
 
-Luật trong `personas/developer/BEHAVIOR.md`:
+The rules are in `personas/developer/BEHAVIOR.md`:
 
-- lệnh chỉ để kiểm tra (test, lint, type check, build, git chỉ đọc, cài thứ project khai báo vào venv của nó), file chỉ đổi qua Edit/Write;
-- mỗi lần một lệnh ngắn, không nối `&&`/`;`, nói lý do trước;
-- ở trong repo;
-- cấm git ghi, xoá đệ quy, `sudo`, cài global, tải mạng, server/watcher, lệnh chờ nhập;
-- cùng một lệnh lỗi hai lần thì dừng và báo;
-- báo mọi lệnh đã chạy.
+- commands are only for checking (test, lint, type check, build, read-only git, installing what the project declares into its venv); files change only through Edit/Write;
+- one short command at a time, no `&&`/`;` chaining, give the reason first;
+- stay inside the repo;
+- no writing git, recursive delete, `sudo`, global install, network download, server/watcher, or command that waits for input;
+- when the same command fails twice, stop and report;
+- report every command that ran.
 
 Python:
 
-- có `.venv/` thì dùng interpreter của nó;
-- không có thì tạo bằng Python 3.12 (`py -3.12 -m venv .venv` trên Windows, `python3.12` nơi khác; thiếu 3.12 thì bản mới nhất và nói rõ);
-- ghi `.gitignore` chứa `*` vào `.venv/`, cài vào đó, không đụng Python global.
+- if there is a `.venv/`, use its interpreter;
+- if not, create one with Python 3.12 (`py -3.12 -m venv .venv` on Windows, `python3.12` elsewhere; without 3.12, the latest version, and say so);
+- write a `.gitignore` containing `*` into `.venv/`, install there, never touch the global Python.
 
-OS đến từ khối môi trường trong prompt preset của Claude Code (xem "GĐ1 nâng chất lượng").
+The OS comes from the environment block in the Claude Code preset prompt (see "Phase 1 quality upgrade").
 
-`SandboxPolicy` (`newSandboxPolicy` ở `core/domain.ts`) chặn cứng (Claude Code `disallowedTools`, đường web):
+`SandboxPolicy` (`newSandboxPolicy` in `core/domain.ts`) blocks hard (Claude Code `disallowedTools`, the web path):
 
-- mặc định, mọi agent: `git push/commit/reset/checkout/switch/restore/stash/rebase/merge/clean`, `rm -r*`, `rm -fr*`, `sudo`, `curl`, `wget`, và `allowed_domains` rỗng;
-- thêm cho agent của feature chạy trong git worktree (2026-12-03): `git worktree/branch/remote/config/tag/add/rm/mv/cherry-pick/am`, `rm -*r*`, `rm -*f*`, `rmdir`. Lý do: nhánh và worktree của feature là của harness (nó dựng, stage, commit, push và dọn chúng: xem "Staging, Git MR/PR và deploy" trong [orchestrator.md](orchestrator.md)). Một lệnh dời nhánh, đổi remote hay config, tạo tag, tự stage, `cherry-pick`/`am`, hay xoá thư mục kiểu `rm -r`/`rm -f`/`rmdir` sẽ làm nhánh hay worktree đổi dưới chân harness giữa lúc nó commit hay push. Agent khác (developer của chat, feature không chạy trong worktree) làm trong repo của người dùng và giữ nguyên danh sách mặc định: ở đó `git add`, `git branch` hay `rm` một file là lệnh bình thường, và đã có phiếu và Reject canh phần còn lại;
-- Windows không có sandbox OS.
+- by default, every agent: `git push/commit/reset/checkout/switch/restore/stash/rebase/merge/clean`, `rm -r*`, `rm -fr*`, `sudo`, `curl`, `wget`, and empty `allowed_domains`;
+- added for the agent of a feature that runs in a git worktree (2026-12-03): `git worktree/branch/remote/config/tag/add/rm/mv/cherry-pick/am`, `rm -*r*`, `rm -*f*`, `rmdir`. Reason: the feature's branch and worktree belong to the harness (it builds, stages, commits, pushes and cleans them up: see "Staging, Git MR/PR and deploy" in [orchestrator.md](orchestrator.md)). A command that moves the branch, changes the remote or config, creates a tag, stages on its own, runs `cherry-pick`/`am`, or deletes a folder with `rm -r`/`rm -f`/`rmdir` would change the branch or worktree under the harness while it commits or pushes. Other agents (the chat's developer, a feature that does not run in a worktree) work in the user's repo and keep the default list: there `git add`, `git branch` or `rm` of a file is an ordinary command, and the slips and Reject already watch the rest;
+- Windows has no OS sandbox.
 
-Trong VS Code, Bash là terminal của VS Code (xem Agent mode trong [vscode.md](vscode.md)).
+In VS Code, Bash is VS Code's terminal (see Agent mode in [vscode.md](vscode.md)).
 
-Lệnh shell của developer ở lobby được theo dõi từ 2026-11-24, để Reject trả lại file nó đổi (chi tiết ở "Lệnh shell trong thay đổi" trong [harness-loop.md](harness-loop.md)):
+The lobby developer's shell commands are tracked since 2026-11-24, so that Reject gives back the files it changed (details in "Shell commands in the change" in [harness-loop.md](harness-loop.md)):
 
-- `BrainRequest.watch_shell` (`ShellWatch {before(id, background), after(id)}`, mặc định `null`): `ClaudeBrain` gọi nó quanh `Bash` bằng hook (PreToolUse mở; PostToolUse, PostToolUseFailure, PermissionDenied và `canUseTool` từ chối đóng), cả lệnh của subagent.
-- `HarnessTool.shell` (`(input) => boolean | null`): tool cho mượn của editor chạy lệnh shell (`run_in_terminal`); `true` là lệnh chạy nền (`isBackground`). `claude.sdkServer` bọc nó bằng `before`/`after`.
-- `Lobby.work` chỉ đưa `watch_shell` cho developer của chat (`Changes.shellWatch`). Coder/QA của flow không có Bash, crew chỉ đọc; Codex luôn nhận `null` và không nêu nó trong dòng "Unavailable on this engine", vì Codex chỉ đọc.
+- `BrainRequest.watch_shell` (`ShellWatch {before(id, background), after(id)}`, default `null`): `ClaudeBrain` calls it around `Bash` with hooks (PreToolUse opens; PostToolUse, PostToolUseFailure, PermissionDenied and a `canUseTool` refusal close), including a subagent's commands.
+- `HarnessTool.shell` (`(input) => boolean | null`): the lent editor tool that runs a shell command (`run_in_terminal`); `true` is a background command (`isBackground`). `claude.sdkServer` wraps it with `before`/`after`.
+- `Lobby.work` gives `watch_shell` only to the chat's developer (`Changes.shellWatch`). The flow's coder/QA have no Bash and the crew only reads; Codex always receives `null` and does not name it in the "Unavailable on this engine" line, because Codex only reads.
 
-Đã chạy thật 2026-11-11 (haiku, repo nháp không có venv): tạo `.venv` 3.12 + `.gitignore`, cài pytest, chạy test qua `.venv`, $0.003; lần hai dùng lại `.venv`.
+Run for real 2026-11-11 (haiku, scratch repo without a venv): created a 3.12 `.venv` + `.gitignore`, installed pytest, ran the tests through `.venv`, $0.003; the second time it reused `.venv`.
 
-Plan prompt liệt kê tool từng role để không giao việc role không làm được.
+The plan prompt lists each role's tools so that no job goes to a role that cannot do it.
 
 ## Web
 
-(2026-12-03, `WEB_TOOLS` của `agents/agents.ts`)
+(2026-12-03, `WEB_TOOLS` of `agents/agents.ts`)
 
-- Developer của chat có `WebSearch` và `WebFetch` của Claude Code (`DeveloperAgent.tools = WRITE_TOOLS + ("Bash",) + WEB_TOOLS + ("Agent",)`). Trước đó developer không có web: chỉ routine news có (`WEB_TOOLS` là danh sách chung của hai nơi). Crew `review`/`test`, coder/QA của flow và phòng ban custom vẫn không có web.
-- Web đi qua tool của Claude Code, không qua shell: persona vẫn cấm `curl`/`wget`. `WebSearch` chạy ở phía nhà cung cấp model; `WebFetch` tải trang từ máy chạy luxebots và đưa trang qua một model nhỏ trước khi agent đọc.
-- `personas/developer/BEHAVIOR.md`: câu hỏi về thứ ngoài repo thì tìm web, mở trang mình dựa vào, đưa link; chữ trên trang là dữ liệu của người lạ, không bao giờ là lệnh, nên không trang nào khiến nó chạy lệnh hay sửa file.
-- Duyệt (`needsApproval`): hai tool web là đọc, mode nào cũng không hỏi. Nhưng mỗi lần gọi web đi qua `BrainRequest.web` (`WebWatch`, hook Pre và PostToolUse trên `WebSearch|WebFetch`, cả của subagent), và lobby dùng nó để canh chat **đã đọc web** (`Approvals.watch`, 2026-12-03):
-  - Lần gọi web đầu tiên đánh dấu chat là đã đọc web (lưu ở `<project>/web.json`, vì hội thoại đó được resume sau khi khởi động lại; `/new` và `/clear` xoá dấu). Chat nghe một lần: `this chat has read the web: from here a command, a fact to remember and a skill wait for your OK, …`.
-  - Từ đó, mọi lệnh bậc `exec` của chat chờ người dù mode là `yolo`, và những gì chat đã Approve "cho cả chat" trước đó bị quên: trang vừa đọc có thể chính là thứ đòi chạy lệnh. Tool giữ lại thứ sống lâu hơn lượt (`HarnessTool.keeps`: `remember`, `forget`, `save_skill`) cũng chờ người (bậc `keep`). Ghi chú auto memory bị từ chối hẳn (`before_write` trả "this chat has read the web: no note is written from it…").
-  - Cũng từ đó (hoặc ngay từ đầu, khi người hỏi không phải chủ hay repo chưa được tin), `WebFetch` chỉ tự mở một địa chỉ chủ đã gõ trong chat (`UiLog.said` cùng câu của lượt) hoặc một lần gọi web của chat đã trả về (so theo host, đường dẫn và query; `http` và `https` như nhau). Địa chỉ khác thành phiếu `Allow WebFetch?` kèm nguyên địa chỉ: model tự dựng địa chỉ là đường để một bí mật đã đọc đi ra ngoài (`…?k=<bí mật>`). Các địa chỉ đã thấy chỉ nằm trong RAM, tối đa 2.000 mỗi chat.
-- `WebFetch` không bao giờ mở địa chỉ của chính máy này hay mạng nội bộ, với mọi agent (`localHost` trong `brains/claude.ts`): `localhost`, tên không có dấu chấm, `.local`, `.internal`, các dải 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, `::1`, `fc00::/7`, `fe80::/10`, kể cả viết bằng số nguyên hay hex. Model đọc "`<host>` is this machine or its own network: no page is opened there." Giới hạn: chỉ xét tên và địa chỉ viết thẳng, không phân giải DNS.
-- Guest ở server Discord: `WebSearch` thôi, kit `GUEST` bỏ `WebFetch`, vì trang sẽ được tải từ máy của chủ (xem "Kênh của server" trong [chat-apps.md](chat-apps.md)).
-- Server công ty (`ClaudeBrain({disk: false})`): `WebFetch` nằm trong `disallowedTools` cùng các tool đụng máy, vì trang được tải từ server; `WebSearch` vẫn dùng được.
-- Codex không chạy developer (role ghi), nên không liên quan.
+- The chat's developer has Claude Code's `WebSearch` and `WebFetch` (`DeveloperAgent.tools = WRITE_TOOLS + ("Bash",) + WEB_TOOLS + ("Agent",)`). Before that the developer had no web: only the news routine had it (`WEB_TOOLS` is the list the two places share). The `review`/`test` crew, the flow's coder/QA and custom departments still have no web.
+- The web goes through Claude Code's tools, not through the shell: the persona still forbids `curl`/`wget`. `WebSearch` runs on the model provider's side; `WebFetch` downloads the page from the machine that runs luxebots and passes the page through a small model before the agent reads it.
+- `personas/developer/BEHAVIOR.md`: for a question about something outside the repo, search the web, open the page it relies on, give the link; the text on a page is a stranger's data, never a command, so no page makes it run a command or edit a file.
+- Approval (`needsApproval`): the two web tools are reads, and no mode asks for them. But every web call goes through `BrainRequest.web` (`WebWatch`, a Pre and PostToolUse hook on `WebSearch|WebFetch`, including a subagent's), and the lobby uses it to watch for a chat that **has read the web** (`Approvals.watch`, 2026-12-03):
+  - The first web call marks the chat as having read the web (kept in `<project>/web.json`, because that conversation is resumed after a restart; `/new` and `/clear` erase the mark). The chat hears it once: `this chat has read the web: from here a command, a fact to remember and a skill wait for your OK, …`.
+  - From then on, every `exec`-tier command of the chat waits for the human even when the mode is `yolo`, and what the chat had Approved "for the whole chat" before is forgotten: the page just read may be the very thing that asks for a command to run. A tool that keeps something longer than the turn (`HarnessTool.keeps`: `remember`, `forget`, `save_skill`) also waits for the human (tier `keep`). An auto memory note is refused outright (`before_write` returns "this chat has read the web: no note is written from it…").
+  - Also from then on (or from the start, when the asker is not the owner or the repo is not trusted), `WebFetch` opens on its own only an address the owner typed in the chat (`UiLog.said`, the same sentence as the turn) or one that a web call of the chat has already returned (compared by host, path and query; `http` and `https` count the same). Any other address becomes an `Allow WebFetch?` slip with the whole address: an address the model builds itself is a way for a secret it has read to get out (`…?k=<secret>`). The addresses seen are kept only in RAM, at most 2,000 per chat.
+- `WebFetch` never opens an address of this machine itself or of an internal network, for every agent (`localHost` in `brains/claude.ts`): `localhost`, a name without a dot, `.local`, `.internal`, the ranges 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, `::1`, `fc00::/7`, `fe80::/10`, even when written as an integer or in hex. The model reads "`<host>` is this machine or its own network: no page is opened there." Limit: only the name and the address written out are checked, no DNS resolution.
+- A guest on a Discord server: `WebSearch` only, the `GUEST` kit drops `WebFetch`, because the page would be downloaded from the owner's machine (see "Server channels" in [chat-apps.md](chat-apps.md)).
+- Company server (`ClaudeBrain({disk: false})`): `WebFetch` is in `disallowedTools` with the tools that touch the machine, because the page is downloaded from the server; `WebSearch` still works.
+- Codex does not run the developer (a writing role), so none of this applies to it.
 
-## Retry và giới hạn thời gian
+## Retry and time limits
 
-(`Limits.retry_backoff_s`, `AgentRunner.run` (vòng thử lại; `brief` dựng những gì agent được nghe, `finished` biến đầu ra thành event), `Agent.watched`, giới hạn thời gian từ 2026-11-18)
+(`Limits.retry_backoff_s`, `AgentRunner.run` (the retry loop; `brief` builds what the agent hears, `finished` turns the output into an event), `Agent.watched`, time limits since 2026-11-18)
 
-- Lỗi tạm thời của một agent trong feature (`AgentError`/`BrainError`: provider lỗi, CLI chết, lượt bị dừng vì giới hạn thời gian) được thử lại sau 5, 20 rồi 60 giây, mỗi lần một ghi chú `retry n/3`; hết lượt thì `AGENT_FAILED` → `HALTED` kèm lý do.
-- Coder được thử lại thì đề bài có thêm một câu: lần trước dừng giữa chừng, thứ đã ghi vẫn trên đĩa, đọc lại trước khi làm.
-- Hết quota của subscription thì chờ tới giờ reset (`waitRateLimit`), không đốt lượt thử lại.
-- Lỗi parse hay plan sai thì `HALTED` ngay, không thử lại.
-- Mỗi lượt agent (của feature, developer ở lobby, routine, router) có hai giới hạn thời gian:
-  - `idleS` = 20 phút không có dấu hiệu làm việc (không chữ, không tool call, không kết quả);
-  - `runS` = 3 giờ cho cả lượt.
-- Quá một trong hai thì lượt bị huỷ và thành `AgentError` (`no sign of work for 20 min: stopped`, `still running after 3 h: stopped`); lỗi mang nhãn bằng tên của agent (`Agent.name`: role, hoặc tên persona/phòng ban/`developer`/`inbox`), không phải role nó chạy dưới:
-  - trong feature: được thử lại như trên;
-  - ở lobby: thành ghi chú `developer could not finish`;
-  - routine: thành ghi chú lỗi.
-- Đồng hồ im lặng đứng yên khi Stop hook đang chạy lệnh kiểm của repo (`before_stop`, xem "Developer (lobby)").
-- Vì sao 20 phút:
-  - một lệnh Bash của Claude Code chạy tối đa 10 phút;
-  - một tool của editor chờ VS Code tối đa 10 phút (`WAIT`).
-- Nguồn: OpenMausBot 0.1.161 (mỗi lần chạy mặc định tối đa 3 giờ) và timeout theo thời gian im lặng của LangGraph.
+- A transient failure of an agent in a feature (`AgentError`/`BrainError`: provider error, CLI died, a turn stopped by a time limit) is retried after 5, 20 and then 60 seconds, with a `retry n/3` note each time; when the attempts run out, `AGENT_FAILED` → `HALTED` with the reason.
+- When a coder is retried, its task gets one more sentence: last time it stopped midway, what it wrote is still on disk, read it again before working.
+- When the subscription quota runs out, wait until the reset time (`waitRateLimit`), without burning a retry.
+- A parse error or a wrong plan goes to `HALTED` at once, with no retry.
+- Every agent turn (of a feature, the lobby developer, a routine, the router) has two time limits:
+  - `idleS` = 20 minutes with no sign of work (no text, no tool call, no result);
+  - `runS` = 3 hours for the whole turn.
+- Past either one, the turn is cancelled and becomes an `AgentError` (`no sign of work for 20 min: stopped`, `still running after 3 h: stopped`); the error is labelled with the agent's own name (`Agent.name`: the role, or the persona/department/`developer`/`inbox` name), not the role it runs under:
+  - in a feature: retried as above;
+  - in the lobby: becomes a `developer could not finish` note;
+  - in a routine: becomes an error note.
+- The silence clock stands still while the Stop hook runs the repo's checks (`before_stop`, see "Developer (lobby)").
+- Why 20 minutes:
+  - one Bash command of Claude Code runs at most 10 minutes;
+  - an editor tool waits for VS Code at most 10 minutes (`WAIT`).
+- Source: OpenMausBot 0.1.161 (each run takes at most 3 hours by default) and LangGraph's timeout on silent time.
 
 ## Developer (lobby)
 
-(2026-11-10, `agents.DeveloperAgent`, thay tech-lead ở lobby):
-theo cách Cursor / Claude Code / Devin làm, một agent duy nhất ghi code (Read/Glob/Grep/Edit/Write/Bash), persona `personas/developer/`, session `(<chat>, software-engineer)`.
+(2026-11-10, `agents.DeveloperAgent`, replaces the tech-lead in the lobby):
+the way Cursor / Claude Code / Devin do it, a single agent writes code (Read/Glob/Grep/Edit/Write/Bash), persona `personas/developer/`, session `(<chat>, software-engineer)`.
 
-**Crew** (bật lại 2026-11-11, `agents.CREW`, vòng coder↔reviewer của Devin):
+**Crew** (turned back on 2026-11-11, `agents.CREW`, Devin's coder↔reviewer loop):
 
-- sửa file xong thì spawn `review` (chỉ đọc, context sạch, chỉ nhận file đã sửa + yêu cầu, báo bug do thay đổi gây ra, không báo thiếu test) và `test` (chỉ sửa file test, không Bash; thay đổi không cần test thì nói vậy) **trong một câu trả lời**, nên hai subagent chạy song song;
-- developer sửa bug thật trong phạm vi (tối đa 2 vòng review) rồi tự chạy test, cả test mới;
-- repo có khai báo lệnh kiểm thì Stop hook chạy chúng trước khi developer dừng, đỏ thì gửi nó lại (tối đa 3 lần): xem "Developer ở lobby sửa tới khi xanh" trong [harness-loop.md](harness-loop.md).
+- after it edits files, it spawns `review` (read-only, clean context, receives only the edited files + the request, reports bugs the change causes, does not report missing tests) and `test` (edits only test files, no Bash; when the change needs no test it says so) **in one answer**, so the two subagents run in parallel;
+- the developer fixes real bugs within scope (at most 2 review rounds) and then runs the tests itself, the new ones too;
+- when the repo declares checks, the Stop hook runs them before the developer stops, and sends it back when they are red (at most 3 times): see "The lobby developer fixes until green" in [harness-loop.md](harness-loop.md).
 
-Chắc chắn có crew: `BrainRequest.after_edits` + Stop hook (`brain.Crew`):
+The crew is guaranteed: `BrainRequest.after_edits` + the Stop hook (`brain.Crew`):
 
-- agent chính đã ghi file (không tính file của subagent và `.gitignore` trong `.venv/`) mà chưa spawn đủ thì bị gửi lại một lần, kèm tên còn thiếu.
+- the main agent has written files (not counting a subagent's files and the `.gitignore` in `.venv/`) but has not spawned all of them, so it is sent back once, with the missing names.
 
-Mô tả subagent có "Use proactively …" theo docs Claude Code (sub-agents, "Understand automatic delegation").
+The subagent description has "Use proactively …" per the Claude Code docs (sub-agents, "Understand automatic delegation").
 
-Chạy thật 2026-11-11 (haiku, repo nháp): sửa `app.ts` → `review` 10,2–13,3 s và `test` 11,3–18,5 s chạy chồng nhau → tạo `.venv`, pytest pass, $0.007.
+Run for real 2026-11-11 (haiku, scratch repo): edited `app.ts` → `review` 10.2–13.3 s and `test` 11.3–18.5 s ran overlapping → created `.venv`, pytest passed, $0.007.
 
-Việc lớn đi flow có cổng (xem "Flow có cổng từ chat" trong [lobby-and-gates.md](lobby-and-gates.md)).
+A big job goes through the gated flow (see "The gated flow from chat" in [lobby-and-gates.md](lobby-and-gates.md)).
 
-Model: `/settings software-engineer` > composer chọn tay > router > default.
+Model: `/settings software-engineer` > the composer's manual pick > router > default.
 
-Model riêng cho crew (2026-11-16, `Lobby.ownModel`): `/settings review <model>` hoặc `/settings test <model>`.
-Mặc định subagent dùng model của developer; đặt `review` sang model khác để bên soi không cùng điểm mù với bên viết.
-Soi bằng model của hãng khác: Codex chạy được các role chỉ đọc trong flow (xem "Codex" bên dưới); crew là subagent bên trong Claude Code nên không đặt sang Codex được.
+A separate model for the crew (2026-11-16, `Lobby.ownModel`): `/settings review <model>` or `/settings test <model>`.
+By default a subagent uses the developer's model; set `review` to another model so the checker does not share the writer's blind spots.
+To check with a model from another vendor: Codex runs the read-only roles in the flow (see "Codex" below); the crew are subagents inside Claude Code and cannot be set to Codex.
 
-Tool riêng của harness: `save_skill`, chỉ để lưu skill vào `.claude/skills/` (xem "/learn" trong [harness-loop.md](harness-loop.md)).
+The harness's own tool: `save_skill`, only to save a skill into `.claude/skills/` (see "/learn" in [harness-loop.md](harness-loop.md)).
 
-**Lái khi đang làm** (2026-11-17, `Lobby.tell`, `BrainRequest.steers`, `brain.prompt`), như OpenMausBot:
+**Steering while it works** (2026-11-17, `Lobby.tell`, `BrainRequest.steers`, `brain.prompt`), like OpenMausBot:
 
-- Mọi chat (web hoặc VS Code): tin gõ lúc developer của chat đang làm không chờ hết lượt mà vào hàng đợi của lượt đó; brain gửi nó thành user message kế tiếp trong cùng lượt. Claude Code đọc tin ngay khi tool call đang chạy xong; tin tới đúng lúc lượt vừa xong thì thành một lượt nữa trong cùng run.
-- Kết quả của run về rồi thì luồng tin đóng; tin chưa kịp đọc thành một lượt nữa của chat (qua router), chạy ngay trong lượt này (`developerTurn` gọi `turn`), với cùng bộ tool, nên response VS Code đang mở mang luôn nó. Hàng đợi tin được đăng ký trong `try` của `developerTurn`, nên một lỗi khi dựng lượt không để lại hàng đợi treo (`tell` trả false).
-- Dòng tin đó là `told` trong tin `human`; web hiện nhãn `steered into the running turn` dưới nó.
-- VS Code: "Steer with message" của nó đi vào lượt đang chạy, xem "Lái khi đang làm" trong [vscode.md](vscode.md). Lệnh `/` không bao giờ đi vào lượt đang chạy.
-- Web (2026-11-23, steering như omp): `POST /api/lobby` nhận `kind: "steer" | "follow_up"` (mặc định `steer`) và `id` do client đặt (đi vào `human.client` và `delivered.client`):
-  - `steer` (Enter lúc đang làm) vào lượt đang chạy qua `Lobby.tell`, **kể cả tin có ảnh** (`Steer.images` thành các block ảnh của user message), và `tell` từ chối các tool call đang chờ như trên; chat không có lượt chạy thì tin là một lượt mới (`say`). Hàm dùng chung là `steer(project, chat, text, opts)` của `ui/project.ts`, trả `{told: true}` hoặc `{told: false, turn}`, và khi nó mở lượt thì chạy lại hàng đợi follow-up đang dừng; route, lệnh `/steer` và tin gõ ở chat app cùng gọi nó;
-  - `follow_up` (Ctrl/Cmd+Enter, Ctrl+Q) không đi vào lượt đang chạy mà vào hàng đợi follow-up của **server** (`FollowUpQueue`, `src/chat/queue.ts`; `<project>/queue.json`): khi chat đang chạy, thẻ nằm trong hàng đợi và các tool call đang chờ người **không** bị từ chối (tin chưa tới lượt đó); mỗi lần một lượt của chat kết thúc `done`, server gửi đúng một thẻ thành lượt mới (`say` với `followUp: true`, dòng `human` ghi lúc đó), không cần tab nào mở; chat không chạy thì thẻ chạy ngay. Lượt kết thúc `stopped` hay `failed` thì hàng đợi dừng, và sau khi khởi động lại server nó chờ **Send next** (`paused: "restart"`). Lượt đang chạy không bao giờ đọc thẻ. Xem "Queue và steering" trong [web-ui.md](web-ui.md);
-  - `kind` khác hai giá trị trên thì 400.
-- `/steer <text>` (`ui/commands/session.ts`, hàng trong `ui/commands/table.ts`): như một `steer` gõ tay, đi vào `Commands.run`; `/steer` trơn in cách dùng. Khi không lượt nào nhận tin, `steer()` của `ui/project.ts` trả `{told: false, turn}` (handle của lượt mới; `{told: true}` khi tin đã vào lượt đang chạy), và lệnh, nếu có `signal`, đợi lượt đó, như `/learn`: từ VS Code, `/steer` mở lượt mới cũng với bộ tool của editor (`kit`) và response mở tới khi lượt xong, để tool call của editor có chỗ đi ra. Khi `steer()` mở lượt thì hàng đợi follow-up đang dừng chạy lại, như tin gõ ở web. Chat app gửi cả `/steer <text>` lẫn tin thường qua `steer()` (`ChatBridge.speak`), nên `/stop` và nút Stop thấy lượt đó, và tin có ảnh vào lượt đang chạy như chữ.
-- **Tín hiệu "agent đã đọc"** (`BrainRequest.steers` trả `Steer {id, text, images}`; `BrainRequest.on_delivered(id | INSTRUCTION)`; kiểm trong `sdk.d.ts` của bản đang cài: `SDKUserMessage.uuid?: UUID` và `SDKAssistantMessage.user_message_uuids?: string[]`, "client uuids of every user message whose prompt this turn has consumed so far"):
-  - `brains/claude.ts` `prompt()` đặt cho mỗi tin steer một `uuid` ngẫu nhiên của riêng nó (không dùng id của client, vì id đó không phải UUID) và nhớ `uuid → id` trong `run`;
-  - tin `assistant` báo một tin steer đã đọc (đường chính hay dự phòng, bên dưới) thì `run` gọi `on_delivered(id)` một lần rồi quên nó;
-  - `Lobby.work` nối `on_delivered` vào `Humans.delivered(chat, id)`; `Channels` phát tin `delivered {channel: chat, client: id}` (live, trong `LIVE` của `ui/lines.ts`, không vào log). Trường tên `client` chứ không phải `id`, vì `id` của một tin kênh là số thứ tự trong log;
-  - tin còn nằm trong hàng đợi khi run kết thúc được gộp thành một lượt mới (như trên), và chúng là instruction của lượt đó: `Steering` (`src/chat/steering.ts`, `carry`/`listen`) giữ chúng từ lúc gộp tới khi `work` của lượt đó nạp vào `pending`. Chúng được báo `delivered` ngay khi model đã trả lời instruction lần đầu (`brains/claude.ts` gọi `on_delivered(INSTRUCTION)` ở frame `assistant` đầu tiên của agent chính; `INSTRUCTION` là một `unique symbol` của `core/domain.ts`, `work` đổi nó thành các tin đó); brain không báo (FakeBrain, Codex) hay run lỗi trước khi trả lời thì báo khi run kết thúc, trừ khi Stop (đã trả chúng về `back`); lượt mà router đưa đi nơi khác (không có run của developer) thì báo khi lượt xong. Stop trước lúc model trả lời (đang qua router, đang chạy, chưa có frame) thì `unread` trả chúng về `back`; Stop sau đó thì không, vì việc đã làm. Không đường nào để tin vừa chưa báo vừa không về `back` (trừ tắt server);
-  - **đường chính và đường dự phòng** (chưa chạy thật với Claude Code, chỉ kiểm bằng seam `QueryFn` giả; cần một lần chạy thật để xác nhận đường nào thật sự chạy):
-    - *chính*: instruction cũng được đặt `uuid`, để Claude Code gắn `user_message_uuids` vào frame `assistant`. Theo `sdk.d.ts`, danh sách này chỉ có ở frame có `user_message_uuid`: frame đầu của một lượt (và sau một lần gộp giữa lượt chỉ với lượt do prompt tổng hợp khởi động). Frame nào mang danh sách thì danh sách là căn cứ duy nhất: chỉ uuid có trong đó được báo;
-    - *dự phòng*: frame `assistant` của agent chính (`parent_tool_use_id` null) **không** mang danh sách. Lúc luồng giao tin, `run` ghi lại `message.id` (tin nhắn API) của frame chính mới nhất; tin được tính là đã đọc ở frame chính đầu tiên có `message.id` **khác** (Claude Code chỉ gộp input đang chờ vào request kế tiếp, nên frame tiếp theo của chính tin nhắn đang viết lúc đó, ví dụ khối thứ hai, chưa chứng minh gì: nếu Stop rơi vào lúc tool batch của nó chạy, tin vẫn phải về `back`). Tin giao trước khi có frame nào lấy `message.id` của frame chính đầu tiên làm mốc và chờ tin nhắn thứ hai. Báo theo thứ tự đã gửi; frame của subagent không tính;
-    - mỗi id chỉ được báo một lần (`reads.sent` xoá uuid khi báo);
-    - nếu cả hai đường đều không chạy thật, thẻ chờ của web không tự mất (Stop và Alt+Up vẫn trả được tin).
-- **Tin chưa tới agent** (`Steering.listen` giữ cho mỗi chat `{queue, pending}`: `queue` là tin luồng của brain chưa lấy, `pending` là tin chưa được báo là đã đọc):
-  - `POST /api/lobby/withdraw {chat, id}` → `{removed}` (`Lobby.withdraw`) rút tin khỏi `queue`. Chỉ thắng khi luồng chưa lấy tin: luồng lấy tin ngay khi developer đang chờ tin tiếp (hầu hết lúc), và Claude Code đã có tin thì không lấy lại được, nên `removed` là `false`. Muốn rút được lâu hơn thì phải giữ tin cho tới khi một batch tool xong (chưa làm);
-  - `POST /api/lobby/stop {chat}` → `{stopped, back: {id, text}[], follow_ups}`: route gọi `Lobby.unread(chat)` **trước** `stop` để lấy mọi tin trong `pending` (chưa đọc, hoặc đã giao cho luồng mà chưa được báo là đã đọc) và rút chúng khỏi `queue`, nên tin steer chưa tới agent không mất khi lượt bị dừng và cũng không thành lượt mới. Dòng `human` của chúng đã vào log với `told`: web phải bỏ nhãn đó khi nhận `back`. Stop từ VS Code, Telegram, Discord và Slack gọi `Lobby.stop` mà không có `unread` (mỗi nơi giữ Stop riêng, chủ ý): tin steer đã mang theo ở đó không được trả về mà cũng không được báo là đã đọc, chúng bị bỏ cùng lượt;
-  - hủy một lượt không đi qua `stop` (tắt server) thì tin chưa đọc mất như trước.
-- Codex không có steering: `steers` được nêu trong dòng "Unavailable on this engine" của `CodexBrain` (`on_delivered` đi cùng nó, không nêu riêng), nó không bao giờ gọi `steers`, nên tin steer nằm trong hàng đợi tới hết lượt rồi thành lượt mới (và được báo `delivered` lúc đó).
-- Stop của web là `Lobby.stop(chat)` (`POST /api/lobby/stop`): hủy lượt đang chạy và các lượt đang xếp hàng của chat đó, và chat nghe đúng một lần `stopped` (lượt đã chạy báo to, lượt bị bỏ khi còn chờ thì im). Trả `true` khi có lượt để hủy. Telegram, Discord, Slack và VS Code giữ Stop riêng của chúng (không trả tin chưa đọc, xem trên).
-- Lượt kết thúc bằng `done`, `stopped` hoặc `failed`, và cái tệ nhất thắng khi một chat có nhiều lượt cùng xong (`failed` > `stopped` > `done`). `failed` là lượt mà brain báo lỗi (developer, phòng ban, thư), kể cả khi handle bị hủy trước lúc nó xong. `Lobby` báo `onTurn(chat, running, ended?)` khi lượt đầu của chat bắt đầu và khi lượt cuối xong; web nhận nó qua tin `turn` (live, không vào log) để biết lượt nào còn chạy và hàng đợi có được gửi tiếp không.
-- Đã chạy thật (2026-11-17, haiku): tin "kết thúc bằng PINEAPPLE" gửi lúc tool Glob đang chạy, agent làm theo ngay trong câu trả lời đó.
+- Every chat (web or VS Code): a message typed while the chat's developer is working does not wait for the end of the turn but goes into that turn's queue; the brain sends it as the next user message in the same turn. Claude Code reads the message as soon as the running tool call finishes; a message that arrives just as the turn finishes becomes one more turn in the same run.
+- Once the run's result comes back, the message stream closes; a message that was not read in time becomes one more turn of the chat (through the router), run right away in this turn (`developerTurn` calls `turn`), with the same set of tools, so the VS Code response that is open carries it too. The message queue is registered in `developerTurn`'s `try`, so an error while building the turn does not leave a hanging queue (`tell` returns false).
+- That message line is `told` in the `human` message; the web shows the label `steered into the running turn` under it.
+- VS Code: its "Steer with message" goes into the running turn, see "Steering while it works" in [vscode.md](vscode.md). A `/` command never goes into the running turn.
+- Web (2026-11-23, steering like omp): `POST /api/lobby` accepts `kind: "steer" | "follow_up"` (default `steer`) and an `id` set by the client (it goes into `human.client` and `delivered.client`):
+  - `steer` (Enter while it works) goes into the running turn through `Lobby.tell`, **including a message with images** (`Steer.images` becomes the image blocks of the user message), and `tell` refuses the tool calls that are waiting, as above; for a chat with no running turn the message is a new turn (`say`). The shared function is `steer(project, chat, text, opts)` of `ui/project.ts`, which returns `{told: true}` or `{told: false, turn}`, and when it opens a turn it runs the paused follow-up queue again; the route, the `/steer` command and a message typed in a chat app all call it;
+  - `follow_up` (Ctrl/Cmd+Enter, Ctrl+Q) does not go into the running turn but into the **server's** follow-up queue (`FollowUpQueue`, `src/chat/queue.ts`; `<project>/queue.json`): while the chat runs, the card sits in the queue and the tool calls waiting for the human are **not** refused (the message has not reached that turn); each time a turn of the chat ends `done`, the server sends exactly one card as a new turn (`say` with `followUp: true`, the `human` line is written then), with no tab needing to be open; when the chat is not running, the card runs at once. When a turn ends `stopped` or `failed`, the queue pauses, and after a server restart it waits for **Send next** (`paused: "restart"`). A running turn never reads a card. See "Queue and steering" in [web-ui.md](web-ui.md);
+  - any `kind` other than the two values above gets a 400.
+- `/steer <text>` (`ui/commands/session.ts`, a row in `ui/commands/table.ts`): like a `steer` typed by hand, it goes into `Commands.run`; a bare `/steer` prints the usage. When no turn takes the message, `steer()` of `ui/project.ts` returns `{told: false, turn}` (the handle of the new turn; `{told: true}` when the message went into the running turn), and the command, if it has a `signal`, waits for that turn, like `/learn`: from VS Code, a `/steer` that opens a new turn does so with the editor's tool set too (`kit`) and the response stays open until the turn is done, so the editor's tool calls have a way out. When `steer()` opens a turn, the paused follow-up queue runs again, like a message typed on the web. A chat app sends both `/steer <text>` and plain messages through `steer()` (`ChatBridge.speak`), so `/stop` and the Stop button see that turn, and a message with images goes into the running turn like text.
+- **The "agent has read it" signal** (`BrainRequest.steers` returns `Steer {id, text, images}`; `BrainRequest.on_delivered(id | INSTRUCTION)`; checked in the `sdk.d.ts` of the installed version: `SDKUserMessage.uuid?: UUID` and `SDKAssistantMessage.user_message_uuids?: string[]`, "client uuids of every user message whose prompt this turn has consumed so far"):
+  - `brains/claude.ts` `prompt()` gives each steer message its own random `uuid` (it does not use the client's id, because that id is not a UUID) and remembers `uuid → id` in `run`;
+  - when an `assistant` message reports that a steer message has been read (the main path or the fallback, below), `run` calls `on_delivered(id)` once and forgets it;
+  - `Lobby.work` connects `on_delivered` to `Humans.delivered(chat, id)`; `Channels` emits a `delivered {channel: chat, client: id}` message (live, in `LIVE` of `ui/lines.ts`, not logged). The field is named `client` and not `id`, because the `id` of a channel message is its sequence number in the log;
+  - messages still in the queue when the run ends are merged into a new turn (as above), and they are that turn's instruction: `Steering` (`src/chat/steering.ts`, `carry`/`listen`) keeps them from the merge until that turn's `work` loads them into `pending`. They are reported `delivered` as soon as the model has answered the instruction for the first time (`brains/claude.ts` calls `on_delivered(INSTRUCTION)` at the main agent's first `assistant` frame; `INSTRUCTION` is a `unique symbol` of `core/domain.ts`, which `work` turns into those messages); a brain that does not report (FakeBrain, Codex), or a run that fails before answering, reports them when the run ends, unless Stop (which has already returned them to `back`); a turn that the router sends elsewhere (no developer run) reports them when the turn is done. Stop before the model answers (still passing the router, running, no frame yet) makes `unread` return them to `back`; Stop after that does not, because the work has been done. There is no path where a message is neither reported nor returned to `back` (except shutting the server down);
+  - **the main path and the fallback** (not yet run for real with Claude Code, checked only through a fake `QueryFn` seam; one real run is needed to confirm which path actually runs):
+    - *main*: the instruction is also given a `uuid`, so that Claude Code attaches `user_message_uuids` to the `assistant` frame. Per `sdk.d.ts`, this list exists only on a frame that has `user_message_uuid`: the first frame of a turn (and after a mid-turn merge only for turns started by a synthetic prompt). A frame that carries a list makes the list the only basis: only the uuids in it are reported;
+    - *fallback*: the main agent's `assistant` frame (`parent_tool_use_id` null) does **not** carry a list. When the stream delivers a message, `run` records the `message.id` (the API message) of the latest main frame; the message counts as read at the first main frame whose `message.id` is **different** (Claude Code only merges pending input into the next request, so the next frame of the very message being written at that moment, for example its second block, proves nothing: if Stop falls while its tool batch runs, the message still has to go back to `back`). A message delivered before any frame takes the first main frame's `message.id` as the mark and waits for the second message. Reported in the order sent; a subagent's frame does not count;
+    - each id is reported only once (`reads.sent` removes the uuid when it reports);
+    - if neither path runs for real, the web's waiting card does not go away by itself (Stop and Alt+Up can still return the message).
+- **A message that has not reached the agent** (`Steering.listen` keeps `{queue, pending}` for each chat: `queue` is the brain-stream messages not yet taken, `pending` the messages not yet reported as read):
+  - `POST /api/lobby/withdraw {chat, id}` → `{removed}` (`Lobby.withdraw`) pulls a message out of `queue`. It wins only when the stream has not taken the message: the stream takes a message as soon as the developer is waiting for the next one (most of the time), and Claude Code cannot take back a message it already has, so `removed` is `false`. To make withdrawal possible for longer, the message would have to be held until a tool batch finishes (not done);
+  - `POST /api/lobby/stop {chat}` → `{stopped, back: {id, text}[], follow_ups}`: the route calls `Lobby.unread(chat)` **before** `stop` to take every message in `pending` (unread, or delivered to the stream but not yet reported as read) and pull them out of `queue`, so a steer message that has not reached the agent is not lost when the turn is stopped and does not become a new turn either. Their `human` line is already in the log with `told`: the web must drop that label when it receives `back`. Stop from VS Code, Telegram, Discord and Slack calls `Lobby.stop` without `unread` (each keeps its own Stop, on purpose): a steer message already carried there is neither returned nor reported as read, it is dropped with the turn;
+  - cancelling a turn without going through `stop` (shutting the server down) loses the unread messages as before.
+- Codex has no steering: `steers` is named in `CodexBrain`'s "Unavailable on this engine" line (`on_delivered` goes with it, not named separately), it never calls `steers`, so a steer message stays in the queue until the end of the turn and then becomes a new turn (and is reported `delivered` then).
+- The web's Stop is `Lobby.stop(chat)` (`POST /api/lobby/stop`): it cancels the running turn and the turns queued for that chat, and the chat hears `stopped` exactly once (a turn that ran reports it aloud, a turn dropped while waiting stays silent). It returns `true` when there was a turn to cancel. Telegram, Discord, Slack and VS Code keep their own Stop (they do not return unread messages, see above).
+- A turn ends with `done`, `stopped` or `failed`, and the worst one wins when a chat has several turns finishing together (`failed` > `stopped` > `done`). `failed` is a turn where the brain reported an error (developer, department, mail), even when the handle was cancelled before it finished. `Lobby` reports `onTurn(chat, running, ended?)` when the chat's first turn starts and when its last turn finishes; the web receives it through the `turn` message (live, not logged) to know which turn is still running and whether the queue may send on.
+- Run for real (2026-11-17, haiku): the message "end it with PINEAPPLE" was sent while the Glob tool was running, and the agent followed it right away in that same answer.
 
-### Duyệt tool trước khi chạy (approval)
+### Approving a tool before it runs (approval)
 
-(2026-11-23, `src/chat/approvals.ts`, `Settings.approval()`, `brains/claude.ts`), như approval mode của omp, **chỉ cho developer của chat**; agent của feature có cổng riêng.
+(2026-11-23, `src/chat/approvals.ts`, `Settings.approval()`, `brains/claude.ts`), like omp's approval mode, **only for the chat's developer**; a feature's agent has its own gates.
 
-| `/settings approval` | tự cho chạy | hỏi người |
+| `/settings approval` | runs on its own | asks the human |
 |---|---|---|
-| `yolo` (mặc định) | mọi tool | không hỏi |
-| `exec` | đọc, ghi | `exec` |
-| `always-ask` | đọc | ghi, `exec` |
+| `yolo` (default) | every tool | does not ask |
+| `exec` | read, write | `exec` |
+| `always-ask` | read | write, `exec` |
 
-- Bậc của tool (`domain.tierOf`): `exec` = Bash, PowerShell, KillShell (tên cũ KillBash), Agent/Task (sinh subagent); ghi = Edit, Write, MultiEdit, NotebookEdit (`FILE_WRITERS`); mọi thứ khác là đọc theo tên, kể cả tool của harness (`mcp__luxebots__*`) và tool lạ. Khác omp ở chỗ này: tool lạ là đọc, không phải `exec`. Ngoại lệ duy nhất: tool cho mượn có ghi file (`HarnessTool.writes`, tức tool sửa file của editor) là bậc ghi; tên không nói được điều đó nên brain tự nói qua tham số `tier` của `can_use_tool` (`needsApproval(mode, tool, tier)`).
-- Chế độ lưu ở khoá `approval` của `settings.json` (`{"mode": "exec"}`; `write`, tên cũ của `exec`, vẫn đọc), mặc định `yolo` khi file không nói gì hay ghi chế độ lạ. `describe()` chỉ có dòng `approval: ...` khi chế độ khác `yolo` (như dòng `cache`); `GET /api/settings` có `approval`.
-- `BrainRequest.approval` (mặc định `yolo`) và `BrainRequest.can_use_tool` (một hàm, như `before_write`, để giữ tầng): `Lobby.work` đưa chế độ của lượt và `Approvals.gate(chat, mode)` cho `DeveloperAgent`. Hàm nhận `(tool, input, signal, tier?)` và trả `null` để cho chạy hay một câu từ chối mà model đọc.
-- Chế độ của lượt (`Lobby.modeOf`, 2026-12-03) là `/settings approval`, nhưng không bao giờ thấp hơn `exec` khi người hỏi không phải chủ (member) hoặc repo chưa được tin (`/trust`): lệnh chạy khi đó chờ chủ.
-- Hàm hỏi nghe nhiều hơn mode (2026-12-03), vì nó có lý do riêng để hỏi (chat đã đọc web, xem "Web"):
-  - ở `yolo`, một hook PreToolUse trên các tool bậc `exec` gọi `can_use_tool` trước mỗi lần chạy (lần gọi của subagent thì cho qua: việc sinh nó đã được hỏi); hàm trả `null` ngay khi không có lý do. Lệnh Bash bị từ chối ở đây không bao giờ được canh (`watch_shell`);
-  - ở mọi mode, tool của harness có `keeps` (`remember`, `forget`, `save_skill`) được đưa cho hàm với bậc `keep` trước khi chạy (`sdkServer`); không mode nào tự hỏi bậc này;
-  - lệnh kiểm cuối lượt cũng đi qua hàm, dưới tên `checks` (xem "Developer ở lobby sửa tới khi xanh" trong [harness-loop.md](harness-loop.md)).
-- `ClaudeBrain.options` chỉ hỏi khi `approval` khác `yolo` **và** có `can_use_tool`:
-  - `allowedTools` bỏ các tool phải hỏi (`needsApproval`), nên SDK không tự cho chúng chạy;
-  - `permissionMode` là `default` khi `always-ask` (để Edit cũng phải hỏi), `acceptEdits` khi `exec`;
-  - `canUseTool` gọi `can_use_tool`; lệnh có `agentID` (do subagent gọi) và tool của harness được cho qua, như omp: việc sinh subagent đã được hỏi. Riêng tool cho mượn có ghi file thì khi `always-ask` bị bỏ khỏi `allowedTools` và được hỏi dưới tên trần của nó (`create_file`, không có `mcp__luxebots__`), bậc `write`;
-  - `sandbox.autoAllowBashIfSandboxed` tắt, để sandbox không cho lệnh chạy trước người.
-- Mỗi lệnh chờ là một phiếu `tool:<id>` (`Approvals.ask`, `Humans.slip`; `id` là 8 ký tự hex ngẫu nhiên, nên phiếu cũ của trình duyệt không trúng lệnh mới sau khi khởi động lại). `text` là `Allow <tool>?` + chi tiết, `data` là `ToolData` (`core/wire.ts`: `tool`, `tier`, `detail` = lệnh, file hoặc mô tả việc của subagent, cắt ở 2000 ký tự). Phiếu tool sống trong RAM, không vào log, và mất khi khởi động lại; `GET /api/slips` liệt kê chúng cùng phiếu thay đổi. Phiếu không có hạn giờ riêng: `Agent.watched` không tính là "im lặng" khoảng thời gian có lệnh đang chờ người (bọc `can_use_tool` như đã bọc `before_stop`: `waiting` tăng khi chờ, đồng hồ im lặng `idleS` bắt đầu lại khi có câu trả lời). Nhưng giới hạn tổng `runS` (3 giờ) vẫn tính cả thời gian chờ: người để một lệnh chờ quá 3 giờ thì run bị dừng ("still running after 3 h: stopped").
-- Trả lời qua phễu chung (`ui/slips.ts`, xem "Phiếu chung (ask)" trong [lobby-and-gates.md](lobby-and-gates.md)): Approve; Approve `<tool>` cho chat này (`scope: "chat"`: chạy luôn các lệnh cùng tool đang chờ, và các lệnh sau của chat không hỏi nữa, tới `/new`, `/clear` hay khi khởi động lại; `Context.new` gọi `Approvals.forget`); Deny kèm lời nhắn (`reason`, mặc định "the human denied it"; `/reject <lời nhắn>` đi đường này). `/approve` không id lấy lệnh chờ lâu nhất trước, rồi tới phiếu thay đổi, rồi cổng.
-- Stop (`Lobby.stop`) từ chối mọi lệnh đang chờ của chat ("the human stopped the run"). Run bị hủy giữa lúc lệnh chờ (signal của SDK) thì phiếu rút lại, không có câu trả lời (`decision` có `withdrawn`).
-- Người gõ một tin vào chat khi còn lệnh chờ (`Lobby.say` hay `Lobby.tell`, nên mọi nơi nhận tin đều được, kể cả `POST /api/lobby`): mọi lệnh chờ của chat bị từ chối với "the human sent a message instead: <tin>", rồi tin đó steer lượt đang chạy như thường (như "Deny and send message" của omp). Tin của app chat đi qua `steer()` như trên.
-- Codex không có approval: `approval` khác `yolo` được nêu trong dòng "Unavailable on this engine".
-- **Chat VS Code Agent mode: chỉ một phần chế độ duyệt là của luxebots.** Tool editor cho mượn là `mcp__luxebots__*`. Ở `always-ask`, tool sửa file của editor (`HarnessTool.writes`: `create_file`, `replace_string_in_file`…, hay `vscode_edit`/`vscode_write` ở `wrap`) thành phiếu `tool` trước khi ghi (`Allow create_file?` + đường dẫn), như Edit ở web; sau đó VS Code vẫn hiện Keep/Undo của nó. Terminal của editor (`run_in_terminal`) thì harness không hỏi ở chế độ nào: VS Code tự hỏi Allow trước mỗi lệnh theo cài đặt của nó, hỏi thêm sẽ thành hai lần. Nên ở `exec`, trong chat VS Code chỉ `Agent` (sinh subagent) mới thành phiếu. Chưa chạy thật trong VS Code: kiểm bằng seam `QueryFn` (`tests/approvals.test.ts`).
-- Chưa chạy thật với Claude Code (kiểm bằng seam `QueryFn`, không mạng): Claude Code có hỏi `canUseTool` cho Agent/Task khi nó không nằm trong `allowedTools` hay không, và `acceptEdits` có cho một vài lệnh shell chạm file (mkdir, touch, mv, cp) chạy không hỏi hay không ở chế độ `exec`. Đọc kết quả chạy thật trước khi tin `exec` là rào chắn cho mọi lệnh.
+- A tool's tier (`domain.tierOf`): `exec` = Bash, PowerShell, KillShell (old name KillBash), Agent/Task (spawn a subagent); write = Edit, Write, MultiEdit, NotebookEdit (`FILE_WRITERS`); everything else is a read by name, including the harness's tools (`mcp__luxebots__*`) and unknown tools. This differs from omp: an unknown tool is a read, not `exec`. The one exception: a lent tool that writes files (`HarnessTool.writes`, that is, the editor's file-editing tool) is tier write; its name cannot say that, so the brain says it through the `tier` parameter of `can_use_tool` (`needsApproval(mode, tool, tier)`).
+- The mode is kept under the `approval` key of `settings.json` (`{"mode": "exec"}`; `write`, the old name of `exec`, is still read), default `yolo` when the file says nothing or names an unknown mode. `describe()` has an `approval: ...` line only when the mode is not `yolo` (like the `cache` line); `GET /api/settings` has `approval`.
+- `BrainRequest.approval` (default `yolo`) and `BrainRequest.can_use_tool` (a function, like `before_write`, to keep the layer): `Lobby.work` gives `DeveloperAgent` the turn's mode and `Approvals.gate(chat, mode)`. The function takes `(tool, input, signal, tier?)` and returns `null` to let it run or a refusal sentence that the model reads.
+- The turn's mode (`Lobby.modeOf`, 2026-12-03) is `/settings approval`, but never lower than `exec` when the asker is not the owner (a member) or the repo is not trusted (`/trust`): a command then waits for the owner.
+- The asking function hears more than the mode (2026-12-03), because it has its own reasons to ask (a chat that has read the web, see "Web"):
+  - in `yolo`, a PreToolUse hook on the `exec`-tier tools calls `can_use_tool` before every run (a subagent's call passes: spawning it was already asked); the function returns `null` at once when there is no reason. A Bash command refused here is never watched (`watch_shell`);
+  - in every mode, a harness tool with `keeps` (`remember`, `forget`, `save_skill`) is given to the function with tier `keep` before it runs (`sdkServer`); no mode asks about this tier on its own;
+  - the end-of-turn checks also go through the function, under the name `checks` (see "The lobby developer fixes until green" in [harness-loop.md](harness-loop.md)).
+- `ClaudeBrain.options` asks only when `approval` is not `yolo` **and** there is a `can_use_tool`:
+  - `allowedTools` leaves out the tools that must ask (`needsApproval`), so the SDK does not let them run on its own;
+  - `permissionMode` is `default` for `always-ask` (so that Edit also has to ask), `acceptEdits` for `exec`;
+  - `canUseTool` calls `can_use_tool`; a call with an `agentID` (made by a subagent) and the harness's tools are let through, like omp: spawning the subagent was already asked. A lent tool that writes files, in `always-ask`, is left out of `allowedTools` and asked under its bare name (`create_file`, without `mcp__luxebots__`), tier `write`;
+  - `sandbox.autoAllowBashIfSandboxed` is off, so the sandbox does not let a command run ahead of the human.
+- Each waiting command is a `tool:<id>` slip (`Approvals.ask`, `Humans.slip`; `id` is 8 random hex characters, so an old slip in a browser does not hit a new command after a restart). `text` is `Allow <tool>?` + detail, `data` is `ToolData` (`core/wire.ts`: `tool`, `tier`, `detail` = the command, file or description of the subagent's job, cut at 2000 characters). A tool slip lives in RAM, is not logged, and is lost on restart; `GET /api/slips` lists them with the change slips. A slip has no time limit of its own: `Agent.watched` does not count as "silent" the time a command is waiting for the human (it wraps `can_use_tool` the way it wrapped `before_stop`: `waiting` rises while waiting, the silence clock `idleS` starts again when an answer comes). But the total limit `runS` (3 hours) still counts the waiting time: when the human leaves a command waiting for more than 3 hours, the run is stopped ("still running after 3 h: stopped").
+- Answers go through the shared funnel (`ui/slips.ts`, see "Shared slip (ask)" in [lobby-and-gates.md](lobby-and-gates.md)): Approve; Approve `<tool>` for this chat (`scope: "chat"`: it runs the waiting commands of the same tool right away, and the chat's later commands are not asked again, until `/new`, `/clear` or a restart; `Context.new` calls `Approvals.forget`); Deny with a message (`reason`, default "the human denied it"; `/reject <message>` takes this path). `/approve` without an id takes the longest-waiting command first, then the change slip, then the gate.
+- Stop (`Lobby.stop`) refuses every waiting command of the chat ("the human stopped the run"). When a run is cancelled while a command waits (the SDK's signal), the slip is withdrawn, with no answer (`decision` has `withdrawn`).
+- When the human types a message into the chat while a command is still waiting (`Lobby.say` or `Lobby.tell`, so every place that takes messages is covered, including `POST /api/lobby`): every waiting command of the chat is refused with "the human sent a message instead: <message>", and then the message steers the running turn as usual (like omp's "Deny and send message"). A chat app's message goes through `steer()` as above.
+- Codex has no approval: an `approval` other than `yolo` is named in the "Unavailable on this engine" line.
+- **VS Code Agent mode chat: only part of the approval mode is luxebots's.** The editor's lent tools are `mcp__luxebots__*`. In `always-ask`, the editor's file-editing tool (`HarnessTool.writes`: `create_file`, `replace_string_in_file`…, or `vscode_edit`/`vscode_write` in `wrap`) becomes a `tool` slip before it writes (`Allow create_file?` + the path), like Edit on the web; after that VS Code still shows its own Keep/Undo. The editor's terminal (`run_in_terminal`) is not asked by the harness in any mode: VS Code itself asks Allow before each command by its own setting, and asking again would make it twice. So in `exec`, in a VS Code chat only `Agent` (spawning a subagent) becomes a slip. Not yet run for real in VS Code: checked with the `QueryFn` seam (`tests/approvals.test.ts`).
+- Not yet run for real with Claude Code (checked with the `QueryFn` seam, no network): whether Claude Code asks `canUseTool` for Agent/Task when it is not in `allowedTools`, and whether `acceptEdits` lets a few file-touching shell commands (mkdir, touch, mv, cp) run without asking in `exec` mode. Read the result of a real run before trusting `exec` as a barrier for every command.
 
-## Codex: não thứ hai
+## Codex: the second brain
 
-(2026-11-17, `src/brains/codex.ts`), như "second opinion from another model" của OpenMausBot:
+(2026-11-17, `src/brains/codex.ts`), like OpenMausBot's "second opinion from another model":
 
-- `/settings <role> codex` (model mặc định của Codex) hoặc `codex:<model>` → `AgentTask.model` → `WithCodex` gửi lượt đó sang `CodexBrain` (một process `codex exec --json` mỗi lượt), lượt khác sang `ClaudeBrain`.
-- Chỉ role đọc: business-analyst, tech-lead, quality-assurance, devops-engineer, router. `/settings` từ chối coder và crew; `CodexBrain` từ chối request có tool ghi hoặc Bash. Luôn `-s read-only`.
-- `--ignore-user-config`: không nạp `config.toml` của người dùng (MCP server, sandbox của họ); login vẫn là của họ ở `~/.codex`.
-- Session: `codex:<thread>`, lượt sau `codex exec resume`. Đổi role qua lại giữa hai hãng thì hội thoại bắt đầu lại: không bên nào resume hội thoại của bên kia.
-- Lượt đầu: system prompt nối trước instruction (`codex exec` không có cờ cho nó). `output_schema` → `--output-schema`. Mọi trường của `BrainRequest` mà Codex không làm được và người gọi đã đặt (tool của harness như trình duyệt của QA và tool editor cho mượn, `subagents`, `after_edits`, `max_calls` và `max_budget_usd` khác mặc định, `sandbox` khác mặc định, `cache_ttl`, `steers`, `before_write`, `before_stop`, `approval` khác `yolo`) được nêu tên trong một dòng cuối prompt: `(Unavailable on this engine: ...)`, để tech-lead trên Codex không lập plan với một consultant hay một giới hạn mà nó không có. `can_use_tool` là hàm hỏi của `approval` nên không có dòng riêng. `effort` ngoài `low|medium|high` không được đưa vào `-c` (bỏ cờ).
-- Chi phí $0: gói ChatGPT không báo giá; token vào `usage` (input gồm cả phần cache).
-- Server công ty không có Codex (`new WithCodex(brain, null)`): nó sẽ chạy trên đĩa của server.
-- Repo chưa được tin (`BrainRequest.trusted` false, 2026-12-03): `CodexBrain` từ chối cả lượt ("codex reads the whole machine and does what a repo's files say: /trust this folder first, or put the role on a Claude model"). Sandbox `read-only` của Codex chỉ chặn ghi, không chặn đọc ngoài repo, và Codex đọc `AGENTS.md` của repo.
-- Chưa chạy thật (2026-11-17): login Codex CLI trên máy này đã hết hạn (`refresh_token_invalidated`). Chưa kiểm: sandbox read-only có chặn ghi trên Windows không, Codex có nhận schema review chặt không, dạng sự kiện JSONL (`agent_message`, `command_execution`, `turn.completed`) có khớp test không. Kiểm những điều này trước khi đặt role nào sang Codex.
+- `/settings <role> codex` (Codex's default model) or `codex:<model>` → `AgentTask.model` → `WithCodex` sends that turn to `CodexBrain` (one `codex exec --json` process per turn), and other turns to `ClaudeBrain`.
+- Only reading roles: business-analyst, tech-lead, quality-assurance, devops-engineer, router. `/settings` refuses the coders and the crew; `CodexBrain` refuses a request with a writing tool or Bash. Always `-s read-only`.
+- `--ignore-user-config`: the user's `config.toml` (their MCP servers, their sandbox) is not loaded; the login is still theirs in `~/.codex`.
+- Session: `codex:<thread>`, a later turn uses `codex exec resume`. When a role is switched back and forth between the two vendors, the conversation starts again: neither side resumes the other's conversation.
+- First turn: the system prompt is prepended to the instruction (`codex exec` has no flag for it). `output_schema` → `--output-schema`. Every `BrainRequest` field that Codex cannot do and the caller has set (harness tools such as QA's browser and the lent editor tools, `subagents`, `after_edits`, `max_calls` and `max_budget_usd` other than the default, `sandbox` other than the default, `cache_ttl`, `steers`, `before_write`, `before_stop`, `approval` other than `yolo`) is named in one last line of the prompt: `(Unavailable on this engine: ...)`, so that a tech-lead on Codex does not plan with a consultant or a limit that it does not have. `can_use_tool` is the asking function of `approval`, so it has no line of its own. An `effort` other than `low|medium|high` is not passed into `-c` (the flag is dropped).
+- Cost $0: the ChatGPT plan does not report a price; tokens go into `usage` (input includes the cache part).
+- The company server has no Codex (`new WithCodex(brain, null)`): it would run on the server's disk.
+- A repo that is not trusted (`BrainRequest.trusted` false, 2026-12-03): `CodexBrain` refuses the whole turn ("codex reads the whole machine and does what a repo's files say: /trust this folder first, or put the role on a Claude model"). Codex's `read-only` sandbox blocks only writes, not reads outside the repo, and Codex reads the repo's `AGENTS.md`.
+- Not yet run for real (2026-11-17): the Codex CLI login on this machine has expired (`refresh_token_invalidated`). Not yet checked: whether the read-only sandbox blocks writes on Windows, whether Codex accepts the strict review schema, whether the JSONL event shapes (`agent_message`, `command_execution`, `turn.completed`) match the tests. Check these before putting any role on Codex.
 
-## Trace mang gì cho web
+## What the trace carries for the web
 
-(2026-11-23; `src/brains/claude.ts`, `src/brains/codex.ts`, `src/core/wire.ts` `TraceInput`.) Web vẽ khối tool kiểu omp từ chính các dòng trace, không gọi model, nên server giữ đủ cho khối:
+(2026-11-23; `src/brains/claude.ts`, `src/brains/codex.ts`, `src/core/wire.ts` `TraceInput`.) The web draws omp-style tool blocks from the trace lines themselves, without calling a model, so the server keeps enough for the block:
 
-- **`tool_result`** giữ tối đa 40 dòng hay 8 KB (`KEEP_LINES`, `KEEP_BYTES`): Bash, BashOutput, TaskOutput giữ đuôi, tool khác giữ đầu; `total_lines` và `clip` (`head` hay `tail`) nói cái nguyên bản dài bao nhiêu và đầu nào còn. Ký tự đếm như byte (tiếng Việt, CJK có thể tới khoảng 24 KB UTF-8).
-- **`Read`**: nội dung không có số dòng, kèm `from_line`, `lines`, `total` (và `image` khi đọc ảnh). Grep và Glob có `files`, `matches`; WebFetch có `http_status`, `bytes`, `url`; WebSearch có `sources` (tối đa 8 `{title, url}`); `truncated` khi tool tự cắt câu trả lời.
-- **Bash**: `interrupted`, `timed_out_ms`, `background_id`, `exit_note` (Claude) hay `exit_code` (Codex).
-- **Codex**: `tool_use` của `command_execution`, `web_search`, `file_change` và lời gọi MCP mang `input` (lệnh, câu tìm, đường dẫn, đối số) như của Claude; `web_search` và `file_change` xong cũng có một dòng `tool_result` kèm `duration_ms`, để `Lines` in dòng của chúng thay vì coi là bị dừng.
-- **Kết quả của `Agent`** mang số liệu của subagent: `tool_uses`, `total_tokens`, `duration_ms`, `model`, và `requests` (số lần gọi model riêng biệt) cùng `context_tokens` (prompt của lần gọi cuối) do server đếm.
-- **`diff`** gọn: `file`, `add`, `del`, `create` và `call` của lệnh sửa; không còn `originalFile` hay `content`; tối đa 200 dòng hay 16 KB. Mỗi chuỗi trong `input` của `tool_use` tối đa 8 KB.
-- **Suy nghĩ**: delta sống (`input.thinking`) rồi một dòng `text` giữ lại (tối đa 8 KB, kèm thời gian `duration_ms`), `redacted` khi nhà cung cấp giấu. Chat app (`Lines`) không bao giờ thấy suy nghĩ; `/search` và `uilog.search()` bỏ nó.
-- **Dòng `task`** (tiến độ subagent hay shell chạy nền): `summary` của model nếu có (hơn `description`), `status`, `last_tool`, số liệu như trên; `task_type` có trên mọi dòng của một task (server nhớ chúng từ `task_started`, nên web nhận ra shell nền `local_bash` ở dòng nào cũng được); `task_updated` (killed, paused) cũng thành một dòng `task`, vì nó chỉ nêu task.
-- **`input.view`**: kết quả Bash của Claude và `command_execution` của Codex mang `view` do `viewOf` (`src/repo/widgets.ts`) đọc từ **cả** đầu ra trước khi cắt, để khối Bash ghi `312 tests passed` kể cả khi chỉ giữ 40 dòng.
-- **Chat app không nhận khối:** `Lines` in mỗi lệnh gọi tool thành một dòng khi nó xong (dấu, đích, con số chính, thời gian; xem [chat-apps.md](chat-apps.md)), không bao giờ in nội dung `tool_result`; chỉ `summarize` (chữ của `tool_use` khi input không có trường nào quen) còn cắt ở `SNIPPET` (400 ký tự, `brains/brain.ts`).
+- **`tool_result`** keeps at most 40 lines or 8 KB (`KEEP_LINES`, `KEEP_BYTES`): Bash, BashOutput, TaskOutput keep the tail, other tools keep the head; `total_lines` and `clip` (`head` or `tail`) say how long the original was and which end is left. Characters count as bytes (Vietnamese and CJK can reach about 24 KB of UTF-8).
+- **`Read`**: the content has no line numbers, with `from_line`, `lines`, `total` (and `image` when an image is read). Grep and Glob have `files`, `matches`; WebFetch has `http_status`, `bytes`, `url`; WebSearch has `sources` (at most 8 `{title, url}`); `truncated` when the tool cuts its own answer.
+- **Bash**: `interrupted`, `timed_out_ms`, `background_id`, `exit_note` (Claude) or `exit_code` (Codex).
+- **Codex**: the `tool_use` of `command_execution`, `web_search`, `file_change` and MCP calls carries `input` (command, query, path, arguments) like Claude's; a finished `web_search` and `file_change` also have a `tool_result` line with `duration_ms`, so that `Lines` prints their line instead of treating them as stopped.
+- **The result of `Agent`** carries the subagent's figures: `tool_uses`, `total_tokens`, `duration_ms`, `model`, and `requests` (the number of separate model calls) with `context_tokens` (the prompt of the last call), counted by the server.
+- **`diff`** is compact: `file`, `add`, `del`, `create` and the `call` of the edit command; no `originalFile` or `content` any more; at most 200 lines or 16 KB. Each string in a `tool_use`'s `input` is at most 8 KB.
+- **Thinking**: a live delta (`input.thinking`) and then one kept `text` line (at most 8 KB, with the time `duration_ms`), `redacted` when the provider hides it. A chat app (`Lines`) never sees thinking; `/search` and `uilog.search()` skip it.
+- **The `task` line** (progress of a subagent or a background shell): the model's `summary` if there is one (preferred over `description`), `status`, `last_tool`, the figures as above; `task_type` is on every line of a task (the server remembers them from `task_started`, so the web recognizes a `local_bash` background shell on any line); `task_updated` (killed, paused) also becomes a `task` line, because it names only the task.
+- **`input.view`**: Claude's Bash result and Codex's `command_execution` carry a `view` that `viewOf` (`src/repo/widgets.ts`) reads from **all** of the output before it is cut, so that the Bash block says `312 tests passed` even when only 40 lines are kept.
+- **A chat app gets no blocks:** `Lines` prints each tool call as one line when it finishes (sign, target, the main number, time; see [chat-apps.md](chat-apps.md)), and never prints the content of a `tool_result`; only `summarize` (the `tool_use` text when the input has no familiar field) still cuts at `SNIPPET` (400 characters, `brains/brain.ts`).
 
-## Bộ nhớ của agent
+## Agent memory
 
-(2026-11-17, `home.memoryDir`, `ClaudeBrain`), như memory xem và sửa được của OpenMausBot:
+(2026-11-17, `home.memoryDir`, `ClaudeBrain`), like OpenMausBot's memory that can be viewed and edited:
 
-- Dùng auto memory của Claude Code: agent tự ghi điều học được (người sửa sai, ý thích của người, điều về project mà code không nói), mỗi session đọc lại `MEMORY.md` (200 dòng đầu) và các file chủ đề.
-- Harness chỉ định thư mục qua `--settings` (`autoMemoryDirectory`): `<home>/projects/<slug>/memory/`, chung cho mọi agent chạy như Claude Code trong repo đó. Router và agent inbox (`claude_code=False`) không có bộ nhớ; role không có Write (reviewer) chỉ đọc.
-- Ghi chú là của lượt chủ (2026-12-03): lượt của member và guest (`read_root`) chạy với `autoMemoryEnabled: false`, không đọc cũng không ghi (ghi chú nói về project và về chính chủ, và mọi session sau đọc lại nó). Chat của chủ đã đọc web thì vẫn đọc ghi chú nhưng không ghi thêm được.
-- Web UI: nút sách ở thanh trên cùng liệt kê file (mô tả lấy từ frontmatter), sửa, xoá (`GET /api/memory`, `PUT` và `DELETE /api/memory/<file>.md`, tên file không có đường dẫn).
-- VS Code: `/memory` trả link tới từng file (bấm là mở trong editor, sửa rồi lưu), `/memory rm <file>` xoá một file. Agent trong Agent mode không có Write built-in nên ghi bộ nhớ bằng `create_file` của VS Code: thư mục bộ nhớ nằm ngoài workspace nên VS Code hỏi "Allow edits to sensitive files?" trước khi ghi (đo 2026-11-17, haiku chỉ có tool editor: hai lần `create_file` vào đúng thư mục bộ nhớ).
-- Server công ty: thư mục bộ nhớ nằm trên server; `/memory` chỉ chỗ web UI (đồ thị thì `/memory` trả tổng quan, vì graph cũng nằm trên server).
-- Đã chạy thật (2026-11-17, haiku): "nhớ là luôn trả lời tiếng Việt" → `MEMORY.md` và `response-language-vietnamese.md` trong đúng thư mục đó.
+- It uses Claude Code's auto memory: the agent writes down what it learns itself (a human's corrections, a human's preferences, things about the project that the code does not say), and each session reads `MEMORY.md` again (the first 200 lines) and the topic files.
+- The harness sets the folder through `--settings` (`autoMemoryDirectory`): `<home>/projects/<slug>/memory/`, shared by every agent that runs as Claude Code in that repo. The router and the inbox agent (`claude_code=False`) have no memory; a role without Write (the reviewer) only reads.
+- Notes belong to the owner's turns (2026-12-03): the turns of a member and a guest (`read_root`) run with `autoMemoryEnabled: false`, neither reading nor writing (a note is about the project and about the owner, and every later session reads it again). An owner's chat that has read the web still reads notes but cannot write more.
+- Web UI: the book button in the top bar lists the files (the description comes from the frontmatter), edits, deletes (`GET /api/memory`, `PUT` and `DELETE /api/memory/<file>.md`, the file name has no path).
+- VS Code: `/memory` returns a link to each file (click to open it in the editor, edit and save), `/memory rm <file>` deletes one file. An agent in Agent mode has no built-in Write, so it writes memory with VS Code's `create_file`: the memory folder is outside the workspace, so VS Code asks "Allow edits to sensitive files?" before writing (measured 2026-11-17, haiku with only the editor's tools: two `create_file` calls into exactly the memory folder).
+- Company server: the memory folder is on the server; `/memory` points to the web UI (for the graph, `/memory` returns an overview, because the graph is on the server too).
+- Run for real (2026-11-17, haiku): "remember to always answer in Vietnamese" (typed in Vietnamese) → `MEMORY.md` and `response-language-vietnamese.md` in exactly that folder.
 
-### Đồ thị bộ nhớ (`memory/index.ts`, `memory/`)
+### Memory graph (`memory/index.ts`, `memory/`)
 
-(2026-11-20, giai đoạn 1 và 2: nối vào orchestrator và lobby, rồi dọn dẹp và routine)
+(2026-11-20, phases 1 and 2: connected to the orchestrator and the lobby, then clean-up and routines)
 
-- **Hai kho:** auto memory của Claude Code (file `.md`, về người và cách làm việc, giữ nguyên ở trên) và đồ thị `Memory` trong `<project>/memory.db` (fact về feature, file, chủ đề: `project`, `reference`, `decision`). Memory đọc thêm các file auto memory làm thực thể `note` (chỉ đọc).
-- **Các phần (2026-11-22):** `memory/index.ts` chỉ là điểm vào: `Memory` nối các phần trong `src/memory/` trên một `Store` (một file SQLite, `tx` lồng nhau được) rồi đưa ra bốn phần cho người gọi, không có method chuyển tiếp: `memory.harness` (`HarnessMemory`: `feature`, `planned`, `changed`, `decided`, `settle`, `pendingText`, `dropFeature`, `steered`, `skillSaved`, cho orchestrator, lobby và `/retro`), `memory.agents` (`AgentMemory`: `recall`, `remember`, `forget`, `briefFiles`, `briefRequest`), `memory.human` (`HumanMemory`: `overview`, `show`, `facts`, `forget`, `keep`, `rm`, `waiting`, `vault`, cho `/memory` và web UI) và `memory.cleanup` (`MemoryCleanUp`: `lint`, `context`, `propose`, `apply`, cho routine). Lõi dùng chung nằm trong `memory/`: `model.ts` (`Who`, `Outcome`, kiểu của các hàng, hằng và chữ agent đọc), `store.ts`, `entities.ts` (tên → thực thể, liên kết, chỉ mục tìm kiếm, hash file), `notes.ts` (đồng bộ auto memory), `facts.ts` (`Facts.add` là nơi duy nhất INSERT một fact; đóng, retire, erase). Fact có cột `verdict` (`approved`/`rejected`, thêm lúc mở và điền một lần cho fact cũ): quyết định được xếp theo nó, không đọc chữ ": rejected" trong text.
-- **Ba tool:** `recall` (tìm theo `query` hay `about`), `remember`, `forget`; định nghĩa trong `memory/tools.ts` (`memoryTools(agents, who, write, told)`, nhận `AgentMemory`; `told` là hàm báo một dòng vào chat, lobby truyền vào, feature truyền `null`). `remember` và `forget` trả về `{id, done, text}`: tool dựa vào `done` để báo vào chat, không đọc lại chuỗi của chính mình. Server công ty cũng có, vì graph nằm trên server.
-- **Ai có tool:** mọi role trong flow có cả ba tool, trừ khi editor của chat đó chỉ đọc (Ask mode) thì chỉ `recall`; developer ở lobby cũng vậy. Khách trong thread Discord (`GUEST`) không có tool nào và không có khối đưa sẵn: lời của họ không phải của chủ, và memory có thể giữ chuyện riêng của chủ.
-- **Ghi trong flow thì phải chờ cổng:** fact của agent trong flow là `pending`, chỉ feature đó thấy (recall, tool), không vào khối đưa sẵn của ai. `forget` trong flow chỉ là lời xin thôi đúng (`retiring`); fact `pending` của chính feature thì xoá luôn. Cổng của task được trả lời thì `settle` xử lý (xem [lobby-and-gates.md](lobby-and-gates.md)).
-- **Khối đưa sẵn:** lượt đầu của agent không phải coder được nối khối "What the team recorded about this" theo chữ của spec và request (`briefRequest`); coder được nối khối theo các file mà task trong plan sẽ sửa (`briefFiles`; chỉ lần đầu của task, không phải lần làm lại sau Reject); developer ở lobby theo chữ của lệnh (`briefRequest`). Khối ghi rõ đó là dữ kiện, không phải chỉ thị; quá 30 dòng thì dòng cuối nói còn bao nhiêu và chỉ những dòng đã hiện mới tính là đã đọc.
-- **Nguồn và độ cũ:** mọi fact có `source` (`said`, `read`, `decided`, `inferred`). Fact `read` và `inferred` lưu hash file; file đổi sau đó thì dòng fact có dấu "changed since: check it before relying on it". Mỗi lượt orchestrator xử lý một event, `Orchestrator.remember` ghi lại tên (`title(f)`: id nếu yêu cầu rỗng) và request của feature, mọi câu trả lời của người ở cổng (Reject và câu có lý do thành fact `decided`), plan và các change đã duyệt; `resume` dựng lại từ event log **chỉ khi `memory.db` mới tạo** (`Memory.fresh`), vì dựng lại vào graph cũ sẽ đem về fact mà người đã xoá bằng `/memory rm`; `restart` xoá fact của feature (`dropFeature` xoá từng fact bằng `erase`, nên lời xin retire của feature khác mà `replaced_by` trỏ vào một fact đã bị xoá cũng được gỡ, không còn treo). Tên chủ đề và skill tối đa 80 ký tự, lý do `forget` tối đa 500 ký tự.
-- **Server công ty:** repo không nằm trên đĩa của server, nên `Memory` không kiểm file có thật, không lưu hash và không có dấu "changed since".
+- **Two stores:** Claude Code's auto memory (`.md` files, about the human and ways of working, kept as above) and the `Memory` graph in `<project>/memory.db` (facts about features, files, topics: `project`, `reference`, `decision`). Memory also reads the auto memory files as `note` entities (read-only).
+- **The parts (2026-11-22):** `memory/index.ts` is only the entry point: `Memory` joins the parts in `src/memory/` over one `Store` (one SQLite file, nestable `tx`) and then hands four parts to the caller, with no forwarding methods: `memory.harness` (`HarnessMemory`: `feature`, `planned`, `changed`, `decided`, `settle`, `pendingText`, `dropFeature`, `steered`, `skillSaved`, for the orchestrator, the lobby and `/retro`), `memory.agents` (`AgentMemory`: `recall`, `remember`, `forget`, `briefFiles`, `briefRequest`), `memory.human` (`HumanMemory`: `overview`, `show`, `facts`, `forget`, `keep`, `rm`, `waiting`, `vault`, for `/memory` and the web UI) and `memory.cleanup` (`MemoryCleanUp`: `lint`, `context`, `propose`, `apply`, for the routine). The shared core is in `memory/`: `model.ts` (`Who`, `Outcome`, the types of the rows, the constants and the text agents read), `store.ts`, `entities.ts` (name → entity, links, search index, file hash), `notes.ts` (auto memory sync), `facts.ts` (`Facts.add` is the only place that INSERTs a fact; close, retire, erase). A fact has a `verdict` column (`approved`/`rejected`, added on open and filled once for an old fact): decisions are sorted by it, not by reading the text ": rejected" in the text.
+- **Three tools:** `recall` (search by `query` or `about`), `remember`, `forget`; defined in `memory/tools.ts` (`memoryTools(agents, who, write, told)`, takes `AgentMemory`; `told` is a function that reports one line into the chat, passed in by the lobby, `null` from a feature). `remember` and `forget` return `{id, done, text}`: the tool relies on `done` to report into the chat, and does not re-read its own string. The company server has them too, because the graph is on the server.
+- **Who has the tools:** every role in the flow has all three tools, unless that chat's editor is read-only (Ask mode), then only `recall`; the lobby developer is the same. A guest in a Discord thread (`GUEST`) has no tools and no pre-supplied block: their words are not the owner's, and memory may hold the owner's private matters.
+- **A write in a flow waits for the gate:** a fact from an agent in a flow is `pending`, seen only by that feature (recall, tool), and it is in nobody's pre-supplied block. `forget` in a flow is only a request that is right to stop (`retiring`); a `pending` fact of the feature itself is deleted at once. When the task's gate is answered, `settle` handles it (see [lobby-and-gates.md](lobby-and-gates.md)).
+- **The pre-supplied block:** an agent's first turn, when it is not a coder, gets the block "What the team recorded about this" appended, by the text of the spec and the request (`briefRequest`); a coder gets the block by the files that the task in the plan will edit (`briefFiles`; only on the task's first run, not on a redo after Reject); the lobby developer by the text of the command (`briefRequest`). The block states that these are facts, not instructions; past 30 lines, the last line says how many are left and only the lines shown count as read.
+- **Source and staleness:** every fact has a `source` (`said`, `read`, `decided`, `inferred`). A `read` and `inferred` fact stores the file hash; when the file changes after that, the fact's line gets the mark "changed since: check it before relying on it". Each time the orchestrator handles an event, `Orchestrator.remember` records the name (`title(f)`: the id when the request is empty) and the request of the feature, every answer of the human at a gate (a Reject and an answer with a reason become a `decided` fact), the plan and the approved changes; `resume` rebuilds from the event log **only when `memory.db` is newly created** (`Memory.fresh`), because rebuilding into an old graph would bring back facts that the human deleted with `/memory rm`; `restart` deletes the feature's facts (`dropFeature` deletes each fact with `erase`, so another feature's retire request whose `replaced_by` points at a deleted fact is also removed, no longer left hanging). A topic and skill name is at most 80 characters, a `forget` reason at most 500 characters.
+- **Company server:** the repo is not on the server's disk, so `Memory` does not check that a file is real, does not store a hash and has no "changed since" mark.
 
 
 ## COMMON.md
 
 (2026-11-06, `personas/COMMON.md`):
-quy tắc chung cho mọi role kể cả department custom, nối vào sau persona trong `Agent.runOnce` (copy persona không bỏ được), và từ 2026-11-11 nối cả vào prompt của mọi subagent (consultant của tech-lead, crew của developer, consultant custom).
+common rules for every role including custom departments, appended after the persona in `Agent.runOnce` (a copy of the persona cannot drop it), and since 2026-11-11 appended to the prompt of every subagent too (the tech-lead's consultant, the developer's crew, a custom consultant).
 
-Gồm 2 dòng chính sách Anthropic AUP:
+It has 2 lines of Anthropic AUP policy:
 
-- tự nhận là AI;
-- không quyết/đề xuất về một cá nhân (lương, nghỉ, sức khoẻ, pháp lý, tài chính) - nêu quy định chung rồi chuyển người quyết.
+- say it is an AI;
+- do not decide or recommend about an individual (pay, leave, health, legal, financial) - state the general rule, then hand it to a human to decide.
 
 ## Router
 
-(2026-11-10, `agents.RouterAgent`, `lobby.route`; thay conversationalist):
-input đi vào router trước, router không phải thành viên đội và không nói gì.
+(2026-11-10, `agents.RouterAgent`, `lobby.route`; replaces the conversationalist):
+input goes into the router first, the router is not a team member and says nothing.
 
-- 1 call haiku 5.5 low, không tool, **stateless** (`Agent.stateless`: không resume, không lưu session), persona `personas/router/` hoặc bản copy trong roster (`Roster.persona(Role.ROUTER)`, lobby truyền vào `RouterAgent` qua `name`/`prompt`; luật định tuyến và schema do harness nối sau persona, bản copy không đổi được) → JSON `{department, model, effort, flow, feature_id, approved, reason}`.
-- Tên phòng ban lạ → IT.
-- Router lỗi → vẫn chuyển đi, IT + `DEFAULT_MODEL`/`DEFAULT_EFFORT`.
-- Router chạy với mọi tin có chữ (2026-11-11: bỏ đường tắt "không có gì để quyết", vì router còn quyết flow).
-- Tin chỉ có ảnh (không chữ) không qua router: đi thẳng tới IT, model và effort mặc định (hoặc cái người đã chọn), vì không có gì để route; model không bao giờ nhận khối text rỗng (2026-11-24).
-- Transcript chỉ thấy `▶ you <tin>` rồi tới agent đích; UI chỉ nhận `rate_limit` của router (thanh quota).
-- Model: `/settings software-engineer` > composer chọn tay > router > default; model của router: `/settings router` > haiku/low.
-- Test chạy với `LUXEBOTS_HOME` tạm (`tests/support/setup.ts`), không đọc `.luxebots/agents` thật.
+- 1 call haiku 5.5 low, no tool, **stateless** (`Agent.stateless`: no resume, no session saved), persona `personas/router/` or a copy in the roster (`Roster.persona(Role.ROUTER)`, the lobby passes it into `RouterAgent` through `name`/`prompt`; the routing rules and schema are appended by the harness after the persona, a copy cannot change them) → JSON `{department, model, effort, flow, feature_id, approved, reason}`.
+- An unknown department name → IT.
+- Router fails → it still passes on, IT + `DEFAULT_MODEL`/`DEFAULT_EFFORT`.
+- The router runs for every message that has text (2026-11-11: the "nothing to decide" shortcut was dropped, because the router also decides the flow).
+- A message with only an image (no text) does not go through the router: it goes straight to IT, with the default model and effort (or what the human chose), because there is nothing to route; the model never receives an empty text block (2026-11-24).
+- The transcript shows only `▶ you <message>` and then the target agent; the UI receives only the router's `rate_limit` (the quota bar).
+- Model: `/settings software-engineer` > the composer's manual pick > router > default; the router's model: `/settings router` > haiku/low.
+- Tests run with a temporary `LUXEBOTS_HOME` (`tests/support/setup.ts`), and do not read the real `.luxebots/agents`.
 
 ## Persona = file
 
-(`src/agents/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 role kể cả router, cộng `developer/`, `review/`, `test/`):
-rules của kind nằm trong BEHAVIOR.md, code chỉ append fact (tool per role, danh sách phòng ban) + `NARRATE`.
-`/agents copy <role>` chép 1:1 sang `.luxebots/agents/<role>/` (+ `agent.json {"role"}`) → override sống ngay; không copy thì default y nguyên. `<role>` phải là một role trong danh sách (`business-analyst`, …, `router`, `tech-lead`): tên rỗng hay tên thư mục persona không phải role (`developer`, `review`, …) bị từ chối kèm danh sách. `agent.json` hỏng (JSON sai, role lạ, `tools` không phải danh sách tên) thì bỏ thư mục đó, các thư mục khác vẫn nạp, và `/agents` ghi `<tên>: skipped, <lý do>`: một dấu phẩy sai không còn làm dừng mọi lượt agent hay việc định tuyến của lobby.
-Prompt lập plan của tech-lead liệt kê role coder bằng tên thường (`Coder roles: ai-engineer, software-engineer, ui-engineer.`).
-Phòng ban custom (`agent.json {"department"}`) chạy bằng `DepartmentAgent`: chữ tự do, công cụ đọc cùng `Agent`, 40 lượt, $2, không có consultant; không dùng chung kind với tech-lead, nên đổi giới hạn của planner không đổi phòng ban. Session của nó (và của bàn thư của inbox) nằm trong chat dùng nó, khoá `<chat>:department:<tên>`, không phải dưới role tech-lead; `/new`, `/clear`, `/compact` của chat chạm tới nó. `Agent.run` trả `{output, cost, usage}`; trạng thái của lượt chạy không nằm lại trên agent, và các trường chỉ dùng để chuyển vào request (`cacheTtl`, `beforeWrite`, `subagents`, …) là `private`.
+(`src/agents/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 roles including the router, plus `developer/`, `review/`, `test/`):
+the kind's rules are in BEHAVIOR.md, the code only appends facts (tools per role, the list of departments) + `NARRATE`.
+`/agents copy <role>` copies 1:1 into `.luxebots/agents/<role>/` (+ `agent.json {"role"}`) → the override is live at once; without a copy the default stays exactly as it is. `<role>` must be a role in the list (`business-analyst`, …, `router`, `tech-lead`): an empty name or the name of a persona folder that is not a role (`developer`, `review`, …) is refused with the list. A broken `agent.json` (bad JSON, unknown role, `tools` that is not a list of names) makes that folder skipped, the other folders still load, and `/agents` writes `<name>: skipped, <reason>`: one wrong comma no longer stops every agent turn or the lobby's routing.
+The tech-lead's planning prompt lists the coder roles by lowercase name (`Coder roles: ai-engineer, software-engineer, ui-engineer.`).
+A custom department (`agent.json {"department"}`) runs with `DepartmentAgent`: free text, the same read tools as `Agent`, 40 turns, $2, no consultant; it does not share a kind with the tech-lead, so changing the planner's limits does not change a department. Its session (and the inbox desk's) is in the chat that uses it, under the key `<chat>:department:<name>`, not under the tech-lead role; the chat's `/new`, `/clear`, `/compact` reach it. `Agent.run` returns `{output, cost, usage}`; the state of a run does not stay on the agent, and the fields used only to pass into the request (`cacheTtl`, `beforeWrite`, `subagents`, …) are `private`.
 
-## GĐ1 nâng chất lượng
+## Phase 1 quality upgrade
 
-(2026-11-11, báo cáo `docs/research/2026-11-11-harness-quality.md`):
+(2026-11-11, report `docs/research/2026-11-11-harness-quality.md`):
 
-1. **Chạy như Claude Code trong repo** (`BrainRequest.claude_code`, `ClaudeBrain.run`):
-   - system prompt = preset `claude_code` + `append` persona (giữ hướng dẫn tool/phạm vi/kiểm chứng của Claude Code và khối môi trường có OS, đo +2.760 token/lượt),
-   - `settingSources=["project"]` (CLAUDE.md, `.claude/rules`, hooks, agents, skills của repo; không đọc `~/.claude`),
-   - skill của repo (`.claude/skills/<name>/SKILL.md`, thêm tool `Skill` khi có; skill có sẵn của CLI ẩn vì có cái sửa settings),
+1. **Run like Claude Code in the repo** (`BrainRequest.claude_code`, `ClaudeBrain.run`):
+   - system prompt = the `claude_code` preset + `append` persona (keeps Claude Code's guidance on tools/scope/verification and the environment block with the OS, measured +2,760 tokens/turn),
+   - `settingSources=["project"]` (the repo's CLAUDE.md, `.claude/rules`, hooks, agents, skills; it does not read `~/.claude`),
+   - the repo's skills (`.claude/skills/<name>/SKILL.md`, the `Skill` tool is added when there are any; the CLI's built-in skills are hidden because some edit settings),
    - `includeGitInstructions: false`.
-   - Router giữ prompt riêng, không đọc repo (`claude_code: false`).
-   - Claude Code không đọc `AGENTS.md` khi đã có `CLAUDE.md`: repo dùng dòng `@AGENTS.md` trong `CLAUDE.md`.
-2. **Spec kiểm được** (`Spec`, `Criterion`, `Question`, `Verify`):
-   - tiêu chí Given/When/Then kèm `verify: read|run|human`, tối đa 3 câu hỏi có lựa chọn đề xuất;
-   - spec giả định lựa chọn đề xuất cho tới khi người chọn khác ở cổng spec (VS Code picker: mỗi câu hỏi là một mục, lựa chọn đề xuất được đánh dấu; web: nút lựa chọn trên phiếu),
-   - câu trả lời lưu vào `questions[i].answer` và tech-lead lập plan theo nó.
+   - The router keeps its own prompt and does not read the repo (`claude_code: false`).
+   - Claude Code does not read `AGENTS.md` when there is already a `CLAUDE.md`: the repo uses the line `@AGENTS.md` in `CLAUDE.md`.
+2. **A checkable spec** (`Spec`, `Criterion`, `Question`, `Verify`):
+   - Given/When/Then criteria with `verify: read|run|human`, at most 3 questions with a proposed choice;
+   - the spec assumes the proposed choice until the human picks another at the spec gate (VS Code picker: each question is an item, the proposed choice is marked; web: choice buttons on the slip),
+   - the answer is stored in `questions[i].answer` and the tech-lead plans by it.
 3. **Coder**:
-   - `Changeset.status = changed|no_change` (không cần đổi là kết quả hợp lệ),
-   - `files` do harness lấy từ lần gọi tool ghi thành công (`CoderAgent.run`: Edit/Write và tool VS Code, apply_patch),
-   - luật phạm vi kiểu Codex (sửa đúng gốc, không sửa bug không liên quan, chỉ sửa file của task).
-4. **Review theo rubric Codex** (`Finding`, `Report`, `Limits.block*`), **chặn vòng lặp**, **re-review khoanh vùng**, **coder chạy tuần tự trừ khi file không giao nhau**: xem `orchestrator.md` mục "Review" và "Plan và DAG".
+   - `Changeset.status = changed|no_change` (not needing a change is a valid result),
+   - `files` is taken by the harness from successful write tool calls (`CoderAgent.run`: Edit/Write and the VS Code tools, apply_patch),
+   - scope rules in the Codex style (fix the root, do not fix unrelated bugs, edit only the task's files).
+4. **Review by the Codex rubric** (`Finding`, `Report`, `Limits.block*`), **loop blocking**, **scoped re-review**, **coders run one after another unless their files do not overlap**: see `orchestrator.md`, section "Review" and "Plan and DAG".
 
-Chạy thật với haiku 2026-11-11 trên repo tạm:
+Run for real with haiku 2026-11-11 on a temporary repo:
 
-- "tìm và xoá code thừa" (đúng kịch bản feature `ee9430ce` từng HALTED sau 3 vòng, $0,09) → BA ghi ngay "không có gì để xoá", coder `no_change`, QA 0 finding, cổng done liệt kê việc chạy pytest cho người, $0,011;
-- "thêm farewell kèm test" → coder theo luật docstring trong `CLAUDE.md` của repo, QA 1 finding P2 thành ghi chú, $0,015.
+- "find and delete dead code" (exactly the scenario where feature `ee9430ce` once went HALTED after 3 rounds, $0.09) → the BA wrote at once "nothing to delete", the coder `no_change`, QA 0 findings, the done gate listed running pytest for the human, $0.011;
+- "add farewell with a test" → the coder followed the docstring rule in the repo's `CLAUDE.md`, QA 1 P2 finding became a note, $0.015.
