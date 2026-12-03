@@ -72,12 +72,24 @@ export class Rest {
     }
   }
 
-  /** The bytes at `url` (an attachment of the CDN, which wants no token). */
-  async download(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+  /** The bytes at `url` (an attachment of the CDN, which wants no token); reading stops, with an error, past `limit` bytes. */
+  async download(
+    url: string,
+    signal?: AbortSignal,
+    limit = Number.POSITIVE_INFINITY,
+  ): Promise<Uint8Array> {
     try {
       const res = await this.fetchFn(url, { signal: signal ?? AbortSignal.timeout(30_000) });
       if (!res.ok) throw new Error(res.statusText);
-      return new Uint8Array(await res.arrayBuffer());
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+        size += part.byteLength;
+        if (size > limit) throw new Error(`more than ${limit} bytes`);
+        parts.push(part);
+      }
+      const all = Buffer.concat(parts);
+      return new Uint8Array(all.buffer, all.byteOffset, all.length);
     } catch (e) {
       throw new OSError(`Discord file not downloaded: ${reason(e)}`);
     }

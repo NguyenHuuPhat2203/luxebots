@@ -4,6 +4,7 @@ import path from "node:path";
 import { IT } from "../../src/agents/roster.ts";
 import { FakeBrain } from "../../src/brains/brain.ts";
 import { InMemorySessionStore } from "../../src/brains/sessions.ts";
+import { Approvals } from "../../src/chat/approvals.ts";
 import { Changes } from "../../src/chat/changes.ts";
 import { Lobby } from "../../src/chat/lobby.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../../src/core/domain.ts";
@@ -121,10 +122,12 @@ export function chatEnv(toml = "") {
   const db = path.join(tmp, "events.db");
   const state = path.join(tmp, "state");
   const changes = new Changes(db, state, repo, human);
+  const approvals = new Approvals(human);
   const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
     ...lobbyDeps(),
     cwd: repo,
     changes,
+    approvals,
   });
   /** One developer turn that writes `files` (and `cost` USD), then waits for the work it set off. */
   const turn = async (files: Record<string, string>, cost = 0, text = "do it") => {
@@ -138,5 +141,5 @@ export function chatEnv(toml = "") {
     writeFileSync(path.join(repo, rel), text);
   };
   const read = (rel: string) => readFileSync(path.join(repo, rel), "utf-8");
-  return { repo, brain, human, orch, changes, lobby, turn, put, read, db, state };
+  return { repo, brain, human, orch, changes, approvals, lobby, turn, put, read, db, state };
 }

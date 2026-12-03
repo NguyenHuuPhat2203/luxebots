@@ -55,6 +55,8 @@ Sơ đồ và bảng trên là flow có sẵn cùng các lối tắt của nó. 
 
 Luồng một event: sơ đồ [event-loop](../diagrams/event-loop.html) (khoá theo feature, `step` trên bản sao, ghi log, rồi mới thực thi action).
 
+Repo chưa được tin (2026-12-03, xem "Tin repo" trong [harness-loop.md](harness-loop.md)): `checks.toml` không được đọc, nên feature chạy flow có sẵn với đủ cổng, không lệnh kiểm và không tự qua. `Orchestrator.decide` ghim lại hash của `checks.toml` (`Trust.pin`) khi người Approve cổng change của một task có sửa file đó: từ đó bản mới mới là bản được đọc. Cổng tự qua không ghim gì.
+
 ## Plan và DAG
 
 `TechLeadAgent.run` (role `tech-lead`, session riêng `(fid, tech-lead)`) trả `{"tasks": [{id, role, instruction, depends_on, files}]}`. `Plan.__post_init__` từ chối: id trùng, role ngoài `{ai-engineer, software-engineer, ui-engineer}`, dependency lạ, chu trình. Plan lỗi → `AgentError("invalid plan")` → `AGENT_FAILED` → `HALTED`, người xem log và yêu cầu lại.

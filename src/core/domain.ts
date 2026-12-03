@@ -191,11 +191,14 @@ export function asApproval(value: unknown): Approval | null {
   return APPROVALS.find((a) => a === value) ?? null;
 }
 
-/** What a built-in tool may do: read, write files, or `exec` (run a command, spawn a subagent). */
-export type Tier = "read" | "write" | "exec";
+/**
+ * What a tool may do: read, write files, `exec` (run a command, spawn a subagent), or `keep`
+ * something that outlives the turn and no change holds (a fact of the memory, a skill).
+ */
+export type Tier = "read" | "write" | "exec" | "keep";
 
 /** Tools that run commands or spawn subagents (KillBash is KillShell's older name). */
-const EXEC_TOOLS: ReadonlySet<string> = new Set([
+export const EXEC_TOOLS: ReadonlySet<string> = new Set([
   "Bash",
   "PowerShell",
   "KillShell",
@@ -216,7 +219,10 @@ export function tierOf(tool: string): Tier {
   return BUILTIN_WRITERS.has(tool) ? "write" : "read";
 }
 
-/** Whether `mode` asks a human before `tool` runs (`tier`: when its name does not tell). */
+/**
+ * Whether `mode` asks a human before `tool` runs (`tier`: when its name does not tell). No mode
+ * asks about what is kept: the handler has its own reason to (`BrainRequest.approval`).
+ */
 export function needsApproval(mode: Approval, tool: string, tier = tierOf(tool)): boolean {
   return tier === "exec" ? mode !== "yolo" : tier === "write" && mode === "always-ask";
 }
@@ -254,6 +260,12 @@ export interface BrainRequest {
    */
   readonly claude_code: boolean;
   /**
+   * The repo's own files may decide what runs: its CLAUDE.md and `.claude/` (settings, hooks,
+   * agents, skills) are loaded. False (a repo its human has not trusted): Claude Code's prompt
+   * still, nothing of the repo's, and an engine that cannot keep to that refuses the run.
+   */
+  readonly trusted: boolean;
+  /**
    * How long the conversation's prompt cache lives: "1h" or "5m"; null leaves it to
    * Claude Code (an hour on a subscription within its usage, five minutes otherwise).
    */
@@ -278,10 +290,17 @@ export interface BrainRequest {
    */
   readonly before_write: ((path: string) => string | null) | null;
   /**
-   * Reads stay inside this folder (absolute; a guest's turn: its repo): Claude Code's Read, Grep
-   * and Glob are denied a path outside it. null: they read anywhere.
+   * Reads stay inside this folder (absolute; a turn someone other than the owner asked for: its
+   * repo): Claude Code's Read, Grep and Glob are denied a path outside it, and the run neither
+   * reads nor writes the notes of Claude Code's auto memory. null: they read anywhere but
+   * luxebots's own state.
    */
   readonly read_root: string | null;
+  /**
+   * Around each web call of the run (Claude Code's WebSearch and WebFetch, a subagent's too):
+   * see `WebWatch`. null: none is watched.
+   */
+  readonly web: WebWatch | null;
   /**
    * Around each shell command of the developer (Claude Code's Bash, an editor's terminal), so
    * the files it changes are kept like a file tool's writes. null: no command is watched.
@@ -297,7 +316,9 @@ export interface BrainRequest {
    * asked: `can_use_tool` gets the tool and its input and answers null to let it run, or why
    * it may not. `tier` comes with a tool whose name does not tell it (a lent tool that writes a
    * file). Only a chat's developer is given a handler. Calls of a subagent pass: the spawn was
-   * asked.
+   * asked. Under `yolo` the handler still hears of each call that executes, and in every mode
+   * of each that keeps something (`HarnessTool.keeps`, tier `keep`): it lets them run at once
+   * unless it has a reason of its own to ask (its chat has read the web).
    */
   readonly approval: Approval;
   readonly can_use_tool:
@@ -320,6 +341,16 @@ export interface ShellWatch {
   after(id: string, over?: boolean): Promise<void>;
 }
 
+/**
+ * Called around a web call of a run: `before` when it is about to run -> null lets it run, a
+ * text refuses it and is what the model reads (it may wait for a human first); `after` with
+ * the text it returned (a search's results, a page).
+ */
+export interface WebWatch {
+  before(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string | null>;
+  after(tool: string, result: string): void;
+}
+
 export function newBrainRequest(
   init: Pick<BrainRequest, "system_prompt" | "instruction" | "cwd"> & Partial<BrainRequest>,
 ): BrainRequest {
@@ -337,11 +368,13 @@ export function newBrainRequest(
     functions: [],
     images: [],
     claude_code: true,
+    trusted: true,
     cache_ttl: null,
     steers: null,
     on_delivered: null,
     before_write: null,
     read_root: null,
+    web: null,
     watch_shell: null,
     before_stop: null,
     approval: "yolo",
@@ -380,6 +413,8 @@ export function newSubagent(
  * handler does not run); null: it writes no file.
  * `shell`: a call runs a shell command (true: in the background), watched by the request's
  * `watch_shell`; null: it runs none.
+ * `keeps`: a call keeps something that outlives the turn (a fact, a skill): the request's
+ * `can_use_tool` hears of it first, as tier `keep`, and its text is the call's error.
  * `schema` is a JSON Schema.
  */
 export interface HarnessTool {
@@ -390,12 +425,13 @@ export interface HarnessTool {
   readonly read_only: boolean;
   readonly writes: ((input: Record<string, unknown>) => string | null) | null;
   readonly shell: ((input: Record<string, unknown>) => boolean) | null;
+  readonly keeps: boolean;
 }
 
 export function newHarnessTool(
   init: Pick<HarnessTool, "name" | "description" | "schema" | "handler"> & Partial<HarnessTool>,
 ): HarnessTool {
-  return { read_only: false, writes: null, shell: null, ...init };
+  return { read_only: false, writes: null, shell: null, keeps: false, ...init };
 }
 
 /**

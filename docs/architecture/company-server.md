@@ -29,6 +29,7 @@ Bản cá nhân `luxebots` không đổi hành vi.
    - "đọc `CLAUDE.md` trước khi sửa".
 5. **Lệnh admin** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/status`, `/settings`, `/agents` chỉ người có `--admin`. Quyền của từng khu Settings suy ra từ đó (khu có lệnh trong `ADMIN` thì 403 với người khác), không khai lần hai.
 6. Nút duyệt cổng trên web giữ feature ở tool của chat VS Code đã mở nó (server không có built-in để lùi về).
+7. Các rào của bản cá nhân (2026-12-03) ở đây: project luôn được tin (`Trust` không có file: repo nằm ở máy người dùng, server không đọc `CLAUDE.md` hay `checks.toml` nào), nên `/trust` không đổi gì; luật `Host` chỉ áp cho bản cá nhân, server công ty đứng sau reverse proxy với tên riêng và mọi route cần khoá; home vẫn được niêm (`sealHome`) lúc `serve` khởi động.
 
 Probe `last_request.json` tắt ở chế độ server.
 

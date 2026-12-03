@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { GUILD_MESSAGES, MESSAGE_CONTENT } from "../src/integrations/discord.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { sleep } from "../src/std/aio.ts";
+import { type Handle, sleep, spawn } from "../src/std/aio.ts";
 import { OSError } from "../src/std/compat.ts";
 import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/chat_apps/discord_chat.ts";
@@ -49,6 +49,7 @@ const result = (session_id: string, text: string, structured?: Json) =>
 class FakeRest implements RestApi {
   calls: [string, string, Json][] = [];
   downloads: string[] = [];
+  limits: (number | undefined)[] = []; // what each download was allowed to read
   token = "";
   n = 0;
   dmId = "dm9"; // the channel `POST /users/@me/channels` opens
@@ -56,6 +57,7 @@ class FakeRest implements RestApi {
   threads = new Map<string, { owner_id: string; parent_id: string }>(); // threads Discord knows of
   noApp = false; // `GET /applications/@me` fails
   failPosts = false; // every message call fails
+  failChannel = false; // every `GET /channels/<id>` fails
 
   /** A client for `token`: a new object over the same record, as `new Rest(token)` is. */
   make = (token: string): FakeRest => {
@@ -71,6 +73,9 @@ class FakeRest implements RestApi {
       throw new OSError("Discord answered 401 401: Unauthorized");
     }
     this.calls.push([method, path, body]);
+    if (this.failChannel && method === "GET" && path.startsWith("/channels/")) {
+      throw new OSError("Discord answered 403 Missing Access");
+    }
     if (path === "/users/@me") return { id: BOT, username: "crewbot" };
     if (method === "GET" && path.startsWith("/channels/")) {
       const id = path.split("/")[2];
@@ -86,8 +91,9 @@ class FakeRest implements RestApi {
     return { id: `m${++this.n}` };
   }
 
-  async download(url: string): Promise<Uint8Array> {
+  async download(url: string, _signal?: AbortSignal, limit?: number): Promise<Uint8Array> {
     this.downloads.push(url);
+    this.limits.push(limit);
     return new Uint8Array([1, 2, 3]);
   }
 
@@ -156,10 +162,11 @@ function bridge(
   p: Project,
   allow: string[],
   clock?: () => number,
+  owner: string | null = allow.includes(ME) ? ME : null,
 ): [DiscordProbe, FakeRest, FakeGateway] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "discord.json"), JSON.stringify({ token: "t0k3n", allow }));
+  writeFileSync(path.join(home, "discord.json"), JSON.stringify({ token: "t0k3n", allow, owner }));
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
@@ -370,7 +377,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_on
     ["Edit", "Write", "Bash", "WebSearch", "WebFetch"].every((t) => dev.tools.includes(t)),
     dev.tools.join(),
   );
-  assert.equal(dev.read_root, null);
+  assert.equal(dev.read_root, dev.cwd); // a member reads only inside the repo too (lobby: `confined: seat !== null`)
 
   // in the work thread a stranger is not heard, even without a mention
   await dc.event("MESSAGE_CREATE", said(rest.threadId, "999", "do this instead"));
@@ -1076,4 +1083,225 @@ test("test_the_answered_keys_are_the_last_two_hundred", () => {
   const [dc] = bridge(dir, repoProject(dir, new FakeBrain()), [ME]);
   for (let i = 0; i < 250; i++) dc.markAnswered(`k${i}`);
   assert.equal(dc.remembered(), 200);
+});
+
+const MEMBER = "999000";
+const OWNER_ONLY = "only the owner of this bot answers this, in the web UI";
+const text = (rest: FakeRest): string =>
+  rest
+    .posts()
+    .map((m) => m.content as string)
+    .join("\n");
+
+/** `say` of the lobby answered with `turns`, one for each call; the seats it was asked with. */
+function lending(p: Project, turns: Handle<void>[]): { seats: unknown[]; asked: () => number } {
+  const seats: unknown[] = [];
+  mock.method(p.lobby, "say", (_text: string, opts?: { seat?: string }) => {
+    seats.push(opts?.seat ?? null);
+    return turns.shift() ?? spawn(async () => {});
+  });
+  return { seats, asked: () => seats.length };
+}
+
+test("test_a_member_dm_is_a_members_and_takes_only_stop", async (t) => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  const long = spawn((signal) => sleep(60_000, signal));
+  t.after(() => long.abort());
+  const { seats } = lending(p, [spawn(async () => {}), spawn(async () => {}), long]);
+  const [dc, rest] = bridge(tmpDir(), p, [ME, MEMBER]);
+  const theirs = { channel_id: "dm-m" };
+  await dc.event("MESSAGE_CREATE", dm(MEMBER, "add a button", theirs));
+  await dc.event("MESSAGE_CREATE", dm(ME, "and a link"));
+  assert.deepEqual(seats, ["member", null]);
+
+  await dc.event("MESSAGE_CREATE", dm(MEMBER, "/settings", theirs));
+  await dc.event("MESSAGE_CREATE", dm(MEMBER, "/start", theirs));
+  await dc.event("MESSAGE_CREATE", dm(ME, "/settings"));
+  await settle(dc);
+  const all = text(rest);
+  assert.equal(all.split("commands are for the owner of this bot").length - 1, 2);
+  assert.equal(all.split("ran /").length - 1, 1); // the owner's alone
+
+  await dc.event("MESSAGE_CREATE", dm(MEMBER, "keep going", theirs));
+  const running = dc.peek("discord:dm-m")?.turn;
+  await dc.event("MESSAGE_CREATE", dm(MEMBER, "/stop", theirs));
+  assert.ok(running?.signal.aborted);
+});
+
+test("test_only_the_owner_presses_a_slip_in_a_dm_a_member_is_told_so_and_the_slip_stays", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME, MEMBER]);
+  dc.startPumps();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const buttons = (
+    [...rest.posts()]
+      .reverse()
+      .find((b) => b.components?.[0]?.components?.[0]?.custom_id?.startsWith("a")) as Json
+  ).components[0].components;
+  const approve = buttons[0].custom_id as string;
+  const as = (user: string, extra: Json): Json => ({
+    id: "i1",
+    token: "tok",
+    channel_id: CHANNEL,
+    user: { id: user },
+    message: { id: "7", content: "slip" },
+    ...extra,
+  });
+  const refused = { type: 4, data: { content: OWNER_ONLY, flags: 64 } };
+
+  await dc.interact(as(MEMBER, { type: 3, data: { custom_id: approve } }));
+  assert.deepEqual(rest.answers().at(-1), refused);
+  const why = {
+    custom_id: `why${approve.slice(1)}`,
+    components: [{ components: [{ value: "x" }] }],
+  };
+  await dc.interact(as(MEMBER, { type: 5, data: why }));
+  assert.deepEqual(rest.answers().at(-1), refused);
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
+  await dc.interact(as(MEMBER, { type: 3, data: { custom_id: "stop" } })); // Stop stays with any allowed user
+  assert.deepEqual(rest.answers().at(-1), { type: 6, data: undefined });
+
+  await dc.interact(as(ME, { type: 3, data: { custom_id: approve } }));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+});
+
+test("test_a_report_goes_to_the_owners_dm_only_and_nowhere_without_an_owner", async () => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  const [dc, rest] = bridge(tmpDir(), p, [ME, MEMBER]);
+  dc.startPumps();
+  await p.channels.notify(INBOX_CHAT, "daily digest");
+  await settle(dc);
+  assert.deepEqual(rest.to("POST", "/users/@me/channels"), [{ recipient_id: ME }]);
+
+  const [none, quiet] = bridge(tmpDir(), p, [ME, MEMBER], undefined, null);
+  none.startPumps();
+  await p.channels.notify(INBOX_CHAT, "another digest");
+  await settle(none);
+  assert.equal(quiet.calls.length, 0);
+});
+
+const mentioned = (channel: string, user: string): Json =>
+  said(channel, user, `<@${BOT}> a question`, { mentions: [{ id: BOT }] });
+
+test("test_a_guest_has_one_thread_with_a_running_turn_and_three_guests_run_at_once", async (t) => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  const turns = [1, 2, 3].map(() => spawn((signal) => sleep(60_000, signal)));
+  t.after(() => {
+    for (const turn of turns) turn.abort();
+  });
+  const { asked } = lending(p, [...turns]);
+  const [dc, rest] = bridge(tmpDir(), p, []);
+  const ask = async (thread: string, user: string): Promise<string> => {
+    rest.threadId = thread;
+    const before = rest.posts().length;
+    await dc.event("MESSAGE_CREATE", mentioned("600", user));
+    return rest
+      .posts()
+      .slice(before)
+      .map((m) => m.content)
+      .join("|");
+  };
+
+  assert.equal(await ask("701", "g1"), ""); // a turn runs in 701
+  assert.equal(
+    await ask("702", "g1"),
+    "luxebots: one question at a time: wait for my answer in your other thread",
+  );
+  assert.equal(asked(), 1);
+  assert.equal(await ask("703", "g2"), "");
+  assert.equal(await ask("704", "g3"), "");
+  assert.equal(
+    await ask("705", "g4"),
+    "luxebots: busy with other questions: ask again in a minute",
+  );
+  assert.equal(asked(), 3);
+
+  // a message in the thread of its own running turn goes on
+  mock.method(p.lobby, "tell", () => true);
+  await dc.event("MESSAGE_CREATE", said("701", "g1", "and more"));
+  assert.equal(asked(), 3);
+  assert.equal(text(rest).split("one question at a time").length - 1, 1); // nothing more was said
+
+  // a turn that ended frees its guest and the slot
+  turns[0].abort();
+  await turns[0].promise.catch(() => {});
+  assert.equal(await ask("706", "g1"), "");
+});
+
+test("test_a_guest_has_twenty_messages_a_day_and_all_guests_two_hundred_then_a_new_day", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 3, 12) });
+  t.after(() => mock.timers.reset());
+  const p = repoProject(tmpDir(), new FakeBrain());
+  lending(p, []);
+  const [dc, rest] = bridge(tmpDir(), p, []);
+  rest.threads.set("777", { owner_id: BOT, parent_id: "600" });
+  const ask = (user: string) => dc.event("MESSAGE_CREATE", said("777", user, "hi"));
+  const told = () => rest.posts().filter((m) => m.content.includes("that is all for today")).length;
+
+  for (let i = 0; i < 20; i++) await ask("g0");
+  assert.equal(told(), 0);
+  await ask("g0");
+  assert.equal(told(), 1);
+  assert.equal(
+    rest.posts().at(-1)?.content,
+    "luxebots: that is all for today here; the owner of this bot can do more",
+  );
+  await ask("g0"); // once, then nothing
+  assert.equal(told(), 1);
+
+  for (let g = 1; g < 10; g++) for (let i = 0; i < 20; i++) await ask(`g${g}`); // 200 in all
+  assert.equal(told(), 1);
+  await ask("g10");
+  assert.equal(told(), 2);
+  await ask("g10");
+  assert.equal(told(), 2);
+
+  mock.timers.tick(24 * 60 * 60 * 1000); // the next UTC day
+  await ask("g0");
+  await ask("g10");
+  assert.equal(told(), 2);
+});
+
+const png = (url: string, size?: number): Json => ({ url, content_type: "image/png", size });
+
+test("test_an_image_over_five_megabytes_is_not_fetched_and_a_guest_message_carries_four", async () => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  lending(p, []);
+  const [dc, rest] = bridge(tmpDir(), p, [ME]);
+  const MAX = 5 * 1024 * 1024;
+  await dc.event(
+    "MESSAGE_CREATE",
+    dm(ME, "look", { attachments: [png("big", MAX + 1), png("fits", MAX), png("unsized")] }),
+  );
+  assert.deepEqual(rest.downloads, ["fits", "unsized"]);
+  assert.deepEqual(rest.limits, [MAX, MAX]); // what the download may read, whatever `size` said
+
+  rest.downloads.length = 0;
+  rest.threads.set("777", { owner_id: BOT, parent_id: "600" });
+  const six = ["a", "b", "c", "d", "e", "f"].map((u) => png(u, 10));
+  await dc.event("MESSAGE_CREATE", said("777", "g1", "look", { attachments: six }));
+  assert.deepEqual(rest.downloads, ["a", "b", "c", "d"]);
+});
+
+test("test_a_failed_channel_lookup_answers_nothing_and_is_asked_again_next_time", async () => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  lending(p, []);
+  const [dc, rest] = bridge(tmpDir(), p, [ME]);
+  assert.ok((await dc.command("channel add 700")).includes("700")); // a work channel's threads need a lookup
+  rest.failChannel = true;
+  await dc.event("MESSAGE_CREATE", mentioned("700", "g1"));
+  assert.equal(rest.to("POST", "/channels/700/messages/").length, 0); // no thread, no answer
+  assert.equal(rest.posts().length, 0);
+  assert.ok(dc.error.startsWith("event:"), dc.error);
+
+  rest.failChannel = false;
+  await dc.event("MESSAGE_CREATE", mentioned("700", "g1")); // asked again: g1 is not allowed in a work channel
+  assert.equal(rest.calls.filter(([m, p]) => m === "GET" && p === "/channels/700").length, 2);
+  assert.ok(text(rest).includes("only with the people the owner allowed"));
 });

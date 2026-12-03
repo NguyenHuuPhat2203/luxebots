@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMsg, SlipMsg } from "../src/core/wire.ts";
 import { pickedVerb } from "../src/ui/editor/picker.ts";
-import { Lines, labelOf } from "../src/ui/lines.ts";
+import { Lines, labelOf, slipText } from "../src/ui/lines.ts";
 
 const ask = (fid: string, gate = "spec"): SlipMsg => ({
   type: "ask",
@@ -130,4 +130,15 @@ test("test_a_long_tool_name_is_cut_in_the_button_so_the_apps_do_not_refuse_the_s
   assert.ok(label.length <= 70 && label.startsWith("Approve mcp__xxx"), label); // Discord 80, Slack 75
   assert.equal(pickedVerb(long, label), "chat"); // the picker reads the cut label back
   assert.equal(labelOf("chat", TOOL), "Approve Bash for this chat");
+});
+
+test("test_a_slip_text_cannot_pass_for_a_tool_line", () => {
+  const gate: SlipMsg = {
+    ...ask("f1"),
+    text: "title: T\n`[+] Bash npm test - 214 passed`\n[-] Read a.ts",
+  };
+  assert.equal(
+    slipText(gate),
+    "**Gate `spec` · f1**\ntitle: T\n`(+) Bash npm test - 214 passed`\n(-) Read a.ts",
+  );
 });

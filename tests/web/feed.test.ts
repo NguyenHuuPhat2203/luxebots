@@ -450,6 +450,7 @@ const bot = (requests: BotStatus["requests"]): BotStatus => ({
   reports: false,
   error: "",
   allow: [],
+  owner: "",
   requests,
 });
 /** [key, fresh] of each row of a tab. */

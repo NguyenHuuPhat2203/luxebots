@@ -3,7 +3,7 @@
  * id>`, a DM's id starts with `D`). What its user types is a turn, a steer of the developer at
  * work or a command; the chat's turns, the features it set off and their gate slips (Approve /
  * Reject buttons) come back, the unfinished tail of a running turn in a live message with a Stop
- * button. The inbox digest and the routines' reports go to every allowed user's DM.
+ * button. The inbox digest and the routines' reports go to the owner's DM only.
  * What does not depend on Slack is `ChatBridge`'s.
  *
  * Personal install only, DMs only (no channel, thread or mention). Everything comes over Socket
@@ -24,13 +24,14 @@ import {
   ChatBridge,
   type Choice,
   type Hub,
+  MAX_IMAGE_BYTES,
+  OWNER_ANSWERS,
   RESTART as RESTARTED,
   STALE,
   verbOf,
 } from "./chat_bridge.ts";
 
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Slack rate limits)
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** What the bridge needs of the Web API client (tests pass a fake). */
 export interface WebApi {
@@ -392,6 +393,10 @@ export class SlackChat extends ChatBridge<string> {
     const id = p.actions?.[0]?.action_id ?? "";
     const key = id.slice(1);
     const verb = key ? verbOf(id) : null;
+    if (verb !== null && !this.owns(user)) {
+      await this.ephemeral(channel, user, OWNER_ANSWERS); // the slip stays
+      return;
+    }
     if (id === "stop") {
       this.stop(this.prefix + channel);
     } else if (verb !== null && verb !== "reject") {
@@ -442,8 +447,9 @@ export class SlackChat extends ChatBridge<string> {
     if (!id.startsWith("why")) return undefined;
     const key = id.slice(3);
     const channel = p.view?.private_metadata ?? "";
-    if (!this.allowed(user)) {
-      this.now(async () => void (await this.ephemeral(channel, user, "not allowed")));
+    if (!(this.allowed(user) && this.owns(user))) {
+      const said = this.allowed(user) ? OWNER_ANSWERS : "not allowed";
+      this.now(async () => void (await this.ephemeral(channel, user, said)));
       return undefined;
     }
     const verdict = this.press(key);

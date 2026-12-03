@@ -4,6 +4,7 @@ import path from "node:path";
 import { IT } from "../../src/agents/roster.ts";
 import { FakeBrain } from "../../src/brains/brain.ts";
 import { type Approval, type BrainRequest, newBrainResult } from "../../src/core/domain.ts";
+import type { ToolData } from "../../src/core/wire.ts";
 import { sleep } from "../../src/std/aio.ts";
 import type { Project } from "../../src/ui/project.ts";
 import { personalApp, tmpDir } from "./helpers.ts";
@@ -103,4 +104,25 @@ export const waiting = (p: Project, kind: "tool" | "change"): [string, string][]
 /** Wait (two seconds at most) until `done` holds: a turn the lobby started on its own has no handle to wait on. */
 export async function until(done: () => boolean): Promise<void> {
   for (let i = 0; i < 100 && !done(); i++) await sleep(20);
+}
+
+/**
+ * From now on the slip that asks before a repo's checks run is approved, for the rest of its
+ * chat: for a test that asks before commands (`exec`, `always-ask`) and is not about the checks.
+ */
+export function checksAllowed(p: Project): void {
+  const q = p.channels.subscribe();
+  void (async () => {
+    for (;;) {
+      const m = await q.get();
+      if (m.type === "ask" && m.kind === "tool" && (m.data as ToolData).tool === "checks") {
+        p.lobby.answerSlip(m.channel, m.key, {
+          approved: true,
+          reason: "",
+          scope: "chat",
+          kit: null,
+        });
+      }
+    }
+  })();
 }

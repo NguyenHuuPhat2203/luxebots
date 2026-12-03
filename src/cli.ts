@@ -22,7 +22,7 @@ import type { Brain } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
 import { CodexBrain, WithCodex } from "./brains/codex.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
-import { home } from "./core/home.ts";
+import { home, sealHome } from "./core/home.ts";
 import { Users } from "./core/users.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
 import { timeout } from "./std/aio.ts";
@@ -356,6 +356,8 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
       return 1;
     }
     // nothing answers: this process is the server
+    const sealed = sealHome();
+    if (sealed) d.err.write(`luxebots chat: ${sealed}\n`);
     const app = d.build();
     try {
       own = { app, server: await bind(app, port, "chat") };
@@ -494,6 +496,8 @@ async function run(argv: string[]): Promise<number> {
     console.error(`luxebots: this home is already served by ${holder(live)}`);
     return 1;
   }
+  const sealed = sealHome();
+  if (sealed) console.error(`luxebots: ${sealed}`);
   const parts = realParts(cmd === "serve", users);
   const { app } = compose(parts);
   console.log(

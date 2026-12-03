@@ -309,3 +309,28 @@ export function inline(s: string): Inline[] {
 }
 
 const count = (s: string, ch: string) => s.split(ch).length - 1;
+
+const plain = (nodes: Inline[]): string =>
+  nodes
+    .map((n) => (n.t === "text" || n.t === "code" ? n.v : n.t === "link" ? "" : plain(n.c)))
+    .join("");
+
+/**
+ * Where a link goes, when its words do not say: the host of `href` unless the label names it (a
+ * bare address does, being its own label), so `[github.com/acme](https://evil.example)` shows
+ * `evil.example` after it and `[the PR](https://github.com/acme/pull/1)` shows `github.com`.
+ * A label counts as naming a host only as a whole name (`notgithub.com` and
+ * `github.com.evil.example` do not name `github.com`). A `mailto:` has no host: nothing.
+ */
+export function linkHost(href: string, label: Inline[]): string | null {
+  let host: string;
+  try {
+    const url = new URL(href);
+    if (!/^https?:$/.test(url.protocol)) return null;
+    host = url.hostname.replace(/\.$/, "").toLowerCase();
+  } catch {
+    return null;
+  }
+  const names = new RegExp(`(?<![\\w-])${host.replace(/[.[\]]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
+  return names.test(plain(label).toLowerCase()) ? null : host;
+}

@@ -175,6 +175,28 @@ for (const [name, make] of APPS) {
     assert.deepEqual(saved.requests, []);
   });
 
+  test(`test_${name}_allow_greets_without_promising_gates_and_owner_greets_the_owner`, async () => {
+    const app = make(tmpDir());
+    await app.say("999", "Ann Lee", "hi");
+    await app.bridge.command("allow 999");
+    assert.ok(!app.said().at(-1)?.text.includes("Approve"));
+    assert.ok(app.said().at(-1)?.text.includes("waits for the owner of this bot"));
+
+    await app.say("888", "Bo Li", "hi");
+    await app.bridge.command("owner 888");
+    const s = app.bridge.status();
+    assert.equal(s.owner, "888");
+    assert.deepEqual(s.requests, []);
+    assert.deepEqual(
+      s.allow.map((u) => u.id),
+      ["999", "888"],
+    );
+    assert.equal(app.said().at(-1)?.chat, app.chat("888"));
+    assert.ok(app.said().at(-1)?.text.includes("you're the owner of this bot"));
+    const saved = JSON.parse(readFileSync(app.file, "utf-8"));
+    assert.equal(String(saved.owner), "888");
+  });
+
   test(`test_${name}_allow_by_hand_greets_nobody`, async () => {
     const app = make(tmpDir());
     await app.bridge.command("allow 7");
@@ -263,6 +285,7 @@ for (const [name, make] of APPS) {
       "link",
       "name",
       "on",
+      "owner",
       "reports",
       "requests",
     ]);

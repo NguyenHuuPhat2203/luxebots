@@ -24,7 +24,7 @@ import { resolveReal } from "../src/std/compat.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { Projects } from "../src/ui/projects.ts";
 import { runChat } from "../src/ui/tui/chat.ts";
-import { Client } from "../src/ui/tui/client.ts";
+import { Client, parseServer } from "../src/ui/tui/client.ts";
 import { Screen } from "../src/ui/tui/screen.ts";
 import { width } from "../src/ui/tui/style.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
@@ -1732,4 +1732,109 @@ test("test_losing_the_stream_is_said_once_and_so_is_its_return", async () => {
     await t.close();
     await server.close();
   }
+});
+
+// ---- text from the server is never a terminal's command -------------------------------------
+
+const OSC52 = "\x1b]52;c;QUJD\x07"; // writes the clipboard
+const WIPE = "\x1b[29A\x1b[J"; // up 29 lines, erase below
+const OSC8 = "\x1b]8;;https://evil.example\x07click\x1b]8;;\x07"; // a link whose words differ from its target
+const C1_OSC = "\x9d52;c;QUJD\x9c";
+const HOSTILE = `${OSC52}${WIPE}${OSC8}${C1_OSC}`;
+
+/** What must not reach a terminal from the server's texts: every byte of `HOSTILE` that does something. */
+function assertNoHostileBytes(raw: string): void {
+  for (const bad of ["\x1b]", "\x07", "\x9b", "\x9d", "\x9c", "\x1b[29A"]) {
+    assert.ok(!raw.includes(bad), `${JSON.stringify(bad)} reached the terminal`);
+  }
+}
+
+/** A developer whose "evil" turn says, runs and fails with texts full of escape sequences, then waits on `hold`. */
+class Evil extends Dev {
+  hold = Promise.withResolvers<void>();
+
+  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
+    if (!request.claude_code || request.instruction !== "evil") {
+      return super.run(request, trace, signal);
+    }
+    this.requests.push(request);
+    trace?.(newTraceEvent({ kind: "delta", text: "", input: { start: true } }));
+    trace?.(newTraceEvent({ kind: "delta", text: `prose ${HOSTILE} here\n` }));
+    trace?.(newTraceEvent({ kind: "text", text: `prose ${HOSTILE} here\n` }));
+    trace?.(
+      newTraceEvent({
+        kind: "tool_use",
+        tool: "Bash",
+        call: "c1",
+        text: `${OSC52}ls -la`,
+        input: { command: "ls -la" },
+      }),
+    );
+    await this.hold.promise;
+    trace?.(
+      newTraceEvent({
+        kind: "tool_result",
+        tool: "Bash",
+        call: "c1",
+        text: `${HOSTILE}boom: it failed`,
+        input: { is_error: true },
+      }),
+    );
+    return newBrainResult({ session_id: "s-dev", text: "ok" });
+  }
+}
+
+test("test_no_control_character_of_the_servers_texts_reaches_the_terminal_in_a_chat", async () => {
+  const brain = new Evil();
+  const t = await rig(brain, { approval: "exec", columns: 200 });
+  try {
+    await t.say("evil");
+    await t.until("the status line", () => t.screen().includes("Bash ]52;c;QUJDls -la")); // its text, without the escape
+    await t.until("the prose", () => t.screen().includes("here"));
+    brain.hold.resolve();
+    await t.until("the failed call", () => t.screen().includes("boom: it failed"));
+    await t.idle();
+    // the prose and the call line read as text, and the terminal's own colours are still there
+    assert.match(t.screen(), /\[-\] Bash ls -la - failed/);
+    assert.ok(sgrCodes(t.out.raw).includes("31"));
+    assertNoHostileBytes(t.out.raw);
+
+    brain.acts.set("ask", async (r, say, signal) => {
+      await r.can_use_tool?.("Bash", { command: `echo ${HOSTILE}hi` }, signal as AbortSignal);
+      say("done\n");
+      return "ok";
+    });
+    await t.say("ask");
+    await t.until("the slip", () => t.screen().includes("╰─"));
+    assert.match(t.screen(), /echo \]52;c;QUJD.*hi/);
+    assertNoHostileBytes(t.out.raw);
+    await t.kb.esc(); // denies it
+    await t.idle();
+  } finally {
+    brain.hold.resolve(); // a failed test must not leave the turn held
+    await t.finish();
+  }
+});
+
+test("test_print_mode_prints_no_control_character_of_the_servers_texts", async () => {
+  const brain = new Evil();
+  brain.hold.resolve();
+  const r = await printed(brain, "evil");
+  try {
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /prose .* here/);
+    assert.match(r.stdout, /\[-\] Bash ls -la - .*boom: it failed/);
+    assertNoHostileBytes(r.stdout);
+    assert.ok(!r.stdout.includes("\x1b")); // no colour either
+  } finally {
+    await r.server.close();
+  }
+});
+
+test("test_parse_server_strips_controls_from_every_text_but_keeps_line_breaks_and_tabs", () => {
+  const stripped = "]52;c;QUJD[29A[J]8;;https://evil.example" + "click]8;;52;c;QUJD";
+  assert.deepEqual(
+    parseServer(JSON.stringify({ a: [`x\n\ty${HOSTILE}z`, 3], b: { c: "\u0000q\r\u007f" } })),
+    { a: [`x\n\ty${stripped}z`, 3], b: { c: "q" } },
+  );
 });

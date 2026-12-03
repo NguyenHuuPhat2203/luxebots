@@ -5,7 +5,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { errorText, OSError } from "../std/compat.ts";
@@ -202,8 +202,7 @@ export abstract class OAuth {
     };
     const sealed = await seal(Buffer.from(JSON.stringify(this.cache), "utf-8"));
     if (!this.retired) {
-      writeFileSync(this.file, sealed);
-      chmodSync(this.file, 0o600);
+      writeFileSync(this.file, sealed, { mode: 0o600 });
     }
     return result.access_token;
   }

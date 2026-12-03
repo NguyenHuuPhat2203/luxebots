@@ -16,6 +16,7 @@ import {
   MAX_TEXT,
   now,
   type Outcome,
+  oneLine,
   parts,
   type Source,
   STALE,
@@ -193,11 +194,11 @@ export class Facts {
     if (f.state === "retired") {
       const gone = day(f.until || f.at);
       flags.push(
-        `retired ${gone}: ${f.why}${f.replaced_by ? `, replaced by #${f.replaced_by}` : ""}`,
+        `retired ${gone}: ${oneLine(f.why ?? "")}${f.replaced_by ? `, replaced by #${f.replaced_by}` : ""}`,
       );
     }
     const tail = flags.map((fl) => ` · ${fl}`).join("");
-    return `#${fact} ${f.kind}: ${f.text} · about ${names} · ${who}, ${when} · ${f.source}${tail}`;
+    return `#${fact} ${f.kind}: ${oneLine(f.text)} · about ${names} · ${who}, ${when} · ${f.source}${tail}`;
   }
 
   /** The fact must be one `who` may see and it must still be true, else a ValueError. */

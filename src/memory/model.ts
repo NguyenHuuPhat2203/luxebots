@@ -17,6 +17,13 @@ export const NOTHING = "nothing recorded about that";
 export const ABOUT_ERROR =
   "about names 1 to 6 things: file paths (with :line), feature ids, topic names";
 
+/**
+ * `text` on one line, its runs of spaces and line breaks each one space. A fact or a title is
+ * what an agent wrote, perhaps of a page it read: on a line of its own under the brief's head it
+ * stays one recorded line, and cannot open a paragraph that reads like an instruction.
+ */
+export const oneLine = (text: string): string => text.split(/\s+/).filter(Boolean).join(" ");
+
 export type Kind = (typeof KINDS)[number];
 export type Source = (typeof SOURCES)[number];
 

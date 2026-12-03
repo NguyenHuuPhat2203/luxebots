@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { type CheckResult, FILE, selfPass } from "../src/core/flow.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
+import { until } from "./support/hand.ts";
 import { AUTO, CHAT, chatEnv, GREEN, node } from "./support/writer.ts";
 
 test("test_a_first_write_opens_a_change_and_the_next_turns_add_to_it", async () => {
@@ -89,11 +90,16 @@ for (const [why, toml, files, before] of WAITS) {
 test("test_a_change_a_member_asked_for_waits_for_the_owner_even_when_the_repo_opted_in", async () => {
   const e = chatEnv(AUTO);
   e.brain.script = { "a.txt": "x\n" };
-  await e.lobby.say("u1: do it", { chat: CHAT, seat: "member" }).promise;
+  const turn = e.lobby.say("u1: do it", { chat: CHAT, seat: "member" });
+  await until(() => e.human.slips.length === 1);
+  const [, kind, key] = e.human.slips[0];
+  assert.equal(kind, "tool"); // the checks run what the turn wrote: they wait for the owner too
+  e.approvals.answer(CHAT, key, { approved: true });
+  await turn.promise;
   await e.orch.waitIdle();
   const [c] = e.changes.all();
   assert.equal(c.state, "open");
-  assert.deepEqual(e.human.slips, [[CHAT, "change", changeKey(c.id)]]);
+  assert.deepEqual(e.human.slips.slice(1), [[CHAT, "change", changeKey(c.id)]]);
 });
 
 test("test_a_slip_names_what_is_held_and_the_checks", async () => {

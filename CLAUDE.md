@@ -31,6 +31,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and the diffs of the change (`core/flow.ts` reads review hints from them); `patch` is one file as a unified diff and `edited` the files a Reject would leave, both for the Changes pane. Lines are compared without their endings, which are counted apart.
 - `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
+- `trust.ts`: whether its human trusts a repo (`/trust`), kept in the project's state and never in the repo: until then its CLAUDE.md, `.claude/` and checks are left out and what executes waits for a human; the checks file is pinned by its hash.
 - `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
 
 `brains/`: the model providers.
@@ -73,7 +74,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
 - `steering.ts`: what the human types while a chat's developer works: each chat's queue, the steers not yet read, the ones carried into its next turn, `delivered` when the model has read one; the lobby keeps one `Steering`.
 - `queue.ts`: the follow-ups a human queued in a chat while its developer worked, kept by the server (`<project>/queue.json`): one card is sent for each turn that ends `done`; it pauses when a turn stops or fails and after a restart.
-- `approvals.ts`: tool calls that wait for a human before they run (`/settings approval`): `tool` slips, grants for the rest of a chat, a denial the model reads.
+- `approvals.ts`: tool calls that wait for a human before they run (`/settings approval`): `tool` slips, grants for the rest of a chat, a denial the model reads; and the chats that read the web, whose commands and kept things (a fact, a skill) wait whatever the mode.
 - `changes.ts`: what a chat's developer left in the repo since a human last looked, kept as one change (an `Undo` of its own, the checks' verdict, the cost); passes on its own by `flow.selfPass` or puts a `change` slip to a human, and Reject puts the files back. `shellWatch` adds what the developer's shell commands changed, found with `repo/shadow.ts`. `view` and `diff` answer the Changes pane while the change is open.
 - `turn_checks.ts`: the repo's checks at the end of a chat developer's turn (its `before_stop`): red sends it back a few times; the lobby gives it the chat's side.
 
@@ -105,7 +106,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 1. `std/aio`, `std/compat`, `std/difflib`, `core/wire`
 2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `integrations/*`
 3. `core/domain`, `core/home`, `core/users`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `brains/auth`
-4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
+4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
 5. `brains/codex`, `brains/claude`, `mail/source`
 6. `agents/agents`, `mail/mailboxes`
 7. `agents/roster`, `mail/inbox`
@@ -128,6 +129,7 @@ Web UI, in `web/` (the director check is `tests/web/director.test.ts`, part of `
 ## Run
 
 - Personal install: `node src/cli.ts --port 8765` (`npm start`). A VS Code chat works in the workspace it has open; anything else works in `workspaces/` under the folder the server starts in (git-ignored).
+- A repo starts untrusted: its human types `/trust on` once per repo (tests: `personalApp` trusts its project). The personal install answers only `127.0.0.1`, `localhost` and `[::1]` as `Host`.
 - Terminal chat: `npm run chat` (`node src/cli.ts chat`; `-p "text"` sends one message, `--continue` reopens the last one). It works in the folder it runs in and joins the app of this home, or builds a light one when none runs. It shows the gate slips of the features that answer to the chat (also after `--continue` or a reconnect), says `connection lost, retrying` once when the stream drops and `reconnected` when it is back, and shows a paused follow-up queue (`N queued, paused`; `/next` runs it again).
 - One app per home: the process that runs the app records itself in `<home>/server.json` (it listens, claims the record, then starts); the default command and `serve` refuse to start beside a live record. A record is never written over unless it is judged stale. Do not start a second server on a home that already has one.
 - Stopping an app (`App.stop`) aborts and waits for the turns and runs its requests started, in every project: a chat that built its own app leaves nothing running, and its cut-off work is picked up by the next start.

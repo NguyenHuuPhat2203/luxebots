@@ -4,8 +4,14 @@
  * tool for the rest of the chat, or deny it with a message the model reads. No time limit: a
  * call waits until it is answered, the chat is stopped, or the human types instead. Slips are
  * in memory only (a restart ends the run they belong to), and so are the grants.
+ *
+ * A chat that has read the web is asked more, whatever the mode (`watch`): a page can tell the
+ * model what to do next. Which chats have is kept in a file, since the conversation that read
+ * it is resumed after a restart.
  */
 import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import {
   type Approval,
   type BrainRequest,
@@ -13,8 +19,10 @@ import {
   needsApproval,
   type Tier,
   tierOf,
+  type WebWatch,
 } from "../core/domain.ts";
 import type { SlipMsg, ToolData } from "../core/wire.ts";
+import { readJson } from "../std/compat.ts";
 
 /** Where the slips go: `Humans` is one. */
 export interface Slips {
@@ -45,11 +53,14 @@ interface Waiting {
 const SHOWN = 2000; // characters of a call's detail the slip carries
 /** The denial of a call whose run stopped; its slip goes away unanswered. */
 const STOPPED = "the run was stopped";
+/** Addresses a chat keeps as seen: beyond that the oldest go. */
+const SEEN = 2000;
 
-/** What a call would do, for the human: the command, the file, or the task of a subagent. */
+/** What a call would do, for the human: the command, the address, the file, or the task of a subagent. */
 function detail(input: Record<string, unknown>): string {
   const one =
     input.command ??
+    input.url ??
     input.file_path ??
     input.filePath ?? // an editor's edit tools
     input.notebook_path ??
@@ -58,14 +69,44 @@ function detail(input: Record<string, unknown>): string {
   return text.length > SHOWN ? `${text.slice(0, SHOWN)}…` : text;
 }
 
+/** An address as two are compared: its host and path, http and https alike, without a fragment or a closing slash; null for what is none. */
+function addressKey(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname.replace(/\/+$/, "")}${u.search}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The addresses `text` holds, as `addressKey` compares them. */
+function addresses(text: string): string[] {
+  const found = text.match(/https?:\/\/[^\s<>"'`)\]}\\]+/g) ?? [];
+  return found.flatMap((u) => addressKey(u.replace(/[.,;:!?]+$/, "")) ?? []);
+}
+
 export class Approvals {
   private readonly host: Slips;
   private readonly waiting = new Map<string, Waiting>();
   /** chat -> the tools it approved for the rest of the chat */
   private readonly granted = new Map<string, Set<string>>();
+  /** the chats that have read the web since their last fresh session (kept in `file`) */
+  private readonly web: Set<string>;
+  private readonly file: string | null;
+  /** chat -> the addresses its web calls returned: in memory, so after a restart one is asked about again */
+  private readonly seen = new Map<string, Set<string>>();
 
-  constructor(host: Slips) {
+  /** `file`: where the chats that have read the web are kept; null: this process only. */
+  constructor(host: Slips, file: string | null = null) {
     this.host = host;
+    this.file = file;
+    this.web = new Set(file === null ? [] : readJson<string[]>(file, []));
+  }
+
+  private save(): void {
+    if (this.file === null) return;
+    mkdirSync(path.dirname(this.file), { recursive: true });
+    writeFileSync(this.file, JSON.stringify([...this.web]), "utf-8");
   }
 
   /** The `can_use_tool` of `chat`'s developer under `mode`. */
@@ -82,13 +123,26 @@ export class Approvals {
     signal: AbortSignal,
     tier: Tier,
   ): Promise<string | null> {
-    if (!needsApproval(mode, tool, tier) || this.granted.get(chat)?.has(tool)) {
-      return Promise.resolve(null);
-    }
+    // a chat that has read the web runs nothing and keeps nothing unasked, whatever the mode
+    const wary = (tier === "exec" || tier === "keep") && this.web.has(chat);
+    return needsApproval(mode, tool, tier) || wary
+      ? this.put(chat, tool, input, signal, tier)
+      : Promise.resolve(null);
+  }
+
+  /** The call as a slip of `chat`, unless the chat approved its tool: what the human answers. */
+  private put(
+    chat: string,
+    tool: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+    tier: Tier,
+  ): Promise<string | null> {
+    if (this.granted.get(chat)?.has(tool)) return Promise.resolve(null);
     const key = `tool:${randomBytes(4).toString("hex")}`;
     const data: ToolData = {
       tool,
-      tier: tier === "write" ? "write" : "exec",
+      tier: tier === "exec" ? "exec" : "write",
       detail: detail(input),
     };
     const text = `Allow ${tool}?\n${data.detail}`;
@@ -145,9 +199,54 @@ export class Approvals {
     return mine.length;
   }
 
-  /** `chat` forgets what it approved for the rest of the chat (`/new`, `/clear`). */
+  /** `chat` forgets what it approved for the rest of the chat, and that it read the web (`/new`, `/clear`). */
   forget(chat: string): void {
     this.granted.delete(chat);
+    this.seen.delete(chat);
+    if (this.web.delete(chat)) this.save();
+  }
+
+  /** `chat` has read the web since its last fresh session. */
+  readWeb(chat: string): boolean {
+    return this.web.has(chat);
+  }
+
+  /**
+   * The `web` of `chat`'s developer. A web call marks the chat as having read the web: from then
+   * on what executes waits for a human whatever the mode, what the chat approved for itself
+   * before is forgotten, and `told` hears of it, once. From then on too (from the start when
+   * `careful`: someone other than the owner asked, or the repo is not trusted) a page is opened
+   * unasked only at an address the chat's human typed (`typed`) or one of its web calls
+   * returned: any other waits for a human, who reads all of it, since a secret can leave in one.
+   */
+  watch(chat: string, typed: () => string, careful: boolean, told: () => void): WebWatch {
+    return {
+      before: (tool, input, signal) => {
+        const wary = careful || this.web.has(chat);
+        if (!this.web.has(chat)) {
+          this.web.add(chat);
+          this.granted.delete(chat);
+          this.save();
+          told();
+        }
+        if (tool !== "WebFetch" || !wary) return Promise.resolve(null);
+        const key = addressKey(String(input.url ?? ""));
+        if (key !== null && (this.seen.get(chat)?.has(key) || addresses(typed()).includes(key))) {
+          return Promise.resolve(null);
+        }
+        return this.put(chat, tool, input, signal, "exec");
+      },
+      after: (_tool, result) => {
+        const seen = this.seen.get(chat) ?? new Set<string>();
+        this.seen.set(chat, seen);
+        for (const key of addresses(result)) seen.add(key);
+        // ponytail: the oldest go first, whatever was opened; a real LRU if a chat ever needs it
+        for (const old of seen) {
+          if (seen.size <= SEEN) break;
+          seen.delete(old);
+        }
+      },
+    };
   }
 
   /** The calls waiting, as slips (`GET /api/slips`). */

@@ -4,12 +4,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
-import type { Brain } from "../brains/brain.ts";
+import { type Brain, Shaped } from "../brains/brain.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
-import { Lobby, type SayOptions } from "../chat/lobby.ts";
+import { Lobby, type SayOptions, type Seat } from "../chat/lobby.ts";
 import { FollowUpQueue } from "../chat/queue.ts";
 import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
@@ -30,6 +30,7 @@ import {
 } from "../orchestrator/state.ts";
 import { EventStore, Links } from "../orchestrator/store.ts";
 import type { JobUpdate } from "../repo/checks.ts";
+import { Trust } from "../repo/trust.ts";
 import { Retro } from "../reports/retro.ts";
 import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
 import { abortable, type Handle, isAbort, Queue } from "../std/aio.ts";
@@ -96,14 +97,15 @@ export class Channels extends Humans {
   /**
    * What a human typed in `chat`, as the log keeps it. `told`: the chat's developer was at work
    * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: how
-   * many it carried (kept only above 0). `client`: the id its sender gave it, if any.
+   * many it carried (kept only above 0). `client`: the id its sender gave it, if any. `seat`:
+   * who typed it when it was not the owner.
    */
   human(
     chat: string,
     text: string,
-    opts: { told?: boolean; at?: number; images?: number; client?: string } = {},
+    opts: { told?: boolean; at?: number; images?: number; client?: string; seat?: Seat } = {},
   ): void {
-    const { told = false, at = unixNow(), images = 0, client = "" } = opts;
+    const { told = false, at = unixNow(), images = 0, client = "", seat } = opts;
     this.push({
       type: "human",
       channel: chat,
@@ -112,6 +114,7 @@ export class Channels extends Humans {
       ...(told ? { told: true } : {}),
       ...(images > 0 ? { images } : {}),
       ...(client !== "" ? { client } : {}),
+      ...(seat ? { seat } : {}),
     });
   }
 
@@ -272,6 +275,8 @@ export interface Project {
   readonly roster: Roster;
   /** Which chat each feature answers to. */
   readonly links: Links;
+  /** Whether its human trusts the repo (`/trust`); always on for a company server's project. */
+  readonly trust: Trust;
   /** The slash commands of this project, built once; each call says where it was typed. */
   readonly commands: Commands;
 }
@@ -317,7 +322,7 @@ export function steer(
   const { id = randomUUID(), ...say } = opts;
   const images = opts.images ?? [];
   const told = p.lobby.tell(chat, text, { id, images });
-  p.channels.human(chat, text, { told, images: images.length, client: id });
+  p.channels.human(chat, text, { told, images: images.length, client: id, seat: opts.seat });
   if (told) return { told };
   const turn = p.lobby.say(text, { ...say, chat });
   p.queue.resume(chat);
@@ -355,7 +360,7 @@ function commandsOf(
   return new Commands(
     [
       authCommands(shared.auth),
-      setupCommands(p.settings, p.roster, onFlowsOn),
+      setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
@@ -383,7 +388,7 @@ const STATE_DB = "events.db";
  */
 export function buildProject(
   repo: string,
-  brain: Brain,
+  provider: Brain,
   owner: UserWorkspace | null,
   shared: Shared,
   onFlowsOn: () => Promise<void>,
@@ -394,6 +399,11 @@ export function buildProject(
   mkdirSync(project, { recursive: true });
   const marker = owner ? owner.workspace : resolveReal(repo);
   writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
+  // A company server keeps no repo on its disk: nothing there to trust or not.
+  const trust = new Trust(remote ? null : path.join(project, "trust.json"), repo);
+  // What a repo says of itself shapes no agent of the project until its human trusts it,
+  // whoever builds the request: the lobby, a feature's run, a routine.
+  const brain = new Shaped(provider, (r) => (trust.on ? r : { ...r, trusted: false }));
   const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
   const log = new UiLog(db);
   const channels = new Channels(log);
@@ -419,15 +429,17 @@ export function buildProject(
       links,
       memory,
       editorKit: shared.editorKit,
+      trust,
     },
   );
   if (remote) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
   const changes = new Changes(db, project, repo, channels);
-  const approvals = new Approvals(channels);
+  const approvals = new Approvals(channels, path.join(project, "web.json"));
   const lobby = new Lobby(orch, brain, sessions, channels, background, {
     settings,
     changes,
     approvals,
+    trust,
     roster,
     memory,
     desk: shared.inbox?.desk ?? null,
@@ -481,6 +493,7 @@ export function buildProject(
     settings,
     roster,
     links,
+    trust,
   };
   return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
 }

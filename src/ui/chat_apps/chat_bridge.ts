@@ -2,13 +2,14 @@
  * A messaging app as a chat window, the part that does not depend on the app (Template Method):
  * a private chat with the bot is a lobby chat (`<name>:<chat>`). What an allowed user types is a
  * turn, a steer of the developer at work or a `/` command; the chat's turns, the features it set
- * off and their gate slips come back through an outbox sent once a second. The inbox digest and
- * the routines' reports go to every allowed user.
+ * off and their gate slips come back through an outbox sent once a second. One account of each app
+ * is the owner's: only its DM runs `/` commands, answers a slip and gets the inbox digest and the
+ * routines' reports; any other allowed user's DM is a member's (the lobby asks the owner first).
  *
  * A subclass is one transport (Telegram, Discord, Slack): it brings the messages in (`receive`), sends
  * text, shows a running turn, sends a gate slip with its buttons and checks a token. It keeps its
  * own state, such as a poll offset or the message it is editing, keyed by chat if it needs any.
- * `<home>/<name>.json` = token, on/off, allowed user ids, reports on/off.
+ * `<home>/<name>.json` = token, on/off, allowed user ids, the owner, reports on/off.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +52,7 @@ interface Config<Id extends string | number> {
   names: Record<string, string>; // user id -> the name last seen
   requests: Request[]; // strangers waiting, 20 at most
   reports: boolean; // the inbox digest and the routines' reports go to the app too
+  owner: Id | null; // the one allowed account whose DM is the owner's; null = none
   channels: string[]; // Discord: the server channels opened for work, where an allowed user has code written
 }
 
@@ -82,7 +84,7 @@ interface Incoming<Id extends string | number> {
   text: string; // as typed, or the caption of an image
   images: () => Promise<Image[]>; // fetched only for an allowed user
   reply: (text: string) => Promise<void>; // plain text back to where it came from
-  /** Someone in a server channel (see `Seat`): no `/` command runs, and the model hears who speaks. */
+  /** Someone in a server channel (see `Seat`): no `/` command runs, and the model hears who speaks. A DM has none: `receive` gives a member's DM its seat. */
   seat?: Seat;
 }
 
@@ -113,6 +115,43 @@ export function verbOf(id: string): Verb | null {
   return (Object.keys(LETTERS) as Verb[]).find((v) => LETTERS[v] === id[0]) ?? null;
 }
 
+/** What an allowed user who is not the owner is told when they press a slip. */
+export const OWNER_ANSWERS = "only the owner of this bot answers this, in the web UI";
+
+/** What a member's DM is told for a command that is not `/start` or `/stop`. */
+const OWNER_COMMANDS = "commands are for the owner of this bot";
+
+/** An image larger than this (bytes) is not downloaded or sent to the model. */
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+const WELCOME =
+  "luxebots: you're in. Write what you need; what I change waits for the owner of this bot to approve it.";
+const WELCOME_OWNER =
+  "luxebots: you're the owner of this bot. Write what you need; a feature's gates come here with Approve / Reject.";
+
+// A fenced or inline code span (left alone), or a markdown link `[label](url "title")`; the url may hold one level of parentheses.
+const CODE_OR_LINK =
+  /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)|\[([^[\]]*)\]\(\s*((?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+
+/**
+ * `text` with each markdown link `[label](url)` whose label is not the URL itself written `label
+ * (url)`: Discord and Slack render a masked link as its label alone, which can hide where it goes.
+ * Code is left alone; a link still being streamed (no closing `)`) is left until it is whole;
+ * text already rewritten comes out as it went in.
+ */
+export function plainLinks(text: string): string {
+  let out = text;
+  for (let before = ""; before !== out; ) {
+    before = out;
+    out = before.replace(CODE_OR_LINK, (all, code?: string, label?: string, url?: string) => {
+      if (code !== undefined) return code;
+      const l = (label as string).trim();
+      return l === url ? all : l ? `${l} (${url})` : (url as string);
+    });
+  }
+  return out;
+}
+
 /**
  * One bot's file, `<root>/<name>.json`: its token and name, on/off, the users allowed, the
  * strangers waiting and what each is called. Every change is written and reported to `changed`.
@@ -135,6 +174,7 @@ export class BotFile<Id extends string | number> {
       on: saved.on ?? true,
       allow: saved.allow ?? [],
       reports: saved.reports ?? true,
+      owner: saved.owner ?? null,
       link: saved.link ?? "",
       names: saved.names ?? {},
       requests: saved.requests ?? [],
@@ -156,6 +196,9 @@ export class BotFile<Id extends string | number> {
   }
   get reports(): boolean {
     return this.config.reports;
+  }
+  get owner(): Id | null {
+    return this.config.owner;
   }
   get allow(): readonly Id[] {
     return this.config.allow;
@@ -209,10 +252,23 @@ export class BotFile<Id extends string | number> {
     if (verb === "allow") this.strangers.delete(id); // removed later, they ask again
     if (verb === "allow" && !c.allow.includes(id)) c.allow.push(id);
     else if (verb === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
-    if (verb === "deny") delete c.names[key];
-    else if (request) c.names[key] = request.name;
+    if (verb === "deny") {
+      delete c.names[key];
+      if (c.owner === id) c.owner = null;
+    } else if (request) c.names[key] = request.name;
     this.save();
     return request;
+  }
+
+  /** `id` is the owner (it is allowed too, and its waiting request is answered as `allow` does), or null: no owner. */
+  setOwner(id: Id | null): Request | undefined {
+    if (id === null) {
+      this.config.owner = null;
+      this.save();
+      return undefined;
+    }
+    this.config.owner = id;
+    return this.answer("allow", id);
   }
 
   /** A token the app accepted: the bot is on. */
@@ -271,7 +327,10 @@ export class BotFile<Id extends string | number> {
   }
 
   private write(): void {
-    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
+    writeFileSync(this.file, JSON.stringify(this.config, null, 1), {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
   }
 }
 
@@ -337,6 +396,11 @@ export abstract class ChatBridge<Id extends string | number> {
   /** True for an allowed user. */
   protected allowed(id: Id): boolean {
     return this.file.allow.includes(id);
+  }
+
+  /** True for the owner's account. */
+  protected owns(id: Id): boolean {
+    return this.file.owner === id;
   }
 
   // -- hooks: what a transport brings ---------------------------------------------------
@@ -434,6 +498,10 @@ export abstract class ChatBridge<Id extends string | number> {
   /** One message of an allowed user, or the first of a stranger. */
   protected async receive(m: Incoming<Id>): Promise<void> {
     if (!(m.seat === "guest" || (await this.admit(m)))) return;
+    // a DM is the owner's or a member's; a server thread keeps the seat its transport gave
+    const member = m.seat === undefined && !this.owns(m.user);
+    if (member) this.rejecting.delete(m.chat); // a Reject's reason can only be the owner's
+    const seat: Seat | undefined = member ? "member" : m.seat;
     const chat = m.chat;
     const text = m.text.trim();
     const images = await m.images();
@@ -452,7 +520,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     if (text.startsWith("/")) {
       if (m.seat) await say("commands go in a DM with the bot, from its owner");
-      else await this.slash(p, chat, text);
+      else await this.slash(p, chat, text, member);
       return;
     }
     const r = this.rejecting.get(chat);
@@ -464,7 +532,7 @@ export abstract class ChatBridge<Id extends string | number> {
       return;
     }
     // in a server's thread several people speak: the model hears who
-    await this.speak(p, chat, m.seat ? `${m.who}: ${text}` : text, images, m.seat);
+    await this.speak(p, chat, m.seat ? `${m.who}: ${text}` : text, images, seat);
   }
 
   /** Words for the chat's developer: told to the one at work, else a turn of its own that Stop can reach. */
@@ -500,17 +568,21 @@ export abstract class ChatBridge<Id extends string | number> {
     return seen === "in";
   }
 
-  /** A `/` command typed in a chat: a pending Reject reason is dropped, then the command runs. */
-  private async slash(p: Project, chat: string, text: string): Promise<void> {
+  /** A `/` command typed in a chat: a member's DM takes only `/start` and `/stop`; otherwise a pending Reject reason is dropped, then the command runs. */
+  private async slash(p: Project, chat: string, text: string, member: boolean): Promise<void> {
     const say = (t: string) => p.channels.notify(chat, t);
+    const i = text.indexOf(" ");
+    const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
+    if (member && cmd !== "/stop" && !(cmd === "/start" && this.hello !== null)) {
+      await say(OWNER_COMMANDS);
+      return;
+    }
     const r = this.rejecting.get(chat);
     this.rejecting.delete(chat);
     if (r !== undefined) {
       const how = r[1].kind === "gate" ? ` ${r[1].channel}` : "";
       await say(`not rejected: \`/reject${how} <what to change>\``);
     }
-    const i = text.indexOf(" ");
-    const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
     if (cmd === "/start" && this.hello !== null) {
       await say(this.hello);
     } else if (cmd === "/repo") {
@@ -715,7 +787,8 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   private async report(text: string): Promise<void> {
-    for (const user of this.file.allow) this.out(await this.reportChat(user)).text += text;
+    const owner = this.file.owner;
+    if (owner !== null) this.out(await this.reportChat(owner)).text += text;
   }
 
   private async flushing(signal: AbortSignal): Promise<void> {
@@ -752,12 +825,12 @@ export abstract class ChatBridge<Id extends string | number> {
       out.live = false;
     }
     const running = out.live || out.turn !== null;
-    const text = out.text;
-    const parts = this.split(text);
+    const taken = out.text;
+    const parts = this.split(plainLinks(taken));
     const tail =
       running && parts.length > 0 && out.slips.length === 0 ? (parts.pop() as string) : "";
     for (const part of parts) await this.sendText(chat, part);
-    out.text = tail + out.text.slice(text.length);
+    out.text = tail + out.text.slice(taken.length);
     await this.writing(chat, out.slips.length > 0, tail, running);
     for (let s = out.slips.shift(); s !== undefined; s = out.slips.shift()) {
       const [p, ask] = s;
@@ -778,10 +851,14 @@ export abstract class ChatBridge<Id extends string | number> {
     if (w.length === 0) {
       if (!this.connected) return this.noBot;
       const who = f.allow.join(", ") || `nobody yet (/${this.name} allow <user id>)`;
+      const owner =
+        f.owner === null
+          ? `no owner (/${this.name} owner <user id> gives that account the commands, the gate slips and the reports)`
+          : `owner ${f.owner}`;
       const error = this.error ? `; last error: ${this.error}` : "";
       const rows = f.requests.map((r) => `${r.name} (${r.id})`).join(", ");
       const waiting = rows ? `; waiting: ${rows}: /${this.name} allow <id> or ignore <id>` : "";
-      const line = `${this.label} @${f.name}: ${f.on ? "on" : "off"}, for ${who}; reports ${f.reports ? "on" : "off"}${waiting}${error}`;
+      const line = `${this.label} @${f.name}: ${f.on ? "on" : "off"}, for ${who}; ${owner}; reports ${f.reports ? "on" : "off"}${waiting}${error}`;
       return f.allow.length === 0 && this.reach ? `${line}. To reach it: ${this.reach}` : line;
     }
     if (w[0] === "token" && w.length >= 2 && w.length <= 1 + this.tokenWords) {
@@ -809,6 +886,17 @@ export abstract class ChatBridge<Id extends string | number> {
       const id = this.parseUser(w[1]);
       if (id !== null) return this.person(w[0], id);
     }
+    if (w[0] === "owner" && w.length === 2) {
+      if (w[1] === "none") {
+        f.setOwner(null);
+        return `${this.label} has no owner now: no chat runs commands, answers slips or gets reports`;
+      }
+      const id = this.parseUser(w[1]);
+      if (id !== null) {
+        await this.welcome(f.setOwner(id), WELCOME_OWNER);
+        return `${this.label}: ${id} is the owner: its DM has the commands, the gate slips and the reports`;
+      }
+    }
     if ((w[0] === "on" || w[0] === "off") && w.length === 1) {
       f.set("on", w[0] === "on");
       return `${this.label} ${w[0]}`;
@@ -826,17 +914,18 @@ export abstract class ChatBridge<Id extends string | number> {
     if (verb === "ignore") {
       return request ? `ignored ${request.name} (${id})` : `no request from ${id}`;
     }
-    if (verb === "allow" && request) {
-      try {
-        await this.sendText(
-          request.chat,
-          "luxebots: you're in. Write what you need; a feature's gates come here with Approve / Reject.",
-        );
-      } catch (e) {
-        this.fail("send", errorText(e));
-      }
-    }
+    if (verb === "allow") await this.welcome(request, WELCOME);
     return `${this.label} is for ${this.file.allow.join(", ") || "nobody"}`;
+  }
+
+  /** `greeting` to the chat of a stranger who was waiting, when there was one. */
+  private async welcome(request: Request | undefined, greeting: string): Promise<void> {
+    if (!request) return;
+    try {
+      await this.sendText(request.chat, greeting);
+    } catch (e) {
+      this.fail("send", errorText(e));
+    }
   }
 
   /** What the web UI shows of the bot: never the token. */
@@ -850,6 +939,7 @@ export abstract class ChatBridge<Id extends string | number> {
       link: f.link,
       on: f.on,
       reports: f.reports,
+      owner: f.owner === null ? "" : String(f.owner),
       error: this.error,
       ...f.rows(),
     };

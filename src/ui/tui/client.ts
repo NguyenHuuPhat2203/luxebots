@@ -16,6 +16,20 @@ import type {
 } from "../../core/wire.ts";
 import { REPO_HEADER } from "../../core/wire.ts";
 
+/** The controls a terminal acts on (C0 and C1) but a line break and a tab. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the controls are what it removes
+const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
+
+/**
+ * JSON from the server, every text in it without the control characters of a terminal: a text a
+ * model or a command wrote (a failed call's output, prose, a slip, a chat's name) could carry an
+ * escape sequence that writes the clipboard, wipes lines or hides a link's target. This is the one
+ * place the terminal chat's input passes, so nothing it prints has one the chat did not write.
+ */
+export function parseServer(json: string): unknown {
+  return JSON.parse(json, (_key, v) => (typeof v === "string" ? v.replace(CONTROLS, "") : v));
+}
+
 /** The server answered, with what went wrong: its `error`, else its status. */
 export class ApiError extends Error {
   readonly status: number;
@@ -89,7 +103,7 @@ export class Client {
     const text = await res.text();
     let body: unknown = null;
     try {
-      body = JSON.parse(text);
+      body = parseServer(text);
     } catch {} // not JSON: the status says it
     if (!res.ok) {
       const error = (body as { error?: unknown } | null)?.error;
@@ -203,7 +217,7 @@ export class Client {
           up(seen);
           seen = true;
           lost = false;
-          for await (const data of events(res.body)) onMsg(JSON.parse(data) as ChannelMsg);
+          for await (const data of events(res.body)) onMsg(parseServer(data) as ChannelMsg);
         } catch {
           if (stop.signal.aborted) return;
         }

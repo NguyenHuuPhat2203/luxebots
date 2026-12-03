@@ -32,8 +32,14 @@ class LoggingOut extends FakeAuth {
 async function withThree() {
   const dir = tmpDir();
   // the owner is allowed in Telegram (user 42) and Matrix (user 7)
-  writeFileSync(path.join(home(), "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
-  writeFileSync(path.join(home(), "matrix.json"), JSON.stringify({ token: "t", allow: ["7"] }));
+  writeFileSync(
+    path.join(home(), "telegram.json"),
+    JSON.stringify({ token: "t", allow: [42], owner: 42 }),
+  );
+  writeFileSync(
+    path.join(home(), "matrix.json"),
+    JSON.stringify({ token: "t", allow: ["7"], owner: "7" }),
+  );
   const brain = new FakeBrain();
   const two = chatsOf(brain);
   let apps: ReadonlyMap<string, ChatBridge<string | number>> = new Map();
@@ -216,7 +222,10 @@ test("test_search_token_from_the_editor_runs_the_search", async () => {
 
 test("test_a_chat_app_chat_only_loses_the_commands_that_take_a_bot_token", async () => {
   const dir = tmpDir();
-  writeFileSync(path.join(home(), "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
+  writeFileSync(
+    path.join(home(), "telegram.json"),
+    JSON.stringify({ token: "t", allow: [42], owner: 42 }),
+  );
   const p = personalApp(dir, new FakeBrain()).project;
   const ran: string[] = [];
   const hub: Hub = {

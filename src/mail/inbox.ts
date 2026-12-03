@@ -750,7 +750,10 @@ export class Inbox {
   }
 
   private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.config, null, 1), "utf-8");
+    writeFileSync(this.file, JSON.stringify(this.config, null, 1), {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
   }
 
   /** What the settings sheet shows: no client id or secret, no Slack webhook URL, no MCP URL or headers. */

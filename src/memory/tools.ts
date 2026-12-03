@@ -120,6 +120,7 @@ export function memoryTools(
         additionalProperties: false,
       },
       handler: remember,
+      keeps: true,
     }),
     newHarnessTool({
       name: "forget",
@@ -138,6 +139,7 @@ export function memoryTools(
         additionalProperties: false,
       },
       handler: forget,
+      keeps: true,
     }),
   ];
   return write ? tools : tools.slice(0, 1);

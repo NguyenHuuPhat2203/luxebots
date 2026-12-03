@@ -67,6 +67,7 @@
 .md strong { color: var(--fg); font-weight: 600; }
 .md a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 2px; } /* the text colour: not the browser's blue, nor its visited violet, nor the human's gold */
 .md a:hover { text-decoration-color: currentColor; }
+.md .md-host { color: var(--muted); } /* where a link goes when its words do not say */
 .md ul, .md ol { margin: 0 0 .6em; padding-left: 20px; }
 .md li { margin: .15em 0; }
 .md li > ul, .md li > ol { margin: .15em 0 0; }

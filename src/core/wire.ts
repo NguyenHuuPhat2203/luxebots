@@ -93,6 +93,8 @@ export interface BotStatus {
   label: string;
   connected: boolean;
   name: string;
+  /** The one allowed user id whose chat is the owner's (commands, slips, reports); "" when none. */
+  owner: string;
   link: string;
   on: boolean;
   reports: boolean;
@@ -359,7 +361,8 @@ export type ChannelMsg =
   | { type: "connections"; channel: string; id?: number }
   /**
    * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
-   * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s
+   * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s;
+   * `seat`: who typed it when it was not the owner (a chat app's member or guest)
    */
   | {
       type: "human";
@@ -369,6 +372,7 @@ export type ChannelMsg =
       told?: boolean;
       images?: number;
       client?: string;
+      seat?: "member" | "guest";
       id?: number;
     }
   /**

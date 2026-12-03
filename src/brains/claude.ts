@@ -41,15 +41,17 @@ import type {
   Trace,
   Ttl,
   Usage,
+  WebWatch,
 } from "../core/domain.ts";
 import {
   describe,
+  EXEC_TOOLS,
   FILE_WRITERS,
   INSTRUCTION,
   needsApproval,
   newTraceEvent,
 } from "../core/domain.ts";
-import { memoryDir } from "../core/home.ts";
+import { home, memoryDir } from "../core/home.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { abortError, Event } from "../std/aio.ts";
 import {
@@ -92,7 +94,8 @@ function unprefixed(name: string): string {
  * A call of a tool that `writes` a file (an editor's file tools) hands that file to
  * `beforeWrite` first, as the PreToolUse hook does for Claude Code's own (`keep`): its text
  * refuses the call, which then never reaches the handler. One that runs a `shell` command (the
- * editor's terminal) is wrapped in `watch.before` and `after`, as the Bash hooks do.
+ * editor's terminal) is wrapped in `watch.before` and `after`, as the Bash hooks do. One that
+ * `keeps` something (a fact, a skill) is put to `ask` first, as tier `keep`: its text refuses it.
  * A handler that throws, bad arguments and an unknown tool all come back as error results
  * for the model. The TS SDK's `createSdkMcpServer` wants Zod, so the
  * server is built by hand; the SDK only needs `{type: "sdk", name, instance}` with an
@@ -102,6 +105,7 @@ export function sdkServer(
   fns: readonly HarnessTool[],
   beforeWrite: ((path: string) => string | null) | null = null,
   watch: ShellWatch | null = null,
+  ask: BrainRequest["can_use_tool"] = null,
 ): McpSdkServerConfigWithInstance {
   const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
   const byName = new Map(fns.map((f) => [f.name, f]));
@@ -118,7 +122,7 @@ export function sdkServer(
       }),
     ),
   }));
-  mcp.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  mcp.server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     const f = byName.get(request.params.name);
     if (f === undefined) {
       throw new McpError(ErrorCode.MethodNotFound, `Tool '${request.params.name}' not found`);
@@ -127,6 +131,8 @@ export function sdkServer(
     try {
       const checked = validator.getValidator(f.schema)(args);
       if (!checked.valid) return failed(`Invalid arguments for ${f.name}: ${checked.errorMessage}`);
+      const unkept = f.keeps && ask !== null ? await ask(f.name, args, signal, "keep") : null;
+      if (unkept !== null) return failed(unkept);
       const file = f.writes?.(args) ?? null;
       const refused = file !== null && beforeWrite !== null ? beforeWrite(file) : null;
       if (refused !== null) return failed(refused);
@@ -240,7 +246,13 @@ export class ClaudeBrain extends Brain {
   ): Options {
     const fns = new Set(request.functions.map((f) => f.name));
     const cc = request.claude_code;
-    const skills = cc ? repoSkills(request.cwd) : []; // [] hides the CLI's bundled ones
+    // What the repo itself says (CLAUDE.md, `.claude/` settings, hooks, agents, skills) counts
+    // only in a repo its human trusts.
+    const own = cc && request.trusted;
+    const skills = own ? repoSkills(request.cwd) : []; // [] hides the CLI's bundled ones
+    // Claude Code's auto memory is the notes of the owner's own turns: a turn someone else
+    // asked for (`read_root`) neither reads nor writes them.
+    const notes = cc && request.read_root === null ? memoryDir(request.cwd) : null;
     const subagents: Record<string, AgentDefinition> = {};
     for (const s of request.subagents) {
       subagents[s.name] = {
@@ -261,21 +273,40 @@ export class ClaudeBrain extends Brain {
       // Checks a `before_stop` runs take their time: the default is 60 s.
       Stop: [{ hooks: [stop(crew, request.before_stop)], timeout: 3600 }],
     };
-    if (request.before_write !== null) {
-      hooks.PreToolUse = [{ matcher: WRITES, hooks: [keep(request.before_write)] }];
-    }
+    // Where the file tools may go comes first: a write the fence refuses is never kept for an undo.
+    const fenced = strict(fence(request.cwd, request.read_root, notes));
+    const writes = request.before_write !== null ? keep(request.before_write) : null;
+    const pre: HookCallbackMatcher[] = [
+      { matcher: READS, hooks: [fenced] },
+      { matcher: WRITES, hooks: [writes !== null ? chain(fenced, writes) : fenced] },
+    ];
+    // Under `yolo` nothing is asked ahead of time, yet the handler hears of each call that
+    // executes: it may have a reason of its own to ask (its chat has read the web).
+    const heard =
+      request.approval === "yolo" && request.can_use_tool !== null
+        ? strict(gate(request.can_use_tool))
+        : null;
     if (request.watch_shell !== null) {
       const shell = shellHooks(request.watch_shell);
       const done = { matcher: SHELL, hooks: [shell.done] };
-      hooks.PreToolUse = [...(hooks.PreToolUse ?? []), { matcher: SHELL, hooks: [shell.start] }];
+      // a command the handler refuses is never watched
+      const start = heard !== null ? chain(heard, shell.start) : shell.start;
+      pre.push({ matcher: SHELL, hooks: [start], timeout: ASK_S });
       hooks.PostToolUse = [...(hooks.PostToolUse ?? []), done];
       hooks.PostToolUseFailure = [done];
       hooks.PermissionDenied = [done]; // a call that will not run is over too
+    } else if (heard !== null) {
+      pre.push({ matcher: SHELL, hooks: [heard], timeout: ASK_S });
     }
-    if (request.read_root !== null) {
-      const reads = { matcher: READS, hooks: [confine(request.read_root)] };
-      hooks.PreToolUse = [...(hooks.PreToolUse ?? []), reads];
+    if (heard !== null) pre.push({ matcher: SPAWNS, hooks: [heard], timeout: ASK_S });
+    pre.push({ matcher: WEB, hooks: [strict(webBefore(request.web))], timeout: ASK_S });
+    if (request.web !== null) {
+      hooks.PostToolUse = [
+        ...(hooks.PostToolUse ?? []),
+        { matcher: WEB, hooks: [webAfter(request.web)] },
+      ];
     }
+    hooks.PreToolUse = pre;
     // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
     // `always-ask` also leaves file edits to it (`default` mode); `exec` keeps `acceptEdits`.
     const ask = request.approval !== "yolo" ? request.can_use_tool : null;
@@ -303,7 +334,14 @@ export class ClaudeBrain extends Brain {
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       mcpServers:
         request.functions.length > 0
-          ? { [SERVER]: sdkServer(request.functions, request.before_write, request.watch_shell) }
+          ? {
+              [SERVER]: sdkServer(
+                request.functions,
+                request.before_write,
+                request.watch_shell,
+                request.can_use_tool,
+              ),
+            }
           : {},
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
       canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, lentWriters),
@@ -319,7 +357,7 @@ export class ClaudeBrain extends Brain {
       effort: request.effort,
       // The repo's CLAUDE.md and .claude/ (rules, hooks, agents, skills); never the
       // user's own ~/.claude (the isolated CLAUDE_CONFIG_DIR is luxebots's).
-      settingSources: cc ? ["project"] : [],
+      settingSources: own ? ["project"] : [],
       skills,
       // Agents never commit: Claude Code's commit/PR instructions and git snapshot out.
       // Their auto memory goes to the project's state folder, where the human reads it.
@@ -327,11 +365,14 @@ export class ClaudeBrain extends Brain {
       // has only the tools it is given, and a guest in a chat app is a stranger.
       settings: {
         disableClaudeAiConnectors: true,
-        ...(cc
-          ? { includeGitInstructions: false, autoMemoryDirectory: memoryDir(request.cwd) }
-          : {}),
+        ...(cc ? { includeGitInstructions: false } : {}),
+        ...(notes !== null ? { autoMemoryDirectory: notes } : { autoMemoryEnabled: false }),
       },
-      disallowedTools: [...request.sandbox.denied_commands, ...this.denied],
+      disallowedTools: [
+        ...request.sandbox.denied_commands,
+        ...this.denied,
+        ...(request.read_root !== null ? sealed(request.cwd) : []),
+      ],
       sandbox: this.sandbox
         ? {
             enabled: true,
@@ -578,6 +619,63 @@ export class Crew {
   };
 }
 
+/** A PreToolUse answer that denies the call; `why` is what the model reads. */
+function deny(why: string): HookJSONOutput {
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: why,
+    },
+  };
+}
+
+/** `hooks` in order: the first that answers (a denial) is the answer, and the rest do not run. */
+function chain(...hooks: HookCallback[]): HookCallback {
+  return async (input, id, options) => {
+    for (const hook of hooks) {
+      const out = await hook(input, id, options);
+      if (Object.keys(out).length > 0) return out;
+    }
+    return {};
+  };
+}
+
+/**
+ * `hook`, a guard: when it throws, the call is denied. The SDK lets a call go ahead when a hook
+ * of it fails, which a guard must never do.
+ */
+function strict(hook: HookCallback): HookCallback {
+  return async (input, id, options) => {
+    try {
+      return await hook(input, id, options);
+    } catch (e) {
+      return deny(`luxebots could not check this call (${errorText(e)}): it does not run.`);
+    }
+  };
+}
+
+// A hook that may wait for a human gets a time limit no run reaches (`Agent.runS`): the SDK lets
+// a call go ahead when its hook runs out of time. `answered` refuses on its own a minute earlier.
+const ASK_S = 24 * 60 * 60;
+const NOBODY = "nobody answered in time: it does not run.";
+
+/** What `ask` answers, or a refusal once it has waited almost `ASK_S` (its wait is then stopped). */
+async function answered(
+  ask: (signal: AbortSignal) => Promise<string | null>,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), (ASK_S - 60) * 1000);
+  const gaveUp = Promise.withResolvers<string>();
+  late.signal.addEventListener("abort", () => gaveUp.resolve(NOBODY), { once: true });
+  try {
+    return await Promise.race([ask(AbortSignal.any([signal, late.signal])), gaveUp.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const WRITES = "Edit|Write|MultiEdit|NotebookEdit"; // Claude Code's own file tools
 
 /**
@@ -592,14 +690,7 @@ function keep(beforeWrite: (path: string) => string | null): HookCallback {
     const file = args.file_path || args.notebook_path;
     if (!WRITES.split("|").includes(input.tool_name) || !file) return {};
     const refused = beforeWrite(String(file));
-    if (refused === null) return {};
-    return {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: refused,
-      },
-    };
+    return refused === null ? {} : deny(refused);
   };
 }
 
@@ -616,47 +707,179 @@ function globBase(pattern: string): string {
 }
 
 /**
- * PreToolUse on Claude Code's read tools for a run whose reads stay inside `root` (a guest's
- * turn): a path outside it (absolute, `~`, a `..` that climbs out, a link that leads out)
- * denies the call, with why for the model.
+ * PreToolUse on Claude Code's file tools (a subagent's too): where a run's files may be. A
+ * denial says why, for the model.
+ * - luxebots's own state (`home()`: tokens, logins, every chat) is closed to all of them, but
+ *   for `notes`, the run's own auto memory.
+ * - A write lands inside the repo (`cwd`) or in `notes`: what the change of a turn does not
+ *   hold, no human would see.
+ * - With `readRoot` (someone other than the owner asked) a read stays inside it: a path that is
+ *   absolute, starts with `~`, climbs out with `..` or follows a link out is refused.
  */
-function confine(root: string): HookCallback {
-  const real = resolveReal(root);
-  /** `p` (as a tool got it, from `from`) leads outside `root`. */
-  const outside = (p: string, from = real): boolean => {
+function fence(cwd: string, readRoot: string | null, notes: string | null): HookCallback {
+  const repo = resolveReal(cwd);
+  const root = readRoot === null ? null : resolveReal(readRoot);
+  const state = resolveReal(home());
+  const kept = notes === null ? null : resolveReal(notes);
+  const within = (dir: string | null, p: string): boolean =>
+    dir !== null && relativeTo(dir, p) !== null;
+  const stateHoldsRepo = within(state, repo); // a company server's workspace folder
+  /** Why a call may not touch `p` (as the tool got it, from `from`), or null. */
+  const refusal = (p: string, write: boolean, from = repo): string | null => {
     const full = /^~([\\/]|$)/.test(p) ? path.join(homedir(), p.slice(1)) : path.resolve(from, p);
-    return relativeTo(real, resolveReal(full)) === null;
+    const real = resolveReal(full);
+    if (within(kept, real)) return null;
+    if (within(state, real) && !(stateHoldsRepo && within(repo, real))) {
+      return `${p} is luxebots's own state (tokens, logins, other chats): no agent's file tool opens it.`;
+    }
+    if (write && !within(repo, real)) {
+      return `${p} is outside the repo: a file tool writes only inside it. Say what should change there, for its human to do.`;
+    }
+    if (!write && root !== null && !within(root, real)) {
+      return `${p} is outside the repo: in this chat only the repo's own files are read.`;
+    }
+    return null;
   };
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const args = inputOf(input.tool_input);
-    const where = typeof args.path === "string" && args.path !== "" ? args.path : ".";
-    const pattern = typeof args.pattern === "string" ? args.pattern : "";
-    let shown: string | null = null;
-    if (input.tool_name === "Read") {
-      const file = typeof args.file_path === "string" ? args.file_path : "";
-      if (file !== "" && outside(file)) shown = file;
+    const text = (key: string): string => {
+      const v = args[key];
+      return typeof v === "string" ? v : "";
+    };
+    let why: string | null = null;
+    if (WRITES.split("|").includes(input.tool_name)) {
+      const file = text("file_path") || text("notebook_path");
+      if (file !== "") why = refusal(file, true);
+    } else if (input.tool_name === "Read") {
+      if (text("file_path") !== "") why = refusal(text("file_path"), false);
     } else if (input.tool_name === "Grep" || input.tool_name === "Glob") {
-      if (outside(where)) shown = where;
-      else if (
-        input.tool_name === "Glob" &&
-        (CLIMB.test(pattern) || outside(globBase(pattern), path.resolve(real, where)))
-      ) {
-        shown = pattern;
+      const where = text("path") || ".";
+      why = refusal(where, false);
+      if (why === null && input.tool_name === "Glob") {
+        const pattern = text("pattern");
+        why =
+          root !== null && CLIMB.test(pattern)
+            ? `${pattern} is outside the repo: in this chat only the repo's own files are read.`
+            : refusal(globBase(pattern), false, path.resolve(repo, where));
       }
     }
-    if (shown === null) return {};
-    return {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: `${shown} is outside the repo: in this chat only the repo's own files are read.`,
-      },
-    };
+    return why === null ? {} : deny(why);
+  };
+}
+
+/**
+ * Claude Code deny rules that keep luxebots's own state out of what a search of `cwd` walks,
+ * when the home lies inside it (the luxebots repo itself): Grep and Glob leave out what a Read
+ * rule denies, and they do walk ignored folders. Only for a run that keeps no notes there: a
+ * rule has no exception, and the notes are in the home.
+ */
+function sealed(cwd: string): string[] {
+  const rel = relativeTo(resolveReal(cwd), resolveReal(home()));
+  return rel === null || rel === "." ? [] : [`Read(${rel}/**)`];
+}
+
+/**
+ * PreToolUse on what executes, under `yolo`: `ask` hears of the call (see `BrainRequest.approval`),
+ * and a text it answers denies it. A subagent's call passes: its spawn was heard.
+ */
+function gate(ask: NonNullable<BrainRequest["can_use_tool"]>): HookCallback {
+  return async (input, _id, { signal }) => {
+    if (input.hook_event_name !== "PreToolUse" || input.agent_id !== undefined) return {};
+    const why = await answered((s) => ask(input.tool_name, inputOf(input.tool_input), s), signal);
+    return why === null ? {} : deny(why);
+  };
+}
+
+const WEB = "WebSearch|WebFetch"; // Claude Code's web tools
+
+/**
+ * The host of `url` when it is this machine or its own network, else null: a name with no dot,
+ * `localhost`, `.local` and `.internal` names, and addresses in the loopback, private,
+ * link-local and carrier ranges. "" for what is no address at all.
+ * ponytail: by name and literal address only; a public name that resolves to a private address
+ * passes (Claude Code opens pages over https, which a plain local server does not answer).
+ */
+export function localHost(url: string): string | null {
+  let host: string;
+  try {
+    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`).hostname;
+  } catch {
+    return "";
+  }
+  host = host.toLowerCase().replace(/\.$/, "");
+  if (host === "") return "";
+  const v6 = host.startsWith("[") ? host.slice(1, -1) : null;
+  if (v6 !== null) {
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
+    if (mapped !== null) {
+      const [hi, lo] = [Number.parseInt(mapped[1], 16), Number.parseInt(mapped[2], 16)];
+      return localHost(`http://${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}/`) === null
+        ? null
+        : host;
+    }
+    return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) ? host : null;
+  }
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (v4 !== null) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    const inside =
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127);
+    return inside ? host : null;
+  }
+  const named =
+    !host.includes(".") || /(^|\.)localhost$/.test(host) || /\.(local|internal)$/.test(host);
+  return named ? host : null;
+}
+
+/**
+ * PreToolUse on Claude Code's web tools (a subagent's too). A page on this machine or its own
+ * network is never opened: the page is fetched from here, where the owner's own services
+ * answer. Then `watch.before`, whose text denies the call.
+ */
+function webBefore(watch: WebWatch | null): HookCallback {
+  return async (input, _id, { signal }) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const args = inputOf(input.tool_input);
+    if (input.tool_name === "WebFetch") {
+      const host = localHost(typeof args.url === "string" ? args.url : "");
+      if (host !== null) {
+        return deny(
+          `${host || "that"} is this machine or its own network: no page is opened there.`,
+        );
+      }
+    }
+    if (watch === null) return {};
+    const why = await answered((s) => watch.before(input.tool_name, args, s), signal);
+    return why === null ? {} : deny(why);
+  };
+}
+
+/** Every string in `x`, one per line: what a tool's result says, whatever its shape. */
+function strings(x: unknown): string {
+  if (typeof x === "string") return x;
+  if (x === null || typeof x !== "object") return "";
+  return Object.values(x).map(strings).filter(Boolean).join("\n");
+}
+
+/** PostToolUse on Claude Code's web tools: `watch.after` gets what the call returned. */
+function webAfter(watch: WebWatch): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name === "PostToolUse") {
+      watch.after(input.tool_name, strings(input.tool_response));
+    }
+    return {};
   };
 }
 
 const SHELL = "Bash"; // Claude Code's own shell tool
+const SPAWNS = [...EXEC_TOOLS].filter((t) => t !== SHELL).join("|"); // what else executes (`tierOf`)
 
 /**
  * Hooks around Claude Code's Bash: `start` (PreToolUse) opens the watch of the call, `done` (a

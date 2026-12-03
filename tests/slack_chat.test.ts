@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { sleep } from "../src/std/aio.ts";
+import { type Handle, sleep, spawn } from "../src/std/aio.ts";
 import { OSError } from "../src/std/compat.ts";
 import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import { SlackChat, type SocketApi, type WebApi } from "../src/ui/chat_apps/slack_chat.ts";
@@ -173,6 +173,7 @@ interface Options {
   clock?: () => number;
   command?: Hub["command"];
   tokens?: string;
+  owner?: string | null;
 }
 
 function bridge(
@@ -185,7 +186,11 @@ function bridge(
   mkdirSync(home, { recursive: true });
   writeFileSync(
     path.join(home, "slack.json"),
-    JSON.stringify({ token: opts.tokens ?? TOKENS, allow }),
+    JSON.stringify({
+      token: opts.tokens ?? TOKENS,
+      allow,
+      owner: opts.owner === undefined ? (allow.includes(ME) ? ME : null) : opts.owner,
+    }),
   );
   const hub: Hub = {
     current: () => p,
@@ -1249,4 +1254,98 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
   });
   assert.equal(waiting(p, "change").length, 1);
   assert.equal(brain.asked.length, 2); // the reason did not send the developer back
+});
+
+const MEMBER = "U0MEMBER1";
+const MEMBER_DM = "D0MEM";
+const OWNER_ONLY = "only the owner of this bot answers this, in the web UI";
+
+/** The lobby's `say` answered with `turns`, one for each call; the seats it was asked with. */
+function lending(p: Project, turns: Handle<void>[]): unknown[] {
+  const seats: unknown[] = [];
+  mock.method(p.lobby, "say", (_text: string, opts?: { seat?: string }) => {
+    seats.push(opts?.seat ?? null);
+    return turns.shift() ?? spawn(async () => {});
+  });
+  return seats;
+}
+
+test("test_a_member_dm_is_a_members_and_takes_only_stop", async (t) => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  const long = spawn((signal) => sleep(60_000, signal));
+  t.after(() => long.abort());
+  const seats = lending(p, [spawn(async () => {}), spawn(async () => {}), long]);
+  const [dc, rest] = bridge(tmpDir(), p, [ME, MEMBER]);
+  dc.startPumps();
+  rest.dmOf[MEMBER] = MEMBER_DM;
+  rest.dmOf[ME] = CHANNEL;
+  await feed(dc, "events_api", dm(MEMBER, "add a button", { channel: MEMBER_DM }));
+  await feed(dc, "events_api", dm(ME, "and a link"));
+  assert.deepEqual(seats, ["member", null]);
+
+  const lux = (text: string, channel_id: string, user_id: string): Json => ({
+    command: "/lux",
+    text,
+    channel_id,
+    user_id,
+    trigger_id: "trig",
+  });
+  await feed(dc, "slash_commands", lux("settings", MEMBER_DM, MEMBER));
+  await feed(dc, "slash_commands", lux("settings", CHANNEL, ME));
+  await settle(dc);
+  const said = rest.said();
+  assert.equal(said.split("commands are for the owner of this bot").length - 1, 1);
+  assert.equal(said.split("ran /").length - 1, 1); // the owner's alone
+  assert.ok(said.includes("ran /settings"));
+
+  await feed(dc, "events_api", dm(MEMBER, "keep going", { channel: MEMBER_DM }));
+  const running = dc.peek(`slack:${MEMBER_DM}`)?.turn;
+  await feed(dc, "slash_commands", lux("stop", MEMBER_DM, MEMBER));
+  assert.ok(running?.signal.aborted);
+});
+
+test("test_only_the_owner_presses_a_slip_a_member_is_told_so_privately_and_the_slip_stays", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME, MEMBER]);
+  dc.startPumps();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const [approve] = slipButtons(rest);
+  const key = (approve.action_id as string).slice(1);
+
+  await feed(dc, "interactive", press(approve.action_id, { user: { id: MEMBER } }));
+  assert.deepEqual(rest.ephemerals().at(-1), { channel: CHANNEL, user: MEMBER, text: OWNER_ONLY });
+  assert.equal(await feed(dc, "interactive", submit(key, "x", MEMBER)), undefined);
+  assert.deepEqual(rest.ephemerals().at(-1), { channel: CHANNEL, user: MEMBER, text: OWNER_ONLY });
+  assert.equal(rest.ephemerals().length, 2);
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
+  assert.equal(rest.updates().length, 0); // the buttons stay
+
+  let aborted = 0;
+  dc.box(CHAT).turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  await feed(dc, "interactive", press("stop", { user: { id: MEMBER } })); // Stop stays with any allowed user
+  assert.equal(aborted, 1);
+
+  await feed(dc, "interactive", press(approve.action_id));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+});
+
+test("test_a_report_goes_to_the_owners_dm_only_and_nowhere_without_an_owner", async () => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  const [dc, rest] = bridge(tmpDir(), p, [ME, MEMBER]);
+  dc.startPumps();
+  await p.channels.notify(INBOX_CHAT, "daily digest");
+  await settle(dc);
+  assert.deepEqual(rest.to("conversations.open"), [{ users: ME }]);
+
+  const [none, quiet] = bridge(tmpDir(), p, [ME, MEMBER], { owner: null });
+  none.startPumps();
+  await p.channels.notify(INBOX_CHAT, "another digest");
+  await settle(none);
+  assert.equal(quiet.calls.length, 0);
 });

@@ -8,7 +8,7 @@ import type { AppCommand, Via } from "./part.ts";
 
 /** What every chat app's `/<name>` takes (`ChatBridge.command`). */
 export const APP_ARGS =
-  "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | disconnect | on | off | reports on|off]";
+  "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | owner <user id>|none | disconnect | on | off | reports on|off]";
 
 /** The palette row of a chat app's `/<name>`. */
 const appRow = (name: string, about: string): CommandRow => [`/${name}`, APP_ARGS, about];
@@ -42,6 +42,11 @@ export const COMMANDS: readonly CommandRow[] = [
       " stay cached",
   ],
   ["/agents", "[copy <role>]", "custom personas; copy a built-in template to edit"],
+  [
+    "/trust",
+    "[on | off]",
+    "whether this folder's own files count: its CLAUDE.md and .claude/, its checks, and commands that run unasked",
+  ],
   ["/clear", "", "lobby: forget history and context, keep cost"],
   ["/new", "", "lobby: fresh session"],
   ["/compact", "", "lobby: shrink the context"],

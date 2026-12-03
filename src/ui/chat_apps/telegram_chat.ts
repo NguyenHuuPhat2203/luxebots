@@ -3,7 +3,7 @@
  * (`telegram:<chat>`, a topic of it `telegram:<chat>-<topic>`). What its user types is a turn,
  * a steer of the developer at work or a `/` command; the chat's turns, the features it set off
  * and their gate slips (Approve / Reject buttons) come back, a running turn as a draft the
- * user can stop. The inbox digest and the routines' reports go to every allowed user.
+ * user can stop. The inbox digest and the routines' reports go to the owner's chat only.
  * What does not depend on Telegram is `ChatBridge`'s.
  *
  * Personal install only. Updates come by long polling (`getUpdates`): no public URL needed.
@@ -21,6 +21,7 @@ import {
   type Choice,
   DIGITS,
   type Hub,
+  OWNER_ANSWERS,
   RESTART,
   STALE,
   verbOf,
@@ -75,9 +76,9 @@ export class TelegramChat extends ChatBridge<number> {
     "Telegram: no bot yet. Make one with @BotFather, then paste its token under Connections in the" +
     " web UI (or type /telegram token <it> there)";
   protected readonly hello =
-    "luxebots: write what you need, as in the web UI or VS Code. A feature's gates come here" +
-    " with Approve / Reject. /repo [n] picks the project, /stop stops a turn, /help lists the" +
-    " other commands.";
+    "luxebots: write what you need, as in the web UI or VS Code. What I change waits for the" +
+    " owner of this bot to approve it. /stop stops a turn; the owner's /help lists the other" +
+    " commands.";
 
   private readonly make: (token: string) => BotApi;
   private offset = 0;
@@ -187,10 +188,15 @@ export class TelegramChat extends ChatBridge<number> {
   private async callback(cb: TCallback): Promise<void> {
     const data = cb.data || "";
     const msg: Partial<TMessage> = cb.message || {};
-    await this.call("answerCallbackQuery", 30, { callback_query_id: cb.id });
-    if (!this.allowed(cb.from.id)) return;
     const verb = verbOf(data);
-    if (verb === null) return; // no button of ours: the slip is not used up
+    const allowed = this.allowed(cb.from.id);
+    // an allowed user who is not the owner is told so, in the callback's own answer; the slip stays
+    const refused = allowed && verb !== null && !this.owns(cb.from.id);
+    await this.call("answerCallbackQuery", 30, {
+      callback_query_id: cb.id,
+      ...(refused ? { text: OWNER_ANSWERS } : {}),
+    });
+    if (!allowed || verb === null || refused) return; // no button of ours: the slip is not used up
     const key = data.slice(1);
     const verdict = this.press(key);
     const slip = this.takeSlip(key);

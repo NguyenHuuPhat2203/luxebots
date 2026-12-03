@@ -280,3 +280,41 @@ test("test_gateway_shows_a_drop_it_retries_and_clears_it_when_connected_again", 
   ac.abort();
   await done;
 });
+
+test("test_a_download_stops_reading_past_its_limit_and_returns_what_fits", async () => {
+  const sized = (n: number) =>
+    new Rest(
+      TOKEN,
+      (async () => new Response(new Uint8Array(n).fill(7))) as unknown as typeof fetch,
+    );
+  assert.deepEqual(
+    await sized(10).download("https://cdn/a.png", undefined, 10),
+    new Uint8Array(10).fill(7),
+  );
+  assert.deepEqual(await sized(10).download("https://cdn/a.png"), new Uint8Array(10).fill(7));
+  await assert.rejects(sized(10).download("https://cdn/a.png", undefined, 9), (e: Error) => {
+    assert.ok(e instanceof OSError);
+    assert.equal(e.message, "Discord file not downloaded: more than 9 bytes");
+    return true;
+  });
+
+  // an endless body is cut off after the first chunk past the limit, not read to its end
+  let pulled = 0;
+  const endless = new Rest(
+    TOKEN,
+    (async () =>
+      new Response(
+        new ReadableStream(
+          {
+            pull(c) {
+              pulled++;
+              c.enqueue(new Uint8Array(4));
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      )) as unknown as typeof fetch,
+  );
+  await assert.rejects(endless.download("https://cdn/big", undefined, 6), OSError);
+  assert.ok(pulled <= 3, `pulled ${pulled} chunks`);
+});

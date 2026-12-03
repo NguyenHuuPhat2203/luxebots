@@ -59,6 +59,24 @@ export function SameOrigin(next: Handler): Handler {
   };
 }
 
+const OWN_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+
+/**
+ * Personal install: answers only a request sent to this machine's own address. A page of
+ * another site whose DNS name is switched to 127.0.0.1 (DNS rebinding) is same-origin with
+ * itself and would reach every route as the owner, so any request, a GET too, whose `Host`
+ * names anything else (or is missing) is refused.
+ */
+export function OwnHostOnly(next: Handler): Handler {
+  return (req, res) => {
+    const host = req.headers.host;
+    if (host === undefined || !OWN_HOST.test(host)) {
+      return sendJson(res, { error: "this server answers only its own address" }, 403);
+    }
+    return next(req, res);
+  };
+}
+
 /** A string field of a request body; "" when it is missing or anything else. */
 export function field(body: Json, name: string): string {
   const v = body[name];

@@ -448,11 +448,12 @@ test("test_a_forget_tool_with_a_replacement_closes_the_fact_and_keeps_the_histor
 test("test_the_tools_say_what_they_always_said", () => {
   const g = graph(tmpDir());
   // what the model is told: not the handler, nor the file a call writes or the shell command it
-  // runs (none of these do)
+  // runs (none of these do), nor that a call keeps something (the two that write do)
   const spec = memoryTools(g.agents, DEV, true, null).map(
-    ({ handler: _, writes, shell, ...rest }) => {
+    ({ handler: _, writes, shell, keeps, ...rest }) => {
       assert.equal(writes, null);
       assert.equal(shell, null);
+      assert.equal(keeps, rest.name !== "recall");
       return rest;
     },
   );

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { sleep } from "../src/std/aio.ts";
+import { sleep, spawn } from "../src/std/aio.ts";
 import { OSError } from "../src/std/compat.ts";
 import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import type { BotApi } from "../src/ui/chat_apps/telegram_chat.ts";
@@ -78,10 +78,15 @@ class FakeBot implements BotApi {
   }
 }
 
-function bridge(dir: string, p: Project, allow: number[]): [TelegramProbe, FakeBot] {
+function bridge(
+  dir: string,
+  p: Project,
+  allow: number[],
+  owner: number | null = allow.includes(ME) ? ME : null,
+): [TelegramProbe, FakeBot] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow }));
+  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow, owner }));
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
@@ -541,4 +546,90 @@ test("test_a_button_that_is_none_of_ours_does_not_use_up_the_slip", async () => 
   await tg.handle(pressing(change.buttons[0][1]));
   await settle(tg);
   assert.ok(told(bot).includes("change #1 approved"), told(bot));
+});
+
+const MEMBER = 43;
+
+test("test_an_allowed_user_who_is_not_the_owner_is_a_member_with_stop_and_start_only", async (t) => {
+  const p = repoProject(tmpDir(), new FakeBrain());
+  const seats: unknown[] = [];
+  const long = spawn((signal) => sleep(60_000, signal));
+  const turns = [spawn(async () => {}), spawn(async () => {}), long];
+  t.after(() => long.abort());
+  mock.method(p.lobby, "say", (_text: string, opts?: { seat?: string }) => {
+    seats.push(opts?.seat ?? null);
+    return turns.shift();
+  });
+  const [tg, bot] = bridge(tmpDir(), p, [ME, MEMBER]);
+  await tg.handle(msg(MEMBER, "add a button"));
+  await tg.handle(msg(ME, "and a link"));
+  assert.deepEqual(seats, ["member", null]);
+
+  await tg.handle(msg(MEMBER, "/settings"));
+  await tg.handle(msg(MEMBER, "/repo"));
+  await tg.handle(msg(MEMBER, "/start"));
+  await tg.handle(msg(ME, "/settings"));
+  await settle(tg);
+  const said = bot.sent().map((m) => m.text as string);
+  const all = said.join("");
+  assert.equal(all.split("commands are for the owner of this bot").length - 1, 2);
+  assert.equal(all.split("ran /").length - 1, 1); // the owner's alone
+  assert.ok(all.includes("ran /settings"));
+  assert.ok(said.some((t) => t.includes("waits for the owner of this bot")));
+
+  await tg.handle(msg(MEMBER, "keep going"));
+  const running = tg.peek(`telegram:${MEMBER}`)?.turn;
+  await tg.handle(msg(MEMBER, "/stop"));
+  assert.ok(running?.signal.aborted);
+});
+
+test("test_only_the_owner_answers_a_gate_slip_a_member_is_told_so_and_the_slip_stays", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [tg, bot] = bridge(dir, p, [ME, MEMBER]);
+  tg.startPumps();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(tg);
+  const slip = bot
+    .sent()
+    .reverse()
+    .find((m) => "reply_markup" in m) as Json;
+  const data = slip.reply_markup.inline_keyboard[0][0].callback_data;
+  const press = (user: number): Json => ({
+    callback_query: {
+      id: `q${user}`,
+      from: { id: user },
+      data,
+      message: { chat: { id: ME }, message_id: 7 },
+    },
+  });
+  await tg.handle(press(MEMBER));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
+  const asked = bot.sent("answerCallbackQuery");
+  assert.equal(asked.at(-1)?.text, "only the owner of this bot answers this, in the web UI");
+  assert.equal(bot.sent("editMessageReplyMarkup").length, 0); // its buttons stay
+
+  await tg.handle(press(ME));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+  assert.equal(bot.sent("answerCallbackQuery").at(-1)?.text, undefined);
+});
+
+test("test_a_report_goes_to_the_owners_dm_only_and_nowhere_without_an_owner", async () => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [tg, bot] = bridge(dir, p, [ME, MEMBER]);
+  tg.startPumps();
+  await p.channels.notify(INBOX_CHAT, "daily digest");
+  await settle(tg);
+  assert.deepEqual([...new Set(bot.sent().map((m) => m.chat_id))], [ME]);
+
+  const [none, quiet] = bridge(tmpDir(), p, [ME, MEMBER], null);
+  none.startPumps();
+  await p.channels.notify(INBOX_CHAT, "another digest");
+  await settle(none);
+  assert.equal(quiet.sent().length, 0);
 });

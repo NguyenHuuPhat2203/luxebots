@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import Icon from "./Icon";
-import { type Block, type Inline, parse } from "../md";
+import { type Block, type Inline, linkHost, parse } from "../md";
 
 /* The tree has no ids and never reorders under the reader: a node's place is its key. */
 
@@ -13,13 +13,18 @@ function Inlines(p: { nodes: Inline[] }): ReactNode {
       case "code":
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
         return <code key={i}>{n.v}</code>;
-      case "link":
+      case "link": {
+        const host = linkHost(n.href, n.c);
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <a key={i} href={n.href} target="_blank" rel="noreferrer">
-            <Inlines nodes={n.c} />
-          </a>
+          <Fragment key={i}>
+            <a href={n.href} target="_blank" rel="noreferrer">
+              <Inlines nodes={n.c} />
+            </a>
+            {host && <span className="md-host"> ({host})</span>}
+          </Fragment>
         );
+      }
       default: {
         const Tag = n.t === "strong" ? "strong" : n.t === "em" ? "em" : "del";
         return (

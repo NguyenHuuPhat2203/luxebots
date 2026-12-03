@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { ALIASES, type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
 import { home } from "../src/core/home.ts";
+import { Users } from "../src/core/users.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import { sleep } from "../src/std/aio.ts";
 import type { ChatBridge } from "../src/ui/chat_apps/chat_bridge.ts";
-import { FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 
 const ROUTE = {
   department: "it-department",
@@ -193,6 +195,38 @@ test("test_a_folder_typed_in_the_web_picker_must_be_a_full_path_and_may_keep_its
     assert.ok(status.repos.includes(other)); // offered by the picker from now on
   } finally {
     await server.close();
+  }
+});
+
+test("test_a_personal_app_refuses_a_host_that_is_not_this_machine_and_a_company_app_does_not", async () => {
+  const { app } = personalApp(realDir(), new FakeBrain());
+  const server = await startServer(app);
+  const users = new Users(path.join(tmpDir(), "users.json"));
+  const key = users.add("alice");
+  const company = await startServer(companyApp(users).app);
+  const send = (base: string, method: string, host: string, headers: Json = {}) =>
+    new Promise<number>((resolve, reject) => {
+      const { port } = new URL(base);
+      const req = request(
+        { port, host: "127.0.0.1", path: "/api/status", method, headers: { host, ...headers } },
+        (res) => res.resume().on("end", () => resolve(res.statusCode ?? 0)),
+      );
+      req.on("error", reject).end(method === "POST" ? "{}" : undefined);
+    });
+  try {
+    const port = new URL(server.url).port;
+    const rebind = { origin: `http://rebind.example:${port}` };
+    assert.equal(await send(server.url, "GET", `rebind.example:${port}`, rebind), 403);
+    assert.equal(await send(server.url, "POST", `rebind.example:${port}`, rebind), 403);
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `LOCALHOST:${port}`]) {
+      assert.equal(await send(server.url, "GET", host), 200, host);
+    }
+    const auth = { authorization: `Bearer ${key}` };
+    assert.equal(await send(company.url, "GET", "luxe.example:8765", auth), 200);
+    assert.equal(await send(company.url, "GET", "luxe.example:8765"), 401);
+  } finally {
+    await server.close();
+    await company.close();
   }
 });
 

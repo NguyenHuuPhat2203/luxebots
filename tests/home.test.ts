@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import {
@@ -9,6 +10,7 @@ import {
   projectDir,
   projectsOf,
   removeMemoryFile,
+  sealHome,
   slug,
   userProjectDir,
 } from "../src/core/home.ts";
@@ -27,6 +29,38 @@ test("test_home_is_luxebots_home_or_dot_luxebots_next_to_src", async () => {
   assert.equal(home(), process.env.LUXEBOTS_HOME);
   await withEnv({ LUXEBOTS_HOME: undefined }, () => {
     assert.equal(home(), path.resolve(import.meta.dirname, "..", ".luxebots"));
+  });
+});
+
+test("test_sealing_the_home_leaves_it_to_its_owner_and_a_second_seal_changes_nothing", async () => {
+  const dir = path.join(tmpDir(), "sealed-home");
+  await withEnv({ LUXEBOTS_HOME: dir }, () => {
+    assert.equal(sealHome(), null);
+    assert.ok(statSync(dir).isDirectory());
+    const listing = () =>
+      process.platform === "win32"
+        ? execFileSync("icacls", [dir], { encoding: "utf-8" })
+        : (statSync(dir).mode & 0o777).toString(8);
+    const first = listing();
+    if (process.platform === "win32") {
+      assert.doesNotMatch(first, /Authenticated Users|BUILTIN\\Users|Everyone/);
+      assert.match(first, /NT AUTHORITY\\SYSTEM/);
+    } else {
+      assert.equal(first, "700");
+    }
+    writeFileSync(path.join(dir, "secret.json"), "{}"); // the owner still writes in it
+    assert.equal(sealHome(), null);
+    assert.equal(listing(), first);
+  });
+});
+
+test("test_a_home_that_cannot_be_sealed_is_said_in_one_sentence_not_thrown", async () => {
+  const file = path.join(tmpDir(), "a-file");
+  writeFileSync(file, "");
+  await withEnv({ LUXEBOTS_HOME: path.join(file, "home") }, () => {
+    const said = sealHome();
+    assert.match(said ?? "", /^the home .* stays readable by other accounts on this machine: .+/);
+    assert.ok(!said?.includes("\n"));
   });
 });
 

@@ -96,6 +96,7 @@ const NOTES = {
   on_delivered: null, // named with `steers`: Codex reads no message typed meanwhile, so a steer waits for the next turn
   before_write: (r) => named("before_write", r.before_write !== null),
   read_root: null, // refused in `run`: Codex reads the whole machine, so it cannot honour it
+  web: null, // Codex has no web tool here
   watch_shell: null, // Codex only reads: none of its commands changes a file
   before_stop: (r) => named("before_stop", r.before_stop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),
@@ -110,6 +111,7 @@ const NOTES = {
   output_schema: null,
   images: null,
   claude_code: null,
+  trusted: null, // refused in `run` when false: Codex reads the repo's AGENTS.md and the whole machine
 } satisfies Record<keyof BrainRequest, Note>;
 
 function unavailable(request: BrainRequest): string[] {
@@ -139,6 +141,11 @@ export class CodexBrain extends Brain {
     }
     if (request.read_root !== null) {
       throw new Unsupported("codex cannot keep its reads inside the repo, as this chat needs");
+    }
+    if (!request.trusted) {
+      throw new Unsupported(
+        "codex reads the whole machine and does what a repo's files say: /trust this folder first, or put the role on a Claude model",
+      );
     }
     const sid = request.session_id ?? "";
     const resume = sid.startsWith(PREFIX) ? sid.slice(PREFIX.length) : null;

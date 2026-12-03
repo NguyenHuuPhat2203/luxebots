@@ -3,15 +3,15 @@
  * (`discord:<channel id>`). What its user types is a turn, a steer of the developer at work or
  * a `/` command; the chat's turns, the features it set off and their gate slips (Approve /
  * Reject buttons) come back, the unfinished tail of a running turn in a live message with a
- * Stop button. The inbox digest and the routines' reports go to every allowed user's DM.
+ * Stop button. The inbox digest and the routines' reports go to the owner's DM only.
  * What does not depend on Discord is `ChatBridge`'s.
  *
  * In a server, a message that mentions the bot or replies to it opens a thread, which is a chat
  * of its own (`discord:<thread id>`), and every message there goes on with it. In a channel the
  * owner opened for work (`/discord channel add`) only allowed users talk, as members: the
  * developer works, and its changes and slips wait for the owner in the web UI. Anywhere else
- * anyone asks, as a guest: the developer only reads. No command is taken in a server, and no
- * button but Stop.
+ * anyone asks, as a guest: the developer only reads, one question at a time for each guest, a
+ * few at once for all and a few a day. No command is taken in a server, and no button but Stop.
  *
  * Personal install only, no slash command registered with Discord. Messages come over the
  * Gateway. `<home>/discord.json` = token, on/off, allowed user ids (as strings: snowflakes pass
@@ -36,6 +36,8 @@ import {
   type Choice,
   DIGITS,
   type Hub,
+  MAX_IMAGE_BYTES,
+  OWNER_ANSWERS,
   RESTART,
   STALE,
   verbOf,
@@ -51,7 +53,7 @@ export interface RestApi {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<Json | undefined>;
-  download(url: string, signal?: AbortSignal): Promise<Uint8Array>;
+  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
 }
 
 /** What the bridge needs of the Gateway (tests pass a fake that feeds events). */
@@ -82,7 +84,7 @@ type DMessage = {
   author?: DUser;
   mentions?: DUser[];
   referenced_message?: { author?: DUser } | null; // what it replies to
-  attachments?: { url: string; content_type?: string }[];
+  attachments?: { url: string; content_type?: string; size?: number }[];
 };
 type Interaction = {
   id: string;
@@ -122,7 +124,13 @@ const NO_CONTENT =
   " on under Bot in the Developer Portal, then /discord off and on)";
 const WORK_ONLY =
   "luxebots: in this channel I work only with the people the owner allowed; ask me in another channel.";
-const OWNER_ANSWERS = "only the owner of this bot answers this, in the web UI";
+const ONE_AT_A_TIME = "luxebots: one question at a time: wait for my answer in your other thread";
+const BUSY = "luxebots: busy with other questions: ask again in a minute";
+const ALL_TODAY = "luxebots: that is all for today here; the owner of this bot can do more";
+const GUEST_DAY = 20; // messages a guest may send a day
+const GUESTS_DAY = 200; // messages all guests may send a day
+const GUEST_TURNS = 3; // guest turns that run at once
+const GUEST_IMAGES = 4; // images one guest message carries
 
 /** A server channel as the bot knows it: a thread it opened (`ours`), and the channel it is in (itself when not a thread). */
 type Place = { ours: boolean; parent: string };
@@ -151,6 +159,12 @@ export class DiscordChat extends ChatBridge<string> {
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly places = new Map<string, Place>(); // a server channel, as far as the bot knows it
+  // ponytail: in memory, so a restart gives the guests a new day; a file if it matters
+  private day = 0; // the UTC day the counts below are of
+  private readonly spent = new Map<string, number>(); // guest -> messages today
+  private spentAll = 0; // messages of all guests today
+  private readonly told = new Set<string>(); // guests told today that it is all
+  private readonly guests = new Map<string, string>(); // chat of a guest's turn -> its guest
   private me = ""; // the bot's user id, once asked
   private intents = INTENTS; // without Message Content when the portal refused it
 
@@ -288,24 +302,19 @@ export class DiscordChat extends ChatBridge<string> {
     return this.me;
   }
 
-  /** What `channel` is: a thread this bot opened, and the channel it is in (asked of Discord once: a restart forgets). */
+  /** What `channel` is: a thread this bot opened, and the channel it is in (asked of Discord once: a restart forgets; a failed lookup is not kept). */
   private async place(channel: string): Promise<Place> {
     let p = this.places.get(channel);
     if (p === undefined) {
-      try {
-        const c = (await this.api().call("GET", `/channels/${channel}`)) as {
-          type?: number;
-          owner_id?: string;
-          parent_id?: string | null;
-        };
-        const thread = c.type === 10 || c.type === 11 || c.type === 12;
-        p = thread
-          ? { ours: String(c.owner_id ?? "") === this.me, parent: String(c.parent_id ?? "") }
-          : { ours: false, parent: channel };
-      } catch (e) {
-        if (!isOSError(e)) throw e;
-        p = { ours: false, parent: channel }; // a channel the bot cannot see
-      }
+      const c = (await this.api().call("GET", `/channels/${channel}`)) as {
+        type?: number;
+        owner_id?: string;
+        parent_id?: string | null;
+      };
+      const thread = c.type === 10 || c.type === 11 || c.type === 12;
+      p = thread
+        ? { ours: String(c.owner_id ?? "") === this.me, parent: String(c.parent_id ?? "") }
+        : { ours: false, parent: channel };
       this.places.set(channel, p);
     }
     return p;
@@ -347,6 +356,13 @@ export class DiscordChat extends ChatBridge<string> {
   /** A message, answered in `channel`: a DM, or a server's thread, where its author has a `seat`. */
   private async message(m: DMessage, channel: string, seat?: Seat): Promise<void> {
     const author = m.author as DUser;
+    if (seat === "guest") {
+      const said = this.guestLimit(String(author.id), this.prefix + channel);
+      if (said !== null) {
+        if (said) await this.post(channel, said);
+        return;
+      }
+    }
     await this.receive({
       user: String(author.id),
       who: String(author.global_name || author.username || author.id),
@@ -355,10 +371,12 @@ export class DiscordChat extends ChatBridge<string> {
       seat,
       images: async (): Promise<Image[]> => {
         const out: Image[] = [];
+        const most = seat === "guest" ? GUEST_IMAGES : Number.POSITIVE_INFINITY;
         for (const a of m.attachments ?? []) {
+          if (out.length >= most) break;
           const media_type = asImageType(String(a.content_type ?? "").split(";")[0]);
-          if (media_type === null) continue;
-          const raw = await this.api().download(a.url);
+          if (media_type === null || (a.size ?? 0) > MAX_IMAGE_BYTES) continue;
+          const raw = await this.api().download(a.url, undefined, MAX_IMAGE_BYTES);
           out.push({ media_type, data: Buffer.from(raw).toString("base64") });
         }
         return out;
@@ -367,6 +385,47 @@ export class DiscordChat extends ChatBridge<string> {
         await this.post(channel, text);
       },
     });
+  }
+
+  /** True while the chat's turn runs. */
+  private running(chat: string): boolean {
+    return this.outs.get(chat)?.turn?.done === false;
+  }
+
+  /**
+   * What a guest's message spends: null when it goes on (a message in a running thread, or a
+   * question that may start a turn), else what to say: "" for nothing. A guest has 20 messages a
+   * day and all guests 200 (UTC); one thread with a running turn at a time; 3 turns at once.
+   */
+  private guestLimit(user: string, chat: string): string | null {
+    const day = Math.floor(Date.now() / 86_400_000);
+    if (day !== this.day) {
+      this.day = day;
+      this.spent.clear();
+      this.spentAll = 0;
+      this.told.clear();
+    }
+    const mine = this.spent.get(user) ?? 0;
+    if (mine >= GUEST_DAY || this.spentAll >= GUESTS_DAY) {
+      if (this.told.has(user)) return "";
+      this.told.add(user);
+      return ALL_TODAY;
+    }
+    this.spent.set(user, mine + 1);
+    this.spentAll++;
+    if (this.running(chat)) return null;
+    let turns = 0;
+    for (const [other, who] of [...this.guests]) {
+      if (!this.running(other)) {
+        this.guests.delete(other);
+        continue;
+      }
+      turns++;
+      if (who === user) return ONE_AT_A_TIME;
+    }
+    if (turns >= GUEST_TURNS) return BUSY;
+    this.guests.set(chat, user);
+    return null;
   }
 
   /** The one answer an interaction takes (type: 6 defer, 7 update, 9 modal, 4 message). */
@@ -408,6 +467,10 @@ export class DiscordChat extends ChatBridge<string> {
       return;
     }
     const id = d.data?.custom_id ?? "";
+    if (!this.owns(user) && (verbOf(id) !== null || (d.type === 5 && id.startsWith("why")))) {
+      await this.answer(d, 4, { content: OWNER_ANSWERS, flags: 64 }); // the slip stays
+      return;
+    }
     if (d.type === 3) await this.button(d, id);
     else if (d.type === 5 && id.startsWith("why")) await this.modal(d, id.slice(3));
     else await this.answer(d, 6); // every interaction gets one answer

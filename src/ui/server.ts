@@ -3,7 +3,7 @@ import type { RequestListener } from "node:http";
 import type { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
 import type { EditorEndpoint } from "./editor/chat.ts";
-import { authed, type Route, router, SameOrigin } from "./http.ts";
+import { authed, OwnHostOnly, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
@@ -94,5 +94,6 @@ export function createApp(
       [["POST"], /^\/v1\/chat\/completions$/, (req, res) => editor.completions(req, res)],
     ]),
   ];
-  return { handler: SameOrigin(router(routes)), start, stop };
+  const handler = SameOrigin(router(routes));
+  return { handler: users === null ? OwnHostOnly(handler) : handler, start, stop };
 }

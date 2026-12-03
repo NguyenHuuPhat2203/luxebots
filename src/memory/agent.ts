@@ -22,6 +22,7 @@ import {
   NOTHING,
   now,
   type Outcome,
+  oneLine,
   parts,
   type Source,
   unique,
@@ -196,9 +197,8 @@ export class AgentMemory {
     }
     if (source === "said") {
       if (quote.trim() === "") throw new ValueError("said needs quote: the human's exact words");
-      const squash = (s: string) => s.split(/\s+/).filter(Boolean).join(" ");
-      const heard = casefold(squash(who.heard ? who.heard() : ""));
-      if (!heard.includes(casefold(squash(quote)))) {
+      const heard = casefold(oneLine(who.heard ? who.heard() : ""));
+      if (!heard.includes(casefold(oneLine(quote)))) {
         throw new ValueError(
           "that quote is not in what the human wrote here; " +
             "use source inferred, or quote them exactly",
@@ -387,6 +387,6 @@ export class AgentMemory {
       ];
     }
     this.facts.markUsed(entries.flatMap((e) => e.facts));
-    return `${BRIEF_HEAD}\n${entries.map((e) => e.line).join("\n")}`;
+    return `${BRIEF_HEAD}\n${entries.map((e) => oneLine(e.line)).join("\n")}`;
   }
 }

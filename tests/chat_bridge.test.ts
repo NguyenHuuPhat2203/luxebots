@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { ChannelMsg } from "../src/core/wire.ts";
-import { BotFile, type Hub, type Out } from "../src/ui/chat_apps/chat_bridge.ts";
+import { BotFile, type Hub, type Out, plainLinks } from "../src/ui/chat_apps/chat_bridge.ts";
 import { TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { NullBridge, tmpDir } from "./support/helpers.ts";
 
@@ -167,6 +167,7 @@ test("test_connected_and_disconnected_write_the_token_and_forget_the_requests", 
     "name",
     "names",
     "on",
+    "owner",
     "reports",
     "requests",
     "token",
@@ -231,4 +232,127 @@ test("test_text_the_model_writes_while_a_whole_message_goes_out_follows_it", asy
   out.live = false;
   await bridge.flush("c", out);
   assert.deepEqual(bridge.sent, ["0123456789", "abcdef"]);
+});
+
+test("test_a_link_whose_label_is_not_its_url_is_written_with_its_target", () => {
+  assert.equal(
+    plainLinks("[https://github.com/a/b](https://evil.example/x)"),
+    "https://github.com/a/b (https://evil.example/x)",
+  );
+  assert.equal(
+    plainLinks("see [the docs](https://a.example/d) now"),
+    "see the docs (https://a.example/d) now",
+  );
+  assert.equal(
+    plainLinks("[w](https://en.wikipedia.org/wiki/Foo_(bar))"),
+    "w (https://en.wikipedia.org/wiki/Foo_(bar))",
+  );
+  assert.equal(plainLinks('[w](https://a.example "title")'), "w (https://a.example)");
+  assert.equal(
+    plainLinks("[[a](https://x.example)](https://y.example)"),
+    "a (https://x.example) (https://y.example)",
+  );
+  // as they are: the URL as its own label, code, a link not whole yet, text that is no link
+  for (const same of [
+    "[https://a.example](https://a.example)",
+    "```\n[x](https://evil.example)\n```",
+    "```\n[x](https://evil.example)",
+    "`[x](https://evil.example)`",
+    "[x](https://evil.exam",
+    "[x] (https://a.example) and a(b)",
+  ]) {
+    assert.equal(plainLinks(same), same);
+  }
+  const once = plainLinks("[a](https://b.example) and `[c](d)`");
+  assert.equal(plainLinks(once), once); // what went out once goes out unchanged
+});
+
+test("test_a_link_streamed_in_pieces_goes_out_whole_and_nothing_is_lost", async () => {
+  class Sent extends NullBridge {
+    readonly sent: string[] = [];
+    box(chat: string): Out {
+      return this.out(chat);
+    }
+    override async flush(chat: string, out: Out): Promise<void> {
+      await super.flush(chat, out);
+    }
+    protected override async sendText(_chat: string, text: string): Promise<void> {
+      this.sent.push(text);
+    }
+  }
+  const bridge = new Sent(tmpDir(), hub());
+  const out = Object.assign(bridge.box("c"), {
+    text: "look [https://github.com/a/b](https://evil",
+    live: true,
+  });
+  await bridge.flush("c", out); // still being written: held back, not sent
+  assert.deepEqual(bridge.sent, []);
+  out.text += ".example/x) and more";
+  await bridge.flush("c", out);
+  out.live = false;
+  await bridge.flush("c", out);
+  assert.deepEqual(bridge.sent, ["look https://github.com/a/b (https://evil.example/x) and more"]);
+});
+
+test("test_one_account_is_the_owner_it_is_allowed_too_and_deny_clears_it", async () => {
+  const { file, bot } = botFile();
+  assert.equal(bot.owner, null);
+  bot.knock(5, "Eve", "hi", "fake:5");
+  assert.equal(bot.setOwner(5)?.name, "Eve"); // its waiting request is answered as allow does
+  assert.deepEqual([bot.owner, bot.allow, bot.requests], [5, [5], []]);
+  assert.equal(saved(file).owner, 5);
+  assert.equal(new BotFile<number>(file, () => {}).owner, 5);
+
+  bot.setOwner(6); // another account: allowed too, the owner is the one
+  assert.deepEqual([bot.owner, bot.allow], [6, [5, 6]]);
+  bot.answer("deny", 5);
+  assert.equal(bot.owner, 6);
+  bot.answer("deny", 6);
+  assert.deepEqual([bot.owner, bot.allow, saved(file).owner], [null, [], null]);
+  bot.setOwner(5);
+  bot.setOwner(null);
+  assert.deepEqual([bot.owner, bot.allow], [null, [5]]); // none clears the owner, not the user
+
+  const old = path.join(tmpDir(), "old.json");
+  writeFileSync(old, JSON.stringify({ token: "t", allow: [1] })); // a file from before owners
+  assert.equal(new BotFile<number>(old, () => {}).owner, null);
+});
+
+test("test_the_bots_file_is_written_for_its_owner_alone", {
+  skip: process.platform === "win32",
+}, () => {
+  const { file, bot } = botFile();
+  bot.setOwner(5);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+});
+
+test("test_the_owner_commands_answer_and_the_status_names_the_owner", async () => {
+  const told = { n: 0 };
+  const bridge = new NullBridge(tmpDir(), { ...hub(), changed: () => told.n++ });
+  assert.equal(bridge.status().owner, "");
+  const none = await bridge.command("");
+  assert.ok(
+    none.includes(
+      "no owner (/fake owner <user id> gives that account the commands, the gate slips and the reports)",
+    ),
+    none,
+  );
+
+  assert.equal(
+    await bridge.command("owner 7"),
+    "Fake: 7 is the owner: its DM has the commands, the gate slips and the reports",
+  );
+  assert.equal(bridge.status().owner, "7");
+  assert.deepEqual(bridge.status().allow, [{ id: "7", name: "" }]);
+  assert.ok((await bridge.command("")).includes("for 7; owner 7;"));
+
+  await bridge.command("deny 7");
+  assert.equal(bridge.status().owner, "");
+  await bridge.command("owner 7");
+  assert.equal(
+    await bridge.command("owner none"),
+    "Fake has no owner now: no chat runs commands, answers slips or gets reports",
+  );
+  assert.deepEqual([bridge.status().owner, bridge.status().allow.length], ["", 1]);
+  assert.ok((await bridge.command("owner")).startsWith("usage: /fake"));
 });

@@ -212,6 +212,7 @@ test(
       read_only: false,
       writes: null,
       shell: null,
+      keeps: false,
     };
     await brain.run(
       req(dir, { model: "codex:gpt-x", effort: "high", session_id: "claude-abc", functions: [fn] }),

@@ -108,6 +108,19 @@ function glanceOf(tool: string, kind: string, r: TraceInput, args: TraceInput): 
   }
 }
 
+/** A line of model prose that starts as a tool line does: spaces, a backtick or not, then `[+]` (any mark). */
+const TOOL_START = /^([ \t]*`?)\[([+\-#/])\]/gm;
+/** The start of such a line, as far as it is whole (`HEAD_DONE`) or may still become one (`HEAD_PART`). */
+const HEAD_DONE = /^[ \t]*`?\[[+\-#/]\]$/;
+const HEAD_PART = /^[ \t]*`?(?:\[(?:[+\-#/]\]?)?)?$/;
+
+/**
+ * Model prose (or any text a model may have written) with the lines that start like a tool line
+ * (`[+] Bash npm test - 3 passed`) changed to `(+) Bash ...`: only `Lines` writes a real one, so
+ * a prompt-injected model cannot make its words read like a call that ran.
+ */
+export const unmark = (text: string) => text.replace(TOOL_START, "$1($2)");
+
 /** The marks of a line: done, failed, stopped, started. */
 const MARK = { done: "+", failed: "-", stopped: "#", running: "/" } as const;
 type State = keyof typeof MARK;
@@ -190,14 +203,14 @@ export function labelOf(verb: Verb, ask: SlipMsg): string {
 export function slipText(ask: SlipMsg): string {
   if (ask.kind === "gate") {
     const task = ask.task_id ? ` · task ${ask.task_id}` : "";
-    return `**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`;
+    return unmark(`**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`);
   }
   const [head, ...rest] = ask.text.split("\n");
   const more = rest.join("\n");
   // a command is shown as it is, not read as markdown
   const fenced = ask.kind === "tool" && more !== "" && !more.includes("```");
   const shown = fenced ? `\`\`\`\n${more}\n\`\`\`` : more;
-  return `**${head}**${shown === "" ? "" : `\n${shown}`}`;
+  return unmark(`**${head}**${shown === "" ? "" : `\n${shown}`}`);
 }
 
 /** How a plain chat answers `ask` without buttons. */
@@ -255,6 +268,8 @@ export class Lines {
   private readonly slips: SlipMsg[] = [];
   private streamed = false;
   private open = false; // the last emitted text left its line unterminated
+  /** The start of the line the model is streaming while it is not known whether it reads as a tool line (held back, not yet shown); null once the line is past that. */
+  private head: string | null = "";
   private runs = new Map<string, number>(); // running feature agent -> tool calls
 
   constructor(
@@ -332,7 +347,7 @@ export class Lines {
     if (msg.type === "turn" && own && !msg.running) {
       // the turn is over, with or without a `result` (a stop, an abort, an error): its open calls were stopped
       this.skipped.clear();
-      return this.stopped() || null;
+      return this.release() + this.stopped() || null;
     }
     if (!(own || this.followed.has(fid)) || msg.type === "human" || LIVE.includes(msg.type)) {
       return null;
@@ -359,14 +374,58 @@ export class Lines {
       const flags = msg.input ?? {};
       if (flags.json) return null; // a tool call's arguments
       if (flags.thinking) return null; // the model's thinking is for the web UI, start of it too
-      if (flags.start) return this.open && (msg.tool ?? null) === null ? "\n" : null; // new block
+      if (flags.start) {
+        if ((msg.tool ?? null) !== null) return null;
+        const held = this.release(); // new block
+        return this.open || held !== "" ? `${held}\n` : null;
+      }
       this.streamed = true;
-      return msg.text ?? null;
+      return this.prose(msg.text ?? "");
     }
     if (kind === "text" && msg.input?.thinking) return null;
+    const held = this.release();
+    const shown = this.block(msg);
+    return held === "" ? shown : held + (shown ?? "");
+  }
+
+  /** Prose as it streams in: a line that would read as a tool line is changed (see `unmark`), so its start is held until it is known. */
+  private prose(text: string): string {
+    let out = "";
+    for (const ch of text) {
+      if (this.head === null) {
+        out += ch;
+        if (ch === "\n") this.head = "";
+        continue;
+      }
+      const head = this.head + ch;
+      if (ch === "\n") {
+        out += head;
+        this.head = "";
+      } else if (HEAD_DONE.test(head)) {
+        out += unmark(head);
+        this.head = null;
+      } else if (HEAD_PART.test(head)) this.head = head;
+      else {
+        out += head;
+        this.head = null;
+      }
+    }
+    return out;
+  }
+
+  /** The held start of a line, now shown as it is; the next block begins a line. */
+  private release(): string {
+    const held = this.head ?? "";
+    this.head = "";
+    return held;
+  }
+
+  /** Everything of an own trace that is not a streamed word: the whole text, a call's start and end, the result. */
+  private block(msg: Trace): string | null {
+    const kind = msg.kind;
     const streamed = this.streamed;
     this.streamed = false;
-    if (kind === "text") return streamed ? null : `\n${msg.text}\n`;
+    if (kind === "text") return streamed ? null : `\n${unmark(msg.text)}\n`;
     if (kind === "tool_use") {
       if (!msg.call) return null;
       if (this.drawn.has(msg.tool ?? "")) this.skipped.add(msg.call);

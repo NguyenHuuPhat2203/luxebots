@@ -143,7 +143,11 @@ export function chatsOf(brain: Brain): {
   };
 }
 
-/** A personal install built through `compose`, the way the CLI builds one, over `repo` (default `<dir>/repo`). */
+/**
+ * A personal install built through `compose`, the way the CLI builds one, over `repo` (default
+ * `<dir>/repo`), which its human trusts as a repo they work in every day (a test of a repo
+ * nobody trusted yet takes that back: `project.trust.set(false)`).
+ */
 export interface PersonalApp {
   app: App;
   projects: Projects;
@@ -176,7 +180,9 @@ export function personalApp(
     },
     opts.period,
   );
-  return { app, projects, project: projects.for("", ""), repo };
+  const project = projects.for("", "");
+  project.trust.set(true);
+  return { app, projects, project, repo };
 }
 
 /** Where a command is typed in the web UI's default chat: the owner's, no editor tools. */

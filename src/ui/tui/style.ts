@@ -32,7 +32,11 @@ export const MARK = "> ";
 
 /** A fence's opening or closing line. */
 const FENCE = /^\s*```/;
-/** A tool line of `Lines`: `` `[+] Read src/a.ts - 0.4s` `` */
+/**
+ * A tool line of `Lines`: `` `[+] Read src/a.ts - 0.4s` ``. Only `Lines` writes one: it changes any
+ * line of model prose or of a slip that starts like it (`unmark`), so no such line from the
+ * server is anything but a call, and the painter needs to know no more than the text.
+ */
 const CALL = /^`\[([+\-#/])\] (.*)`$/;
 const CALL_PAINT: Record<string, Paint | null> = {
   "+": "green",

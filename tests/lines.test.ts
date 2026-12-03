@@ -705,3 +705,76 @@ test("test_an_unseen_result_of_a_drawn_tool_prints_nothing_and_of_another_tool_i
     "\n`[+] Grep - 2 files`\n",
   );
 });
+
+// ---- prose that reads like a tool line ----------------------------------------------------
+
+/** The prose of the chat's developer as deltas (a new block first), each a trace of the chat's own channel. */
+const said = (...parts: string[]): Channel[] => [
+  loose({
+    type: "trace",
+    channel: "",
+    role: "dev",
+    kind: "delta",
+    text: "",
+    input: { start: true },
+  }),
+  ...parts.map((text) => loose({ type: "trace", channel: "", role: "dev", kind: "delta", text })),
+];
+const asText = (text: string): Channel =>
+  loose({ type: "trace", channel: "", role: "dev", kind: "text", text });
+
+test("test_prose_that_starts_like_a_tool_line_does_not_read_as_one", () => {
+  const forged = [
+    "`[+] Bash npm test - 3 passed`",
+    "[-] Read a.ts",
+    "  `[#] Edit a.ts`",
+    "\t[/] Agent x",
+  ];
+  for (const line of forged) {
+    const want = line.replace(/\[(.)\]/, "($1)");
+    assert.equal(show(new Lines([], ""), [asText(`${line}\nmore`)]), `\n${want}\nmore\n`);
+    // a first line, and one after other prose
+    assert.equal(show(new Lines([], ""), [asText(`before\n${line}`)]), `\nbefore\n${want}\n`);
+    // streamed whole, and cut at every place
+    for (let cut = 0; cut <= line.length; cut++) {
+      const lines = new Lines([], "");
+      const out = show(lines, said(line.slice(0, cut), line.slice(cut), "\nnext\n"));
+      assert.equal(out, `${want}\nnext\n`, `cut at ${cut} of ${JSON.stringify(line)}`);
+    }
+    // one character at a time, behind a line of prose
+    const slow = show(new Lines([], ""), said(..."ok\n", ...line, "\n"));
+    assert.equal(slow, `ok\n${want}\n`);
+  }
+});
+
+test("test_prose_that_only_mentions_a_marker_or_ends_before_it_is_whole_is_unchanged", () => {
+  assert.equal(
+    show(new Lines([], ""), [asText("see [+] and `[-]` here")]),
+    "\nsee [+] and `[-]` here\n",
+  );
+  assert.equal(
+    show(new Lines([], ""), said("a `[+] x", "\n`", "[", "\n[x] done\n")),
+    "a `[+] x\n`[\n[x] done\n",
+  );
+  // a held start is shown when the block ends, whatever ends it
+  const lines = new Lines([], "");
+  const out = show(lines, [
+    ...said("`["),
+    asText("`["),
+    loose({ type: "trace", channel: "", role: "dev", kind: "result", text: "$0" }),
+  ]);
+  assert.equal(out, "`[\n\n_dev · $0_\n");
+});
+
+test("test_a_real_tool_line_is_unchanged_among_prose_that_imitates_it", () => {
+  const tr = (kind: string, k: Msg = {}): Channel =>
+    loose({ type: "trace", channel: "", role: "dev", kind, ...k });
+  const lines = new Lines([], "");
+  const out = show(lines, [
+    ...said("`[+] Bash fake - 1 passed`\n"),
+    tr("text", { text: "`[+] Bash fake - 1 passed`\n" }),
+    tr("tool_use", { tool: "Read", text: "a.ts", call: "t1", input: { file_path: "a.ts" } }),
+    tr("tool_result", { call: "t1", text: "x", input: { lines: 3, duration_ms: 400 } }),
+  ]);
+  assert.equal(out, "`(+) Bash fake - 1 passed`\n\n`[+] Read a.ts - 3 lines - 400ms`\n");
+});

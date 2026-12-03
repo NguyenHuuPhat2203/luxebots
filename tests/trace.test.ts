@@ -620,7 +620,8 @@ test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
   assert.equal(plain.systemPrompt, "be brief");
   assert.deepEqual(plain.settingSources, []);
   assert.equal(plain.hooks, undefined);
-  assert.deepEqual(plain.settings, { disableClaudeAiConnectors: true }); // the login's claude.ai connectors stay off
+  // the login's claude.ai connectors stay off, and a run that is not Claude Code's keeps no notes
+  assert.deepEqual(plain.settings, { disableClaudeAiConnectors: true, autoMemoryEnabled: false });
   assert.equal(plain.includePartialMessages, true);
   assert.deepEqual(plain.mcpServers, {});
 });

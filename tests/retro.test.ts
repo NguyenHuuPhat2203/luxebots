@@ -185,6 +185,11 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
     description: "Use when: running tests",
     body: "1. make check",
   };
+  // a write like a file tool's, of something every later session reads: the brain puts it to
+  // the chat's change and to the human before it runs
+  assert.equal(save.writes?.(skill), path.join(tmp, ".claude", "skills", "run-tests", "SKILL.md"));
+  assert.equal(save.writes?.({ ...skill, name: "../../evil" }), null);
+  assert.equal(save.keeps, true);
   assert.equal(await save.handler(skill), "saved .claude/skills/run-tests/SKILL.md");
   const text = readFileSync(path.join(tmp, ".claude", "skills", "run-tests", "SKILL.md"), "utf-8");
   assert.equal(

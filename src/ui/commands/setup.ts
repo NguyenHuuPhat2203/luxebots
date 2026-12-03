@@ -1,4 +1,4 @@
-/** /settings /agents: which model each role runs on, and the custom agents. */
+/** /settings /agents /trust: which model each role runs on, the custom agents, and whether the repo's own files count. */
 import { CREW } from "../../agents/agents.ts";
 import type { Roster } from "../../agents/roster.ts";
 import { isCodex } from "../../brains/codex.ts";
@@ -14,6 +14,7 @@ import {
 } from "../../core/domain.ts";
 import { APPROVAL_NOTE, type Settings } from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
+import type { Trust } from "../../repo/trust.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
 /** /settings | /settings <role> <model> [effort] | /settings <role> default */
@@ -76,13 +77,42 @@ async function settingsCmd(
   }
 }
 
+/** /trust | /trust on | /trust off */
+async function trustCmd(trust: Trust, arg: string, say: Say): Promise<void> {
+  if (arg === "on" || arg === "off") {
+    trust.set(arg === "on");
+    return say(
+      arg === "on"
+        ? "trusted: this folder's CLAUDE.md, .claude/ and checks count from the next turn, and what executes is asked about as /settings approval says"
+        : "not trusted: this folder's CLAUDE.md, .claude/ and checks are left out, and what executes waits for your OK",
+    );
+  }
+  if (arg !== "") return say("usage: /trust [on | off]");
+  const holds = trust.holds().map((h) => `- ${h}`);
+  const state = trust.on
+    ? "this folder is trusted: what it holds counts (`/trust off` takes that back)."
+    : "this folder is not trusted: what it holds is left out, and what executes waits for your OK. `/trust on` once you have read it.";
+  const why = trust.on ? trust.why() : null; // trusted, but its checks file changed since
+  await say(
+    [
+      state,
+      ...(why !== null ? [`Its checks do not run: ${why}.`] : []),
+      holds.length > 0
+        ? `It holds:\n${holds.join("\n")}`
+        : "It holds nothing an agent would read or run.",
+    ].join("\n"),
+  );
+}
+
 export function setupCommands(
   settings: Settings,
   roster: Roster,
   flowsOn: () => Promise<void>,
+  trust: Trust,
 ): Part {
   return {
     "/settings": (arg, { say }) => settingsCmd(settings, words(arg), say, flowsOn),
+    "/trust": (arg, { say }) => trustCmd(trust, arg, say),
     "/agents": async (arg, { say }) => {
       const [sub, role] = partition(arg);
       if (sub === "copy") {

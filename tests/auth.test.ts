@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -170,6 +170,7 @@ test("test_api_key_replaces_the_subscription_and_masks_host_credentials", async 
   assert.deepEqual(cli.calls(), [["auth", "logout"]]);
   assert.equal(shared[KEY_ENV], "sk-ant-good");
   assert.equal(new ClaudeAuth(path.join(tmp, "claude")).env[KEY_ENV], "sk-ant-good"); // survives restart
+  if (process.platform !== "win32") assert.equal(statSync(a.keyFile).mode & 0o777, 0o600);
 
   assert.equal(await a.logout(), "API key removed");
   assert.equal(shared[KEY_ENV], "");

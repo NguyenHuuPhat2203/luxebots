@@ -15,9 +15,11 @@ Sơ đồ: [state-on-disk](../diagrams/state-on-disk.html).
 - Không có cờ `--repo` (bỏ 2026-11-16): chat từ VS Code dùng workspace đang mở; còn lại (chat gõ trong web UI) dùng project mặc định `workspaces/` dưới thư mục khởi động (tự tạo nếu chưa có). `Projects` khoá project mặc định bằng đường dẫn thật (`resolveReal`), như mọi lối vào khác (`switchProject`, `editorCwd`, `repo.txt`): cùng một thư mục gõ khác hoa/thường (Windows) ra cùng một project, `known()` không liệt kê hai lần và không dựng hai `Orchestrator`/`Routines` trên cùng một `events.db`/`routines.json`.
 - State tự chứa **cạnh chỗ cài**: `<checkout>/.luxebots/` (thư mục chứa `src/`; đổi bằng `LUXEBOTS_HOME`):
   - `claude/` identity (login 1 lần), `settings.json`, `agents/` dùng chung mọi repo;
-  - `projects/<slug-của-repo>/events.db + sessions.json` theo từng repo; hai repo ra cùng một tên thư mục (`a_b`, `a-b`) không dùng chung: `repo.txt` trong thư mục ghi repo nào là chủ, repo thứ hai nhận tên cộng một hash ngắn;
+  - `projects/<slug-của-repo>/events.db + sessions.json` theo từng repo, cùng `trust.json` (chủ đã `/trust on` repo đó chưa, và hash `checks.toml` đã đọc) và `web.json` (chat nào đã đọc web); hai repo ra cùng một tên thư mục (`a_b`, `a-b`) không dùng chung: `repo.txt` trong thư mục ghi repo nào là chủ, repo thứ hai nhận tên cộng một hash ngắn;
   - `server.json`: process đang chạy app trên home này (`{pid, port, kind}`), xem [tui.md](tui.md); lệnh mặc định và `serve` không chạy được cạnh một bản ghi còn sống.
 - Không ghi gì vào repo.
+- Home chỉ chủ của nó mở được (2026-12-03, `sealHome` của `core/home.ts`): `cli.ts` gọi nó trước khi dựng app (lệnh mặc định, `serve`, chat tự dựng app). POSIX: `chmod 0700`. Windows: `icacls <home> /inheritance:r /grant:r` cho user hiện tại, SYSTEM và Administrators (kế thừa xuống mọi file bên trong), vì thư mục cài thường nằm ở chỗ mọi tài khoản trên máy đọc được. Không làm được thì in `luxebots: the home <dir> stays readable by other accounts on this machine: <lý do>` ra stderr và vẫn chạy. File khoá API, kho token thư, `inbox.json` và file của bot còn được ghi với mode `0600`.
+- Không agent nào mở được home bằng tool file (xem "Bất biến" trong [core.md](core.md)); developer của chủ vẫn có shell, nên rào này chắn tool đọc và các lượt không có shell (guest, role chỉ đọc), không chắn một lệnh `cat` mà chủ đã cho chạy.
 - MCP server in-process tên `luxebots` (`mcp__luxebots__start_feature`).
 
 ## Identity riêng

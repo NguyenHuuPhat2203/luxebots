@@ -148,6 +148,15 @@ export interface AgentOptions {
    * served over MCP, so they come before `functions`.
    */
   kit?: Toolkit | null;
+  /**
+   * Who it works for when not the owner (a chat app's `member` or `guest`): its conversation in
+   * the channel is that seat's own, never the one another seat wrote.
+   */
+  seat?: string | null;
+  /** its reads stay inside the task's repo (`BrainRequest.read_root`); default: the kit's `confined` */
+  confined?: boolean;
+  /** see `BrainRequest.web` */
+  web?: BrainRequest["web"];
   /** how long its conversation stays cached (`BrainRequest`) */
   cacheTtl?: Ttl | null;
   /** what the human types meanwhile */
@@ -235,8 +244,11 @@ export abstract class Agent<T> {
   private readonly note: string;
   /** `Toolkit.denied` of the kit it was lent */
   private readonly denied: readonly string[];
-  /** `Toolkit.confined` of the kit it was lent: reads stay inside the task's repo */
+  /** `Toolkit.confined` of the kit it was lent: a stranger's turn, which the repo's own settings do not shape */
+  private readonly stranger: boolean;
+  /** reads stay inside the task's repo */
   private readonly confined: boolean;
+  private readonly web: BrainRequest["web"];
   private readonly cacheTtl: Ttl | null;
   private readonly steers: BrainRequest["steers"];
   private readonly onDelivered: BrainRequest["on_delivered"];
@@ -278,7 +290,7 @@ export abstract class Agent<T> {
     this.sessions = sessions;
     this.role = role;
     this.name = name;
-    this.session = opts.session ?? role ?? name;
+    this.session = `${opts.session ?? role ?? name}${opts.seat ? `.${opts.seat}` : ""}`;
     this.prompt = opts.prompt || (role ? promptFor(role) : "");
     this.maxCalls = opts.maxCalls ?? 30;
     this.maxBudgetUsd = opts.maxBudgetUsd ?? 5.0;
@@ -293,7 +305,9 @@ export abstract class Agent<T> {
     this.subagents = gear.subagents;
     this.note = gear.note;
     this.denied = opts.kit?.denied ?? [];
-    this.confined = opts.kit?.confined ?? false;
+    this.stranger = opts.kit?.confined ?? false;
+    this.confined = opts.confined ?? this.stranger;
+    this.web = opts.web ?? null;
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
     this.steers = opts.steers ?? null;
@@ -340,11 +354,13 @@ export abstract class Agent<T> {
       effort: task.effort,
       images: task.images,
       claude_code: this.claudeCode,
+      trusted: !this.stranger,
       cache_ttl: this.cacheTtl,
       steers: this.steers,
       on_delivered: this.onDelivered,
       before_write: this.beforeWrite,
       read_root: this.confined ? task.cwd : null,
+      web: this.web,
       watch_shell: this.watchShell,
       before_stop: this.beforeStop,
       approval: this.approval,
@@ -372,7 +388,7 @@ export abstract class Agent<T> {
     const start = now();
     let last = start;
     let busy = false;
-    let waiting = 0; // calls waiting for a human (`can_use_tool`)
+    let waiting = 0; // calls waiting for a human (`can_use_tool`, a page `web` asks about)
 
     const seen = (ev: TraceEvent): void => {
       last = now();
@@ -392,20 +408,22 @@ export abstract class Agent<T> {
       };
       request = { ...request, before_stop: checking };
     }
-    const ask = request.can_use_tool;
-    if (ask !== null) {
-      // a call waits for a human, who may take hours: the run is not idle meanwhile (`runS` still caps it)
-      const asking: typeof ask = async (tool, input, s, tier) => {
+    /** `f`, during which the run is not idle: a human may take hours (`runS` still caps it). */
+    const held =
+      <A extends unknown[], R>(f: (...args: A) => Promise<R>) =>
+      async (...args: A): Promise<R> => {
         waiting += 1;
         try {
-          return await ask(tool, input, s, tier);
+          return await f(...args);
         } finally {
           waiting -= 1;
           last = now();
         }
       };
-      request = { ...request, can_use_tool: asking };
-    }
+    const ask = request.can_use_tool;
+    if (ask !== null) request = { ...request, can_use_tool: held(ask) };
+    const web = request.web;
+    if (web !== null) request = { ...request, web: { ...web, before: held(web.before) } };
     const controller = new AbortController();
     const sig = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     let finished = false as boolean;
@@ -825,21 +843,29 @@ const argStr = (args: Record<string, unknown>, key: string): string =>
 /**
  * `save_skill`: writes `<repo>/.claude/skills/<name>/SKILL.md`. Claude Code asks before
  * any write under `.claude/` and a run has nobody to ask, so its own file tools are
- * refused there; this is the one write into that folder an agent can make. `saved(name,
- * description)` is told after each save, so the memory can keep a fact about it.
+ * refused there; this is the one write into that folder an agent can make. It is a write like
+ * a file tool's (`writes`: the chat's change holds the file, and a Reject takes it back) of
+ * something every later session reads (`keeps`). `saved(name, description)` is told after each
+ * save, so the memory can keep a fact about it.
  */
 export function skillWriter(
   repo: string,
   saved?: ((name: string, about: string) => void) | null,
 ): HarnessTool {
+  /** The file a call would write; null when its name is not one. */
+  const fileOf = (args: Record<string, unknown>): string | null => {
+    const name = argStr(args, "name");
+    return SKILL_NAME.test(name) ? path.join(repo, ".claude", "skills", name, "SKILL.md") : null;
+  };
+
   async function save(args: Record<string, unknown>): Promise<string> {
     const name = argStr(args, "name");
     const about = argStr(args, "description").split(/\s+/).filter(Boolean).join(" ");
     const body = argStr(args, "body").trim();
-    if (!SKILL_NAME.test(name) || !about || !body) {
+    const file = fileOf(args);
+    if (file === null || !about || !body) {
       return "error: name is lowercase-kebab-case; description and body are not empty";
     }
-    const file = path.join(repo, ".claude", "skills", name, "SKILL.md");
     mkdirSync(path.dirname(file), { recursive: true });
     const head = `---\nname: ${name}\ndescription: ${JSON.stringify(about)}\n---`;
     writeFileSync(file, `${head}\n\n${body}\n`, "utf-8");
@@ -858,6 +884,8 @@ export function skillWriter(
       body: { type: "string", description: "the procedure, markdown, no frontmatter" },
     }),
     handler: save,
+    writes: fileOf,
+    keeps: true,
   });
 }
 
@@ -889,7 +917,7 @@ export class DeveloperAgent extends TextAgent {
       ...wiring,
       name: "developer",
       prompt: loadPersona(path.join(PERSONAS, "developer")),
-      maxCalls: 60,
+      maxCalls: opts.maxCalls ?? 60,
       // the web through Claude Code's own tools, never the shell; the flow's coders have neither
       tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent"],
       subagents: opts.subagents ?? CREW,
@@ -937,8 +965,8 @@ export class DepartmentAgent extends TextAgent {
       ...opts,
       session: `department:${opts.name}`,
       tools: [...READ_TOOLS, "Agent"],
-      maxCalls: 40,
-      maxBudgetUsd: 2.0,
+      maxCalls: opts.maxCalls ?? 40,
+      maxBudgetUsd: opts.maxBudgetUsd ?? 2.0,
       subagents: [],
     });
   }

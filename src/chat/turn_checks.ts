@@ -33,6 +33,11 @@ const NOISE = new RegExp(
 export interface Host {
   /** Say `text` in the chat. */
   notify(text: string): Promise<void>;
+  /**
+   * Before the declared checks run: null lets them, a text is why they do not. They execute
+   * what the turn wrote, so whoever is asked before a command is asked before them.
+   */
+  allowed(declared: checks.Checks, signal?: AbortSignal): Promise<string | null>;
   /** Run the declared checks (the project runs one set at a time) and report them as jobs of the chat. */
   run(declared: checks.Checks, signal?: AbortSignal): Promise<CheckResult[]>;
   /** The files of the chat's open change. */
@@ -46,8 +51,8 @@ export interface Host {
  * moved from `start`; outside git: a file tool wrote), the repo's declared checks run. Red
  * sends it back with their output, `CHECK_ROUNDS` times or until the same failure comes twice;
  * how it ended is said in the chat. None runs while the chat's open change edits the checks
- * file (a human reads a command before it runs, as at a feature's change gate), nor when the
- * file does not load: the chat is told why, once.
+ * file (a human reads a command before it runs, as at a feature's change gate), when the file
+ * does not load, or when `host.allowed` says no: the chat is told why, once.
  */
 export function turnChecks(
   cwd: string,
@@ -82,6 +87,8 @@ export function turnChecks(
       return skip(e.message); // the human's to fix: not this turn's, in passing
     }
     if (declared.commands.size === 0) return null;
+    const refused = await host.allowed(declared, signal);
+    if (refused !== null) return skip(refused);
     const results = await host.run(declared, signal);
     host.checked(results);
     const failed = results.filter((c) => c.ok === false).map((c) => c.name);

@@ -16,7 +16,7 @@ import type { Hub } from "../src/ui/chat_apps/chat_bridge.ts";
 import { ASK } from "../src/ui/editor/tools.ts";
 import type { Project } from "../src/ui/project.ts";
 import { answer } from "../src/ui/slips.ts";
-import { BASH, handApp, waiting } from "./support/hand.ts";
+import { BASH, checksAllowed, handApp, waiting } from "./support/hand.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
 import { AUTO, CHAT, GREEN } from "./support/writer.ts";
@@ -101,6 +101,7 @@ function refusing(toml = AUTO) {
   const brain = new Refused(repo);
   const { project } = personalApp(dir, brain, { repo });
   project.settings.setApproval("always-ask");
+  checksAllowed(project); // asking before the checks is not what these tests are about
   /** The turn, up to the Edit the human is asked about; then the human denies it. */
   const denied = async () => {
     const turn = project.lobby.say("go", { chat: CHAT });
@@ -276,7 +277,10 @@ test("test_stop_of_a_chat_app_reaches_the_turn_its_steer_started", async () => {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   const ME = 42;
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow: [ME] }));
+  writeFileSync(
+    path.join(home, "telegram.json"),
+    JSON.stringify({ token: "t0k3n", allow: [ME], owner: ME }),
+  );
   const hub: Hub = {
     current: () => p,
     projects: () => [p],

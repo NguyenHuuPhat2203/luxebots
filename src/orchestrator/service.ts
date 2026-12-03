@@ -12,12 +12,13 @@ import type { Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
-import type { CheckResult, Flow } from "../core/flow.ts";
+import { type CheckResult, checksFileIn, type Flow } from "../core/flow.ts";
 import { projectDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
 import type { HarnessMemory, Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
+import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
 import { Lock } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
@@ -82,6 +83,8 @@ interface OrchestratorOptions {
   sleep?: Sleep;
   /** chat -> the tools its editor lends, or null: the server's editor endpoint */
   editorKit?: (chat: string) => Toolkit | null;
+  /** Whether the repo's human trusts it (see `Trust`); null: nothing here to trust. */
+  trust?: Trust | null;
 }
 
 interface StartOptions {
@@ -121,6 +124,8 @@ export class Orchestrator {
   private readonly limits: Limits;
   private readonly onState: OrchestratorOptions["onState"];
   private readonly memory: Memory | null;
+  /** Whether the repo's human trusts it; null: nothing here to trust. */
+  private readonly trust: Trust | null;
   /**
    * Request origin rules the tools: a feature last started/decided from an editor chat
    * runs its agents with that editor's tools (`links.editor`: feature -> chat;
@@ -152,6 +157,7 @@ export class Orchestrator {
     this.settings = opts.settings;
     this.store = store;
     this.memory = opts.memory ?? null;
+    this.trust = opts.trust ?? null;
     this.sessions = sessions;
     this.human = human;
     this.repos = repos;
@@ -518,7 +524,10 @@ export class Orchestrator {
     const payload: Payloads["approved"] = { gate, task_id, reason };
     if (output !== null) payload.output = output;
     const kind = approved ? EventKind.APPROVED : EventKind.REJECTED;
+    const files = task_id ? (this.feature(feature_id).changes.get(task_id)?.files ?? []) : [];
     await this.handle(newEvent(feature_id, kind, payload));
+    // a human read the change that edits the checks file: it is the one that counts now
+    if (approved && gate === Gate.CHANGE && checksFileIn(files) !== null) this.trust?.pin();
     const what = `${gate}${task_id ? ` (task ${task_id})` : ""}`;
     return approved ? `${what} approved` : `${what} rejected: ${reason}`;
   }

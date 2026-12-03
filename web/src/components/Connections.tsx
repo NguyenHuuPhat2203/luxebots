@@ -199,7 +199,19 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
           <li key={u.id}>
             <span>{u.name || u.id}</span>
             <small>{u.id}</small>
+            {u.id === s.owner && (
+              <small className="owner">
+                Owner: its chat has the commands, the slips and the reports
+              </small>
+            )}
             <div>
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => run(u.id === s.owner ? "owner none" : `owner ${u.id}`)}
+              >
+                {u.id === s.owner ? "Clear owner" : "Make owner"}
+              </button>
               <button type="button" disabled={!!busy} onClick={() => run(`deny ${u.id}`)}>
                 Remove
               </button>

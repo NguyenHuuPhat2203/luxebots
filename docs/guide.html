@@ -159,6 +159,15 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
       <li>Đừng xoá <code>.luxebots/claude</code>, vì xoá là mất đăng nhập.</li>
     </ul>
   </li>
+  <li><strong>Chỉ tài khoản của bạn mở được thư mục đó</strong>: khi khởi động, luxebots đóng <code>.luxebots/</code> với các tài khoản khác trên máy (Windows: bỏ quyền kế thừa, chỉ để lại bạn, SYSTEM và Administrators). Không làm được thì nó in một dòng cảnh báo và vẫn chạy. Agent cũng không mở được thư mục này bằng tool đọc file.</li>
+  <li><strong>Bản cá nhân chỉ nghe chính máy này</strong>: mở web UI bằng <code>http://127.0.0.1:8765</code> hoặc <code>http://localhost:8765</code>. Địa chỉ khác (một tên miền trỏ về máy bạn, IP trong mạng LAN) nhận <code>this server answers only its own address</code>.</li>
+</ul>
+<h3>Tin một repo: <code>/trust</code></h3>
+<p>Repo vừa clone là chữ của người khác: <code>CLAUDE.md</code> của nó ra chỉ dẫn cho agent, <code>.claude/</code> có thể chứa hook chạy lệnh, và <code>.luxebots/checks.toml</code> là lệnh luxebots tự chạy. Vì vậy mỗi repo bắt đầu ở trạng thái <strong>chưa tin</strong>, kể cả repo bạn đã dùng trước bản này.</p>
+<ul>
+  <li>Khi chưa tin: agent không đọc <code>CLAUDE.md</code>, <code>.claude/</code> và skill của repo; không check nào chạy và flow riêng của repo không tính; mọi lệnh shell và việc mở subagent chờ bạn bấm Approve (như chế độ <code>exec</code>); role đặt trên Codex không chạy. Chat nhắc một lần: <code>this folder is not trusted yet …</code></li>
+  <li><code>/trust</code> liệt kê những gì repo đang giữ: file chỉ dẫn, từng hook và lệnh của nó, server MCP, tên skill, và nguyên văn <code>checks.toml</code>. Đọc xong thì gõ <code>/trust on</code>. <code>/trust off</code> rút lại.</li>
+  <li>Tin là tin <code>checks.toml</code> như lúc bạn đọc. File đó đổi (developer sửa, hay <code>git pull</code> mang về) thì check thôi chạy cho tới khi bạn Approve thay đổi sửa nó, hoặc gõ <code>/trust on</code> lần nữa. Chat ghi <code>checks not run: .luxebots/checks.toml: it changed since its human read it …</code></li>
 </ul>
 <h3>Repo nào được làm việc</h3>
 <ul>
@@ -443,6 +452,13 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
     <li><code>exec</code>: hỏi trước lệnh shell và trước khi mở subagent.</li>
     <li><code>always-ask</code>: hỏi thêm cả khi ghi hoặc sửa file.</li>
   </ul>
+  <p>Có ba lúc luxebots hỏi dù bạn để <code>yolo</code>:</p>
+  <ul>
+    <li><strong>Repo chưa được tin</strong> (<code>/trust</code>) hoặc <strong>người hỏi không phải bạn</strong> (một member trong app chat): như <code>exec</code>.</li>
+    <li><strong>Chat đã đọc web</strong>: sau lần tìm hay mở trang đầu tiên, chat ghi <code>this chat has read the web …</code>. Từ đó lệnh shell, việc mở subagent, việc ghi nhớ (<code>remember</code>, <code>forget</code>) và lưu skill của chat đó chờ bạn, và quyền "for this chat" đã cho trước đó hết hiệu lực. Developer cũng thôi ghi ghi chú của nó. Lý do: một trang web có thể chứa chữ bảo agent chạy lệnh. <code>/new</code> hoặc <code>/clear</code> mở một phiên chưa đọc gì.</li>
+    <li><strong>Mở một địa chỉ lạ</strong> (<code>Allow WebFetch?</code>): chat đã đọc web chỉ tự mở địa chỉ bạn đã gõ trong chat hoặc địa chỉ một lần tìm đã trả về. Đọc kỹ địa chỉ trước khi Approve: phần sau dấu <code>?</code> là chỗ dữ liệu có thể bị gửi đi. Địa chỉ của chính máy bạn và mạng nội bộ thì không bao giờ được mở.</li>
+  </ul>
+  <p>Khi lệnh shell phải hỏi thì check cuối lượt cũng hỏi (<code>Allow checks?</code> kèm từng lệnh), vì check chạy đúng thứ lượt vừa viết. Từ chối thì chat ghi <code>checks not run: …</code>.</p>
   <p>Trong chat VS Code (Agent mode): lệnh terminal do VS Code chạy, nên VS Code hỏi Allow theo cài đặt của chính nó và luxebots không hỏi thêm. Ở <code>always-ask</code>, luxebots hỏi trước mỗi lần sửa file (<code>Allow create_file?</code> kèm đường dẫn); sau đó VS Code vẫn hiện Keep/Undo.</p>
   <p>Ba câu trả lời:</p>
   <ul>
@@ -480,7 +496,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>repo có những flow nào;</li>
   <li>thay đổi kiểu gì luôn phải có người xem.</li>
 </ul>
-<p>Model không tự chọn lệnh check: lệnh nó viết vào <code>checks.toml</code> chỉ chạy sau khi bạn duyệt thay đổi đó. Không có file thì không có check nào.</p>
+<p>Model không tự chọn lệnh check: lệnh nó viết vào <code>checks.toml</code> chỉ chạy sau khi bạn duyệt thay đổi đó. Không có file thì không có check nào. Repo chưa <code>/trust on</code> thì file này không được đọc.</p>
 <pre><code>auto_approve_change = false   <span class="c"># true: thay đổi có mọi check xanh thì tự qua</span>
 
 [checks.tests]
@@ -595,6 +611,7 @@ max_files = 10</code></pre>
     <tr><td><code>/logout</code></td><td></td><td class="wrap">Đăng xuất cách đang dùng.</td></tr>
     <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask]</code></td><td class="wrap">Model và effort từng role (cả subagent <code>review</code>, <code>test</code>; <code>codex</code> hay <code>codex:&lt;tên&gt;</code> cho role chỉ đọc), thời gian cache, quy trình feature, chế độ duyệt tool.</td></tr>
     <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Persona tuỳ chỉnh; chép mẫu có sẵn để sửa.</td></tr>
+    <tr><td><code>/trust</code></td><td class="wrap"><code>[on | off]</code></td><td class="wrap">Xem repo này giữ gì (chỉ dẫn, hook, check); <code>on</code> để dùng chúng, <code>off</code> để thôi.</td></tr>
     <tr><td><code>/clear</code></td><td></td><td class="wrap">Quên lịch sử và context của chat (cả phiên phòng ban tuỳ chỉnh và bàn thư đã dùng ở chat này), giữ chi phí.</td></tr>
     <tr><td><code>/new</code></td><td></td><td class="wrap">Phiên mới (cũng cho các phiên đó).</td></tr>
     <tr><td><code>/compact</code></td><td></td><td class="wrap">Thu gọn context (cũng cho các phiên đó).</td></tr>
@@ -746,10 +763,12 @@ node /path/to/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gử
 <h3>Ai được nói chuyện với bot</h3>
 <ul>
   <li>Người lạ nhắn lần đầu thì thành một yêu cầu: chuông báo "Needs you". Chọn <strong>Allow</strong> hay <strong>Ignore</strong> trong thẻ, hoặc gõ <code>/telegram allow &lt;id&gt;</code> (<code>deny</code>, <code>ignore</code> tương tự).</li>
-  <li><code>reports on|off</code>: có gửi tóm tắt hộp thư và báo cáo routine tới những người được phép hay không; mặc định là có.</li>
+  <li><strong>Đặt tài khoản của bạn làm chủ bot</strong>: nút <strong>Make owner</strong> trong thẻ, hoặc <code>/telegram owner &lt;id&gt;</code> (<code>owner none</code> để bỏ). Chỉ tin nhắn riêng của chủ mới gõ được lệnh, bấm được phiếu và nhận báo cáo. Chưa đặt chủ thì không chat nào của app làm được những việc đó; bạn vẫn làm trên web.</li>
+  <li>Người được Allow khác là <strong>member</strong>: họ nhờ developer làm việc được, nhưng lệnh shell, check và thay đổi của lượt đó chờ bạn duyệt trên web; lượt của họ chỉ đọc file trong repo và không ghi vào bộ nhớ.</li>
+  <li><code>reports on|off</code>: có gửi tóm tắt hộp thư và báo cáo routine tới tin nhắn riêng của chủ bot hay không; mặc định là có.</li>
   <li><code>disconnect</code>: quên token và tên bot, bỏ các yêu cầu đang chờ và tắt app; danh sách người được phép vẫn giữ.</li>
 </ul>
-<h3>Trong tin nhắn riêng với bot</h3>
+<h3>Trong tin nhắn riêng của chủ với bot</h3>
 <ul>
   <li>Mỗi tin là một lượt của developer, giống chat web. Gõ khi lượt đang chạy là steer.</li>
   <li>Dừng lượt: <code>/stop</code> hoặc nút <strong>Stop</strong>.</li>

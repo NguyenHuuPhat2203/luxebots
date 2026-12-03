@@ -88,8 +88,10 @@ export class UiLog {
   }
 
   /**
-   * The words of the channel's last `limit` human messages, oldest first: what a
-   * `said` fact may quote (notes and agent lines are not the human's words).
+   * The words of the channel's last `limit` messages its owner typed, oldest first: what a
+   * `said` fact may quote, and the addresses a page may be opened at. Notes and agent lines
+   * are not the human's words, and a line someone else typed (`seat`: a chat app's member or
+   * guest) is not the owner's.
    */
   said(channel: string, limit = 200): string {
     const rows = this.db
@@ -98,7 +100,7 @@ export class UiLog {
     const texts: string[] = [];
     for (const { msg } of rows) {
       const m = row(msg);
-      if (m.type === "human") {
+      if (m.type === "human" && m.seat === undefined) {
         texts.push(m.text ?? "");
         if (texts.length === limit) break;
       }

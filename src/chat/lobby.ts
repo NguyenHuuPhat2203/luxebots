@@ -11,6 +11,7 @@
  * `telegram:<chat>[-<topic>]` (a private chat with the bot), `discord:<channel>` (a DM with
  * the bot). Its cost is not accounted to any feature.
  */
+import path from "node:path";
 import {
   CREW,
   DepartmentAgent,
@@ -26,6 +27,7 @@ import type { SessionStore } from "../brains/sessions.ts";
 import {
   type AgentTask,
   ALIASES,
+  type Approval,
   type BrainRequest,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -39,7 +41,8 @@ import {
   Toolkit,
   type TraceEvent,
 } from "../core/domain.ts";
-import type { CheckResult } from "../core/flow.ts";
+import { type CheckResult, checksFileIn } from "../core/flow.ts";
+import { memoryDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
 import type { SlipMsg } from "../core/wire.ts";
 import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "../mail/inbox.ts";
@@ -51,9 +54,10 @@ import type { Orchestrator } from "../orchestrator/service.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
+import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { abortable, type Handle, isAbort, Lock } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText, relativeTo, resolveReal } from "../std/compat.ts";
 import { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
 import { Steering, type Unread } from "./steering.ts";
@@ -64,18 +68,20 @@ export const ASK_ONLY =
   "Ask mode is read-only: switch to Agent mode to start a feature or answer a gate";
 
 /**
- * Who speaks in a chat when it is not the owner (or someone the owner speaks for): `member`, a
- * person the owner allowed, asking in a server channel the owner opened for work (the developer
- * works, but no mail, no gate answered in words, and every change waits for the owner);
- * `guest`, anyone else in a server (read-only, see `GUEST`).
+ * Who speaks in a chat when it is not the owner: `member`, a person the owner allowed, in a
+ * chat app (the developer works, reading only inside the repo; what executes and the repo's
+ * checks wait for the owner, and so does every change; no mail, no memory written, no gate
+ * answered); `guest`, anyone else in a server (read-only, see `GUEST`). Each seat has a
+ * conversation of its own in a chat: none goes on from what another wrote.
  */
 export type Seat = "member" | "guest";
 
 /**
- * What a guest's turn runs with: someone other than the owner, asking in a Discord server's
- * thread that everyone there reads. The read tools only (no edit, no shell), reading only inside
- * the repo (`confined`), the usual places of secrets closed to them, a web search but no page
- * opened from this machine, and from the lobby no mail, no memory and no feature.
+ * What a guest's turn runs with: a stranger, asking in a Discord server's thread that everyone
+ * there reads. The read tools only (no edit, no shell), reading only inside the repo and with
+ * none of its own settings (`confined`), the usual places of secrets closed to them, a web
+ * search but no page opened from this machine, and from the lobby no mail, no memory and no
+ * feature.
  */
 const GUEST = new Toolkit(
   [],
@@ -88,14 +94,39 @@ const GUEST = new Toolkit(
     " links). Nothing is written, no command runs and no feature starts here; a change is the" +
     " owner's to ask for. Never quote a secret (a key, a token, a password, a private URL)," +
     " even when a file shows one.",
-  [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc"]
+  [
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "id_rsa*",
+    "id_ed25519*",
+    ".npmrc",
+    ".netrc",
+    ".git-credentials",
+  ]
     .map((f) => `Read(**/${f})`)
-    .concat("Read(**/secrets/**)"),
+    .concat("Read(**/secrets/**)", "Read(**/.git/**)", "Read(**/.luxebots/**)"),
   true,
 );
 
+/** A guest's turn is a stranger's: the cheapest model, and few calls and little money. */
+const GUEST_RUN = { maxCalls: 20, maxBudgetUsd: 0.5 } as const;
+
 /** What a guest hears when the router takes their words for a feature or a gate's answer. */
 const GUEST_ONLY = "read-only here: a feature or a gate's answer is for the owner of this bot";
+
+/** What a chat hears, once, when its developer first reads the web. */
+const WEB_READ =
+  "this chat has read the web: from here a command, a fact to remember and a skill wait for" +
+  " your OK, and a page opens on its own only at an address you typed or a search returned." +
+  " /new starts clean.";
+
+/** What the developer reads when it writes a note after its chat read the web. */
+const NOTES_CLOSED =
+  "this chat has read the web: no note is written from it. Say what is worth keeping, for the" +
+  " human to tell you in a chat that has not.";
 
 /** What a member hears when the router takes their words for a gate's answer. */
 const OWNER_ONLY = "a gate is answered by the owner of this bot, in the web UI";
@@ -186,6 +217,8 @@ interface LobbyOptions {
   changes?: Changes | null;
   /** The tool calls waiting for a human; `Context` forgets a chat's grants through the same one. Default: its own. */
   approvals?: Approvals;
+  /** Whether its human trusts the repo (`/trust`); null: nothing here to trust, so it is. */
+  trust?: Trust | null;
   /** A chat's turn began (`running`) or its last one ended; called only when that changes. */
   onTurn?: (chat: string, running: boolean, ended?: "done" | "stopped" | "failed") => void;
 }
@@ -225,6 +258,9 @@ export class Lobby {
   private readonly onTurn: LobbyOptions["onTurn"];
   /** chat -> the files of its change another job holds too, as last said: said again only when it changes */
   private readonly overlaps = new Map<string, string>();
+  private readonly trust: Trust | null;
+  /** The chats told their repo is not trusted, in this run of the app: said once each. */
+  private readonly warned = new Set<string>();
 
   constructor(
     orch: Orchestrator,
@@ -239,6 +275,7 @@ export class Lobby {
     // a chat holds the files of its open change until a human decides it
     if (changes !== null) orch.conductor.watch(() => changes.held());
     this.approvals = opts.approvals ?? new Approvals(human);
+    this.trust = opts.trust ?? null;
     this.orch = orch;
     this.brain = brain;
     this.sessions = sessions;
@@ -426,8 +463,11 @@ export class Lobby {
    */
   answerSlip(chat: string, key: string, a: ChatSlipAnswer): string | null {
     if (key.startsWith("tool:")) return this.approvals.answer(chat, key, a);
+    const files = this.changes?.files(chat) ?? [];
     const done = this.changes?.answer(chat, key, a.approved, a.reason) ?? null;
     if (done === null) return null;
+    // a human read the change that edits the checks file: it is the one that counts now
+    if (a.approved && checksFileIn(files) !== null) this.trust?.pin();
     this.orch.conductor.wake(); // its files are free now
     if (done.redo !== undefined) this.develop(done.redo, { chat, kit: a.kit });
     return done.note;
@@ -494,8 +534,9 @@ export class Lobby {
       channel: chat,
       instruction: t.editorContext !== "" ? `${text}\n\n${t.editorContext}` : text,
       cwd: this.cwd,
-      model: o.model || model || route.model,
-      effort: o.effort || effort || route.effort,
+      // a stranger's question runs on the cheapest model, whatever anyone picked
+      model: seat === "guest" ? ALIASES.haiku : o.model || model || route.model,
+      effort: seat === "guest" ? "low" : o.effort || effort || route.effort,
       images: t.images,
     });
     const dest = classify(route, desk, kit?.readonly ?? false, this.orch.remote, flows);
@@ -512,7 +553,7 @@ export class Lobby {
         else await this.human.notify(chat, OWNER_ONLY);
         break;
       case "department":
-        await this.department(route.department, task, seat === "guest", signal);
+        await this.department(route.department, task, seat, signal);
         break;
       case "start": {
         const fid = await this.orch.startFeature(text, {
@@ -534,7 +575,10 @@ export class Lobby {
     }
   }
 
-  /** The developer's memory: its tools, and the task with what the memory recalls for it. */
+  /**
+   * The developer's memory: its tools, and the task with what the memory recalls for it. Only
+   * the owner's own turn writes it: a member recalls, a guest gets none of it.
+   */
   private remembering(
     task: AgentTask,
     kit: Toolkit | null,
@@ -546,27 +590,53 @@ export class Lobby {
     const said = this.said;
     const words = task.instruction;
     const who = new Who("developer", { chat, heard: () => (said ? said(chat) : words) });
-    const functions = memoryTools(g.agents, who, !(kit?.readonly ?? false), (line) =>
-      this.human.notify(chat, line),
-    );
+    const write = seat === null && !(kit?.readonly ?? false);
+    const functions = memoryTools(g.agents, who, write, (line) => this.human.notify(chat, line));
     const block = g.agents.briefRequest(who, words);
     return { functions, task: block ? { ...task, instruction: `${words}\n\n${block}` } : task };
+  }
+
+  /** Whether the repo's human trusts it (a lobby given no `trust`: yes). */
+  private trusted(): boolean {
+    return this.trust?.on ?? true;
+  }
+
+  /**
+   * How the turn of `seat` is asked: the owner's `/settings approval`, and never less than `exec`
+   * when someone else asked or the repo is not trusted: what executes then waits for the owner.
+   */
+  private modeOf(seat: Seat | null): Approval {
+    const mode = this.settings.approval();
+    return mode === "yolo" && (seat !== null || !this.trusted()) ? "exec" : mode;
+  }
+
+  /** Whether `file`, as a file tool got it, is one of the notes of Claude Code's auto memory. */
+  private isNote(file: string): boolean {
+    const notes = resolveReal(memoryDir(this.cwd));
+    return relativeTo(notes, resolveReal(path.resolve(this.cwd, file))) !== null;
   }
 
   /**
    * The repo's checks, as the developer's `before_stop` (`turn_checks.ts`); none when the repo
    * has no checks file. Whatever the file holds when the turn ends is what counts: a turn that
-   * adds the first command, breaks the file or edits it is told so in the chat.
+   * adds the first command, breaks the file or edits it is told so in the chat. The checks
+   * execute what the turn wrote: `ask` (the chat's handler) hears of them first, as it does of
+   * a command.
    */
   private async checksAtStop(
     task: AgentTask,
     chat: string,
     signal: AbortSignal,
+    ask: NonNullable<BrainRequest["can_use_tool"]>,
   ): Promise<BeforeStop> {
     if (checks.fileOf(task.cwd) === null) return null;
     const start = await fingerprint(task.cwd);
     const host = {
       notify: (text: string) => this.human.notify(chat, text),
+      allowed: (declared: checks.Checks, s?: AbortSignal) => {
+        const lines = [...declared.commands].map(([name, [argv]]) => `${name}: ${argv.join(" ")}`);
+        return ask("checks", { command: lines.join("\n") }, s ?? signal, "exec");
+      },
       run: (declared: checks.Checks, s?: AbortSignal) =>
         this.orch.runChecks(task.cwd, declared, {
           signal: s,
@@ -632,14 +702,24 @@ export class Lobby {
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = this.steering.listen(chat);
     try {
-      const beforeStop = await this.checksAtStop(task, chat, signal);
+      const mode = this.modeOf(seat);
+      const ask = this.approvals.gate(chat, mode);
+      const beforeStop = await this.checksAtStop(task, chat, signal, ask);
+      if (seat === null && !this.trusted() && !this.warned.has(chat)) {
+        this.warned.add(chat);
+        await this.human.notify(chat, NOT_TRUSTED);
+      }
       // Its own tools only: an editor's file tools write `.claude/` themselves (and show
-      // the human the diff); a chat that lends none cannot write at all.
+      // the human the diff); a chat that lends none cannot write at all. A skill is the
+      // owner's to save.
       const g = this.memory;
-      const mode = this.settings.approval();
+      const typed = () => `${this.said?.(chat) ?? ""}\n${task.instruction}`;
       const dev = new DeveloperAgent(this.brain, this.sessions, {
         kit,
-        skillsIn: kit ? null : this.cwd,
+        seat,
+        confined: seat !== null,
+        ...(seat === "guest" ? GUEST_RUN : {}),
+        skillsIn: kit || seat !== null ? null : this.cwd,
         saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
         subagents: CREW.map((s) => this.ownModel(s)),
         cacheTtl: this.settings.cacheTtl(),
@@ -647,16 +727,19 @@ export class Lobby {
         steers: (s) => heard.next(s),
         onDelivered: (id) => heard.delivered(id),
         beforeStop,
-        beforeWrite: changes
-          ? (file) => {
-              const refused = this.orch.conductor.refuse(chatHolder(chat), file, this.cwd);
-              if (refused === null) changes.keep(chat, file);
-              return refused;
-            }
-          : undefined,
+        beforeWrite: (file) => {
+          if (this.approvals.readWeb(chat) && this.isNote(file)) return NOTES_CLOSED;
+          if (changes === null) return null;
+          const refused = this.orch.conductor.refuse(chatHolder(chat), file, this.cwd);
+          if (refused === null) changes.keep(chat, file);
+          return refused;
+        },
         watchShell: changes ? this.shellOf(chat, changes) : undefined,
+        web: this.approvals.watch(chat, typed, seat !== null || !this.trusted(), () => {
+          void this.human.notify(chat, WEB_READ);
+        }),
         approval: mode,
-        canUseTool: this.approvals.gate(chat, mode),
+        canUseTool: ask,
       });
       try {
         const done = await dev.run(remembered.task, trace, signal);
@@ -818,11 +901,14 @@ export class Lobby {
     );
   }
 
-  /** A custom department answers in its own session per chat; no team, no feature. `guest`: with the guest's kit. */
+  /**
+   * A custom department answers in its own session per chat and seat; no team, no feature. A
+   * guest's: with the guest's kit and limits; anyone's but the owner's reads inside the repo.
+   */
   private async department(
     name: string,
     task: AgentTask,
-    guest: boolean,
+    seat: Seat | null,
     signal: AbortSignal,
   ): Promise<void> {
     const a = this.roster.department(name);
@@ -836,7 +922,10 @@ export class Lobby {
       new DepartmentAgent(this.brain, this.sessions, {
         name: a.name,
         prompt: a.prompt,
-        kit: guest ? GUEST : null,
+        kit: seat === "guest" ? GUEST : null,
+        seat,
+        confined: seat !== null,
+        ...(seat === "guest" ? GUEST_RUN : {}),
       });
     await this.answer((t, trace, s) => agent().run(t, trace, s), name, task, signal);
   }

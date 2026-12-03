@@ -15,13 +15,60 @@
  *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty.
  *                       What is kept by the folder the agents work in (memory/, undo/) is found
  *                       by that `cwd` path, so it sits under projects/<slug of the cwd path>/
+ *
+ * The home holds the Claude login, the bot tokens, the API key and every chat's transcript, so
+ * `sealHome` leaves it to its owner (mode 0700; on Windows an ACL that names the owner, SYSTEM and
+ * Administrators). Without it a home inherits its parent's rights: outside the user's profile
+ * that is usually every account of the machine.
  */
-import { readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { userInfo } from "node:os";
 import path from "node:path";
-import { byCodePoint, isFile, resolveReal, sha256Hex } from "../std/compat.ts";
+import { byCodePoint, errorText, isFile, resolveReal, sha256Hex } from "../std/compat.ts";
 
 export function home(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", "..", ".luxebots");
+}
+
+/** Windows: the owner, SYSTEM and Administrators get full control of the home and what is inside it; nobody else. */
+function sealWindows(dir: string): void {
+  const { USERDOMAIN, USERNAME } = process.env;
+  const owner = USERDOMAIN && USERNAME ? `${USERDOMAIN}\\${USERNAME}` : userInfo().username;
+  const full = "(OI)(CI)F";
+  const r = spawnSync(
+    "icacls",
+    [
+      dir,
+      "/inheritance:r",
+      "/grant:r",
+      `${owner}:${full}`,
+      `*S-1-5-18:${full}`,
+      `*S-1-5-32-544:${full}`,
+    ],
+    { encoding: "utf-8", windowsHide: true, timeout: 30_000 },
+  );
+  if (r.error) throw r.error;
+  if (r.status !== 0) {
+    throw new Error(`icacls exited with code ${r.status}: ${(r.stdout + r.stderr).trim()}`);
+  }
+}
+
+/**
+ * Makes the home if it is missing and leaves it reachable by its owner only. Never throws: null
+ * when it worked, else one sentence on why the home stays readable by other accounts.
+ */
+export function sealHome(): string | null {
+  const dir = home();
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (process.platform === "win32") sealWindows(dir);
+    else chmodSync(dir, 0o700);
+    return null;
+  } catch (e) {
+    const why = errorText(e).replace(/\s+/g, " ");
+    return `the home ${dir} stays readable by other accounts on this machine: ${why}`;
+  }
 }
 
 export function slug(text: string): string {

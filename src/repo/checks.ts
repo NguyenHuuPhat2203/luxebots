@@ -36,7 +36,16 @@ import path from "node:path";
 import { type CheckResult, FILE, Flow, fnmatch, GATES, HoldRules, STEPS } from "../core/flow.ts";
 import type { JobMsg, JobView } from "../core/wire.ts";
 import { isAbort, sleep } from "../std/aio.ts";
-import { errorText, isFile, type Json, pyRepr, unixNow, ValueError, which } from "../std/compat.ts";
+import {
+  errorText,
+  isFile,
+  type Json,
+  pyRepr,
+  resolveReal,
+  unixNow,
+  ValueError,
+  which,
+} from "../std/compat.ts";
 import { exec, launch, sink, stop } from "../std/proc.ts";
 import { parseToml } from "../std/toml.ts";
 import { fingerprint } from "./repo.ts";
@@ -200,10 +209,25 @@ export function fileOf(repo: string): string | null {
   return isFile(path.join(repo, FILE)) ? FILE : null;
 }
 
-/** What the repo declares; none when it has no file. A broken file raises ValueError. */
+/** repo -> why its checks file may not be used now, or null (see `guard`). */
+const guards = new Map<string, () => string | null>();
+
+/**
+ * From now on `load` asks `why` before it reads `repo`'s checks file. A text means the file is
+ * not one its human has read (the repo is not trusted, or the file changed since): `load`
+ * raises it as a ValueError, as for a file that does not parse, so nothing it declares counts.
+ * Every line of the file is a command or decides where a human signs.
+ */
+export function guard(repo: string, why: () => string | null): void {
+  guards.set(resolveReal(repo), why);
+}
+
+/** What the repo declares; none when it has no file. A broken file raises ValueError, and so does one its `guard` refuses. */
 export function load(repo: string): Checks {
   const label = fileOf(repo);
   if (label === null) return newChecks();
+  const refused = guards.get(resolveReal(repo))?.() ?? null;
+  if (refused !== null) throw new ValueError(`${label}: ${refused}`);
   let d: Json;
   const commands = new Map<string, [string[], number]>();
   const flows = new Map<string, Flow>();

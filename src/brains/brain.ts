@@ -37,6 +37,25 @@ export abstract class Brain {
   abstract run(request: BrainRequest, trace?: Trace, signal?: AbortSignal): Promise<BrainResult>;
 }
 
+/**
+ * A brain whose every request passes `shape` first: what a project decides for all of its
+ * agents, whoever built them (a repo its human has not trusted).
+ */
+export class Shaped extends Brain {
+  private readonly inner: Brain;
+  private readonly shape: (request: BrainRequest) => BrainRequest;
+
+  constructor(inner: Brain, shape: (request: BrainRequest) => BrainRequest) {
+    super();
+    this.inner = inner;
+    this.shape = shape;
+  }
+
+  override run(request: BrainRequest, trace?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+    return this.inner.run(this.shape(request), trace, signal);
+  }
+}
+
 /** How much of a tool's output or input a trace line carries. */
 export const SNIPPET = 400;
 

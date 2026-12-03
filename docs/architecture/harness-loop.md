@@ -37,6 +37,22 @@ timeout = 300                               # giây, mặc định 300
 - Server công ty: thư mục làm việc trên server trống nên không có file khai báo, không lệnh nào chạy.
 - Developer ở lobby cũng chạy các lệnh này trước khi dừng, xem "Developer ở lobby sửa tới khi xanh" bên dưới.
 
+## Tin repo
+
+(2026-12-03, `src/repo/trust.ts` `Trust`, `checks.guard`, `BrainRequest.trusted`, lệnh `/trust`; test `tests/trust.test.ts`)
+
+Một repo vừa clone là chữ của người lạ: `CLAUDE.md` của nó là chỉ dẫn cho agent, `.claude/settings.json` có hook chạy lệnh, `.mcp.json` bật process, và `checks.toml` là danh sách lệnh harness tự chạy. Trước đây mở chat trong repo là dùng hết những thứ đó.
+
+- Mỗi project có một câu trả lời "chủ có tin repo này không", lưu ở `<project>/trust.json` (ngoài repo). **Mặc định là chưa**, kể cả với project đã có từ trước: chủ gõ `/trust on` một lần cho mỗi repo. Project của server công ty luôn được tin (repo nằm trên máy người dùng, server không đọc nó).
+- `/trust` liệt kê những gì repo đang giữ mà việc tin sẽ bật: file chỉ dẫn (`CLAUDE.md`, `.claude/CLAUDE.md`, `AGENTS.md`), từng hook của `.claude/settings.json` kèm lệnh, từng server của `.mcp.json`, tên trong `.claude/skills|agents|rules`, và nguyên văn `checks.toml`. `/trust on` bật, `/trust off` tắt.
+- Khi chưa tin:
+  - mọi `BrainRequest` có `trusted: false` (`Shaped` trong `brains/brain.ts` bọc brain của project): `ClaudeBrain` chạy với `settingSources: []` và không nạp skill của repo; `CodexBrain` từ chối;
+  - `checks.load` ném `.luxebots/checks.toml: this folder is not trusted (/trust)` (`checks.guard`, một sổ theo repo): không lệnh kiểm, không flow riêng, không `[change_gate]`, không tự qua, không app cho QA. Feature chạy flow có sẵn với đủ cổng;
+  - chế độ duyệt của lượt ít nhất là `exec`: lệnh và việc sinh subagent chờ chủ;
+  - chủ nghe một lần mỗi chat: `this folder is not trusted yet: … /trust shows what it holds; /trust on uses it.`
+- Tin là tin `checks.toml` **như lúc đọc**: `/trust on` ghim hash của file. File đổi mà hash chưa được ghim lại thì không tính (`it changed since its human read it: approve the change that edits it, or /trust on again`). Hash được ghim lại khi chủ Approve một thay đổi có sửa file đó (phiếu `change` của chat, cổng change của feature) hoặc gõ `/trust on` lần nữa. Nhờ vậy bản `checks.toml` do một lượt viết ra (hay `git pull` mang về) không tự thành lệnh chạy ở chat khác, feature khác hay routine; luật cũ chỉ chặn trong chính thay đổi đang mở.
+- Giới hạn: hash chỉ ghim `checks.toml`. `CLAUDE.md` và `.claude/` đổi sau khi tin thì vẫn được nạp; thay đổi vào chúng đi qua phiếu `change` như mọi file.
+
 ## Cổng change theo rủi ro
 
 (2026-11-16, `state.onChangeDone`)
@@ -97,6 +113,7 @@ max_files = 10                                # thay đổi nhiều file hơn th
   - khi thay đổi đang mở của chat sửa chính `checks.toml` (`flow.checksFileIn`, cùng luật với cổng change của feature): `checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them`. Duyệt xong thì không có gì tự chạy: các lệnh mới chạy lần đầu ở lượt sau có đổi repo. Lệnh kiểm là lệnh chạy được, nên người đọc nó trước; trước đây lobby vẫn chạy ngay lệnh mới trong file, kể cả ở chế độ duyệt `exec` (nơi Bash phải hỏi nhưng ghi file thì không);
   - khi file không đọc được: `checks not run: .luxebots/checks.toml: checks.tests: no run`. Trước đây lượt im lặng bỏ qua lệnh kiểm.
   - Sửa file bằng Bash có trong thay đổi (xem "Lệnh shell trong thay đổi" bên dưới) khi repo là git work tree; ở `exec` và `always-ask` lệnh Bash đó vẫn phải hỏi người, ở `yolo` developer chạy được mọi lệnh. Một thay đổi sửa `checks.toml` bằng Bash nay cũng được phiếu thấy và giữ cho người đọc.
+- Lệnh kiểm chạy đúng thứ lượt vừa viết (test, script build), nên nơi nào lệnh Bash phải hỏi thì chúng cũng hỏi (2026-12-03, `Host.allowed` của `turnChecks`, `Lobby.checksAtStop`): ở `exec` và `always-ask` (kể cả khi mode bị nâng vì member hỏi), và khi chat đã đọc web. Phiếu là một phiếu `tool` tên `checks` (`Allow checks?` + từng dòng `<tên>: <lệnh>`), có quyền "cho cả chat" riêng, không dùng chung với `Bash`. Từ chối thì chat ghi `checks not run: <lý do>` và lượt kết thúc. Trước đây ở `exec` một lượt sửa `package.json` rồi để `npm test` chạy mà không ai được hỏi.
 - Đỏ thì Stop hook gửi developer lại kèm output (`round n of 3`, câu "do not weaken, skip or delete a check"), tối đa 3 lần.
 - Stop (huỷ lượt) đi tới cả lệnh kiểm đang chạy: vòng kiểm của lượt (`turnChecks`) → `orch.runChecks(…, signal)` → `checks.run(…, signal)` dừng cả cây process như khi hết giờ, rồi nhả khoá lệnh kiểm; không còn dòng "checks passed" sau Stop.
 - Dừng sớm khi cùng một lỗi lặp lại: output giống hệt lần trước, chỉ trừ thời gian chạy (`0.5s`, `12 ms`) và địa chỉ bộ nhớ.
@@ -370,8 +387,8 @@ Báo cáo của routine và bản tổng hợp 9h của inbox có thể đi thê
   soạn `.claude/skills/<tên>/SKILL.md` từ những gì đã được chỉ hoặc xác nhận, **hiện bản nháp và hỏi lại**; chỉ lưu sau khi người đồng ý.
 - Claude Code hỏi lại trước mọi lần ghi vào `.claude/` và một lượt chạy không có ai để hỏi, nên tool ghi file của chính nó bị từ chối ở đó.
   Vì vậy developer dùng tool của harness `save_skill(name, description, body)`: chỉ ghi vào `.claude/skills/<tên>/SKILL.md`, tên phải là kebab-case.
-- Tool này chỉ có ở lượt dùng tool built-in (chat web, bản cá nhân). Trong VS Code Agent mode, file do tool của editor ghi và người thấy diff Keep/Undo.
-- Skill nằm trong repo nên mọi agent đọc được ở lượt sau (`brain.repoSkills`).
+- Tool này chỉ có ở lượt dùng tool built-in (chat web, bản cá nhân), của chính chủ (member và guest không có nó). Trong VS Code Agent mode, file do tool của editor ghi và người thấy diff Keep/Undo.
+- Skill nằm trong repo nên mọi agent đọc được ở lượt sau (`brain.repoSkills`). Vì thế lần ghi của nó đi đúng đường của mọi lần ghi file (2026-12-03, `HarnessTool.writes` + `keeps`): `before_write` giữ bản cũ nên file nằm trong thay đổi của chat và Reject xoá nó; ở `always-ask` nó thành phiếu `Allow save_skill?`; chat đã đọc web thì mode nào cũng hỏi. Trước đây nó ghi thẳng, ngoài thay đổi và ngoài mode duyệt.
 - Mỗi lần `save_skill` ghi xong để lại một fact `reference` về `skill:<tên>` trong bộ nhớ, nối `learned_from` tới chat đã soạn nó (`HarnessMemory.skillSaved`).
 
 ## QA thử trên app đang chạy

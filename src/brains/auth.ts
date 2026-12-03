@@ -11,15 +11,7 @@
  * the key file), and credential env vars the host may have set are blanked for the binary.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -120,8 +112,7 @@ export class ClaudeAuth {
       );
     }
     mkdirSync(path.dirname(this.keyFile), { recursive: true });
-    writeFileSync(this.keyFile, key, "utf-8");
-    chmodSync(this.keyFile, 0o600); // owner-only on POSIX; Windows keeps the profile ACL
+    writeFileSync(this.keyFile, key, { encoding: "utf-8", mode: 0o600 }); // owner-only from its first byte on POSIX; Windows: the sealed home
     this.env[KEY_ENV] = key;
     this.forgetLogin();
   }

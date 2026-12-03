@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, request } from "node:http";
+import { type AddressInfo, connect } from "node:net";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Users } from "../src/core/users.ts";
-import { authed, BadRequest, type Route, router, SameOrigin, sendJson } from "../src/ui/http.ts";
+import {
+  authed,
+  BadRequest,
+  OwnHostOnly,
+  type Route,
+  router,
+  SameOrigin,
+  sendJson,
+} from "../src/ui/http.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 
 const ok: Route[2] = async (_req, res) => sendJson(res, { ok: true });
@@ -166,6 +174,67 @@ test("test_a_write_from_another_sites_page_is_refused", async () => {
     assert.equal(await send("POST", { origin: `http://${host}` }), 200); // the web UI itself
     assert.equal(await send("POST"), 200); // an editor, a script
     assert.equal(await send("GET", { origin: "https://evil.example" }), 200);
+  } finally {
+    app.closeAllConnections();
+    await new Promise((resolve) => app.close(resolve));
+  }
+});
+
+test("test_a_personal_install_answers_only_requests_sent_to_its_own_address", async () => {
+  // DNS rebinding: a page of evil.example whose name now points here is same-origin with itself
+  let reached = 0;
+  const app = createServer(
+    OwnHostOnly((_, res) => {
+      reached++;
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("done");
+    }),
+  );
+  await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+  const { port } = app.address() as AddressInfo;
+  const send = (method: string, host: string, headers: Record<string, string> = {}) =>
+    new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = request(
+        { port, host: "127.0.0.1", method, headers: { host, ...headers } },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf-8").on("data", (c) => (body += c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        },
+      );
+      req.on("error", reject).end(method === "POST" ? "{}" : undefined);
+    });
+  try {
+    for (const host of [
+      `127.0.0.1:${port}`,
+      `localhost:${port}`,
+      `LOCALHOST:${port}`,
+      `[::1]:${port}`,
+      "localhost",
+    ]) {
+      assert.equal((await send("GET", host)).status, 200, host);
+    }
+    const served = reached;
+    for (const method of ["GET", "POST"]) {
+      const rebound = await send(method, `rebind.example:${port}`, {
+        origin: `http://rebind.example:${port}`,
+      });
+      assert.equal(rebound.status, 403);
+      assert.deepEqual(JSON.parse(rebound.body), {
+        error: "this server answers only its own address",
+      });
+      assert.equal((await send(method, `127.0.0.1.rebind.example:${port}`)).status, 403);
+      assert.equal((await send(method, `localhost@rebind.example:${port}`)).status, 403);
+    }
+    // HTTP/1.0 may come without a Host at all
+    const bare = await new Promise<string>((resolve, reject) => {
+      let text = "";
+      const socket = connect(port, "127.0.0.1", () => socket.write("GET / HTTP/1.0\r\n\r\n"));
+      socket.setEncoding("utf-8").on("data", (c) => (text += c));
+      socket.on("end", () => resolve(text)).on("error", reject);
+    });
+    assert.match(bare, /^HTTP\/1\.1 403 /);
+    assert.equal(reached, served);
   } finally {
     app.closeAllConnections();
     await new Promise((resolve) => app.close(resolve));

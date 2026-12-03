@@ -99,7 +99,7 @@ Một phiếu là `(kênh, key)`: kênh (`channel`) là feature id hoặc chat i
 |---|---|---|---|---|
 | `gate` | máy trạng thái (`ask_human` → `Humans.ask`) | `gate:<gate>:<task_id hoặc rỗng>` (`flow.gateKey`, đọc lại bằng `gateOfKey`) | `Orchestrator.decide`, chỉ khi quy trình bật | có |
 | `change` | lượt developer để lại thay đổi chưa duyệt (`Changes`, xem [harness-loop.md](harness-loop.md)) | `change:<id>` | `Changes.answer` qua `Lobby.answerSlip` | có |
-| `tool` | `canUseTool` của developer, qua `Approvals` (xem "Duyệt tool trước khi chạy" trong [agents.md](agents.md)) | `tool:<id>` | `Approvals.answer` qua `Lobby.answerSlip` | không: sống trong RAM tới khi trả lời, Stop hay khởi động lại |
+| `tool` | `canUseTool` của developer, qua `Approvals` (xem "Duyệt tool trước khi chạy" trong [agents.md](agents.md)); từ 2026-12-03 cũng là lệnh kiểm cuối lượt (tên `checks`), `WebFetch` tới địa chỉ chưa ai đưa, và `remember`/`forget`/`save_skill` của chat đã đọc web | `tool:<id>` | `Approvals.answer` qua `Lobby.answerSlip` | không: sống trong RAM tới khi trả lời, Stop hay khởi động lại |
 
 - **Wire:** tin `ask` (`SlipMsg`) có `kind`, `key`; phiếu của chat có `gate: null` và `task_id: null`; tin `decision` có `key` và `kind` (và `withdrawn: true` khi phiếu biến mất mà không ai trả lời, `approved` là false). Log cũ vẫn đọc được: dòng có `feature_id` đọc là `channel`, thiếu `kind` đọc là `gate`, key kiểu cũ `<gate>:<task>` được dựng lại thành `gate:<gate>:<task>` (`UiLog.row`). Vì key mở đầu bằng kind, `change:<id>` của chat không thể bị nhầm với cổng change của feature (`gate:change:<task>`).
 - **`Humans`:** `ask` giữ cho cổng; thêm `slip(chat, kind, key, text, data)` và `settle(chat, key, approved | null)`, mặc định không làm gì. `Channels` đẩy `ask` (phiếu `tool` là tin sống, không ghi log) và `decision`.
@@ -107,6 +107,27 @@ Một phiếu là `(kênh, key)`: kênh (`channel`) là feature id hoặc chat i
 - **Route:** `GET /api/slips` → `{slips: SlipMsg[]}`: phiếu của lobby, và các cổng của feature đang chờ khi quy trình bật (đọc lại phiếu gần nhất từ log: `UiLog.lastSlip`). `POST /api/slips/answer` `{channel, key, approved, reason?, output?, scope?}` → `{note}` hoặc 409/400. Không còn route `decide` riêng cho cổng.
 - **`/approve [<id>]` và `/reject [<id>] <lý do>`** qua phễu. Không kèm id: phiếu tool của chat, rồi phiếu change của chat, rồi cổng duy nhất đang chờ của feature thuộc chat. Chỉ `/reject` đọc từ đầu tiên không phải id feature hay key của phiếu trong chat là lý do, khi chat có thứ để trả lời (`/reject làm nhỏ hơn`). `/approve <từ>` luôn đọc từ là id: gõ nhầm id nhận "not waiting at a gate" (không duyệt nhầm cổng duy nhất); khi chat đang có phiếu thì nhận "nothing named <từ>; `/approve` alone answers change:N", dù công tắc quy trình đang bật hay tắt. Id feature vẫn như cũ.
 - Phiếu change bị rút (`settle(null)`) khi lượt mới của chat bắt đầu và dựng lại khi lượt đó kết thúc; một câu trả lời đến giữa chừng nhận "không còn chờ". `Channels.slip` luôn đẩy cho các nơi đang nghe (chúng thay phiếu theo `key`) nhưng chỉ ghi log khi chữ hoặc `data` khác ask gần nhất cùng `key`: log không giữ nhiều bản của một phiếu.
+
+## Ai gõ: chủ, member, guest
+
+(2026-12-03; `SayOptions.seat` của `chat/lobby.ts`, `Lobby.modeOf`, `AgentOptions.seat`; test `tests/lobby_seats.test.ts`.)
+
+Tin gõ ở web UI, chat terminal và VS Code là của chủ (`seat` không có). App chat đặt `seat` cho người không phải chủ: `member` (người được Allow) và `guest` (người lạ trong kênh hỗ trợ của server Discord); xem [chat-apps.md](chat-apps.md). Lobby chỉ tin `seat`, không đọc tên người trong chữ.
+
+| | chủ | member | guest |
+|---|---|---|---|
+| chế độ duyệt | `/settings approval` (ít nhất `exec` khi repo chưa được tin) | ít nhất `exec`: lệnh, subagent và lệnh kiểm chờ chủ | chỉ đọc (kit `GUEST`), không có gì để duyệt |
+| đọc file | cả máy trừ home của luxebots | trong repo | trong repo, trừ file bí mật và `.git/` |
+| `CLAUDE.md`, `.claude/`, skill của repo | có, khi repo được tin | như chủ | không (`trusted: false`) |
+| ghi chú auto memory | đọc và ghi (không ghi sau khi chat đọc web) | không | không |
+| `remember`, `forget`, `save_skill` | có | không (chỉ `recall`) | không |
+| web | `WebSearch`, `WebFetch` | như chủ, `WebFetch` hỏi chủ từ trang đầu | `WebSearch` |
+| model, ngân sách | theo `/settings` | theo `/settings` | haiku, effort `low`, 20 lượt gọi, $0,50 |
+| thay đổi để lại | tự qua nếu repo cho (`selfPass`) | luôn thành phiếu cho chủ | không ghi được |
+
+- Mỗi ghế có hội thoại riêng trong cùng một chat: khoá session là `<session>.<seat>` (`developer.member`, `developer.guest`). Lượt của chủ không bao giờ resume hội thoại do người khác viết, nên chữ một guest để lại không được đọc lại với quyền của chủ.
+- Lời của member và guest được ghi log kèm `seat` (`ChannelMsg` `human`), và `UiLog.said` bỏ qua chúng: một fact `said` chỉ trích được lời chủ, và địa chỉ một người khác gõ không mở được `WebFetch` không hỏi.
+- Phiếu của lượt member (lệnh, lệnh kiểm, thay đổi) hiện ở chat đó trong web UI, nơi chỉ chủ trả lời; trong app chat nút của phiếu chỉ nhận chủ.
 
 ## Memory trên phiếu cổng
 
@@ -140,7 +161,7 @@ Server đẩy `{"type":"reset","channel"}` để UI bỏ transcript cache.
 | Mảng | Lệnh | Nhận |
 |---|---|---|
 | `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
-| `setupCommands` | `/settings` `/agents` | `settings`, `roster`, `flowsOn` |
+| `setupCommands` | `/settings` `/agents` `/trust` | `settings`, `roster`, `flowsOn`, `trust` (xem "Tin repo" trong [harness-loop.md](harness-loop.md)) |
 | `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (kiểu `SteerFn` của `ui/commands/session.ts`; `commandsOf` của `ui/project.ts` dựng nó từ `steer()`); `/new`, `/clear`, `/compact` cũng chạm session của phòng ban custom và của bàn thư (inbox) dùng trong chat đó (giữ là `department:<tên>` trong chat, không còn kênh riêng dưới role tech-lead) |
 | `featureCommands` | `/approve` `/reject` `/flow` `/delete` | `orch`, `lobby` (phễu của phiếu), `context`, `reset` |
 | `inboxCommands` | `/inbox` | `inbox` (null: app không có phần này), tên các app |
