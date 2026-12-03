@@ -144,6 +144,7 @@ Web UI, in `web/` (the director check is `tests/web/director.test.ts`, part of `
 - Never restart a running luxebots or hrstcrew server without asking the human: it breaks their VS Code chats.
 - Harness state lives in `.luxebots/` (git-ignored). Never delete `.luxebots/claude`, never run `/login` or `/logout`, never touch the host `~/.claude` or hrstcrew's `.hrstcrew/`.
 - Agents never commit; the human does. Commit message: one line `type(scope): message`.
+- What a change is reviewed against (tooling, layers, OOP and SOLID as used here, clean code, naming, tests, docs, and the commit, branch and pull request conventions on the host) is written down in `docs/standards.md`: read it before a pull request, and keep it true when a convention changes.
 - Every file is LF (`.gitattributes`).
 - Code, comments and docstrings in English; `docs/` in Vietnamese.
 - Tests use `FakeBrain` and never the network.

@@ -347,3 +347,4 @@ Các bullet cũ của mục "Đã có (2026-11-06)" đã tách theo chủ đề,
 | [company-server.md](company-server.md) | Chế độ server công ty: khoá cá nhân, project theo (người, workspace), web UI theo người dùng |
 | [inbox.md](inbox.md) | Inbox Outlook và Gmail: các hộp thư, sync, tóm tắt, agent inbox và ba tool đọc mail (qua MCP server cho Outlook, hoặc đường fetch), thông báo, lệnh |
 | [orchestrator.md](orchestrator.md) | State machine, cổng, review, plan và DAG, chạy tiếp sau restart (tài liệu riêng) |
+| [../standards.md](../standards.md) | Chuẩn của project: công cụ, tầng, OOP và SOLID như ở đây áp dụng, clean code, đặt tên, test, tài liệu, và quy ước commit, nhánh, pull request trên host |
