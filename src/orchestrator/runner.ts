@@ -40,6 +40,7 @@ import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import { errorText, fixed, type Json, pyG, ValueError } from "../std/compat.ts";
+import { type Conductor, type Holder, taskHolder } from "./conductor.ts";
 import { criterionLine } from "./slips.ts";
 import {
   By,
@@ -140,6 +141,18 @@ export function inAppInstruction(instruction: string, f: Feature): string {
 /** `sleep` of the retry back-off and the quota wait; a test passes one that does not wait. */
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
+/**
+ * How one run of the repo's checks goes: `report` hears of each check as a job; `holder` is the
+ * job whose change they check (a red run while another job wrote is then run again once it has
+ * stopped), and `say` tells its chat or feature so.
+ */
+export interface ChecksRun {
+  signal?: AbortSignal;
+  report?: (j: checks.JobUpdate) => void;
+  holder?: Holder | null;
+  say?: (text: string) => Promise<void>;
+}
+
 /** What a runner works with (see `AgentRunner`). */
 export interface RunnerDeps {
   brain: Brain;
@@ -151,6 +164,8 @@ export interface RunnerDeps {
   /** the editor chat a feature's agents use the tools of */
   links: Links;
   repos: Partial<Record<Role, string>>;
+  /** which job holds which file (see `Conductor`) */
+  conductor: Conductor;
   limits: Limits;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots: string | null;
@@ -176,6 +191,7 @@ export class AgentRunner {
   private readonly memory: Memory | null;
   private readonly links: Links;
   private readonly repos: Partial<Record<Role, string>>;
+  private readonly conductor: Conductor;
   private readonly limits: Limits;
   private readonly shots: string | null;
   private readonly remote: boolean;
@@ -201,6 +217,7 @@ export class AgentRunner {
     this.memory = deps.memory;
     this.links = deps.links;
     this.repos = deps.repos;
+    this.conductor = deps.conductor;
     this.limits = deps.limits;
     this.shots = deps.shots;
     this.remote = deps.remote;
@@ -220,15 +237,31 @@ export class AgentRunner {
   /**
    * The repo's declared checks, one run at a time in the whole project: a coder's and
    * the lobby developer's would share a port, a database, a build folder. `report` hears of each
-   * check as a job (see `checks.run`).
+   * check as a job (see `checks.run`). A red run of `holder`'s while another job was writing (or
+   * wrote meanwhile) is not counted: said, it runs again once the others have stopped writing
+   * (`Conductor.quiet`), and that run is the one that counts. While its checks run, `holder` is not
+   * writing, so two jobs checking at once do not wait for each other.
    */
   async runChecks(
     repo: string,
     declared: checks.Checks,
-    signal?: AbortSignal,
-    report?: (j: checks.JobUpdate) => void,
+    run: ChecksRun = {},
   ): Promise<CheckResult[]> {
-    return this.checking.run(() => checks.run(repo, declared, signal, report), signal);
+    const { signal, report, holder = null, say } = run;
+    const once = () => this.checking.run(() => checks.run(repo, declared, signal, report), signal);
+    if (holder === null) return once();
+    return this.conductor.checking(holder, async () => {
+      const since = Date.now();
+      const results = await once();
+      if (!results.some((c) => c.ok === false)) return results;
+      const others = this.conductor.busy(holder, since);
+      if (others.length === 0) return results;
+      await say?.(
+        `checks red while ${others.join(", ")} was writing: not counted, they run again once it has stopped`,
+      );
+      await this.conductor.quiet(holder, signal);
+      return once();
+    });
   }
 
   /**
@@ -242,6 +275,15 @@ export class AgentRunner {
       if (ev.kind === "rate_limit") this.limit = ev.input;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
+    // A coder's task starts once nothing it needs is held or written by another job.
+    const holder = this.holderOf(feature_id, action);
+    if (holder !== null) {
+      const plan = this.feature(feature_id).plan;
+      const declared = plan?.tasks.find((t) => t.id === task_id)?.files ?? [];
+      const say = (text: string) => this.notify(feature_id, text);
+      const cwd = this.repos[role] ?? process.cwd(); // where `task` runs it
+      await this.conductor.admit(holder, declared, cwd, signal, say);
+    }
     let brief = await this.brief(feature_id, action);
     const backoff = this.limits.retry_backoff_s;
     for (let attempt = 0; ; attempt++) {
@@ -249,7 +291,8 @@ export class AgentRunner {
       let ran: Ran;
       try {
         await this.waitRateLimit(feature_id, signal);
-        ran = await this.once(feature_id, action, brief, trace, signal);
+        const one = () => this.once(feature_id, action, brief, trace, signal);
+        ran = holder !== null ? await this.conductor.running(holder, one) : await one();
       } catch (e) {
         if (isAbort(e)) throw e;
         const reason = errorText(e);
@@ -270,6 +313,14 @@ export class AgentRunner {
       }
       return this.finished(feature_id, action, brief, ran);
     }
+  }
+
+  /** The job a coder's task is to the conductor; null for a role that writes nothing, and on a company server. */
+  private holderOf(feature_id: string, action: RunAgent): Holder | null {
+    const { role, task_id } = action;
+    return CODER_ROLES.has(role) && task_id && !this.remote
+      ? taskHolder(feature_id, task_id)
+      : null;
   }
 
   /** Model precedence: /settings override for the role > the feature's pick. */
@@ -371,7 +422,16 @@ export class AgentRunner {
       const ran = await this.inApp(app, task, trace, signal);
       if (ran !== null) return { ...ran, start };
     }
-    const keep = kept ? (file: string) => kept.keep(file) : null;
+    // A write is the task's from then on, kept as it was for an undo; one another job holds is refused.
+    const holder = this.holderOf(feature_id, action);
+    const keep =
+      kept && holder
+        ? (file: string): string | null => {
+            const refused = this.conductor.refuse(holder, file, task.cwd);
+            if (refused === null) kept.keep(file);
+            return refused;
+          }
+        : null;
     const a = this.build(role, feature_id, task_id, { beforeWrite: keep });
     return { ...(await a.run(task, trace, signal)), shots: null, agent: a, start };
   }
@@ -507,7 +567,13 @@ export class AgentRunner {
       out = onlySeen(output, shots ?? []);
     } else if (CODER_ROLES.has(role) && "status" in output && output.status === "changed") {
       const declared = declaredIn(task.cwd);
-      const [results, auto] = await this.gateChecks(feature_id, declared, task.cwd, output.files);
+      const [results, auto] = await this.gateChecks(
+        feature_id,
+        task_id,
+        declared,
+        task.cwd,
+        output.files,
+      );
       const files = taskFiles(this.feature(feature_id), task_id, output.files);
       out = {
         ...output,
@@ -536,6 +602,7 @@ export class AgentRunner {
    */
   private async gateChecks(
     feature_id: string,
+    task_id: string | null,
     declared: checks.Checks | ValueError,
     repo: string,
     files: readonly string[],
@@ -550,8 +617,12 @@ export class AgentRunner {
     }
     if (declared.commands.size === 0) return [[], false];
     await this.notify(feature_id, `running checks: ${[...declared.commands.keys()].join(", ")}`);
-    const report = (j: checks.JobUpdate): void => this.job?.(feature_id, j);
-    return [await this.runChecks(repo, declared, undefined, report), declared.auto_approve_change];
+    const run: ChecksRun = {
+      report: (j) => this.job?.(feature_id, j),
+      holder: task_id !== null && !this.remote ? taskHolder(feature_id, task_id) : null,
+      say: (text) => this.notify(feature_id, text),
+    };
+    return [await this.runChecks(repo, declared, run), declared.auto_approve_change];
   }
 
   /**

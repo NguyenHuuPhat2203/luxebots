@@ -189,9 +189,9 @@ test("test_the_jobs_route_lists_a_check_while_it_runs_and_after_it_ended", async
     ((await (await fetch(`${server.url}/api/jobs`)).json()) as JobsBody).jobs;
   try {
     assert.deepEqual(await jobs(), []);
-    const ran = project.orch.runChecks(repo, declare(SLOW), undefined, (j) =>
-      project.channels.job("web:1", j),
-    );
+    const ran = project.orch.runChecks(repo, declare(SLOW), {
+      report: (j) => project.channels.job("web:1", j),
+    });
     while ((await jobs()).length === 0) await sleep(10);
     const [running] = await jobs();
     assert.deepEqual([running.type, running.channel, running.status], ["job", "web:1", "running"]);

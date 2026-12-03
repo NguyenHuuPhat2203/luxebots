@@ -207,6 +207,19 @@ export class Changes {
   }
 
   /**
+   * Each open change with the files it keeps (relative to `cwd`): what no other job may write
+   * until a human has decided it, since a Reject puts them back (see `Conductor`).
+   */
+  held(): { chat: string; id: number; cwd: string; files: string[] }[] {
+    return [...this.open.values()].map((e) => ({
+      chat: e.rec.chat,
+      id: e.rec.id,
+      cwd: this.cwd,
+      files: e.undo.files(),
+    }));
+  }
+
+  /**
    * The change `chat` has open as the Changes pane shows it, read from the files as they are
    * now: while the turn still writes into it, too. Null when none is open or none of its
    * files differs from before yet. `checks`: the last round, which may be older than the files.

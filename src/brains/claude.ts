@@ -81,9 +81,9 @@ function unprefixed(name: string): string {
  * The in-process MCP server for `fns`: `tools/list` returns each `HarnessTool.schema` (JSON
  * Schema) as it is, `tools/call` validates the arguments against it and runs the handler.
  * A call of a tool that `writes` a file (an editor's file tools) hands that file to
- * `beforeWrite` first, as the PreToolUse hook does for Claude Code's own (`keep`); one that
- * runs a `shell` command (the editor's terminal) is wrapped in `watch.before` and `after`,
- * as the Bash hooks do.
+ * `beforeWrite` first, as the PreToolUse hook does for Claude Code's own (`keep`): its text
+ * refuses the call, which then never reaches the handler. One that runs a `shell` command (the
+ * editor's terminal) is wrapped in `watch.before` and `after`, as the Bash hooks do.
  * A handler that throws, bad arguments and an unknown tool all come back as error results
  * for the model. The TS SDK's `createSdkMcpServer` wants Zod, so the
  * server is built by hand; the SDK only needs `{type: "sdk", name, instance}` with an
@@ -91,7 +91,7 @@ function unprefixed(name: string): string {
  */
 export function sdkServer(
   fns: readonly HarnessTool[],
-  beforeWrite: ((path: string) => void) | null = null,
+  beforeWrite: ((path: string) => string | null) | null = null,
   watch: ShellWatch | null = null,
 ): McpSdkServerConfigWithInstance {
   const mcp = new McpServer({ name: SERVER, version: "1.0.0" }, { capabilities: { tools: {} } });
@@ -119,7 +119,8 @@ export function sdkServer(
       const checked = validator.getValidator(f.schema)(args);
       if (!checked.valid) return failed(`Invalid arguments for ${f.name}: ${checked.errorMessage}`);
       const file = f.writes?.(args) ?? null;
-      if (file !== null && beforeWrite !== null) beforeWrite(file);
+      const refused = file !== null && beforeWrite !== null ? beforeWrite(file) : null;
+      if (refused !== null) return failed(refused);
       const background = watch !== null ? f.shell?.(args) : undefined; // undefined: no shell command
       const id = randomUUID();
       if (watch !== null && background !== undefined) await watch.before(id, background);
@@ -552,16 +553,24 @@ const WRITES = "Edit|Write|MultiEdit|NotebookEdit"; // Claude Code's own file to
 
 /**
  * PreToolUse on Claude Code's file tools: the file a call is about to write goes to
- * `beforeWrite` first. An editor's file tools are harness tools: `sdkServer` does the same
- * for them (`HarnessTool.writes`).
+ * `beforeWrite` first, and a text it gives back denies the call (the model reads it). An
+ * editor's file tools are harness tools: `sdkServer` does the same for them (`HarnessTool.writes`).
  */
-function keep(beforeWrite: (path: string) => void): HookCallback {
+function keep(beforeWrite: (path: string) => string | null): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const args = inputOf(input.tool_input);
     const file = args.file_path || args.notebook_path;
-    if (WRITES.split("|").includes(input.tool_name) && file) beforeWrite(String(file));
-    return {};
+    if (!WRITES.split("|").includes(input.tool_name) || !file) return {};
+    const refused = beforeWrite(String(file));
+    if (refused === null) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: refused,
+      },
+    };
   };
 }
 

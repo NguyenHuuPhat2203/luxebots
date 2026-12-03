@@ -579,7 +579,7 @@ test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
     ],
     max_calls: 30,
     sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
-    before_write: () => {},
+    before_write: () => null,
   });
   await withEnv({ CLAUDECODE: "1", LUXE_PROBE: "p" }, async () => {
     const brain = new ClaudeBrain({
@@ -696,7 +696,10 @@ test("test_an_editor_tool_that_writes_hands_its_file_to_before_write_before_the_
       instruction: "go",
       cwd: tmpDir(),
       functions: [tool("create_file", named), tool("read_file", null)],
-      before_write: (file) => order.push(`kept ${file}`),
+      before_write: (file) => {
+        order.push(`kept ${file}`);
+        return null;
+      },
     }),
   );
   const server = asked[0]?.mcpServers?.luxebots as McpSdkServerConfigWithInstance;
@@ -712,6 +715,39 @@ test("test_an_editor_tool_that_writes_hands_its_file_to_before_write_before_the_
     'read_file {"filePath":"D:/repo/b.ts"}',
     "create_file {}",
   ]);
+  await client.close();
+});
+
+test("test_an_editor_write_that_before_write_refuses_comes_back_as_the_calls_error_and_never_reaches_the_editor", async () => {
+  const ran: string[] = [];
+  const server = sdkServer(
+    [
+      newHarnessTool({
+        name: "create_file",
+        description: "d",
+        schema: { type: "object", properties: {} },
+        writes: (args) => String(args.filePath),
+        handler: async (args) => {
+          ran.push(String(args.filePath));
+          return "ok";
+        },
+      }),
+    ],
+    (file) => (file.endsWith("held.ts") ? "held.ts is held by chat web:2" : null),
+  );
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" });
+  await Promise.all([server.instance.connect(b), client.connect(a)]);
+  const refused = await client.callTool({
+    name: "create_file",
+    arguments: { filePath: "held.ts" },
+  });
+  assert.deepEqual(
+    [refused.isError, refused.content],
+    [true, [{ type: "text", text: "held.ts is held by chat web:2" }]],
+  );
+  await client.callTool({ name: "create_file", arguments: { filePath: "free.ts" } });
+  assert.deepEqual(ran, ["free.ts"]);
   await client.close();
 });
 

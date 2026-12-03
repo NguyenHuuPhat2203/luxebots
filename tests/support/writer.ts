@@ -56,6 +56,8 @@ export class Writer extends FakeBrain {
   cost = 0;
   /** what each developer turn was asked */
   readonly asked: string[] = [];
+  /** why a write was refused (`before_write`): that file was left as it was */
+  readonly refused: string[] = [];
   readonly repo: string;
 
   constructor(repo: string) {
@@ -66,7 +68,11 @@ export class Writer extends FakeBrain {
   private write(request: BrainRequest, files: Record<string, string>): void {
     for (const [rel, text] of Object.entries(files)) {
       const file = path.join(this.repo, rel);
-      request.before_write?.(file);
+      const no = request.before_write?.(file) ?? null;
+      if (no !== null) {
+        this.refused.push(no);
+        continue;
+      }
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }

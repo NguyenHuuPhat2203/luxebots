@@ -185,7 +185,12 @@ const stopping: HookInput = { ...base, hook_event_name: "Stop", stop_hook_active
 
 test("test_the_file_a_claude_code_tool_is_about_to_write_goes_to_before_write", async () => {
   const kept: string[] = [];
-  const hooks = await hooksOf({ before_write: (p) => kept.push(p) });
+  const hooks = await hooksOf({
+    before_write: (p) => {
+      kept.push(p);
+      return null;
+    },
+  });
   const matcher = hooks.PreToolUse?.[0];
   assert.equal(matcher?.matcher, "Edit|Write|MultiEdit|NotebookEdit");
   const keep = matcher?.hooks[0];
@@ -195,6 +200,21 @@ test("test_the_file_a_claude_code_tool_is_about_to_write_goes_to_before_write", 
   await run(keep, preTool("Edit", {})); // no path
   await run(keep, postTool("Write", { file_path: "c.ts" })); // another event
   assert.deepEqual(kept, ["a.ts", "n.ipynb"]);
+});
+
+test("test_a_write_that_before_write_refuses_is_denied_with_its_text_for_the_model", async () => {
+  const hooks = await hooksOf({
+    before_write: (p) => (p === "held.ts" ? "held.ts is held by chat web:2" : null),
+  });
+  const keep = hooks.PreToolUse?.[0]?.hooks[0];
+  assert.deepEqual(await run(keep, preTool("Edit", { file_path: "held.ts" })), {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: "held.ts is held by chat web:2",
+    },
+  });
+  assert.deepEqual(await run(keep, preTool("Write", { file_path: "free.ts" })), {});
 });
 
 test("test_without_before_write_no_file_is_kept", async () => {
@@ -251,7 +271,7 @@ function watching(): { calls: string[]; watch: ShellWatch } {
 
 test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_result_failure_or_denial", async () => {
   const { calls, watch } = watching();
-  const hooks = await hooksOf({ before_write: () => undefined, watch_shell: watch });
+  const hooks = await hooksOf({ before_write: () => null, watch_shell: watch });
   const [, shell] = hooks.PreToolUse ?? [];
   assert.equal(hooks.PreToolUse?.[0]?.matcher, "Edit|Write|MultiEdit|NotebookEdit"); // the file tools' hook stays first
   assert.equal(shell?.matcher, "Bash");
@@ -295,7 +315,7 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_result_failure_or_den
 });
 
 test("test_without_watch_shell_no_command_is_watched", async () => {
-  const hooks = await hooksOf({ before_write: () => undefined });
+  const hooks = await hooksOf({ before_write: () => null });
   assert.equal(hooks.PreToolUse?.length, 1);
   assert.equal(hooks.PostToolUse?.length, 1);
   assert.equal(hooks.PostToolUseFailure, undefined);

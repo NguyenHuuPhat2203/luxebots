@@ -31,6 +31,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and the diffs of the change (`core/flow.ts` reads review hints from them); `patch` is one file as a unified diff and `edited` the files a Reject would leave, both for the Changes pane. Lines are compared without their endings, which are counted apart.
 - `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
+- `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
 
 `brains/`: the model providers.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
@@ -65,7 +66,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
 
-`orchestrator/`: the gated flow only, one package: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
+`orchestrator/`: the gated flow only, one package: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `conductor.ts` the project's conductor (which job holds which file until its change is decided, a plan task waiting its turn, a refused write, red checks while another job is mid-edit run again), `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
 
 `chat/`: a chat and its developer's turn.
 - `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department; a handle per running turn of a chat (`stop`, `running`, `onTurn`).
@@ -103,7 +104,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 
 1. `std/aio`, `std/compat`, `std/difflib`, `core/wire`
 2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `integrations/*`
-3. `core/domain`, `core/home`, `core/users`, `std/background`, `repo/checks`, `repo/shadow`, `brains/auth`
+3. `core/domain`, `core/home`, `core/users`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
 5. `brains/codex`, `brains/claude`, `mail/source`
 6. `agents/agents`, `mail/mailboxes`
