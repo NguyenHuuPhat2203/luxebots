@@ -34,6 +34,7 @@ import {
   type Image,
   newAgentTask,
   Role,
+  type ShellWatch,
   type Subagent,
   Toolkit,
   type TraceEvent,
@@ -44,6 +45,7 @@ import type { SlipMsg } from "../core/wire.ts";
 import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "../mail/inbox.ts";
 import { type Memory, Who } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
+import { chatHolder } from "../orchestrator/conductor.ts";
 import type { Humans } from "../orchestrator/ports.ts";
 import type { Orchestrator } from "../orchestrator/service.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
@@ -217,6 +219,8 @@ export class Lobby {
   /** The worst way a settled turn ended, while the chat's other turns go on. */
   private readonly worst = new Map<string, "done" | "stopped" | "failed">();
   private readonly onTurn: LobbyOptions["onTurn"];
+  /** chat -> the files of its change another job holds too, as last said: said again only when it changes */
+  private readonly overlaps = new Map<string, string>();
 
   constructor(
     orch: Orchestrator,
@@ -227,6 +231,9 @@ export class Lobby {
     opts: LobbyOptions,
   ) {
     this.changes = opts.changes ?? null;
+    const changes = this.changes;
+    // a chat holds the files of its open change until a human decides it
+    if (changes !== null) orch.conductor.watch(() => changes.held());
     this.approvals = opts.approvals ?? new Approvals(human);
     this.orch = orch;
     this.brain = brain;
@@ -417,6 +424,7 @@ export class Lobby {
     if (key.startsWith("tool:")) return this.approvals.answer(chat, key, a);
     const done = this.changes?.answer(chat, key, a.approved, a.reason) ?? null;
     if (done === null) return null;
+    this.orch.conductor.wake(); // its files are free now
     if (done.redo !== undefined) this.develop(done.redo, { chat, kit: a.kit });
     return done.note;
   }
@@ -556,7 +564,12 @@ export class Lobby {
     const host = {
       notify: (text: string) => this.human.notify(chat, text),
       run: (declared: checks.Checks, s?: AbortSignal) =>
-        this.orch.runChecks(task.cwd, declared, s, (j) => this.human.job(chat, j)),
+        this.orch.runChecks(task.cwd, declared, {
+          signal: s,
+          report: (j) => this.human.job(chat, j),
+          holder: chatHolder(chat),
+          say: (text) => this.human.notify(chat, text),
+        }),
       files: () => this.changes?.files(chat) ?? [],
       checked: (results: CheckResult[]) => this.changes?.checked(chat, results),
     };
@@ -567,7 +580,8 @@ export class Lobby {
    * The chat's developer works (`work`), and what it leaves in the repo is kept as a change:
    * the turn ends with the rule of the change gate, which passes it on its own or puts a slip
    * to a human (always, when someone but the owner asked: `seat`). The developer never waits
-   * for the slip.
+   * for the slip. While it works the conductor counts it as writing; when the turn is over, a
+   * file of its change that another job holds too (a shell command wrote it) is said.
    */
   private async developerTurn(
     task: AgentTask,
@@ -576,16 +590,26 @@ export class Lobby {
     seat: Seat | null,
   ): Promise<void> {
     const chat = task.channel;
+    const holder = chatHolder(chat);
     this.changes?.begin(chat, seat !== null);
     let ended: "done" | "stopped" | "failed" = "done";
     try {
-      await this.work(task, kit, signal, seat);
+      await this.orch.conductor.running(holder, () => this.work(task, kit, signal, seat));
     } catch (e) {
       ended = isAbort(e) ? "stopped" : "failed";
       throw e;
     } finally {
       if (this.failures.has(signal)) ended = "failed";
       await this.changes?.end(chat, ended);
+      this.orch.conductor.wake(); // the change may have passed or been dropped: its files are free
+      const both = this.orch.conductor.shared(holder).join(", ");
+      if (both !== "" && both !== this.overlaps.get(chat)) {
+        await this.human.notify(
+          chat,
+          `a shell command changed files another job holds: ${both}; a Reject of either change puts them back`,
+        );
+      }
+      this.overlaps.set(chat, both);
     }
   }
 
@@ -619,8 +643,14 @@ export class Lobby {
         steers: (s) => heard.next(s),
         onDelivered: (id) => heard.delivered(id),
         beforeStop,
-        beforeWrite: changes ? (file) => changes.keep(chat, file) : undefined,
-        watchShell: changes ? changes.shellWatch(chat) : undefined,
+        beforeWrite: changes
+          ? (file) => {
+              const refused = this.orch.conductor.refuse(chatHolder(chat), file, this.cwd);
+              if (refused === null) changes.keep(chat, file);
+              return refused;
+            }
+          : undefined,
+        watchShell: changes ? this.shellOf(chat, changes) : undefined,
         approval: mode,
         canUseTool: this.approvals.gate(chat, mode),
       });
@@ -657,6 +687,21 @@ export class Lobby {
         this.steering.settle(chat, left, signal.aborted);
       }
     }
+  }
+
+  /**
+   * The chat's shell commands, watched by its change (`Changes.shellWatch`); one that ran may have
+   * written files no file tool announced, which the checks of other jobs need to know (`Conductor.wrote`).
+   */
+  private shellOf(chat: string, changes: Changes): ShellWatch {
+    const watch = changes.shellWatch(chat);
+    return {
+      before: watch.before,
+      after: async (id, over) => {
+        await watch.after(id, over);
+        if (over !== true) this.orch.conductor.wrote(chatHolder(chat));
+      },
+    };
   }
 
   /**

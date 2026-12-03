@@ -425,6 +425,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
     <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File developer tạo ra bị xoá, cùng mọi thư mục trống phía trên nó (tới gốc repo), kể cả thư mục vốn đã trống từ trước. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
   </ul>
   <p>Một thay đổi tính từ lần duyệt trước. Developer làm nhiều lượt mà bạn chưa duyệt thì các lượt gom vào cùng một phiếu.</p>
+  <p>Khi một thay đổi còn chờ bạn, các file của nó thuộc về chat đó. Developer của chat khác (kể cả một thread Discord, và chat của chính bạn) và coder của feature không sửa được chúng bằng tool ghi file: lần ghi bị từ chối, và developer được biết thay đổi nào đang giữ file để nói lại với bạn. Approve hay Reject thay đổi đó thì file được nhả. Lệnh shell không bị chặn; nếu nó đổi file của một thay đổi khác thì chat báo <code>a shell command changed files another job holds: …</code> khi lượt xong.</p>
   <p>Thay đổi tự qua, không cần bạn, khi đủ cả ba điều:</p>
   <ul>
     <li>repo đặt <code>auto_approve_change = true</code>;</li>
@@ -516,6 +517,7 @@ max_files = 10</code></pre>
   </li>
   <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt, và không check nào chạy cho tới khi bạn duyệt nó. Chat ghi <code>checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them</code>: các lệnh mới chạy lần đầu ở lượt sau có sửa repo. Nếu developer sửa file này bằng lệnh shell thì phiếu cũng thấy (trong repo git), nên thay đổi đó cũng chờ bạn duyệt; ở chế độ duyệt <code>write</code> và <code>always-ask</code>, lệnh shell đó còn phải hỏi bạn trước.</li>
   <li>File hỏng thì không check nào chạy, và chat báo lý do, ví dụ <code>checks not run: .luxebots/checks.toml: checks.tests: no run</code>.</li>
+  <li>Check đỏ trong lúc một việc khác đang sửa dở (developer của chat khác, coder của feature) thì không tính: chat ghi <code>checks red while chat web:2 was writing: not counted, they run again once it has stopped</code>, rồi check chạy lại khi việc kia dừng (chờ tối đa 10 phút). Check xanh thì được nhận ngay.</li>
 </ul>
 </section>
 
@@ -537,6 +539,7 @@ max_files = 10</code></pre>
 <ul>
   <li><strong>Các bước</strong>: spec (business-analyst), plan (tech-lead), code (các coder), qa, security.</li>
   <li><strong>Các cổng</strong>: spec, plan, change, bugs, done.</li>
+  <li><strong>Task chờ lượt</strong>: task của plan đã khai file thì chờ khi một file đó đang thuộc một thay đổi chưa duyệt (của chat hay task khác), hay khi lịch sử git cho thấy nó hay đổi cùng một file mà việc khác đang sửa. Feature ghi nó chờ gì (<code>task t2 of feature … waits: …</code>), rồi <code>… starts</code> khi được bắt đầu.</li>
 </ul>
 <h3>Trả lời cổng</h3>
 <ul>

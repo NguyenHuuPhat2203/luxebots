@@ -30,6 +30,7 @@ const LAYERS: Set<string>[] = [
     "repo/checks",
     "brains/auth",
     "repo/shadow",
+    "repo/cochange",
   ]),
   new Set([
     "brains/brain",

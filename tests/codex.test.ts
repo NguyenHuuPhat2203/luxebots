@@ -431,7 +431,7 @@ test("test_every_field_codex_cannot_honour_is_named_in_the_unavailable_note", as
     sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
     cache_ttl: "1h",
     steers: async () => ({ id: "m", text: "more", images: [] }),
-    before_write: () => undefined,
+    before_write: () => null,
     before_stop: async () => null,
   });
   assert.equal(

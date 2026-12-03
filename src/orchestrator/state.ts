@@ -409,6 +409,15 @@ export class Feature {
 export const isOpen = (f: Feature): boolean =>
   f.state !== State.DEPLOYED && f.state !== State.HALTED && f.state !== State.DECLINED;
 
+/**
+ * The tasks that hold their files (see `Conductor`): started in this round of the plan, their
+ * change not yet approved. A feature that left `EXECUTING`, or ended, holds none.
+ */
+export function holding(f: Feature): Set<string> {
+  if (!isOpen(f) || f.state !== State.EXECUTING) return new Set();
+  return new Set([...f.dispatched].filter((t) => !f.done_tasks.has(t)));
+}
+
 /** The feature's plan; a handler that needs one runs only once it has been made. */
 export function planOf(f: Feature): Plan {
   if (f.plan === null) throw new Error(`feature ${f.id} has no plan yet`);

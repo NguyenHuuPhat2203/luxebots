@@ -272,10 +272,11 @@ export interface BrainRequest {
    */
   readonly on_delivered: ((id: string | typeof INSTRUCTION) => void) | null;
   /**
-   * Called with the path a Claude Code file tool is about to write, before it writes
-   * (a coder's task keeps the file as it was, for an undo).
+   * Called with the path a file tool is about to write, before it writes (a coder's task keeps
+   * the file as it was, for an undo) -> null lets the write go on; a text refuses it and is what
+   * the model reads (another job holds that file).
    */
-  readonly before_write: ((path: string) => void) | null;
+  readonly before_write: ((path: string) => string | null) | null;
   /**
    * Around each shell command of the developer (Claude Code's Bash, an editor's terminal), so
    * the files it changes are kept like a file tool's writes. null: no command is watched.
@@ -369,7 +370,8 @@ export function newSubagent(
  * `read_only`: it changes nothing, so Claude Code may run it alongside the other calls of
  * the same model message (MCP `readOnlyHint`); any other tool runs alone, in order.
  * `writes`: the file a call is about to write (an editor's file tools), handed to the
- * request's `before_write` before the handler runs; null: it writes no file.
+ * request's `before_write` before the handler runs (a refusal is the call's error, and the
+ * handler does not run); null: it writes no file.
  * `shell`: a call runs a shell command (true: in the background), watched by the request's
  * `watch_shell`; null: it runs none.
  * `schema` is a JSON Schema.

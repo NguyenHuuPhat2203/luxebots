@@ -11,19 +11,21 @@ import path from "node:path";
 import type { Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
-import { type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
+import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import type { CheckResult, Flow } from "../core/flow.ts";
 import { projectDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
 import type { HarnessMemory, Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
+import { Undo } from "../repo/undo.ts";
 import { Lock } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { errorText, isOSError, type Json, pyRepr, ValueError } from "../std/compat.ts";
+import { Conductor, taskHolder } from "./conductor.ts";
 import type { Humans } from "./ports.ts";
 import { PATH, record } from "./record.ts";
-import { AgentRunner, cutOff, type Sleep } from "./runner.ts";
+import { AgentRunner, type ChecksRun, cutOff, type Sleep } from "./runner.ts";
 import {
   type Action,
   By,
@@ -32,6 +34,7 @@ import {
   EventKind,
   Feature,
   Gate,
+  holding,
   inFlight,
   isOpen,
   type Limits,
@@ -107,6 +110,8 @@ export class Orchestrator {
   readonly background: Background;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   readonly shots: string | null;
+  /** Which job holds which file of the repo, across the features and the chats (see `Conductor`). */
+  readonly conductor: Conductor;
 
   private readonly settings: Settings;
   private readonly store: EventStore;
@@ -156,6 +161,7 @@ export class Orchestrator {
     this.background = opts.background ?? new Background();
     this.links = opts.links ?? new Links();
     this.shots = opts.shots ?? null;
+    this.conductor = new Conductor({ off: this._remote });
     this.runner = new AgentRunner({
       brain,
       sessions,
@@ -164,6 +170,7 @@ export class Orchestrator {
       memory: this.memory,
       links: this.links,
       repos,
+      conductor: this.conductor,
       limits: this.limits,
       shots: this.shots,
       remote: this._remote,
@@ -196,15 +203,11 @@ export class Orchestrator {
 
   /**
    * The repo's declared checks, one run at a time in the whole project (a coder's change
-   * and the lobby developer's turn share it); `report` hears of each as a job.
+   * and the lobby developer's turn share it); `report` hears of each as a job. A red run while
+   * another job was writing is run again once it has stopped (see `AgentRunner.runChecks`).
    */
-  runChecks(
-    repo: string,
-    declared: checks.Checks,
-    signal?: AbortSignal,
-    report?: (j: checks.JobUpdate) => void,
-  ): Promise<CheckResult[]> {
-    return this.runner.runChecks(repo, declared, signal, report);
+  runChecks(repo: string, declared: checks.Checks, run: ChecksRun = {}): Promise<CheckResult[]> {
+    return this.runner.runChecks(repo, declared, run);
   }
 
   /** The id of every feature of this project, oldest first. */
@@ -260,6 +263,7 @@ export class Orchestrator {
   async resume(): Promise<number> {
     if (!this.settings.flowsOn()) return 0; // frozen while the flow is off
     this.rememberAll();
+    this.rehold();
     let started = 0;
     // What was asked while the flow was off, whether or not the feature has a job running:
     // the log alone cannot say it (a job in flight still counts it as dispatched).
@@ -289,6 +293,26 @@ export class Orchestrator {
     return started;
   }
 
+  /**
+   * The tasks whose change was not decided hold again what they wrote before the process
+   * stopped (their kept files, what their runs reported) and what they declared: the conductor
+   * keeps its holds in memory. A task that never ran holds nothing until it starts again.
+   */
+  private rehold(): void {
+    if (this._remote) return;
+    for (const f of this.features()) {
+      const tasks = holding(f);
+      for (const t of f.plan?.tasks ?? []) {
+        if (!tasks.has(t.id) || !CODER_ROLES.has(t.role)) continue;
+        const cwd = this.repos[t.role] ?? process.cwd();
+        const kept = new Undo(path.join(projectDir(cwd), "undo", f.id, t.id), cwd).files();
+        const wrote = [...kept, ...(f.touched.get(t.id) ?? [])];
+        if (wrote.length > 0)
+          this.conductor.hold(taskHolder(f.id, t.id), [...t.files, ...wrote], cwd);
+      }
+    }
+  }
+
   async handle(event: Event): Promise<void> {
     const fid = event.feature_id;
     let lock = this.locks.get(fid);
@@ -308,6 +332,7 @@ export class Orchestrator {
       this._features.set(fid, [this.store.mark(fid), feature]);
       return { feature, before, planned, actions };
     });
+    this.conductor.settle(fid, holding(feature)); // a change decided, or the feature moved on: its files go back
     if (this.memory) this.remember(this.memory.harness, feature, { before, planned });
     if (this.onState) this.onState(feature, event);
     for (const action of actions) await this.execute(feature, action);
@@ -508,6 +533,7 @@ export class Orchestrator {
       for (const job of live) job.abort();
       await Promise.allSettled(live.map((job) => job.promise));
     }
+    this.conductor.settle(feature_id, new Set());
     const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
     this.sessions.clearAll(feature_id);
     this.store.delete(feature_id);

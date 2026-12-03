@@ -211,7 +211,10 @@ test("test_a_file_the_editor_writes_for_the_developer_is_in_its_change_and_a_rej
   const bridge = new Bridge();
   const kit = toolkit(bridge, OFFERED.map(fn), "wrap");
   // what the developer's brain serves its tools from, with the lobby's `before_write`
-  const server = sdkServer(kit?.functions ?? [], (f) => changes.keep(chat, f));
+  const server = sdkServer(kit?.functions ?? [], (f) => {
+    changes.keep(chat, f);
+    return null;
+  });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "1" });
   await Promise.all([server.instance.connect(b), client.connect(a)]);

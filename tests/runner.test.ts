@@ -16,6 +16,7 @@ import {
 import { FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Memory } from "../src/memory/index.ts";
+import { Conductor } from "../src/orchestrator/conductor.ts";
 import { AgentRunner, type RunnerDeps } from "../src/orchestrator/runner.ts";
 import { By, EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
 import { Links } from "../src/orchestrator/store.ts";
@@ -45,6 +46,7 @@ function runnerOn(brain: FakeBrain, feature = new Feature("F"), deps: Partial<Ru
     memory: null,
     links: new Links(),
     repos: { [Role.BUSINESS_ANALYST]: tmp, [Role.SOFTWARE_ENGINEER]: tmp },
+    conductor: new Conductor(),
     limits: newLimits(),
     shots: null,
     remote: false,
