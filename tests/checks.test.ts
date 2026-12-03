@@ -336,7 +336,9 @@ test("test_checks_load_parses_optional_git_section_with_defaults_and_validation"
     ["[git]\nlabels = [1]\n", ".luxebots/checks.toml: git.labels"],
     ["[git]\nsetup_timeout = 0\n", ".luxebots/checks.toml: git.setup_timeout"],
     ['[git]\nbase = ""\n', ".luxebots/checks.toml: git.base"],
+    ['[git]\nbase = "--exec=evil"\n', ".luxebots/checks.toml: git.base"],
     ['[git]\nremote = ""\n', ".luxebots/checks.toml: git.remote"],
+    ['[git]\nremote = "--upload-pack=evil"\n', ".luxebots/checks.toml: git.remote"],
   ] as const) {
     writeFileSync(file, bad, "utf-8");
     assert.throws(

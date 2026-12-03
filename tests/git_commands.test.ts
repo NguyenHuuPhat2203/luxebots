@@ -25,6 +25,8 @@ test("test_secretRefusal_blocks_git_tokens_and_connect_commands_outside_web", ()
     assert.ok(secretRefusal("/git github ghp_abc", via) !== null);
     assert.ok(secretRefusal("here is glpat-xyz", via) !== null);
     assert.ok(secretRefusal("token github_pat_123", via) !== null);
+    assert.ok(secretRefusal("oauth gho_123456", via) !== null);
+    assert.ok(secretRefusal("deploy gldt-abcdef", via) !== null);
     assert.equal(secretRefusal("/git", via), null);
     assert.equal(secretRefusal("/git poll", via), null);
     assert.equal(secretRefusal("/git retry abcd", via), null);

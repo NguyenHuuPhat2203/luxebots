@@ -25,6 +25,7 @@ import {
   commitAndPush,
   createWorktree,
   defaultBase,
+  hasChanges,
   makeBranchName,
   type PushAuth,
   remoteUrl,
@@ -33,7 +34,17 @@ import {
 } from "../repo/worktree.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import { errorText, isDir, isOSError, type Json, pyRepr, ValueError } from "../std/compat.ts";
+import {
+  errorText,
+  isDir,
+  isFile,
+  isOSError,
+  type Json,
+  pyRepr,
+  relativeTo,
+  resolveReal,
+  ValueError,
+} from "../std/compat.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
 import type { Humans } from "./ports.ts";
 import { PATH, record } from "./record.ts";
@@ -467,10 +478,13 @@ export class Orchestrator {
   private async writeRecord(f: Readonly<Feature>, targetRepo?: string): Promise<void> {
     const repo = targetRepo ?? this.repos[Role.TECH_LEAD];
     if (repo === undefined || this._remote) return;
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(f.id)) return;
     const rel = PATH.replace("{id}", f.id);
+    const full = path.join(repo, rel);
+    if (relativeTo(resolveReal(repo), resolveReal(full)) === null) return;
     try {
-      mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
-      writeFileSync(path.join(repo, rel), record(f, this.limits), "utf-8");
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, record(f, this.limits), "utf-8");
     } catch (e) {
       if (!isOSError(e)) throw e;
       await this.human.notify(f.id, `record not written: ${errorText(e)}`);
@@ -483,11 +497,19 @@ export class Orchestrator {
     return this.repos[Role.TECH_LEAD] ?? Object.values(this.repos)[0] ?? null;
   }
 
-  /** Where a git-enabled feature's isolated worktree lives on disk. */
-  worktreePath(feature_id: string): string {
+  /** Sandbox root directory containing every git worktree for this project. */
+  worktreesRoot(): string {
     const repo = this.mainRepo();
     if (!repo) throw new WorktreeError("no repository configured", false);
-    return path.join(projectDir(repo), "worktrees", feature_id);
+    return path.join(projectDir(repo), "worktrees");
+  }
+
+  /** Where a git-enabled feature's isolated worktree lives on disk. */
+  worktreePath(feature_id: string): string {
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(feature_id)) {
+      throw new WorktreeError(`invalid feature id for worktree: ${feature_id}`, false);
+    }
+    return path.join(this.worktreesRoot(), feature_id);
   }
 
   private async resolveGitAuth(repo: string, remote: string) {
@@ -530,11 +552,17 @@ export class Orchestrator {
     }
     return lock.run(async () => {
       const dir = this.worktreePath(feature_id);
-      if (isDir(dir)) return dir;
+      const gitMeta = path.join(dir, ".git");
+      if (isDir(dir) && (isFile(gitMeta) || isDir(gitMeta))) return dir;
+      if (isDir(dir)) {
+        // Recover from a half-created empty directory before recreating the worktree
+        await removeWorktree(repo, this.worktreesRoot(), dir);
+      }
       const decl = checks.loadOrNone(repo)?.git ?? null;
       const resolved = await this.resolveGitAuth(repo, git.remote);
       const res = await createWorktree({
         repo,
+        worktreesRoot: this.worktreesRoot(),
         dir,
         branch: git.branch,
         base: git.base,
@@ -553,7 +581,7 @@ export class Orchestrator {
     if (this._remote || !f.git) return;
     const repo = this.mainRepo();
     if (!repo) return;
-    await removeWorktree(repo, this.worktreePath(f.id), f.git.branch);
+    await removeWorktree(repo, this.worktreesRoot(), this.worktreePath(f.id), f.git.branch);
   }
 
   private async shipPR(fid: string, signal: AbortSignal): Promise<void> {
@@ -573,6 +601,22 @@ export class Orchestrator {
         return;
       }
       const dir = await this.ensureWorktree(fid, signal);
+      // Verify actual code changes exist before writing docs/features/<fid>.md so zero-change
+      // features fail cleanly instead of shipping a record-only MR/PR.
+      const changed = await hasChanges({
+        worktreesRoot: this.worktreesRoot(),
+        dir,
+        base: f.git.base,
+        remote: f.git.remote,
+      });
+      if (!changed) {
+        await this.handle(
+          newEvent(fid, EventKind.PR_FAILED, {
+            reason: "no changes to ship in a merge/pull request",
+          }),
+        );
+        return;
+      }
       await this.writeRecord(f, dir);
 
       if (!this.git) {
@@ -601,6 +645,7 @@ export class Orchestrator {
         const delay: number | undefined = backoff[attempt];
         try {
           await commitAndPush({
+            worktreesRoot: this.worktreesRoot(),
             dir,
             branch: f.git.branch,
             base: f.git.base,
@@ -678,10 +723,11 @@ export class Orchestrator {
    * Poll remote Git hosts for every feature in `waiting_merge`. Respects `poll_interval_s`
    * unless `force === true`. Emits `PR_MERGED` or `PR_CLOSED` and returns the transition count.
    */
-  async pollPRs(force = false): Promise<number> {
+  async pollPRs(force = false, signal?: AbortSignal): Promise<number> {
     if (this._remote || !this.git || !this.git.on() || !this.settings.flowsOn()) return 0;
     const git = this.git;
     return this.polling.run(async () => {
+      if (signal?.aborted) return 0;
       const now = Date.now();
       if (!force && now - this.lastPollMs < git.pollIntervalS() * 1000) return 0;
       this.lastPollMs = now;
@@ -689,6 +735,7 @@ export class Orchestrator {
       if (!repo) return 0;
       let transitioned = 0;
       for (const f of this.features()) {
+        if (signal?.aborted) break;
         if (f.state !== State.WAITING_MERGE || f.pr === null || f.git === null) continue;
         const resolved = await this.resolveGitAuth(repo, f.git.remote);
         if (!resolved) {

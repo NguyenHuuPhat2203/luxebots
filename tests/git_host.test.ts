@@ -199,3 +199,44 @@ test("test_fake_git_host_tracks_open_merged_closed_and_findOpenPR", async () => 
   assert.equal((await fake.getPR(pr.number)).state, "merged");
   assert.equal(await fake.findOpenPR("b1", "main"), null);
 });
+
+test("test_git_host_rejects_traversal_paths_port_mismatch_and_non_http_pr_urls", async () => {
+  // Path traversal segments rejected
+  assert.equal(parseRemote("https://gitlab.com/team/../secret.git"), null);
+  // HTTP/HTTPS remote port mismatch must not match a configured self-hosted host on another port
+  assert.equal(
+    parseRemote("https://code.corp.local:9999/team/repo.git", {
+      gitlab: "https://code.corp.local:8443",
+    }),
+    null,
+  );
+  // Non-http(s) web_url from API (e.g. javascript:) is sanitized to empty string, and GitHub label error does not fail PR creation
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/pulls")) {
+      return new Response(
+        JSON.stringify({
+          number: 9,
+          html_url: "javascript:alert(1)",
+          state: "open",
+          merged: false,
+          head: { ref: "luxebots/f1-aaaa" },
+          base: { ref: "main" },
+        }),
+        { status: 201 },
+      );
+    }
+    return new Response("forbidden", { status: 403 });
+  };
+  const gh = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fakeFetch);
+  const pr = await gh.createPR({
+    branch: "luxebots/f1-aaaa",
+    base: "main",
+    title: "Safe URL",
+    body: "Body",
+    labels: ["luxebots"],
+  });
+  assert.equal(pr.number, 9);
+  assert.equal(pr.url, "");
+});

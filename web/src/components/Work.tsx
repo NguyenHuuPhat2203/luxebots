@@ -73,7 +73,7 @@ export default function Work(p: {
                 <small>{prStateLabel(f)}</small>
                 {f.state === "ship_failed" && f.halted && <small>{f.halted}</small>}
                 <div>
-                  {f.pr && (
+                  {f.pr && /^https?:\/\//i.test(f.pr.url) && (
                     <a href={f.pr.url} target="_blank" rel="noreferrer">
                       {f.pr.provider === "gitlab" ? `!${f.pr.number}` : `#${f.pr.number}`}
                     </a>

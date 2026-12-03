@@ -39,7 +39,15 @@ import * as checks from "../repo/checks.ts";
 import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
-import { errorText, fixed, type Json, pyG, ValueError } from "../std/compat.ts";
+import {
+  errorText,
+  fixed,
+  type Json,
+  pyG,
+  relativeTo,
+  resolveReal,
+  ValueError,
+} from "../std/compat.ts";
 import { type Conductor, type Holder, taskHolder } from "./conductor.ts";
 import { criterionLine } from "./slips.ts";
 import {
@@ -384,8 +392,9 @@ export class AgentRunner {
     extra: Pick<AgentOptions, "functions" | "beforeWrite"> = {},
   ): Agent<FlowOutput> {
     const [name, prompt] = this.roster.persona(role);
-    // Features isolated in a git worktree always use built-in tools in the worktree (never editorKit).
-    const chat = this.feature(feature_id).git !== null ? null : this.links.editor(feature_id);
+    // Features isolated in a git worktree always use built-in tools confined to the worktree (never editorKit).
+    const isolated = this.feature(feature_id).git !== null;
+    const chat = isolated ? null : this.links.editor(feature_id);
     const kit = chat ? this.editorKit(chat) : null;
     const who = new Who(role, {
       feature: feature_id,
@@ -400,6 +409,7 @@ export class AgentRunner {
       name,
       prompt,
       kit,
+      confined: isolated || undefined,
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],
@@ -438,13 +448,26 @@ export class AgentRunner {
       if (ran !== null) return { ...ran, start };
     }
     // A write is the task's from then on, kept as it was for an undo; one another job holds is refused.
+    // For git worktree features, also confine every write strictly inside the worktree (never main repo or .git).
     const holder = this.holderOf(feature_id, action);
+    const isolated = this.feature(feature_id).git !== null;
+    const worktreeRoot = isolated ? resolveReal(task.cwd) : null;
     const keep =
-      kept && holder
+      (kept && holder) || worktreeRoot !== null
         ? (file: string): string | null => {
-            const refused = this.conductor.refuse(holder, file, task.cwd);
-            if (refused === null) kept.keep(file);
-            return refused;
+            if (worktreeRoot !== null) {
+              const target = resolveReal(path.resolve(worktreeRoot, file));
+              const rel = relativeTo(worktreeRoot, target);
+              if (rel === null || rel === ".git" || rel.startsWith(".git/")) {
+                return `${file} is outside this feature's worktree: writes must stay inside the worktree.`;
+              }
+            }
+            if (kept && holder) {
+              const refused = this.conductor.refuse(holder, file, task.cwd);
+              if (refused === null) kept.keep(file);
+              return refused;
+            }
+            return null;
           }
         : null;
     const a = this.build(role, feature_id, task_id, { beforeWrite: keep });

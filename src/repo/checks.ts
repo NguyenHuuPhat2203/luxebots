@@ -209,15 +209,25 @@ function changeGate(d: Json): HoldRules {
 function gitDecl(d: Json): GitDecl {
   let base: string | null = null;
   if (Object.hasOwn(d, "base")) {
-    if (typeof d.base !== "string" || d.base.trim() === "") {
-      throw new ValueError("git.base: a non-empty string");
+    if (
+      typeof d.base !== "string" ||
+      d.base.trim() === "" ||
+      d.base.trim().startsWith("-") ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control chars in git refs is intentional
+      /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(d.base.trim())
+    ) {
+      throw new ValueError("git.base: a valid non-empty branch name");
     }
     base = d.base.trim();
   }
   let remote = "origin";
   if (Object.hasOwn(d, "remote")) {
-    if (typeof d.remote !== "string" || d.remote.trim() === "") {
-      throw new ValueError("git.remote: a non-empty string");
+    if (
+      typeof d.remote !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d.remote.trim()) ||
+      d.remote.includes("..")
+    ) {
+      throw new ValueError("git.remote: a valid non-empty remote name");
     }
     remote = d.remote.trim();
   }

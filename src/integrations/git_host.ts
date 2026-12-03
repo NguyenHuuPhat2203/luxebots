@@ -69,12 +69,13 @@ function cleanProjectPath(raw: string): string | null {
     .replace(/\/+$/, "")
     .replace(/\.git$/i, "");
   const parts = cleaned.split("/").filter((p) => p !== "");
-  if (parts.length < 2) return null;
+  if (parts.length < 2 || parts.some((p) => p === "." || p === "..")) return null;
   return parts.join("/");
 }
 
 interface ParsedUrl {
   hostname: string;
+  port: string;
   origin: string | null;
   projectPath: string;
 }
@@ -89,7 +90,7 @@ function splitRemoteUrl(remoteUrl: string): ParsedUrl | null {
     const hostname = scp[1].toLowerCase();
     const projectPath = cleanProjectPath(scp[2]);
     if (!projectPath) return null;
-    return { hostname, origin: null, projectPath };
+    return { hostname, port: "", origin: null, projectPath };
   }
 
   let u: URL;
@@ -104,7 +105,7 @@ function splitRemoteUrl(remoteUrl: string): ParsedUrl | null {
   if (!projectPath) return null;
   const isHttp = u.protocol === "http:" || u.protocol === "https:";
   const origin = isHttp ? `${u.protocol}//${u.host.toLowerCase()}` : null;
-  return { hostname, origin, projectPath };
+  return { hostname, port: isHttp ? u.port : "", origin, projectPath };
 }
 
 /**
@@ -129,6 +130,8 @@ export function parseRemote(
         continue;
       }
       if (u.hostname.toLowerCase() !== parsed.hostname) continue;
+      // For HTTP/HTTPS remotes, also require matching port so tokens never cross origins/ports.
+      if (parsed.origin !== null && u.port !== parsed.port) continue;
       const baseUrl = stripTrailingSlash(raw);
       return { provider, baseUrl, projectPath: parsed.projectPath };
     }
@@ -162,6 +165,11 @@ function asObj(v: unknown, label: string): JsonObj {
 
 function strOrNull(v: unknown): string | null {
   return typeof v === "string" && v !== "" ? v : null;
+}
+
+function safeHttpUrl(v: unknown): string {
+  const s = typeof v === "string" ? v.trim() : "";
+  return /^https?:\/\//i.test(s) ? s : "";
 }
 
 function nestedStr(obj: unknown, key: string): string | null {
@@ -239,7 +247,7 @@ export class GitLabHost implements GitHost {
     return {
       provider: "gitlab",
       number: Number(d.iid),
-      url: String(d.web_url ?? ""),
+      url: safeHttpUrl(d.web_url),
       state,
       branch: String(d.source_branch ?? ""),
       base: String(d.target_branch ?? ""),
@@ -312,7 +320,10 @@ export class GitHubHost implements GitHost {
       isCloud = false;
     }
     this.apiBase = isCloud ? "https://api.github.com" : `${cleanBase}/api/v3`;
-    this.projectPath = projectPath;
+    this.projectPath = projectPath
+      .split("/")
+      .map((s) => encodeURIComponent(s))
+      .join("/");
     this.token = token;
     this.fetchFn = fetchFn;
   }
@@ -367,7 +378,7 @@ export class GitHubHost implements GitHost {
     return {
       provider: "github",
       number: Number(d.number),
-      url: String(d.html_url ?? ""),
+      url: safeHttpUrl(d.html_url),
       state,
       branch: nestedStr(d.head, "ref") ?? "",
       base: nestedStr(d.base, "ref") ?? "",
@@ -409,10 +420,14 @@ export class GitHubHost implements GitHost {
     });
     const pr = this.mapPR(data);
     if (input.labels && input.labels.length > 0) {
-      await this.request(`/repos/${this.projectPath}/issues/${pr.number}/labels`, {
-        method: "POST",
-        body: JSON.stringify({ labels: [...input.labels] }),
-      });
+      try {
+        await this.request(`/repos/${this.projectPath}/issues/${pr.number}/labels`, {
+          method: "POST",
+          body: JSON.stringify({ labels: [...input.labels] }),
+        });
+      } catch {
+        // Best-effort: the PR is already created on GitHub, so label permission errors must not fail shipping.
+      }
     }
     return pr;
   }

@@ -168,6 +168,8 @@ export interface AgentOptions {
   idleS?: number;
   /** seconds a run may take in all */
   runS?: number;
+  /** Confine read tools (`Read`, `Grep`, `Glob`) inside `task.cwd` (used for guests and git worktrees). */
+  confined?: boolean;
 }
 
 /**
@@ -293,7 +295,7 @@ export abstract class Agent<T> {
     this.subagents = gear.subagents;
     this.note = gear.note;
     this.denied = opts.kit?.denied ?? [];
-    this.confined = opts.kit?.confined ?? false;
+    this.confined = opts.confined ?? opts.kit?.confined ?? false;
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
     this.steers = opts.steers ?? null;

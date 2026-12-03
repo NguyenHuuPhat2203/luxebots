@@ -67,8 +67,10 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator, repo: str
       }
       const provider = asProvider(sub);
       if (provider !== null) {
+        if (rest.length < 1 || rest.length > 2) {
+          return say(`usage: /git ${provider} <token> [url]`);
+        }
         const [token, url] = rest;
-        if (!token) return say(`usage: /git ${provider} <token> [url]`);
         const saved = await git.connect(provider, token, url);
         return say(`${provider}: connected as @${saved.user} (${saved.url})`);
       }

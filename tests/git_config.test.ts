@@ -100,3 +100,30 @@ test("test_git_config_broken_json_throws_value_error_naming_file", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("test_git_config_rejects_embedded_url_credentials_whitespace_tokens_and_port_mismatch", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "luxebots-gitcfg-"));
+  try {
+    const cfg = new GitConfig(path.join(dir, "git.json"), {
+      hostFactory: (ref) =>
+        new FakeGitHost(ref.provider, {
+          baseUrl: ref.baseUrl,
+          projectPath: ref.projectPath,
+          user: "alice",
+        }),
+    });
+    await assert.rejects(
+      () => cfg.connect("gitlab", "glpat-tok", "https://oauth2:secret@gitlab.com"),
+      (e: unknown) => e instanceof ValueError && /embedded credentials/i.test(e.message),
+    );
+    await assert.rejects(
+      () => cfg.connect("gitlab", "glpat-tok extra", "https://gitlab.com"),
+      (e: unknown) => e instanceof ValueError && /without whitespace/i.test(e.message),
+    );
+    await cfg.connect("gitlab", "glpat-tok", "https://git.corp.local:8443");
+    assert.equal(cfg.resolve("https://git.corp.local:9999/team/app.git"), null);
+    assert.ok(cfg.resolve("https://git.corp.local:8443/team/app.git") !== null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -3,7 +3,8 @@
  * connected GitLab/GitHub host URLs + personal access tokens (verified before save),
  * global on/off toggle, polling interval, remote resolution, and redacted status view.
  */
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   type GitHost,
@@ -49,12 +50,21 @@ function normalizeUrl(provider: GitProvider, raw?: string): string {
     throw new ValueError(`invalid ${provider} url: ${value}`);
   }
   if (!parsed.hostname) throw new ValueError(`invalid ${provider} url: ${value}`);
+  if (parsed.username || parsed.password) {
+    throw new ValueError(`${provider} url must not contain embedded credentials`);
+  }
   return value.replace(/\/+$/, "");
 }
 
-function sameHost(a: string, b: string): boolean {
+function sameOrigin(a: string, b: string): boolean {
   try {
-    return new URL(a).hostname.toLowerCase() === new URL(b).hostname.toLowerCase();
+    const ua = new URL(a);
+    const ub = new URL(b);
+    return (
+      ua.protocol === ub.protocol &&
+      ua.hostname.toLowerCase() === ub.hostname.toLowerCase() &&
+      ua.port === ub.port
+    );
   } catch {
     return false;
   }
@@ -117,18 +127,21 @@ export class GitConfig {
   }
 
   private save(): void {
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, `${JSON.stringify(this.data, null, 2)}\n`, {
+    const dir = path.dirname(this.file);
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, {
       encoding: "utf-8",
       mode: 0o600,
     });
     if (process.platform !== "win32") {
       try {
-        chmodSync(this.file, 0o600);
+        chmodSync(tmp, 0o600);
       } catch {
         // ignore chmod failures on mounted filesystems
       }
     }
+    renameSync(tmp, this.file);
   }
 
   private makeHost(ref: RemoteRef, token: string): GitHost {
@@ -180,7 +193,9 @@ export class GitConfig {
     url?: string,
   ): Promise<{ user: string; url: string }> {
     const cleanToken = token.trim();
-    if (!cleanToken) throw new ValueError("token must not be empty");
+    if (!cleanToken || /\s/.test(cleanToken)) {
+      throw new ValueError("token must be a non-empty string without whitespace");
+    }
     const cleanUrl = normalizeUrl(provider, url);
     const ref: RemoteRef = { provider, baseUrl: cleanUrl, projectPath: "_/_" };
     const host = this.makeHost(ref, cleanToken);
@@ -215,7 +230,7 @@ export class GitConfig {
     if (!ref) return null;
     const saved = this.data.hosts[ref.provider];
     if (!saved) return null;
-    if (!sameHost(saved.url, ref.baseUrl)) return null;
+    if (!sameOrigin(saved.url, ref.baseUrl)) return null;
     return { ref, host: this.makeHost(ref, saved.token), token: saved.token };
   }
 

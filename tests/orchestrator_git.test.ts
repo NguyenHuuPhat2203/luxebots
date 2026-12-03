@@ -633,3 +633,66 @@ test("test_orchestrator_restart_refuses_waiting_merge_and_uses_new_branch_after_
   assert.ok(restarted.git !== null);
   assert.notEqual(restarted.git.branch, oldBranch);
 });
+
+test("test_orchestrator_confines_worktree_agent_reads_writes_and_bash_sandbox", async () => {
+  const env = makeGitEnv();
+  await env.gitCfg.connect("gitlab", "glpat-test-token", "https://gitlab.com");
+  const orch = new Orchestrator(env.store, env.brain, env.sessions, env.humans, env.repos, {
+    settings: env.settings,
+    roster: env.agentsRoster,
+    git: env.gitCfg,
+    sleep: noWait,
+  });
+
+  const fid = await orch.startFeature("Sandbox confinement test");
+  await orch.waitIdle();
+
+  const wtDir = orch.worktreePath(fid);
+  assert.equal(env.brain.requests.length, 2);
+
+  for (const req of env.brain.requests) {
+    // Every agent in a git worktree feature has read_root confined to the worktree (cannot read git.json or main repo)
+    assert.equal(req.read_root, wtDir);
+    // Sandbox policy denies dangerous git subcommands and recursive rm/rmdir
+    assert.ok(req.sandbox.denied_commands.includes("Bash(git worktree*)"));
+    assert.ok(req.sandbox.denied_commands.includes("Bash(git branch*)"));
+    assert.ok(req.sandbox.denied_commands.includes("Bash(git config*)"));
+    assert.ok(req.sandbox.denied_commands.includes("Bash(git remote*)"));
+    assert.ok(req.sandbox.denied_commands.includes("Bash(rm -*r*)"));
+    assert.ok(req.sandbox.denied_commands.includes("Bash(rmdir *)"));
+  }
+
+  // Coder's before_write refuses writing outside the worktree (main repo or .git) while allowing inside worktree
+  const coderReq = env.brain.requests[1];
+  assert.ok(coderReq.before_write !== null);
+  assert.ok(coderReq.before_write(path.join(env.repo, "escape.txt")) !== null);
+  assert.ok(coderReq.before_write(path.join(wtDir, "..", "outside.txt")) !== null);
+  assert.ok(coderReq.before_write(path.join(wtDir, ".git", "config")) !== null);
+  assert.equal(coderReq.before_write(path.join(wtDir, "app.txt")), null);
+});
+
+test("test_orchestrator_ship_pr_fails_cleanly_when_feature_has_no_code_changes", async () => {
+  // Coder writes NOTHING into the worktree: shipPR must fail with "no changes to ship"
+  // instead of writing docs/features/<fid>.md and opening a record-only MR/PR.
+  const env = makeGitEnv({ writeInCoder: false });
+  await env.gitCfg.connect("gitlab", "glpat-test-token", "https://gitlab.com");
+  const orch = new Orchestrator(env.store, env.brain, env.sessions, env.humans, env.repos, {
+    settings: env.settings,
+    roster: env.agentsRoster,
+    git: env.gitCfg,
+    sleep: noWait,
+  });
+
+  const fid = await orch.startFeature("Empty change feature");
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).state, State.DONE_GATE);
+
+  await orch.decide(fid, true);
+  await orch.waitIdle();
+
+  const failed = orch.feature(fid);
+  assert.equal(failed.state, State.SHIP_FAILED);
+  assert.equal(failed.halted, "no changes to ship in a merge/pull request");
+  assert.equal(env.fakeHost.createCalls, 0);
+  assert.ok(!existsSync(path.join(orch.worktreePath(fid), "docs", "features", `${fid}.md`)));
+});
