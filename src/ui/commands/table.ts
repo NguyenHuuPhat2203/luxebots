@@ -4,6 +4,7 @@
  * through a chat.
  */
 import type { CommandRow } from "../../core/wire.ts";
+import { isProvider } from "../../integrations/git_host.ts";
 import type { AppCommand, Via } from "./part.ts";
 
 /** What every chat app's `/<name>` takes (`ChatBridge.command`). */
@@ -164,7 +165,7 @@ export function secretRefusal(said: string, via: Via): string | null {
       "ghr_",
       "github_pat_",
     ].some((t) => said.includes(t)) ||
-    (word === "/git" && (sub === "gitlab" || sub === "github"))
+    (word === "/git" && isProvider(sub))
   ) {
     return "git tokens go in the web UI (Settings › Connections)";
   }

@@ -44,11 +44,11 @@ Sơ đồ: [system-overview](../diagrams/system-overview.html) (các phần và 
   - Phụ thuộc: repo.
 - `src/repo/trust.ts` (tầng 3): `Trust`, câu trả lời "chủ có tin repo này không", lưu ở `<project>/trust.json` (không bao giờ trong repo: file của repo không tự nói thay mình được). Chưa tin thì file của repo không quyết gì; tin là tin `checks.toml` đúng như lúc đọc (hash của nó được ghim). Xem "Tin repo" trong [harness-loop.md](harness-loop.md).
   - Phụ thuộc: flow, checks, compat.
-- `src/integrations/git_host.ts` (tầng 1): `GitHost` (Strategy: `GitLabHost` ưu tiên, hỗ trợ subgroup lồng và self-hosted; `GitHubHost`; `FakeGitHost`), `parseRemote`, `GitHostError`, `scrubToken`.
+- `src/integrations/git_host.ts` (tầng 1): GitLab và GitHub như nơi một nhánh thành MR/PR. Mọi khác biệt giữa hai host nằm trong một bảng `PROVIDERS` (địa chỉ công khai, user khi push, tên gọi và ký hiệu của request, hàm dựng adapter, hàm hỏi tài khoản của token): thêm host thứ ba là thêm một mục, và `Record<GitProvider, …>` bắt lỗi biên dịch nếu thiếu. `GitHost` (Strategy: `GitLabHost`, `GitHubHost`, `FakeGitHost`) chỉ còn việc của một project; việc "token này của ai" tách ra `Hosts.account` (trước đó `verify()` nằm trên `GitHost` nên phải dựng project giả `_/_`). Cùng `parseRemote`, `prRef`/`prLabel` (`!12`, `MR !12`), `GitHostError` (tạm thời theo mã HTTP) và `HostDown` (không có câu trả lời), `scrubToken`.
   - Phụ thuộc: compat, wire.
-- `src/repo/worktree.ts` (tầng 2): vòng đời git worktree theo feature (`makeBranchName`, `createWorktree` kèm `[git] setup`, `commitAndPush` idempotent đẩy HTTPS qua `GIT_CONFIG_*` không chạm `.git/config`, `removeWorktree`).
-  - Phụ thuộc: aio, compat, proc, repo, git_host, wire.
-- `src/core/git_config.ts` (tầng 2): cấu hình Git hosting ở `<home>/git.json` (quyền `0o600`), xác thực trước khi lưu, ánh xạ remote sang host, `status()` không bao giờ lộ token.
+- `src/repo/worktree.ts` (tầng 2): worktree git của một feature, từ lúc tạo trong thư mục sandbox (`makeBranchName`, `createWorktree` kèm `[git] setup` và file dấu `.ready`) tới commit và push (`commitAndPush` idempotent, token chỉ đi trong `GIT_CONFIG_*`), rồi `removeWorktree`. Lỗi là `WorktreeError`, hoặc `Unreachable` khi remote không trả lời (đáng thử lại); luật tên ref và remote dùng chung với `checks.ts` qua `safeRef`/`safeRemote` của `repo/repo.ts`. `runGit` ở đây dựng trên `std/proc` vì phải dừng cả cây process của git khi hết giờ hay Stop; truy vấn chỉ đọc vẫn đi qua `repo.gitRun`.
+  - Phụ thuộc: aio, compat, proc, repo, git_host.
+- `src/core/git_config.ts` (tầng 2): các host git chủ đã nối, ở `<home>/git.json` (quyền `0o600`): token được hỏi host trước khi lưu, `status()` không bao giờ lộ token, và token chỉ rời module dưới dạng thứ một lần push cần (`resolve` trả `auth` cùng `scrub`, không có hàm đọc token).
   - Phụ thuộc: compat, wire, git_host.
 - `src/chat/queue.ts` (tầng 3): `FollowUpQueue`, các follow-up (thẻ xếp hàng, gửi sau lượt) người xếp hàng theo chat khi developer đang làm; mỗi lượt kết thúc `done` thì gửi đúng một thẻ, lưu ở `<project>/queue.json`. Xem "Tin gõ từ chat web" trong [lobby-and-gates.md](lobby-and-gates.md).
   - Phụ thuộc: compat, domain, wire.
@@ -326,7 +326,7 @@ Bộ sơ đồ nằm ở `docs/diagrams/`. Mỗi sơ đồ là một file HTML t
   Đáy hai vạch là thêm của bộ này: trong skin mặc định hộp "trạng thái" và hộp "cửa sổ" gần như cùng màu. `feature-flow` dùng kiểu "cửa sổ" cho state chờ người ký; `web-ui` dùng nó cho mã chạy trong trình duyệt.
 - **Nghĩa của mũi tên:** xám liền là lời gọi hay tin trong process; cam là đường chính của sơ đồ; xanh là đi qua ranh giới process (HTTP, SSE, CLI, API bên ngoài); nét đứt là không đồng bộ, trả về, hoặc đường chỉ có lúc nào đó. UML class, sequence và state machine thêm ký hiệu riêng của loại (tam giác rỗng, lifeline, chấm bắt đầu).
 - **Chú giải** là một dải ở đáy tên `CHÚ GIẢI` (test), liệt kê đúng những kiểu hộp và mũi tên sơ đồ có dùng, không hơn.
-- **Ngân sách:** không quá 9 hộp, 12 mũi tên, 2 phần tử màu cam, 2 câu ghi chú. Vượt thì gộp những thứ luôn đi cùng vào một hộp (nhiều tên trong một hộp), hoặc tách sơ đồ. Ba sơ đồ vượt có chủ ý vì vẽ đủ theo mã, chia theo vùng: `feature-flow` (15 state), `layers` (10 hạng trong 5 tầng), `state-on-disk` (16 hộp tệp).
+- **Ngân sách:** không quá 9 hộp, 12 mũi tên, 2 phần tử màu cam, 2 câu ghi chú. Vượt thì gộp những thứ luôn đi cùng vào một hộp (nhiều tên trong một hộp), hoặc tách sơ đồ. Ba sơ đồ vượt có chủ ý vì vẽ đủ theo mã, chia theo vùng: `feature-flow` (18 state), `layers` (10 hạng trong 5 tầng), `state-on-disk` (16 hộp tệp).
 - **Hình học:** lưới 4px; mũi tên vẽ trước hộp; sáu luật đường nối của skill giữ nguyên (chỉ rẽ vuông góc bo r=8, nhãn cách nét 6 đến 10px trên nền che, không chồng nét, mỗi mũi tên một điểm bám, không chui sau hộp không phải đầu mút, nền che nhãn không bị hộp vẽ sau cắt). Toạ độ tuyệt đối: không `transform`, không `<tspan>`.
 
 ## Chỉ mục chủ đề

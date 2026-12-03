@@ -4,8 +4,6 @@
  */
 import type { ServerResponse } from "node:http";
 import type { AccountStatus, Connections, ScorecardBody } from "../../core/wire.ts";
-import * as checks from "../../repo/checks.ts";
-import { remoteUrl } from "../../repo/worktree.ts";
 import { card } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
 import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
@@ -125,12 +123,7 @@ export function settingsRoutes(
     ...area("git", {
       commands: ["/git"],
       here: () => git !== null,
-      status: async (p) => {
-        if (git === null) return null;
-        const remote = checks.loadOrNone(p.repo)?.git?.remote ?? "origin";
-        const url = await remoteUrl(p.repo, remote);
-        return git.status(url);
-      },
+      status: async (p) => git?.status(await p.orch.shipping.remoteUrl()) ?? null,
     }),
     ...area("routines", {
       commands: ["/routine"],

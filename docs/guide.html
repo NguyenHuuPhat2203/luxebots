@@ -112,6 +112,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#duyet">Duyệt: phiếu vàng</a>
   <a href="#checks">Khai báo cho repo</a>
   <a href="#feature">Quy trình feature</a>
+  <a href="#git">Git hosting: MR/PR</a>
   <a href="#settings">Settings</a>
   <a href="#cong-cu">Tìm, nhớ, retro, skill</a>
   <a href="#lenh">Lệnh <code>/</code></a>
@@ -562,9 +563,55 @@ max_files = 10</code></pre>
 <ul>
   <li>Mỗi cổng là một phiếu vàng. Trả lời trên phiếu, hoặc gõ <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;lý do&gt;</code>.</li>
   <li>Duyệt cổng <strong>done</strong>: ghi chú nói feature đã xong và việc deploy là của bạn (harness không deploy gì). Từ chối ở cổng done: feature kết thúc ở trạng thái <strong>declined</strong> (<code>DECLINED at the done gate: &lt;lý do&gt;</code>), khác với <strong>halted</strong> là dừng vì có gì đó hỏng; chuông không liệt kê feature declined như feature dừng.</li>
+  <li>Feature chạy trong worktree (khi bật <a href="#git">Git hosting</a>): duyệt cổng <strong>done</strong> thì luxebots commit, push và mở Merge/Pull Request thay vì kết thúc ngay.</li>
   <li><code>/delete &lt;feature&gt;</code> xoá feature và chạy lại từ yêu cầu ban đầu, chi phí về 0.</li>
 </ul>
 <p>Feature xong để lại hồ sơ <code>docs/features/&lt;id&gt;.md</code> trong repo.</p>
+</section>
+
+<section id="git">
+<h2>Git hosting: Merge/Pull Request cho feature</h2>
+<p>Chỉ dành cho <a href="#feature">quy trình feature</a>, và chỉ ở bản cài cá nhân. Khi bật, mỗi feature làm trong một <strong>git worktree</strong> riêng. Qua cổng done, luxebots commit, push và mở Merge Request (GitLab) hoặc Pull Request (GitHub), rồi chờ bạn merge. <strong>luxebots không bao giờ tự merge.</strong></p>
+<h3>Khi nào feature chạy trong worktree</h3>
+<ul>
+  <li>Git hosting đang bật (mặc định bật), đã nối GitLab hoặc GitHub, và remote của repo (mặc định <code>origin</code>) nằm trên host đó. Thiếu một điều kiện thì feature chạy như trước, trong repo của bạn.</li>
+  <li>Feature có nhánh <code>luxebots/&lt;id&gt;-&lt;4 ký tự hex&gt;[-&lt;slug&gt;]</code> và worktree ở <code>.luxebots/projects/&lt;repo&gt;/worktrees/&lt;id&gt;/</code>. Mọi agent và check của feature làm ở đó, chỉ với tool có sẵn của Claude Code (tool mà VS Code cho mượn không dùng), đọc và ghi gói trong worktree.</li>
+  <li><strong>Cây làm việc của repo bạn không bị đụng tới.</strong> Worktree bắt đầu từ nhánh đích trên remote, nên file bạn đang sửa dở và commit chưa push không có trong đó.</li>
+  <li>Worktree chỉ có file của git: thứ <code>.gitignore</code> bỏ qua (<code>node_modules</code>, <code>.venv</code>) không có. Khai <code>setup</code> trong <code>[git]</code> dưới đây để cài chúng.</li>
+  <li>Check của feature lấy từ <code>checks.toml</code> của nhánh, và chỉ chạy khi file đó đúng là bản bạn đã đọc hay đã duyệt (xem <a href="#cai-dat"><code>/trust</code></a>).</li>
+</ul>
+<h3>Nối GitLab hoặc GitHub</h3>
+<ul>
+  <li>Vào Settings › Connections, thẻ <strong>Git Hosting</strong>. Mỗi host có một ô token (ô gợi ý <code>Personal access token (api scope)</code> cho GitLab, <code>Personal access token (repo scope)</code> cho GitHub) và một ô URL tuỳ chọn cho bản tự dựng (mặc định <code>https://gitlab.com</code>, <code>https://github.com</code>). Bấm <strong>Connect GitLab</strong> hoặc <strong>Connect GitHub</strong>.</li>
+  <li>Token phải đủ quyền push lên repo và mở Merge/Pull Request. luxebots hỏi host bằng token đó trước khi lưu: token sai thì không lưu, và câu trả lời hiện dưới thẻ.</li>
+  <li>Nối xong, thẻ ghi <code>@&lt;tên&gt;</code> và URL. Token lưu ở <code>.luxebots/git.json</code> (chỉ bạn đọc được) và không bao giờ hiện lại. Nối lại để đổi token (nút <strong>Update …</strong>); <strong>Disconnect</strong> (có hỏi lại) để bỏ.</li>
+  <li>Gõ lệnh cũng được, nhưng chỉ trên web: <code>/git gitlab &lt;token&gt; [url]</code> hay <code>/git github &lt;token&gt; [url]</code>. Chat app và VS Code từ chối dòng có token: <code>git tokens go in the web UI (Settings › Connections)</code>.</li>
+  <li>Thẻ còn có: dòng <strong>Remote</strong> (host và đường dẫn của remote repo này, hoặc <code>none detected</code>), <strong>Polling</strong>, <strong>Turn off</strong>/<strong>Turn on</strong> (<code>/git off</code>, <code>/git on</code>), <strong>Check now</strong> (<code>/git poll</code>: hỏi host ngay) và ô <strong>Set interval</strong> (<code>/git interval &lt;giây&gt;</code>, từ 10 đến 3600, mặc định 30). <code>/git</code> trơn in trạng thái này.</li>
+</ul>
+<h3>Khai báo trong <code>checks.toml</code>: <code>[git]</code></h3>
+<p>Bảng này tuỳ chọn; thiếu thì mọi khoá lấy mặc định.</p>
+<pre><code>[git]
+base = "main"                 <span class="c"># nhánh MR/PR nhắm tới (mặc định: nhánh HEAD của remote)</span>
+remote = "origin"             <span class="c"># mặc định origin</span>
+draft = false                 <span class="c"># true: mở MR/PR dạng draft</span>
+labels = ["luxebots"]         <span class="c"># nhãn gắn lên MR/PR</span>
+setup = ["npm", "ci"]         <span class="c"># chạy một lần trong worktree mới, như một check: không qua shell</span>
+setup_timeout = 300           <span class="c"># giây (mặc định)</span></code></pre>
+<ul>
+  <li>Giá trị sai làm hỏng cả file, như các bảng khác: <code>checks not run: .luxebots/checks.toml: git.base: a valid non-empty branch name</code>.</li>
+  <li>Repo chưa <code>/trust on</code> thì file không được đọc, nên <code>setup</code> không chạy và <code>base</code>, <code>remote</code> lấy mặc định.</li>
+  <li>Worktree mà <code>setup</code> chưa chạy xong (server dừng giữa chừng, hay bạn bấm Stop) chạy lại <code>setup</code> trước khi agent nào làm ở đó. Lỗi của <code>setup</code> được báo là <code>worktree setup failed (exit N): …</code>, kèm đuôi output của nó.</li>
+</ul>
+<h3>Các trạng thái sau cổng done</h3>
+<p>Pane Work có mục <strong>Merge / Pull Requests</strong>: mỗi feature một dòng, kèm link <code>!12</code> (GitLab) hay <code>#12</code> (GitHub) khi đã có.</p>
+<ul>
+  <li><strong>Shipping</strong> (<code>SHIPPING</code>): luxebots ghi hồ sơ <code>docs/features/&lt;id&gt;.md</code> vào worktree, commit với tiêu đề <code>feat(&lt;id&gt;): &lt;tên feature&gt;</code> (phần thân liệt kê tóm tắt từng task), push nhánh rồi mở MR/PR; nhánh này đã có MR/PR mở thì nhận lại, không mở cái thứ hai. Lỗi tạm thời (mạng, host) thử lại sau 5, 20, 60 giây, chat ghi <code>PR shipping failed (…); retry 1/3 in 5s</code>.</li>
+  <li><strong>Waiting for merge</strong> (<code>WAITING_MERGE</code>): chat ghi <code>Opened MR !12 (…) — waiting for merge into main</code>. Bạn review và merge ngay trên GitLab hay GitHub. luxebots hỏi host theo chu kỳ (mặc định 30 giây), hoặc ngay khi bạn gõ <code>/git poll</code> hay bấm <strong>Check now</strong>. Thấy đã merge thì feature xong và worktree cùng nhánh local được dọn; deploy vẫn là việc của bạn.</li>
+  <li><strong>Ship failed</strong> (<code>SHIP_FAILED</code>): lỗi không thử lại được (token hết hạn hay bị host từ chối, host đã bị ngắt hay remote không nhận ra: <code>git host is disconnected or remote is unrecognized</code>, không có thay đổi để gửi: <code>no changes to ship in a merge/pull request</code>) hay đã hết 3 lần thử. Chat ghi <code>PR shipping failed: &lt;lý do&gt; (run /git retry &lt;id&gt; after fixing)</code>, dòng của feature ở Work hiện lý do, và thẻ Git Hosting hiện <code>error: …</code>. Sửa nguyên nhân, rồi gõ <code>/git retry &lt;id&gt;</code> hoặc bấm <strong>Retry PR</strong> ở Work: feature quay lại Shipping.</li>
+  <li><strong>Closed</strong>: MR/PR bị đóng trên host mà không merge thì feature kết thúc <strong>declined</strong> (<code>DECLINED: closed on remote</code>), worktree được dọn và feature không chạy lại.</li>
+  <li><code>/delete &lt;id&gt;</code> bị từ chối khi feature đang Shipping hay Waiting for merge: <code>cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge</code>.</li>
+</ul>
+<p>Cần quy trình feature đang bật: tắt thì không có feature nào, và luxebots cũng thôi hỏi host.</p>
 </section>
 
 <section id="settings">
@@ -574,7 +621,7 @@ max_files = 10</code></pre>
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Đăng nhập bằng gói hay API key, và đăng xuất.</td></tr>
     <tr><td><strong>Models</strong></td><td class="wrap">Model và effort riêng cho từng role; chọn <code>default</code> thì role đó theo ô model của bạn. Ngoài ra: thời gian cache prompt (<code>default</code>, <code>5m</code>, <code>1h</code>), <strong>Feature flow</strong> bật/tắt, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>).</td></tr>
-    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, thẻ <strong>Inbox</strong> (thêm, đăng nhập và bỏ hộp Outlook, Gmail; Fetch now; người gửi bỏ qua; số ngày giữ thư; webhook Slack của hộp thư).</td></tr>
+    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, thẻ <strong>Inbox</strong> (thêm, đăng nhập và bỏ hộp Outlook, Gmail; Fetch now; người gửi bỏ qua; số ngày giữ thư; webhook Slack của hộp thư), thẻ <strong>Git Hosting</strong> (nối GitLab, GitHub; bật tắt; chu kỳ hỏi host; xem <a href="#git">Git hosting</a>).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Thêm, chạy, tạm dừng, xoá routine; webhook Slack cho từng routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">Số liệu của <code>/stats</code> và đề xuất của <code>/retro</code>. <strong>Refresh</strong> hỏi lại model và tốn một chút tiền.</td></tr>
   </tbody>
@@ -627,6 +674,7 @@ max_files = 10</code></pre>
     <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Tìm trong mọi chat và feature của repo.</td></tr>
     <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">Các fact team đã ghi (kèm nguồn) và file auto-memory; export cho Obsidian.</td></tr>
     <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | outlook &lt;client-id&gt; &lt;tenant-id&gt; | gmail &lt;client-id&gt; &lt;client-secret&gt; | login [outlook|gmail] | remove &lt;outlook|gmail|mock&gt; | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">Hộp thư Outlook và Gmail, tóm tắt lúc 09:00 (cả Slack). Client secret của Gmail chỉ nhập trên web.</td></tr>
+    <tr><td><code>/git</code></td><td class="wrap"><code>[gitlab|github &lt;token&gt; [url] | disconnect &lt;provider&gt; | on | off | interval &lt;seconds&gt; | poll | retry &lt;fid&gt;]</code></td><td class="wrap">Git hosting: feature mở Merge/Pull Request trên GitLab hay GitHub và chờ merge. Token chỉ nhập trên web; xem <a href="#git">Git hosting</a>.</td></tr>
     <tr><td><code>/routine</code></td><td class="wrap"><code>[add &lt;when&gt; [model] &lt;what&gt; | cleanup &lt;when&gt; [model] | report &lt;when&gt; [model] [how to write it] | news &lt;when&gt; [model] &lt;topic&gt; | memory &lt;when&gt; [model] | slack &lt;id&gt; &lt;webhook url&gt;|off | pause &lt;id&gt; | resume &lt;id&gt; | run &lt;id&gt; | rm &lt;id&gt;]</code></td><td class="wrap">Việc chạy theo lịch, chỉ đọc.</td></tr>
     <tr><td><code>/telegram</code><br><code>/discord</code><br><code>/slack</code></td><td class="wrap"><code>[token &lt;bot token&gt; | allow &lt;user id&gt; | deny &lt;user id&gt; | ignore &lt;user id&gt; | disconnect | on | off | reports on|off]</code></td><td class="wrap">Chat qua app đó; token chỉ nhập trên web.</td></tr>
   </tbody>
@@ -889,6 +937,14 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
   <li>Hàng chờ follow-up nằm trên server. Thẻ xếp hàng trong trình duyệt từ trước bản này bị bỏ một lần, không được gửi. Sau khi server khởi động lại, hàng chờ đợi bạn bấm <strong>Send next</strong>. Thẻ steer chỉ hiện ở tab đã gửi nó.</li>
   <li>Thông báo trên máy (<strong>Desktop alerts</strong> ở chuông) cần trang chạy trên https hoặc <code>localhost</code>: server công ty qua http thường thì không bật được. Chỉ báo khi trang bị ẩn hay không có focus, và một chat có thể báo hai lần (ví dụ feature dừng rồi lượt kết thúc).</li>
 </ul>
+<h3>Git hosting</h3>
+<ul>
+  <li>Chỉ bản cài cá nhân: server công ty và app nhẹ của chat terminal trả <code>/git is not available in this app</code>. Token của mỗi host (GitLab, GitHub) lưu một lần cho cả máy và dùng cho mọi repo.</li>
+  <li>Remote HTTPS thì luxebots đưa token của host cho git qua biến môi trường, không ghi vào <code>.git/config</code>. Remote SSH thì git dùng khoá SSH của chính máy này; token chỉ dùng cho API của host (mở MR/PR, hỏi trạng thái).</li>
+  <li>Agent của feature chạy trong worktree bị chặn thêm các lệnh shell có thể dời nhánh hay worktree khỏi tay luxebots: <code>git worktree</code>, <code>branch</code>, <code>remote</code>, <code>config</code>, <code>tag</code>, <code>add</code>, <code>rm</code>, <code>mv</code>, <code>cherry-pick</code>, <code>am</code>, và <code>rm</code> với cờ <code>-r</code> hay <code>-f</code>, <code>rmdir</code>. Chat thường và feature không chạy trong worktree giữ danh sách chặn như cũ.</li>
+  <li>Chu kỳ hỏi host là 10 đến 3600 giây (mặc định 30). Chưa kịp tới chu kỳ thì <code>/git poll</code> hỏi ngay. Một MR/PR bạn merge xong có thể hiện chậm tới một chu kỳ.</li>
+  <li>luxebots chỉ mở và theo dõi MR/PR. Nó không rebase nhánh khi nhánh đích đổi và không xử lý xung đột: làm việc đó ở host.</li>
+</ul>
 <h3>Màn hình và terminal</h3>
 <ul>
   <li>Pane không hiện thì không được dựng (trừ Chat): đổi tab khỏi Changes hay Preview rồi quay lại thì tải lại, mất diff đang mở và địa chỉ đã gõ mà chưa nhấn <kbd>Enter</kbd>.</li>
@@ -909,7 +965,7 @@ npm run serve                       <span class="c"># cổng 8765; từ chối c
 </section>
 
 <footer>
-  Viết theo mã luxebots ngày 2026-11-24. Chi tiết kỹ thuật nằm ở <code>docs/architecture/</code>, bắt đầu từ <code>core.md</code>.
+  Viết theo mã luxebots ngày 2026-12-03. Chi tiết kỹ thuật nằm ở <code>docs/architecture/</code>, bắt đầu từ <code>core.md</code>.
 </footer>
 </main>
 </div>

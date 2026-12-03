@@ -42,6 +42,8 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   effort: "",
   tasks: [],
   sessions: {},
+  branch: null,
+  pr: null,
   ...over,
 });
 const check = (over: Partial<JobMsg> = {}): JobMsg => ({

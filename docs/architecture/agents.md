@@ -26,9 +26,10 @@ Python:
 
 OS đến từ khối môi trường trong prompt preset của Claude Code (xem "GĐ1 nâng chất lượng").
 
-`SandboxPolicy` chặn cứng (Claude Code `disallowedTools`, đường web):
+`SandboxPolicy` (`newSandboxPolicy` ở `core/domain.ts`) chặn cứng (Claude Code `disallowedTools`, đường web):
 
-- `git push/commit/reset/checkout/switch/restore/stash/rebase/merge/clean`, `rm -r`, `rm -fr`, `sudo`, `curl/wget`;
+- mặc định, mọi agent: `git push/commit/reset/checkout/switch/restore/stash/rebase/merge/clean`, `rm -r*`, `rm -fr*`, `sudo`, `curl`, `wget`, và `allowed_domains` rỗng;
+- thêm cho agent của feature chạy trong git worktree (2026-12-03): `git worktree/branch/remote/config/tag/add/rm/mv/cherry-pick/am`, `rm -*r*`, `rm -*f*`, `rmdir`. Lý do: nhánh và worktree của feature là của harness (nó dựng, stage, commit, push và dọn chúng: xem "Staging, Git MR/PR và deploy" trong [orchestrator.md](orchestrator.md)). Một lệnh dời nhánh, đổi remote hay config, tạo tag, tự stage, `cherry-pick`/`am`, hay xoá thư mục kiểu `rm -r`/`rm -f`/`rmdir` sẽ làm nhánh hay worktree đổi dưới chân harness giữa lúc nó commit hay push. Agent khác (developer của chat, feature không chạy trong worktree) làm trong repo của người dùng và giữ nguyên danh sách mặc định: ở đó `git add`, `git branch` hay `rm` một file là lệnh bình thường, và đã có phiếu và Reject canh phần còn lại;
 - Windows không có sandbox OS.
 
 Trong VS Code, Bash là terminal của VS Code (xem Agent mode trong [vscode.md](vscode.md)).

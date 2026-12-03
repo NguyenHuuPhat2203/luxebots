@@ -31,14 +31,14 @@ function Quiet(p: { id: string; title: string; text: string }) {
 export default function Work(p: {
   waiting: readonly WaitingSlip[];
   onOpen: (w: WaitingSlip) => void;
-  prs?: readonly FeatureSummary[];
-  onRetryPR?: (fid: string) => void;
+  prs: readonly FeatureSummary[];
+  onRetryPR: (fid: string) => void;
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
   onJump: (row: number) => void;
 }) {
   const agents = agentsOf(p.rows);
-  const prs = p.prs ?? [];
+  const { prs } = p;
   return (
     <div className="work">
       <section aria-labelledby="work-waiting">
@@ -75,11 +75,11 @@ export default function Work(p: {
                 <div>
                   {f.pr && /^https?:\/\//i.test(f.pr.url) && (
                     <a href={f.pr.url} target="_blank" rel="noreferrer">
-                      {f.pr.provider === "gitlab" ? `!${f.pr.number}` : `#${f.pr.number}`}
+                      {f.pr.ref}
                     </a>
                   )}
-                  {f.state === "ship_failed" && p.onRetryPR && (
-                    <button type="button" className="primary" onClick={() => p.onRetryPR?.(f.id)}>
+                  {f.state === "ship_failed" && (
+                    <button type="button" className="primary" onClick={() => p.onRetryPR(f.id)}>
                       Retry PR
                     </button>
                   )}

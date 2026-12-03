@@ -58,7 +58,7 @@ export function createApp(
           for (const p of s.projects.all()) {
             const r = p.routines;
             if (r) jobs.push(() => r.tick());
-            if (s.git) jobs.push(async () => void (await p.orch.pollPRs(false, signal)));
+            if (s.git) jobs.push(async () => void (await p.orch.pollPRs({ signal })));
           }
           // ponytail: a round waits for its slowest job; a task per job if one stalls
           await Promise.allSettled(jobs.map(async (job) => job()));

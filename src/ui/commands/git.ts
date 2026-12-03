@@ -1,28 +1,16 @@
-/** /git: GitLab/GitHub MR/PR shipping, host credentials, and merge polling. Null on company server and light TUI app. */
+/** `/git`: the owner's git hosts, whether features ship to them, and the requests to merge that wait. Not on a company server nor in a terminal chat's own app. */
 
 import type { GitConfig } from "../../core/git_config.ts";
-import type { GitProvider } from "../../core/wire.ts";
+import { isProvider } from "../../integrations/git_host.ts";
 import type { Orchestrator } from "../../orchestrator/service.ts";
 import { State } from "../../orchestrator/state.ts";
-import * as checks from "../../repo/checks.ts";
-import { remoteUrl } from "../../repo/worktree.ts";
 import { type Part, unavailableCommands, words } from "./part.ts";
 
 const USAGE =
   "usage: /git [gitlab|github <token> [url] | disconnect <gitlab|github> | on | off | interval <seconds> | poll | retry <fid>]";
 
-function asProvider(word: string | undefined): GitProvider | null {
-  return word === "gitlab" || word === "github" ? word : null;
-}
-
-async function statusLines(
-  git: GitConfig,
-  orch: Orchestrator,
-  repo: string | null,
-): Promise<string> {
-  const remoteName = repo ? (checks.loadOrNone(repo)?.git?.remote ?? "origin") : "origin";
-  const url = repo ? await remoteUrl(repo, remoteName) : null;
-  const st = git.status(url);
+async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
+  const st = git.status(await orch.shipping.remoteUrl());
   const lines: string[] = [
     `git hosting: ${st.on ? "on" : "off"}, poll every ${st.poll_interval_s}s`,
   ];
@@ -47,8 +35,7 @@ async function statusLines(
     lines.push("active MR/PR features:");
     for (const f of active) {
       if (f.pr) {
-        const ref = f.pr.provider === "gitlab" ? `!${f.pr.number}` : `#${f.pr.number}`;
-        lines.push(`- ${f.id} (${f.state}): ${ref} ${f.pr.url}`);
+        lines.push(`- ${f.id} (${f.state}): ${f.pr.ref} ${f.pr.url}`);
       } else {
         lines.push(`- ${f.id} (${f.state})${f.halted ? `: ${f.halted}` : ""}`);
       }
@@ -57,15 +44,15 @@ async function statusLines(
   return lines.join("\n");
 }
 
-export function gitCommands(git: GitConfig | null, orch: Orchestrator, repo: string | null): Part {
+export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
   if (git === null) return unavailableCommands(["/git"]);
   return {
     "/git": async (arg, { say }) => {
       const [sub, ...rest] = words(arg);
       if (!sub) {
-        return say(await statusLines(git, orch, repo));
+        return say(await statusLines(git, orch));
       }
-      const provider = asProvider(sub);
+      const provider = isProvider(sub) ? sub : null;
       if (provider !== null) {
         if (rest.length < 1 || rest.length > 2) {
           return say(`usage: /git ${provider} <token> [url]`);
@@ -75,13 +62,13 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator, repo: str
         return say(`${provider}: connected as @${saved.user} (${saved.url})`);
       }
       if (sub === "disconnect") {
-        const target = asProvider(rest[0]);
+        const target = isProvider(rest[0]) ? rest[0] : null;
         if (target === null) return say("usage: /git disconnect <gitlab|github>");
         const removed = git.disconnect(target);
         return say(removed ? `${target}: disconnected` : `${target}: not connected`);
       }
       if (sub === "on" || sub === "off") {
-        git.setOn(sub === "on");
+        git.setHostingOn(sub === "on");
         return say(`git hosting: ${sub}`);
       }
       if (sub === "interval") {
@@ -93,13 +80,14 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator, repo: str
         return say(`git poll interval: ${secs}s`);
       }
       if (sub === "poll") {
-        const updated = await orch.pollPRs(true);
+        const updated = await orch.pollPRs({ force: true });
         return say(`git poll: ${updated} update(s)`);
       }
       if (sub === "retry") {
         const fid = rest[0];
         if (!fid) return say("usage: /git retry <feature id>");
-        return say(await orch.retryShip(fid));
+        await orch.retryShip(fid);
+        return say(`retrying MR/PR for ${fid}`);
       }
       return say(USAGE);
     },

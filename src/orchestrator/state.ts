@@ -31,6 +31,7 @@ import {
 } from "../core/domain.ts";
 import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
 import type { FeaturePR, GitProvider } from "../core/wire.ts";
+import { prLabel, prRef } from "../integrations/git_host.ts";
 import { errorText, fixed, type Json, ValueError } from "../std/compat.ts";
 import {
   blocks,
@@ -55,8 +56,11 @@ export const State = {
   SECURITY: "security",
   BUGS_GATE: "bugs_gate", // gate 4
   DONE_GATE: "done_gate", // gate 5
+  /** after the done gate, for a feature with a branch of its own: pushing it, opening its request to merge */
   SHIPPING: "shipping",
+  /** the push or the request failed for good: a human fixes the cause, then `/git retry` */
   SHIP_FAILED: "ship_failed",
+  /** the request is open on the git host: a human merges it there */
   WAITING_MERGE: "waiting_merge",
   DEPLOYING: "deploying",
   DEPLOYED: "deployed",
@@ -1038,6 +1042,7 @@ function onPrOpened(f: Feature, e: Event): Action[] {
   f.pr = {
     provider: p.provider,
     number: p.number,
+    ref: prRef(p.provider, p.number),
     url: p.url,
     state: "open",
     branch: p.branch,
@@ -1046,7 +1051,7 @@ function onPrOpened(f: Feature, e: Event): Action[] {
     merged_at: null,
     merge_commit: null,
   };
-  const label = p.provider === "gitlab" ? `MR !${p.number}` : `PR #${p.number}`;
+  const label = prLabel(p.provider, p.number);
   return [new Notify(`Opened ${label} (${p.url}) — waiting for merge into ${p.base}`)];
 }
 
@@ -1075,11 +1080,7 @@ function onPrMerged(f: Feature, e: Event): Action[] {
     };
   }
   f.state = State.DEPLOYING;
-  const label = f.pr
-    ? f.pr.provider === "gitlab"
-      ? `MR !${f.pr.number}`
-      : `PR #${f.pr.number}`
-    : "PR";
+  const label = f.pr ? prLabel(f.pr.provider, f.pr.number) : "PR";
   const who = p.merged_by ? ` by ${p.merged_by}` : "";
   return [new Notify(`${label} merged${who} — proceeding to deploy`), new Deploy()];
 }

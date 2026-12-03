@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,10 +18,12 @@ import {
   defaultBase,
   gitAuthEnv,
   makeBranchName,
+  ready,
   remoteUrl,
   removeWorktree,
   WorktreeError,
 } from "../src/repo/worktree.ts";
+import { isAbort } from "../src/std/aio.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -465,6 +475,120 @@ test("test_worktree_setup_cannot_escape_dir_or_read_harness_secrets", async () =
     else process.env.ANTHROPIC_API_KEY = prevApi;
     if (prevGit === undefined) delete process.env.GIT_CONFIG_VALUE_0;
     else process.env.GIT_CONFIG_VALUE_0 = prevGit;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// setup may not name an absolute path, so the program is found on PATH
+const nodeArgs = (code: string) => ["node", "-e", code];
+
+test("test_createWorktree_runs_setup_again_after_a_failed_one_and_keeps_the_agents_files", async () => {
+  const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
+  try {
+    const wtDir = path.join(worktreesRoot, "f9");
+    const opts = {
+      repo,
+      worktreesRoot,
+      dir: wtDir,
+      branch: "luxebots/f9-aaaa",
+      base: "main",
+      remote: "origin",
+    };
+    await assert.rejects(
+      () => createWorktree({ ...opts, setup: nodeArgs("process.exit(1)") }),
+      WorktreeError,
+    );
+    assert.equal(ready(wtDir), false);
+
+    const mine = path.join(wtDir, "agent.txt");
+    writeFileSync(mine, "uncommitted work\n", "utf-8");
+    const ran = path.join(root, "ran.txt");
+    await createWorktree({
+      ...opts,
+      setup: nodeArgs(`require('fs').appendFileSync(${JSON.stringify(ran)}, 'x')`),
+    });
+    assert.equal(ready(wtDir), true);
+    assert.equal(readFileSync(ran, "utf-8"), "x");
+    assert.equal(readFileSync(mine, "utf-8"), "uncommitted work\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("test_createWorktree_stopped_in_its_setup_leaves_the_worktree_not_ready", async () => {
+  const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
+  try {
+    const wtDir = path.join(worktreesRoot, "f10");
+    const stop = new AbortController();
+    const started = path.join(root, "started.txt");
+    const run = createWorktree({
+      repo,
+      worktreesRoot,
+      dir: wtDir,
+      branch: "luxebots/f10-aaaa",
+      base: "main",
+      remote: "origin",
+      setup: nodeArgs(
+        `require('fs').writeFileSync(${JSON.stringify(started)}, '1'); setInterval(() => {}, 1000)`,
+      ),
+      signal: stop.signal,
+    });
+    const settled = run.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    for (let i = 0; i < 300 && !existsSync(started); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(existsSync(started));
+    stop.abort();
+    assert.ok(isAbort(await settled));
+    assert.equal(ready(wtDir), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("test_createWorktree_on_a_ready_worktree_runs_no_setup_again", async () => {
+  const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
+  try {
+    const wtDir = path.join(worktreesRoot, "f11");
+    const ran = path.join(root, "ran.txt");
+    const opts = {
+      repo,
+      worktreesRoot,
+      dir: wtDir,
+      branch: "luxebots/f11-aaaa",
+      base: "main",
+      remote: "origin",
+      setup: nodeArgs(`require('fs').appendFileSync(${JSON.stringify(ran)}, 'x')`),
+    };
+    await createWorktree(opts);
+    const again = await createWorktree(opts);
+    assert.deepEqual(again, { fetched: false, note: null });
+    assert.equal(readFileSync(ran, "utf-8"), "x");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("test_removeWorktree_removes_the_ready_marker", async () => {
+  const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
+  try {
+    const wtDir = path.join(worktreesRoot, "f12");
+    const branch = "luxebots/f12-aaaa";
+    await createWorktree({
+      repo,
+      worktreesRoot,
+      dir: wtDir,
+      branch,
+      base: "main",
+      remote: "origin",
+    });
+    assert.deepEqual(readdirSync(worktreesRoot).sort(), ["f12", "f12.ready"]);
+    await removeWorktree(repo, worktreesRoot, wtDir, branch);
+    assert.deepEqual(readdirSync(worktreesRoot), []);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

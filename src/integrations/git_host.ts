@@ -1,13 +1,15 @@
 /**
- * Git hosting adapters (Strategy) for opening and polling Merge Requests / Pull Requests:
- * GitLab (priority, gitlab.com and self-hosted) and GitHub (github.com and Enterprise),
- * plus FakeGitHost for offline tests and parseRemote for SSH/HTTPS remote URLs.
+ * GitLab and GitHub as the place a pushed branch becomes a request to merge: what differs
+ * between the two (`PROVIDERS`), a remote URL read as a project of one of them (`parseRemote`),
+ * the account behind a token and the requests of one project (`Hosts`, `GitHost`; `FakeGitHost`
+ * for tests). No token leaves in an error (`scrubToken`).
  */
 import type { FeaturePR, GitProvider, PRState } from "../core/wire.ts";
 import { errorText } from "../std/compat.ts";
 
 const HTTP_TIMEOUT_MS = 20_000;
 
+/** A project on a host, as its remote URL names it. */
 export interface RemoteRef {
   readonly provider: GitProvider;
   readonly baseUrl: string;
@@ -23,40 +25,65 @@ export interface CreatePRInput {
   readonly labels?: readonly string[];
 }
 
-export type PR = FeaturePR;
+/** What a push over HTTPS signs in with: a host's token, for that host's address only. */
+export interface PushAuth {
+  readonly provider: GitProvider;
+  readonly baseUrl: string;
+  readonly token: string;
+}
 
-/** An error talking to a GitLab/GitHub API. `transient`: safe to retry with backoff. */
+/** A host's API refused or made no sense. `status`: its HTTP status, null when there was none to read. */
 export class GitHostError extends Error {
   override name = "GitHostError";
   readonly status: number | null;
-  readonly transient: boolean;
 
-  constructor(message: string, status: number | null = null, transient?: boolean) {
+  constructor(message: string, status: number | null = null) {
     super(message);
     this.status = status;
-    this.transient = transient ?? (status === null || status === 429 || status >= 500);
+  }
+
+  /** Whether another try may pass: the host was busy or broken (429, 5xx). */
+  get transient(): boolean {
+    return this.status === 429 || (this.status !== null && this.status >= 500);
   }
 }
 
+/** The host did not answer at all (no network, the time limit): another try may pass. */
+export class HostDown extends GitHostError {
+  override name = "HostDown";
+
+  override get transient(): boolean {
+    return true;
+  }
+}
+
+/** The requests to merge of one project on one host. */
 export interface GitHost {
   readonly provider: GitProvider;
-  verify(): Promise<{ user: string }>;
-  findOpenPR(branch: string, base: string): Promise<PR | null>;
-  createPR(input: CreatePRInput): Promise<PR>;
-  getPR(number: number): Promise<PR>;
+  findOpenPR(branch: string, base: string): Promise<FeaturePR | null>;
+  createPR(input: CreatePRInput): Promise<FeaturePR>;
+  getPR(number: number): Promise<FeaturePR>;
 }
 
-/** Remove any occurrence of `token` (raw, URL-encoded, or Basic-auth encoded) from `text`. */
-export function scrubToken(text: string, token: string): string {
-  if (!token) return text;
-  let out = text.replaceAll(token, "[redacted]");
-  const encoded = encodeURIComponent(token);
-  if (encoded !== token) out = out.replaceAll(encoded, "[redacted]");
-  for (const user of ["oauth2", "x-access-token"]) {
-    const basic = Buffer.from(`${user}:${token}`, "utf-8").toString("base64");
-    out = out.replaceAll(basic, "[redacted]");
-  }
-  return out;
+/** Where the harness reaches the hosts: the real ones (`realHosts`), or a test's. */
+export interface Hosts {
+  /** The user name of the account `token` belongs to on the host at `baseUrl`. */
+  account(provider: GitProvider, baseUrl: string, token: string): Promise<string>;
+  host(ref: RemoteRef, token: string): GitHost;
+}
+
+/** What differs between the hosts, in one place: a third host is one more entry. */
+interface Provider {
+  /** the public host's address */
+  readonly url: string;
+  /** the user name a token pushes as over HTTPS */
+  readonly pushUser: string;
+  /** what the host calls a request to merge, the mark it writes before its number, its page under the project's */
+  readonly request: string;
+  readonly mark: string;
+  readonly page: string;
+  account(baseUrl: string, token: string, fetchFn: typeof fetch): Promise<string>;
+  host(ref: RemoteRef, token: string, fetchFn: typeof fetch): GitHost;
 }
 
 function stripTrailingSlash(url: string): string {
@@ -109,8 +136,9 @@ function splitRemoteUrl(remoteUrl: string): ParsedUrl | null {
 }
 
 /**
- * Parse a git remote URL (SSH or HTTPS) into `{ provider, baseUrl, projectPath }`.
- * Matches configured self-hosted URLs first (so internal hostnames without "gitlab" still match).
+ * A git remote URL (SSH or HTTPS) as a project of a host, or null when it is none we know.
+ * `configured`: the addresses of the connected hosts, tried first, so a self-hosted one
+ * whose name says nothing still matches.
  */
 export function parseRemote(
   remoteUrl: string,
@@ -118,38 +146,30 @@ export function parseRemote(
 ): RemoteRef | null {
   const parsed = splitRemoteUrl(remoteUrl);
   if (!parsed) return null;
+  const { projectPath } = parsed;
 
-  if (configured) {
-    for (const provider of ["gitlab", "github"] as const) {
-      const raw = configured[provider];
-      if (!raw) continue;
-      let u: URL;
-      try {
-        u = new URL(raw);
-      } catch {
-        continue;
-      }
-      if (u.hostname.toLowerCase() !== parsed.hostname) continue;
-      // For HTTP/HTTPS remotes, also require matching port so tokens never cross origins/ports.
-      if (parsed.origin !== null && u.port !== parsed.port) continue;
-      const baseUrl = stripTrailingSlash(raw);
-      return { provider, baseUrl, projectPath: parsed.projectPath };
+  for (const provider of PROVIDER_NAMES) {
+    const raw = configured?.[provider];
+    if (!raw) continue;
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      continue;
     }
+    if (u.hostname.toLowerCase() !== parsed.hostname) continue;
+    // An HTTP(S) remote must match the port too: a token never crosses to another origin.
+    if (parsed.origin !== null && u.port !== parsed.port) continue;
+    return { provider, baseUrl: stripTrailingSlash(raw), projectPath };
   }
-
-  if (parsed.hostname === "github.com") {
-    return {
-      provider: "github",
-      baseUrl: "https://github.com",
-      projectPath: parsed.projectPath,
-    };
+  for (const provider of PROVIDER_NAMES) {
+    const { url } = PROVIDERS[provider];
+    if (parsed.hostname === new URL(url).hostname) return { provider, baseUrl: url, projectPath };
   }
-  if (parsed.hostname === "gitlab.com" || parsed.hostname.includes("gitlab")) {
-    return {
-      provider: "gitlab",
-      baseUrl: parsed.origin ?? `https://${parsed.hostname}`,
-      projectPath: parsed.projectPath,
-    };
+  // A self-hosted GitLab nobody connected yet is known by its name alone.
+  if (parsed.hostname.includes("gitlab")) {
+    const baseUrl = parsed.origin ?? `https://${parsed.hostname}`;
+    return { provider: "gitlab", baseUrl, projectPath };
   }
   return null;
 }
@@ -158,7 +178,7 @@ type JsonObj = Record<string, unknown>;
 
 function asObj(v: unknown, label: string): JsonObj {
   if (typeof v !== "object" || v === null || Array.isArray(v)) {
-    throw new GitHostError(`unexpected ${label} response`, null, false);
+    throw new GitHostError(`unexpected ${label} response`);
   }
   return v as JsonObj;
 }
@@ -177,76 +197,100 @@ function nestedStr(obj: unknown, key: string): string | null {
   return strOrNull((obj as JsonObj)[key]);
 }
 
-/** GitLab REST API v4 adapter (gitlab.com and self-hosted, including nested subgroups). */
+/** A host's API as one of its adapters reaches it: its name in errors, where it is, what signs a request. */
+interface Api {
+  readonly name: string;
+  readonly base: string;
+  readonly headers: Record<string, string>;
+  readonly token: string;
+  readonly fetchFn: typeof fetch;
+}
+
+/** One JSON request to a host's API: what it answered, or a `GitHostError` that holds no token. */
+async function call(api: Api, pathname: string, init: RequestInit = {}): Promise<unknown> {
+  const headers = new Headers(api.headers);
+  if (init.body !== undefined) headers.set("Content-Type", "application/json");
+  let res: Response;
+  try {
+    res = await api.fetchFn(`${api.base}${pathname}`, {
+      ...init,
+      headers,
+      signal: init.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    });
+  } catch (e) {
+    throw new HostDown(`${api.name} request failed: ${scrubToken(errorText(e), api.token)}`);
+  }
+  if (!res.ok) {
+    let body = "";
+    try {
+      body = scrubToken((await res.text()).trim().slice(0, 300), api.token);
+    } catch {
+      // an error body that cannot be read: the status says enough
+    }
+    throw new GitHostError(`${api.name} HTTP ${res.status}${body ? `: ${body}` : ""}`, res.status);
+  }
+  try {
+    return await res.json();
+  } catch (e) {
+    throw new GitHostError(
+      `${api.name} invalid JSON: ${scrubToken(errorText(e), api.token)}`,
+      res.status,
+    );
+  }
+}
+
+const gitlabApi = (baseUrl: string, token: string, fetchFn: typeof fetch): Api => ({
+  name: "GitLab",
+  base: `${stripTrailingSlash(baseUrl)}/api/v4`,
+  headers: { "PRIVATE-TOKEN": token, Accept: "application/json" },
+  token,
+  fetchFn,
+});
+
+/** github.com answers at its own API host, an Enterprise server under `/api/v3`. */
+function githubApi(baseUrl: string, token: string, fetchFn: typeof fetch): Api {
+  const clean = stripTrailingSlash(baseUrl);
+  let cloud = false;
+  try {
+    cloud = new URL(clean).hostname.toLowerCase() === "github.com";
+  } catch {
+    cloud = false;
+  }
+  return {
+    name: "GitHub",
+    base: cloud ? "https://api.github.com" : `${clean}/api/v3`,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    token,
+    fetchFn,
+  };
+}
+
+/** GitLab's REST API v4 for one project (gitlab.com and self-hosted, nested subgroups too). */
 export class GitLabHost implements GitHost {
   readonly provider: GitProvider = "gitlab";
-  private readonly baseUrl: string;
-  private readonly projectPath: string;
-  private readonly token: string;
-  private readonly fetchFn: typeof fetch;
+  private readonly api: Api;
+  private readonly project: string;
 
   constructor(baseUrl: string, projectPath: string, token: string, fetchFn: typeof fetch = fetch) {
-    this.baseUrl = stripTrailingSlash(baseUrl);
-    this.projectPath = projectPath;
-    this.token = token;
-    this.fetchFn = fetchFn;
+    this.api = gitlabApi(baseUrl, token, fetchFn);
+    this.project = `/projects/${encodeURIComponent(projectPath)}`;
   }
 
-  private projectId(): string {
-    return encodeURIComponent(this.projectPath);
-  }
-
-  private async request(pathname: string, init: RequestInit = {}): Promise<unknown> {
-    const url = `${this.baseUrl}/api/v4${pathname}`;
-    const headers = new Headers(init.headers);
-    headers.set("PRIVATE-TOKEN", this.token);
-    headers.set("Accept", "application/json");
-    if (init.body !== undefined && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
-    let res: Response;
-    try {
-      res = await this.fetchFn(url, {
-        ...init,
-        headers,
-        signal: init.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),
-      });
-    } catch (e) {
-      throw new GitHostError(
-        `GitLab request failed: ${scrubToken(errorText(e), this.token)}`,
-        null,
-        true,
-      );
-    }
-    if (!res.ok) {
-      let body = "";
-      try {
-        body = scrubToken((await res.text()).trim().slice(0, 300), this.token);
-      } catch {
-        // ignore unreadable error body
-      }
-      throw new GitHostError(`GitLab HTTP ${res.status}${body ? `: ${body}` : ""}`, res.status);
-    }
-    try {
-      return await res.json();
-    } catch (e) {
-      throw new GitHostError(
-        `GitLab invalid JSON: ${scrubToken(errorText(e), this.token)}`,
-        res.status,
-        false,
-      );
-    }
-  }
-
-  private mapMR(raw: unknown): PR {
+  private mapMR(raw: unknown): FeaturePR {
     const d = asObj(raw, "GitLab MR");
     const rawState = String(d.state ?? "opened");
     const state: PRState =
       rawState === "merged" ? "merged" : rawState === "closed" ? "closed" : "open";
     const mergedBy = nestedStr(d.merged_by, "username") ?? nestedStr(d.merge_user, "username");
+    const number = Number(d.iid);
     return {
       provider: "gitlab",
-      number: Number(d.iid),
+      number,
+      ref: prRef("gitlab", number),
       url: safeHttpUrl(d.web_url),
       state,
       branch: String(d.source_branch ?? ""),
@@ -257,27 +301,18 @@ export class GitLabHost implements GitHost {
     };
   }
 
-  async verify(): Promise<{ user: string }> {
-    const d = asObj(await this.request("/user"), "GitLab user");
-    const user = strOrNull(d.username);
-    if (!user) throw new GitHostError("GitLab did not return a username", null, false);
-    return { user };
-  }
-
-  async findOpenPR(branch: string, base: string): Promise<PR | null> {
+  async findOpenPR(branch: string, base: string): Promise<FeaturePR | null> {
     const qs = new URLSearchParams({
       state: "opened",
       source_branch: branch,
       target_branch: base,
     });
-    const data = await this.request(
-      `/projects/${this.projectId()}/merge_requests?${qs.toString()}`,
-    );
+    const data = await call(this.api, `${this.project}/merge_requests?${qs.toString()}`);
     if (!Array.isArray(data) || data.length === 0) return null;
     return this.mapMR(data[0]);
   }
 
-  async createPR(input: CreatePRInput): Promise<PR> {
+  async createPR(input: CreatePRInput): Promise<FeaturePR> {
     const title =
       input.draft && !/^draft:/i.test(input.title) ? `Draft: ${input.title}` : input.title;
     const payload: Record<string, unknown> = {
@@ -290,94 +325,41 @@ export class GitLabHost implements GitHost {
     if (input.labels && input.labels.length > 0) {
       payload.labels = input.labels.join(",");
     }
-    const data = await this.request(`/projects/${this.projectId()}/merge_requests`, {
+    const data = await call(this.api, `${this.project}/merge_requests`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
     return this.mapMR(data);
   }
 
-  async getPR(number: number): Promise<PR> {
-    const data = await this.request(`/projects/${this.projectId()}/merge_requests/${number}`);
-    return this.mapMR(data);
+  async getPR(number: number): Promise<FeaturePR> {
+    return this.mapMR(await call(this.api, `${this.project}/merge_requests/${number}`));
   }
 }
 
-/** GitHub REST API v3 adapter (github.com and GitHub Enterprise). */
+/** GitHub's REST API v3 for one repository (github.com and GitHub Enterprise). */
 export class GitHubHost implements GitHost {
   readonly provider: GitProvider = "github";
-  private readonly apiBase: string;
-  private readonly projectPath: string;
-  private readonly token: string;
-  private readonly fetchFn: typeof fetch;
+  private readonly api: Api;
+  private readonly owner: string;
+  private readonly repo: string;
 
   constructor(baseUrl: string, projectPath: string, token: string, fetchFn: typeof fetch = fetch) {
-    const cleanBase = stripTrailingSlash(baseUrl);
-    let isCloud = false;
-    try {
-      isCloud = new URL(cleanBase).hostname.toLowerCase() === "github.com";
-    } catch {
-      isCloud = false;
-    }
-    this.apiBase = isCloud ? "https://api.github.com" : `${cleanBase}/api/v3`;
-    this.projectPath = projectPath
-      .split("/")
-      .map((s) => encodeURIComponent(s))
-      .join("/");
-    this.token = token;
-    this.fetchFn = fetchFn;
+    this.api = githubApi(baseUrl, token, fetchFn);
+    const parts = projectPath.split("/").map((s) => encodeURIComponent(s));
+    this.owner = parts[0] ?? "";
+    this.repo = `/repos/${parts.join("/")}`;
   }
 
-  private async request(pathname: string, init: RequestInit = {}): Promise<unknown> {
-    const url = `${this.apiBase}${pathname}`;
-    const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${this.token}`);
-    headers.set("Accept", "application/vnd.github+json");
-    headers.set("X-GitHub-Api-Version", "2022-11-28");
-    if (init.body !== undefined && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
-    let res: Response;
-    try {
-      res = await this.fetchFn(url, {
-        ...init,
-        headers,
-        signal: init.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),
-      });
-    } catch (e) {
-      throw new GitHostError(
-        `GitHub request failed: ${scrubToken(errorText(e), this.token)}`,
-        null,
-        true,
-      );
-    }
-    if (!res.ok) {
-      let body = "";
-      try {
-        body = scrubToken((await res.text()).trim().slice(0, 300), this.token);
-      } catch {
-        // ignore unreadable error body
-      }
-      throw new GitHostError(`GitHub HTTP ${res.status}${body ? `: ${body}` : ""}`, res.status);
-    }
-    try {
-      return await res.json();
-    } catch (e) {
-      throw new GitHostError(
-        `GitHub invalid JSON: ${scrubToken(errorText(e), this.token)}`,
-        res.status,
-        false,
-      );
-    }
-  }
-
-  private mapPR(raw: unknown): PR {
+  private mapPR(raw: unknown): FeaturePR {
     const d = asObj(raw, "GitHub PR");
     const merged = d.merged === true || strOrNull(d.merged_at) !== null;
     const state: PRState = merged ? "merged" : d.state === "closed" ? "closed" : "open";
+    const number = Number(d.number);
     return {
       provider: "github",
-      number: Number(d.number),
+      number,
+      ref: prRef("github", number),
       url: safeHttpUrl(d.html_url),
       state,
       branch: nestedStr(d.head, "ref") ?? "",
@@ -388,27 +370,19 @@ export class GitHubHost implements GitHost {
     };
   }
 
-  async verify(): Promise<{ user: string }> {
-    const d = asObj(await this.request("/user"), "GitHub user");
-    const user = strOrNull(d.login);
-    if (!user) throw new GitHostError("GitHub did not return a login", null, false);
-    return { user };
-  }
-
-  async findOpenPR(branch: string, base: string): Promise<PR | null> {
-    const owner = this.projectPath.split("/")[0] ?? "";
+  async findOpenPR(branch: string, base: string): Promise<FeaturePR | null> {
     const qs = new URLSearchParams({
       state: "open",
-      head: `${owner}:${branch}`,
+      head: `${this.owner}:${branch}`,
       base,
     });
-    const data = await this.request(`/repos/${this.projectPath}/pulls?${qs.toString()}`);
+    const data = await call(this.api, `${this.repo}/pulls?${qs.toString()}`);
     if (!Array.isArray(data) || data.length === 0) return null;
     return this.mapPR(data[0]);
   }
 
-  async createPR(input: CreatePRInput): Promise<PR> {
-    const data = await this.request(`/repos/${this.projectPath}/pulls`, {
+  async createPR(input: CreatePRInput): Promise<FeaturePR> {
+    const data = await call(this.api, `${this.repo}/pulls`, {
       method: "POST",
       body: JSON.stringify({
         title: input.title,
@@ -421,31 +395,98 @@ export class GitHubHost implements GitHost {
     const pr = this.mapPR(data);
     if (input.labels && input.labels.length > 0) {
       try {
-        await this.request(`/repos/${this.projectPath}/issues/${pr.number}/labels`, {
+        await call(this.api, `${this.repo}/issues/${pr.number}/labels`, {
           method: "POST",
           body: JSON.stringify({ labels: [...input.labels] }),
         });
       } catch {
-        // Best-effort: the PR is already created on GitHub, so label permission errors must not fail shipping.
+        // The request is open already: a label the token may not set must not fail the shipping.
       }
     }
     return pr;
   }
 
-  async getPR(number: number): Promise<PR> {
-    const data = await this.request(`/repos/${this.projectPath}/pulls/${number}`);
-    return this.mapPR(data);
+  async getPR(number: number): Promise<FeaturePR> {
+    return this.mapPR(await call(this.api, `${this.repo}/pulls/${number}`));
   }
 }
 
-/** In-memory GitHost for offline unit and orchestrator tests. */
+async function gitlabAccount(baseUrl: string, token: string, fetchFn: typeof fetch) {
+  const d = asObj(await call(gitlabApi(baseUrl, token, fetchFn), "/user"), "GitLab user");
+  const user = strOrNull(d.username);
+  if (!user) throw new GitHostError("GitLab did not return a username");
+  return user;
+}
+
+async function githubAccount(baseUrl: string, token: string, fetchFn: typeof fetch) {
+  const d = asObj(await call(githubApi(baseUrl, token, fetchFn), "/user"), "GitHub user");
+  const user = strOrNull(d.login);
+  if (!user) throw new GitHostError("GitHub did not return a login");
+  return user;
+}
+
+export const PROVIDERS: Record<GitProvider, Provider> = {
+  gitlab: {
+    url: "https://gitlab.com",
+    pushUser: "oauth2",
+    request: "MR",
+    mark: "!",
+    page: "-/merge_requests",
+    account: gitlabAccount,
+    host: (ref, token, fetchFn) => new GitLabHost(ref.baseUrl, ref.projectPath, token, fetchFn),
+  },
+  github: {
+    url: "https://github.com",
+    pushUser: "x-access-token",
+    request: "PR",
+    mark: "#",
+    page: "pull",
+    account: githubAccount,
+    host: (ref, token, fetchFn) => new GitHubHost(ref.baseUrl, ref.projectPath, token, fetchFn),
+  },
+};
+
+/** The hosts' names, in the order they are listed everywhere. */
+export const PROVIDER_NAMES = Object.keys(PROVIDERS) as GitProvider[];
+
+export const isProvider = (word: string | undefined): word is GitProvider =>
+  word !== undefined && Object.hasOwn(PROVIDERS, word);
+
+/** A request to merge as its host writes it: `!12` on GitLab, `#12` on GitHub. */
+export const prRef = (provider: GitProvider, number: number): string =>
+  `${PROVIDERS[provider].mark}${number}`;
+
+/** The same with what the host calls it: `MR !12`, `PR #12`. */
+export const prLabel = (provider: GitProvider, number: number): string =>
+  `${PROVIDERS[provider].request} ${prRef(provider, number)}`;
+
+/** The hosts themselves, over `fetchFn`. */
+export const realHosts = (fetchFn: typeof fetch = fetch): Hosts => ({
+  account: (provider, baseUrl, token) => PROVIDERS[provider].account(baseUrl, token, fetchFn),
+  host: (ref, token) => PROVIDERS[ref.provider].host(ref, token, fetchFn),
+});
+
+/** `text` without `token`, however it was written: as it is, URL-encoded, or inside a Basic header. */
+export function scrubToken(text: string, token: string): string {
+  if (!token) return text;
+  let out = text.replaceAll(token, "[redacted]");
+  const encoded = encodeURIComponent(token);
+  if (encoded !== token) out = out.replaceAll(encoded, "[redacted]");
+  for (const provider of PROVIDER_NAMES) {
+    const basic = Buffer.from(`${PROVIDERS[provider].pushUser}:${token}`, "utf-8");
+    out = out.replaceAll(basic.toString("base64"), "[redacted]");
+  }
+  return out;
+}
+
+/** One project's requests kept in memory, and the account behind any token: the hosts of a test. */
 export class FakeGitHost implements GitHost {
   readonly provider: GitProvider;
   private readonly baseUrl: string;
   private readonly projectPath: string;
   private readonly user: string;
   private nextNum = 1;
-  private readonly prs = new Map<number, PR>();
+  private readonly prs = new Map<number, FeaturePR>();
   private readonly failures: Error[] = [];
   createCalls = 0;
 
@@ -454,11 +495,20 @@ export class FakeGitHost implements GitHost {
     opts: { baseUrl?: string; projectPath?: string; user?: string } = {},
   ) {
     this.provider = provider;
-    this.baseUrl = stripTrailingSlash(
-      opts.baseUrl ?? (provider === "gitlab" ? "https://gitlab.com" : "https://github.com"),
-    );
+    this.baseUrl = stripTrailingSlash(opts.baseUrl ?? PROVIDERS[provider].url);
     this.projectPath = opts.projectPath ?? "acme/app";
     this.user = opts.user ?? "tester";
+  }
+
+  /** This fake as every host there is: any token is `user`'s, any project is this one. */
+  hosts(): Hosts {
+    return {
+      account: async () => {
+        this.maybeFail();
+        return this.user;
+      },
+      host: () => this,
+    };
   }
 
   failNext(err: Error): void {
@@ -470,12 +520,7 @@ export class FakeGitHost implements GitHost {
     if (err) throw err;
   }
 
-  async verify(): Promise<{ user: string }> {
-    this.maybeFail();
-    return { user: this.user };
-  }
-
-  async findOpenPR(branch: string, base: string): Promise<PR | null> {
+  async findOpenPR(branch: string, base: string): Promise<FeaturePR | null> {
     this.maybeFail();
     for (const pr of this.prs.values()) {
       if (pr.state === "open" && pr.branch === branch && pr.base === base) return { ...pr };
@@ -483,14 +528,15 @@ export class FakeGitHost implements GitHost {
     return null;
   }
 
-  async createPR(input: CreatePRInput): Promise<PR> {
+  async createPR(input: CreatePRInput): Promise<FeaturePR> {
     this.maybeFail();
     this.createCalls++;
     const num = this.nextNum++;
-    const seg = this.provider === "gitlab" ? "-/merge_requests" : "pull";
-    const pr: PR = {
+    const seg = PROVIDERS[this.provider].page;
+    const pr: FeaturePR = {
       provider: this.provider,
       number: num,
+      ref: prRef(this.provider, num),
       url: `${this.baseUrl}/${this.projectPath}/${seg}/${num}`,
       state: "open",
       branch: input.branch,
@@ -503,10 +549,10 @@ export class FakeGitHost implements GitHost {
     return { ...pr };
   }
 
-  async getPR(number: number): Promise<PR> {
+  async getPR(number: number): Promise<FeaturePR> {
     this.maybeFail();
     const pr = this.prs.get(number);
-    if (!pr) throw new GitHostError(`PR #${number} not found`, 404, false);
+    if (!pr) throw new GitHostError(`PR #${number} not found`, 404);
     return { ...pr };
   }
 

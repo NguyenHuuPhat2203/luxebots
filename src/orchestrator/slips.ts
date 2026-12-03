@@ -201,7 +201,7 @@ export function reviewText(f: Feature, role: Role): string {
   return `Security-review the change, by task:\n${dump(f.shipped)}`;
 }
 
-/** Markdown description for a feature's Merge Request / Pull Request. */
+/** What a feature's request to merge says of it, as markdown: the request, the spec, each change with its checks, what the reviews left. */
 export function prBody(f: Feature, limits: Limits): string {
   const sections: string[] = [];
   sections.push(`## Request\n\n${f.request || f.id}`);

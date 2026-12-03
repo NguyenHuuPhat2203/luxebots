@@ -65,8 +65,8 @@ export interface Personal {
   readonly inbox: ((note: (text: string) => void) => Inbox) | null;
   /** makes the chat apps, which talk back to the app through `hub`; null: none */
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
-  /** persistent git hosting credentials/settings; null on light TUI app */
-  readonly git?: GitConfig | null;
+  /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
+  readonly git: GitConfig | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */

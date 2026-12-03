@@ -90,6 +90,8 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   effort: "",
   tasks: [],
   sessions: {},
+  branch: null,
+  pr: null,
   ...extra,
 });
 const ids = (list: readonly SlipMsg[]) => list.map(slipId);

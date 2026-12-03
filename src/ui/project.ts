@@ -368,7 +368,7 @@ function commandsOf(
       contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
-      gitCommands(remote ? null : shared.git, p.orch, remote ? null : p.repo),
+      gitCommands(remote ? null : shared.git, p.orch),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),

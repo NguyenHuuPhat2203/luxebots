@@ -26,7 +26,10 @@ export interface FeatureSummary {
   /** The spec's title once there is one, else the start of the request. */
   title: string;
   state: string;
-  /** Why it stopped: what went wrong when `state` is "halted", the human's reason when it is "declined". */
+  /**
+   * Why it stopped: what went wrong when `state` is "halted" or "ship_failed", the human's
+   * reason (or the closed merge request) when it is "declined".
+   */
   halted: string;
   /** The gate this feature waits at (the `change` gate included), else null. */
   waiting: { gate: string; task_id: string | null } | null;
@@ -39,10 +42,10 @@ export interface FeatureSummary {
   tasks: TaskSummary[];
   /** Claude Code session id per role: the raw conversation memory, resumed on every turn. */
   sessions: Record<string, string>;
-  /** Feature git branch when worktree shipping is active, else null. */
-  branch?: string | null;
-  /** Opened/merged/closed MR or PR associated with this feature, else null. */
-  pr?: FeaturePR | null;
+  /** The feature's git branch when it works in a worktree of its own, else null. */
+  branch: string | null;
+  /** Its request to merge on the git host, once one was opened, else null. */
+  pr: FeaturePR | null;
 }
 
 /** GET /api/status: what the server says about the requester. `user: ""` is a personal install. */
@@ -636,16 +639,17 @@ export interface MemoryBody {
  */
 export type Shots = { feature: string; shots: { name: string; note: string }[] };
 
-/** Supported Git hosting providers. */
+/** The git hosts a feature's branch can become a request to merge on. */
 export type GitProvider = "gitlab" | "github";
 
-/** Lifecycle state of a feature's MR/PR on the remote host. */
+/** Where a request to merge stands on its host. */
 export type PRState = "open" | "merged" | "closed";
 
-/** A feature's Merge Request / Pull Request state as returned in FeatureSummary and stored on Feature. */
+/** A feature's request to merge (GitLab: merge request, GitHub: pull request). `ref`: as its host writes it (`!12`, `#12`). */
 export interface FeaturePR {
   provider: GitProvider;
   number: number;
+  ref: string;
   url: string;
   state: PRState;
   branch: string;

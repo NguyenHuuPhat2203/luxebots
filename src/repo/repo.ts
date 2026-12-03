@@ -27,7 +27,10 @@ let gitExe: string | null | undefined; // `which("git")`, looked up once; a miss
 /** What a git command gave: its output, or the reason it gave none (as a note a person can read). */
 type GitResult = { out: Buffer } | { why: string };
 
-/** Run git in `cwd`; the one runner, which `git` and the routines' reports share. */
+/**
+ * Run a read-only git query in `cwd`; `git` and the routines' reports share it. What reaches the
+ * network or changes the repo runs in `worktree.ts`, which can stop git's whole process tree.
+ */
 export async function gitRun(args: string[], cwd: string): Promise<GitResult> {
   gitExe ??= which("git");
   if (gitExe === null) return { why: "(git is not installed)" };
@@ -61,6 +64,24 @@ export async function gitRun(args: string[], cwd: string): Promise<GitResult> {
 export async function git(args: string[], cwd: string): Promise<Buffer | null> {
   const r = await gitRun(args, cwd);
   return "out" in r ? r.out : null;
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control chars in git refs is intentional
+const BAD_REF_CHARS = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\//;
+
+/** A git remote name that cannot be read as an option or a path. */
+export function safeRemote(name: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes("..");
+}
+
+/** A branch name git accepts and that cannot be read as an option. */
+export function safeRef(name: string): boolean {
+  return !(
+    name === "" ||
+    /^[-./]/.test(name) ||
+    /[./]$|\.lock$/.test(name) ||
+    BAD_REF_CHARS.test(name)
+  );
 }
 
 function nulList(out: Buffer): string[] {

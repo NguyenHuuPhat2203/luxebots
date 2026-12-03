@@ -1,23 +1,18 @@
 /**
- * Per-feature git worktree lifecycle: branch naming, sandbox-confined worktree creation + optional
- * setup, idempotent commit + token-safe push via GIT_CONFIG_* env vars (never touching .git/config
- * or argv), hardened git flags (no hooks, no fsmonitor, no ext:: protocol, option-injection guards),
- * and confined best-effort cleanup.
+ * The git worktree a feature works in, from its creation inside a sandbox folder to the commit
+ * and push that ships it. The host's token travels in the environment only, never in argv or
+ * `.git/config`, and every git call turns off hooks, fsmonitor and the `ext::` transport.
  */
-import { existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { GitProvider } from "../core/wire.ts";
-import { scrubToken } from "../integrations/git_host.ts";
+import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText, isDir, isFile, relativeTo, resolveReal, which } from "../std/compat.ts";
 import { exec } from "../std/proc.ts";
-import { git } from "./repo.ts";
+import { git, safeRef, safeRemote } from "./repo.ts";
 
 const MAX_BRANCH_LEN = 48;
 const MANAGED_BRANCH = /^luxebots\/[a-z0-9][a-z0-9-]*$/;
-const SAFE_REMOTE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control chars in git refs is intentional
-const BAD_REF_CHARS = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\//;
 const NO_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
 const SAFE_GIT_FLAGS = [
   "-c",
@@ -27,24 +22,44 @@ const SAFE_GIT_FLAGS = [
   "-c",
   `core.hooksPath=${NO_HOOKS}`,
 ] as const;
+const GIT_ENV = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ALLOW_PROTOCOL: "https:http:ssh:file",
+} as const;
 const TRANSIENT_GIT =
   /Could not resolve host|Connection timed out|Connection refused|Failed to connect|The requested URL returned error: 5|RPC failed|timed out|Temporary failure in name resolution|Recv failure|SSL_ERROR_SYSCALL|Remote end hung up/i;
+
+/**
+ * The shell commands an agent working in a feature worktree may not run: they would move the
+ * branch, the worktree or the remote out from under the harness, or delete what a Reject must
+ * put back.
+ */
+export const WORKTREE_DENIED: readonly string[] = [
+  "Bash(git worktree*)",
+  "Bash(git branch*)",
+  "Bash(git remote*)",
+  "Bash(git config*)",
+  "Bash(git tag*)",
+  "Bash(git add*)",
+  "Bash(git rm*)",
+  "Bash(git mv*)",
+  "Bash(git cherry-pick*)",
+  "Bash(git am*)",
+  "Bash(rm -*r*)",
+  "Bash(rm -*f*)",
+  "Bash(rmdir *)",
+];
 
 /** A failure while creating, committing, or pushing a feature worktree. */
 export class WorktreeError extends Error {
   override name = "WorktreeError";
-  readonly transient: boolean;
-
-  constructor(message: string, transient = false) {
-    super(message);
-    this.transient = transient;
-  }
+  readonly transient: boolean = false;
 }
 
-export interface PushAuth {
-  readonly provider: GitProvider;
-  readonly baseUrl: string;
-  readonly token: string;
+/** The remote did not answer, or git timed out: another try may pass. */
+export class Unreachable extends WorktreeError {
+  override name = "Unreachable";
+  override readonly transient = true;
 }
 
 function slugify(text: string): string {
@@ -73,67 +88,61 @@ export function makeBranchName(featureId: string, runTag: string, title?: string
 
 function assertManagedBranch(branch: string): void {
   if (!MANAGED_BRANCH.test(branch) || branch.length > MAX_BRANCH_LEN) {
-    throw new WorktreeError(`refusing unmanaged git branch: ${branch}`, false);
+    throw new WorktreeError(`refusing unmanaged git branch: ${branch}`);
   }
 }
 
 function assertSafeRemote(remote: string): void {
-  if (!SAFE_REMOTE.test(remote) || remote.includes("..")) {
-    throw new WorktreeError(`refusing unsafe git remote name: ${remote}`, false);
-  }
+  if (!safeRemote(remote)) throw new WorktreeError(`refusing unsafe git remote name: ${remote}`);
 }
 
 function assertSafeRefName(ref: string, label: string): void {
-  if (
-    !ref ||
-    ref.startsWith("-") ||
-    ref.startsWith(".") ||
-    ref.startsWith("/") ||
-    ref.endsWith(".") ||
-    ref.endsWith("/") ||
-    ref.endsWith(".lock") ||
-    BAD_REF_CHARS.test(ref)
-  ) {
-    throw new WorktreeError(`refusing unsafe git ${label}: ${ref}`, false);
-  }
+  if (!safeRef(ref)) throw new WorktreeError(`refusing unsafe git ${label}: ${ref}`);
 }
 
 function assertSafeRemoteUrl(url: string): void {
   const trimmed = url.trim();
   if (!trimmed || trimmed.startsWith("-") || /^ext::/i.test(trimmed)) {
-    throw new WorktreeError("refusing unsafe git remote URL", false);
+    throw new WorktreeError("refusing unsafe git remote URL");
   }
 }
 
 /**
- * Verify `dir` is strictly a direct, non-symlink child directory inside `worktreesRoot`
- * (and does not overlap `repo`), confining all `mkdir`, `rm`, and `git worktree` mutations.
+ * Verify `dir` is strictly a direct, non-symlink child inside `worktreesRoot` (and does not
+ * overlap `repo`), confining all `mkdir`, `rm`, and `git worktree` mutations.
  */
 function assertConfinedWorktreeDir(worktreesRoot: string, dir: string, repo?: string): void {
   if (!worktreesRoot || !dir) {
-    throw new WorktreeError("worktree directory and sandbox root are required", false);
+    throw new WorktreeError("worktree directory and sandbox root are required");
   }
-  if (existsSync(dir)) {
-    try {
-      if (lstatSync(dir).isSymbolicLink()) {
-        throw new WorktreeError(`refusing symlinked worktree path: ${dir}`, false);
-      }
-    } catch (e) {
-      if (e instanceof WorktreeError) throw e;
-    }
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new WorktreeError(`refusing symlinked worktree path: ${dir}`);
   }
   const realRoot = resolveReal(worktreesRoot);
   const realDir = resolveReal(dir);
   const rel = relativeTo(realRoot, realDir);
   if (rel === null || rel === "." || rel.includes("/")) {
-    throw new WorktreeError(`refusing worktree path outside sandbox root: ${dir}`, false);
+    throw new WorktreeError(`refusing worktree path outside sandbox root: ${dir}`);
   }
   if (repo) {
     const realRepo = resolveReal(repo);
     if (relativeTo(realRepo, realDir) !== null || relativeTo(realDir, realRepo) !== null) {
-      throw new WorktreeError(`refusing worktree path overlapping main repository: ${dir}`, false);
+      throw new WorktreeError(`refusing worktree path overlapping main repository: ${dir}`);
     }
   }
+}
+
+/**
+ * Written beside the worktree (so `git add -A` never sees it) once the worktree exists and its
+ * setup ended with exit 0; without it a worktree may be half set up.
+ */
+function markerOf(dir: string): string {
+  return `${path.resolve(dir)}.ready`;
+}
+
+/** True when `dir` is a worktree whose setup finished. */
+export function ready(dir: string): boolean {
+  return existsSync(path.join(dir, ".git")) && existsSync(markerOf(dir));
 }
 
 function setupEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -155,13 +164,9 @@ export function gitAuthEnv(
   auth?: PushAuth | null,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    ...baseEnv,
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_ALLOW_PROTOCOL: "https:http:ssh:file",
-  };
+  const env: NodeJS.ProcessEnv = { ...baseEnv, ...GIT_ENV };
   if (auth?.token && url && /^https?:\/\//i.test(url.trim())) {
-    const user = auth.provider === "gitlab" ? "oauth2" : "x-access-token";
+    const user = PROVIDERS[auth.provider].pushUser;
     const basic = Buffer.from(`${user}:${auth.token}`, "utf-8").toString("base64");
     const baseUrl = auth.baseUrl.replace(/\/+$/, "");
     env.GIT_CONFIG_COUNT = "1";
@@ -171,10 +176,15 @@ export function gitAuthEnv(
   return env;
 }
 
+/** A read-only git query with the hardened flags: its output, null when it fails. */
+function query(args: string[], cwd: string): Promise<Buffer | null> {
+  return git([...SAFE_GIT_FLAGS, ...args], cwd);
+}
+
 /** Read the configured URL for `remote` (default `"origin"`), or null if absent. */
 export async function remoteUrl(repo: string, remote = "origin"): Promise<string | null> {
-  if (!SAFE_REMOTE.test(remote) || remote.includes("..")) return null;
-  const out = await git(["config", "--get", `remote.${remote}.url`], repo);
+  if (!safeRemote(remote)) return null;
+  const out = await query(["config", "--get", `remote.${remote}.url`], repo);
   if (out === null) return null;
   const trimmed = out.toString("utf-8").trim();
   return trimmed === "" ? null : trimmed;
@@ -182,15 +192,15 @@ export async function remoteUrl(repo: string, remote = "origin"): Promise<string
 
 /** Determine the default base branch: remote HEAD, else current branch, else `"main"`. */
 export async function defaultBase(repo: string, remote = "origin"): Promise<string> {
-  if (SAFE_REMOTE.test(remote) && !remote.includes("..")) {
-    const sym = await git(["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`], repo);
+  if (safeRemote(remote)) {
+    const sym = await query(["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`], repo);
     if (sym !== null) {
       const ref = sym.toString("utf-8").trim();
       const prefix = `refs/remotes/${remote}/`;
       if (ref.startsWith(prefix) && ref.length > prefix.length) return ref.slice(prefix.length);
     }
   }
-  const head = await git(["rev-parse", "--abbrev-ref", "HEAD"], repo);
+  const head = await query(["rev-parse", "--abbrev-ref", "HEAD"], repo);
   if (head !== null) {
     const branch = head.toString("utf-8").trim();
     if (branch && branch !== "HEAD") return branch;
@@ -203,7 +213,7 @@ function assertSafeSetupPath(dir: string, name: string): void {
   const realDir = resolveReal(dir);
   const resolved = resolveReal(path.resolve(realDir, name));
   if (relativeTo(realDir, resolved) === null) {
-    throw new WorktreeError(`worktree setup path escapes worktree directory: ${name}`, false);
+    throw new WorktreeError(`worktree setup path escapes worktree directory: ${name}`);
   }
 }
 
@@ -214,7 +224,7 @@ function programIn(dir: string, name: string): string | null {
     for (const ext of ["", ".exe", ".cmd", ".bat"]) {
       const p = path.resolve(realDir, name + ext);
       if (relativeTo(realDir, resolveReal(p)) === null) {
-        throw new WorktreeError(`worktree setup path escapes worktree directory: ${name}`, false);
+        throw new WorktreeError(`worktree setup path escapes worktree directory: ${name}`);
       }
       if (isFile(p)) return p;
     }
@@ -223,19 +233,20 @@ function programIn(dir: string, name: string): string | null {
   return which(name);
 }
 
+/**
+ * Run git for what reaches the network or changes the repo. It is built on `exec` and not on
+ * `repo.gitRun` because a time limit or a Stop must end git's whole process tree, which
+ * `gitRun` cannot. Throws `Unreachable` when the remote did not answer or git timed out.
+ */
 async function runGit(
   cwd: string,
   args: string[],
   opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; token?: string } = {},
 ): Promise<string> {
   const gitExe = which("git");
-  if (gitExe === null) throw new WorktreeError("git is not installed", false);
+  if (gitExe === null) throw new WorktreeError("git is not installed");
   const token = opts.token ?? "";
-  const env: NodeJS.ProcessEnv = {
-    ...(opts.env ?? process.env),
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_ALLOW_PROTOCOL: "https:http:ssh:file",
-  };
+  const env: NodeJS.ProcessEnv = { ...(opts.env ?? process.env), ...GIT_ENV };
   let res: { code: number | null; output: string };
   try {
     res = await exec(gitExe, ["-C", cwd, ...SAFE_GIT_FLAGS, ...args], {
@@ -245,34 +256,77 @@ async function runGit(
     });
   } catch (e) {
     if (isAbort(e)) throw e;
+    if (e instanceof Error && e.name === "TimeoutError") {
+      throw new Unreachable(`git ${args[0]} timed out`);
+    }
     const msg = scrubToken(errorText(e), token);
-    const isTimeout = e instanceof Error && e.name === "TimeoutError";
-    throw new WorktreeError(
-      isTimeout ? `git ${args[0]} timed out` : `git ${args[0]} failed: ${msg}`,
-      isTimeout || TRANSIENT_GIT.test(msg),
-    );
+    const Failure = TRANSIENT_GIT.test(msg) ? Unreachable : WorktreeError;
+    throw new Failure(`git ${args[0]} failed: ${msg}`);
   }
   if (res.code !== 0) {
     const cleaned = scrubToken(res.output.trim(), token);
     const tail = cleaned.slice(-400);
-    throw new WorktreeError(
-      `git ${args[0]} failed${tail ? `: ${tail}` : ` (exit ${res.code})`}`,
-      TRANSIENT_GIT.test(cleaned),
-    );
+    const Failure = TRANSIENT_GIT.test(cleaned) ? Unreachable : WorktreeError;
+    throw new Failure(`git ${args[0]} failed${tail ? `: ${tail}` : ` (exit ${res.code})`}`);
   }
   return res.output;
 }
 
 async function resolveBaseRef(cwd: string, remote: string, base: string): Promise<string | null> {
   for (const ref of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) {
-    if ((await git(["rev-parse", "--verify", "-q", ref], cwd)) !== null) return ref;
+    if ((await query(["rev-parse", "--verify", "-q", ref], cwd)) !== null) return ref;
   }
   return null;
 }
 
+/** True when HEAD is at least one commit ahead of `remote`/`base`. */
+async function isAhead(cwd: string, remote: string, base: string): Promise<boolean> {
+  const baseRef = await resolveBaseRef(cwd, remote, base);
+  if (!baseRef) return false;
+  const count = await query(["rev-list", "--count", `${baseRef}..HEAD`], cwd);
+  return count !== null && Number(count.toString("utf-8").trim()) > 0;
+}
+
+/** True when the work tree has changes not yet committed. */
+async function isDirty(cwd: string): Promise<boolean> {
+  const status = await query(["status", "--porcelain"], cwd);
+  return status !== null && status.toString("utf-8").trim() !== "";
+}
+
+/** Run `setup` inside the worktree; anything but exit 0 throws. */
+async function runSetup(
+  dir: string,
+  setup: readonly string[],
+  timeoutS: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const prog = programIn(dir, setup[0]);
+  if (prog === null) throw new WorktreeError(`worktree setup not found: ${setup[0]}`);
+  try {
+    const done = await exec(prog, setup.slice(1), {
+      cwd: dir,
+      env: setupEnv(),
+      ms: timeoutS * 1000,
+      signal,
+    });
+    if (done.code !== 0) {
+      const tail = done.output.trim().slice(-500);
+      throw new WorktreeError(
+        `worktree setup failed (exit ${done.code})${tail ? `: ${tail}` : ""}`,
+      );
+    }
+  } catch (e) {
+    if (isAbort(e) || e instanceof WorktreeError) throw e;
+    throw new WorktreeError(`worktree setup failed: ${errorText(e)}`);
+  }
+}
+
 /**
- * Create an isolated git worktree at `opts.dir` (strictly inside `opts.worktreesRoot`) on
- * `opts.branch` starting from `opts.remote`/`opts.base`, then run optional `setup` inside it.
+ * Make the feature's worktree ready: an isolated worktree at `opts.dir` (strictly inside
+ * `opts.worktreesRoot`) on `opts.branch`, started from `opts.remote`/`opts.base`, with `setup`
+ * run in it. A ready worktree is left alone. A directory that is no worktree (half created) is
+ * made anew. A worktree whose setup did not finish is kept, since it may hold an agent's
+ * uncommitted work: only its setup runs again.
  */
 export async function createWorktree(opts: {
   repo: string;
@@ -287,66 +341,54 @@ export async function createWorktree(opts: {
   signal?: AbortSignal;
 }): Promise<{ fetched: boolean; note: string | null }> {
   assertConfinedWorktreeDir(opts.worktreesRoot, opts.dir, opts.repo);
+  const marker = markerOf(opts.dir);
+  assertConfinedWorktreeDir(opts.worktreesRoot, marker);
   assertManagedBranch(opts.branch);
   assertSafeRemote(opts.remote);
   assertSafeRefName(opts.base, "base branch");
   if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
-
-  mkdirSync(opts.worktreesRoot, { recursive: true });
-  const url = await remoteUrl(opts.repo, opts.remote);
-  if (url) assertSafeRemoteUrl(url);
-  const env = gitAuthEnv(url, opts.auth);
+  if (ready(opts.dir)) return { fetched: false, note: null };
 
   let fetched = false;
   let note: string | null = null;
-  if (url) {
-    try {
-      await runGit(opts.repo, ["fetch", "--", opts.remote, opts.base], {
-        env,
-        timeoutMs: 30_000,
-        signal: opts.signal,
-        token: opts.auth?.token,
-      });
-      fetched = true;
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      note = `fetch ${opts.remote}/${opts.base} skipped: ${scrubToken(errorText(e), opts.auth?.token ?? "")}`;
+  if (!existsSync(path.join(opts.dir, ".git"))) {
+    mkdirSync(opts.worktreesRoot, { recursive: true });
+    const url = await remoteUrl(opts.repo, opts.remote);
+    if (url) assertSafeRemoteUrl(url);
+    const env = gitAuthEnv(url, opts.auth);
+    const token = opts.auth?.token;
+    rmSync(marker, { force: true });
+    if (existsSync(opts.dir)) {
+      rmSync(opts.dir, { recursive: true, force: true });
+      await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
     }
-  }
 
-  const startPoint = (await resolveBaseRef(opts.repo, opts.remote, opts.base)) ?? "HEAD";
-  await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, startPoint], {
-    env,
-    timeoutMs: 60_000,
-    signal: opts.signal,
-    token: opts.auth?.token,
-  });
+    if (url) {
+      try {
+        await runGit(opts.repo, ["fetch", "--", opts.remote, opts.base], {
+          env,
+          timeoutMs: 30_000,
+          signal: opts.signal,
+          token,
+        });
+        fetched = true;
+      } catch (e) {
+        if (isAbort(e)) throw e;
+        note = `fetch ${opts.remote}/${opts.base} skipped: ${scrubToken(errorText(e), token ?? "")}`;
+      }
+    }
+    const startPoint = (await resolveBaseRef(opts.repo, opts.remote, opts.base)) ?? "HEAD";
+    await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, startPoint], {
+      env,
+      signal: opts.signal,
+      token,
+    });
+  }
 
   if (opts.setup && opts.setup.length > 0) {
-    const prog = programIn(opts.dir, opts.setup[0]);
-    if (prog === null) {
-      throw new WorktreeError(`worktree setup not found: ${opts.setup[0]}`, false);
-    }
-    try {
-      const done = await exec(prog, opts.setup.slice(1), {
-        cwd: opts.dir,
-        env: setupEnv(),
-        ms: (opts.setupTimeoutS ?? 300) * 1000,
-        signal: opts.signal,
-      });
-      if (done.code !== 0) {
-        const tail = done.output.trim().slice(-500);
-        throw new WorktreeError(
-          `worktree setup failed (exit ${done.code})${tail ? `: ${tail}` : ""}`,
-          false,
-        );
-      }
-    } catch (e) {
-      if (isAbort(e) || e instanceof WorktreeError) throw e;
-      throw new WorktreeError(`worktree setup failed: ${errorText(e)}`, false);
-    }
+    await runSetup(opts.dir, opts.setup, opts.setupTimeoutS ?? 300, opts.signal);
   }
-
+  writeFileSync(marker, "");
   return { fetched, note };
 }
 
@@ -364,20 +406,13 @@ export async function hasChanges(opts: {
   assertConfinedWorktreeDir(opts.worktreesRoot, opts.dir);
   assertSafeRemote(opts.remote);
   assertSafeRefName(opts.base, "base branch");
-
-  const statusBuf = await git(["status", "--porcelain"], opts.dir);
-  if (statusBuf !== null && statusBuf.toString("utf-8").trim() !== "") return true;
-
-  const baseRef = await resolveBaseRef(opts.dir, opts.remote, opts.base);
-  if (!baseRef) return false;
-  const countBuf = await git(["rev-list", "--count", `${baseRef}..HEAD`], opts.dir);
-  const ahead = countBuf ? Number(countBuf.toString("utf-8").trim()) : 0;
-  return Number.isFinite(ahead) && ahead > 0;
+  return (await isDirty(opts.dir)) || (await isAhead(opts.dir, opts.remote, opts.base));
 }
 
 /**
  * Stage, commit (when dirty), verify at least one commit ahead of base, and push `branch` to `remote`.
- * Strictly confined to `opts.worktreesRoot` and `luxebots/*` branches; disables git hooks and fsmonitor.
+ * Strictly confined to `opts.worktreesRoot` and `luxebots/*` branches. `message` may hold a
+ * subject, a blank line and a body.
  */
 export async function commitAndPush(opts: {
   worktreesRoot: string;
@@ -397,14 +432,11 @@ export async function commitAndPush(opts: {
   const token = opts.auth?.token ?? "";
   await runGit(opts.dir, ["add", "-A"], { signal: opts.signal, token });
 
-  const statusBuf = await git(["status", "--porcelain"], opts.dir);
-  const dirty = statusBuf !== null && statusBuf.toString("utf-8").trim() !== "";
   let committed = false;
-
-  if (dirty) {
+  if (await isDirty(opts.dir)) {
     const commitArgs: string[] = [];
-    const name = await git(["config", "user.name"], opts.dir);
-    const email = await git(["config", "user.email"], opts.dir);
+    const name = await query(["config", "user.name"], opts.dir);
+    const email = await query(["config", "user.email"], opts.dir);
     if (!name || name.toString("utf-8").trim() === "") {
       commitArgs.push("-c", "user.name=luxebots");
     }
@@ -414,44 +446,31 @@ export async function commitAndPush(opts: {
     commitArgs.push("commit", "--no-verify", "-m", opts.message);
     await runGit(opts.dir, commitArgs, { signal: opts.signal, token });
     committed = true;
-  } else {
-    const baseRef = await resolveBaseRef(opts.dir, opts.remote, opts.base);
-    if (baseRef) {
-      const countBuf = await git(["rev-list", "--count", `${baseRef}..HEAD`], opts.dir);
-      const ahead = countBuf ? Number(countBuf.toString("utf-8").trim()) : 0;
-      if (!Number.isFinite(ahead) || ahead <= 0) {
-        throw new WorktreeError("no changes to ship in a merge/pull request", false);
-      }
-    } else {
-      throw new WorktreeError("no changes to ship in a merge/pull request", false);
-    }
+  } else if (!(await isAhead(opts.dir, opts.remote, opts.base))) {
+    throw new WorktreeError("no changes to ship in a merge/pull request");
   }
 
-  const headBuf = await git(["rev-parse", "HEAD"], opts.dir);
+  const headBuf = await query(["rev-parse", "HEAD"], opts.dir);
   const commit = headBuf ? headBuf.toString("utf-8").trim() : "";
 
   const url = await remoteUrl(opts.dir, opts.remote);
-  if (!url) throw new WorktreeError(`git remote '${opts.remote}' is not configured`, false);
+  if (!url) throw new WorktreeError(`git remote '${opts.remote}' is not configured`);
   assertSafeRemoteUrl(url);
   const env = gitAuthEnv(url, opts.auth);
 
   await runGit(
     opts.dir,
     ["push", "--no-verify", "-u", "--", opts.remote, `HEAD:refs/heads/${opts.branch}`],
-    {
-      env,
-      timeoutMs: 60_000,
-      signal: opts.signal,
-      token,
-    },
+    { env, signal: opts.signal, token },
   );
 
   return { commit, committed };
 }
 
 /**
- * Remove a feature's worktree directory (strictly inside `worktreesRoot`), prune git metadata,
- * and delete its local `luxebots/*` branch. Refuses paths outside `worktreesRoot` or unmanaged branches.
+ * Remove a feature's worktree directory and its ready marker (both strictly inside
+ * `worktreesRoot`), prune git metadata, and delete its local `luxebots/*` branch. Refuses
+ * paths outside `worktreesRoot` or unmanaged branches.
  */
 export async function removeWorktree(
   repo: string,
@@ -460,10 +479,13 @@ export async function removeWorktree(
   branch?: string | null,
 ): Promise<void> {
   assertConfinedWorktreeDir(worktreesRoot, dir, repo);
+  const marker = markerOf(dir);
+  assertConfinedWorktreeDir(worktreesRoot, marker);
   if (branch) assertManagedBranch(branch);
 
+  rmSync(marker, { force: true });
   if (isDir(dir)) {
-    await git([...SAFE_GIT_FLAGS, "worktree", "remove", "--force", "--", dir], repo);
+    await query(["worktree", "remove", "--force", "--", dir], repo);
     if (isDir(dir) && !lstatSync(dir).isSymbolicLink()) {
       assertConfinedWorktreeDir(worktreesRoot, dir, repo);
       try {
@@ -473,8 +495,6 @@ export async function removeWorktree(
       }
     }
   }
-  await git([...SAFE_GIT_FLAGS, "worktree", "prune"], repo);
-  if (branch) {
-    await git([...SAFE_GIT_FLAGS, "branch", "-D", "--", branch], repo);
-  }
+  await query(["worktree", "prune"], repo);
+  if (branch) await query(["branch", "-D", "--", branch], repo);
 }

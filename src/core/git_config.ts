@@ -1,31 +1,31 @@
 /**
- * Persistent Git hosting configuration stored at `<home>/git.json` (`0o600`):
- * connected GitLab/GitHub host URLs + personal access tokens (verified before save),
- * global on/off toggle, polling interval, remote resolution, and redacted status view.
+ * The git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address,
+ * token and account, whether shipping is on, and how often merges are looked for. A token is
+ * checked against its host before it is saved, and nothing here shows it again (`status`): it
+ * leaves only as what a push signs in with (`resolve`).
  */
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   type GitHost,
-  GitHubHost,
-  GitLabHost,
+  type Hosts,
+  PROVIDER_NAMES,
+  PROVIDERS,
+  type PushAuth,
   parseRemote,
   type RemoteRef,
+  realHosts,
+  scrubToken,
 } from "../integrations/git_host.ts";
 import { isFile, readJson, ValueError } from "../std/compat.ts";
 import type { GitHostStatus, GitProvider, GitRemoteView, GitStatus } from "./wire.ts";
 
-const DEFAULT_URLS: Record<GitProvider, string> = {
-  gitlab: "https://gitlab.com",
-  github: "https://github.com",
-};
-const PROVIDERS: readonly GitProvider[] = ["gitlab", "github"];
 const MIN_POLL_S = 10;
 const MAX_POLL_S = 3600;
 const DEFAULT_POLL_S = 30;
 
-export interface SavedHost {
+interface SavedHost {
   readonly url: string;
   readonly token: string;
   readonly user: string;
@@ -38,8 +38,17 @@ interface StoredFile {
   hosts: Partial<Record<GitProvider, SavedHost>>;
 }
 
+/** A repo's remote on a connected host: the project, its requests, and what a push there needs. */
+export interface Resolved {
+  readonly ref: RemoteRef;
+  readonly host: GitHost;
+  readonly auth: PushAuth;
+  /** `text` without the host's token, for anything a human will read */
+  scrub(text: string): string;
+}
+
 function normalizeUrl(provider: GitProvider, raw?: string): string {
-  const value = (raw ?? DEFAULT_URLS[provider]).trim();
+  const value = (raw ?? PROVIDERS[provider].url).trim();
   if (!/^https?:\/\//i.test(value)) {
     throw new ValueError(`${provider} url must start with http:// or https://`);
   }
@@ -72,20 +81,13 @@ function sameOrigin(a: string, b: string): boolean {
 
 export class GitConfig {
   private readonly file: string;
-  private readonly fetchFn: typeof fetch;
-  private readonly hostFactory?: (ref: RemoteRef, token: string) => GitHost;
+  private readonly hosts: Hosts;
   private data: StoredFile;
 
-  constructor(
-    file: string,
-    opts: {
-      fetchFn?: typeof fetch;
-      hostFactory?: (ref: RemoteRef, token: string) => GitHost;
-    } = {},
-  ) {
+  /** `hosts`: where a token's account and a project's requests are reached; default the real hosts over `fetchFn`. */
+  constructor(file: string, opts: { fetchFn?: typeof fetch; hosts?: Hosts } = {}) {
     this.file = file;
-    this.fetchFn = opts.fetchFn ?? fetch;
-    this.hostFactory = opts.hostFactory;
+    this.hosts = opts.hosts ?? realHosts(opts.fetchFn);
     this.data = this.load();
   }
 
@@ -109,7 +111,7 @@ export class GitConfig {
     const hosts: Partial<Record<GitProvider, SavedHost>> = {};
     if (typeof obj.hosts === "object" && obj.hosts !== null && !Array.isArray(obj.hosts)) {
       const h = obj.hosts as Record<string, unknown>;
-      for (const provider of PROVIDERS) {
+      for (const provider of PROVIDER_NAMES) {
         const entry = h[provider];
         if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
         const e = entry as Record<string, unknown>;
@@ -126,36 +128,33 @@ export class GitConfig {
     return { on, poll_interval_s: poll, hosts };
   }
 
+  /** Written beside the file, then moved over it: a reader never finds half a file. */
   private save(): void {
-    const dir = path.dirname(this.file);
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, {
       encoding: "utf-8",
       mode: 0o600,
     });
-    if (process.platform !== "win32") {
-      try {
-        chmodSync(tmp, 0o600);
-      } catch {
-        // ignore chmod failures on mounted filesystems
-      }
-    }
     renameSync(tmp, this.file);
   }
 
-  private makeHost(ref: RemoteRef, token: string): GitHost {
-    if (this.hostFactory) return this.hostFactory(ref, token);
-    return ref.provider === "gitlab"
-      ? new GitLabHost(ref.baseUrl, ref.projectPath, token, this.fetchFn)
-      : new GitHubHost(ref.baseUrl, ref.projectPath, token, this.fetchFn);
+  /** The connected hosts' addresses: what a remote URL is matched against first. */
+  private urls(): Partial<Record<GitProvider, string>> {
+    const out: Partial<Record<GitProvider, string>> = {};
+    for (const provider of PROVIDER_NAMES) {
+      const saved = this.data.hosts[provider];
+      if (saved) out[provider] = saved.url;
+    }
+    return out;
   }
 
-  on(): boolean {
+  /** Whether a new feature gets a worktree and a request to merge (`/git on|off`). */
+  hostingOn(): boolean {
     return this.data.on;
   }
 
-  setOn(on: boolean): void {
+  setHostingOn(on: boolean): void {
     this.data.on = on;
     this.save();
   }
@@ -174,19 +173,7 @@ export class GitConfig {
     this.save();
   }
 
-  configuredUrls(): Partial<Record<GitProvider, string>> {
-    const out: Partial<Record<GitProvider, string>> = {};
-    for (const provider of PROVIDERS) {
-      const saved = this.data.hosts[provider];
-      if (saved) out[provider] = saved.url;
-    }
-    return out;
-  }
-
-  get(provider: GitProvider): SavedHost | null {
-    return this.data.hosts[provider] ?? null;
-  }
-
+  /** Keep `token` for the host at `url` (default: the public one), once the host says whose it is. */
   async connect(
     provider: GitProvider,
     token: string,
@@ -197,15 +184,8 @@ export class GitConfig {
       throw new ValueError("token must be a non-empty string without whitespace");
     }
     const cleanUrl = normalizeUrl(provider, url);
-    const ref: RemoteRef = { provider, baseUrl: cleanUrl, projectPath: "_/_" };
-    const host = this.makeHost(ref, cleanToken);
-    const { user } = await host.verify();
-    this.data.hosts[provider] = {
-      url: cleanUrl,
-      token: cleanToken,
-      user,
-      error: "",
-    };
+    const user = await this.hosts.account(provider, cleanUrl, cleanToken);
+    this.data.hosts[provider] = { url: cleanUrl, token: cleanToken, user, error: "" };
     this.save();
     return { user, url: cleanUrl };
   }
@@ -217,6 +197,7 @@ export class GitConfig {
     return true;
   }
 
+  /** The host's last failure, for its card (`""`: it works). */
   setError(provider: GitProvider, error: string): void {
     const cur = this.data.hosts[provider];
     if (!cur || cur.error === error) return;
@@ -224,19 +205,25 @@ export class GitConfig {
     this.save();
   }
 
-  /** Match `remoteUrl` to a connected Git host. Returns null if unrecognized or not connected. */
-  resolve(remoteUrl: string): { ref: RemoteRef; host: GitHost; token: string } | null {
-    const ref = parseRemote(remoteUrl, this.configuredUrls());
+  /** `remoteUrl` as a project of a connected host; null when it is none, or its host is not connected. */
+  resolve(remoteUrl: string): Resolved | null {
+    const ref = parseRemote(remoteUrl, this.urls());
     if (!ref) return null;
     const saved = this.data.hosts[ref.provider];
     if (!saved) return null;
     if (!sameOrigin(saved.url, ref.baseUrl)) return null;
-    return { ref, host: this.makeHost(ref, saved.token), token: saved.token };
+    const { token } = saved;
+    return {
+      ref,
+      host: this.hosts.host(ref, token),
+      auth: { provider: ref.provider, baseUrl: ref.baseUrl, token },
+      scrub: (text) => scrubToken(text, token),
+    };
   }
 
-  /** Redacted view for GET /api/git (ordered gitlab, github; never includes tokens). */
+  /** What `GET /api/git` and `/git` show: every host in order, and the repo's remote; no token. */
   status(remoteUrl?: string | null): GitStatus {
-    const parsed = remoteUrl ? parseRemote(remoteUrl, this.configuredUrls()) : null;
+    const parsed = remoteUrl ? parseRemote(remoteUrl, this.urls()) : null;
     const remote: GitRemoteView | null = parsed
       ? {
           provider: parsed.provider,
@@ -244,11 +231,11 @@ export class GitConfig {
           project_path: parsed.projectPath,
         }
       : null;
-    const hosts: GitHostStatus[] = PROVIDERS.map((provider) => {
+    const hosts: GitHostStatus[] = PROVIDER_NAMES.map((provider) => {
       const saved = this.data.hosts[provider];
       return {
         provider,
-        url: saved?.url ?? DEFAULT_URLS[provider],
+        url: saved?.url ?? PROVIDERS[provider].url,
         connected: saved !== undefined,
         user: saved?.user ?? "",
         error: saved?.error ?? "",

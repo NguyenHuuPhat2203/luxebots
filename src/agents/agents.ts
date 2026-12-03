@@ -155,6 +155,8 @@ export interface AgentOptions {
   seat?: string | null;
   /** its reads stay inside the task's cwd (`BrainRequest.read_root`); default: the kit's `confined`. A feature's git worktree sets it. */
   confined?: boolean;
+  /** shell commands refused on top of the sandbox's own and the kit's (Claude Code deny rules) */
+  denied?: readonly string[];
   /** see `BrainRequest.web` */
   web?: BrainRequest["web"];
   /** how long its conversation stays cached (`BrainRequest`) */
@@ -304,7 +306,7 @@ export abstract class Agent<T> {
     this.functions = gear.functions;
     this.subagents = gear.subagents;
     this.note = gear.note;
-    this.denied = opts.kit?.denied ?? [];
+    this.denied = [...(opts.kit?.denied ?? []), ...(opts.denied ?? [])];
     this.stranger = opts.kit?.confined ?? false;
     this.confined = opts.confined ?? this.stranger;
     this.web = opts.web ?? null;

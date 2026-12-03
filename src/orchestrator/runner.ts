@@ -38,6 +38,7 @@ import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
 import * as checks from "../repo/checks.ts";
 import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
+import { WORKTREE_DENIED } from "../repo/worktree.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import {
   errorText,
@@ -122,6 +123,8 @@ interface Brief {
   readonly kept: Undo | null;
   /** the agent has a session to resume */
   readonly resumed: boolean;
+  /** it works in a checkout of the feature's own (see `Place`) */
+  readonly own: boolean;
 }
 
 /** One agent run: what it returned, the screenshots it took (null: no browser was lent), the agent, when it began (epoch seconds). */
@@ -148,6 +151,25 @@ export function inAppInstruction(instruction: string, f: Feature): string {
 
 /** `sleep` of the retry back-off and the quota wait; a test passes one that does not wait. */
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
+
+/**
+ * Where a feature's agent works. `state`: the project folder its undo is kept under. `own`:
+ * `cwd` is a checkout of the feature's own (a git worktree), not the repo: its agents use
+ * Claude Code's own tools only, stay inside it, and may not move it with git.
+ */
+export interface Place {
+  readonly cwd: string;
+  readonly state: string;
+  readonly own: boolean;
+}
+
+/** Why `file` may not be written from a checkout of a feature's own at `root`, or null: it is outside it, or one of git's files. */
+function outside(root: string, file: string): string | null {
+  const rel = relativeTo(root, resolveReal(path.resolve(root, file)));
+  return rel === null || rel === ".git" || rel.startsWith(".git/")
+    ? `${file} is outside this feature's worktree: writes must stay inside the worktree.`
+    : null;
+}
 
 /**
  * How one run of the repo's checks goes: `report` hears of each check as a job; `holder` is the
@@ -189,10 +211,8 @@ export interface RunnerDeps {
   sleep?: Sleep;
   /** chat -> the tools its editor lends, or null; default: no editor lends any */
   editorKit?: (chat: string) => Toolkit | null;
-  /** Resolve working directory for a feature's agent run (worktree when feature uses git shipping). */
-  cwdOf?: (feature_id: string, role: Role, signal?: AbortSignal) => Promise<string>;
-  /** Resolve projectDir root for Undo storage (main repo's projectDir even when running in a worktree). */
-  undoRootOf?: (feature_id: string, role: Role) => string;
+  /** where an agent of the feature works, made ready first; default: the role's repo */
+  place?: (feature_id: string, role: Role, signal?: AbortSignal) => Promise<Place>;
 }
 
 export class AgentRunner {
@@ -214,8 +234,7 @@ export class AgentRunner {
   private readonly sleep: Sleep;
   /** chat -> the tools its editor lends: a feature started from an editor chat runs its agents with them */
   private readonly editorKit: NonNullable<RunnerDeps["editorKit"]>;
-  private readonly cwdOf: NonNullable<RunnerDeps["cwdOf"]>;
-  private readonly undoRootOf: NonNullable<RunnerDeps["undoRootOf"]>;
+  private readonly place: NonNullable<RunnerDeps["place"]>;
   /** last RateLimitEvent seen, any agent */
   private limit: RateLimit | null = null;
   /** one run of the repo's checks at a time */
@@ -241,9 +260,12 @@ export class AgentRunner {
     this.onTrace = deps.onTrace;
     this.sleep = deps.sleep ?? realSleep;
     this.editorKit = deps.editorKit ?? (() => null);
-    this.cwdOf = deps.cwdOf ?? (async (_fid, role) => this.repos[role] ?? process.cwd());
-    this.undoRootOf =
-      deps.undoRootOf ?? ((_fid, role) => projectDir(this.repos[role] ?? process.cwd()));
+    this.place =
+      deps.place ??
+      (async (_fid, role) => {
+        const cwd = this.repos[role] ?? process.cwd();
+        return { cwd, state: projectDir(cwd), own: false };
+      });
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
@@ -292,9 +314,9 @@ export class AgentRunner {
       if (ev.kind === "rate_limit") this.limit = ev.input;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
-    let cwd: string;
+    let place: Place;
     try {
-      cwd = await this.cwdOf(feature_id, role, signal);
+      place = await this.place(feature_id, role, signal);
     } catch (e) {
       if (isAbort(e)) throw e;
       return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason: errorText(e) });
@@ -305,9 +327,9 @@ export class AgentRunner {
       const plan = this.feature(feature_id).plan;
       const declared = plan?.tasks.find((t) => t.id === task_id)?.files ?? [];
       const say = (text: string) => this.notify(feature_id, text);
-      await this.conductor.admit(holder, declared, cwd, signal, say);
+      await this.conductor.admit(holder, declared, place.cwd, signal, say);
     }
-    let brief = await this.brief(feature_id, action, cwd);
+    let brief = await this.brief(feature_id, action, place);
     const backoff = this.limits.retry_backoff_s;
     for (let attempt = 0; ; attempt++) {
       const delay: number | undefined = backoff[attempt];
@@ -389,12 +411,12 @@ export class AgentRunner {
     role: Role,
     feature_id: string,
     task_id: string | null,
-    extra: Pick<AgentOptions, "functions" | "beforeWrite"> = {},
+    extra: Pick<AgentOptions, "functions" | "beforeWrite"> & { own: boolean },
   ): Agent<FlowOutput> {
     const [name, prompt] = this.roster.persona(role);
-    // Features isolated in a git worktree always use built-in tools confined to the worktree (never editorKit).
-    const isolated = this.feature(feature_id).git !== null;
-    const chat = isolated ? null : this.links.editor(feature_id);
+    // In a checkout of the feature's own an editor's tools would write the repo it has open instead.
+    const { own } = extra;
+    const chat = own ? null : this.links.editor(feature_id);
     const kit = chat ? this.editorKit(chat) : null;
     const who = new Who(role, {
       feature: feature_id,
@@ -409,7 +431,8 @@ export class AgentRunner {
       name,
       prompt,
       kit,
-      confined: isolated || undefined,
+      confined: own || undefined,
+      denied: own ? WORKTREE_DENIED : undefined,
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],
@@ -439,38 +462,30 @@ export class AgentRunner {
     signal: AbortSignal,
   ): Promise<Ran> {
     const { role, task_id } = action;
-    const { task, kept } = brief;
+    const { task, kept, own } = brief;
     const start = Date.now() / 1000;
     const stage = this.stage(role, task.cwd);
     if (stage !== null && this.shots !== null) {
-      const app = { feature_id, role, task_id, stage, shots: this.shots };
+      const app = { feature_id, role, task_id, stage, shots: this.shots, own };
       const ran = await this.inApp(app, task, trace, signal);
       if (ran !== null) return { ...ran, start };
     }
-    // A write is the task's from then on, kept as it was for an undo; one another job holds is refused.
-    // For git worktree features, also confine every write strictly inside the worktree (never main repo or .git).
+    // A write is the task's from then on, kept as it was for an undo; one another job holds is
+    // refused, and so is one that leaves the feature's own checkout.
     const holder = this.holderOf(feature_id, action);
-    const isolated = this.feature(feature_id).git !== null;
-    const worktreeRoot = isolated ? resolveReal(task.cwd) : null;
+    const root = own ? resolveReal(task.cwd) : null;
+    const held = kept && holder ? { kept, holder } : null;
     const keep =
-      (kept && holder) || worktreeRoot !== null
+      held || root !== null
         ? (file: string): string | null => {
-            if (worktreeRoot !== null) {
-              const target = resolveReal(path.resolve(worktreeRoot, file));
-              const rel = relativeTo(worktreeRoot, target);
-              if (rel === null || rel === ".git" || rel.startsWith(".git/")) {
-                return `${file} is outside this feature's worktree: writes must stay inside the worktree.`;
-              }
-            }
-            if (kept && holder) {
-              const refused = this.conductor.refuse(holder, file, task.cwd);
-              if (refused === null) kept.keep(file);
-              return refused;
-            }
-            return null;
+            const out = root === null ? null : outside(root, file);
+            if (out !== null || held === null) return out;
+            const refused = this.conductor.refuse(held.holder, file, task.cwd);
+            if (refused === null) held.kept.keep(file);
+            return refused;
           }
         : null;
-    const a = this.build(role, feature_id, task_id, { beforeWrite: keep });
+    const a = this.build(role, feature_id, task_id, { beforeWrite: keep, own });
     return { ...(await a.run(task, trace, signal)), shots: null, agent: a, start };
   }
 
@@ -485,6 +500,7 @@ export class AgentRunner {
       task_id: string | null;
       stage: checks.Staging;
       shots: string;
+      own: boolean;
     },
     task: AgentTask,
     trace: (ev: TraceEvent) => void,
@@ -498,7 +514,10 @@ export class AgentRunner {
     const browsing = async (): Promise<Omit<Ran, "start">> => {
       const browser = await Browser.open(stage.url, path.join(app.shots, feature_id));
       try {
-        const a = this.build(role, feature_id, task_id, { functions: browser.tools() });
+        const a = this.build(role, feature_id, task_id, {
+          functions: browser.tools(),
+          own: app.own,
+        });
         return { ...(await a.run(asked, trace, signal)), shots: browser.shots, agent: a };
       } finally {
         await browser.stop();
@@ -543,15 +562,12 @@ export class AgentRunner {
    * a coder's task keeps each file it writes as it was before, until the change is decided
    * (a Reject puts them back before the rework starts). `resumed`: it has a session.
    */
-  private async brief(feature_id: string, action: RunAgent, cwd: string): Promise<Brief> {
+  private async brief(feature_id: string, action: RunAgent, place: Place): Promise<Brief> {
     const { role, instruction, task_id, undo } = action;
-    let task = this.task(feature_id, instruction, role, cwd);
+    let task = this.task(feature_id, instruction, role, place.cwd);
     let kept: Undo | null = null;
     if (CODER_ROLES.has(role) && task_id && !this.remote) {
-      kept = new Undo(
-        path.join(this.undoRootOf(feature_id, role), "undo", feature_id, task_id),
-        task.cwd,
-      );
+      kept = new Undo(path.join(place.state, "undo", feature_id, task_id), task.cwd);
       if (undo) {
         const told = await this.putBack(feature_id, task_id, kept);
         task = { ...task, instruction: task.instruction + told };
@@ -566,7 +582,7 @@ export class AgentRunner {
     }
     const block = this.recalled(feature_id, action, resumed);
     if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
-    return { task, kept, resumed };
+    return { task, kept, resumed, own: place.own };
   }
 
   /** What the memory tells a run before it starts (`AgentMemory.briefFiles` and `briefRequest`); "" when nothing. */

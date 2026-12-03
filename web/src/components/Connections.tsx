@@ -466,17 +466,10 @@ function InboxCard(p: { fetchInbox: () => void }) {
   );
 }
 
-const GIT_LABELS: Record<GitProvider, { name: string; defaultUrl: string; tokenHint: string }> = {
-  gitlab: {
-    name: "GitLab",
-    defaultUrl: "https://gitlab.com",
-    tokenHint: "Personal access token (api scope)",
-  },
-  github: {
-    name: "GitHub",
-    defaultUrl: "https://github.com",
-    tokenHint: "Personal access token (repo scope)",
-  },
+/** `primary`: the host whose Connect button is the card's main action. */
+const GIT_LABELS: Record<GitProvider, { name: string; tokenHint: string; primary: boolean }> = {
+  gitlab: { name: "GitLab", tokenHint: "Personal access token (api scope)", primary: true },
+  github: { name: "GitHub", tokenHint: "Personal access token (repo scope)", primary: false },
 };
 
 function GitHostForm(p: {
@@ -514,16 +507,12 @@ function GitHostForm(p: {
       <input
         type="text"
         autoComplete="off"
-        placeholder={`${info.defaultUrl} (optional)`}
+        placeholder={`${p.host.url} (optional)`}
         aria-label={`${info.name} URL`}
         value={url}
         onChange={(e) => setUrl(e.target.value)}
       />
-      <button
-        className={p.host.provider === "gitlab" ? "primary" : undefined}
-        type="submit"
-        disabled={p.busy}
-      >
+      <button className={info.primary ? "primary" : undefined} type="submit" disabled={p.busy}>
         {p.submit}
       </button>
     </form>

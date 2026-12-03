@@ -22,7 +22,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
-- `git_config.ts`: `<home>/git.json` credentials (`0o600`), remote resolution, and redacted status for GitLab/GitHub MR/PR shipping.
+- `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address, token and account, whether shipping is on, how often merges are looked for; a token is checked against its host before it is saved and nothing shows it again.
 - `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
 
 `repo/`: what the harness reads of, runs in and keeps of the repo it works in.
@@ -34,7 +34,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
 - `trust.ts`: whether its human trusts a repo (`/trust`), kept in the project's state and never in the repo: until then its CLAUDE.md, `.claude/` and checks are left out and what executes waits for a human; the checks file is pinned by its hash.
 - `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
-- `worktree.ts`: per-feature git worktree lifecycle (branch naming, creation + optional `[git] setup`, idempotent commit & token-safe HTTPS push via `GIT_CONFIG_*` env, cleanup).
+- `worktree.ts`: the git worktree a feature works in, from its creation inside a sandbox folder (and its `[git] setup`, run again when it never finished) to the commit and push that ships it; the host's token travels in the environment only, and every git call turns off hooks, fsmonitor and the `ext::` transport.
 
 `brains/`: the model providers.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
@@ -68,9 +68,9 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
-- `git_host.ts`: `GitHost` Strategy adapters (`GitLabHost`, `GitHubHost`, `FakeGitHost`), `parseRemote`, `GitHostError`, and token redaction (`scrubToken`).
+- `git_host.ts`: GitLab and GitHub as the place a pushed branch becomes a request to merge: what differs between the two (`PROVIDERS`), a remote URL read as a project of one of them (`parseRemote`), the account behind a token and the requests of one project (`Hosts`, `GitHost`; `FakeGitHost` for tests); no token leaves in an error (`scrubToken`).
 
-`orchestrator/`: the gated flow only, one package: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `conductor.ts` the project's conductor (which job holds which file until its change is decided, a plan task waiting its turn, a refused write, red checks while another job is mid-edit run again), `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
+`orchestrator/`: the gated flow only, one package: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `ship.ts` a feature's git side (`Shipping`: its worktree, the push and the request to merge after the done gate, the look for the merge) returning its events, `conductor.ts` the project's conductor (which job holds which file until its change is decided, a plan task waiting its turn, a refused write, red checks while another job is mid-edit run again), `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
 
 `chat/`: a chat and its developer's turn.
 - `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department; a handle per running turn of a chat (`stop`, `running`, `onTurn`).
