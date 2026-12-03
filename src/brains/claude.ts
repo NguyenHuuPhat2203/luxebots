@@ -323,9 +323,14 @@ export class ClaudeBrain extends Brain {
       skills,
       // Agents never commit: Claude Code's commit/PR instructions and git snapshot out.
       // Their auto memory goes to the project's state folder, where the human reads it.
-      settings: cc
-        ? { includeGitInstructions: false, autoMemoryDirectory: memoryDir(request.cwd) }
-        : undefined,
+      // The login's claude.ai connectors (its meetings, docs, stores) never reach an agent: it
+      // has only the tools it is given, and a guest in a chat app is a stranger.
+      settings: {
+        disableClaudeAiConnectors: true,
+        ...(cc
+          ? { includeGitInstructions: false, autoMemoryDirectory: memoryDir(request.cwd) }
+          : {}),
+      },
       disallowedTools: [...request.sandbox.denied_commands, ...this.denied],
       sandbox: this.sandbox
         ? {

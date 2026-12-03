@@ -610,6 +610,7 @@ test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
   assert.equal(o.hooks?.Stop?.[0]?.timeout, 3600);
   assert.equal(o.includePartialMessages, false);
   assert.deepEqual(o.settingSources, ["project"]);
+  assert.equal(typeof o.settings === "object" && o.settings.disableClaudeAiConnectors, true);
   assert.ok(o.disallowedTools?.includes("Bash") && o.disallowedTools.includes("Write"));
   assert.ok(o.disallowedTools?.includes("WebFetch") && !o.disallowedTools.includes("WebSearch")); // a page is fetched from the server
   assert.deepEqual(o.sandbox?.network?.allowedDomains, ["example.com"]);
@@ -619,7 +620,7 @@ test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
   assert.equal(plain.systemPrompt, "be brief");
   assert.deepEqual(plain.settingSources, []);
   assert.equal(plain.hooks, undefined);
-  assert.equal(plain.settings, undefined);
+  assert.deepEqual(plain.settings, { disableClaudeAiConnectors: true }); // the login's claude.ai connectors stay off
   assert.equal(plain.includePartialMessages, true);
   assert.deepEqual(plain.mcpServers, {});
 });
