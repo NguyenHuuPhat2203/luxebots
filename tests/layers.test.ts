@@ -15,6 +15,7 @@ const LAYERS: Set<string>[] = [
     "integrations/telegram",
     "integrations/discord",
     "integrations/slack_bot",
+    "integrations/git_host",
     "std/toml",
     "std/proc",
     "core/flow",
@@ -31,6 +32,8 @@ const LAYERS: Set<string>[] = [
     "brains/auth",
     "repo/shadow",
     "repo/cochange",
+    "repo/worktree",
+    "core/git_config",
   ]),
   new Set([
     "brains/brain",

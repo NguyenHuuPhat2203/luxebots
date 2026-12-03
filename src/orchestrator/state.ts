@@ -30,6 +30,7 @@ import {
   Verify,
 } from "../core/domain.ts";
 import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
+import type { FeaturePR, GitProvider } from "../core/wire.ts";
 import { errorText, fixed, type Json, ValueError } from "../std/compat.ts";
 import {
   blocks,
@@ -54,6 +55,9 @@ export const State = {
   SECURITY: "security",
   BUGS_GATE: "bugs_gate", // gate 4
   DONE_GATE: "done_gate", // gate 5
+  SHIPPING: "shipping",
+  SHIP_FAILED: "ship_failed",
+  WAITING_MERGE: "waiting_merge",
   DEPLOYING: "deploying",
   DEPLOYED: "deployed",
   /** something went wrong: an agent failed, the cost limit, a log that cannot be replayed */
@@ -83,6 +87,11 @@ export const EventKind = {
   APPROVED: "approved", // {gate, task_id?}
   REJECTED: "rejected", // {gate, task_id?, reason}
   STAGING_READY: "staging_ready",
+  PR_OPENED: "pr_opened",
+  PR_MERGED: "pr_merged",
+  PR_CLOSED: "pr_closed",
+  PR_FAILED: "pr_failed",
+  PR_RETRY: "pr_retry",
   DEPLOYED: "deployed",
 } as const;
 export type EventKind = (typeof EventKind)[keyof typeof EventKind];
@@ -105,8 +114,20 @@ export type Payloads = {
   approved: Answered & { gate: Gate };
   rejected: Answered & { gate: Gate };
   staging_ready: Record<string, never>;
+  pr_opened: { provider: GitProvider; number: number; url: string; branch: string; base: string };
+  pr_merged: { merged_by: string | null; merged_at: string | null; merge_commit: string | null };
+  pr_closed: { reason?: string };
+  pr_failed: { reason: string };
+  pr_retry: Record<string, never>;
   deployed: Record<string, never>;
 };
+
+/** Git worktree & branch settings snapshotted into a feature's REQUESTED event. */
+export interface FeatureGit {
+  readonly branch: string;
+  readonly base: string;
+  readonly remote: string;
+}
 
 /** An event of `kind` (a kind with an empty payload needs none). */
 export function newEvent<K extends EventKind>(
@@ -124,6 +145,8 @@ type Requested = {
   effort?: Effort | null;
   /** the repo's flow, as it read when the feature started */
   flow?: { name: string; steps: string[]; gates: unknown[] };
+  /** git worktree & PR shipping parameters snapshotted at feature start */
+  git?: FeatureGit;
 };
 type Finished = {
   role: Role;
@@ -186,6 +209,10 @@ export class BringUpStaging {
   readonly kind = "staging";
 }
 
+export class ShipPR {
+  readonly kind = "ship_pr";
+}
+
 /**
  * The place where a deploy would run. Nothing does: deploying is the human's act, so the
  * service answers `DEPLOYED` at once and the feature is marked done.
@@ -203,7 +230,7 @@ export class Notify {
 }
 
 /** What the service does next: switch on `kind`. */
-export type Action = RunAgent | AskHuman | BringUpStaging | Deploy | Notify;
+export type Action = RunAgent | AskHuman | BringUpStaging | ShipPR | Deploy | Notify;
 
 export interface Limits {
   readonly max_fix_rounds: number;
@@ -310,6 +337,8 @@ interface FeatureInit {
   steps?: ReadonlySet<string>;
   gates?: ReadonlySet<Gate>;
   runs?: Run[];
+  git?: FeatureGit | null;
+  pr?: FeaturePR | null;
 }
 
 export class Feature {
@@ -355,6 +384,10 @@ export class Feature {
   gates: ReadonlySet<Gate>;
   /** Every finished agent run, in order. */
   runs: Run[];
+  /** Snapshotted git worktree/branch configuration when git shipping is enabled, else null. */
+  git: FeatureGit | null;
+  /** Opened/merged/closed MR or PR associated with this feature, else null. */
+  pr: FeaturePR | null;
 
   constructor(id: string, init: FeatureInit = {}) {
     this.id = id;
@@ -384,6 +417,8 @@ export class Feature {
     this.steps = init.steps ?? new Set(STEPS);
     this.gates = init.gates ?? new Set<Gate>(GATES);
     this.runs = init.runs ?? [];
+    this.git = init.git ?? null;
+    this.pr = init.pr ?? null;
   }
 
   /**
@@ -553,6 +588,8 @@ export function inFlight(
     if (e.kind === EventKind.AGENT_FINISHED || e.kind === EventKind.AGENT_FAILED) {
       const p = payloadOf(e, e.kind);
       open.delete(agentKey(p.role, p.task_id));
+    } else if (e.kind === EventKind.PR_OPENED || e.kind === EventKind.PR_FAILED) {
+      open.delete(EventKind.PR_OPENED);
     } else {
       open.delete(e.kind);
     }
@@ -563,6 +600,9 @@ export function inFlight(
           break;
         case "staging":
           open.set(EventKind.STAGING_READY, a);
+          break;
+        case "ship_pr":
+          open.set(EventKind.PR_OPENED, a);
           break;
         case "deploy":
           open.set(EventKind.DEPLOYED, a);
@@ -637,6 +677,9 @@ function onRequested(f: Feature, e: Event): Action[] {
     f.flow = p.flow.name;
     f.steps = new Set<string>(p.flow.steps);
     f.gates = new Set(p.flow.gates.map(asGate));
+  }
+  if (p.git) {
+    f.git = { branch: p.git.branch, base: p.git.base, remote: p.git.remote };
   }
   if (!f.steps.has("spec")) {
     return startPlanning(f, `Plan this request (this flow writes no spec):\n${f.request}`);
@@ -980,8 +1023,75 @@ function onBugsRejected(f: Feature, e: Event): Action[] {
 }
 
 function onDoneApproved(f: Feature): Action[] {
+  if (f.git !== null) {
+    f.state = State.SHIPPING;
+    return [new ShipPR()];
+  }
   f.state = State.DEPLOYING;
   return [new Deploy()];
+}
+
+function onPrOpened(f: Feature, e: Event): Action[] {
+  const p = payloadOf(e, EventKind.PR_OPENED);
+  f.state = State.WAITING_MERGE;
+  f.halted = "";
+  f.pr = {
+    provider: p.provider,
+    number: p.number,
+    url: p.url,
+    state: "open",
+    branch: p.branch,
+    base: p.base,
+    merged_by: null,
+    merged_at: null,
+    merge_commit: null,
+  };
+  const label = p.provider === "gitlab" ? `MR !${p.number}` : `PR #${p.number}`;
+  return [new Notify(`Opened ${label} (${p.url}) — waiting for merge into ${p.base}`)];
+}
+
+function onPrFailed(f: Feature, e: Event): Action[] {
+  const p = payloadOf(e, EventKind.PR_FAILED);
+  f.state = State.SHIP_FAILED;
+  f.halted = p.reason;
+  return [new Notify(`PR shipping failed: ${p.reason} (run /git retry ${f.id} after fixing)`)];
+}
+
+function onPrRetry(f: Feature): Action[] {
+  f.state = State.SHIPPING;
+  f.halted = "";
+  return [new ShipPR()];
+}
+
+function onPrMerged(f: Feature, e: Event): Action[] {
+  const p = payloadOf(e, EventKind.PR_MERGED);
+  if (f.pr !== null) {
+    f.pr = {
+      ...f.pr,
+      state: "merged",
+      merged_by: p.merged_by,
+      merged_at: p.merged_at,
+      merge_commit: p.merge_commit,
+    };
+  }
+  f.state = State.DEPLOYING;
+  const label = f.pr
+    ? f.pr.provider === "gitlab"
+      ? `MR !${f.pr.number}`
+      : `PR #${f.pr.number}`
+    : "PR";
+  const who = p.merged_by ? ` by ${p.merged_by}` : "";
+  return [new Notify(`${label} merged${who} — proceeding to deploy`), new Deploy()];
+}
+
+function onPrClosed(f: Feature, e: Event): Action[] {
+  const p = payloadOf(e, EventKind.PR_CLOSED);
+  if (f.pr !== null) {
+    f.pr = { ...f.pr, state: "closed" };
+  }
+  f.state = State.DECLINED;
+  f.halted = p.reason || "MR/PR closed without merging";
+  return [new Notify(`DECLINED: ${f.halted}`)];
 }
 
 function onDeployed(f: Feature): Action[] {
@@ -1013,5 +1123,10 @@ const HANDLERS = new Map<string, Handler>([
   [`${State.BUGS_GATE}|${EventKind.REJECTED}`, onBugsRejected],
   [`${State.DONE_GATE}|${EventKind.APPROVED}`, onDoneApproved],
   [`${State.DONE_GATE}|${EventKind.REJECTED}`, onDoneRejected],
+  [`${State.SHIPPING}|${EventKind.PR_OPENED}`, onPrOpened],
+  [`${State.SHIPPING}|${EventKind.PR_FAILED}`, onPrFailed],
+  [`${State.SHIP_FAILED}|${EventKind.PR_RETRY}`, onPrRetry],
+  [`${State.WAITING_MERGE}|${EventKind.PR_MERGED}`, onPrMerged],
+  [`${State.WAITING_MERGE}|${EventKind.PR_CLOSED}`, onPrClosed],
   [`${State.DEPLOYING}|${EventKind.DEPLOYED}`, onDeployed],
 ]);

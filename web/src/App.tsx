@@ -189,6 +189,19 @@ export default function App(p: { status: StatusBody | null }) {
   // Slips: whatever waits on the human is pinned at the top of the chat (a feature's gate whichever chat is open, a
   // change or a tool call in its own chat); the bell lists them all. Features waiting at a gate still tell the composer.
   const waiting = useMemo(() => features.filter((f) => f.waiting), [features]);
+  const prFeatures = useMemo(
+    () =>
+      features.filter((f) => f.pr != null || f.state === "shipping" || f.state === "ship_failed"),
+    [features],
+  );
+  const retryPR = useCallback(
+    async (fid: string) => {
+      const r = await post<{ reply?: string }>("/api/git", { command: `/git retry ${fid}` });
+      if (!r.ok) notify(selected, r.error);
+      else if (r.body.reply) notify(selected, r.body.reply);
+    },
+    [notify, selected],
+  );
   useEffect(() => {
     document.title = slips.length ? `(${slips.length}) luxebots` : "luxebots";
   }, [slips.length]);
@@ -508,6 +521,8 @@ export default function App(p: { status: StatusBody | null }) {
       <Work
         waiting={slipsWaiting}
         onOpen={(n) => openSlip(n.id, n.chat)}
+        prs={prFeatures}
+        onRetryPR={(fid) => void retryPR(fid)}
         todos={progress}
         rows={rows}
         onJump={jumpTo}

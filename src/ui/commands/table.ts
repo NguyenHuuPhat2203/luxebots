@@ -65,6 +65,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "Outlook and Gmail inbox, summed up, a digest at 09:00 (in Slack too); ask the rest in the Inbox chat",
   ],
   [
+    "/git",
+    "[gitlab|github <token> [url] | disconnect <provider> | on | off | interval <seconds> | poll | retry <fid>]",
+    "GitLab/GitHub MR/PR shipping and merge polling",
+  ],
+  [
     "/routine",
     "[add <when> [model] <what> | cleanup <when> [model] | report <when> [model] [how to write it]" +
       " | news <when> [model] <topic> | memory <when> [model] | slack <id> <webhook url>|off" +
@@ -140,6 +145,12 @@ export function secretRefusal(said: string, via: Via): string | null {
   }
   if (said.includes("GOCSPX-") || (word === "/inbox" && sub === "gmail")) {
     return "Google client secrets go in the web UI (Settings › Connections)";
+  }
+  if (
+    ["glpat-", "ghp_", "github_pat_"].some((t) => said.includes(t)) ||
+    (word === "/git" && (sub === "gitlab" || sub === "github"))
+  ) {
+    return "git tokens go in the web UI (Settings › Connections)";
   }
   return null;
 }
