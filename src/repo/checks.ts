@@ -68,6 +68,15 @@ export interface Staging {
   readonly timeout: number;
 }
 
+export interface GitDecl {
+  readonly base: string | null;
+  readonly remote: string;
+  readonly draft: boolean;
+  readonly labels: readonly string[];
+  readonly setup: readonly string[] | null;
+  readonly setup_timeout: number;
+}
+
 export interface Checks {
   /** name -> (argv, seconds) */
   readonly commands: Map<string, [string[], number]>;
@@ -75,6 +84,7 @@ export interface Checks {
   readonly staging: Staging | null;
   readonly flows: Map<string, Flow>;
   readonly hold_rules: HoldRules;
+  readonly git: GitDecl | null;
 }
 
 /** The declarations of a repo: what is not given is nothing declared. */
@@ -85,6 +95,7 @@ export function newChecks(init: Partial<Checks> = {}): Checks {
     staging: null,
     flows: new Map(),
     hold_rules: new HoldRules(),
+    git: null,
     ...init,
   };
 }
@@ -204,6 +215,62 @@ function changeGate(d: Json): HoldRules {
   return new HoldRules(paths, most);
 }
 
+function gitDecl(d: Json): GitDecl {
+  let base: string | null = null;
+  if (Object.hasOwn(d, "base")) {
+    if (
+      typeof d.base !== "string" ||
+      d.base.trim() === "" ||
+      d.base.trim().startsWith("-") ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control chars in git refs is intentional
+      /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(d.base.trim())
+    ) {
+      throw new ValueError("git.base: a valid non-empty branch name");
+    }
+    base = d.base.trim();
+  }
+  let remote = "origin";
+  if (Object.hasOwn(d, "remote")) {
+    if (
+      typeof d.remote !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(d.remote.trim()) ||
+      d.remote.includes("..")
+    ) {
+      throw new ValueError("git.remote: a valid non-empty remote name");
+    }
+    remote = d.remote.trim();
+  }
+  let draft = false;
+  if (Object.hasOwn(d, "draft")) {
+    if (typeof d.draft !== "boolean") {
+      throw new ValueError("git.draft: true or false");
+    }
+    draft = d.draft;
+  }
+  let labels: string[] = [];
+  if (Object.hasOwn(d, "labels")) {
+    const raw = d.labels;
+    if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x !== "")) {
+      throw new ValueError("git.labels: a list of strings");
+    }
+    labels = raw;
+  }
+  let setup: string[] | null = null;
+  if (Object.hasOwn(d, "setup")) {
+    try {
+      setup = argvOf(d.setup);
+    } catch (e) {
+      if (e instanceof ValueError) throw new ValueError(`git.setup: ${e.message}`);
+      throw e;
+    }
+  }
+  const setupTimeout = seconds(d, "setup_timeout", "git", 300);
+  if (setupTimeout <= 0) {
+    throw new ValueError("git.setup_timeout: a positive number of seconds");
+  }
+  return { base, remote, draft, labels, setup, setup_timeout: setupTimeout };
+}
+
 /** The checks file the repo has (`FILE`), repo-relative; null: none. */
 export function fileOf(repo: string): string | null {
   return isFile(path.join(repo, FILE)) ? FILE : null;
@@ -233,6 +300,7 @@ export function load(repo: string): Checks {
   const flows = new Map<string, Flow>();
   let staging: Staging | null = null;
   let gate: HoldRules;
+  let git: GitDecl | null = null;
   try {
     d = parseToml(readFileSync(path.join(repo, label), "utf-8"));
     for (const [name, c] of Object.entries(dict(d.checks ?? {}, "checks"))) {
@@ -258,6 +326,7 @@ export function load(repo: string): Checks {
       flows.set(name, flow(name, dict(f, `flow ${name}`)));
     }
     gate = changeGate(dict(d.change_gate ?? {}, "change_gate"));
+    if (Object.hasOwn(d, "git")) git = gitDecl(dict(d.git, "git"));
   } catch (e) {
     if (e instanceof ValueError) throw new ValueError(`${label}: ${e.message}`);
     throw e;
@@ -268,6 +337,7 @@ export function load(repo: string): Checks {
     staging,
     flows,
     hold_rules: gate,
+    git,
   };
 }
 

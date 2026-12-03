@@ -13,20 +13,44 @@ import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, type Flow } from "../core/flow.ts";
+import type { GitConfig } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
+import { GitHostError, scrubToken } from "../integrations/git_host.ts";
 import type { HarnessMemory, Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
-import { Lock } from "../std/aio.ts";
+import {
+  commitAndPush,
+  createWorktree,
+  defaultBase,
+  hasChanges,
+  makeBranchName,
+  type PushAuth,
+  remoteUrl,
+  removeWorktree,
+  WorktreeError,
+} from "../repo/worktree.ts";
+import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import { errorText, isOSError, type Json, pyRepr, ValueError } from "../std/compat.ts";
+import {
+  errorText,
+  isDir,
+  isFile,
+  isOSError,
+  type Json,
+  pyRepr,
+  relativeTo,
+  resolveReal,
+  ValueError,
+} from "../std/compat.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
 import type { Humans } from "./ports.ts";
 import { PATH, record } from "./record.ts";
 import { AgentRunner, type ChecksRun, cutOff, type Sleep } from "./runner.ts";
+import { prBody } from "./slips.ts";
 import {
   type Action,
   By,
@@ -34,6 +58,7 @@ import {
   type Event,
   EventKind,
   Feature,
+  type FeatureGit,
   Gate,
   holding,
   inFlight,
@@ -85,6 +110,8 @@ interface OrchestratorOptions {
   editorKit?: (chat: string) => Toolkit | null;
   /** Whether the repo's human trusts it (see `Trust`); null: nothing here to trust. */
   trust?: Trust | null;
+  /** Persistent Git hosting config (GitLab/GitHub) for worktree + MR/PR shipping; null on company server / light app. */
+  git?: GitConfig | null;
 }
 
 interface StartOptions {
@@ -133,8 +160,14 @@ export class Orchestrator {
    */
   private readonly links: Links;
   private readonly _remote: boolean;
+  private readonly git: GitConfig | null;
+  private readonly sleep: Sleep;
   private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
+  private readonly wtLocks = new Map<string, Lock>();
+  private readonly polling = new Lock();
+  private lastPollMs = 0;
+  private readonly pollErrors = new Map<string, string>();
   /** feature -> the actions `execute` was asked for while the flow was off, for `resume()` to run. */
   private readonly frozen = new Map<string, Action[]>();
   private remembered = false;
@@ -164,6 +197,8 @@ export class Orchestrator {
     this.limits = opts.limits ?? DEFAULT_LIMITS;
     this.onState = opts.onState ?? null;
     this._remote = opts.remote ?? false;
+    this.git = opts.git ?? null;
+    this.sleep = opts.sleep ?? realSleep;
     this.background = opts.background ?? new Background();
     this.links = opts.links ?? new Links();
     this.shots = opts.shots ?? null;
@@ -186,6 +221,19 @@ export class Orchestrator {
       onTrace: opts.onTrace ?? null,
       sleep: opts.sleep,
       editorKit: opts.editorKit,
+      cwdOf: async (fid, role, signal) => {
+        const f = this.feature(fid);
+        if (f.git !== null && !this._remote) return this.ensureWorktree(fid, signal);
+        return this.repos[role] ?? process.cwd();
+      },
+      undoRootOf: (fid, role) => {
+        const f = this.feature(fid);
+        const repo =
+          f.git !== null
+            ? (this.mainRepo() ?? this.repos[role] ?? process.cwd())
+            : (this.repos[role] ?? process.cwd());
+        return projectDir(repo);
+      },
     });
   }
 
@@ -310,8 +358,9 @@ export class Orchestrator {
       const tasks = holding(f);
       for (const t of f.plan?.tasks ?? []) {
         if (!tasks.has(t.id) || !CODER_ROLES.has(t.role)) continue;
-        const cwd = this.repos[t.role] ?? process.cwd();
-        const kept = new Undo(path.join(projectDir(cwd), "undo", f.id, t.id), cwd).files();
+        const main = this.repos[t.role] ?? process.cwd();
+        const cwd = f.git !== null ? this.worktreePath(f.id) : main;
+        const kept = new Undo(path.join(projectDir(main), "undo", f.id, t.id), cwd).files();
         const wrote = [...kept, ...(f.touched.get(t.id) ?? [])];
         if (wrote.length > 0)
           this.conductor.hold(taskHolder(f.id, t.id), [...t.files, ...wrote], cwd);
@@ -344,7 +393,17 @@ export class Orchestrator {
     for (const action of actions) await this.execute(feature, action);
     if (event.kind === EventKind.DEPLOYED && feature.state === State.DEPLOYED) {
       this.dropUndo(feature.id);
-      await this.writeRecord(feature);
+      // Git features already wrote and committed their record into the worktree during ShipPR.
+      if (feature.git === null) await this.writeRecord(feature);
+    }
+    if (
+      feature.git !== null &&
+      (event.kind === EventKind.PR_MERGED ||
+        event.kind === EventKind.PR_CLOSED ||
+        (event.kind === EventKind.REJECTED && feature.state === State.DECLINED))
+    ) {
+      this.pollErrors.delete(feature.id);
+      await this.cleanupWorktree(feature);
     }
   }
 
@@ -422,19 +481,300 @@ export class Orchestrator {
    * A deployed feature leaves its record in the repo (see `record`). Not on a company
    * server: the repo is not on this disk.
    */
-  private async writeRecord(f: Readonly<Feature>): Promise<void> {
-    const repo = this.repos[Role.TECH_LEAD];
+  private async writeRecord(f: Readonly<Feature>, targetRepo?: string): Promise<void> {
+    const repo = targetRepo ?? this.repos[Role.TECH_LEAD];
     if (repo === undefined || this._remote) return;
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(f.id)) return;
     const rel = PATH.replace("{id}", f.id);
+    const full = path.join(repo, rel);
+    if (relativeTo(resolveReal(repo), resolveReal(full)) === null) return;
     try {
-      mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
-      writeFileSync(path.join(repo, rel), record(f, this.limits), "utf-8");
+      mkdirSync(path.dirname(full), { recursive: true });
+      writeFileSync(full, record(f, this.limits), "utf-8");
     } catch (e) {
       if (!isOSError(e)) throw e;
       await this.human.notify(f.id, `record not written: ${errorText(e)}`);
       return;
     }
     await this.human.notify(f.id, `record written: ${rel}`);
+  }
+
+  private mainRepo(): string | null {
+    return this.repos[Role.TECH_LEAD] ?? Object.values(this.repos)[0] ?? null;
+  }
+
+  /** Sandbox root directory containing every git worktree for this project. */
+  worktreesRoot(): string {
+    const repo = this.mainRepo();
+    if (!repo) throw new WorktreeError("no repository configured", false);
+    return path.join(projectDir(repo), "worktrees");
+  }
+
+  /** Where a git-enabled feature's isolated worktree lives on disk. */
+  worktreePath(feature_id: string): string {
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(feature_id)) {
+      throw new WorktreeError(`invalid feature id for worktree: ${feature_id}`, false);
+    }
+    return path.join(this.worktreesRoot(), feature_id);
+  }
+
+  private async resolveGitAuth(repo: string, remote: string) {
+    if (!this.git) return null;
+    const url = await remoteUrl(repo, remote);
+    if (!url) return null;
+    const resolved = this.git.resolve(url);
+    if (!resolved) return null;
+    const auth: PushAuth = {
+      provider: resolved.ref.provider,
+      baseUrl: resolved.ref.baseUrl,
+      token: resolved.token,
+    };
+    return { ...resolved, auth };
+  }
+
+  private async snapshotGit(request: string, fid: string): Promise<FeatureGit | null> {
+    if (this._remote || !this.git || !this.git.on()) return null;
+    const repo = this.mainRepo();
+    if (!repo) return null;
+    const decl = checks.loadOrNone(repo)?.git ?? null;
+    const remote = decl?.remote ?? "origin";
+    const url = await remoteUrl(repo, remote);
+    if (!url || !this.git.resolve(url)) return null;
+    const base = decl?.base ?? (await defaultBase(repo, remote));
+    const runTag = randomBytes(2).toString("hex");
+    const branch = makeBranchName(fid, runTag, request);
+    return { branch, base, remote };
+  }
+
+  private async ensureWorktree(feature_id: string, signal?: AbortSignal): Promise<string> {
+    const f = this.feature(feature_id);
+    const repo = this.mainRepo();
+    const git = f.git;
+    if (!git || !repo || this._remote) return repo ?? process.cwd();
+    let lock = this.wtLocks.get(feature_id);
+    if (lock === undefined) {
+      lock = new Lock();
+      this.wtLocks.set(feature_id, lock);
+    }
+    return lock.run(async () => {
+      const dir = this.worktreePath(feature_id);
+      this.trust?.covers(dir); // its checks file is a branch's, not the one its human read
+      const gitMeta = path.join(dir, ".git");
+      if (isDir(dir) && (isFile(gitMeta) || isDir(gitMeta))) return dir;
+      if (isDir(dir)) {
+        // Recover from a half-created empty directory before recreating the worktree
+        await removeWorktree(repo, this.worktreesRoot(), dir);
+      }
+      const decl = checks.loadOrNone(repo)?.git ?? null;
+      const resolved = await this.resolveGitAuth(repo, git.remote);
+      const res = await createWorktree({
+        repo,
+        worktreesRoot: this.worktreesRoot(),
+        dir,
+        branch: git.branch,
+        base: git.base,
+        remote: git.remote,
+        auth: resolved?.auth ?? null,
+        setup: decl?.setup ?? null,
+        setupTimeoutS: decl?.setup_timeout,
+        signal,
+      });
+      if (res.note) await this.human.notify(feature_id, res.note);
+      return dir;
+    }, signal);
+  }
+
+  private async cleanupWorktree(f: Readonly<Feature>): Promise<void> {
+    if (this._remote || !f.git) return;
+    const repo = this.mainRepo();
+    if (!repo) return;
+    await removeWorktree(repo, this.worktreesRoot(), this.worktreePath(f.id), f.git.branch);
+  }
+
+  private async shipPR(fid: string, signal: AbortSignal): Promise<void> {
+    try {
+      const f = this.feature(fid);
+      if (!f.git) {
+        await this.handle(
+          newEvent(fid, EventKind.PR_FAILED, { reason: "feature has no git branch configured" }),
+        );
+        return;
+      }
+      const repo = this.mainRepo();
+      if (!repo) {
+        await this.handle(
+          newEvent(fid, EventKind.PR_FAILED, { reason: "no repository configured" }),
+        );
+        return;
+      }
+      const dir = await this.ensureWorktree(fid, signal);
+      // Verify actual code changes exist before writing docs/features/<fid>.md so zero-change
+      // features fail cleanly instead of shipping a record-only MR/PR.
+      const changed = await hasChanges({
+        worktreesRoot: this.worktreesRoot(),
+        dir,
+        base: f.git.base,
+        remote: f.git.remote,
+      });
+      if (!changed) {
+        await this.handle(
+          newEvent(fid, EventKind.PR_FAILED, {
+            reason: "no changes to ship in a merge/pull request",
+          }),
+        );
+        return;
+      }
+      await this.writeRecord(f, dir);
+
+      if (!this.git) {
+        await this.handle(
+          newEvent(fid, EventKind.PR_FAILED, { reason: "git hosting is not configured" }),
+        );
+        return;
+      }
+      const resolved = await this.resolveGitAuth(repo, f.git.remote);
+      if (!resolved) {
+        await this.handle(
+          newEvent(fid, EventKind.PR_FAILED, {
+            reason: "git host is disconnected or remote is unrecognized",
+          }),
+        );
+        return;
+      }
+
+      const decl = checks.loadOrNone(repo)?.git ?? null;
+      const commitMsg = `feat(${fid}): ${title(f, 72)}`;
+      const prTitle = title(f, 120);
+      const prDescription = prBody(f, this.limits);
+      const backoff = this.limits.retry_backoff_s;
+
+      for (let attempt = 0; ; attempt++) {
+        const delay: number | undefined = backoff[attempt];
+        try {
+          await commitAndPush({
+            worktreesRoot: this.worktreesRoot(),
+            dir,
+            branch: f.git.branch,
+            base: f.git.base,
+            remote: f.git.remote,
+            message: commitMsg,
+            auth: resolved.auth,
+            signal,
+          });
+          const existing = await resolved.host.findOpenPR(f.git.branch, f.git.base);
+          const pr =
+            existing ??
+            (await resolved.host.createPR({
+              branch: f.git.branch,
+              base: f.git.base,
+              title: prTitle,
+              body: prDescription,
+              draft: decl?.draft ?? false,
+              labels: decl?.labels ?? [],
+            }));
+          this.git.setError(resolved.ref.provider, "");
+          await this.handle(
+            newEvent(fid, EventKind.PR_OPENED, {
+              provider: pr.provider,
+              number: pr.number,
+              url: pr.url,
+              branch: pr.branch || f.git.branch,
+              base: pr.base || f.git.base,
+            }),
+          );
+          return;
+        } catch (e) {
+          if (isAbort(e)) throw e;
+          const transient =
+            (e instanceof WorktreeError || e instanceof GitHostError) && e.transient;
+          const reason = scrubToken(errorText(e), resolved.token);
+          if (!transient || delay === undefined) {
+            this.git.setError(resolved.ref.provider, reason);
+            await this.handle(newEvent(fid, EventKind.PR_FAILED, { reason }));
+            return;
+          }
+          await this.human.notify(
+            fid,
+            `PR shipping failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${delay}s`,
+          );
+          await this.sleep(delay * 1000, signal);
+        }
+      }
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      await this.handle(newEvent(fid, EventKind.PR_FAILED, { reason: errorText(e) }));
+    }
+  }
+
+  private async notePollError(fid: string, msg: string): Promise<void> {
+    if (this.pollErrors.get(fid) === msg) return;
+    this.pollErrors.set(fid, msg);
+    await this.human.notify(fid, msg);
+  }
+
+  /** Retry shipping (commit/push/create MR/PR) for a feature currently in `ship_failed`. */
+  async retryShip(feature_id: string): Promise<string> {
+    if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
+    if (!this.store.featureIds().includes(feature_id)) {
+      throw new ValueError(`no feature ${feature_id}`);
+    }
+    const f = this.feature(feature_id);
+    if (f.state !== State.SHIP_FAILED) {
+      throw new ValueError(`feature ${feature_id} is ${f.state}, not ship_failed`);
+    }
+    await this.handle(newEvent(feature_id, EventKind.PR_RETRY));
+    return `retrying MR/PR for ${feature_id}`;
+  }
+
+  /**
+   * Poll remote Git hosts for every feature in `waiting_merge`. Respects `poll_interval_s`
+   * unless `force === true`. Emits `PR_MERGED` or `PR_CLOSED` and returns the transition count.
+   */
+  async pollPRs(force = false, signal?: AbortSignal): Promise<number> {
+    if (this._remote || !this.git || !this.git.on() || !this.settings.flowsOn()) return 0;
+    const git = this.git;
+    return this.polling.run(async () => {
+      if (signal?.aborted) return 0;
+      const now = Date.now();
+      if (!force && now - this.lastPollMs < git.pollIntervalS() * 1000) return 0;
+      this.lastPollMs = now;
+      const repo = this.mainRepo();
+      if (!repo) return 0;
+      let transitioned = 0;
+      for (const f of this.features()) {
+        if (signal?.aborted) break;
+        if (f.state !== State.WAITING_MERGE || f.pr === null || f.git === null) continue;
+        const resolved = await this.resolveGitAuth(repo, f.git.remote);
+        if (!resolved) {
+          await this.notePollError(f.id, "could not poll MR/PR: git host is disconnected");
+          continue;
+        }
+        try {
+          const pr = await resolved.host.getPR(f.pr.number);
+          this.pollErrors.delete(f.id);
+          git.setError(resolved.ref.provider, "");
+          if (pr.state === "merged") {
+            await this.handle(
+              newEvent(f.id, EventKind.PR_MERGED, {
+                merged_by: pr.merged_by,
+                merged_at: pr.merged_at,
+                merge_commit: pr.merge_commit,
+              }),
+            );
+            transitioned++;
+          } else if (pr.state === "closed") {
+            await this.handle(newEvent(f.id, EventKind.PR_CLOSED, { reason: "closed on remote" }));
+            transitioned++;
+          }
+        } catch (e) {
+          if (isAbort(e)) throw e;
+          const reason = scrubToken(errorText(e), resolved.token);
+          git.setError(resolved.ref.provider, reason);
+          await this.notePollError(f.id, `could not poll MR/PR: ${reason}`);
+        }
+      }
+      return transitioned;
+    });
   }
 
   /**
@@ -490,6 +830,8 @@ export class Orchestrator {
         gates: [...picked.gates],
       };
     }
+    const git = await this.snapshotGit(request, fid);
+    if (git) payload.git = git;
     if (broken) await this.human.notify(fid, broken);
     await this.handle(newEvent(fid, EventKind.REQUESTED, payload));
     return fid;
@@ -527,7 +869,10 @@ export class Orchestrator {
     const files = task_id ? (this.feature(feature_id).changes.get(task_id)?.files ?? []) : [];
     await this.handle(newEvent(feature_id, kind, payload));
     // a human read the change that edits the checks file: it is the one that counts now
-    if (approved && gate === Gate.CHANGE && checksFileIn(files) !== null) this.trust?.pin();
+    if (approved && gate === Gate.CHANGE && checksFileIn(files) !== null) {
+      const isolated = this.feature(feature_id).git !== null && !this._remote;
+      this.trust?.pin(isolated ? this.worktreePath(feature_id) : undefined);
+    }
     const what = `${gate}${task_id ? ` (task ${task_id})` : ""}`;
     return approved ? `${what} approved` : `${what} rejected: ${reason}`;
   }
@@ -538,11 +883,23 @@ export class Orchestrator {
    * still working on it is stopped first, and has stopped when its events are forgotten.
    */
   async restart(feature_id: string): Promise<boolean> {
+    const exists = this.store.featureIds().includes(feature_id);
+    const current = exists ? this.feature(feature_id) : null;
+    if (
+      current !== null &&
+      (current.state === State.SHIPPING || current.state === State.WAITING_MERGE)
+    ) {
+      throw new ValueError(
+        "cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge",
+      );
+    }
     for (let live = this.live(feature_id); live.length > 0; live = this.live(feature_id)) {
       for (const job of live) job.abort();
       await Promise.allSettled(live.map((job) => job.promise));
     }
     this.conductor.settle(feature_id, new Set());
+    if (current?.git) await this.cleanupWorktree(current);
+    this.pollErrors.delete(feature_id);
     const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
     this.sessions.clearAll(feature_id);
     this.store.delete(feature_id);
@@ -551,7 +908,11 @@ export class Orchestrator {
     this.dropUndo(feature_id);
     if (this.memory) this.memory.harness.dropFeature(feature_id);
     if (first === undefined) return false;
-    await this.handle(first);
+    const req = { ...(first.payload as Payloads["requested"]) };
+    delete req.git;
+    const freshGit = await this.snapshotGit(req.request, feature_id);
+    if (freshGit) req.git = freshGit;
+    await this.handle(newEvent(feature_id, EventKind.REQUESTED, req));
     return true;
   }
 
@@ -603,6 +964,9 @@ export class Orchestrator {
       // the feature counted as busy until the event is handled.
       case "staging":
         this.spawn(fid, () => this.handle(newEvent(fid, EventKind.STAGING_READY)));
+        break;
+      case "ship_pr":
+        this.spawn(fid, (signal) => this.shipPR(fid, signal));
         break;
       case "deploy":
         this.spawn(fid, () => this.handle(newEvent(fid, EventKind.DEPLOYED)));

@@ -168,6 +168,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <li>Khi chưa tin: agent không đọc <code>CLAUDE.md</code>, <code>.claude/</code> và skill của repo; không check nào chạy và flow riêng của repo không tính; mọi lệnh shell và việc mở subagent chờ bạn bấm Approve (như chế độ <code>exec</code>); role đặt trên Codex không chạy. Chat nhắc một lần: <code>this folder is not trusted yet …</code></li>
   <li><code>/trust</code> liệt kê những gì repo đang giữ: file chỉ dẫn, từng hook và lệnh của nó, server MCP, tên skill, và nguyên văn <code>checks.toml</code>. Đọc xong thì gõ <code>/trust on</code>. <code>/trust off</code> rút lại.</li>
   <li>Tin là tin <code>checks.toml</code> như lúc bạn đọc. File đó đổi (developer sửa, hay <code>git pull</code> mang về) thì check thôi chạy cho tới khi bạn Approve thay đổi sửa nó, hoặc gõ <code>/trust on</code> lần nữa. Chat ghi <code>checks not run: .luxebots/checks.toml: it changed since its human read it …</code></li>
+  <li>Feature chạy trong git worktree (khi bật <code>/git</code>) lấy file từ nhánh trên remote. Nếu <code>checks.toml</code> ở đó khác bản bạn đã đọc thì check của feature không chạy và cổng change chờ bạn: <code>git pull</code> về repo, đọc, rồi <code>/trust on</code> lại.</li>
 </ul>
 <h3>Repo nào được làm việc</h3>
 <ul>

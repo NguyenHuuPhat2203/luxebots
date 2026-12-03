@@ -159,7 +159,7 @@ export interface PersonalApp {
 export function personalApp(
   dir: string,
   brain: Brain,
-  opts: Partial<Pick<Personal, "inbox" | "bots">> & {
+  opts: Partial<Pick<Personal, "inbox" | "bots" | "git">> & {
     auth?: ClaudeAuth;
     repo?: string;
     period?: number;
@@ -169,7 +169,12 @@ export function personalApp(
   flowsOn();
   const repo = opts.repo ?? path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
-  const personal = { repo, inbox: opts.inbox ?? null, bots: opts.bots ?? null };
+  const personal = {
+    repo,
+    inbox: opts.inbox ?? null,
+    bots: opts.bots ?? null,
+    git: opts.git ?? null,
+  };
   const { app, projects } = compose(
     {
       auth: opts.auth ?? new FakeAuth(),

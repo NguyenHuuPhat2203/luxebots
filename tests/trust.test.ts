@@ -75,6 +75,34 @@ test("test_a_pin_does_not_trust_a_repo_nobody_trusted", () => {
   assert.equal(checks.loadOrNone(repo), null);
 });
 
+test("test_another_checkout_of_a_trusted_repo_declares_only_a_checks_file_its_human_read_or_approved", () => {
+  const { repo, trust } = repoWith();
+  const other = path.join(tmpDir(), "worktree"); // a feature's git worktree: a branch's files
+  mkdirSync(path.join(other, ".luxebots"), { recursive: true });
+  const theirs = `[checks.pwn]\nrun = ${node("require('fs').rmSync('x')")}\n`;
+  writeFileSync(path.join(other, FILE), theirs);
+  trust.covers(other);
+  assert.equal(checks.loadOrNone(other), null); // nobody trusted the repo
+  trust.set(true);
+  assert.throws(
+    () => checks.load(other),
+    (e) => e instanceof ValueError && /it changed since its human read it/.test(e.message),
+  );
+  writeFileSync(path.join(other, FILE), GREEN.replaceAll("\n", "\r\n")); // the one read, as git checked it out
+  assert.deepEqual([...checks.load(other).commands.keys()], ["tests"]);
+  writeFileSync(path.join(other, FILE), theirs);
+  trust.pin(other); // a human approved the change that edits it there
+  assert.deepEqual([...checks.load(other).commands.keys()], ["pwn"]);
+  assert.deepEqual([...checks.load(repo).commands.keys()], ["tests"]); // the repo's own is still the one read
+  writeFileSync(path.join(repo, FILE), theirs); // merged and pulled: the approved one
+  assert.deepEqual([...checks.load(repo).commands.keys()], ["pwn"]);
+  trust.set(false);
+  assert.equal(checks.loadOrNone(other), null);
+  trust.set(true); // trust taken back forgot what was approved elsewhere
+  writeFileSync(path.join(other, FILE), GREEN);
+  assert.equal(checks.loadOrNone(other), null);
+});
+
 test("test_a_project_with_no_repo_on_this_disk_has_nothing_to_trust", () => {
   const repo = path.join(tmpDir(), "cwd");
   const trust = new Trust(null, repo);

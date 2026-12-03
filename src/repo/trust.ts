@@ -16,7 +16,12 @@ interface Saved {
   on: boolean;
   /** sha256 of the checks file as its human read it; "" when the repo had none */
   checks: string;
+  /** the same of the checks files a human approved in another checkout of the repo (`pin`) */
+  also: string[];
 }
+
+/** How many hashes of `Saved.also` are kept: the newest ones. */
+const ALSO = 20;
 
 /** What a chat's owner hears of a repo nobody trusted yet. */
 export const NOT_TRUSTED =
@@ -48,11 +53,20 @@ export class Trust {
   constructor(file: string | null, repo: string) {
     this.file = file;
     this.repo = repo;
-    if (file !== null) checks.guard(repo, () => this.why());
+    this.covers(repo);
+  }
+
+  /**
+   * `dir` is another checkout of the repo (a feature's git worktree): its checks file loads
+   * only while `why(dir)` has nothing to say. Its files come from a branch, which is not what
+   * the human read in the repo.
+   */
+  covers(dir: string): void {
+    if (this.file !== null) checks.guard(dir, () => this.why(dir));
   }
 
   private saved(): Saved {
-    const none: Saved = { on: false, checks: "" };
+    const none: Saved = { on: false, checks: "", also: [] };
     return this.file === null ? none : { ...none, ...readJson<Partial<Saved>>(this.file, {}) };
   }
 
@@ -62,35 +76,48 @@ export class Trust {
     writeFileSync(this.file, JSON.stringify(s), "utf-8");
   }
 
-  /** The hash of the checks file as it is now; "" when the repo has none. */
-  private now(): string {
-    const file = path.join(this.repo, FILE);
-    return isFile(file) ? sha256Hex(readFileSync(file)) : "";
+  /**
+   * The hash of the checks file of `dir` as it is now; "" when it has none. Line endings do
+   * not count: git may check the same file out with other ones in another checkout.
+   */
+  private now(dir = this.repo): string {
+    const file = path.join(dir, FILE);
+    return isFile(file) ? sha256Hex(readFileSync(file, "utf-8").replaceAll("\r\n", "\n")) : "";
   }
 
   get on(): boolean {
     return this.file === null || this.saved().on;
   }
 
-  /** Why nothing the repo's checks file declares counts now, or null. */
-  why(): string | null {
+  /** Why nothing the checks file of `dir` (the repo, or a checkout `covers` named) declares counts now, or null. */
+  why(dir = this.repo): string | null {
     if (this.file === null) return null;
     const s = this.saved();
     if (!s.on) return "this folder is not trusted (/trust)";
-    return s.checks === this.now()
+    const now = this.now(dir);
+    return now === s.checks || s.also.includes(now)
       ? null
       : "it changed since its human read it: approve the change that edits it, or /trust on again";
   }
 
   /** Trust given (the checks file as it is now is the one read) or taken back. */
   set(on: boolean): void {
-    this.save({ on, checks: on ? this.now() : "" });
+    this.save({ on, checks: on ? this.now() : "", also: on ? this.saved().also : [] });
   }
 
-  /** A human approved a change that edits the checks file: it is the one read now. */
-  pin(): void {
+  /**
+   * A human approved a change that edits the checks file: it is the one read now. `dir`: the
+   * checkout the change was made in, when it is not the repo.
+   */
+  pin(dir = this.repo): void {
     const s = this.saved();
-    if (s.on) this.save({ ...s, checks: this.now() });
+    if (!s.on) return;
+    const now = this.now(dir);
+    this.save(
+      dir === this.repo
+        ? { ...s, checks: now }
+        : { ...s, also: [...s.also.filter((h) => h !== now), now].slice(-ALSO) },
+    );
   }
 
   /**

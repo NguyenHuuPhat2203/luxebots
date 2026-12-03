@@ -22,6 +22,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
+- `git_config.ts`: `<home>/git.json` credentials (`0o600`), remote resolution, and redacted status for GitLab/GitHub MR/PR shipping.
 - `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
 
 `repo/`: what the harness reads of, runs in and keeps of the repo it works in.
@@ -33,6 +34,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
 - `trust.ts`: whether its human trusts a repo (`/trust`), kept in the project's state and never in the repo: until then its CLAUDE.md, `.claude/` and checks are left out and what executes waits for a human; the checks file is pinned by its hash.
 - `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
+- `worktree.ts`: per-feature git worktree lifecycle (branch naming, creation + optional `[git] setup`, idempotent commit & token-safe HTTPS push via `GIT_CONFIG_*` env, cleanup).
 
 `brains/`: the model providers.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
@@ -66,6 +68,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `slack_bot.ts`: Slack's Web API (calls, file download) and Socket Mode (acks each envelope, reconnects); `slack.ts` stays the one-way webhook.
 - `telegram.ts`: Telegram's Bot API (calls, file download, markdown to Telegram HTML).
 - `discord.ts`: Discord's REST calls, Gateway (heartbeat, resume) and the 2000-character cut of a reply.
+- `git_host.ts`: `GitHost` Strategy adapters (`GitLabHost`, `GitHubHost`, `FakeGitHost`), `parseRemote`, `GitHostError`, and token redaction (`scrubToken`).
 
 `orchestrator/`: the gated flow only, one package: `state.ts` pure state machine, `slips.ts` the text of gate slips and review prompts, `service.ts` event in → persist → step → actions, `runner.ts` the agent job (retry, quota wait, brief, checks, QA in the app) returning the event, `conductor.ts` the project's conductor (which job holds which file until its change is decided, a plan task waiting its turn, a refused write, red checks while another job is mid-edit run again), `store.ts` event log and which chat a feature answers to, `ports.ts` `Humans` (the port to a project's humans) and its fake, `record.ts` the record a deployed feature leaves in its repo.
 
@@ -89,7 +92,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `project.ts`: `Project`, `buildProject`, `steer` (the one way a typed message reaches a chat's developer) and `Channels` (a project's channels, its one `Humans`: it logs and sends to every subscriber, which is what the web's stream, the terminal chat, the chat apps and the editor endpoint are: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`).
 - `slips.ts`: the slips waiting for a human, whose chat a slip is, and the one funnel every answer goes through (`GET /api/slips`, `POST /api/slips/answer`, `/approve`, `/reject`, buttons, the picker).
 - `lines.ts`: `Lines` (a chat window's text; its messages are `ChannelMsg` of `core/wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged).
-- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `retro`, `memory`, `apps`).
+- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`).
 - `editor/`: VS Code. `chat.ts` the endpoint, `messages.ts` how it reads an editor request's messages, `picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `tools.ts` VS Code runs the tools.
 - `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`).
 - `tui/`: the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting).
@@ -105,7 +108,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 
 1. `std/aio`, `std/compat`, `std/difflib`, `core/wire`
 2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `integrations/*`
-3. `core/domain`, `core/home`, `core/users`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `brains/auth`
+3. `core/domain`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
 5. `brains/codex`, `brains/claude`, `mail/source`
 6. `agents/agents`, `mail/mailboxes`

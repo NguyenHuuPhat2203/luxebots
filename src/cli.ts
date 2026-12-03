@@ -22,6 +22,7 @@ import type { Brain } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
 import { CodexBrain, WithCodex } from "./brains/codex.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
+import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
 import { Users } from "./core/users.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
@@ -64,6 +65,8 @@ export interface Personal {
   readonly inbox: ((note: (text: string) => void) => Inbox) | null;
   /** makes the chat apps, which talk back to the app through `hub`; null: none */
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
+  /** persistent git hosting credentials/settings; null on light TUI app */
+  readonly git?: GitConfig | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
@@ -105,15 +108,29 @@ export function compose(
   };
   const inbox =
     personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text)) ?? null;
+  const git = personal?.git ?? null;
   const apps = new Map((personal?.bots?.(hub) ?? []).map((b) => [b.name, b] as const));
-  const shared: Shared = { auth, inbox, apps, nothing, editorKit: (chat) => editor.kit(chat) };
+  const shared: Shared = {
+    auth,
+    inbox,
+    git,
+    apps,
+    nothing,
+    editorKit: (chat) => editor.kit(chat),
+  };
   projects = new Projects(brain, shared, personal?.repo ?? null);
   const editor = new EditorEndpoint(
     { projects, loggedIn: () => auth.loggedIn(), nothing },
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const app = createApp({ projects, auth, inbox, apps, nothing }, editor, users, period, light);
+  const app = createApp(
+    { projects, auth, inbox, git, apps, nothing },
+    editor,
+    users,
+    period,
+    light,
+  );
   return { app, projects };
 }
 
@@ -151,7 +168,7 @@ function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
       auth,
       brain,
       users: null,
-      personal: { repo: chatRepo, inbox: null, bots: null },
+      personal: { repo: chatRepo, inbox: null, bots: null, git: null },
       editorTools,
     };
   }
@@ -167,6 +184,7 @@ function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
     repo,
     inbox: (note: (text: string) => void) => new Inbox(root, brain, note),
     bots,
+    git: new GitConfig(path.join(root, "git.json")),
   };
   return { auth, brain, users: null, personal, editorTools };
 }

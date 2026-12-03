@@ -153,7 +153,7 @@ export interface AgentOptions {
    * the channel is that seat's own, never the one another seat wrote.
    */
   seat?: string | null;
-  /** its reads stay inside the task's repo (`BrainRequest.read_root`); default: the kit's `confined` */
+  /** its reads stay inside the task's cwd (`BrainRequest.read_root`); default: the kit's `confined`. A feature's git worktree sets it. */
   confined?: boolean;
   /** see `BrainRequest.web` */
   web?: BrainRequest["web"];

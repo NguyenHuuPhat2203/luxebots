@@ -39,6 +39,10 @@ export interface FeatureSummary {
   tasks: TaskSummary[];
   /** Claude Code session id per role: the raw conversation memory, resumed on every turn. */
   sessions: Record<string, string>;
+  /** Feature git branch when worktree shipping is active, else null. */
+  branch?: string | null;
+  /** Opened/merged/closed MR or PR associated with this feature, else null. */
+  pr?: FeaturePR | null;
 }
 
 /** GET /api/status: what the server says about the requester. `user: ""` is a personal install. */
@@ -631,6 +635,49 @@ export interface MemoryBody {
  * the acceptance criterion a screenshot is the proof of, when it is one.
  */
 export type Shots = { feature: string; shots: { name: string; note: string }[] };
+
+/** Supported Git hosting providers. */
+export type GitProvider = "gitlab" | "github";
+
+/** Lifecycle state of a feature's MR/PR on the remote host. */
+export type PRState = "open" | "merged" | "closed";
+
+/** A feature's Merge Request / Pull Request state as returned in FeatureSummary and stored on Feature. */
+export interface FeaturePR {
+  provider: GitProvider;
+  number: number;
+  url: string;
+  state: PRState;
+  branch: string;
+  base: string;
+  merged_by: string | null;
+  merged_at: string | null;
+  merge_commit: string | null;
+}
+
+/** Parsed remote reference for the active repo, as shown by GET /api/git. */
+export interface GitRemoteView {
+  provider: GitProvider;
+  base_url: string;
+  project_path: string;
+}
+
+/** One Git host entry in GET /api/git. Never holds the token. */
+export interface GitHostStatus {
+  provider: GitProvider;
+  url: string;
+  connected: boolean;
+  user: string;
+  error: string;
+}
+
+/** GET /api/git (personal install). Hosts ordered gitlab, github; never holds any token. */
+export interface GitStatus {
+  on: boolean;
+  poll_interval_s: number;
+  remote: GitRemoteView | null;
+  hosts: GitHostStatus[];
+}
 
 /** The one value of this file: the header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
 export const REPO_HEADER = "x-luxebots-repo";

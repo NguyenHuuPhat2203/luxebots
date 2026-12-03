@@ -1,9 +1,19 @@
 import Agents from "./Agents";
+import type { FeatureSummary } from "../../../src/core/wire.ts";
 import type { WaitingSlip } from "../chats";
 import type { Todo } from "../blocks";
 import { agentsOf, type JobRow } from "../jobrows";
 import Jobs from "./Jobs";
 import TodoPanel from "./TodoPanel";
+
+function prStateLabel(f: FeatureSummary): string {
+  if (f.state === "shipping") return "Shipping";
+  if (f.state === "ship_failed") return "Ship failed";
+  if (f.state === "waiting_merge") return "Waiting for merge";
+  if (f.pr?.state === "merged") return "Merged";
+  if (f.pr?.state === "closed") return "Closed";
+  return f.state;
+}
 
 /** A part of the pane with nothing in it yet: its heading and one quiet line that says what shows there. */
 function Quiet(p: { id: string; title: string; text: string }) {
@@ -21,11 +31,14 @@ function Quiet(p: { id: string; title: string; text: string }) {
 export default function Work(p: {
   waiting: readonly WaitingSlip[];
   onOpen: (w: WaitingSlip) => void;
+  prs?: readonly FeatureSummary[];
+  onRetryPR?: (fid: string) => void;
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
   onJump: (row: number) => void;
 }) {
   const agents = agentsOf(p.rows);
+  const prs = p.prs ?? [];
   return (
     <div className="work">
       <section aria-labelledby="work-waiting">
@@ -48,6 +61,34 @@ export default function Work(p: {
           </ul>
         )}
       </section>
+      {prs.length > 0 && (
+        <section aria-labelledby="work-prs">
+          <h2 id="work-prs">
+            Merge / Pull Requests<small>{prs.length}</small>
+          </h2>
+          <ul className="card-list">
+            {prs.map((f) => (
+              <li key={f.id}>
+                <span>{f.title}</span>
+                <small>{prStateLabel(f)}</small>
+                {f.state === "ship_failed" && f.halted && <small>{f.halted}</small>}
+                <div>
+                  {f.pr && /^https?:\/\//i.test(f.pr.url) && (
+                    <a href={f.pr.url} target="_blank" rel="noreferrer">
+                      {f.pr.provider === "gitlab" ? `!${f.pr.number}` : `#${f.pr.number}`}
+                    </a>
+                  )}
+                  {f.state === "ship_failed" && p.onRetryPR && (
+                    <button type="button" className="primary" onClick={() => p.onRetryPR?.(f.id)}>
+                      Retry PR
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {p.todos ? (
         <TodoPanel todos={p.todos} startOpen />
       ) : (
