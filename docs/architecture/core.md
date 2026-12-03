@@ -102,6 +102,7 @@ OOP: đóng gói (`Agent` giấu brain/session/budget sau `_`), trừu tượng 
 - `session_id` luôn được lưu kể cả khi lỗi, để lần sau tiếp tục thay vì làm lại từ đầu.
 - Output của role đi qua `output_schema` (structured output của SDK) → `parse` không regex text.
 - `settingSources: ["project"]` cho agent làm việc trên repo (đọc `CLAUDE.md`, `.claude/` của repo), `[]` cho router; không bao giờ nạp settings user của máy host (`CLAUDE_CONFIG_DIR` riêng của luxebots).
+- Connector claude.ai của tài khoản đăng nhập (Meetings, Docs, Shopify, …) luôn tắt với mọi agent (`settings.disableClaudeAiConnectors`, 2026-12-03): agent chỉ có tool luxebots giao. Trước đó session của một guest Discord nhận 52 tool của các connector này giữa lượt chạy.
 
 ## Chạy
 
