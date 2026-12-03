@@ -13,6 +13,7 @@ import { Lobby, type SayOptions } from "../chat/lobby.ts";
 import { FollowUpQueue } from "../chat/queue.ts";
 import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
+import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
@@ -39,6 +40,7 @@ import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
 import { featureCommands } from "./commands/features.ts";
+import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { memoryCommands } from "./commands/memory.ts";
@@ -291,6 +293,8 @@ export interface Shared {
   readonly auth: ClaudeAuth;
   /** a personal install's mailbox; null: none (a company server never has one) */
   readonly inbox: Inbox | null;
+  /** a personal install's git hosting config; null on company server or terminal light app */
+  readonly git: GitConfig | null;
   /** the chat apps by name (none on a company server) */
   readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
   /** chat -> the tools its editor lends, or null */
@@ -359,6 +363,7 @@ function commandsOf(
       contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
+      gitCommands(remote ? null : shared.git, p.orch, remote ? null : p.repo),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
@@ -419,6 +424,7 @@ export function buildProject(
       links,
       memory,
       editorKit: shared.editorKit,
+      git: remote ? null : shared.git,
     },
   );
   if (remote) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here

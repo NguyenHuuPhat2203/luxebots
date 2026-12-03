@@ -200,3 +200,59 @@ export function reviewText(f: Feature, role: Role): string {
   }
   return `Security-review the change, by task:\n${dump(f.shipped)}`;
 }
+
+/** Markdown description for a feature's Merge Request / Pull Request. */
+export function prBody(f: Feature, limits: Limits): string {
+  const sections: string[] = [];
+  sections.push(`## Request\n\n${f.request || f.id}`);
+
+  if (f.spec) {
+    const specLines: string[] = [];
+    if (f.spec.user_stories.length > 0) {
+      specLines.push(...f.spec.user_stories.map((s) => `- ${s}`));
+    }
+    if (f.spec.acceptance_criteria.length > 0) {
+      if (specLines.length > 0) specLines.push("");
+      specLines.push("### Acceptance Criteria", ...criterionLines(f.spec));
+    }
+    if (specLines.length > 0) {
+      sections.push(`## Spec\n\n${specLines.join("\n")}`);
+    }
+  }
+
+  const changes = f.shipped.size > 0 ? f.shipped : f.changes;
+  if (changes.size > 0) {
+    const rows: string[] = [];
+    for (const [taskId, change] of changes) {
+      const lines: string[] = [`### ${taskId}`, change.summary || "(no summary)"];
+      if (change.files.length > 0) {
+        lines.push(`- Files: ${change.files.map((p) => `\`${p}\``).join(", ")}`);
+      }
+      if (change.checks && change.checks.length > 0) {
+        lines.push(`- Checks:\n${checksText(change.checks)}`);
+      }
+      rows.push(lines.join("\n"));
+    }
+    sections.push(`## Changes\n\n${rows.join("\n\n")}`);
+  }
+
+  const { parts } = leftOpen(f, limits);
+  const seen = seenRunning(f);
+  const qaLines: string[] = [];
+  if (seen.size > 0) {
+    qaLines.push(
+      "Verified in running app:",
+      ...[...seen].map(([text, shot]) => `- ${text} (${shot})`),
+    );
+  }
+  if (parts.length > 0) {
+    if (qaLines.length > 0) qaLines.push("");
+    qaLines.push(...parts);
+  }
+  if (qaLines.length > 0) {
+    sections.push(`## QA & Security Notes\n\n${qaLines.join("\n\n")}`);
+  }
+
+  sections.push(`---\nFeature \`${f.id}\` · Record: \`docs/features/${f.id}.md\``);
+  return sections.join("\n\n");
+}

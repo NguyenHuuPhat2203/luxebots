@@ -39,7 +39,15 @@ import * as checks from "../repo/checks.ts";
 import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
-import { errorText, fixed, type Json, pyG, ValueError } from "../std/compat.ts";
+import {
+  errorText,
+  fixed,
+  type Json,
+  pyG,
+  relativeTo,
+  resolveReal,
+  ValueError,
+} from "../std/compat.ts";
 import { type Conductor, type Holder, taskHolder } from "./conductor.ts";
 import { criterionLine } from "./slips.ts";
 import {
@@ -181,6 +189,10 @@ export interface RunnerDeps {
   sleep?: Sleep;
   /** chat -> the tools its editor lends, or null; default: no editor lends any */
   editorKit?: (chat: string) => Toolkit | null;
+  /** Resolve working directory for a feature's agent run (worktree when feature uses git shipping). */
+  cwdOf?: (feature_id: string, role: Role, signal?: AbortSignal) => Promise<string>;
+  /** Resolve projectDir root for Undo storage (main repo's projectDir even when running in a worktree). */
+  undoRootOf?: (feature_id: string, role: Role) => string;
 }
 
 export class AgentRunner {
@@ -202,6 +214,8 @@ export class AgentRunner {
   private readonly sleep: Sleep;
   /** chat -> the tools its editor lends: a feature started from an editor chat runs its agents with them */
   private readonly editorKit: NonNullable<RunnerDeps["editorKit"]>;
+  private readonly cwdOf: NonNullable<RunnerDeps["cwdOf"]>;
+  private readonly undoRootOf: NonNullable<RunnerDeps["undoRootOf"]>;
   /** last RateLimitEvent seen, any agent */
   private limit: RateLimit | null = null;
   /** one run of the repo's checks at a time */
@@ -227,6 +241,9 @@ export class AgentRunner {
     this.onTrace = deps.onTrace;
     this.sleep = deps.sleep ?? realSleep;
     this.editorKit = deps.editorKit ?? (() => null);
+    this.cwdOf = deps.cwdOf ?? (async (_fid, role) => this.repos[role] ?? process.cwd());
+    this.undoRootOf =
+      deps.undoRootOf ?? ((_fid, role) => projectDir(this.repos[role] ?? process.cwd()));
   }
 
   /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
@@ -275,16 +292,22 @@ export class AgentRunner {
       if (ev.kind === "rate_limit") this.limit = ev.input;
       if (this.onTrace) this.onTrace(feature_id, role, ev);
     };
+    let cwd: string;
+    try {
+      cwd = await this.cwdOf(feature_id, role, signal);
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason: errorText(e) });
+    }
     // A coder's task starts once nothing it needs is held or written by another job.
     const holder = this.holderOf(feature_id, action);
     if (holder !== null) {
       const plan = this.feature(feature_id).plan;
       const declared = plan?.tasks.find((t) => t.id === task_id)?.files ?? [];
       const say = (text: string) => this.notify(feature_id, text);
-      const cwd = this.repos[role] ?? process.cwd(); // where `task` runs it
       await this.conductor.admit(holder, declared, cwd, signal, say);
     }
-    let brief = await this.brief(feature_id, action);
+    let brief = await this.brief(feature_id, action, cwd);
     const backoff = this.limits.retry_backoff_s;
     for (let attempt = 0; ; attempt++) {
       const delay: number | undefined = backoff[attempt];
@@ -324,10 +347,9 @@ export class AgentRunner {
   }
 
   /** Model precedence: /settings override for the role > the feature's pick. */
-  private task(feature_id: string, instruction: string, role: Role): AgentTask {
+  private task(feature_id: string, instruction: string, role: Role, cwd: string): AgentTask {
     const f = this.feature(feature_id);
     const o = this.settings.role(role);
-    const cwd = this.repos[role] ?? process.cwd();
     return newAgentTask({
       channel: feature_id,
       instruction,
@@ -370,7 +392,9 @@ export class AgentRunner {
     extra: Pick<AgentOptions, "functions" | "beforeWrite"> = {},
   ): Agent<FlowOutput> {
     const [name, prompt] = this.roster.persona(role);
-    const chat = this.links.editor(feature_id);
+    // Features isolated in a git worktree always use built-in tools confined to the worktree (never editorKit).
+    const isolated = this.feature(feature_id).git !== null;
+    const chat = isolated ? null : this.links.editor(feature_id);
     const kit = chat ? this.editorKit(chat) : null;
     const who = new Who(role, {
       feature: feature_id,
@@ -385,6 +409,7 @@ export class AgentRunner {
       name,
       prompt,
       kit,
+      confined: isolated || undefined,
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],
@@ -423,13 +448,26 @@ export class AgentRunner {
       if (ran !== null) return { ...ran, start };
     }
     // A write is the task's from then on, kept as it was for an undo; one another job holds is refused.
+    // For git worktree features, also confine every write strictly inside the worktree (never main repo or .git).
     const holder = this.holderOf(feature_id, action);
+    const isolated = this.feature(feature_id).git !== null;
+    const worktreeRoot = isolated ? resolveReal(task.cwd) : null;
     const keep =
-      kept && holder
+      (kept && holder) || worktreeRoot !== null
         ? (file: string): string | null => {
-            const refused = this.conductor.refuse(holder, file, task.cwd);
-            if (refused === null) kept.keep(file);
-            return refused;
+            if (worktreeRoot !== null) {
+              const target = resolveReal(path.resolve(worktreeRoot, file));
+              const rel = relativeTo(worktreeRoot, target);
+              if (rel === null || rel === ".git" || rel.startsWith(".git/")) {
+                return `${file} is outside this feature's worktree: writes must stay inside the worktree.`;
+              }
+            }
+            if (kept && holder) {
+              const refused = this.conductor.refuse(holder, file, task.cwd);
+              if (refused === null) kept.keep(file);
+              return refused;
+            }
+            return null;
           }
         : null;
     const a = this.build(role, feature_id, task_id, { beforeWrite: keep });
@@ -505,12 +543,15 @@ export class AgentRunner {
    * a coder's task keeps each file it writes as it was before, until the change is decided
    * (a Reject puts them back before the rework starts). `resumed`: it has a session.
    */
-  private async brief(feature_id: string, action: RunAgent): Promise<Brief> {
+  private async brief(feature_id: string, action: RunAgent, cwd: string): Promise<Brief> {
     const { role, instruction, task_id, undo } = action;
-    let task = this.task(feature_id, instruction, role);
+    let task = this.task(feature_id, instruction, role, cwd);
     let kept: Undo | null = null;
     if (CODER_ROLES.has(role) && task_id && !this.remote) {
-      kept = new Undo(path.join(projectDir(task.cwd), "undo", feature_id, task_id), task.cwd);
+      kept = new Undo(
+        path.join(this.undoRootOf(feature_id, role), "undo", feature_id, task_id),
+        task.cwd,
+      );
       if (undo) {
         const told = await this.putBack(feature_id, task_id, kept);
         task = { ...task, instruction: task.instruction + told };

@@ -4,6 +4,8 @@
  */
 import type { ServerResponse } from "node:http";
 import type { AccountStatus, Connections, ScorecardBody } from "../../core/wire.ts";
+import * as checks from "../../repo/checks.ts";
+import { remoteUrl } from "../../repo/worktree.ts";
 import { card } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
 import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
@@ -12,9 +14,9 @@ import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 export function settingsRoutes(
-  s: Pick<Server, "projects" | "auth" | "inbox" | "apps" | "nothing">,
+  s: Pick<Server, "projects" | "auth" | "inbox" | "git" | "apps" | "nothing">,
 ): Route[] {
-  const { projects, auth, inbox, apps, nothing } = s;
+  const { projects, auth, inbox, git, apps, nothing } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /**
@@ -73,7 +75,7 @@ export function settingsRoutes(
   }
 
   async function connections(_req: Req, res: ServerResponse): Promise<void> {
-    if (inbox === null && apps.size === 0) {
+    if (inbox === null && git === null && apps.size === 0) {
       return sendJson(res, { error: "no connections here" }, 404);
     }
     const body: Connections = Object.fromEntries(
@@ -119,6 +121,16 @@ export function settingsRoutes(
       here: () => inbox !== null,
       accepts: (c) => c.split(/\s+/).length > 1, // a bare /inbox is a fetch, not a setting
       status: () => inbox?.status(),
+    }),
+    ...area("git", {
+      commands: ["/git"],
+      here: () => git !== null,
+      status: async (p) => {
+        if (git === null) return null;
+        const remote = checks.loadOrNone(p.repo)?.git?.remote ?? "origin";
+        const url = await remoteUrl(p.repo, remote);
+        return git.status(url);
+      },
     }),
     ...area("routines", {
       commands: ["/routine"],

@@ -33,8 +33,14 @@ Sơ đồ: [feature-flow](../diagrams/feature-flow.html) vẽ đủ 15 state. B�
 | `BUGS_GATE`, `APPROVED` | chỉ service finding: plan sửa theo owner | `EXECUTING` |
 | `BUGS_GATE`, `APPROVED` | có integration finding: tech-lead lập plan sửa | `PLANNING` |
 | `BUGS_GATE`, `REJECTED` | reviewer đã báo xem lại với lý do | `QA` hoặc `SECURITY` |
-| `DONE_GATE`, `APPROVED` | | `DEPLOYING` |
+| `DONE_GATE`, `APPROVED` | không bật git hosting (`f.git === null`) | `DEPLOYING` |
+| `DONE_GATE`, `APPROVED` | feature chạy trong git worktree (`f.git !== null`) | `SHIPPING` |
 | `DONE_GATE`, `REJECTED` | | `DECLINED` |
+| `SHIPPING`, `PR_OPENED` | đã push và mở (hoặc nhận lại) MR/PR | `WAITING_MERGE` |
+| `SHIPPING`, `PR_FAILED` | lỗi push/API không thử lại được hoặc hết 3 lần retry | `SHIP_FAILED` |
+| `SHIP_FAILED`, `PR_RETRY` | người chạy `/git retry <fid>` (hoặc nút Retry PR) | `SHIPPING` |
+| `WAITING_MERGE`, `PR_MERGED` | server poll thấy Owner đã merge trên GitLab/GitHub (điểm nối Plan 2) | `DEPLOYING` |
+| `WAITING_MERGE`, `PR_CLOSED` | MR/PR bị đóng trên remote mà không merge | `DECLINED` |
 | `DEPLOYING`, `DEPLOYED` | | `DEPLOYED` |
 
 Mọi state: `AGENT_FAILED` → `HALTED`; tổng `cost_usd` vượt `Limits.max_cost_usd` → `HALTED` (`cost 99.00 USD over limit 10.00`: hai số cùng hai chữ số thập phân). `HALTED` chỉ có nghĩa là có gì đó hỏng (agent lỗi, vượt giới hạn chi phí, log không replay được). Người bảo không ở cổng done thì feature kết thúc `DECLINED` (không phải lỗi; ghi chú `DECLINED at the done gate: <lý do>`, lý do để ở `Feature.halted`); `/stats` đếm riêng, chuông không liệt kê nó như feature dừng. Approve ở cổng done thì ghi chú nói feature xong và việc deploy là của người: `DEPLOYING`/`DEPLOYED` là chỗ giữ chỗ, harness không deploy gì. Event không khớp bảng → `Notify("ignored …")`, không crash.
@@ -125,15 +131,15 @@ Idempotency: Slack retry cùng `trigger_id` → bỏ qua nếu `(feature, gate, 
 
 `SlackChannel(Humans)` dùng `fetch` của Node, không thêm SDK. Endpoint nhận interaction: `node:http`, quyết khi code.
 
-## Staging và deploy
+## Staging, Git MR/PR và deploy
 
-- Không còn `Infra`/`FakeInfra` (cổng chỉ có một adapter, lại là fake). `execute` tự phát `STAGING_READY` / `DEPLOYED` trong một job nền của feature (feature vẫn tính là đang bận tới lúc event được xử lý), đúng thứ tự như trước: staging ngay sau cổng change, deploy ngay sau cổng done.
-- App thật của repo (staging cho QA) do `AgentRunner.inApp` bật bằng `checks.serve`; deploy thật là việc của người.
-- Chưa làm: bật staging bằng `docker compose` và ghi `ReleaseSet` vào payload `STAGING_READY`, deploy đúng `ReleaseSet` đã pass. Khi cần thì thêm lúc đó, đúng chỗ `execute`, không thêm cổng trước.
+- **Cô lập bằng git worktree & tự động mở MR/PR (2026-12-03):** Khi bản cá nhân cấu hình host GitLab/GitHub qua `/git` (`<home>/git.json`) và bật git hosting, `startFeature` snapshot `{ branch, base, remote }` vào event `REQUESTED` (nhánh `luxebots/<fid>-<run4>[-<slug>]`). `Orchestrator` tạo worktree riêng tại `<projectDir>/worktrees/<fid>` (kèm chạy `[git] setup` trong `.luxebots/checks.toml` nếu khai báo), chạy mọi role và check trong worktree (bỏ qua `editorKit` để không sửa nhầm repo chính của VS Code), đồng thời vẫn giữ `Undo` dưới `<projectDir>/undo/<fid>`.
+- Sau khi duyệt `DONE_GATE`, action `ShipPR` ghi `docs/features/<fid>.md` vào worktree, commit và push an toàn bằng biến môi trường `GIT_CONFIG_*` (không chạm `.git/config`, không lộ token), gọi `findOpenPR` trước `createPR` để idempotent khi restart, và retry với back-off 5/20/60s cho lỗi tạm thời. Vòng lặp `clock` của server gọi `p.orch.pollPRs()` định kỳ (mặc định 30s, hoặc ép bằng `/git poll`); khi phát hiện Owner đã merge, phát `PR_MERGED` kèm `merge_commit` → `DEPLOYING` (điểm nối sẵn cho Plan 2: Auto Deploy & Monitor) và dọn worktree + nhánh local. `/delete <fid>` từ chối feature đang ở `SHIPPING` hoặc `WAITING_MERGE`.
+- Không còn `Infra`/`FakeInfra` (cổng chỉ có một adapter, lại là fake). `execute` tự phát `STAGING_READY` / `DEPLOYED` trong một job nền của feature (feature vẫn tính là đang bận tới lúc event được xử lý), đúng thứ tự như trước: staging ngay sau cổng change, deploy sau cổng done (hoặc sau `PR_MERGED`).
+- App thật của repo (staging cho QA) do `AgentRunner.inApp` bật bằng `checks.serve`; deploy thật là việc của người (Plan 2 sẽ thay thân action `Deploy` ngay sau `PR_MERGED`).
 
 ## Giới hạn hiện tại
 
 - State của feature giữ trong RAM giữa các event (`Orchestrator.features`, khoá theo số event và id event cuối của nó trong log): chỉ replay lại khi log đổi ngoài tiến trình này. Feature trả về từ `feature()` là dùng chung, chỉ đọc; `handle` bước trên một bản sao.
 - Log không replay được (một event do bản cũ ghi mà `step` giờ từ chối, ví dụ plan sửa tay sai kiểu) thì `Feature.replay` halt đúng feature đó (`halted`: `its event log cannot be replayed: …`, giữ phần đã replay được), không làm hỏng danh sách feature, stats hay routine của cả project; `resume` bỏ qua feature đã halt và không gửi thông báo (trạng thái HALTED cùng lý do hiện trong danh sách).
-- Chưa có git: `Changeset` chỉ là mô tả; mở PR/merge là việc của adapter sau.
 - Lỗi tạm thời của agent được thử lại (5, 20, 60 giây), hết quota thì chờ tới giờ reset, lượt treo bị dừng sau 20 phút im lặng hoặc 3 giờ: xem "Retry và giới hạn thời gian" trong [agents.md](agents.md).

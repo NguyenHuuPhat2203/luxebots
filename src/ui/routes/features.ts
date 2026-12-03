@@ -47,6 +47,8 @@ function summary(p: Project, fid: string): FeatureSummary {
     // Claude Code session per role (.luxebots/claude/projects/<cwd>/<id>.jsonl): the raw
     // conversation memory; resumed on every turn, basis for history/memory features.
     sessions,
+    branch: f.git?.branch ?? null,
+    pr: f.pr,
   };
 }
 

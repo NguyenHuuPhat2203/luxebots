@@ -296,3 +296,55 @@ test("test_load_refuses_a_change_gate_pattern_that_cannot_match", () => {
       e instanceof ValueError && e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
   );
 });
+
+test("test_checks_load_parses_optional_git_section_with_defaults_and_validation", () => {
+  const dir = tmpDir();
+  assert.equal(checks.load(dir).git, null);
+
+  mkdirSync(path.join(dir, ".luxebots"));
+  const file = path.join(dir, FILE);
+
+  // Full [git] section
+  writeFileSync(
+    file,
+    `[git]\nbase = "develop"\nremote = "upstream"\ndraft = true\nlabels = ["luxebots", "auto"]\nsetup = ["npm", "ci"]\nsetup_timeout = 120\n`,
+    "utf-8",
+  );
+  assert.deepEqual(checks.load(dir).git, {
+    base: "develop",
+    remote: "upstream",
+    draft: true,
+    labels: ["luxebots", "auto"],
+    setup: ["npm", "ci"],
+    setup_timeout: 120,
+  });
+
+  // Partial [git] section uses defaults
+  writeFileSync(file, `[git]\nbase = "main"\n`, "utf-8");
+  assert.deepEqual(checks.load(dir).git, {
+    base: "main",
+    remote: "origin",
+    draft: false,
+    labels: [],
+    setup: null,
+    setup_timeout: 300,
+  });
+
+  // Invalid values throw ValueError naming .luxebots/checks.toml: git.<field>
+  for (const [bad, msg] of [
+    ['[git]\ndraft = "yes"\n', ".luxebots/checks.toml: git.draft"],
+    ["[git]\nlabels = [1]\n", ".luxebots/checks.toml: git.labels"],
+    ["[git]\nsetup_timeout = 0\n", ".luxebots/checks.toml: git.setup_timeout"],
+    ['[git]\nbase = ""\n', ".luxebots/checks.toml: git.base"],
+    ['[git]\nbase = "--exec=evil"\n', ".luxebots/checks.toml: git.base"],
+    ['[git]\nremote = ""\n', ".luxebots/checks.toml: git.remote"],
+    ['[git]\nremote = "--upload-pack=evil"\n', ".luxebots/checks.toml: git.remote"],
+  ] as const) {
+    writeFileSync(file, bad, "utf-8");
+    assert.throws(
+      () => checks.load(dir),
+      (e) => e instanceof ValueError && e.message.includes(msg),
+      bad,
+    );
+  }
+});

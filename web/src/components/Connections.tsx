@@ -1,10 +1,13 @@
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import FieldForm from "./FieldForm.tsx";
 import { ago, TabStatus, useLock, useResource, useRun } from "../shared.tsx";
 import { MAILBOX_NAMES as NAMES } from "../types.ts";
 import type {
   BotStatus,
   Connections as Conns,
+  GitHostStatus,
+  GitProvider,
+  GitStatus,
   InboxStatus,
   MailboxKind,
 } from "../../../src/core/wire.ts";
@@ -98,6 +101,7 @@ export default function Connections(p: {
         <AppCard key={s.app} s={s} reload={p.reload} />
       ))}
       <InboxCard fetchInbox={p.fetchInbox} />
+      <GitCard />
     </div>
   );
 }
@@ -443,6 +447,178 @@ function InboxCard(p: { fetchInbox: () => void }) {
               </button>
             )}
           </FieldForm>
+        </>
+      )}
+      <TabStatus error={error} loading={loading} reply={reply} />
+    </section>
+  );
+}
+
+const GIT_LABELS: Record<GitProvider, { name: string; defaultUrl: string; tokenHint: string }> = {
+  gitlab: {
+    name: "GitLab",
+    defaultUrl: "https://gitlab.com",
+    tokenHint: "Personal access token (api scope)",
+  },
+  github: {
+    name: "GitHub",
+    defaultUrl: "https://github.com",
+    tokenHint: "Personal access token (repo scope)",
+  },
+};
+
+function GitHostForm(p: {
+  host: GitHostStatus;
+  busy: boolean;
+  submit: ReactNode;
+  send: (token: string, url: string) => Promise<boolean>;
+}) {
+  const info = GIT_LABELS[p.host.provider];
+  const [token, setToken] = useState("");
+  const [url, setUrl] = useState("");
+  const go = async () => {
+    const t = token.trim();
+    if (!t) return;
+    if (await p.send(t, url.trim())) {
+      setToken("");
+      setUrl("");
+    }
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void go();
+      }}
+    >
+      <input
+        type="password"
+        autoComplete="off"
+        placeholder={info.tokenHint}
+        aria-label={`${info.name} token`}
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+      />
+      <input
+        type="text"
+        autoComplete="off"
+        placeholder={`${info.defaultUrl} (optional)`}
+        aria-label={`${info.name} URL`}
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+      />
+      <button
+        className={p.host.provider === "gitlab" ? "primary" : undefined}
+        type="submit"
+        disabled={p.busy}
+      >
+        {p.submit}
+      </button>
+    </form>
+  );
+}
+
+/** GitLab / GitHub hosting credentials (never returned by GET /api/git), polling controls, and detected remote. */
+function GitCard() {
+  const { data, error, loading, load } = useResource<GitStatus>("/api/git", 2000);
+  const { busy, reply, run, label } = useRun("/api/git", load);
+  const connectedNames = data
+    ? data.hosts.filter((h) => h.connected).map((h) => GIT_LABELS[h.provider].name)
+    : [];
+  const summary = !data ? "" : connectedNames.length > 0 ? connectedNames.join(", ") : "not set up";
+
+  return (
+    <section className="card">
+      <h3>
+        Git Hosting{" "}
+        {data && (
+          <small>
+            {summary}
+            {connectedNames.length > 0 && !data.on ? ", off" : ""}
+          </small>
+        )}
+      </h3>
+      {data && (
+        <>
+          <dl className="facts">
+            <dt>Remote</dt>
+            <dd>
+              {data.remote
+                ? `${GIT_LABELS[data.remote.provider].name} · ${data.remote.project_path} (${data.remote.base_url})`
+                : "none detected"}
+            </dd>
+            <dt>Polling</dt>
+            <dd>every {data.poll_interval_s}s</dd>
+          </dl>
+          <div className="row">
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => run(data.on ? "/git off" : "/git on", "on")}
+            >
+              {label("on", data.on ? "Turn off" : "Turn on")}
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={!!busy}
+              onClick={() => run("/git poll", "poll")}
+            >
+              {label("poll", "Check now")}
+            </button>
+          </div>
+          <h4>Hosts</h4>
+          <ul className="card-list">
+            {data.hosts.map((h) => (
+              <li key={h.provider}>
+                <span>{GIT_LABELS[h.provider].name}</span>
+                <small>{h.connected ? `@${h.user} · ${h.url}` : `not connected · ${h.url}`}</small>
+                {h.error && <small>{`error: ${h.error}`}</small>}
+                <div>
+                  {h.connected && (
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() =>
+                        confirm(`Disconnect ${GIT_LABELS[h.provider].name}?`) &&
+                        run(`/git disconnect ${h.provider}`, `disconnect ${h.provider}`)
+                      }
+                    >
+                      {label(`disconnect ${h.provider}`, "Disconnect")}
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {data.hosts.map((h) => (
+            <GitHostForm
+              key={h.provider}
+              host={h}
+              busy={!!busy}
+              submit={label(
+                h.provider,
+                h.connected
+                  ? `Update ${GIT_LABELS[h.provider].name}`
+                  : `Connect ${GIT_LABELS[h.provider].name}`,
+              )}
+              send={(token, url) =>
+                run(`/git ${h.provider} ${token}${url ? ` ${url}` : ""}`, h.provider)
+              }
+            />
+          ))}
+          <FieldForm
+            fields={[
+              {
+                label: "Git poll interval (seconds)",
+                placeholder: "Poll interval (10-3600s)",
+                type: "number",
+              },
+            ]}
+            submit={label("interval", "Set interval")}
+            busy={!!busy}
+            send={([secs]) => run(`/git interval ${secs}`, "interval")}
+          />
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply} />

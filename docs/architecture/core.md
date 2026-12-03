@@ -42,6 +42,12 @@ Sơ đồ: [system-overview](../diagrams/system-overview.html) (các phần và 
   - Phụ thuộc: aio, compat.
 - `src/repo/cochange.ts` (tầng 2): file nào hay đổi cùng nhau, đọc từ `git log` (`cochange(cwd)` trả `Graph`, `coupled(pair)`), đọc lại khi HEAD đổi; nhạc trưởng dùng nó để bắt task chờ.
   - Phụ thuộc: repo.
+- `src/integrations/git_host.ts` (tầng 1): `GitHost` (Strategy: `GitLabHost` ưu tiên, hỗ trợ subgroup lồng và self-hosted; `GitHubHost`; `FakeGitHost`), `parseRemote`, `GitHostError`, `scrubToken`.
+  - Phụ thuộc: compat, wire.
+- `src/repo/worktree.ts` (tầng 2): vòng đời git worktree theo feature (`makeBranchName`, `createWorktree` kèm `[git] setup`, `commitAndPush` idempotent đẩy HTTPS qua `GIT_CONFIG_*` không chạm `.git/config`, `removeWorktree`).
+  - Phụ thuộc: aio, compat, proc, repo, git_host, wire.
+- `src/core/git_config.ts` (tầng 2): cấu hình Git hosting ở `<home>/git.json` (quyền `0o600`), xác thực trước khi lưu, ánh xạ remote sang host, `status()` không bao giờ lộ token.
+  - Phụ thuộc: compat, wire, git_host.
 - `src/chat/queue.ts` (tầng 3): `FollowUpQueue`, các follow-up (thẻ xếp hàng, gửi sau lượt) người xếp hàng theo chat khi developer đang làm; mỗi lượt kết thúc `done` thì gửi đúng một thẻ, lưu ở `<project>/queue.json`. Xem "Tin gõ từ chat web" trong [lobby-and-gates.md](lobby-and-gates.md).
   - Phụ thuộc: compat, domain, wire.
 - `src/chat/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
@@ -51,12 +57,12 @@ Sơ đồ: [system-overview](../diagrams/system-overview.html) (các phần và 
   - Phụ thuộc: orchestrator, agents.
 - `src/chat/context.ts`: `Context.new/clear/compact(channel)`: thao tác lên context window (session Claude), không chạm state/cost.
   - Phụ thuộc: sessions, brain.
-- `src/ui/commands/`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.restart (`/delete`) / log (`/search`) / thư mục bộ nhớ (`/memory`). `table.ts` là bảng `COMMANDS` duy nhất và luật "gõ ở đâu" (`secretRefusal`, `appBarred`), `part.ts` kiểu `Part`/`Call`, `index.ts` `Commands`, mỗi mảng một file (`auth`, `setup`, `session`, `features`, `inbox`, `retro`, `memory`, `apps`); xem "Lệnh theo mảng" trong [lobby-and-gates.md](lobby-and-gates.md).
+- `src/ui/commands/`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.restart (`/delete`) / git hosting (`/git`) / log (`/search`) / thư mục bộ nhớ (`/memory`). `table.ts` là bảng `COMMANDS` duy nhất và luật "gõ ở đâu" (`secretRefusal`, `appBarred`), `part.ts` kiểu `Part`/`Call`, `index.ts` `Commands`, mỗi mảng một file (`auth`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`); xem "Lệnh theo mảng" trong [lobby-and-gates.md](lobby-and-gates.md).
   - Phụ thuộc: trên.
 - `src/ui/server.ts`: `createApp(s, editor, users, period, light)` chỉ ghép route (`http.ts`: `router`, `authed`) và vòng đời; `light` = không có gì chạy khi không ai gọi (app của chat terminal, xem [tui.md](tui.md)). `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400; trả lời phiếu cổng có tên cổng sai trong key → 409. Handler theo mảng ở `routes/` (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `static`). `cli.ts` `compose` dựng mọi thứ cả process dùng chung (Inbox, map `apps` các bridge chat, hub, endpoint editor, `Projects`; xem [chat-apps.md](chat-apps.md)); bản cá nhân không có inbox hay bot thì chạy không có chúng.
   - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse, `router`, `authed`), `projects.ts` (`Projects`: `for`, `current`, `use`, `openKnown`), `project.ts` (Project, buildProject, `Channels` với `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`), `lines.ts` (Lines), `ui/editor/chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`), `ui/editor/messages.ts` (đọc tin của request editor), `ui/editor/picker.ts` (mọi loại phiếu, cổng, `change` và tool, thành bộ chọn câu hỏi của VS Code và đọc câu trả lời về: `slipQuestion`, `answerSlips`; câu trả lời hỏng hay không phải chuỗi thì coi như phiếu vẫn đang chờ, không ném lỗi). Tin của kênh SSE là `ChannelMsg` trong `core/wire.ts`.
 
-Thư mục trong `src/` chia theo khu vực (`std`, `core`, `repo`, `brains`, `agents`, `memory`, `mail`, `integrations`, `orchestrator`, `chat`, `reports`, `ui`), không theo tầng: tầng chạy xuyên qua các thư mục. Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; một module chỉ import module ở tầng trước nó, cùng tầng hay cùng thư mục cũng không được; riêng `memory`, `orchestrator`, `ui` là package, file bên trong import nhau tự do): `std/{aio,compat,difflib}`, `core/wire` → `repo/{repo,undo,widgets}`, `std/{toml,proc}`, `core/flow`, `mail/{oauth,mime}`, `integrations/*` → `core/{domain,home,users}`, `std/background`, `repo/{checks,shadow,cochange}`, `brains/auth` → `brains/{brain,sessions}`, `core/{settings,uilog}`, `repo/browser`, `memory`, `mail/{graph,google}`, `chat/{changes,approvals,steering,queue,turn_checks}` → `brains/{codex,claude}`, `mail/source` → `agents/agents`, `mail/mailboxes` → `agents/roster`, `mail/inbox` → `orchestrator` → `chat/{lobby,context}`, `reports/*` → `ui` (cùng `cli.ts`). Module mới phải vào `LAYERS`.
+Thư mục trong `src/` chia theo khu vực (`std`, `core`, `repo`, `brains`, `agents`, `memory`, `mail`, `integrations`, `orchestrator`, `chat`, `reports`, `ui`), không theo tầng: tầng chạy xuyên qua các thư mục. Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; một module chỉ import module ở tầng trước nó, cùng tầng hay cùng thư mục cũng không được; riêng `memory`, `orchestrator`, `ui` là package, file bên trong import nhau tự do): `std/{aio,compat,difflib}`, `core/wire` → `repo/{repo,undo,widgets}`, `std/{toml,proc}`, `core/flow`, `mail/{oauth,mime}`, `integrations/*` → `core/{domain,home,users,git_config}`, `std/background`, `repo/{checks,shadow,cochange,worktree}`, `brains/auth` → `brains/{brain,sessions}`, `core/{settings,uilog}`, `repo/browser`, `memory`, `mail/{graph,google}`, `chat/{changes,approvals,steering,queue,turn_checks}` → `brains/{codex,claude}`, `mail/source` → `agents/agents`, `mail/mailboxes` → `agents/roster`, `mail/inbox` → `orchestrator` → `chat/{lobby,context}`, `reports/*` → `ui` (cùng `cli.ts`). Module mới phải vào `LAYERS`.
 
 Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id → Context · prompt tự do → Lobby · auth → Auth · chuỗi lệnh → commands.
 
@@ -133,8 +139,7 @@ UI chat (`src/ui/`): React + TS (Vite) trong `web/`, build ra `web/dist`, `node:
 ## Chưa làm
 
 - Adapter Slack (`SlackChannel`) và endpoint nhận interaction — hợp đồng trong `orchestrator.md` (chỉ có `integrations/slack.ts`, gửi một chiều).
-- Staging bằng compose, deploy script, `ReleaseSet` (xem "Staging và deploy" trong `orchestrator.md`).
-- Git hosting: clone repo nhóm vào `repos[role]`, mở PR từ `Changeset`.
+- Staging bằng compose, deploy script, `ReleaseSet` (Plan 2: Auto Deploy & Monitor sau `PR_MERGED`, xem "Staging và deploy" trong `orchestrator.md`).
 - MCP tools ngoài: chưa cần; `BrainRequest.functions` (in-process) có sẵn khi cần.
 - `CopilotBrain`.
 

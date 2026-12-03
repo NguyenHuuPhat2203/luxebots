@@ -119,8 +119,8 @@ export function featureCommands(
     "/delete": async (arg, { say }) => {
       if (!host.orch.flowsOn) return say(FLOWS_OFF);
       if (!arg) return say("usage: /delete <feature id>");
-      context.clear(arg);
       const restarted = await host.orch.restart(arg);
+      context.clear(arg);
       reset(arg);
       return say(`${arg}: ${restarted ? "wiped and restarted, cost 0" : "wiped"}`);
     },
