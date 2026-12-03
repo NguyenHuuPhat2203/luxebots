@@ -625,7 +625,7 @@ test("test_ask_mode_answers_but_never_starts_a_feature", async () => {
   assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
   const crew = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
   const dev = new DeveloperAgent(crew, sessions, { kit: ASK });
-  assert.deepEqual(dev.tools, ["Read", "Glob", "Grep", "Agent"]); // no edits, no shell
+  assert.deepEqual(dev.tools, ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Agent"]); // no edits, no shell
   await dev.run(newAgentTask({ channel: "web:9", instruction: "go", cwd: "." }));
   assert.ok(crew.requests[0].subagents.every((s) => s.tools.join() === "Read,Glob,Grep")); // nor for the crew
 });

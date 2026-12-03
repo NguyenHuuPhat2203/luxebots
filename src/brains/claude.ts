@@ -5,6 +5,7 @@
  */
 import { randomUUID, type UUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type {
   AgentDefinition,
@@ -51,7 +52,15 @@ import {
 import { memoryDir } from "../core/home.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { abortError, Event } from "../std/aio.ts";
-import { errorText, type Json, pyStr, readJson, splitLines } from "../std/compat.ts";
+import {
+  errorText,
+  type Json,
+  pyStr,
+  readJson,
+  relativeTo,
+  resolveReal,
+  splitLines,
+} from "../std/compat.ts";
 import { Brain, BrainError, clipText, resultEvent, runCost, SNIPPET } from "./brain.ts";
 
 /** Whether a raw JSON value holds anything: not null, false, 0, "" or an empty list or object. */
@@ -263,6 +272,10 @@ export class ClaudeBrain extends Brain {
       hooks.PostToolUseFailure = [done];
       hooks.PermissionDenied = [done]; // a call that will not run is over too
     }
+    if (request.read_root !== null) {
+      const reads = { matcher: READS, hooks: [confine(request.read_root)] };
+      hooks.PreToolUse = [...(hooks.PreToolUse ?? []), reads];
+    }
     // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
     // `always-ask` also leaves file edits to it (`default` mode); `exec` keeps `acceptEdits`.
     const ask = request.approval !== "yolo" ? request.can_use_tool : null;
@@ -457,8 +470,19 @@ function ttl(value: Ttl | null): Record<string, string> {
   return value ? { CLAUDE_CODE_PROMPT_CACHE_TTL: value } : {};
 }
 
-// Claude Code's built-ins that touch the machine it runs on (`ClaudeBrain({disk: false})`).
-const DISK = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Bash"];
+// Claude Code's built-ins that touch the machine it runs on (`ClaudeBrain({disk: false})`); a
+// page WebFetch opens is fetched from it too (WebSearch runs at the model's provider).
+const DISK = [
+  "Read",
+  "Write",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "Glob",
+  "Grep",
+  "Bash",
+  "WebFetch",
+];
 // Limits on what a run may spawn. Subagents never spawn their own (Claude Code's default nests 3 deep).
 const LIMITS = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1" };
 const WRAP_UP = (n: number) =>
@@ -569,6 +593,59 @@ function keep(beforeWrite: (path: string) => string | null): HookCallback {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
         permissionDecisionReason: refused,
+      },
+    };
+  };
+}
+
+const READS = "Read|Grep|Glob"; // Claude Code's own tools that read files
+
+/** A `..` that climbs a folder, anywhere in a glob (`../x`, `a/..`, `{src,..}`). */
+const CLIMB = /(^|[\\/{,])\.\.($|[\\/},])/;
+
+/** The folders a glob starts from before its first wildcard: `src/**\/*.ts` -> `src`. */
+function globBase(pattern: string): string {
+  const parts = pattern.split(/[\\/]/);
+  const wild = parts.findIndex((p) => /[*?[\]{}]/.test(p));
+  return (wild < 0 ? parts.slice(0, -1) : parts.slice(0, wild)).join("/");
+}
+
+/**
+ * PreToolUse on Claude Code's read tools for a run whose reads stay inside `root` (a guest's
+ * turn): a path outside it (absolute, `~`, a `..` that climbs out, a link that leads out)
+ * denies the call, with why for the model.
+ */
+function confine(root: string): HookCallback {
+  const real = resolveReal(root);
+  /** `p` (as a tool got it, from `from`) leads outside `root`. */
+  const outside = (p: string, from = real): boolean => {
+    const full = /^~([\\/]|$)/.test(p) ? path.join(homedir(), p.slice(1)) : path.resolve(from, p);
+    return relativeTo(real, resolveReal(full)) === null;
+  };
+  return async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const args = inputOf(input.tool_input);
+    const where = typeof args.path === "string" && args.path !== "" ? args.path : ".";
+    const pattern = typeof args.pattern === "string" ? args.pattern : "";
+    let shown: string | null = null;
+    if (input.tool_name === "Read") {
+      const file = typeof args.file_path === "string" ? args.file_path : "";
+      if (file !== "" && outside(file)) shown = file;
+    } else if (input.tool_name === "Grep" || input.tool_name === "Glob") {
+      if (outside(where)) shown = where;
+      else if (
+        input.tool_name === "Glob" &&
+        (CLIMB.test(pattern) || outside(globBase(pattern), path.resolve(real, where)))
+      ) {
+        shown = pattern;
+      }
+    }
+    if (shown === null) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `${shown} is outside the repo: in this chat only the repo's own files are read.`,
       },
     };
   };

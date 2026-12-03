@@ -266,7 +266,7 @@ type FailKind = "poll" | "gateway" | "event" | "send" | "pump";
 export class NullBridge extends ChatBridge<string> {
   protected readonly noBot = "no bot";
   protected readonly hello = null;
-  protected readonly limit = 4000;
+  protected readonly limit: number = 4000;
   private readonly reachText: string;
 
   constructor(root: string, hub: Hub, name = "fake", reachText = "") {
@@ -280,7 +280,7 @@ export class NullBridge extends ChatBridge<string> {
     return true;
   }
   protected async serve(): Promise<void> {}
-  protected async sendText(): Promise<void> {}
+  protected async sendText(_chat: string, _text: string): Promise<void> {}
   protected async writing(): Promise<void> {}
   protected async sendSlip(): Promise<void> {}
   protected reportChat(user: string): string {

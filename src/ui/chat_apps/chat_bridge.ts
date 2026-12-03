@@ -741,7 +741,10 @@ export abstract class ChatBridge<Id extends string | number> {
     }
   }
 
-  /** Whole messages out; a running turn's last piece shown by `writing`; then gate slips. */
+  /**
+   * Whole messages out; a running turn's last piece shown by `writing`; then gate slips. Text
+   * that streams in while the whole messages go out waits after that last piece.
+   */
   protected async flush(chat: string, out: Out): Promise<void> {
     if (out.turn?.done) {
       // every line of it is out: none to come
@@ -749,11 +752,12 @@ export abstract class ChatBridge<Id extends string | number> {
       out.live = false;
     }
     const running = out.live || out.turn !== null;
-    const parts = this.split(out.text);
+    const text = out.text;
+    const parts = this.split(text);
     const tail =
       running && parts.length > 0 && out.slips.length === 0 ? (parts.pop() as string) : "";
     for (const part of parts) await this.sendText(chat, part);
-    out.text = tail;
+    out.text = tail + out.text.slice(text.length);
     await this.writing(chat, out.slips.length > 0, tail, running);
     for (let s = out.slips.shift(); s !== undefined; s = out.slips.shift()) {
       const [p, ask] = s;

@@ -278,6 +278,11 @@ export interface BrainRequest {
    */
   readonly before_write: ((path: string) => string | null) | null;
   /**
+   * Reads stay inside this folder (absolute; a guest's turn: its repo): Claude Code's Read, Grep
+   * and Glob are denied a path outside it. null: they read anywhere.
+   */
+  readonly read_root: string | null;
+  /**
    * Around each shell command of the developer (Claude Code's Bash, an editor's terminal), so
    * the files it changes are kept like a file tool's writes. null: no command is watched.
    */
@@ -336,6 +341,7 @@ export function newBrainRequest(
     steers: null,
     on_delivered: null,
     before_write: null,
+    read_root: null,
     watch_shell: null,
     before_stop: null,
     approval: "yolo",
@@ -409,7 +415,8 @@ export function fenced(what: string, text: string): string {
  * to write with (VS Code Ask mode). `note`: what the agents must know about where those
  * tools act (company server: the workspace is on the user's machine), added to the system
  * prompt of each agent and subagent. `denied`: Claude Code deny rules added to each run
- * (`Read(**\/.env)`), on top of the sandbox's.
+ * (`Read(**\/.env)`), on top of the sandbox's. `confined`: every agent of the request reads only
+ * inside the repo it works in (`BrainRequest.read_root`): a guest's turn.
  */
 export class Toolkit {
   readonly functions: readonly HarnessTool[];
@@ -417,6 +424,7 @@ export class Toolkit {
   readonly readonly: boolean;
   readonly note: string;
   readonly denied: readonly string[];
+  readonly confined: boolean;
 
   constructor(
     functions: readonly HarnessTool[],
@@ -424,12 +432,14 @@ export class Toolkit {
     readonly_ = false,
     note = "",
     denied: readonly string[] = [],
+    confined = false,
   ) {
     this.functions = functions;
     this.swap = swap;
     this.readonly = readonly_;
     this.note = note;
     this.denied = denied;
+    this.confined = confined;
   }
 
   /** An agent's tool names with its file built-ins swapped: same scope, editor's tools. */

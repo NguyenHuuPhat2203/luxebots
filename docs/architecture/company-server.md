@@ -20,7 +20,7 @@ Bản cá nhân `luxebots` không đổi hành vi.
    - biến "project đang mở" thành theo từng người (`Projects.active`, qua `Projects.current(user)` và `use(p)`).
    - Chat id băm cả đường dẫn `cwd` nên hai người cùng tên workspace, cùng câu mở đầu không chung chat; kết quả tool chỉ được nhận từ đúng chủ lượt (khác → 410).
 3. **Không tool nào chạm đĩa server**:
-   - `new ClaudeBrain({ disk: false })` đưa Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash vào `disallowedTools` cho mọi lượt (chặn cuối, đã đo: main agent, subagent tự định nghĩa và `general-purpose` đều "No such tool available");
+   - `new ClaudeBrain({ disk: false })` đưa Read/Write/Edit/MultiEdit/NotebookEdit/Glob/Grep/Bash vào `disallowedTools` cho mọi lượt (chặn cuối, đã đo: main agent, subagent tự định nghĩa và `general-purpose` đều "No such tool available"); từ 2026-12-03 cả `WebFetch`, vì trang được tải từ server (`WebSearch` chạy ở phía nhà cung cấp model nên vẫn dùng được);
    - phía trên, server luôn dùng mode `mcp`, và khi editor không cho mượn gì (Ask mode, web, request không stream, chat chưa thấy sau restart) agent nhận `NO_TOOLS` (bỏ hết built-in file/shell, `readonly` nên không mở feature hay trả lời cổng bằng lệnh).
 4. **Ghi chú workspace** (`Toolkit.note`, `remoteNote`, `AgentOptions.kit`): nối vào system prompt của mọi agent và subagent:
    - gốc workspace,

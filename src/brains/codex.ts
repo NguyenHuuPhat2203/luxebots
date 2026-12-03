@@ -95,6 +95,7 @@ const NOTES = {
   steers: (r) => named("steers", r.steers !== null),
   on_delivered: null, // named with `steers`: Codex reads no message typed meanwhile, so a steer waits for the next turn
   before_write: (r) => named("before_write", r.before_write !== null),
+  read_root: null, // refused in `run`: Codex reads the whole machine, so it cannot honour it
   watch_shell: null, // Codex only reads: none of its commands changes a file
   before_stop: (r) => named("before_stop", r.before_stop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),
@@ -135,6 +136,9 @@ export class CodexBrain extends Brain {
       throw new Unsupported(
         `codex runs read-only roles here; the role needs ${writing.join(", ")}`,
       );
+    }
+    if (request.read_root !== null) {
+      throw new Unsupported("codex cannot keep its reads inside the repo, as this chat needs");
     }
     const sid = request.session_id ?? "";
     const resume = sid.startsWith(PREFIX) ? sid.slice(PREFIX.length) : null;

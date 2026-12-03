@@ -284,6 +284,8 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_and_the_develo
   const dev = brain.requests[1];
   assert.equal(dev.instruction, "u999: how does X work?");
   assert.ok(!dev.tools.some((t) => ["Edit", "Write", "Bash"].includes(t)), dev.tools.join());
+  assert.ok(dev.tools.includes("WebSearch") && !dev.tools.includes("WebFetch")); // a search, no page opened from here
+  assert.equal(dev.read_root, dev.cwd); // it reads only inside the repo
   assert.ok(dev.sandbox.denied_commands.includes("Read(**/.env)"));
   assert.ok(dev.system_prompt.includes("read-only"));
 
@@ -365,9 +367,10 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_on
   const dev = brain.requests[1];
   assert.equal(dev.instruction.split("\n")[0], `u${ME}: fix the bug`);
   assert.ok(
-    ["Edit", "Write", "Bash"].every((t) => dev.tools.includes(t)),
+    ["Edit", "Write", "Bash", "WebSearch", "WebFetch"].every((t) => dev.tools.includes(t)),
     dev.tools.join(),
   );
+  assert.equal(dev.read_root, null);
 
   // in the work thread a stranger is not heard, even without a mention
   await dc.event("MESSAGE_CREATE", said(rest.threadId, "999", "do this instead"));

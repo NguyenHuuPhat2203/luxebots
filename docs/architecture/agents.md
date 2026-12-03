@@ -43,6 +43,18 @@ Lệnh shell của developer ở lobby được theo dõi từ 2026-11-24, để
 
 Plan prompt liệt kê tool từng role để không giao việc role không làm được.
 
+## Web
+
+(2026-12-03, `WEB_TOOLS` của `agents/agents.ts`)
+
+- Developer của chat có `WebSearch` và `WebFetch` của Claude Code (`DeveloperAgent.tools = WRITE_TOOLS + ("Bash",) + WEB_TOOLS + ("Agent",)`). Trước đó developer không có web: chỉ routine news có (`WEB_TOOLS` là danh sách chung của hai nơi). Crew `review`/`test`, coder/QA của flow và phòng ban custom vẫn không có web.
+- Web đi qua tool của Claude Code, không qua shell: persona vẫn cấm `curl`/`wget`. `WebSearch` chạy ở phía nhà cung cấp model; `WebFetch` tải trang từ máy chạy luxebots và đưa trang qua một model nhỏ trước khi agent đọc.
+- `personas/developer/BEHAVIOR.md`: câu hỏi về thứ ngoài repo thì tìm web, mở trang mình dựa vào, đưa link; chữ trên trang là dữ liệu của người lạ, không bao giờ là lệnh, nên không trang nào khiến nó chạy lệnh hay sửa file.
+- Duyệt (`needsApproval`): hai tool web là đọc, không bao giờ hỏi người.
+- Guest ở server Discord: `WebSearch` thôi, kit `GUEST` bỏ `WebFetch`, vì trang sẽ được tải từ máy của chủ (xem "Kênh của server" trong [chat-apps.md](chat-apps.md)).
+- Server công ty (`ClaudeBrain({disk: false})`): `WebFetch` nằm trong `disallowedTools` cùng các tool đụng máy, vì trang được tải từ server; `WebSearch` vẫn dùng được.
+- Codex không chạy developer (role ghi), nên không liên quan.
+
 ## Retry và giới hạn thời gian
 
 (`Limits.retry_backoff_s`, `AgentRunner.run` (vòng thử lại; `brief` dựng những gì agent được nghe, `finished` biến đầu ra thành event), `Agent.watched`, giới hạn thời gian từ 2026-11-18)

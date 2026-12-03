@@ -73,6 +73,8 @@ import {
 
 export const READ_TOOLS: readonly string[] = ["Read", "Glob", "Grep"];
 const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
+/** Claude Code's web tools: a search (run by the model's provider) and reading one page. */
+export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
 
 /** Built-in templates: <role>/SOUL.md, BEHAVIOR.md. */
 export const PERSONAS = path.join(import.meta.dirname, "personas");
@@ -233,6 +235,8 @@ export abstract class Agent<T> {
   private readonly note: string;
   /** `Toolkit.denied` of the kit it was lent */
   private readonly denied: readonly string[];
+  /** `Toolkit.confined` of the kit it was lent: reads stay inside the task's repo */
+  private readonly confined: boolean;
   private readonly cacheTtl: Ttl | null;
   private readonly steers: BrainRequest["steers"];
   private readonly onDelivered: BrainRequest["on_delivered"];
@@ -289,6 +293,7 @@ export abstract class Agent<T> {
     this.subagents = gear.subagents;
     this.note = gear.note;
     this.denied = opts.kit?.denied ?? [];
+    this.confined = opts.kit?.confined ?? false;
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
     this.steers = opts.steers ?? null;
@@ -339,6 +344,7 @@ export abstract class Agent<T> {
       steers: this.steers,
       on_delivered: this.onDelivered,
       before_write: this.beforeWrite,
+      read_root: this.confined ? task.cwd : null,
       watch_shell: this.watchShell,
       before_stop: this.beforeStop,
       approval: this.approval,
@@ -884,8 +890,8 @@ export class DeveloperAgent extends TextAgent {
       name: "developer",
       prompt: loadPersona(path.join(PERSONAS, "developer")),
       maxCalls: 60,
-      // the flow's coders still have no shell
-      tools: [...WRITE_TOOLS, "Bash", "Agent"],
+      // the web through Claude Code's own tools, never the shell; the flow's coders have neither
+      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent"],
       subagents: opts.subagents ?? CREW,
       // both, once it changed a file (Stop hook)
       afterEdits: CREW.map((s) => s.name),
