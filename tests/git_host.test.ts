@@ -150,6 +150,15 @@ test("test_the_account_behind_a_gitlab_token_is_the_user_its_api_names", async (
   assert.equal(calls[0].headers["private-token"], GITLAB_TOKEN);
 });
 
+test("test_a_refused_token_is_named_by_the_hosts_own_message_not_its_json", async () => {
+  const fetchFn: typeof fetch = async () =>
+    new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), { status: 401 });
+  await assert.rejects(
+    realHosts(fetchFn).account("github", "https://github.com", "ghp_wrong"),
+    (e: Error) => e.message === "GitHub HTTP 401: Bad credentials",
+  );
+});
+
 test("test_gitlab_host_finds_no_open_mr_for_a_branch_without_one", async () => {
   const { host } = gitlab(GITLAB_TOKEN);
   assert.equal(await host.findOpenPR("luxebots/abcd1234-a1b2", "main"), null);
