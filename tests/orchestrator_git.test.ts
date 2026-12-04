@@ -19,7 +19,9 @@ import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
+import { record } from "../src/orchestrator/record.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
+import { commitText } from "../src/orchestrator/ship.ts";
 import { prBody } from "../src/orchestrator/slips.ts";
 import {
   DEFAULT_LIMITS,
@@ -38,9 +40,9 @@ import {
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Trust } from "../src/repo/trust.ts";
-import { WORKTREE_DENIED } from "../src/repo/worktree.ts";
 import { ValueError } from "../src/std/compat.ts";
 import { flowsOn, noWait, tmpDir } from "./support/helpers.ts";
+import { SEALER } from "./support/sealer.ts";
 import { node } from "./support/writer.ts";
 
 function reachDoneGate(withGit: boolean): { f: Feature; log: Event[] } {
@@ -297,7 +299,7 @@ test("test_prBody_lists_each_change_with_its_files_and_checks", () => {
   assert.ok(md.includes("## Changes"));
   assert.ok(md.includes("Added CSV serializer and button"));
   assert.ok(md.includes("`src/export.ts`"));
-  assert.ok(md.includes("tests: passed"));
+  assert.ok(md.includes("tests passed"));
 });
 
 test("test_prBody_carries_the_qa_findings_left_open", () => {
@@ -308,6 +310,57 @@ test("test_prBody_carries_the_qa_findings_left_open", () => {
 
 test("test_prBody_names_the_record_the_feature_leaves_in_its_repo", () => {
   assert.ok(prBody(featureWithReports(), DEFAULT_LIMITS).includes("docs/features/feat1234.md"));
+});
+
+test("test_prBody_names_each_check_and_what_it_said_but_never_its_output", () => {
+  const f = new Feature("feat1234", {
+    request: "Add export button",
+    shipped: new Map([
+      [
+        "t1",
+        {
+          status: "changed",
+          summary: "Added CSV serializer",
+          files: ["src/export.ts"],
+          branch: "",
+          checks: [
+            { name: "tests", ok: false, output: "AssertionError: leaked line" },
+            { name: "lint", ok: null, output: "could not start" },
+            { name: "types", ok: true, output: "0 errors" },
+          ],
+        },
+      ],
+    ]),
+  });
+  const md = prBody(f, DEFAULT_LIMITS);
+  assert.ok(md.includes("tests FAILED, lint not run, types passed"));
+  for (const output of ["AssertionError", "leaked line", "could not start", "0 errors"]) {
+    assert.ok(!md.includes(output), output);
+  }
+});
+
+test("test_a_token_in_a_feature_request_is_redacted_in_the_pr_the_commit_and_the_record", () => {
+  const f = new Feature("feat1234", {
+    request: "Use glpat-abc123_X-y and ghp_Zk91 to call the API",
+    shipped: new Map([
+      [
+        "t1",
+        {
+          status: "changed",
+          summary: "Wired AKIAIOSFODNN7EXAMPLE into the client",
+          files: [],
+          branch: "",
+          checks: undefined,
+        },
+      ],
+    ]),
+  });
+  for (const text of [prBody(f, DEFAULT_LIMITS), commitText(f), record(f)]) {
+    assert.ok(text.includes("[redacted]"), text);
+    for (const token of ["glpat-abc123_X-y", "ghp_Zk91", "AKIAIOSFODNN7EXAMPLE"]) {
+      assert.ok(!text.includes(token), `${token} in ${text}`);
+    }
+  }
 });
 
 // --- Integration tests (local bare remote + FakeBrain + FakeGitHost) ---------
@@ -356,7 +409,10 @@ function makeGitEnv(opts: { writeInCoder?: boolean; git?: string } = {}) {
     user: "alice",
     gitUrl: bare,
   });
-  const gitCfg = new GitConfig(path.join(root, "git.json"), { hosts: fakeHost.hosts() });
+  const gitCfg = new GitConfig(path.join(root, "git.json"), {
+    hosts: fakeHost.hosts(),
+    sealer: SEALER,
+  });
 
   const coderCwds: string[] = [];
   /** whether each coder run loads the repo's own settings (CLAUDE.md, `.claude/`) */
@@ -768,25 +824,20 @@ test("test_every_agent_of_a_worktree_feature_reads_only_its_worktree", async () 
   }
 });
 
-test("test_every_agent_of_a_worktree_feature_is_denied_the_git_and_rm_commands_that_move_its_worktree", async () => {
+test("test_every_agent_of_a_worktree_feature_has_no_shell", async () => {
   const env = makeGitEnv();
   const orch = await orchestrate(env);
   await atDoneGate(orch, "Sandbox confinement test");
 
   assert.equal(env.brain.requests.length, 2);
   for (const req of env.brain.requests) {
-    // Sandbox policy denies dangerous git subcommands and recursive rm/rmdir
-    assert.ok(req.sandbox.denied_commands.includes("Bash(git worktree*)"));
-    assert.ok(req.sandbox.denied_commands.includes("Bash(git branch*)"));
-    assert.ok(req.sandbox.denied_commands.includes("Bash(git config*)"));
-    assert.ok(req.sandbox.denied_commands.includes("Bash(git remote*)"));
-    assert.ok(req.sandbox.denied_commands.includes("Bash(rm -*r*)"));
-    assert.ok(req.sandbox.denied_commands.includes("Bash(rmdir *)"));
-    for (const denied of WORKTREE_DENIED) assert.ok(req.sandbox.denied_commands.includes(denied));
+    // bare tool names remove the tool: a deny rule on a command is bypassed (`git -C . add`)
+    assert.ok(req.sandbox.denied_commands.includes("Bash"));
+    assert.ok(req.sandbox.denied_commands.includes("PowerShell"));
   }
 });
 
-test("test_the_agents_of_a_feature_with_no_git_side_are_not_denied_the_worktree_commands", async () => {
+test("test_the_agents_of_a_feature_with_no_git_side_keep_their_shell", async () => {
   const env = makeGitEnv();
   const orch = await orchestrate(env, { git: null });
   const fid = await atDoneGate(orch, "No git side");
@@ -794,9 +845,8 @@ test("test_the_agents_of_a_feature_with_no_git_side_are_not_denied_the_worktree_
   assert.equal(orch.feature(fid).git, null);
   assert.equal(env.brain.requests.length, 2);
   for (const req of env.brain.requests) {
-    for (const denied of WORKTREE_DENIED) {
-      assert.ok(!req.sandbox.denied_commands.includes(denied), denied);
-    }
+    assert.ok(!req.sandbox.denied_commands.includes("Bash"));
+    assert.ok(!req.sandbox.denied_commands.includes("PowerShell"));
   }
 });
 
@@ -973,7 +1023,7 @@ test("test_git_off_while_a_feature_is_under_way_does_not_stop_it_from_shipping",
   const orch = await orchestrate(env);
   const fid = await atDoneGate(orch);
 
-  env.gitCfg.setHostingOn(false); // its snapshot was taken when it started
+  await env.gitCfg.setHostingOn(false); // its snapshot was taken when it started
   await orch.decide(fid, true);
   await orch.waitIdle();
 
@@ -984,7 +1034,7 @@ test("test_git_off_while_a_feature_is_under_way_does_not_stop_it_from_shipping",
 test("test_a_feature_started_while_git_is_off_gets_no_worktree_and_works_in_the_repo", async () => {
   const env = makeGitEnv();
   const orch = await orchestrate(env);
-  env.gitCfg.setHostingOn(false);
+  await env.gitCfg.setHostingOn(false);
 
   const fid = await atDoneGate(orch);
 

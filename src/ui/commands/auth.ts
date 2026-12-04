@@ -1,8 +1,9 @@
-/** /login /code /status /logout: the Claude Code identity the harness runs on. */
+/** /login /code /status /logout: the Claude Code identity the harness runs on; /gemini: the Gemini API key. */
 import type { ClaudeAuth } from "../../brains/auth.ts";
+import type { GeminiKey } from "../../brains/gemini.ts";
 import { describe } from "../../core/domain.ts";
 import { pyReprJson } from "../../std/compat.ts";
-import { type Part, partition, type Say } from "./part.ts";
+import { type Part, partition, type Say, unavailableCommands } from "./part.ts";
 
 /** Never echoes `arg`: for `api` it is the key. Commands are not logged. */
 async function login(auth: ClaudeAuth, arg: string, say: Say): Promise<void> {
@@ -34,5 +35,27 @@ export function authCommands(auth: ClaudeAuth): Part {
     },
     "/status": async (_arg, { say }) => say(describe(await auth.status())),
     "/logout": async (_arg, { say }) => say(await auth.logout()),
+  };
+}
+
+/**
+ * `/gemini`: whether a key is kept; `key <key>` keeps one once Google takes it (never echoed);
+ * `off` drops it. Null: no Gemini here (a company server).
+ */
+export function geminiCommands(key: GeminiKey | null): Part {
+  if (key === null) return unavailableCommands(["/gemini"]);
+  return {
+    "/gemini": async (arg, { say }) => {
+      const [sub, rest] = partition(arg.trim());
+      if (sub === "key") {
+        await key.set(rest);
+        return say(
+          "gemini: key kept; put a role that only reads on it with /settings <role> gemini[:<model>]",
+        );
+      }
+      if (sub === "off") return say(key.drop() ? "gemini: key dropped" : "gemini: no key was kept");
+      if (sub !== "") return say("usage: /gemini [key <key> | off]");
+      return say(key.kept() ? "gemini: a key is kept" : "gemini: no key (/gemini key <key>)");
+    },
   };
 }

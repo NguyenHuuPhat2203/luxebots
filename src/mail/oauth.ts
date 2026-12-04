@@ -3,42 +3,13 @@
  * authorization code with PKCE in the system browser, tokens kept sealed by DPAPI, refreshed
  * when they run short. A provider (`GraphAuth`, `GoogleAuth`) says where, with what, and who.
  */
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { errorText, OSError } from "../std/compat.ts";
-
-const DPAPI =
-  "Add-Type -AssemblyName System.Security;" +
-  "$b=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
-  "$s=[Security.Cryptography.DataProtectionScope]::CurrentUser;" +
-  "$o=[Security.Cryptography.ProtectedData]::#(#b,$null,$s);" +
-  "[Console]::Out.Write([Convert]::ToBase64String($o))";
-
-/** DPAPI through PowerShell, CurrentUser scope; the bytes go in and out as base64 on stdio. */
-function dpapi(op: "Protect" | "Unprotect", data: Buffer): Promise<Buffer> {
-  const script = DPAPI.replace("#(#b", `${op}($b`);
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", script],
-      { windowsHide: true, encoding: "utf-8" },
-      (err, out) => (err ? reject(err) : resolve(Buffer.from(out.trim(), "base64"))),
-    );
-    child.stdin?.end(data.toString("base64"));
-  });
-}
-
-/** Readable only by this Windows user (DPAPI); elsewhere the file mode protects it. */
-async function seal(data: Buffer): Promise<Buffer> {
-  return process.platform === "win32" ? dpapi("Protect", data) : data;
-}
-
-async function unseal(blob: Buffer): Promise<Buffer> {
-  return process.platform === "win32" ? dpapi("Unprotect", blob) : blob;
-}
+import { seal, unseal } from "../std/seal.ts";
 
 /** The system browser, as Python's `webbrowser.open` does it. */
 async function openBrowser(url: string): Promise<void> {

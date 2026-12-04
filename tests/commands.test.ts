@@ -383,14 +383,16 @@ test("test_settings_refuses_an_unknown_role_a_bad_effort_and_codex_on_a_writer",
     await typed(p, "/settings cache soon"),
     "usage: /settings cache 1h | 5m | default (Claude Code's own choice)",
   );
-  // codex reads and never writes: not on a coder role, not on a subagent (which may edit)
+  // codex and gemini read and never write: not on a coder role, not on a subagent (which may edit)
   const before = JSON.stringify(p.settings.describe());
   for (const name of [...CODER_ROLES, CREW[0].name]) {
-    assert.equal(
-      await typed(p, `/settings ${name} codex`),
-      `codex only reads here, it never writes: one of ${readers}`,
-      name,
-    );
+    for (const model of ["codex", "gemini:gemini-4-neon"]) {
+      assert.equal(
+        await typed(p, `/settings ${name} ${model}`),
+        `${model.split(":")[0]} only reads here, it never writes: one of ${readers}`,
+        name,
+      );
+    }
   }
   assert.equal(JSON.stringify(p.settings.describe()), before); // none of the refusals set anything
 

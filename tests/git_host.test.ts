@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import {
   FakeGitHost,
@@ -299,6 +301,31 @@ test("test_a_host_that_gives_no_answer_is_a_transient_error", async () => {
     () => host.getPR(1),
     (e: unknown) => e instanceof HostDown && e.transient === true,
   );
+});
+
+test("test_a_redirect_from_the_api_is_not_followed_and_is_no_transient_error", async () => {
+  let seen = 0;
+  const srv = createServer((_req, res) => {
+    seen++;
+    res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" });
+    res.end();
+  });
+  await new Promise<void>((done) => srv.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    const host = new GitLabHost(base, "team/api", "glpat-tok", fetch);
+    await assert.rejects(
+      () => host.getPR(1),
+      (e: unknown) =>
+        e instanceof GitHostError &&
+        !(e instanceof HostDown) &&
+        !e.transient &&
+        e.message.includes("answered with a redirect: the project moved, update the repo's remote"),
+    );
+    assert.equal(seen, 1);
+  } finally {
+    srv.close();
+  }
 });
 
 test("test_fake_git_host_finds_an_open_request_by_its_branch", async () => {

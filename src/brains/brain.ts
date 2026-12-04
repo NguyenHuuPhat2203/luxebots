@@ -1,8 +1,9 @@
 /**
  * Brain = the model provider behind an agent (Strategy pattern).
  *
- * One implementation per provider: `ClaudeBrain` (claude.ts), `CodexBrain` (codex.ts) and
- * the scripted `FakeBrain` here. Agents depend only on `Brain`, so a provider's SDK is
+ * One implementation per provider: `ClaudeBrain` (claude.ts), `CodexBrain` (codex.ts),
+ * `GeminiBrain` (gemini.ts) and the scripted `FakeBrain` here; `ByModel` sends each request to
+ * the provider its model names. Agents depend only on `Brain`, so a provider's SDK is
  * loaded by the module that needs it, never by the tests that only script a brain.
  */
 
@@ -53,6 +54,44 @@ export class Shaped extends Brain {
 
   override run(request: BrainRequest, trace?: Trace, signal?: AbortSignal): Promise<BrainResult> {
     return this.inner.run(this.shape(request), trace, signal);
+  }
+}
+
+/** A provider besides the main one: which models are its, its session ids' prefix, and the brain (null: not on this server). */
+export interface Route {
+  readonly name: string;
+  readonly owns: (model: string) => boolean;
+  readonly prefix: string;
+  readonly brain: Brain | null;
+}
+
+/**
+ * Routes by model: a request to the provider whose `Route` owns its model, the rest to
+ * `main`. A conversation never crosses providers: a session id of another one is dropped.
+ */
+export class ByModel extends Brain {
+  private readonly main: Brain;
+  private readonly routes: readonly Route[];
+
+  constructor(main: Brain, routes: readonly Route[]) {
+    super();
+    this.main = main;
+    this.routes = routes;
+  }
+
+  override async run(
+    request: BrainRequest,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    const route = this.routes.find((r) => r.owns(request.model)) ?? null;
+    const sid = request.session_id ?? "";
+    const owner = this.routes.find((r) => sid.startsWith(r.prefix)) ?? null;
+    const req = sid !== "" && owner !== route ? { ...request, session_id: null } : request;
+    if (route === null) return await this.main.run(req, trace, signal);
+    if (route.brain === null)
+      throw new Unsupported(`${route.name} is not available on this server`);
+    return await route.brain.run(req, trace, signal);
   }
 }
 

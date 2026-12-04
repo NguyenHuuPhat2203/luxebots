@@ -38,7 +38,6 @@ import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
 import * as checks from "../repo/checks.ts";
 import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
-import { WORKTREE_DENIED } from "../repo/worktree.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import {
   errorText,
@@ -433,7 +432,8 @@ export class AgentRunner {
       kit,
       confined: own || undefined,
       isolated: own || undefined, // the worktree's CLAUDE.md and .claude/ are the host's, not what its human read
-      denied: own ? WORKTREE_DENIED : undefined,
+      // No shell in a worktree: a deny rule on a command is bypassed (`git -C . add`, `bash -c`).
+      denied: own ? ["Bash", "PowerShell"] : undefined,
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],

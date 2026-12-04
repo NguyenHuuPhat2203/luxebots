@@ -64,11 +64,11 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
       if (sub === "disconnect") {
         const target = isProvider(rest[0]) ? rest[0] : null;
         if (target === null) return say("usage: /git disconnect <gitlab|github>");
-        const removed = git.disconnect(target);
+        const removed = await git.disconnect(target);
         return say(removed ? `${target}: disconnected` : `${target}: not connected`);
       }
       if (sub === "on" || sub === "off") {
-        git.setHostingOn(sub === "on");
+        await git.setHostingOn(sub === "on");
         return say(`git hosting: ${sub}`);
       }
       if (sub === "interval") {
@@ -76,7 +76,7 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
         if (!rest[0] || !Number.isInteger(secs)) {
           return say("usage: /git interval <seconds>");
         }
-        git.setPollIntervalS(secs);
+        await git.setPollIntervalS(secs);
         return say(`git poll interval: ${secs}s`);
       }
       if (sub === "poll") {

@@ -5,12 +5,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { TOKEN_PREFIXES } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { Users } from "../src/core/users.ts";
 import type { FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { secretRefusal } from "../src/ui/commands/table.ts";
 import { companyApp, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { SEALER } from "./support/sealer.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -28,6 +30,21 @@ test("test_secretRefusal_blocks_a_git_token_outside_the_web", () => {
     assert.ok(secretRefusal("oauth gho_123456", via) !== null);
     assert.ok(secretRefusal("deploy gldt-abcdef", via) !== null);
   }
+});
+
+test("test_secretRefusal_refuses_every_token_prefix_of_the_shared_list_outside_the_web", () => {
+  for (const prefix of Object.values(TOKEN_PREFIXES).flat()) {
+    assert.ok(secretRefusal(`here is ${prefix}abc123`, "app") !== null, prefix);
+    assert.equal(secretRefusal(`here is ${prefix}abc123`, "web"), null, prefix);
+  }
+  assert.equal(
+    secretRefusal("key AIzaSyA-abc", "editor"),
+    "Google API keys go in the web UI (Settings)",
+  );
+  assert.equal(
+    secretRefusal("/gemini key abc", "app"),
+    "Google API keys go in the web UI (Settings)",
+  );
 });
 
 test("test_secretRefusal_lets_the_git_commands_without_a_token_through_everywhere", () => {
@@ -58,7 +75,10 @@ function commandsEnv() {
     projectPath: "team/sub/app",
     user: "alice",
   });
-  const git = new GitConfig(path.join(dir, "git.json"), { hosts: fakeHost.hosts() });
+  const git = new GitConfig(path.join(dir, "git.json"), {
+    hosts: fakeHost.hosts(),
+    sealer: SEALER,
+  });
   const { project } = personalApp(dir, new FakeBrain(), { repo, git });
   const run = async (cmd: string): Promise<string> => {
     const out: string[] = [];
@@ -122,7 +142,7 @@ test("test_git_disconnect_forgets_the_host", async () => {
   await connect();
   assert.ok((await run("/git disconnect gitlab")).includes("disconnected"));
   assert.equal(git.status().hosts[0].connected, false);
-  assert.equal(git.resolve("git@git.corp.local:team/sub/app.git"), null);
+  assert.equal(await git.resolve("git@git.corp.local:team/sub/app.git"), null);
 });
 
 const API_TOKEN = "glpat-api-secret-999";
@@ -136,6 +156,7 @@ async function personalApi() {
   gitSync(repo, ["remote", "add", "origin", "https://gitlab.com/acme/web.git"]);
   const git = new GitConfig(path.join(dir, "git.json"), {
     hosts: new FakeGitHost("gitlab", { user: "alice" }).hosts(),
+    sealer: SEALER,
   });
   const { app } = personalApp(dir, new FakeBrain(), { repo, git });
   const srv = await startServer(app);
@@ -236,7 +257,10 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     user: "alice",
     gitUrl: bare,
   });
-  const git = new GitConfig(path.join(dir, "git.json"), { hosts: fakeHost.hosts() });
+  const git = new GitConfig(path.join(dir, "git.json"), {
+    hosts: fakeHost.hosts(),
+    sealer: SEALER,
+  });
   await git.connect("gitlab", "glpat-feat-token");
 
   const brain = new FakeBrain(

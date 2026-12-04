@@ -217,9 +217,15 @@ async function call(api: Api, pathname: string, init: RequestInit = {}): Promise
     res = await api.fetchFn(`${api.base}${pathname}`, {
       ...init,
       headers,
+      redirect: "error", // the token header would go to wherever the host sent us
       signal: init.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),
     });
   } catch (e) {
+    if (e instanceof Error && /redirect/i.test(errorText(e.cause))) {
+      throw new GitHostError(
+        `${new URL(api.base).host} answered with a redirect: the project moved, update the repo's remote`,
+      );
+    }
     throw new HostDown(`${api.name} request failed: ${scrubToken(errorText(e), api.token)}`);
   }
   if (!res.ok) {

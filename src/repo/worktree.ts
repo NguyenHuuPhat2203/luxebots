@@ -54,27 +54,6 @@ const RISKY_KEYS: readonly RegExp[] = [
 const TRANSIENT_GIT =
   /Could not resolve host|Connection timed out|Connection refused|Failed to connect|The requested URL returned error: 5|RPC failed|timed out|Temporary failure in name resolution|Recv failure|SSL_ERROR_SYSCALL|Remote end hung up/i;
 
-/**
- * The shell commands an agent working in a feature worktree may not run: they would move the
- * branch, the worktree or the remote out from under the harness, or delete what a Reject must
- * put back.
- */
-export const WORKTREE_DENIED: readonly string[] = [
-  "Bash(git worktree*)",
-  "Bash(git branch*)",
-  "Bash(git remote*)",
-  "Bash(git config*)",
-  "Bash(git tag*)",
-  "Bash(git add*)",
-  "Bash(git rm*)",
-  "Bash(git mv*)",
-  "Bash(git cherry-pick*)",
-  "Bash(git am*)",
-  "Bash(rm -*r*)",
-  "Bash(rm -*f*)",
-  "Bash(rmdir *)",
-];
-
 /** A failure while creating, committing, or pushing a feature worktree. */
 export class WorktreeError extends Error {
   override name = "WorktreeError";

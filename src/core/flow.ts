@@ -126,17 +126,53 @@ export interface CheckResult {
   reused?: boolean;
 }
 
+/** `passed`, `FAILED` or `not run`: a check's `ok` in words. */
+export const verdict = (ok: boolean | null): string =>
+  ok === true ? "passed" : ok === false ? "FAILED" : "not run";
+
 /** `- tests: passed` / `- tests: FAILED` with its output indented, for a human or a model. */
 export function text(results: CheckResult[]): string {
   const lines: string[] = [];
   for (const c of results) {
-    lines.push(`- ${c.name}: ${c.ok === true ? "passed" : c.ok === false ? "FAILED" : "not run"}`);
+    lines.push(`- ${c.name}: ${verdict(c.ok)}`);
     if (c.ok !== true && c.output !== "") {
       lines.push(...splitLines(c.output).map((ln) => `  ${ln}`));
     }
   }
   return lines.join("\n");
 }
+
+/**
+ * How the keys and tokens that must never be written down begin, by whose they are: what
+ * `redactTokens` removes from text that leaves the machine, and what a chat refuses to take.
+ */
+export const TOKEN_PREFIXES = {
+  anthropic: ["sk-ant-"],
+  slack: ["xoxb-", "xoxp-", "xapp-"],
+  googleSecret: ["GOCSPX-"],
+  googleKey: ["AIza"],
+  git: [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "gldt-",
+    "glrt-",
+    "gloas-",
+  ],
+  aws: ["AKIA"],
+} as const;
+
+const TOKEN = new RegExp(
+  `(?:${Object.values(TOKEN_PREFIXES).flat().join("|")})[A-Za-z0-9_-]*`,
+  "g",
+);
+
+/** `text` with every token (a prefix of `TOKEN_PREFIXES` and the run after it) replaced by `[redacted]`. */
+export const redactTokens = (text: string): string => text.replace(TOKEN, "[redacted]");
 
 // A test file, or one in a tests folder
 const TESTS =

@@ -1,8 +1,8 @@
 /**
  * The git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address,
- * token and account, whether shipping is on, and how often merges are looked for. A token is
- * checked against its host before it is saved, and nothing here shows it again (`status`): it
- * leaves only as what a push signs in with (`resolve`).
+ * token (sealed, see `std/seal.ts`) and account, whether shipping is on, and how often merges
+ * are looked for. A token is checked against its host before it is saved, and nothing here
+ * shows it again (`status`): it leaves only as what a push signs in with (`resolve`).
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -19,6 +19,7 @@ import {
   scrubToken,
 } from "../integrations/git_host.ts";
 import { isFile, readJson, ValueError } from "../std/compat.ts";
+import { type Sealer, seal, unseal } from "../std/seal.ts";
 import type { GitHostStatus, GitProvider, GitRemoteView, GitStatus } from "./wire.ts";
 
 const MIN_POLL_S = 10;
@@ -26,10 +27,13 @@ const MAX_POLL_S = 3600;
 const DEFAULT_POLL_S = 30;
 
 interface SavedHost {
-  readonly url: string;
-  readonly token: string;
-  readonly user: string;
-  readonly error: string;
+  url: string;
+  /** the token in the clear; null until `resolve` has unsealed it */
+  token: string | null;
+  /** base64 of the sealed token, what the file holds; null: a file from before sealing */
+  sealed: string | null;
+  user: string;
+  error: string;
 }
 
 interface StoredFile {
@@ -91,10 +95,16 @@ export class GitConfig {
   private readonly hosts: Hosts;
   private data: StoredFile;
 
-  /** `hosts`: where a token's account and a project's requests are reached; default the real hosts over `fetchFn`. */
-  constructor(file: string, opts: { fetchFn?: typeof fetch; hosts?: Hosts } = {}) {
+  private readonly sealer: Sealer;
+
+  /**
+   * `hosts`: where a token's account and a project's requests are reached; default the real
+   * hosts over `fetchFn`. `sealer`: what keeps a token in the file; default `std/seal.ts`.
+   */
+  constructor(file: string, opts: { fetchFn?: typeof fetch; hosts?: Hosts; sealer?: Sealer } = {}) {
     this.file = file;
     this.hosts = opts.hosts ?? realHosts(opts.fetchFn);
+    this.sealer = opts.sealer ?? { seal, unseal };
     this.data = this.load();
   }
 
@@ -122,24 +132,44 @@ export class GitConfig {
         const entry = h[provider];
         if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
         const e = entry as Record<string, unknown>;
-        if (typeof e.token === "string" && e.token !== "" && typeof e.url === "string") {
-          hosts[provider] = {
-            url: e.url.replace(/\/+$/, ""),
-            token: e.token,
-            user: typeof e.user === "string" ? e.user : "",
-            error: typeof e.error === "string" ? e.error : "",
-          };
-        }
+        if (typeof e.url !== "string") continue;
+        const sealed = typeof e.sealed === "string" && e.sealed !== "" ? e.sealed : null;
+        const plain = typeof e.token === "string" && e.token !== "" ? e.token : null;
+        if (sealed === null && plain === null) continue;
+        hosts[provider] = {
+          url: e.url.replace(/\/+$/, ""),
+          token: sealed === null ? plain : null,
+          sealed,
+          user: typeof e.user === "string" ? e.user : "",
+          error: typeof e.error === "string" ? e.error : "",
+        };
       }
     }
     return { on, poll_interval_s: poll, hosts };
   }
 
-  /** Written beside the file, then moved over it: a reader never finds half a file. */
-  private save(): void {
+  /**
+   * Written beside the file, then moved over it: a reader never finds half a file. A token
+   * that is not sealed yet (a file from before sealing) is sealed first; the file is built
+   * after that, so the last save always writes the latest data.
+   */
+  private async save(): Promise<void> {
+    for (const saved of Object.values(this.data.hosts)) {
+      if (saved.sealed === null && saved.token !== null) {
+        saved.sealed = (await this.sealer.seal(Buffer.from(saved.token, "utf-8"))).toString(
+          "base64",
+        );
+      }
+    }
+    const hosts = Object.fromEntries(
+      Object.entries(this.data.hosts).map(([provider, h]) => [
+        provider,
+        { url: h.url, sealed: h.sealed, user: h.user, error: h.error },
+      ]),
+    );
     mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, {
+    writeFileSync(tmp, `${JSON.stringify({ ...this.data, hosts }, null, 2)}\n`, {
       encoding: "utf-8",
       mode: 0o600,
     });
@@ -161,23 +191,23 @@ export class GitConfig {
     return this.data.on;
   }
 
-  setHostingOn(on: boolean): void {
+  async setHostingOn(on: boolean): Promise<void> {
     this.data.on = on;
-    this.save();
+    await this.save();
   }
 
   pollIntervalS(): number {
     return this.data.poll_interval_s;
   }
 
-  setPollIntervalS(seconds: number): void {
+  async setPollIntervalS(seconds: number): Promise<void> {
     if (!Number.isInteger(seconds) || seconds < MIN_POLL_S || seconds > MAX_POLL_S) {
       throw new ValueError(
         `poll interval must be an integer between ${MIN_POLL_S} and ${MAX_POLL_S} seconds`,
       );
     }
     this.data.poll_interval_s = seconds;
-    this.save();
+    await this.save();
   }
 
   /** Keep `token` for the host at `url` (default: the public one), once the host says whose it is. */
@@ -192,33 +222,46 @@ export class GitConfig {
     }
     const cleanUrl = normalizeUrl(provider, url);
     const user = await this.hosts.account(provider, cleanUrl, cleanToken);
-    this.data.hosts[provider] = { url: cleanUrl, token: cleanToken, user, error: "" };
-    this.save();
+    this.data.hosts[provider] = { url: cleanUrl, token: cleanToken, sealed: null, user, error: "" };
+    await this.save();
     return { user, url: cleanUrl };
   }
 
-  disconnect(provider: GitProvider): boolean {
+  async disconnect(provider: GitProvider): Promise<boolean> {
     if (!this.data.hosts[provider]) return false;
     delete this.data.hosts[provider];
-    this.save();
+    await this.save();
     return true;
   }
 
   /** The host's last failure, for its card (`""`: it works). */
-  setError(provider: GitProvider, error: string): void {
+  async setError(provider: GitProvider, error: string): Promise<void> {
     const cur = this.data.hosts[provider];
     if (!cur || cur.error === error) return;
-    this.data.hosts[provider] = { ...cur, error };
-    this.save();
+    cur.error = error;
+    await this.save();
   }
 
-  /** `remoteUrl` as a project of a connected host; null when it is none, or its host is not connected. */
-  resolve(remoteUrl: string): Resolved | null {
+  /**
+   * `remoteUrl` as a project of a connected host; null when it is none, or its host is not
+   * connected, or its token cannot be unsealed (the host's card says so).
+   */
+  async resolve(remoteUrl: string): Promise<Resolved | null> {
     const ref = parseRemote(remoteUrl, this.urls());
     if (!ref) return null;
     const saved = this.data.hosts[ref.provider];
     if (!saved || !isHttps(saved.url)) return null;
     if (!sameOrigin(saved.url, ref.baseUrl)) return null;
+    if (saved.token === null) {
+      try {
+        saved.token = (
+          await this.sealer.unseal(Buffer.from(saved.sealed ?? "", "base64"))
+        ).toString("utf-8");
+      } catch {
+        saved.error = "the saved token cannot be read: connect again";
+        return null;
+      }
+    }
     const { token } = saved;
     return {
       ref,

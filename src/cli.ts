@@ -18,9 +18,10 @@ import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { ClaudeAuth } from "./brains/auth.ts";
-import type { Brain } from "./brains/brain.ts";
+import { type Brain, ByModel } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
-import { CodexBrain, WithCodex } from "./brains/codex.ts";
+import { CodexBrain, codexRoute } from "./brains/codex.ts";
+import { GeminiBrain, type GeminiKey, geminiRoute } from "./brains/gemini.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
@@ -67,6 +68,8 @@ export interface Personal {
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
   /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
   readonly git: GitConfig | null;
+  /** the Gemini API key of this home (`/gemini`); absent: none */
+  readonly gemini?: GeminiKey | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
@@ -114,6 +117,7 @@ export function compose(
     auth,
     inbox,
     git,
+    gemini: personal?.gemini ?? null,
     apps,
     nothing,
     editorKit: (chat) => editor.kit(chat),
@@ -125,7 +129,7 @@ export function compose(
   );
   if (personal) projects.for("", ""); // the default project exists from the start
   const app = createApp(
-    { projects, auth, inbox, git, apps, nothing },
+    { projects, auth, inbox, git, gemini: shared.gemini, apps, nothing },
     editor,
     users,
     period,
@@ -157,18 +161,23 @@ function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
   const auth = new ClaudeAuth(path.join(root, "claude"));
   const ledger = path.join(root, "session_costs.json");
   if (serve) {
-    // No Codex: it would run on this machine's disk.
-    const brain = new WithCodex(new ClaudeBrain({ env: auth.env, disk: false, ledger }), null);
+    // No Codex and no Gemini: they would read this machine's disk.
+    const claude = new ClaudeBrain({ env: auth.env, disk: false, ledger });
+    const brain = new ByModel(claude, [codexRoute(null), geminiRoute(null)]);
     return { auth, brain, users, personal: null, editorTools };
   }
-  const brain = new WithCodex(new ClaudeBrain({ env: auth.env, ledger }), new CodexBrain());
+  const gemini = new GeminiBrain(root);
+  const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger }), [
+    codexRoute(new CodexBrain()),
+    geminiRoute(gemini),
+  ]);
   if (chatRepo !== undefined) {
     // a terminal chat's app: the folder it runs in, and no mailbox or chat app
     return {
       auth,
       brain,
       users: null,
-      personal: { repo: chatRepo, inbox: null, bots: null, git: null },
+      personal: { repo: chatRepo, inbox: null, bots: null, git: null, gemini: gemini.key },
       editorTools,
     };
   }
@@ -185,6 +194,7 @@ function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
     inbox: (note: (text: string) => void) => new Inbox(root, brain, note),
     bots,
     git: new GitConfig(path.join(root, "git.json")),
+    gemini: gemini.key,
   };
   return { auth, brain, users: null, personal, editorTools };
 }

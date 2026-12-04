@@ -13,6 +13,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered (`onOutput` hands over new text every 500 ms), stop it with everything it started.
+- `seal.ts`: a secret kept so that only this OS user reads it back: DPAPI (CurrentUser) through PowerShell on Windows; elsewhere the bytes as they are, and the file mode protects them.
 - `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them (`stop` aborts them and waits).
 
 `core/`: the values every area shares, and where luxebots keeps its own state.
@@ -22,7 +23,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
-- `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address, token and account, whether shipping is on, how often merges are looked for; a token is checked against its host before it is saved and nothing shows it again.
+- `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address, token (sealed with `std/seal`) and account, whether shipping is on, how often merges are looked for; a token is checked against its host before it is saved and nothing shows it again.
 - `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
 
 `repo/`: what the harness reads of, runs in and keeps of the repo it works in.
@@ -37,9 +38,10 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `worktree.ts`: the git worktree a feature works in, from its creation inside a sandbox folder (and its `[git] setup`, run again when it never finished) to the commit and push that ships it; the host's token travels in the environment only, and every git call turns off hooks, fsmonitor and the `ext::` transport.
 
 `brains/`: the model providers.
-- `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`; no SDK.
+- `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`, and `ByModel`, which sends each request to the provider its model names (one `Route` per extra provider); no SDK.
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
-- `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and `WithCodex`, which sends each request to the provider its model names.
+- `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and its `codexRoute`.
+- `gemini.ts`: Gemini as a third brain for the roles that only read: the REST API with luxebots' own tool loop (`Read`, `Glob`, `Grep` kept in the repo, the harness's lent tools), its key (`GeminiKey`, `/gemini`) and `geminiRoute`.
 - `sessions.ts`: `SessionStore` = (channel, who) → provider session id, so an agent resumes its conversation; a channel is a feature's id or a chat's, `who` a role or `department:<name>`.
 - `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
 
@@ -55,7 +57,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `export.ts`: the graph written as an Obsidian vault (`exportVault`).
 
 `mail/`: the owner's mail, read-only.
-- `oauth.ts`: the owner's sign-in to a mail provider as far as it is the same for all: authorization code with PKCE in the system browser, DPAPI-sealed token file, refresh (`OAuth`).
+- `oauth.ts`: the owner's sign-in to a mail provider as far as it is the same for all: authorization code with PKCE in the system browser, sealed token file (`std/seal`), refresh (`OAuth`).
 - `graph.ts`: Microsoft Graph without the mail: `GraphAuth` (Outlook's sign-in on `OAuth`) and the authenticated GET; the inbox builds its Outlook source on it.
 - `google.ts`: Google without the mail: `GoogleAuth` (Gmail's sign-in on `OAuth`) and the authenticated GET; the Gmail source builds on it.
 - `mime.ts`: the MIME text of a Gmail message: encoded words, charsets, HTML to text, address lists; pure.
@@ -106,11 +108,11 @@ Elsewhere:
 
 A folder is an area, not a layer: the layers run across the folders, inner to outer.
 
-1. `std/aio`, `std/compat`, `std/difflib`, `core/wire`
+1. `std/aio`, `std/compat`, `std/difflib`, `std/seal`, `core/wire`
 2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `integrations/*`
 3. `core/domain`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
-5. `brains/codex`, `brains/claude`, `mail/source`
+5. `brains/codex`, `brains/claude`, `brains/gemini`, `mail/source`
 6. `agents/agents`, `mail/mailboxes`
 7. `agents/roster`, `mail/inbox`
 8. `orchestrator`

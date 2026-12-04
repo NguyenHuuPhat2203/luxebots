@@ -4,15 +4,12 @@
  * The harness's own log never reaches an agent; a file in the repo does, so the next
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
+import { redactTokens, verdict } from "../core/flow.ts";
 import { fixed } from "../std/compat.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
 import { By, DEFAULT_LIMITS, type Feature, type Limits, oneLine, title } from "./state.ts";
 
 export const PATH = "docs/features/{id}.md";
-
-function said(ok: boolean | null): string {
-  return ok === true ? "passed" : ok === false ? "FAILED" : "not run";
-}
 
 export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
   const spec = f.spec;
@@ -48,7 +45,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
       lines.push(`- \`${task}\`: ${oneLine(change.summary, 400)}`);
       if (change.files.length > 0) lines.push(`  files: ${change.files.join(", ")}`);
       if (change.checks && change.checks.length > 0) {
-        const text = change.checks.map((c) => `${c.name} ${said(c.ok)}`).join(", ");
+        const text = change.checks.map((c) => `${c.name} ${verdict(c.ok)}`).join(", ");
         lines.push(`  checks: ${text}`);
       }
     }
@@ -71,5 +68,5 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
   }
   const { parts } = leftOpen(f, limits);
   if (parts.length > 0) out.push(`## Left open\n${parts.join("\n\n")}`);
-  return `${out.join("\n\n")}\n`;
+  return redactTokens(`${out.join("\n\n")}\n`);
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped } from "../brains/brain.ts";
+import type { GeminiKey } from "../brains/gemini.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { Changes } from "../chat/changes.ts";
@@ -39,7 +40,7 @@ import { Background } from "../std/background.ts";
 import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
-import { authCommands } from "./commands/auth.ts";
+import { authCommands, geminiCommands } from "./commands/auth.ts";
 import { featureCommands } from "./commands/features.ts";
 import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
@@ -300,6 +301,8 @@ export interface Shared {
   readonly inbox: Inbox | null;
   /** a personal install's git hosting config; null on company server or terminal light app */
   readonly git: GitConfig | null;
+  /** a personal install's Gemini API key (`/gemini`); null: none */
+  readonly gemini: GeminiKey | null;
   /** the chat apps by name (none on a company server) */
   readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
   /** chat -> the tools its editor lends, or null */
@@ -364,6 +367,7 @@ function commandsOf(
   return new Commands(
     [
       authCommands(shared.auth),
+      geminiCommands(remote ? null : shared.gemini),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),

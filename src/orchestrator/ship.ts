@@ -6,6 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import path from "node:path";
+import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import { GitHostError } from "../integrations/git_host.ts";
@@ -46,7 +47,7 @@ export function commitText(f: Readonly<Feature>): string {
   const subject = `feat(${f.id}): ${title(f, 72)}`;
   const changes = f.shipped.size > 0 ? f.shipped : f.changes;
   const body = [...changes].map(([task, c]) => `- ${task}: ${oneLine(c.summary) || "no summary"}`);
-  return body.length > 0 ? `${subject}\n\n${body.join("\n")}` : subject;
+  return redactTokens(body.length > 0 ? `${subject}\n\n${body.join("\n")}` : subject);
 }
 
 /** What `Shipping` works with. */
@@ -238,7 +239,7 @@ export class Shipping {
     const request = {
       branch: git.branch,
       base: git.base,
-      title: title(f, 120),
+      title: redactTokens(title(f, 120)),
       body: prBody(f, this.limits),
       draft: decl?.draft ?? false,
       labels: decl?.labels ?? [],
@@ -256,7 +257,7 @@ export class Shipping {
         });
         const pr =
           (await to.host.findOpenPR(git.branch, git.base)) ?? (await to.host.createPR(request));
-        this.git?.setError(to.ref.provider, "");
+        await this.git?.setError(to.ref.provider, "");
         return newEvent(f.id, EventKind.PR_OPENED, {
           provider: pr.provider,
           number: pr.number,
@@ -270,7 +271,7 @@ export class Shipping {
         const reason = to.scrub(errorText(e));
         const mayPass = (e instanceof WorktreeError || e instanceof GitHostError) && e.transient;
         if (!mayPass || delay === undefined) {
-          this.git?.setError(to.ref.provider, reason);
+          await this.git?.setError(to.ref.provider, reason);
           return newEvent(f.id, EventKind.PR_FAILED, { reason });
         }
         const again = `retry ${attempt + 1}/${backoff.length} in ${delay}s`;
@@ -317,7 +318,7 @@ export class Shipping {
         try {
           const pr = await at.host.getPR(f.pr.number);
           this.told.delete(f.id);
-          git.setError(at.ref.provider, "");
+          await git.setError(at.ref.provider, "");
           if (pr.state === "open") continue;
           await emit(
             pr.state === "merged"
@@ -332,7 +333,7 @@ export class Shipping {
         } catch (e) {
           if (isAbort(e)) throw e;
           const reason = at.scrub(errorText(e));
-          git.setError(at.ref.provider, reason);
+          await git.setError(at.ref.provider, reason);
           await this.tell(f.id, `could not poll MR/PR: ${reason}`);
         }
       }
