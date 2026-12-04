@@ -1,350 +1,350 @@
 # Harness core
 
-Harness nhiều agent có người duyệt từng cổng, viết bằng TypeScript (Node 24); mục [Module nền và quyết định thiết kế cố ý](#module-nền-và-quyết-định-thiết-kế-cố-ý) ghi các module nền và những chỗ cố ý chọn.
+A multi-agent harness with a human approving each gate, written in TypeScript (Node 24); section [Base modules and deliberate design decisions](#base-modules-and-deliberate-design-decisions) lists the base modules and the places where a choice was made on purpose.
 
-Phạm vi: lớp lõi để một agent có vai trò chạy được trên não AI qua subscription. Chưa có orchestrator, webhook, repo/PR, staging, deploy — làm ở system design.
+Scope: the core layer, so that an agent with a role can run on an AI brain through a subscription. There is no orchestrator, webhook, repo/PR, staging or deploy yet; those are done in system design.
 
-## Lớp
+## Layers
 
-Sơ đồ: [system-overview](../diagrams/system-overview.html) (các phần và ai nói với ai), [layers](../diagrams/layers.html) (ai được import ai), [agents](../diagrams/agents.html) (các loại agent), [brains](../diagrams/brains.html) (nhà cung cấp và session). Cả bộ và quy ước vẽ: mục [Sơ đồ](#sơ-đồ).
+Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who talks to whom), [layers](../diagrams/layers.html) (who may import whom), [agents](../diagrams/agents.html) (the kinds of agent), [brains](../diagrams/brains.html) (providers and sessions). The whole set and the drawing conventions: section [Diagrams](#diagrams).
 
 - `src/core/domain.ts`: Value objects: `Role` (7: lead, ba, ai, se, ui, qa, devops), `AgentTask`, `BrainRequest/Result`, `Spec`, `Plan/PlanTask`, `Changeset`, `BugKind`, `Report`.
-  - Phụ thuộc: không.
-- `src/brains/brain.ts`: hợp đồng `Brain`, `BrainError` (lỗi thử lại được), `Unsupported` (engine không phục vụ được request: không bao giờ thử lại), `FakeBrain`, `costLine`, `runCost` (một `RunCost` từ usage, dùng chung cho Claude và Codex) và `resultEvent` (dòng `result` chung). Không nạp SDK nào: test chỉ cần `FakeBrain` thì không phải nạp SDK, MCP SDK và ajv.
-  - Phụ thuộc: domain.
-- `src/brains/claude.ts`: `ClaudeBrain` (adapter `@anthropic-ai/claude-agent-sdk`), `Ledger` (chi phí từng session), các hook (`Budget`, `Crew`, `keep`, `stop`), MCP server trong process (`sdkServer`) và `traceMessage` (mỗi loại tin của SDK một hàm). Lỗi của SDK (Claude Code thoát giữa chừng) được bọc thành `BrainError` để `runAgent` thử lại như với Codex.
-  - Phụ thuộc: brain, domain, home, SDK.
-- `src/brains/codex.ts`: `CodexBrain` (CLI `codex exec --json`, chỉ role đọc) + `WithCodex` (gửi mỗi lượt sang hãng mà model của nó chỉ), xem "Codex" trong [agents.md](agents.md).
-  - Phụ thuộc: brain, proc, domain.
-- `src/brains/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, who)`, channel = feature id hoặc id chat (`""` = lobby mặc định), who = role, hoặc `department:<tên>` cho phòng ban custom và bàn thư của inbox dùng trong chat đó.
-  - Phụ thuộc: domain.
-- `src/memory/index.ts`: điểm vào của `src/memory/`: `Memory` nối các phần trên một file SQLite (`<project>/memory.db`), mỗi nơi gọi lấy đúng phần mình cần (không có method chuyển tiếp): `harness` (`HarnessMemory`: cái các cổng ghi), `agents` (`AgentMemory`: recall, remember, forget, brief), `human` (`HumanMemory`: cái người thấy và đổi), `cleanup` (`MemoryCleanUp`: lint, propose, apply). Dưới chúng: `model` (kiểu và hằng), `store` (SQL), `entities`, `notes`, `facts` (nơi duy nhất `INSERT INTO fact`). Fact về feature, file và chủ đề; xem "Bộ nhớ của agent" trong [agents.md](agents.md).
-  - Phụ thuộc: compat, wire.
-- `src/memory/tools.ts`: các tool `recall`, `remember`, `forget` của agent (`memoryTools(agents, who, write, told)`), chỉ dùng `AgentMemory`. `src/memory/export.ts`: `exportVault`, ghi graph thành vault Obsidian từ `HumanMemory.vault()`.
-  - Phụ thuộc: memory, domain.
-- `src/agents/agents.ts`: Persona từ file; kind: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent` (chỉ lập plan), `DeveloperAgent`, `DepartmentAgent` (phòng ban custom: tool đọc, 40 lượt, $2, không subagent), `RouterAgent`.
+  - Depends on: nothing.
+- `src/brains/brain.ts`: the `Brain` contract, `BrainError` (a retryable error), `Unsupported` (the engine cannot serve the request: never retried), `FakeBrain`, `costLine`, `runCost` (one `RunCost` from usage, shared by Claude and Codex) and `resultEvent` (the shared `result` line). It loads no SDK: a test that needs only `FakeBrain` does not load the SDK, the MCP SDK or ajv.
+  - Depends on: domain.
+- `src/brains/claude.ts`: `ClaudeBrain` (adapter for `@anthropic-ai/claude-agent-sdk`), `Ledger` (the cost of each session), the hooks (`Budget`, `Crew`, `keep`, `stop`), the in-process MCP server (`sdkServer`) and `traceMessage` (one function per kind of SDK message). An SDK error (Claude Code exits midway) is wrapped as `BrainError` so that `runAgent` retries it as it does with Codex.
+  - Depends on: brain, domain, home, SDK.
+- `src/brains/codex.ts`: `CodexBrain` (the CLI `codex exec --json`, read-only roles only) + `WithCodex` (sends each turn to the vendor that its model names), see "Codex" in [agents.md](agents.md).
+  - Depends on: brain, proc, domain.
+- `src/brains/sessions.ts`: `SessionStore` + JSON / in-memory; key `(channel, who)`, channel = feature id or chat id (`""` = the default lobby), who = a role, or `department:<name>` for a custom department and for the inbox's mail desk used in that chat.
+  - Depends on: domain.
+- `src/memory/index.ts`: the entry point of `src/memory/`: `Memory` joins the parts over one SQLite file (`<project>/memory.db`), and each caller takes exactly the part it needs (there are no forwarding methods): `harness` (`HarnessMemory`: what the gates write), `agents` (`AgentMemory`: recall, remember, forget, brief), `human` (`HumanMemory`: what the human sees and changes), `cleanup` (`MemoryCleanUp`: lint, propose, apply). Below them: `model` (types and constants), `store` (SQL), `entities`, `notes`, `facts` (the only place that does `INSERT INTO fact`). Facts about features, files and topics; see "Agent memory" in [agents.md](agents.md).
+  - Depends on: compat, wire.
+- `src/memory/tools.ts`: the agent's tools `recall`, `remember`, `forget` (`memoryTools(agents, who, write, told)`), which use only `AgentMemory`. `src/memory/export.ts`: `exportVault`, writes the graph as an Obsidian vault from `HumanMemory.vault()`.
+  - Depends on: memory, domain.
+- `src/agents/agents.ts`: Persona from a file; kinds: `BusinessAnalystAgent`, `CoderAgent`, `ReviewAgent`, `TechLeadAgent` (makes the plan only), `DeveloperAgent`, `DepartmentAgent` (a custom department: read tools, 40 turns, $2, no subagent), `RouterAgent`.
   - `agent(role, …)` factory.
-  - `CONSULTANTS` (consultant của tech-lead: sáu role flow; `Roster.consultants()` thêm consultant custom), `CREW` (subagent review/test của developer).
-  - Cấu hình nối dây của agent (`subagents`, `functions`, `kit` editor cho mượn, `cacheTtl`, `steers`, `beforeWrite`, `beforeStop`, `idleS`, `runS`) đi qua `AgentOptions` lúc dựng; trường của `Agent` là private. `run` trả `Done<T>` = `{output, cost, usage}`: usage của lượt không nằm lại trên agent. Tool editor cho mượn được áp ngay trong constructor, trước `functions`, nên không còn `lend()` ghi đè lên bộ công cụ.
-  - Phụ thuộc: brain, sessions, domain.
-- `src/agents/roster.ts`: Agent custom từ file.
-  - `.luxebots/agents/<name>/*.md` (sắp bằng `comparePaths`, nối lại = system prompt, không cắt gọt) + `agent.json` (`{"role": "software-engineer"}` → thay persona role built-in; không `role` → consultant cho tech-lead, `description`/`tools` tuỳ chọn). Một `agent.json` hỏng (JSON sai, role lạ, sai kiểu) chỉ làm bỏ thư mục đó; lý do hiện trong `/agents` (`Roster.describe`), không ném lỗi.
-  - `Agent.name` = tên folder hoặc role.
-  - `/agents` liệt kê.
-  - Phụ thuộc: agents.
-- `src/std/background.ts`: `Background.spawn/waitIdle/stop` — task nền dùng chung; `stop` huỷ hết và chờ tới khi không còn task.
-  - Phụ thuộc: không.
-- `src/orchestrator/`: **Chỉ flow**: state machine, `EventStore` (events) + `Links`, port `Humans`, `Orchestrator.handle/startFeature/restart` — xem `orchestrator.md`. `Orchestrator` không phơi trường ghi được: `store`/`sessions` private (`featureIds()`, `session()`), cái biết lúc dựng (`remote`, `onState`, `editorKit`, `sleep`) qua options, còn `settings` và `roster` là option bắt buộc; `rateLimit()` và `runChecks()` chuyển cho `AgentRunner`. `runner.ts`: `AgentRunner.run(fid, RunAgent, signal)` chạy một việc của agent (thử lại, chờ quota, brief, checks, QA trên app đang chạy) và trả sự kiện cho `Orchestrator.handle`; output của agent giữ kiểu `FlowOutput` cho tới lúc thành event, và `checks.toml` đọc một lần cho mỗi job change. Payload của sự kiện có kiểu (`Payloads`, `newEvent`, `payloadOf(e, kind)` ném khi đọc sai loại). `slips.ts` giữ chữ của phiếu cổng và prompt review (`specText`, `criterionLines` bỏ tiêu chí chuỗi của log cũ, `leftOpen`); `record.ts` là hồ sơ feature. `conductor.ts`: `Conductor` (`Orchestrator.conductor`, lobby dùng chung), nhạc trưởng của cả project: việc nào giữ file nào, task nào chờ, lần ghi nào bị từ chối; xem "Nhạc trưởng" trong [orchestrator.md](orchestrator.md).
-  - Phụ thuộc: agents.
-- `src/core/uilog.ts` (tầng 3): `UiLog` (log của những gì con người đã thấy theo kênh: chat, tìm kiếm; `load` trả `ChannelMsg[]`), `chatSource`, `SEARCH`. Không thuộc flow nên nằm ngoài `orchestrator/`. Tính tổng chi phí chat từ dòng `result` bằng kiểu `RunCost` của domain, không giữ bản chép kiểu.
-  - Phụ thuộc: compat, domain, wire. Dưới tầng 3 không ai import nó.
-- `src/repo/shadow.ts` (tầng 2): ảnh chụp git của thư mục làm việc quanh một lệnh shell (`Shadow.open/close`), trong git dir riêng, không đụng git của repo; `Changes.shellWatch` dùng nó. Xem "Lệnh shell trong thay đổi" trong [harness-loop.md](harness-loop.md).
-  - Phụ thuộc: aio, compat.
-- `src/repo/cochange.ts` (tầng 2): file nào hay đổi cùng nhau, đọc từ `git log` (`cochange(cwd)` trả `Graph`, `coupled(pair)`), đọc lại khi HEAD đổi; nhạc trưởng dùng nó để bắt task chờ.
-  - Phụ thuộc: repo.
-- `src/repo/trust.ts` (tầng 3): `Trust`, câu trả lời "chủ có tin repo này không", lưu ở `<project>/trust.json` (không bao giờ trong repo: file của repo không tự nói thay mình được). Chưa tin thì file của repo không quyết gì; tin là tin `checks.toml` đúng như lúc đọc (hash của nó được ghim). Xem "Tin repo" trong [harness-loop.md](harness-loop.md).
-  - Phụ thuộc: flow, checks, compat.
-- `src/integrations/git_host.ts` (tầng 1): GitLab và GitHub như nơi một nhánh thành MR/PR. Mọi khác biệt giữa hai host nằm trong một bảng `PROVIDERS` (địa chỉ công khai, user khi push, tên gọi và ký hiệu của request, hàm dựng adapter, hàm hỏi tài khoản của token): thêm host thứ ba là thêm một mục, và `Record<GitProvider, …>` bắt lỗi biên dịch nếu thiếu. `GitHost` (Strategy: `GitLabHost`, `GitHubHost`, `FakeGitHost`) chỉ còn việc của một project; việc "token này của ai" tách ra `Hosts.account` (trước đó `verify()` nằm trên `GitHost` nên phải dựng project giả `_/_`). Cùng `parseRemote`, `prRef`/`prLabel` (`!12`, `MR !12`), `GitHostError` (tạm thời theo mã HTTP) và `HostDown` (không có câu trả lời), `scrubToken`.
-  - Phụ thuộc: compat, wire.
-- `src/repo/worktree.ts` (tầng 2): worktree git của một feature, từ lúc tạo trong thư mục sandbox (`makeBranchName`, `createWorktree` kèm `[git] setup` và file dấu `.ready`) tới commit và push (`commitAndPush` idempotent, token chỉ đi trong `GIT_CONFIG_*`), rồi `removeWorktree`. Lỗi là `WorktreeError`, hoặc `Unreachable` khi remote không trả lời (đáng thử lại); luật tên ref và remote dùng chung với `checks.ts` qua `safeRef`/`safeRemote` của `repo/repo.ts`. `runGit` ở đây dựng trên `std/proc` vì phải dừng cả cây process của git khi hết giờ hay Stop; truy vấn chỉ đọc vẫn đi qua `repo.gitRun`.
-  - Phụ thuộc: aio, compat, proc, repo, git_host.
-- `src/core/git_config.ts` (tầng 2): các host git chủ đã nối, ở `<home>/git.json` (quyền `0o600`): token được hỏi host trước khi lưu, `status()` không bao giờ lộ token, và token chỉ rời module dưới dạng thứ một lần push cần (`resolve` trả `auth` cùng `scrub`, không có hàm đọc token).
-  - Phụ thuộc: compat, wire, git_host.
-- `src/chat/queue.ts` (tầng 3): `FollowUpQueue`, các follow-up (thẻ xếp hàng, gửi sau lượt) người xếp hàng theo chat khi developer đang làm; mỗi lượt kết thúc `done` thì gửi đúng một thẻ, lưu ở `<project>/queue.json`. Xem "Tin gõ từ chat web" trong [lobby-and-gates.md](lobby-and-gates.md).
-  - Phụ thuộc: compat, domain, wire.
-- `src/chat/lobby.ts`: `Lobby.say`: cửa duy nhất con người gõ.
-  - Mỗi tin qua router (im lặng) → phòng ban: IT → `DeveloperAgent` (writer duy nhất, crew `review`/`test` là subagent), phòng ban custom → session riêng.
-  - Mỗi chat một lượt một lúc (`locks`: lượt sau chờ vì dùng chung session của chat; chat khác chạy song song); tin gõ lúc developer của chat đang làm đi vào lượt đó (`Lobby.tell`, từ web hoặc "Steer with message" của VS Code, xem "Lái khi đang làm" trong [agents.md](agents.md)). Hàng đợi lái, tin chưa đọc và tin mang sang lượt sau nằm trong `Steering` (`src/chat/steering.ts`, cùng tầng với `changes` và `approvals`); `Lobby` giữ một cái và chỉ gọi nó. Vòng lệnh kiểm của lượt developer (Stop hook) là một module riêng `src/chat/turn_checks.ts` (`turnChecks`, tầng 3).
-  - Mỗi lượt có một handle theo chat (`handles`): `stop(chat)` hủy hết lượt đang chạy và đang chờ, `running(chat)` cho biết chat còn lượt không, option `onTurn(chat, running, ended?)` báo lúc lượt đầu bắt đầu và lượt cuối xong (`ended` = `done`, `stopped` hoặc `failed`, cái tệ nhất thắng); `Channels.turn` đẩy nó ra SSE thành tin `turn`.
-  - Phụ thuộc: orchestrator, agents.
-- `src/chat/context.ts`: `Context.new/clear/compact(channel)`: thao tác lên context window (session Claude), không chạm state/cost.
-  - Phụ thuộc: sessions, brain.
-- `src/ui/commands/`: Lệnh `/…` → đúng 1 đối tượng: auth / settings / context / orchestrator.restart (`/delete`) / git hosting (`/git`) / log (`/search`) / thư mục bộ nhớ (`/memory`). `table.ts` là bảng `COMMANDS` duy nhất và luật "gõ ở đâu" (`secretRefusal`, `appBarred`), `part.ts` kiểu `Part`/`Call`, `index.ts` `Commands`, mỗi mảng một file (`auth`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`); xem "Lệnh theo mảng" trong [lobby-and-gates.md](lobby-and-gates.md).
-  - Phụ thuộc: trên.
-- `src/ui/server.ts`: `createApp(s, editor, users, period, light)` chỉ ghép route (`http.ts`: `router`, `authed`) và vòng đời; `light` = không có gì chạy khi không ai gọi (app của chat terminal, xem [tui.md](tui.md)). `POST /api/lobby` là input duy nhất (`/` → commands, còn lại → lobby). Body request không phải object JSON → 400; trả lời phiếu cổng có tên cổng sai trong key → 409. Handler theo mảng ở `routes/` (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `static`). `cli.ts` `compose` dựng mọi thứ cả process dùng chung (Inbox, map `apps` các bridge chat, hub, endpoint editor, `Projects`; xem [chat-apps.md](chat-apps.md)); bản cá nhân không có inbox hay bot thì chạy không có chúng.
-  - Phụ thuộc: trên. Tách ra `http.ts` (Req, sendJson, sse, `router`, `authed`), `projects.ts` (`Projects`: `for`, `current`, `use`, `openKnown`), `project.ts` (Project, buildProject, `Channels` với `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`), `lines.ts` (Lines), `ui/editor/chat.ts` (endpoint VS Code: `resumeTurn`, `settleStalled`, `newTurn`), `ui/editor/messages.ts` (đọc tin của request editor), `ui/editor/picker.ts` (mọi loại phiếu, cổng, `change` và tool, thành bộ chọn câu hỏi của VS Code và đọc câu trả lời về: `slipQuestion`, `answerSlips`; câu trả lời hỏng hay không phải chuỗi thì coi như phiếu vẫn đang chờ, không ném lỗi). Tin của kênh SSE là `ChannelMsg` trong `core/wire.ts`.
+  - `CONSULTANTS` (the tech-lead's consultants: the six flow roles; `Roster.consultants()` adds the custom consultants), `CREW` (the developer's review/test subagents).
+  - The wiring config of an agent (`subagents`, `functions`, the editor `kit` that is lent, `cacheTtl`, `steers`, `beforeWrite`, `beforeStop`, `idleS`, `runS`) goes through `AgentOptions` at construction; the fields of `Agent` are private. `run` returns `Done<T>` = `{output, cost, usage}`: the usage of a turn does not stay on the agent. The tools the editor lends are applied in the constructor, before `functions`, so there is no `lend()` that overwrites the tool set.
+  - Depends on: brain, sessions, domain.
+- `src/agents/roster.ts`: Custom agents from files.
+  - `.luxebots/agents/<name>/*.md` (sorted by `comparePaths`, joined = the system prompt, not trimmed) + `agent.json` (`{"role": "software-engineer"}` → replaces the persona of a built-in role; without `role` → a consultant for the tech-lead, `description`/`tools` optional). A broken `agent.json` (bad JSON, unknown role, wrong type) only makes that folder skipped; the reason shows in `/agents` (`Roster.describe`), and no error is thrown.
+  - `Agent.name` = the folder name or the role.
+  - `/agents` lists them.
+  - Depends on: agents.
+- `src/std/background.ts`: `Background.spawn/waitIdle/stop`: shared background tasks; `stop` cancels all of them and waits until no task is left.
+  - Depends on: nothing.
+- `src/orchestrator/`: **The flow only**: state machine, `EventStore` (events) + `Links`, the `Humans` port, `Orchestrator.handle/startFeature/restart`; see `orchestrator.md`. `Orchestrator` exposes no writable field: `store`/`sessions` are private (`featureIds()`, `session()`), what is known at construction (`remote`, `onState`, `editorKit`, `sleep`) goes through options, while `settings` and `roster` are required options; `rateLimit()` and `runChecks()` pass to `AgentRunner`. `runner.ts`: `AgentRunner.run(fid, RunAgent, signal)` runs one job of an agent (retry, quota wait, brief, checks, QA on the running app) and returns the event to `Orchestrator.handle`; the agent's output keeps the `FlowOutput` type until it becomes an event, and `checks.toml` is read once per change job. An event's payload is typed (`Payloads`, `newEvent`, `payloadOf(e, kind)` throws when read as the wrong kind). `slips.ts` holds the text of gate slips and review prompts (`specText`, `criterionLines` drops the string criteria of old logs, `leftOpen`); `record.ts` is the feature record. `conductor.ts`: `Conductor` (`Orchestrator.conductor`, shared by the lobby), the conductor of the whole project: which job holds which file, which task waits, which write is refused; see "Conductor" in [orchestrator.md](orchestrator.md).
+  - Depends on: agents.
+- `src/core/uilog.ts` (layer 3): `UiLog` (the log of what the human has seen, per channel: chat, search; `load` returns `ChannelMsg[]`), `chatSource`, `SEARCH`. It is not part of the flow, so it lives outside `orchestrator/`. It sums the chat cost from `result` lines with the domain's `RunCost` type and keeps no copy of the type.
+  - Depends on: compat, domain, wire. No module below layer 3 imports it.
+- `src/repo/shadow.ts` (layer 2): a git snapshot of the working folder around a shell command (`Shadow.open/close`), in a git dir of its own, without touching the repo's git; `Changes.shellWatch` uses it. See "Shell commands in the change" in [harness-loop.md](harness-loop.md).
+  - Depends on: aio, compat.
+- `src/repo/cochange.ts` (layer 2): which files often change together, read from `git log` (`cochange(cwd)` returns a `Graph`, `coupled(pair)`), read again when HEAD changes; the conductor uses it to make a task wait.
+  - Depends on: repo.
+- `src/repo/trust.ts` (layer 3): `Trust`, the answer to "does the owner trust this repo?", kept in `<project>/trust.json` (never in the repo: a repo's file cannot speak for itself). While the repo is not trusted, its files decide nothing; to trust it is to trust `checks.toml` exactly as it was read (its hash is pinned). See "Trusting a repo" in [harness-loop.md](harness-loop.md).
+  - Depends on: flow, checks, compat.
+- `src/integrations/git_host.ts` (layer 1): GitLab and GitHub as the place where a branch becomes an MR/PR. Every difference between the two hosts lives in one `PROVIDERS` table (public address, user when pushing, name and notation of a request, the function that builds the adapter, the function that asks for a token's account): adding a third host is adding one entry, and `Record<GitProvider, …>` catches a missing one at compile time. `GitHost` (Strategy: `GitLabHost`, `GitHubHost`, `FakeGitHost`) is now only the work of one project; the question "whose is this token" moved out to `Hosts.account` (before, `verify()` sat on `GitHost`, so a fake project `_/_` had to be built). With it: `parseRemote`, `prRef`/`prLabel` (`!12`, `MR !12`), `GitHostError` (transient, depending on the HTTP code) and `HostDown` (no answer), `scrubToken`.
+  - Depends on: compat, wire.
+- `src/repo/worktree.ts` (layer 2): the git worktree of one feature, from its creation in the sandbox folder (`makeBranchName`, `createWorktree` with `[git] setup` and the `.ready` marker file) to commit and push (`commitAndPush` is idempotent, the token travels only in `GIT_CONFIG_*`), then `removeWorktree`. An error is `WorktreeError`, or `Unreachable` when the remote does not answer (worth retrying); the rules for ref and remote names are shared with `checks.ts` through `safeRef`/`safeRemote` of `repo/repo.ts`. `runGit` here is built on `std/proc` because it must stop git's whole process tree on timeout or Stop; read-only queries still go through `repo.gitRun`.
+  - Depends on: aio, compat, proc, repo, git_host.
+- `src/core/git_config.ts` (layer 2): the git hosts the owner has connected, in `<home>/git.json` (mode `0o600`): a token is checked with the host before it is saved, `status()` never exposes a token, and a token leaves the module only as the thing one push needs (`resolve` returns `auth` with `scrub`, there is no function that reads the token).
+  - Depends on: compat, wire, git_host.
+- `src/chat/queue.ts` (layer 3): `FollowUpQueue`, the follow-ups (queued cards, sent after the turn) that a human queues per chat while the developer works; each turn that ends `done` sends exactly one card, kept in `<project>/queue.json`. See "Messages typed in the web chat" in [lobby-and-gates.md](lobby-and-gates.md).
+  - Depends on: compat, domain, wire.
+- `src/chat/lobby.ts`: `Lobby.say`: the only door a human types into.
+  - Each message goes through the router (silent) → department: IT → `DeveloperAgent` (the only writer, the `review`/`test` crew are subagents), a custom department → its own session.
+  - One turn at a time per chat (`locks`: the later turn waits because it shares the chat's session; other chats run in parallel); a message typed while the chat's developer works enters that turn (`Lobby.tell`, from the web or VS Code's "Steer with message", see "Steering while it works" in [agents.md](agents.md)). The steering queue, the unread messages and the messages carried over to the next turn live in `Steering` (`src/chat/steering.ts`, the same layer as `changes` and `approvals`); `Lobby` keeps one and only calls it. The checks loop of the developer's turn (the Stop hook) is a module of its own, `src/chat/turn_checks.ts` (`turnChecks`, layer 3).
+  - Each turn has a handle per chat (`handles`): `stop(chat)` cancels every running and waiting turn, `running(chat)` tells whether the chat still has a turn, the option `onTurn(chat, running, ended?)` reports when the first turn starts and when the last one ends (`ended` = `done`, `stopped` or `failed`, the worst wins); `Channels.turn` pushes it out over SSE as a `turn` message.
+  - Depends on: orchestrator, agents.
+- `src/chat/context.ts`: `Context.new/clear/compact(channel)`: operations on the context window (a Claude session), touching no state or cost.
+  - Depends on: sessions, brain.
+- `src/ui/commands/`: a `/…` command → exactly 1 object: auth / settings / context / orchestrator.restart (`/delete`) / git hosting (`/git`) / log (`/search`) / the memory folder (`/memory`). `table.ts` is the one `COMMANDS` table and the rule for "where you type it" (`secretRefusal`, `appBarred`), `part.ts` is the `Part`/`Call` types, `index.ts` is `Commands`, and each area has one file (`auth`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`); see "Commands by area" in [lobby-and-gates.md](lobby-and-gates.md).
+  - Depends on: the above.
+- `src/ui/server.ts`: `createApp(s, editor, users, period, light)` only joins the routes (`http.ts`: `router`, `authed`) and the lifespan; `light` = nothing runs when nobody calls (the terminal chat's app, see [tui.md](tui.md)). `POST /api/lobby` is the only input (`/` → commands, the rest → lobby). A request body that is not a JSON object → 400; an answer to a gate slip with a wrong gate name in the key → 409. Handlers by area in `routes/` (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `static`). `cli.ts` `compose` builds everything the whole process shares (Inbox, the `apps` map of chat bridges, the hub, the editor endpoint, `Projects`; see [chat-apps.md](chat-apps.md)); a personal install without an inbox or bots runs without them.
+  - Depends on: the above. Split out into `http.ts` (Req, sendJson, sse, `router`, `authed`), `projects.ts` (`Projects`: `for`, `current`, `use`, `openKnown`), `project.ts` (Project, buildProject, `Channels` with `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`), `lines.ts` (Lines), `ui/editor/chat.ts` (the VS Code endpoint: `resumeTurn`, `settleStalled`, `newTurn`), `ui/editor/messages.ts` (reads the messages of an editor request), `ui/editor/picker.ts` (every kind of slip, gate, `change` and tool, as VS Code's question picker, and reads the answers back: `slipQuestion`, `answerSlips`; a broken answer, or one that is not a string, counts as the slip still waiting, and no error is thrown). The messages of the SSE channel are `ChannelMsg` in `core/wire.ts`.
 
-Thư mục trong `src/` chia theo khu vực (`std`, `core`, `repo`, `brains`, `agents`, `memory`, `mail`, `integrations`, `orchestrator`, `chat`, `reports`, `ui`), không theo tầng: tầng chạy xuyên qua các thư mục. Thứ tự tầng (trong `tests/layers.test.ts`, `LAYERS`; một module chỉ import module ở tầng trước nó, cùng tầng hay cùng thư mục cũng không được; riêng `memory`, `orchestrator`, `ui` là package, file bên trong import nhau tự do): `std/{aio,compat,difflib}`, `core/wire` → `repo/{repo,undo,widgets}`, `std/{toml,proc}`, `core/flow`, `mail/{oauth,mime}`, `integrations/*` → `core/{domain,home,users,git_config}`, `std/background`, `repo/{checks,shadow,cochange,worktree}`, `brains/auth` → `brains/{brain,sessions}`, `core/{settings,uilog}`, `repo/{browser,trust}`, `memory`, `mail/{graph,google}`, `chat/{changes,approvals,steering,queue,turn_checks}` → `brains/{codex,claude}`, `mail/source` → `agents/agents`, `mail/mailboxes` → `agents/roster`, `mail/inbox` → `orchestrator` → `chat/{lobby,context}`, `reports/*` → `ui` (cùng `cli.ts`). Module mới phải vào `LAYERS`.
+The folders of `src/` are split by area (`std`, `core`, `repo`, `brains`, `agents`, `memory`, `mail`, `integrations`, `orchestrator`, `chat`, `reports`, `ui`), not by layer: the layers run across the folders. The layer order (in `tests/layers.test.ts`, `LAYERS`; a module imports only modules of a layer before its own, and the same layer or the same folder does not count either; only `memory`, `orchestrator`, `ui` are packages, whose files import each other freely): `std/{aio,compat,difflib}`, `core/wire` → `repo/{repo,undo,widgets}`, `std/{toml,proc}`, `core/flow`, `mail/{oauth,mime}`, `integrations/*` → `core/{domain,home,users,git_config}`, `std/background`, `repo/{checks,shadow,cochange,worktree}`, `brains/auth` → `brains/{brain,sessions}`, `core/{settings,uilog}`, `repo/{browser,trust}`, `memory`, `mail/{graph,google}`, `chat/{changes,approvals,steering,queue,turn_checks}` → `brains/{codex,claude}`, `mail/source` → `agents/agents`, `mail/mailboxes` → `agents/roster`, `mail/inbox` → `orchestrator` → `chat/{lobby,context}`, `reports/*` → `ui` (with `cli.ts`). A new module must go into `LAYERS`.
 
-Quy tắc đặt chỗ: đụng `events`/state → Orchestrator · session id → Context · prompt tự do → Lobby · auth → Auth · chuỗi lệnh → commands.
+Placement rule: touches `events`/state → Orchestrator · session id → Context · free prompt → Lobby · auth → Auth · command strings → commands.
 
-**Tech-lead = planner.** `TechLeadAgent` chỉ chạy trong feature: session `(fid, tech-lead)` (`run`, output `Plan`, có thể hỏi consultant qua subagent); phòng ban custom dùng `DepartmentAgent` với persona riêng, session `department:<tên>` trong chat (không phải role tech-lead). Model plan: `/settings tech-lead` > model của feature.
+**Tech-lead = planner.** `TechLeadAgent` runs only inside a feature: session `(fid, tech-lead)` (`run`, output `Plan`, may ask a consultant through a subagent); a custom department uses `DepartmentAgent` with its own persona, session `department:<name>` in the chat (not the tech-lead role). Plan model: `/settings tech-lead` > the feature's model.
 
-**Tên role viết đầy đủ** (2026-11-10):
+**Role names written in full** (2026-11-10):
 
 - `business-analyst`, `ai-engineer`, `software-engineer`, `ui-engineer`, `quality-assurance`, `devops-engineer`, `tech-lead`, `conversationalist`;
-- phòng ban mặc định `it-department`;
-- session phòng ban custom `department:<name>`.
+- the default department `it-department`;
+- the session of a custom department `department:<name>`.
 
-Đây là định danh thật (enum `Role`, thư mục `personas/`, khoá session/settings, schema plan, web UI).
-State cũ dùng tên ngắn không đọc được: xoá `events.db` + `sessions.json` trong `.luxebots/projects/*`.
+These are the real identifiers (the `Role` enum, the `personas/` folder, session/settings keys, the plan schema, the web UI).
+Old state that uses the short names cannot be read: delete `events.db` + `sessions.json` in `.luxebots/projects/*`.
 
-**Một cửa (UI).** Chỉ gõ ở lobby.
-Lobby có nhiều **chat** (2026-11-11): mỗi chat là một kênh log + session riêng (`AgentTask.channel` = id chat):
+**One door (UI).** Type only in the lobby.
+The lobby has several **chats** (2026-11-11): each chat is its own log channel + session (`AgentTask.channel` = chat id):
 
-- `""` (web mặc định), `web:<hex>`, `vscode:<hex>` (một chat mỗi cuộc hội thoại Copilot).
-- Id chat luôn là `""` hoặc có `:`, feature id là 8 hex trần, `UiLog.chats()` dựa vào đó.
-- `/clear`, `/new`, `/compact` tác động lên chat đang chọn.
-- Feature không còn màn xem riêng; feature nào đang chờ ở cổng vẫn hiện phiếu Approve/Reject (sửa được spec/plan) ở đầu pane Chat.
-- Không chat trực tiếp với role.
+- `""` (the web default), `web:<hex>`, `vscode:<hex>` (one chat per Copilot conversation).
+- A chat id is always `""` or contains `:`, a feature id is a bare 8 hex, and `UiLog.chats()` relies on that.
+- `/clear`, `/new`, `/compact` act on the selected chat.
+- A feature no longer has a screen of its own; a feature waiting at a gate still shows the Approve/Reject slip (the spec/plan can be edited) at the top of the Chat pane.
+- No direct chat with a role.
 
-## Pattern và lý do
+## Patterns and why
 
-| Pattern | Ở đâu | Lý do tồn tại |
+| Pattern | Where | Why it exists |
 | --- | --- | --- |
-| Strategy | `Brain` | Research chốt 3 provider khả dĩ (Claude, Codex, Copilot). Đổi provider = thêm 1 class, agents không đổi. |
-| Adapter | `ClaudeBrain` | Cô lập `Options`/`SDKMessage` của SDK khỏi domain; binary `claude` giữ OAuth, harness không chạm token. |
-| Template Method | `Agent.run` | Thuật toán cố định: resume session → hỏi brain → lưu session → parse. Role chỉ khai báo prompt/tool/schema/`parse`. |
-| Repository | `SessionStore` | Mỗi `(FEAT-ID, role)` giữ một hội thoại qua nhiều webhook; cần sống qua restart host. |
-| Simple factory | `agent(role, …)` | Orchestrator map `Role → Agent` không cần `if/elif`; role là data (persona file trong `src/agents/personas/`), kind là class. |
+| Strategy | `Brain` | Research settled on 3 possible providers (Claude, Codex, Copilot). Changing the provider = adding 1 class, the agents do not change. |
+| Adapter | `ClaudeBrain` | Isolates the SDK's `Options`/`SDKMessage` from the domain; the `claude` binary keeps the OAuth, the harness never touches a token. |
+| Template Method | `Agent.run` | Fixed algorithm: resume the session → ask the brain → save the session → parse. A role only declares the prompt/tools/schema/`parse`. |
+| Repository | `SessionStore` | Each `(FEAT-ID, role)` keeps one conversation across many webhooks; it must survive a host restart. |
+| Simple factory | `agent(role, …)` | The Orchestrator maps `Role → Agent` without `if/elif`; a role is data (a persona file in `src/agents/personas/`), a kind is a class. |
 
-OOP: đóng gói (`Agent` giấu brain/session/budget sau `_`), trừu tượng (`Brain`, `SessionStore`, `Agent`), kế thừa (role agents), đa hình (`Brain.run`, `Agent.parse`).
+OOP: encapsulation (`Agent` hides the brain/session/budget behind `_`), abstraction (`Brain`, `SessionStore`, `Agent`), inheritance (role agents), polymorphism (`Brain.run`, `Agent.parse`).
 
-## Bất biến
+## Invariants
 
-- `BrainRequest.tools` vừa **giới hạn** vừa **tự duyệt** tool (`tools` + `allowedTools` trong SDK). Agent đọc-only không bao giờ có `Edit/Write/Bash`.
-- Mọi agent có `max_calls` (số lần gọi model) và `max_budget_usd`.
-  - `max_calls` là ngân sách mềm theo kiểu omp (2026-11-11, `Budget` trong `brains/claude.ts`): agent chính gọi model đủ số lần đó thì kết quả tool kế tiếp kèm lời nhắc gói lại, một lần (PostToolUse hook; bỏ qua tool của subagent và `StructuredOutput`), và SDK dừng hẳn ở 1,5×.
-  - Subagent không spawn subagent (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`; mặc định Claude Code cho lồng 3 tầng).
-  - Chạy thật với haiku: ngân sách 3, yêu cầu đọc 5 file → dừng sau 3 file, báo còn `d.txt`, `e.txt`, không lỗi; với depth 1, subagent còn `Read` nhưng mất `Agent`.
-- `session_id` luôn được lưu kể cả khi lỗi, để lần sau tiếp tục thay vì làm lại từ đầu.
-- Output của role đi qua `output_schema` (structured output của SDK) → `parse` không regex text.
-- `settingSources: ["project"]` cho agent làm việc trên repo (đọc `CLAUDE.md`, `.claude/` của repo) chỉ khi chủ đã tin repo đó (`BrainRequest.trusted`, `/trust`) và lượt không phải của người lạ; còn lại là `[]` (router, repo chưa tin, guest). Không bao giờ nạp settings user của máy host (`CLAUDE_CONFIG_DIR` riêng của luxebots).
-- Connector claude.ai của tài khoản đăng nhập (Meetings, Docs, Shopify, …) luôn tắt với mọi agent (`settings.disableClaudeAiConnectors`, 2026-12-03): agent chỉ có tool luxebots giao. Trước đó session của một guest Discord nhận 52 tool của các connector này giữa lượt chạy.
-- Tool file của mọi agent bị rào bằng một hook PreToolUse (`fence` trong `brains/claude.ts`, 2026-12-03), cả của subagent:
-  - thư mục riêng của luxebots (`home()`: token, đăng nhập, mọi chat) đóng với Read, Grep, Glob, Edit, Write; chỉ mở thư mục ghi chú (auto memory) của chính lượt đó;
-  - Edit, Write, MultiEdit, NotebookEdit chỉ ghi trong repo (và thư mục ghi chú): thứ thay đổi của lượt không giữ thì không ai xem được;
-  - lượt của người không phải chủ (`read_root`) chỉ đọc trong repo.
-- Hook canh gác không bao giờ để một lần gọi lọt khi chính nó hỏng: hook ném lỗi thì lần gọi bị từ chối (`strict`), vì mặc định SDK cho đi tiếp. Hook có thể phải chờ người thì đặt hạn 24 giờ (dài hơn mọi lượt chạy) và tự từ chối trước hạn một phút.
-- Bản cá nhân chỉ trả lời request gửi tới chính máy này: `Host` phải là `127.0.0.1`, `localhost` hay `[::1]` (`OwnHostOnly` trong `ui/http.ts`), kể cả GET; còn lại 403 `{"error":"this server answers only its own address"}`. Server công ty được gọi bằng tên riêng và route nào cũng cần khoá nên không áp.
-- Thư mục home chỉ chủ của nó mở được: `sealHome()` chạy một lần khi process dựng app (POSIX `0700`; Windows một lệnh `icacls` bỏ kế thừa, chỉ để lại user hiện tại, SYSTEM và Administrators). Không niêm được thì in một câu cảnh báo ra stderr và vẫn chạy.
+- `BrainRequest.tools` both **limits** and **auto-approves** tools (`tools` + `allowedTools` in the SDK). A read-only agent never has `Edit/Write/Bash`.
+- Every agent has `max_calls` (the number of model calls) and `max_budget_usd`.
+  - `max_calls` is a soft budget in omp's style (2026-11-11, `Budget` in `brains/claude.ts`): when the main agent has called the model that many times, the next tool result carries a reminder to wrap up, once (PostToolUse hook; tools of subagents and `StructuredOutput` are skipped), and the SDK stops for good at 1.5×.
+  - A subagent does not spawn a subagent (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`; by default Claude Code allows 3 levels of nesting).
+  - Run for real with haiku: budget 3, asked to read 5 files → it stopped after 3 files, reported `d.txt`, `e.txt` still left, no error; with depth 1, the subagent keeps `Read` but loses `Agent`.
+- `session_id` is always saved, even on error, so that the next time it continues instead of starting over.
+- A role's output goes through `output_schema` (the SDK's structured output) → `parse` uses no text regex.
+- `settingSources: ["project"]` for an agent working on a repo (it reads the repo's `CLAUDE.md`, `.claude/`) only when the owner has trusted that repo (`BrainRequest.trusted`, `/trust`) and the turn is not a stranger's; otherwise `[]` (router, untrusted repo, guest). The host's user settings are never loaded (luxebots has its own `CLAUDE_CONFIG_DIR`).
+- The claude.ai connectors of the signed-in account (Meetings, Docs, Shopify, …) are always off for every agent (`settings.disableClaudeAiConnectors`, 2026-12-03): an agent has only the tools luxebots hands it. Before that, the session of a Discord guest received 52 tools of these connectors midway through a run.
+- The file tools of every agent are fenced by a PreToolUse hook (`fence` in `brains/claude.ts`, 2026-12-03), those of subagents too:
+  - luxebots' own folder (`home()`: tokens, sign-in, every chat) is closed to Read, Grep, Glob, Edit, Write; only the notes folder (auto memory) of that very turn is open;
+  - Edit, Write, MultiEdit, NotebookEdit write only inside the repo (and the notes folder): what a turn changes elsewhere is not kept, so nobody could see it;
+  - the turn of someone who is not the owner (`read_root`) reads only inside the repo.
+- A guard hook never lets a call through when the hook itself is broken: if the hook throws, the call is refused (`strict`), because by default the SDK lets it go on. A hook that may have to wait for a human has a limit of 24 hours (longer than any run) and refuses by itself one minute before the limit.
+- A personal install answers only requests sent to this very machine: `Host` must be `127.0.0.1`, `localhost` or `[::1]` (`OwnHostOnly` in `ui/http.ts`), GET too; anything else gets 403 `{"error":"this server answers only its own address"}`. The company server is called by its own name and every route needs a key, so it does not apply there.
+- The home folder opens only for its owner: `sealHome()` runs once when the process builds the app (POSIX `0700`; on Windows one `icacls` command that removes inheritance and leaves only the current user, SYSTEM and Administrators). If it cannot be sealed, it prints one warning sentence to stderr and runs anyway.
 
-## Chạy
+## Run
 
 ```bash
 npm run check   # tsc --noEmit
 npm run lint    # Biome
-npm test        # node --test; FakeBrain + FakeHumans, không mạng
+npm test        # node --test; FakeBrain + FakeHumans, no network
 ```
 
-Smoke thật (tốn quota subscription, ~$0.01): `new ClaudeBrain().run(newBrainRequest({ ..., output_schema }))` trả ``structured = { passed: true, bugs: [] }``.
+Real smoke (costs subscription quota, ~$0.01): `new ClaudeBrain().run(newBrainRequest({ ..., output_schema }))` returns ``structured = { passed: true, bugs: [] }``.
 
-## Trace và UI
+## Trace and UI
 
-`Brain.run(request, trace)` phát `TraceEvent(kind=delta|text|tool_use|tool_result|diff|result)` cho từng bước.
-`Agent.run(task, trace)` chuyển tiếp; `Orchestrator(onTrace=...)` nhận `(feature_id, role, event)`.
-Chỉ để người xem, không dùng cho logic.
-`delta` = từng mẩu text khi model đang gõ (`includePartialMessages`), UI gộp vào một dòng live rồi `text` thay thế.
-Agent có `output_schema` mặc định không viết text (tool → JSON), nên `NARRATE` (trong `agents/agents.ts`) bắt mọi role nói 1–2 câu trước mỗi bước — không có nó thì không có gì để stream.
+`Brain.run(request, trace)` emits `TraceEvent(kind=delta|text|tool_use|tool_result|diff|result)` for each step.
+`Agent.run(task, trace)` passes it on; `Orchestrator(onTrace=...)` receives `(feature_id, role, event)`.
+Only for the human to watch, not used for logic.
+`delta` = each piece of text while the model is typing (`includePartialMessages`), the UI merges them into one live line and then `text` replaces it.
+An agent with `output_schema` by default writes no text (tool → JSON), so `NARRATE` (in `agents/agents.ts`) makes every role say 1–2 sentences before each step; without it there would be nothing to stream.
 
-UI chat (`src/ui/`): React + TS (Vite) trong `web/`, build ra `web/dist`, `node:http` serve + SSE (`Channels` thay Slack; không WebSocket — chỉ cần một chiều server→browser, trả lời là POST).
+Chat UI (`src/ui/`): React + TS (Vite) in `web/`, built to `web/dist`, `node:http` serves it + SSE (`Channels` replaces Slack; no WebSocket: only one direction, server→browser, is needed, and replies are POST).
 
-- `npm start` trong `web/` = Vite :5173 hot reload (dev); `npm run build` trong `web/` ra `web/dist`, server `node src/cli.ts --port 8765` phục vụ thư mục đó. Biến môi trường `PORT`/`REPO` của Makefile cũ không còn: cổng là `--port`, project theo workspace (xem [auth-and-settings.md](auth-and-settings.md)).
-- Dark/light: nút theme ở thanh trên cùng, nhớ qua `localStorage`, mặc định tối.
-- Hiệu năng: SSE gom theo `requestAnimationFrame` (một render/frame dù hàng trăm delta); tab bị ẩn thì gom bằng timer, vì trình duyệt dừng frame ở tab ẩn mà phiếu mới vẫn phải tới chuông (2026-11-24). Dòng transcript `memo`.
-- Transcript: text, `⚙ tool`, `↳ result`, diff màu (từ `structuredPatch` của Edit/Write), `✔ result`, card cổng Approve/Reject.
-- Đã chạy thật 2026-11-05 end-to-end, $0.26–0.48/feature.
+- `npm start` in `web/` = Vite :5173 hot reload (dev); `npm run build` in `web/` writes `web/dist`, and the server `node src/cli.ts --port 8765` serves that folder. The `PORT`/`REPO` environment variables of the old Makefile are gone: the port is `--port`, the project follows the workspace (see [auth-and-settings.md](auth-and-settings.md)).
+- Dark/light: the theme button in the top bar, remembered through `localStorage`, dark by default.
+- Performance: SSE is batched by `requestAnimationFrame` (one render per frame even with hundreds of deltas); a hidden tab batches with a timer, because the browser stops frames in a hidden tab, yet a new slip must still reach the bell (2026-11-24). Transcript lines are `memo`.
+- Transcript: text, `⚙ tool`, `↳ result`, coloured diff (from the `structuredPatch` of Edit/Write), `✔ result`, the Approve/Reject gate card.
+- Run for real end to end on 2026-11-05, $0.26–0.48/feature.
 
-## Chưa làm
+## Not done yet
 
-- Adapter Slack (`SlackChannel`) và endpoint nhận interaction — hợp đồng trong `orchestrator.md` (chỉ có `integrations/slack.ts`, gửi một chiều).
-- Staging bằng compose, deploy script, `ReleaseSet` (Plan 2: Auto Deploy & Monitor sau `PR_MERGED`, xem "Staging và deploy" trong `orchestrator.md`).
-- MCP tools ngoài: chưa cần; `BrainRequest.functions` (in-process) có sẵn khi cần.
+- The Slack adapter (`SlackChannel`) and the endpoint that receives interactions: the contract is in `orchestrator.md` (there is only `integrations/slack.ts`, one-way).
+- Staging by compose, deploy script, `ReleaseSet` (Plan 2: Auto Deploy & Monitor after `PR_MERGED`, see "Staging, Git MR/PR and deploy" in `orchestrator.md`).
+- External MCP tools: not needed yet; `BrainRequest.functions` (in-process) is there when needed.
 - `CopilotBrain`.
 
-## Module nền và quyết định thiết kế cố ý
+## Base modules and deliberate design decisions
 
-Module nền và dịch vụ chung của `src/`:
+Base modules and shared services of `src/`:
 
-- `src/std/aio.ts` (tầng 0): phần asyncio mà Promise không có: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (trả `Handle` có `signal`), `isAbort`. Huỷ = một `AbortSignal` đi xuống mọi chỗ chờ; `isAbort` phân biệt nó với lỗi thật.
-- `src/std/compat.ts` (tầng 0): nhà duy nhất của các hàm nhỏ: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, ngày giờ (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr` (repr của một chuỗi), `pyReprJson` (repr của giá trị JSON: `None`, `True`, list, dict), `pyStr` (str của giá trị JSON: chuỗi giữ nguyên, còn lại là repr), `pyDumps`, `fixed(x, n)` (f-string `.nf` của Python: làm tròn hoà về chẵn; bên trong là `pyRound`, không export), `pyG` (`%g`), `relativeTo`, `readJson` (JSON hỏng thì lỗi nêu tên file), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cắt tin dài, không cắt giữa cặp surrogate), `reason`. Không file nào giữ bản chép riêng; `core/domain.ts` chỉ còn một hàm riêng `scalarStr` cho số vô hướng của `describe`.
-- `src/std/difflib.ts` (tầng 0): `SequenceMatcher` (có autojunk), đúng phần `difflib` mà `repo/undo.ts` và `repo/browser.ts` dùng.
-- `src/core/wire.ts` (tầng 0): chỉ kiểu, không import gì: dạng JSON mà server trả cho web UI (`StatusBody`, `FeatureSummary`, `Chat`, `BotStatus`, `AccountStatus`, `SettingsStatus`, `InboxStatus`, `RoutineStatus`, `Scorecard`, `ProposalRow`, `RateLimit`, `CommandRow`, `JobView`, `JobMsg`, `JobsBody`). Handler và `status()` của server trả đúng các kiểu này; `web/src` `import type` từ đây, không giữ bản chép tay. Chỉ kiểu, nên body không đổi một byte.
-- `src/std/toml.ts` (tầng 1): bộ đọc TOML nhỏ (`parseToml`) cho `checks.toml`: bảng, mảng bảng, khoá chấm, chuỗi, số, bool, mảng, bảng inline; không đọc ngày giờ.
-- `src/std/proc.ts` (tầng 1): tiến trình con: `launch` (cả `.cmd` trên Windows), `exec` chờ có hạn giờ và gom output (`onOutput` nhận chữ mới mỗi 500 ms), `stop` dừng cả cây con. Không biết gì về checks.
-- `src/core/flow.ts` (tầng 1): phần thuần của `checks.toml`: `Flow`, `HoldRules` (bảng `[change_gate]`), `CheckResult` và chữ của nó; cùng `gateKey`/`gateOfKey` (khoá phiếu); không file, không tiến trình, để state machine import được.
-- `src/repo/widgets.ts` (tầng 1): những gì đầu ra của một CLI quen nói (số test, lỗi kiểu, thời gian build), đọc không cần model: `reader` cho lệnh đang chạy, `viewOf` cho đầu ra đã xong; thuần. Xem [harness-loop.md](harness-loop.md).
-- `src/mail/oauth.ts` (tầng 1): đăng nhập của chủ hộp thư vào một nhà cung cấp thư, phần giống nhau của mọi nhà: auth code + PKCE trong trình duyệt hệ thống, token niêm bằng DPAPI, làm mới khi sắp hết hạn, `retire`; lớp `OAuth`.
-- `src/mail/graph.ts` (tầng 3): Microsoft Graph không kèm mail: `GraphAuth` (con của `OAuth`) và `graphGet`; module này không import mail.
-- `src/mail/google.ts` (tầng 3): Google không kèm mail: `GoogleAuth` (con của `OAuth`) và `googleGet`, `GoogleError`; module này không import mail.
-- `src/mail/mime.ts` (tầng 1, thuần): chữ MIME của thư Gmail: `decodeWords`, `bytesText`, `htmlText`, `addresses`.
-- `src/mail/source.ts` (tầng 4): các nguồn thư: `MailSource`, `MockSource`, `OutlookSource` (dựng trên `mail/graph.ts`), `GmailSource` (dựng trên `mail/google.ts` và `mail/mime.ts`), `graphThroughMcp` (MCP), `Mail`, `Meeting`, `InboxError`; không có dịch vụ. `mail/inbox.ts` là dịch vụ trên nó và không import ngược.
-- `src/mail/mailboxes.ts` (tầng 5, cạnh `agents`): `Mailboxes`, sổ các hộp thư của inbox: loại nào có, đăng nhập và nguồn của từng hộp, chủ hộp, thêm, thay, xoá. `mail/inbox.ts` giữ lịch, kho thư, ghi chú và lệnh.
-- `src/cli.ts`: điểm vào (`luxebots`, `serve`, `user`, `chat`): `main(argv)` trả mã thoát, `UsageError` in cách dùng rồi thoát 2; `compose(parts)` dựng mọi thứ cả process dùng chung; `chat(args, deps)` là chat terminal (xem [tui.md](tui.md)). `src/ui/server_record.ts` giữ bản ghi `<home>/server.json`: process nào đang chạy app trên home này; `src/ui/tui/` là client terminal (`Client`, `Screen`, `TuiChat`, `style.ts`) và thuộc tầng `ui`, nên dòng thứ tự tầng không đổi.
+- `src/std/aio.ts` (layer 0): the part of asyncio that Promise lacks: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, `abortable`, `spawn` (returns a `Handle` with a `signal`), `isAbort`. Cancelling = one `AbortSignal` passed down to every place that waits; `isAbort` tells it apart from a real error.
+- `src/std/compat.ts` (layer 0): the one home of the small functions: `ValueError`, `KeyError`, `OSError` + `isOSError`, `Json`, `errorText`, dates and times (`isoSeconds`, `isoDate`, `hourMinute`, `dayMonthTime`), `splitLines`, `pyRepr` (the repr of a string), `pyReprJson` (the repr of a JSON value: `None`, `True`, list, dict), `pyStr` (the str of a JSON value: a string stays as it is, the rest is repr), `pyDumps`, `fixed(x, n)` (Python's f-string `.nf`: rounds half to even; inside it is `pyRound`, not exported), `pyG` (`%g`), `relativeTo`, `readJson` (a broken JSON gives an error that names the file), `isFile`/`isDir`/`resolveReal`, `which`, `sha256Hex`, `comparePaths`, `pieces` (cuts a long message, never in the middle of a surrogate pair), `reason`. No file keeps a copy of its own; `core/domain.ts` keeps only one function of its own, `scalarStr`, for the scalar numbers of `describe`.
+- `src/std/difflib.ts` (layer 0): `SequenceMatcher` (with autojunk), exactly the part of `difflib` that `repo/undo.ts` and `repo/browser.ts` use.
+- `src/core/wire.ts` (layer 0): types only, imports nothing: the JSON shapes the server answers the web UI with (`StatusBody`, `FeatureSummary`, `Chat`, `BotStatus`, `AccountStatus`, `SettingsStatus`, `InboxStatus`, `RoutineStatus`, `Scorecard`, `ProposalRow`, `RateLimit`, `CommandRow`, `JobView`, `JobMsg`, `JobsBody`). The server's handlers and `status()` return exactly these types; `web/src` does `import type` from here and keeps no hand-written copy. Types only, so the body does not change by a single byte.
+- `src/std/toml.ts` (layer 1): a small TOML reader (`parseToml`) for `checks.toml`: tables, arrays of tables, dotted keys, strings, numbers, bools, arrays, inline tables; it does not read dates and times.
+- `src/std/proc.ts` (layer 1): child processes: `launch` (a `.cmd` too, on Windows), `exec` waits with a time limit and gathers the output (`onOutput` gets the new text every 500 ms), `stop` stops the whole child tree. It knows nothing about checks.
+- `src/core/flow.ts` (layer 1): the pure part of `checks.toml`: `Flow`, `HoldRules` (the `[change_gate]` table), `CheckResult` and its text; with `gateKey`/`gateOfKey` (the key of a slip); no files, no processes, so that the state machine can import it.
+- `src/repo/widgets.ts` (layer 1): what the output of a known CLI says (test counts, type errors, build time), read without a model: `reader` for a live command, `viewOf` for a finished output; pure. See [harness-loop.md](harness-loop.md).
+- `src/mail/oauth.ts` (layer 1): the mailbox owner's sign-in to a mail provider, the part that is the same for every provider: auth code + PKCE in the system browser, the token sealed with DPAPI, refreshed when about to expire, `retire`; the class `OAuth`.
+- `src/mail/graph.ts` (layer 3): Microsoft Graph without the mail: `GraphAuth` (a child of `OAuth`) and `graphGet`; this module imports no mail.
+- `src/mail/google.ts` (layer 3): Google without the mail: `GoogleAuth` (a child of `OAuth`) and `googleGet`, `GoogleError`; this module imports no mail.
+- `src/mail/mime.ts` (layer 1, pure): the MIME text of a Gmail message: `decodeWords`, `bytesText`, `htmlText`, `addresses`.
+- `src/mail/source.ts` (layer 4): the sources of mail: `MailSource`, `MockSource`, `OutlookSource` (built on `mail/graph.ts`), `GmailSource` (built on `mail/google.ts` and `mail/mime.ts`), `graphThroughMcp` (MCP), `Mail`, `Meeting`, `InboxError`; no service. `mail/inbox.ts` is the service on top of it and does not import back.
+- `src/mail/mailboxes.ts` (layer 5, next to `agents`): `Mailboxes`, the inbox's register of mailboxes: which kinds exist, the sign-in and source of each mailbox, the owner of a mailbox, add, replace, remove. `mail/inbox.ts` keeps the calendar, the mail store, the notes and the commands.
+- `src/cli.ts`: the entry point (`luxebots`, `serve`, `user`, `chat`): `main(argv)` returns the exit code, `UsageError` prints the usage and exits 2; `compose(parts)` builds everything the whole process shares; `chat(args, deps)` is the terminal chat (see [tui.md](tui.md)). `src/ui/server_record.ts` keeps the record `<home>/server.json`: which process is running the app on this home; `src/ui/tui/` is the terminal client (`Client`, `Screen`, `TuiChat`, `style.ts`) and belongs to the layer `ui`, so the layer order line does not change.
 
-**Quyết định thiết kế cố ý:**
+**Deliberate design decisions:**
 
-- Đăng nhập Microsoft của inbox chạy trong trình duyệt hệ thống: auth code + PKCE về `http://localhost:<cổng>` do server `node:http` tạm nhận (không dùng device code, để hợp app registration có redirect `http://localhost`). Chi tiết ở [inbox.md](inbox.md).
-- Inbox đọc cả Outlook và Gmail (2026-11-24): nhiều hộp trong một inbox (`outlook`, `gmail`, `mock`; `inbox.json` có `mailboxes`), đăng nhập Google cùng khung `OAuth` (redirect `http://127.0.0.1:<cổng>`, cần client secret), token `outlook.token` và `gmail.token`. `/inbox outlook <client-id> <tenant-id>` thay `/inbox setup`; thêm `/inbox gmail`, `/inbox login [outlook|gmail]`, `/inbox remove`; `GET /api/inbox` trả `mailboxes` thay `source` và `owner`.
-- Một hộp thư lỗi không dừng hộp kia: ghi chú `inbox: could not fetch <Nhãn>: <lý do>` một lần mỗi lý do, và dòng lỗi trong danh sách, `/inbox` và bản tổng hợp, mà bản tổng hợp vẫn ra đúng giờ.
-- Client secret của Google chỉ vào qua web (Settings › Connections): `secretRefusal` từ chối `/inbox gmail …` và `GOCSPX-` ở VS Code, Telegram, Discord và Slack.
-- `Orchestrator.restart()` dừng (abort và chờ) các agent của feature đang chạy rồi mới xoá (lệnh `/delete` giữ tên).
-- `Orchestrator.handle` chạy `step` trên bản sao trước rồi mới ghi event vào log. Event mà `step` từ chối (ví dụ plan sai dạng) không vào log, nên feature không bị kẹt không replay được.
-- `Feature.replay` bắt lỗi của `step`: log không replay được halt đúng feature đó (`its event log cannot be replayed: …`), không làm hỏng `features()` của cả project.
-- Flow có cổng tắt/bật được bằng `/settings flows on|off` (lưu trong `settings.json`, đọc trực tiếp, không cần restart) và **mặc định tắt** (tạm thời, để tập trung vào developer agent ở lobby). Code và test của flow vẫn nguyên; khi tắt, mọi lối vào đóng lại và feature cũ bị đóng băng, ẩn đi (log vẫn còn, bật lại thì chạy tiếp). Chi tiết ở [auth-and-settings.md](auth-and-settings.md), [lobby-and-gates.md](lobby-and-gates.md), [orchestrator.md](orchestrator.md).
-- Một loại phiếu, một đường trả lời (2026-11-23): gate của feature, `change` của developer ở chat và `tool` chờ duyệt đều là phiếu (`slip`; trên dây là tin `ask`, kiểu `SlipMsg`) có `kind` (`gate`/`change`/`tool`) và `key` luôn mở đầu bằng kind; web, `/approve`, `/reject`, nút của app chat và hộp chọn của VS Code đều đi qua một phễu (`ui/slips.ts`: `GET /api/slips`, `POST /api/slips/answer`), ai trả lời trước thì thắng. Chi tiết ở [lobby-and-gates.md](lobby-and-gates.md).
-- Developer ở chat có duyệt thay đổi (`changes.ts`): file nó ghi gom thành một change, chạy lệnh kiểm của repo, đủ điều kiện (`flow.selfPass`, cùng luật với cổng change của feature) thì tự qua, không thì thành phiếu `change` để người duyệt; Reject trả file lại và mở lượt làm lại. Developer không bao giờ chờ phiếu này. Chi tiết ở [harness-loop.md](harness-loop.md).
-- Chế độ approval như omp (`/settings approval yolo|exec|always-ask`, mặc định `yolo`; `exec` là tên mới của `write`, `settings.json` cũ vẫn đọc được): tool của developer chờ người duyệt trước khi chạy (phiếu `tool`, duyệt một lần, duyệt cả chat hoặc từ chối kèm lời cho model). Chi tiết ở [agents.md](agents.md) và [auth-and-settings.md](auth-and-settings.md).
-- Lái như omp: tin người gõ khi developer đang làm là `steer` (đi vào lượt đang chạy) hoặc `follow_up` (lượt kế tiếp); tin `delivered` báo agent đã đọc, lấy từ `user_message_uuids` của SDK, nếu frame không có danh sách thì dự phòng bằng frame `assistant` kế tiếp của agent chính. Tin chưa tới agent rút lại được, và Stop trả chúng về ô soạn. Chi tiết ở [agents.md](agents.md).
-- `/retro` thay báo cáo lái cũ: gom cái hay sai lặp lại qua mọi change của developer và mọi feature, mỗi chỗ một luật hay một check đề xuất; `/retro apply <n>` cho developer đưa đề xuất vào file. Chi tiết ở [harness-loop.md](harness-loop.md).
-- `/stats` đếm cả change của developer ở chat cạnh các feature: số change, đã duyệt, tự qua, bị trả lại, check đỏ nhiều nhất, tiền mỗi change qua được, theo tuần. Chi tiết ở [harness-loop.md](harness-loop.md).
-- Bốn thay đổi cố ý (2026-11-24):
-  - lệnh shell của developer ở chat được giữ trong change (`repo/shadow.ts`, `BrainRequest.watch_shell`, `HarnessTool.shell`), nên Reject trả cả file mà `Bash` hay terminal của editor đổi. Xem [harness-loop.md](harness-loop.md) và [agents.md](agents.md);
-  - hàng đợi follow-up là của server (`chat/queue.ts`): một thẻ cho mỗi lượt kết thúc `done`, mọi tab thấy cùng hàng đợi, dừng khi lượt `stopped`/`failed` và sau khi khởi động lại. Xem [lobby-and-gates.md](lobby-and-gates.md) và [web-ui.md](web-ui.md);
-  - tin chỉ có ảnh gửi được: route nhận khi có chữ hoặc ảnh, lobby bỏ qua router, model không nhận khối text rỗng, tiêu đề chat là `N image(s)` (cả app chat, xem [chat-apps.md](chat-apps.md));
-  - thông báo của hệ điều hành: chuông có nút "Desktop alerts" (mặc định tắt) báo phiếu mới và lượt xong hay lỗi khi trang không được nhìn (`web/src/alerts.ts`). Xem [web-ui.md](web-ui.md).
-- `repo.fingerprint` và `repo.mapOf` là async (`execFile` và `fs/promises`): git chạy lâu không chặn event loop.
-- Ctrl+C / SIGTERM: đóng server và mọi kết nối, chờ `app.stop()` tối đa 5 giây rồi `process.exit(0)`, để SDK kill các process `claude` con.
-- Mọi chỗ sắp xếp đường dẫn dùng `comparePaths` (không phân biệt hoa thường trên win32, như Windows), để thứ tự danh sách và prompt không lệch giữa các máy.
-- Từ chối bí mật: hai luật trong `ui/commands/table.ts`, cả hai do `Commands.run` hỏi. `secretRefusal(said, via)` dùng cho mọi đường vào (VS Code, Telegram, Discord): chặn `sk-ant-`, `hooks.slack.com/`, `GOCSPX-` và `/inbox gmail` (client secret Google), `/login`, `/code` và `/<app> token`; lệnh có thật không phải app chat (`/search token`, `/learn token`) vẫn chạy, `/<từ lạ> token` vẫn bị chặn. `appBarred(cmd, apps)` chỉ cho chat của Telegram và Discord: `/logout` và `/<app>` (lệnh riêng của các app) bị từ chối ở đó, không phải khi gõ ở web hay VS Code. Web UI không qua `secretRefusal`: bí mật vào harness bằng web là chủ ý (nơi gõ `/login api`, token bot, URL Slack, client secret Google). Xem [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
-- Câu trả lời dài của Telegram cắt qua `pieces` chung với Discord: không bao giờ cắt giữa một cặp surrogate (emoji).
-- Diff trang của QA trong browser giữ các dòng nội dung bắt đầu bằng `--` hay `++` (bản đầu lọc mất chúng; luxebots dựng dòng từ `getOpcodes`).
-- `checks.toml` thiếu trường thì báo bằng lời, nêu tên trường và file, thay vì `'run'` của KeyError.
-- `effort` từ body web được chuẩn hoá ngay ở rìa (`/api/lobby`, endpoint editor): giá trị không có thật thành `null` (router quyết), như "auto".
-- Dòng chặn chi phí ghi `limit 10.00`.
-- Routine một loại duy nhất theo thứ tự `memory > cleanup > report > news` ở mọi chỗ (lobby, `reports/routines.ts`, `/routine`).
-- Dòng tool của VS Code và app chat in khi tool xong, dạng đầu khối của web (`[+] Read a.ts - 58 lines - 0.4s`); agent của feature in `[/] role fid` và `[+] role fid - …`.
-- Prompt của tech-lead nêu role coder bằng tên thường (`ai-engineer, software-engineer, ui-engineer`).
-- Trạng thái Discord ghi "To reach it: Add the bot …" kèm link mời.
-- `ClaudeBrain`: chỉ lỗi của luồng SDK mới thành `BrainError` (thử lại được); lỗi ghi `Ledger` hay lỗi callback trace sau khi lượt chạy đã xong không bị bọc, nên lượt đã trả tiền không bị chạy lại.
-- `ClaudeAuth.loggedIn()` nhớ câu trả lời 30 giây, và một lần hỏi bắt đầu trước khi đổi credential không được lưu câu trả lời cũ (bộ đếm thế hệ).
-- Tiêu chí dạng chuỗi trong log cũ bị bỏ qua ở phiếu spec và hồ sơ feature.
-- `tools` của request editor không phải mảng thì coi như không có tool, không ném lỗi.
-- `/help` và bảng lệnh của web (`GET /api/commands`) cùng dựng từ một bảng `COMMANDS` trong `ui/commands/table.ts`: mỗi dòng `/lệnh <đối số> (mô tả)`, một app chat mới tự có một dòng `chat from <nhãn>`. Chữ và thứ tự khác `HELP` viết tay của bản đầu.
-- Lệnh không có trong app (build không có phần đó: `/inbox`, `/routine`) trả một câu chung `<lệnh> is not available in this app` (bản đầu: "the inbox is…", rồi "… on a company server yet", cả ở app của chat terminal).
-- Câu "Fetch now" sau `/inbox mock` và sau một `/inbox login …` đã đăng nhập phụ thuộc nơi gõ: web có nút nên chỉ "Fetch now in Settings › Connections.", VS Code và các app chat chỉ có lệnh nên "Fetch now with /inbox."; cách dùng và lỗi không có câu ấy.
-- Codex: tham số mà engine không có (tool, subagent, `after_edits`, `max_calls`, ngân sách, sandbox, `cache_ttl`, `steers`, hook) được nêu cuối prompt bằng "(Unavailable on this engine: …)" (bản đầu chỉ nêu tool); effort không hợp lệ thì bỏ cờ `model_reasoning_effort` (bản đầu luôn truyền cờ đó).
-- Ghi chú chạy tiếp sau restart (`picking up after a restart: …`) gọi việc là `staging` hoặc `deploy` thay vì tên class.
-- Body request của web không phải JSON hợp lệ hoặc không phải object thì trả 400 kèm lý do ("the body is not valid JSON", "the body must be a JSON object"); `/api/lobby` không có `text` kiểu chuỗi cũng 400.
-- Update Telegram hỏng đặt `event: <lý do>` vào `error` trong trạng thái của bot (bản đầu không ghi lại) và bot vẫn chạy tiếp.
-- Routine báo cáo giữ lý do khi git không cho kết quả: `(git is not installed)`, `(git: fatal: not a git repository…)`, `(git did not run: …)`; một bộ chạy git duy nhất (`repo.gitRun`), `repo.git` chỉ trả `Buffer | null`.
-- Một quy tắc làm tròn trong `src/`: mọi số tiền và số hiển thị qua `fixed` (hoà về chẵn, như f-string của Python), kể cả `cost_usd` của inbox lưu bằng `fixed(total, 4)`. Chi phí trong danh sách routine trước đây dùng `toFixed` (hoà lên, `$0.063`); nay `$0.062`. Ngoại lệ: web vẫn định dạng bằng `toFixed` của JS (chỉ để hiển thị; web không import được `std/compat.ts`, và chi phí tính từ giá token hầu như không rơi đúng vào hoà nhị phân ở 3 chữ số).
-- Một giá trị không phải thành viên của enum (`Gate`, `Role`, `EventKind`, `Verify`, `BugKind`) được nêu như Python: `'x' is not a valid Gate`, giá trị thiếu hay `null` là `None` (một hàm `member` ở `core/domain.ts`; trước đây hai hàm, và `gate` thiếu hiện `undefined`).
-- Tên feature qua một hàm `title(f)` (`orchestrator/state.ts`): tiêu đề của spec (cũng gộp trên một dòng và cắt ở 80 ký tự, 79 cộng `…`, cùng luật với yêu cầu), không có thì yêu cầu gộp trên một dòng (quá 80 ký tự thì cắt còn 79 và `…`), yêu cầu rỗng thì id của feature. Dùng ở pane Work (Waiting for you), báo cáo routine, tên feature trong bộ nhớ (nguyên văn `title(f)`) và hồ sơ feature.
-- `Unsupported` (Codex không có CLI, request cần tool ghi, `WithCodex` không có Codex) là một lớp lỗi riêng, không phải `BrainError`: `runAgent` dừng ngay, không thử lại (trước đây coi như lỗi thử lại được).
-- Trả lời phiếu cổng có `gate` sai trong key thì trả 409 `nothing waits at <key> in <kênh>` (không còn route `decide` với body `gate`; trước đây 500).
-- Một plan do người sửa thiếu khoá thì lỗi là `invalid plan: missing <khoá>` (trước đây `invalid plan: 'role'`).
-- `inbox.json` hay `routines.json` hỏng (JSON sai) thì lỗi nêu tên file (`<file>: <lý do>`) qua `readJson`.
-- `inbox_read` với số thư là JSON `null` trả `error: no mail #: the numbers are in the /inbox list` (trước đây `#None`).
-- `/api/scorecard`: `cache` là `null` khi chưa có số (trước đây `{}`).
-- Ảnh trong request editor hay tin Discord có loại khác `jpeg/png/gif/webp` bị bỏ qua (trước đây cứ gửi đi).
-- `Roster.copyTemplate` chỉ nhận tên có thật trong `Role`: tên rỗng, `developer` hay thư mục lạ bị từ chối với danh sách template.
-- Chờ giữa các lần thử lại và chờ quota (`sleep`) là option của `Orchestrator`/`AgentRunner`; chỉ test truyền, chạy thật dùng `sleep` thật, chữ và độ trễ không đổi.
-- `proc.stop` trên POSIX gửi SIGTERM cho cả nhóm tiến trình rồi SIGKILL sau một quãng chờ (`STOP_GRACE_MS`), để một check bỏ qua SIGTERM không giữ `stop` mãi.
-- Một mẫu `change_gate.paths` sai bị từ chối ngay lúc đọc `checks.toml` (nêu mẫu và file).
-- Lỗi của agent (`AgentError`) mang tên chính agent đó: `developer:`, `<tên phòng ban>:`, `inbox:`.
-- Một TTL cache do người sửa tay trong file settings mà không phải `5m` hay `1h` thì coi như chưa đặt (mặc định).
-- Hết giờ chờ đăng nhập báo `not signed in to Microsoft: no answer from the browser in time` (Google: `not signed in to Google: …`); redirect có state mà không có code và không có mô tả lỗi vẫn giữ câu cũ. Lý do một lần đăng nhập bị từ chối là `error_description`, không có thì `error` (Google chỉ gửi `error=access_denied`).
-- `LUXEBOTS_EDITOR_TOOLS` mang giá trị không phải `mcp`, `wrap`, `native` thì dừng lúc khởi động với lỗi cách dùng; giá trị rỗng coi như chưa đặt (mặc định `mcp`). Dòng `repo …` lúc khởi động in đường dẫn thật, cái khoá project được lưu theo.
-- Slack hai chiều (2026-11-23): ngoài webhook một chiều (`integrations/slack.ts`), luxebots có một bot Slack nhắn riêng (DM) như Telegram và Discord, dựng trên `ChatBridge`: `src/integrations/slack_bot.ts` (Web API, Socket Mode) và `src/ui/chat_apps/slack_chat.ts`. Khác hai app kia: hai token (`xapp-` cho Socket Mode, `xoxb-` cho bot, cùng nằm trong trường `token` của `slack.json`), lệnh `/` đi qua lệnh Slack `/lux` (Slack giữ tin bắt đầu bằng `/`), cài từ `docs/slack-app-manifest.json`; `secretRefusal` chặn thêm chữ có `xoxb-`, `xoxp-`, `xapp-` ở mọi đường vào trừ web. Webhook một chiều (`/inbox slack`, `slack` của routine) giữ nguyên. Chi tiết ở [chat-apps.md](chat-apps.md).
-- Giao diện web (2026-11-23): chi tiết ở [web-ui.md](web-ui.md), [agents.md](agents.md) và [office.md](office.md).
-  - Khi agent đang làm, Enter lái tin vào lượt đang chạy (như omp), còn Ctrl/Cmd+Enter hay Ctrl+Q xếp follow-up cho sau lượt.
-  - Stop của web: `POST /api/lobby/stop` gọi `Lobby.stop(chat)`; Esc trong composer hoặc nút tròn dừng lượt.
-  - Ảnh trong web: `POST /api/lobby` nhận `images` (tối đa 4, mỗi ảnh tối đa 5 MB, png, jpeg, gif, webp; 400 và 413 khi sai; không kèm lệnh `/`; không bao giờ được lái).
-  - `@` file: `GET /api/files?q=` (`searchFiles` trong `repo/repo.ts`, tối đa 30 đường dẫn) cho ô nhập của composer.
-  - Tin kênh `turn` (`{type: "turn", channel, running, ended?}`): sống, `Lines` bỏ qua nên không vào log; `GET /api/chats` có thêm `running` cho mỗi chat. Tin `delivered`, tin `decision` và `ask` của một lệnh gọi tool cũng sống, không vào log.
-  - Mọi `trace` mang `at` (giây unix lúc kênh đẩy tin), để transcript tính thời gian của một khối tool; `result` có thêm `context_window` (chỉ Claude) cho vòng ngữ cảnh ở dòng trạng thái.
-  - Theme tối là mặc định (theme sáng chỉ khi người dùng đã chọn `light`).
-  - Cảnh thành phố trên sân thượng thay cho khu vườn của văn phòng 3D.
-  - Web vẽ khối kiểu TUI của omp (khung ASCII, mỗi lệnh gọi tool một khối, khối Task cho subagent, suy nghĩ gập) thay cho một dòng gập các bước của lượt; chi tiết ở [web-ui.md](web-ui.md).
-  - Kết quả tool lưu dài hơn (40 dòng hay 8 KB, kèm `total_lines`, `clip`, số liệu của Read, Grep, web, subagent, diff gọn, suy nghĩ) để khối vẽ đủ; chat app vẫn 400 ký tự và không thấy suy nghĩ ([agents.md](agents.md)).
-  - Lệnh kiểm báo tiến độ sống: tin `job` và `GET /api/jobs`, bộ đọc CLI dựng sẵn `src/repo/widgets.ts` ([harness-loop.md](harness-loop.md)); web có bảng job và bảng Agents trong pane Work.
-  - Web là các pane người dùng tự xếp (Chats, Chat, Work, Changes, Preview, Office), kéo thả được, lưu trong `localStorage["panes"]`; mặc định Chats | Chat | cột phải (Work, và dưới nó Changes, Preview, Office thành tab) ([web-ui.md](web-ui.md)).
-  - Picker repo của bản cá nhân có mục "Open a folder…" để gõ đường dẫn đầy đủ của một thư mục bất kỳ ([auth-and-settings.md](auth-and-settings.md)).
-  - Chat terminal (`luxebots chat`) là client của HTTP API, không là `Humans` ([tui.md](tui.md)); nó chọn project bằng header `x-luxebots-repo` ([auth-and-settings.md](auth-and-settings.md)).
-  - **Một app cho mỗi home** (2026-11-24): process đang chạy app ghi `<home>/server.json`; lệnh mặc định `luxebots` và `luxebots serve` **từ chối khởi động** cạnh một bản ghi còn sống và nói ai giữ (server hay chat terminal, pid, cổng). Đây là thay đổi hành vi so với trước, khi hai server trên một home chạy được và routine, digest gửi hai lần. Process nghe, ghi bản ghi rồi mới `app.start()`; `App.stop()` huỷ và chờ các lượt chat và lượt chạy feature mà request đã khởi (`Background.stop`), nên chat tự dựng app không để lại gì chạy khi thoát. Chi tiết ở [tui.md](tui.md).
-  - Hai route cho pane Changes: `GET /api/changes` và `GET /api/changes/diff` ([harness-loop.md](harness-loop.md)).
-- Thay đổi của developer (2026-11-23) ([harness-loop.md](harness-loop.md), [vscode.md](vscode.md)):
-  - File do tool của VS Code ghi cũng được giữ cho Reject (`HarnessTool.writes`), cả cho coder của feature.
-  - Lệnh kiểm của lobby không chạy khi thay đổi đang mở của chat sửa `checks.toml`, như cổng change của feature.
-  - `checks.toml` không đọc được thì chat được báo `checks not run: <lỗi>`.
-- Nhạc trưởng (2026-12-03, [orchestrator.md](orchestrator.md) "Nhạc trưởng"): mọi việc ghi file của một project (task coder của feature, developer của mọi chat) dùng chung một cây và thôi giẫm lên nhau. Hành vi mới:
-  - lần ghi bằng tool file vào file mà thay đổi chưa duyệt của việc khác đang giữ bị từ chối, kể cả ở chat của chủ; `before_write` trả lý do (`string | null`);
-  - task của plan chờ khi file nó khai đang bị giữ, hay gắn chặt (co-change trong git) với file của một việc đang chạy lượt;
-  - lệnh kiểm đỏ trong lúc việc khác có phần sửa dở thì không tính và chạy lại khi việc đó dừng (tối đa 10 phút).
-- Web và guest (2026-12-03, [agents.md](agents.md) "Web", [chat-apps.md](chat-apps.md) "Kênh của server"):
-  - developer của chat có `WebSearch` và `WebFetch` (trước đó chỉ routine news có web); server công ty chặn `WebFetch`, vì trang được tải từ server;
-  - guest của server Discord chỉ có `WebSearch`, và chỉ đọc trong repo (`BrainRequest.read_root`, hook PreToolUse; trước đó lượt guest đọc được mọi file trên máy, kể cả `.luxebots/`);
-  - app chat (Telegram, Discord, Slack) không còn làm mất chữ model viết trong lúc một tin trọn đang được gửi (`ChatBridge.flush`).
-- Rà bảo mật và injection (2026-12-03): mười sáu lỗ được vá cùng lúc, theo một nguyên tắc: chữ của người lạ (một trang web, một repo chưa đọc, một người không phải chủ) không tự làm cho thứ gì chạy hay được giữ lại.
-  - **Ai ngồi ghế nào** ([chat-apps.md](chat-apps.md) "Chủ bot và thành viên"): mỗi app chat có một tài khoản là của chủ (`/<app> owner <id>`); người được Allow khác là member ở cả DM lẫn kênh làm việc. Member: lệnh chạy và lệnh kiểm chờ chủ (mode ít nhất `exec`), chỉ đọc trong repo, không ghi memory hay ghi chú, không gõ lệnh `/`, không bấm phiếu. Guest: thêm model rẻ nhất, 20 lượt gọi và $0,50 mỗi lượt, giới hạn số câu, không nạp gì của repo. Mỗi ghế có session riêng trong một chat (`AgentOptions.seat`).
-  - **Tin repo** ([harness-loop.md](harness-loop.md) "Tin repo"): repo chưa `/trust on` thì không nạp `CLAUDE.md`, `.claude/`, skill; `checks.toml` không khai gì (không lệnh kiểm, không flow riêng, không tự qua); lệnh chạy chờ chủ; Codex từ chối chạy. `checks.toml` được ghim theo hash: bản bị sửa mà chưa ai duyệt thì không tính.
-  - **Chat đã đọc web** ([agents.md](agents.md) "Web"): từ lần gọi `WebSearch` hay `WebFetch` đầu tiên, lệnh chạy, `remember`, `forget`, `save_skill` của chat đó chờ người dù mode là `yolo`; ghi chú auto memory bị từ chối; `WebFetch` chỉ tự mở địa chỉ chủ đã gõ hoặc một lần tìm đã trả về. Địa chỉ của chính máy này hay mạng nội bộ thì không bao giờ mở.
-  - **Lệnh kiểm** ([harness-loop.md](harness-loop.md)): khi lệnh chạy phải hỏi thì lệnh kiểm cuối lượt cũng hỏi (phiếu `Allow checks?`), vì chúng chạy đúng thứ lượt vừa viết.
-  - **`save_skill`** đi qua thay đổi của chat như mọi lần ghi file (Reject thì lấy lại) và qua mode duyệt.
-  - **Memory:** mỗi dòng brief và mỗi fact nằm trên một dòng (`oneLine`), nên một fact không mở được đoạn văn mới trông như chỉ dẫn; lời của member và guest không được tính là lời chủ khi một fact trích `said`.
-  - **Hiển thị:** chat terminal bỏ ký tự điều khiển của mọi chữ từ server; chữ của model không giả được dòng tool (`[+]` đầu dòng thành `(+)`); link ở web UI hiện host thật, link ở app chat thành `chữ (địa chỉ)`.
-  - **Máy:** bản cá nhân chỉ nhận `Host` là chính máy này (chặn DNS rebinding); thư mục home chỉ chủ mở được.
-  - Lỗ tìm thêm trong lúc sửa: tool file từng ghi được ra ngoài repo mà không vào thay đổi nào (ví dụ thư mục Startup); nay bị rào (xem "Bất biến").
-  - Sau khi gộp git hosting (worktree theo feature, cùng ngày): worktree nằm trong home (`<project>/worktrees/<fid>`), rào tool file mở đúng thư mục đó cho agent của feature (cwd nằm trong home thì chỉ cwd được mở); `checks.toml` của worktree là của nhánh remote nên phải trùng bản chủ đã đọc hoặc đã Approve mới được chạy (`Trust.covers`); `<home>/git.json` (token GitLab/GitHub) nằm sau cùng các rào của home.
+- The inbox's Microsoft sign-in runs in the system browser: auth code + PKCE back to `http://localhost:<port>`, received by a temporary `node:http` server (no device code, so as to fit an app registration with the redirect `http://localhost`). Details in [inbox.md](inbox.md).
+- The inbox reads both Outlook and Gmail (2026-11-24): several mailboxes in one inbox (`outlook`, `gmail`, `mock`; `inbox.json` has `mailboxes`), the Google sign-in uses the same `OAuth` frame (redirect `http://127.0.0.1:<port>`, needs a client secret), tokens `outlook.token` and `gmail.token`. `/inbox outlook <client-id> <tenant-id>` replaces `/inbox setup`; added `/inbox gmail`, `/inbox login [outlook|gmail]`, `/inbox remove`; `GET /api/inbox` returns `mailboxes` in place of `source` and `owner`.
+- A failing mailbox does not stop the other one: a note `inbox: could not fetch <Label>: <reason>` once per reason, and an error line in the list, in `/inbox` and in the summary, while the summary still comes out on time.
+- The Google client secret enters only through the web (Settings › Connections): `secretRefusal` refuses `/inbox gmail …` and `GOCSPX-` in VS Code, Telegram, Discord and Slack.
+- `Orchestrator.restart()` stops (aborts and waits for) the running agents of the feature before it deletes (the `/delete` command keeps its name).
+- `Orchestrator.handle` runs `step` on a copy before it writes the event to the log. An event that `step` refuses (for example a plan of the wrong shape) does not enter the log, so a feature is not left stuck and unable to replay.
+- `Feature.replay` catches the errors of `step`: a log that cannot be replayed halts exactly that feature (`its event log cannot be replayed: …`), and does not break `features()` of the whole project.
+- The gated flow can be switched on and off with `/settings flows on|off` (kept in `settings.json`, read directly, no restart needed) and is **off by default** (for the time being, to focus on the developer agent in the lobby). The flow's code and tests stay as they are; when it is off, every way in is closed and an old feature is frozen and hidden (its log remains, and it runs on when it is switched back on). Details in [auth-and-settings.md](auth-and-settings.md), [lobby-and-gates.md](lobby-and-gates.md), [orchestrator.md](orchestrator.md).
+- One kind of slip, one way to answer (2026-11-23): a feature's gate, the `change` of a chat's developer and a `tool` waiting for approval are all slips (`slip`; on the wire an `ask` message, of type `SlipMsg`) with a `kind` (`gate`/`change`/`tool`) and a `key` that always begins with the kind; the web, `/approve`, `/reject`, the buttons of the chat apps and VS Code's picker all go through one funnel (`ui/slips.ts`: `GET /api/slips`, `POST /api/slips/answer`), and whoever answers first wins. Details in [lobby-and-gates.md](lobby-and-gates.md).
+- A chat's developer has its changes approved (`changes.ts`): the files it writes are gathered into one change, the repo's checks run, and if it qualifies (`flow.selfPass`, the same rule as a feature's change gate) it passes by itself, otherwise it becomes a `change` slip for a human to approve; Reject puts the files back and opens a turn to redo the work. The developer never waits for this slip. Details in [harness-loop.md](harness-loop.md).
+- An approval mode like omp's (`/settings approval yolo|exec|always-ask`, default `yolo`; `exec` is the new name of `write`, an old `settings.json` still reads): the developer's tool waits for a human to approve before it runs (a `tool` slip, approve once, approve for the whole chat, or refuse with a note for the model). Details in [agents.md](agents.md) and [auth-and-settings.md](auth-and-settings.md).
+- Steering like omp's: a message a human types while the developer works is a `steer` (goes into the running turn) or a `follow_up` (the next turn); a `delivered` message says the agent has read it, taken from the SDK's `user_message_uuids`, and if the frame has no such list, the next `assistant` frame of the main agent is the fallback. A message that has not reached the agent can be taken back, and Stop returns them to the composer. Details in [agents.md](agents.md).
+- `/retro` replaces the old steering report: it gathers what keeps going wrong across every change of the developer and every feature, with one rule or one proposed check for each place; `/retro apply <n>` has the developer put the proposal into a file. Details in [harness-loop.md](harness-loop.md).
+- `/stats` counts the chat developer's changes alongside the features: the number of changes, approved, passed by themselves, sent back, the check that was red most often, the money per change that passed, by week. Details in [harness-loop.md](harness-loop.md).
+- Four deliberate changes (2026-11-24):
+  - the shell commands of a chat's developer are kept in the change (`repo/shadow.ts`, `BrainRequest.watch_shell`, `HarnessTool.shell`), so Reject puts back the files that `Bash` or the editor's terminal changed too. See [harness-loop.md](harness-loop.md) and [agents.md](agents.md);
+  - the follow-up queue belongs to the server (`chat/queue.ts`): one card for each turn that ends `done`, every tab sees the same queue, it stops when a turn is `stopped`/`failed` and after a restart. See [lobby-and-gates.md](lobby-and-gates.md) and [web-ui.md](web-ui.md);
+  - a message with only an image can be sent: the route accepts it when there is text or an image, the lobby skips the router, the model does not receive an empty text block, and the chat title is `N image(s)` (in the chat apps too, see [chat-apps.md](chat-apps.md));
+  - operating system notifications: the bell has a "Desktop alerts" button (off by default) that reports a new slip and a turn that ended or failed when the page is not being looked at (`web/src/alerts.ts`). See [web-ui.md](web-ui.md).
+- `repo.fingerprint` and `repo.mapOf` are async (`execFile` and `fs/promises`): a long-running git does not block the event loop.
+- Ctrl+C / SIGTERM: closes the server and every connection, waits for `app.stop()` for at most 5 seconds and then `process.exit(0)`, so that the SDK kills the child `claude` processes.
+- Every place that sorts paths uses `comparePaths` (case-insensitive on win32, like Windows), so that the order of lists and prompts does not differ between machines.
+- Refusing secrets: two rules in `ui/commands/table.ts`, both asked by `Commands.run`. `secretRefusal(said, via)` is for every way in (VS Code, Telegram, Discord): it blocks `sk-ant-`, `hooks.slack.com/`, `GOCSPX-` and `/inbox gmail` (the Google client secret), `/login`, `/code` and `/<app> token`; a real command that is not a chat app (`/search token`, `/learn token`) still runs, `/<unknown word> token` is still blocked. `appBarred(cmd, apps)` applies only to Telegram and Discord chats: `/logout` and `/<app>` (the apps' own command) are refused there, not when typed in the web or VS Code. The web UI does not go through `secretRefusal`: putting a secret into the harness through the web is intended (where `/login api`, the bot token, the Slack URL and the Google client secret are typed). See [chat-apps.md](chat-apps.md), [vscode.md](vscode.md).
+- A long Telegram answer is cut by `pieces`, shared with Discord: it never cuts in the middle of a surrogate pair (an emoji).
+- QA's page diff in the browser keeps the content lines that begin with `--` or `++` (the first version filtered them out; luxebots builds the lines from `getOpcodes`).
+- A `checks.toml` with a missing field reports it in words, naming the field and the file, instead of KeyError's `'run'`.
+- `effort` from the web body is normalised right at the edge (`/api/lobby`, the editor endpoint): a value that does not exist becomes `null` (the router decides), like "auto".
+- The cost-limit line reads `limit 10.00`.
+- A routine has exactly one kind, in the order `memory > cleanup > report > news` everywhere (lobby, `reports/routines.ts`, `/routine`).
+- The tool line of VS Code and of the chat apps is printed when the tool finishes, in the form of the web block's head (`[+] Read a.ts - 58 lines - 0.4s`); a feature's agent prints `[/] role fid` and `[+] role fid - …`.
+- The tech-lead's prompt names the coder roles in lower case (`ai-engineer, software-engineer, ui-engineer`).
+- The Discord status says "To reach it: Add the bot …" with the invite link.
+- `ClaudeBrain`: only an error of the SDK stream becomes `BrainError` (retryable); an error when writing the `Ledger`, or an error of the trace callback after the run has finished, is not wrapped, so a run that has already been paid for is not run again.
+- `ClaudeAuth.loggedIn()` remembers the answer for 30 seconds, and a query that began before the credential changed does not store the old answer (a generation counter).
+- A criterion in string form in an old log is ignored in the spec slip and the feature record.
+- The `tools` of an editor request that is not an array counts as no tools, and no error is thrown.
+- `/help` and the web's command table (`GET /api/commands`) are both built from one `COMMANDS` table in `ui/commands/table.ts`: each line `/command <argument> (description)`, and a new chat app gets a line `chat from <label>` by itself. The text and the order differ from the hand-written `HELP` of the first version.
+- A command that is not in the app (a build without that part: `/inbox`, `/routine`) answers with one common sentence `<command> is not available in this app` (the first version: "the inbox is…", then "… on a company server yet", also in the terminal chat's app).
+- The "Fetch now" sentence after `/inbox mock` and after an already signed-in `/inbox login …` depends on where it is typed: the web has a button, so only "Fetch now in Settings › Connections.", VS Code and the chat apps have only commands, so "Fetch now with /inbox."; usage and errors do not have that sentence.
+- Codex: a parameter that the engine does not have (tools, subagent, `after_edits`, `max_calls`, budget, sandbox, `cache_ttl`, `steers`, hooks) is named at the end of the prompt with "(Unavailable on this engine: …)" (the first version named only tools); an invalid effort drops the `model_reasoning_effort` flag (the first version always passed that flag).
+- The note about picking up after a restart (`picking up after a restart: …`) calls the job `staging` or `deploy` instead of the class name.
+- A web request body that is not valid JSON, or not an object, gets 400 with the reason ("the body is not valid JSON", "the body must be a JSON object"); `/api/lobby` without a string `text` is also 400.
+- A broken Telegram update puts `event: <reason>` into `error` in the bot's status (the first version did not record it) and the bot keeps running.
+- The report routine keeps the reason when git gives no result: `(git is not installed)`, `(git: fatal: not a git repository…)`, `(git did not run: …)`; there is a single git runner (`repo.gitRun`), and `repo.git` returns only `Buffer | null`.
+- One rounding rule in `src/`: every amount of money and every displayed number goes through `fixed` (half to even, like Python's f-string), including the inbox's `cost_usd`, stored with `fixed(total, 4)`. The cost in the routine list used to use `toFixed` (half up, `$0.063`); now it is `$0.062`. Exception: the web still formats with JS `toFixed` (for display only; the web cannot import `std/compat.ts`, and a cost computed from token prices hardly ever lands exactly on a binary tie at 3 digits).
+- A value that is not a member of an enum (`Gate`, `Role`, `EventKind`, `Verify`, `BugKind`) is named as in Python: `'x' is not a valid Gate`, and a missing or `null` value is `None` (one `member` function in `core/domain.ts`; before, two functions, and a missing `gate` showed `undefined`).
+- A feature's name goes through one function `title(f)` (`orchestrator/state.ts`): the title of the spec (also merged onto one line and cut at 80 characters, 79 plus `…`, the same rule as the request), and if there is none, the request merged onto one line (over 80 characters it is cut to 79 and `…`), and if the request is empty, the feature's id. It is used in the Work pane (Waiting for you), the routine report, the feature's name in memory (the verbatim `title(f)`) and the feature record.
+- `Unsupported` (Codex has no CLI, the request needs a write tool, `WithCodex` has no Codex) is an error class of its own, not a `BrainError`: `runAgent` stops at once and does not retry (before, it counted as a retryable error).
+- An answer to a gate slip with a wrong `gate` in the key gets 409 `nothing waits at <key> in <channel>` (the `decide` route with a `gate` body is gone; before, 500).
+- A plan edited by a human that lacks a key gives the error `invalid plan: missing <key>` (before, `invalid plan: 'role'`).
+- A broken `inbox.json` or `routines.json` (bad JSON) gives an error that names the file (`<file>: <reason>`) through `readJson`.
+- `inbox_read` with a mail number that is JSON `null` returns `error: no mail #: the numbers are in the /inbox list` (before, `#None`).
+- `/api/scorecard`: `cache` is `null` when there is no number yet (before, `{}`).
+- An image in an editor request or a Discord message whose type is other than `jpeg/png/gif/webp` is skipped (before, it was sent anyway).
+- `Roster.copyTemplate` accepts only a name that really is in `Role`: an empty name, `developer` or an unknown folder is refused with the list of templates.
+- The wait between retries and the quota wait (`sleep`) is an option of `Orchestrator`/`AgentRunner`; only tests pass it, a real run uses the real `sleep`, and the text and the delay do not change.
+- `proc.stop` on POSIX sends SIGTERM to the whole process group and then SIGKILL after a wait (`STOP_GRACE_MS`), so that a check that ignores SIGTERM does not hold `stop` forever.
+- A wrong `change_gate.paths` pattern is refused at once when `checks.toml` is read (naming the pattern and the file).
+- An agent's error (`AgentError`) carries the name of that very agent: `developer:`, `<department name>:`, `inbox:`.
+- A cache TTL that a human edited by hand in the settings file and that is not `5m` or `1h` counts as not set (the default).
+- A sign-in wait that times out reports `not signed in to Microsoft: no answer from the browser in time` (Google: `not signed in to Google: …`); a redirect with a state but with no code and no error description keeps the old sentence. The reason a sign-in was refused is `error_description`, or `error` if there is none (Google sends only `error=access_denied`).
+- `LUXEBOTS_EDITOR_TOOLS` with a value that is not `mcp`, `wrap`, `native` stops at start-up with a usage error; an empty value counts as not set (default `mcp`). The `repo …` line at start-up prints the real path, the one the project's key is stored under.
+- Two-way Slack (2026-11-23): besides the one-way webhook (`integrations/slack.ts`), luxebots has a Slack bot that takes direct messages (DM) like Telegram and Discord, built on `ChatBridge`: `src/integrations/slack_bot.ts` (Web API, Socket Mode) and `src/ui/chat_apps/slack_chat.ts`. Unlike the other two apps: two tokens (`xapp-` for Socket Mode, `xoxb-` for the bot, both in the `token` field of `slack.json`), a `/` command goes through the Slack command `/lux` (Slack keeps a message that begins with `/`), installed from `docs/slack-app-manifest.json`; `secretRefusal` also blocks text that has `xoxb-`, `xoxp-`, `xapp-` on every way in except the web. The one-way webhook (`/inbox slack`, a routine's `slack`) stays as it is. Details in [chat-apps.md](chat-apps.md).
+- The web interface (2026-11-23): details in [web-ui.md](web-ui.md), [agents.md](agents.md) and [office.md](office.md).
+  - While the agent works, Enter steers the message into the running turn (like omp), and Ctrl/Cmd+Enter or Ctrl+Q queues a follow-up for after the turn.
+  - Stop in the web: `POST /api/lobby/stop` calls `Lobby.stop(chat)`; Esc in the composer or the round button stops the turn.
+  - Images in the web: `POST /api/lobby` accepts `images` (at most 4, each at most 5 MB, png, jpeg, gif, webp; 400 and 413 when wrong; not together with a `/` command; never steered).
+  - `@` file: `GET /api/files?q=` (`searchFiles` in `repo/repo.ts`, at most 30 paths) for the composer's input box.
+  - The `turn` channel message (`{type: "turn", channel, running, ended?}`): live, `Lines` skips it so it does not enter the log; `GET /api/chats` has an extra `running` for each chat. The `delivered` message, the `decision` message and the `ask` of a tool call are also live and do not enter the log.
+  - Every `trace` carries `at` (the unix second when the channel pushed the message), so that the transcript can time a tool block; `result` has an extra `context_window` (Claude only) for the context ring in the status line.
+  - The dark theme is the default (the light theme only when the user has chosen `light`).
+  - The rooftop city scene replaces the garden of the 3D office.
+  - The web draws omp's TUI-style blocks (ASCII frame, one block per tool call, a Task block for a subagent, folded thinking) in place of one folded line for the steps of a turn; details in [web-ui.md](web-ui.md).
+  - A tool result is stored longer (40 lines or 8 KB, with `total_lines`, `clip`, the figures of Read, Grep, web, subagent, a compact diff, thinking) so that the block can be drawn in full; the chat apps still take 400 characters and do not see thinking ([agents.md](agents.md)).
+  - Checks report live progress: the `job` message and `GET /api/jobs`, the prebuilt CLI readers in `src/repo/widgets.ts` ([harness-loop.md](harness-loop.md)); the web has a jobs table and an Agents table in the Work pane.
+  - The web is panes that the user arranges (Chats, Chat, Work, Changes, Preview, Office), with drag and drop, saved in `localStorage["panes"]`; by default Chats | Chat | a right column (Work, and under it Changes, Preview, Office as tabs) ([web-ui.md](web-ui.md)).
+  - The repo picker of the personal install has an "Open a folder…" entry for typing the full path of any folder ([auth-and-settings.md](auth-and-settings.md)).
+  - The terminal chat (`luxebots chat`) is a client of the HTTP API, not a `Humans` ([tui.md](tui.md)); it chooses the project with the header `x-luxebots-repo` ([auth-and-settings.md](auth-and-settings.md)).
+  - **One app per home** (2026-11-24): the process running the app writes `<home>/server.json`; the default command `luxebots` and `luxebots serve` **refuse to start** next to a live record and say who holds it (the server or a terminal chat, pid, port). This is a change of behaviour from before, when two servers on one home could run and the routines and digests were sent twice. The process listens, writes the record and only then does `app.start()`; `App.stop()` cancels and waits for the chat turns and feature runs that requests started (`Background.stop`), so a chat that built its own app leaves nothing running on exit. Details in [tui.md](tui.md).
+  - Two routes for the Changes pane: `GET /api/changes` and `GET /api/changes/diff` ([harness-loop.md](harness-loop.md)).
+- The developer's changes (2026-11-23) ([harness-loop.md](harness-loop.md), [vscode.md](vscode.md)):
+  - Files written by VS Code's tools are also kept for Reject (`HarnessTool.writes`), for a feature's coder too.
+  - The lobby's checks do not run when the chat's open change edits `checks.toml`, like a feature's change gate.
+  - If `checks.toml` cannot be read, the chat is told `checks not run: <error>`.
+- The conductor (2026-12-03, [orchestrator.md](orchestrator.md) "Conductor"): every job that writes files of a project (a feature's coder task, the developer of every chat) shares one tree and stops treading on the others. The new behaviour:
+  - a write with a file tool to a file that another job's undecided change holds is refused, even in the owner's chat; `before_write` returns the reason (`string | null`);
+  - a plan task waits when a file it declares is held, or is tightly coupled (co-change in git) to a file of a job that is running a turn;
+  - a red check while another job has half-done edits does not count and runs again when that job stops (at most 10 minutes).
+- Web and guests (2026-12-03, [agents.md](agents.md) "Web", [chat-apps.md](chat-apps.md) "Server channels"):
+  - the chat's developer has `WebSearch` and `WebFetch` (before, only the news routine had the web); the company server blocks `WebFetch`, because the page is fetched from the server;
+  - the guest of a Discord server has only `WebSearch`, and reads only inside the repo (`BrainRequest.read_root`, a PreToolUse hook; before, a guest's turn could read any file on the machine, `.luxebots/` included);
+  - the chat apps (Telegram, Discord, Slack) no longer lose the text the model wrote while a complete message is being sent (`ChatBridge.flush`).
+- Security and injection review (2026-12-03): sixteen holes were patched at once, on one principle: the text of a stranger (a web page, an unread repo, someone who is not the owner) does not by itself make anything run or be kept.
+  - **Who sits in which seat** ([chat-apps.md](chat-apps.md) "Bot owner and members"): each chat app has one account that is the owner's (`/<app> owner <id>`); anyone else who is allowed is a member, in the DM and in the working channel alike. A member: commands and checks wait for the owner (mode at least `exec`), reads only inside the repo, writes no memory or notes, types no `/` command, presses no slip. A guest: in addition the cheapest model, 20 calls and $0.50 per turn, a limit on the number of sentences, loads nothing of the repo. Each seat has its own session in a chat (`AgentOptions.seat`).
+  - **Repo trust** ([harness-loop.md](harness-loop.md) "Trusting a repo"): a repo that has not had `/trust on` loads no `CLAUDE.md`, `.claude/`, skills; `checks.toml` declares nothing (no checks, no flow of its own, no self-pass); commands wait for the owner; Codex refuses to run. `checks.toml` is pinned by its hash: an edited version that nobody has approved does not count.
+  - **A chat that has read the web** ([agents.md](agents.md) "Web"): from the first `WebSearch` or `WebFetch` call, the commands, `remember`, `forget`, `save_skill` of that chat wait for a human even when the mode is `yolo`; auto memory notes are refused; `WebFetch` opens by itself only an address the owner typed or one that a search returned. An address of this very machine or of an internal network is never opened.
+  - **Checks** ([harness-loop.md](harness-loop.md)): when a command has to ask, the checks at the end of the turn ask too (the `Allow checks?` slip), because they run exactly what the turn has just written.
+  - **`save_skill`** goes through the chat's change like every file write (Reject takes it back) and through the approval mode.
+  - **Memory:** each brief line and each fact sits on one line (`oneLine`), so a fact cannot open a new paragraph that looks like an instruction; the words of a member and a guest do not count as the owner's words when a fact cites `said`.
+  - **Display:** the terminal chat strips control characters from all text from the server; the model's text cannot fake a tool line (a leading `[+]` becomes `(+)`); a link in the web UI shows the real host, a link in a chat app becomes `text (address)`.
+  - **Machine:** a personal install accepts only a `Host` that is this very machine (blocks DNS rebinding); the home folder opens only for its owner.
+  - A hole found along the way: a file tool could once write outside the repo without entering any change (for example the Startup folder); it is now fenced (see "Invariants").
+  - After the merge of git hosting (a worktree per feature, the same day): the worktree lives in the home (`<project>/worktrees/<fid>`), the file tool fence opens exactly that folder to the feature's agent (when the cwd is inside the home, only the cwd is opened); a worktree's `checks.toml` belongs to the remote branch, so it must match the version the owner has read or approved before it may run (`Trust.covers`); `<home>/git.json` (the GitLab/GitHub token) sits behind all the home's fences.
 
-Đã để lại có chủ ý: màu vàng của `.r-tech-lead` giữ tới khi chủ repo quyết luật màu (`ai-engineer` đã rời dải vàng sang xanh chanh, link dùng màu chữ, và `colorFor` bỏ dải vàng nên không agent nào khác mặc vàng); `toFixed` của web.
+Left in on purpose: the gold colour of `.r-tech-lead` stays until the repo owner decides the colour rules (`ai-engineer` has moved from the gold band to lime green, links use the text colour, and `colorFor` drops the gold band so no other agent wears gold); the web's `toFixed`.
 
-## Sơ đồ
+## Diagrams
 
-Bộ sơ đồ nằm ở `docs/diagrams/`. Mỗi sơ đồ là một file HTML tự đủ (SVG vẽ tay, skin mặc định của skill diagram-design) và trả lời đúng một câu hỏi; mở bằng trình duyệt. `docs/architecture/` không giữ sơ đồ nào khác: bảng và chữ ở đây nói thêm điều sơ đồ không chở được.
+The diagrams are in `docs/diagrams/`. Each diagram is a self-contained HTML file (hand-drawn SVG, the default skin of the diagram-design skill) and answers exactly one question; open it in a browser. `docs/architecture/` keeps no other diagram: the tables and text here say what a diagram cannot carry.
 
-| Sơ đồ | Câu hỏi nó trả lời | Loại |
+| Diagram | The question it answers | Type |
 | --- | --- | --- |
-| [system-overview](../diagrams/system-overview.html) | Hệ thống gồm những phần nào, ai nói với ai | Architecture |
-| [layers](../diagrams/layers.html) | Ai được import ai (10 hạng của `tests/layers.test.ts`) | Layer stack |
-| [runtime](../diagrams/runtime.html) | Process nào chạy ở đâu; bản cài cá nhân và server công ty khác nhau gì | Deployment |
-| [state-on-disk](../diagrams/state-on-disk.html) | Tệp nào giữ trạng thái nào, ai ghi | Tree |
-| [channels](../diagrams/channels.html) | Hệ thống nói với người thế nào, ai nghe | Architecture |
-| [slips](../diagrams/slips.html) | Một quyết định chờ người ra sao, câu trả lời quay về đường nào | Data flow |
-| [chat-turn](../diagrams/chat-turn.html) | Từ lúc người gõ tới lúc lượt chat kết thúc | Sequence |
-| [change-loop](../diagrams/change-loop.html) | File developer sửa đi đâu, từ lúc ghi tới Approve hay Reject | Flowchart |
-| [conductor](../diagrams/conductor.html) | Một việc được ghi file khi nào: chờ, bị từ chối hay ghi và giữ | Flowchart |
-| [feature-flow](../diagrams/feature-flow.html) | Feature đi qua những state nào, cái gì đẩy nó đi | State machine |
-| [event-loop](../diagrams/event-loop.html) | Orchestrator xử lý một event thế nào | Sequence |
-| [agents](../diagrams/agents.html) | Có những loại agent nào, mỗi loại ra gì, vai nào chạy loại nào | UML class |
-| [brains](../diagrams/brains.html) | Đằng sau agent: nhà cung cấp nào chạy nó, hội thoại nằm đâu | UML class |
-| [memory](../diagrams/memory.html) | Memory gồm những phần nào, ai dùng phần nào | Architecture |
-| [inbox](../diagrams/inbox.html) | Mail đi từ nhà cung cấp tới bàn thư và vào chat thế nào | Architecture |
-| [web-ui](../diagrams/web-ui.html) | Web UI biến tin của server thành màn hình thế nào | Architecture |
-| [editor-tools](../diagrams/editor-tools.html) | Tool chạy trong VS Code thế nào khi mô hình nghĩ ở luxebots | Sequence |
+| [system-overview](../diagrams/system-overview.html) | Which parts the system has, who talks to whom | Architecture |
+| [layers](../diagrams/layers.html) | Who may import whom (the 10 ranks of `tests/layers.test.ts`) | Layer stack |
+| [runtime](../diagrams/runtime.html) | Which process runs where; how a personal install and a company server differ | Deployment |
+| [state-on-disk](../diagrams/state-on-disk.html) | Which file holds which state, who writes it | Tree |
+| [channels](../diagrams/channels.html) | How the system talks to a human, who listens | Architecture |
+| [slips](../diagrams/slips.html) | How a decision waits for a human, by which path the answer comes back | Data flow |
+| [chat-turn](../diagrams/chat-turn.html) | From the moment the human types to the end of the chat turn | Sequence |
+| [change-loop](../diagrams/change-loop.html) | Where the files the developer edits go, from the write to Approve or Reject | Flowchart |
+| [conductor](../diagrams/conductor.html) | When a job may write a file: wait, be refused, or write and hold | Flowchart |
+| [feature-flow](../diagrams/feature-flow.html) | Which states a feature goes through, what pushes it along | State machine |
+| [event-loop](../diagrams/event-loop.html) | How the Orchestrator handles one event | Sequence |
+| [agents](../diagrams/agents.html) | Which kinds of agent there are, what each produces, which role runs which kind | UML class |
+| [brains](../diagrams/brains.html) | Behind the agent: which provider runs it, where the conversation lives | UML class |
+| [memory](../diagrams/memory.html) | Which parts Memory has, who uses which part | Architecture |
+| [inbox](../diagrams/inbox.html) | How mail goes from the provider to the mail desk and into the chat | Architecture |
+| [web-ui](../diagrams/web-ui.html) | How the web UI turns the server's messages into a screen | Architecture |
+| [editor-tools](../diagrams/editor-tools.html) | How a tool runs in VS Code when the model thinks at luxebots | Sequence |
 
-### Quy ước của sơ đồ
+### Diagram conventions
 
-`tests/diagrams.test.ts` kiểm các dòng có đánh dấu (test); phần còn lại là việc của người vẽ.
+`tests/diagrams.test.ts` checks the lines marked (test); the rest is the drawer's job.
 
-- **File** (test): `docs/diagrams/<slug>.html`, một sơ đồ một file, có tên trong bảng trên. CSS nằm trong file, SVG inline, không script, chỉ nạp font từ Google Fonts. LF, `lang="vi"`. `viewBox` rộng 960 hoặc 1280; `min-width` của SVG bằng bề rộng đó và `max-width` của khung không hẹp hơn. `<svg role="img">` có `<title id="<slug>-title">` rồi `<desc id="<slug>-desc">`.
-- **Chữ:** lời văn (tiêu đề, `<desc>`, chú giải, nhãn vùng, câu ghi chú) là tiếng Việt. Mọi thứ gọi tên mã (lớp, hàm, trường, file, route, state, event) giữ nguyên như trong mã. Thẻ loại ở góc hộp và nhãn mũi tên là chữ ASCII in hoa, không quá 14 ký tự. Comment trong file là tiếng Anh. Tiêu đề và câu ghi chú dùng Noto Serif (Instrument Serif của skill không có tiếng Việt), tên dùng Geist, chi tiết kỹ thuật dùng Geist Mono.
-- **Đúng với mã:** mọi tên, quan hệ và con số đúng với mã hiện tại. Hộp là một module thì ghi file của nó, tính từ `src/`, từ gốc repo hoặc từ `web/src/`, và file đó phải có thật (test). Không ghi số dòng. Đổi mã làm một sơ đồ sai thì vẽ lại sơ đồ đó.
-- **Nghĩa của hộp**, như nhau ở mọi sơ đồ:
+- **File** (test): `docs/diagrams/<slug>.html`, one diagram per file, named in the table above. The CSS is in the file, the SVG is inline, no script, and the only thing loaded is fonts from Google Fonts. LF, `lang="en"`. The `viewBox` is 960 or 1280 wide; the SVG's `min-width` equals that width and the frame's `max-width` is no narrower. `<svg role="img">` has a `<title id="<slug>-title">` and then a `<desc id="<slug>-desc">`.
+- **Text:** the prose (titles, `<desc>`, legend, region labels, note sentences) is in English. Everything that names code (class, function, field, file, route, state, event) stays as in the code. The kind tag in a box's corner and the arrow labels are upper-case ASCII, at most 14 characters. Comments in the file are in English. Titles and note sentences use Noto Serif, names use Geist, technical detail uses Geist Mono.
+- **True to the code:** every name, relation and number is true to the current code. A box that is a module gives its file, counted from `src/`, from the repo root or from `web/src/`, and that file must exist (test). No line numbers. When a code change makes a diagram wrong, redraw that diagram.
+- **Meaning of a box**, the same in every diagram:
 
-  | Kiểu | Nghĩa | Chú giải |
+  | Kind | Meaning | Legend |
   | --- | --- | --- |
-  | nền cam nhạt, viền cam | một hoặc hai thứ sơ đồ này nói về | nói rõ nó là gì |
-  | nền trắng, viền đậm | mã chạy trong process server | `Chạy trong server` |
-  | nền xám xanh | nơi người đọc và gõ (trình duyệt, terminal, VS Code, app chat) | `Cửa sổ của người` |
-  | nền xám, đáy hai vạch | trạng thái trên đĩa (file, SQLite) | `Trạng thái trên đĩa` |
-  | nền rất nhạt, viền mờ | process khác hoặc dịch vụ bên thứ ba | `Bên ngoài server` |
-  | viền đứt | chỉ có khi được bật hay cấu hình | `Chỉ có khi bật` |
-  | vùng bo góc, nền gần trong | một ranh giới thật (process, tầng, pha), không dùng để xếp cho đẹp | không có |
+  | light orange fill, orange border | the one or two things this diagram is about | says what it is |
+  | white fill, strong border | code that runs in the server process | `Runs in the server` |
+  | blue-grey fill | where a human reads and types (browser, terminal, VS Code, chat app) | `The human's windows` |
+  | grey fill, double line at the bottom | state on disk (file, SQLite) | `State on disk` |
+  | very light fill, faint border | another process or a third-party service | `Outside the server` |
+  | dashed border | exists only when enabled or configured | `Only when on` |
+  | rounded region, near-transparent fill | a real boundary (process, layer, phase), not used to arrange things for looks | none |
 
-  Đáy hai vạch là thêm của bộ này: trong skin mặc định hộp "trạng thái" và hộp "cửa sổ" gần như cùng màu. `feature-flow` dùng kiểu "cửa sổ" cho state chờ người ký; `web-ui` dùng nó cho mã chạy trong trình duyệt.
-- **Nghĩa của mũi tên:** xám liền là lời gọi hay tin trong process; cam là đường chính của sơ đồ; xanh là đi qua ranh giới process (HTTP, SSE, CLI, API bên ngoài); nét đứt là không đồng bộ, trả về, hoặc đường chỉ có lúc nào đó. UML class, sequence và state machine thêm ký hiệu riêng của loại (tam giác rỗng, lifeline, chấm bắt đầu).
-- **Chú giải** là một dải ở đáy tên `CHÚ GIẢI` (test), liệt kê đúng những kiểu hộp và mũi tên sơ đồ có dùng, không hơn.
-- **Ngân sách:** không quá 9 hộp, 12 mũi tên, 2 phần tử màu cam, 2 câu ghi chú. Vượt thì gộp những thứ luôn đi cùng vào một hộp (nhiều tên trong một hộp), hoặc tách sơ đồ. Ba sơ đồ vượt có chủ ý vì vẽ đủ theo mã, chia theo vùng: `feature-flow` (18 state), `layers` (10 hạng trong 5 tầng), `state-on-disk` (16 hộp tệp).
-- **Hình học:** lưới 4px; mũi tên vẽ trước hộp; sáu luật đường nối của skill giữ nguyên (chỉ rẽ vuông góc bo r=8, nhãn cách nét 6 đến 10px trên nền che, không chồng nét, mỗi mũi tên một điểm bám, không chui sau hộp không phải đầu mút, nền che nhãn không bị hộp vẽ sau cắt). Toạ độ tuyệt đối: không `transform`, không `<tspan>`.
+  The double line at the bottom is this set's addition: in the default skin the "state" box and the "window" box are almost the same colour. `feature-flow` uses the "window" kind for the state that waits for a human to sign; `web-ui` uses it for code that runs in the browser.
+- **Meaning of an arrow:** solid grey is a call or a message inside the process; orange is the diagram's main path; blue crosses a process boundary (HTTP, SSE, CLI, an external API); a dashed line is asynchronous, a return, or a path that exists only sometimes. UML class, sequence and state machine add the symbols of their own kind (hollow triangle, lifeline, start dot).
+- **Legend** is a strip at the bottom named `LEGEND` (test), listing exactly the kinds of box and arrow the diagram uses, no more.
+- **Budget:** no more than 9 boxes, 12 arrows, 2 orange elements, 2 note sentences. Past that, merge the things that always go together into one box (several names in one box), or split the diagram. Three diagrams exceed it on purpose because they are drawn in full from the code, divided by region: `feature-flow` (18 states), `layers` (10 ranks in 5 layers), `state-on-disk` (16 file boxes).
+- **Geometry:** a 4px grid; arrows are drawn before boxes; the skill's six connector rules stand (only right-angle turns rounded with r=8, a label 6 to 10px from the line on a masking background, no overlapping lines, one anchor point per arrow, no passing behind a box that is not an endpoint, a label's masking background is not cut by a box drawn later). Absolute coordinates: no `transform`, no `<tspan>`.
 
-## Chỉ mục chủ đề
+## Topic index
 
-Các bullet cũ của mục "Đã có (2026-11-06)" đã tách theo chủ đề, mỗi bullet nằm ở đúng một file.
+The old bullets of the section "Done (2026-11-06)" have been split by topic, each bullet in exactly one file.
 
-| File | Nội dung |
+| File | Content |
 | --- | --- |
-| [agents.md](agents.md) | Bash, retry và giới hạn thời gian, developer và crew, COMMON.md, router, persona = file, quy tắc chất lượng GĐ1 |
-| [harness-loop.md](harness-loop.md) | Lệnh kiểm và flow do repo khai báo, cổng change theo rủi ro và thứ luôn để người xem, Reject là hoàn tác thật, developer ở lobby sửa tới khi xanh, QA thử trên app đang chạy, hồ sơ feature, vòng lái, bảng điểm, routine, `/learn` |
-| [lobby-and-gates.md](lobby-and-gates.md) | Flow có cổng từ chat, hộp chọn cổng, gate popup, sửa spec/plan, sự kiện có cấu trúc, vòng đời |
-| [vscode.md](vscode.md) | Copilot Chat làm ô chat, Agent mode, tool theo nơi gửi request, ngữ cảnh/ảnh/Stop, lệnh `/` |
-| [chat-apps.md](chat-apps.md) | Telegram, Discord và Slack làm ô chat: cài bot, nhận tin (long polling, Gateway, Socket Mode), tin đang viết, phiếu cổng có nút, digest và báo cáo |
-| [web-ui.md](web-ui.md) | Design (tối mặc định), bố cục theo pane (cây, kéo thả, phím, lưu, màn hẹp, pane Chat được giữ), thanh trên cùng, pane Chats, Work, Office, Changes, Preview, tấm Settings (Account, Models, Connections, Routines, Scorecard), menu ⋯ của chat, icon, composer, menu lệnh, stream và subagent, khối tool kiểu omp, transcript, dock (hàng đợi, tiến độ, bảng job, bảng Agents, dòng trạng thái), API của chat, CSS, lịch sử, chuông |
-| [tui.md](tui.md) | Chat trong terminal (`luxebots chat`): client của HTTP API, màn hình, phím, phiếu, chế độ in `-p`, một app cho mỗi home (`server.json`), giới hạn |
-| [office.md](office.md) | Văn phòng 3D: cảnh và thành phố ngoài sân thượng, director, trạng thái từng role, khách và cổng |
-| [auth-and-settings.md](auth-and-settings.md) | CLI + home, identity, login, `/settings`, quota, model/effort, chi phí theo lượt, project theo workspace |
-| [company-server.md](company-server.md) | Chế độ server công ty: khoá cá nhân, project theo (người, workspace), web UI theo người dùng |
-| [inbox.md](inbox.md) | Inbox Outlook và Gmail: các hộp thư, sync, tóm tắt, agent inbox và ba tool đọc mail (qua MCP server cho Outlook, hoặc đường fetch), thông báo, lệnh |
-| [orchestrator.md](orchestrator.md) | State machine, cổng, review, plan và DAG, chạy tiếp sau restart (tài liệu riêng) |
-| [../standards.md](../standards.md) | Chuẩn của project: công cụ, tầng, OOP và SOLID như ở đây áp dụng, clean code, đặt tên, test, tài liệu, và quy ước commit, nhánh, pull request trên host |
+| [agents.md](agents.md) | Bash, retry and time limits, the developer and the crew, COMMON.md, the router, persona = file, the quality rules of phase 1 |
+| [harness-loop.md](harness-loop.md) | Checks and the flow the repo declares, the change gate by risk and what is always left for a human to see, Reject is a real undo, the lobby developer edits until green, QA tries the running app, the feature record, the steering loop, the scorecard, routines, `/learn` |
+| [lobby-and-gates.md](lobby-and-gates.md) | The gated flow from the chat, the gate picker, the gate popup, editing the spec/plan, structured events, the lifecycle |
+| [vscode.md](vscode.md) | Copilot Chat as the chat window, Agent mode, tools by where the request is sent from, context/images/Stop, `/` commands |
+| [chat-apps.md](chat-apps.md) | Telegram, Discord and Slack as chat windows: installing the bot, receiving messages (long polling, Gateway, Socket Mode), messages being written, gate slips with buttons, digest and reports |
+| [web-ui.md](web-ui.md) | Design (dark by default), the layout by panes (the tree, drag and drop, keys, saving, narrow screens, the Chat pane kept alive), the top bar, the Chats, Work, Office, Changes, Preview panes, the Settings sheet (Account, Models, Connections, Routines, Scorecard), the chat's ⋯ menu, icons, composer, command menu, stream and subagent, omp-style tool blocks, transcript, dock (queue, progress, jobs table, Agents table, status line), the chat API, CSS, history, the bell |
+| [tui.md](tui.md) | The chat in the terminal (`luxebots chat`): a client of the HTTP API, the screen, keys, slips, the `-p` print mode, one app per home (`server.json`), limits |
+| [office.md](office.md) | The 3D office: the scene and the city beyond the rooftop, the director, the state of each role, guests and gates |
+| [auth-and-settings.md](auth-and-settings.md) | CLI + home, identity, sign-in, `/settings`, quota, model/effort, cost per turn, project by workspace |
+| [company-server.md](company-server.md) | Company server mode: personal keys, project by (person, workspace), a web UI per user |
+| [inbox.md](inbox.md) | The Outlook and Gmail inbox: the mailboxes, sync, summary, the inbox agent and three tools to read mail (through the MCP server for Outlook, or the fetch path), notifications, commands |
+| [orchestrator.md](orchestrator.md) | State machine, gates, review, plan and DAG, picking up after a restart (a document of its own) |
+| [../standards.md](../standards.md) | The project's standards: tools, layers, OOP and SOLID as applied here, clean code, naming, tests, documentation, and the conventions for commits, branches and pull requests on the host |

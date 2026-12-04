@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Phiếu chờ người và đường trả lời · luxebots</title>
+  <title>Slips waiting for a human and the way they are answered · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Data flow · luxebots</p>
-    <h1>Phiếu chờ người và đường trả lời</h1>
+    <h1>Slips waiting for a human and the way they are answered</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 960 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="slips-title slips-desc">
-        <title id="slips-title">Ba loại phiếu, một phễu trả lời</title>
-        <desc id="slips-desc">Orchestrator đặt phiếu gate, Lobby đặt phiếu change và tool; Channels đưa mỗi phiếu tới mọi cửa sổ của người; mọi câu trả lời đều qua một hàm answer() của ui/slips.ts, nó đọc khoá của phiếu rồi giao cho Orchestrator.decide hoặc Lobby.answerSlip, và kết thúc được nói ngược lại qua Channels.</desc>
+        <title id="slips-title">Three kinds of slip, one funnel for answers</title>
+        <desc id="slips-desc">Orchestrator puts gate slips, Lobby puts change and tool slips; Channels takes each slip to every window of the human; every answer goes through one function, answer() of ui/slips.ts, which reads the slip's key and hands it to Orchestrator.decide or Lobby.answerSlip, and the outcome is told back through Channels.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -129,8 +129,8 @@
         <!-- Node: the windows -->
         <rect x="640" y="64" width="192" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="640" y="64" width="192" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="736" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Các cửa sổ</text>
-        <text x="736" y="110" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">thẻ · picker · nút · /approve</text>
+        <text x="736" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">The windows</text>
+        <text x="736" y="110" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">card · picker · button · /approve</text>
         <text x="736" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">GET /api/slips</text>
 
         <!-- Node: the funnel (focal) -->
@@ -139,35 +139,35 @@
         <text x="464" y="388" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">answer()</text>
         <text x="464" y="406" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/slips.ts</text>
         <text x="464" y="422" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">POST /api/slips/answer</text>
-        <text x="464" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">gateOfKey(key) chia đường</text>
+        <text x="464" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">gateOfKey(key) splits the path</text>
 
         <!-- Callouts -->
-        <text x="32" y="496" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Khoá của phiếu nói nó của ai: gate: về</text>
-        <text x="32" y="516" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Orchestrator, còn lại về Lobby.</text>
-        <text x="608" y="496" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Mọi cửa sổ trả lời qua cùng</text>
-        <text x="608" y="516" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">một answer(), không đường riêng.</text>
+        <text x="32" y="496" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A slip's key says whose it is: gate: goes to</text>
+        <text x="32" y="516" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Orchestrator, the rest to Lobby.</text>
+        <text x="608" y="496" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Every window answers through the same</text>
+        <text x="608" y="516" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">answer(), with no path of its own.</text>
 
         <!-- Legend -->
         <line x1="32" y1="544" x2="928" y2="544" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="562" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="562" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="574" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="583" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Phễu trả lời</text>
+        <text x="54" y="583" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Answer funnel</text>
 
         <rect x="228" y="574" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="250" y="583" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="250" y="583" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
         <rect x="372" y="574" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="394" y="583" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+        <text x="394" y="583" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The human's windows</text>
 
         <line x1="32" y1="603" x2="60" y2="603" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="68" y="607" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Gọi hoặc tin trong server</text>
+        <text x="68" y="607" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Call or message in server</text>
 
         <line x1="228" y1="603" x2="256" y2="603" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <text x="264" y="607" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ra khỏi process (SSE)</text>
+        <text x="264" y="607" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Leaves the process (SSE)</text>
 
         <line x1="436" y1="603" x2="464" y2="603" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
-        <text x="472" y="607" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Người trả lời</text>
+        <text x="472" y="607" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The human answers</text>
       </svg>
     </div>
   </div>

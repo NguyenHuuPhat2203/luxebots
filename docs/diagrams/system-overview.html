@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Các phần của hệ thống · luxebots</title>
+  <title>The parts of the system · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Architecture · luxebots</p>
-    <h1>Các phần của hệ thống</h1>
+    <h1>The parts of the system</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 1280 700" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="system-overview-title system-overview-desc">
-        <title id="system-overview-title">Các phần của luxebots và ai nói với ai</title>
-        <desc id="system-overview-desc">Tin người gõ ở một cửa sổ đi qua server ui vào Lobby; Lobby giao cho agent chạy trên Brain, hoặc cho Orchestrator khi luồng có cổng đang bật; agent dùng nhà cung cấp mô hình bên ngoài, nhà cung cấp sửa file trong repo; trạng thái nằm trên đĩa và các dịch vụ Routines, Retro, Stats, Inbox chạy cạnh chat.</desc>
+        <title id="system-overview-title">The parts of luxebots and who talks to whom</title>
+        <desc id="system-overview-desc">What a human types in a window goes through the ui server into Lobby; Lobby hands it to an agent running on a Brain, or to Orchestrator when the gated flow is on; the agent uses an outside model provider, and the provider edits files in the repo; state lives on disk and the services Routines, Retro, Stats and Inbox run beside the chat.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -124,7 +124,7 @@
         <!-- Input: where a human reads and types -->
         <rect x="32" y="200" width="200" height="120" rx="6" fill="#f5f5f5"/>
         <rect x="32" y="200" width="200" height="120" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="132" y="226" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cửa sổ của người</text>
+        <text x="132" y="226" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">The human's windows</text>
         <text x="132" y="248" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Web UI · React</text>
         <text x="132" y="262" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">luxebots chat</text>
         <text x="132" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">VS Code · Copilot Chat</text>
@@ -143,7 +143,7 @@
         <rect x="560" y="216" width="192" height="88" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
         <text x="656" y="252" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lobby</text>
         <text x="656" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chat/lobby.ts</text>
-        <text x="656" y="286" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">nơi duy nhất người gõ</text>
+        <text x="656" y="286" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">the only place a human types</text>
 
         <!-- Node: Agents over a Brain -->
         <rect x="832" y="216" width="160" height="88" rx="6" fill="#f5f5f5"/>
@@ -172,13 +172,13 @@
         <rect x="608" y="392" width="144" height="88" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
         <text x="680" y="422" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Orchestrator</text>
         <text x="680" y="442" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">orchestrator/</text>
-        <text x="680" y="456" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">khi /settings flows on</text>
+        <text x="680" y="456" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">when /settings flows on</text>
 
         <!-- Node: state on disk -->
         <rect x="312" y="392" width="168" height="96" rx="6" fill="#f5f5f5"/>
         <rect x="312" y="392" width="168" height="96" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="313" y1="484" x2="479" y2="484" stroke="#4f5d75" stroke-width="1"/>
-        <text x="396" y="418" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Trạng thái</text>
+        <text x="396" y="418" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">State</text>
         <text x="396" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">events.db · memory.db</text>
         <text x="396" y="452" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sessions.json</text>
         <text x="396" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">settings.json</text>
@@ -186,51 +186,51 @@
         <!-- Node: the repo (external) -->
         <rect x="1072" y="392" width="176" height="96" rx="6" fill="#f5f5f5"/>
         <rect x="1072" y="392" width="176" height="96" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-        <text x="1160" y="418" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Repo đang làm</text>
-        <text x="1160" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">file agent sửa</text>
+        <text x="1160" y="418" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Repo being worked on</text>
+        <text x="1160" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">files the agent edits</text>
         <text x="1160" y="452" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">.luxebots/checks.toml</text>
-        <text x="1160" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">check: tiến trình con</text>
+        <text x="1160" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">checks: child processes</text>
 
         <!-- Callouts -->
-        <text x="32" y="396" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Lời người gõ cho agent</text>
-        <text x="32" y="416" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">đều vào qua Lobby.</text>
-        <text x="312" y="548" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Luồng có cổng tắt mặc định;</text>
-        <text x="312" y="568" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">bật bằng /settings flows on.</text>
+        <text x="32" y="396" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">What a human types to an agent</text>
+        <text x="32" y="416" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">all goes in through Lobby.</text>
+        <text x="312" y="548" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">The gated flow is off by default;</text>
+        <text x="312" y="568" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">turn it on with /settings flows on.</text>
 
         <!-- Legend -->
         <line x1="32" y1="612" x2="1248" y2="612" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="630" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="630" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="642" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
         <text x="54" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Lobby</text>
 
         <rect x="164" y="642" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="186" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="186" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
         <rect x="340" y="642" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="362" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+        <text x="362" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The human's windows</text>
 
         <rect x="520" y="642" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="521" y1="649" x2="533" y2="649" stroke="#4f5d75" stroke-width="1"/>
-        <text x="542" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+        <text x="542" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">State on disk</text>
 
         <rect x="720" y="642" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-        <text x="742" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bên ngoài server</text>
+        <text x="742" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Outside the server</text>
 
         <rect x="900" y="642" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
-        <text x="922" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chỉ có khi bật</text>
+        <text x="922" y="651" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Only when on</text>
 
         <line x1="32" y1="679" x2="60" y2="679" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <text x="68" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Đường chính: cửa sổ → ui → Lobby</text>
+        <text x="68" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Main path: window → ui → Lobby</text>
 
         <line x1="352" y1="679" x2="380" y2="679" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="388" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Gọi trong server</text>
+        <text x="388" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Call in the server</text>
 
         <line x1="540" y1="679" x2="568" y2="679" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <text x="576" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ra khỏi server (SDK, CLI)</text>
+        <text x="576" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Leaves the server (SDK, CLI)</text>
 
         <line x1="760" y1="679" x2="788" y2="679" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-        <text x="796" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chỉ khi bật luồng có cổng</text>
+        <text x="796" y="683" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Only when the gated flow is on</text>
       </svg>
     </div>
   </div>

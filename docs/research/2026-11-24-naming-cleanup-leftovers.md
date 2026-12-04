@@ -1,58 +1,58 @@
-# Việc còn lại sau đợt dọn tên và logic (nhóm A–D)
+# What is left after the naming and logic cleanup (groups A–D)
 
-Ngày: 2026-11-24. Nhánh `main`, chưa commit. Sau đợt dọn: `npm run check` và `npm run lint` sạch, `npm test` 1328 qua / 0 hỏng / 1 bỏ qua, `web` build được.
-Bảng đổi tên của đợt dọn nằm trong các file `docs/architecture/`. File này chỉ ghi phần **chưa làm**, hoặc mới sửa tên và doc mà logic còn nguyên.
+Date: 2026-11-24. Branch `main`, not committed. After the cleanup: `npm run check` and `npm run lint` are clean, `npm test` gives 1328 passed / 0 failed / 1 skipped, and `web` builds.
+The cleanup's rename table is in the `docs/architecture/` files. This file lists only what is **not done**, or what only got a new name and doc while the logic stayed as it was.
 
-## 1. Mới sửa tên hoặc doc, logic giữ nguyên
+## 1. Only renamed or re-documented, logic unchanged
 
-| Việc | Ở đâu | Đã làm | Còn lại |
+| Item | Where | Done | Left |
 |---|---|---|---|
-| Hỏi duyệt cho tool của editor | `src/brains/claude.ts` (`lentWriters`, `permit`), `needsApproval` trong `src/core/domain.ts` | Đã bịt: ở `always-ask`, tool cho mượn có ghi file (`HarnessTool.writes`) thành phiếu `tool` trước khi ghi. Có test ở mức `ClaudeBrain.options` và `Approvals` | Chưa chạy trong VS Code thật: cần thử một lần sửa file ở `always-ask` (phiếu hiện trong hộp chọn, Approve thì file được ghi). Terminal của editor vẫn để VS Code hỏi |
-| Một file `events.db` cho ba store | `src/ui/project.ts` (`STATE_DB`): `UiLog`, `EventStore`, `Changes` | Thêm hằng và chú thích | Tách file cần migration; bản cũ và `Projects.current` đọc file này |
-| Memory của company server nằm ngoài thư mục user | header `src/core/home.ts` | Ghi rõ layout | Chưa dời thư mục |
-| Bước staging và deploy không làm gì | `BringUpStaging`, `Deploy` trong `src/orchestrator/` | Sửa lời (không còn "deployed to prod"), ghi là chỗ chờ | State và action còn đó để event log cũ replay được |
-| Role `devops-engineer` thật ra là security reviewer | `src/core/domain.ts` (`Role`) | Sửa doc | Tên role giữ nguyên (nằm trong `settings.json`, persona, event log) |
-| Developer của chat chạy dưới `Role.SOFTWARE_ENGINEER` | `src/agents/agents.ts` (`DeveloperAgent`) | Ghi là chủ ý | Nhãn trace, `/settings` và session vẫn dùng chung với coder của flow |
-| `classify`: doc và chiều của cờ không khớp | `src/chat/lobby.ts:115` | Đổi tên tham số thành `remote` | Chưa soát lại doc với logic |
+| Approval for the editor's tools | `src/brains/claude.ts` (`lentWriters`, `permit`), `needsApproval` in `src/core/domain.ts` | Closed: at `always-ask`, a lent tool that writes files (`HarnessTool.writes`) becomes a `tool` slip before it writes. Tested at the level of `ClaudeBrain.options` and `Approvals` | Not run in a real VS Code yet: try one file edit at `always-ask` (the slip shows in the picker, and on Approve the file is written). The editor's terminal is still left to VS Code to ask |
+| One `events.db` file for three stores | `src/ui/project.ts` (`STATE_DB`): `UiLog`, `EventStore`, `Changes` | Added the constant and a comment | Splitting the file needs a migration; old installs and `Projects.current` read this file |
+| The company server's memory sits outside the user folder | header of `src/core/home.ts` | Wrote the layout down | Folder not moved yet |
+| The staging and deploy steps do nothing | `BringUpStaging`, `Deploy` in `src/orchestrator/` | Fixed the wording (no more "deployed to prod"), marked them as placeholders | The state and the action stay so that old event logs can replay |
+| The `devops-engineer` role is really a security reviewer | `src/core/domain.ts` (`Role`) | Fixed the doc | The role name stays (it is in `settings.json`, the persona, the event log) |
+| The chat's developer runs under `Role.SOFTWARE_ENGINEER` | `src/agents/agents.ts` (`DeveloperAgent`) | Marked as deliberate | The trace label, `/settings` and the session are still shared with the flow's coder |
+| `classify`: the doc and the direction of the flag do not match | `src/chat/lobby.ts:115` | Renamed the parameter to `remote` | The doc has not been checked against the logic again |
 
-## 2. Chưa động tới
+## 2. Not touched yet
 
 **Server**
-- Chọn provider rải ở ba chỗ: `PREFIX` và `isCodex` trong `src/brains/codex.ts`, `ALIASES` trong `src/core/domain.ts`.
-- Chữ "sandbox" dùng nhiều nghĩa (`src/agents/agents.ts`, `src/brains/claude.ts`, `src/brains/codex.ts`, `src/core/domain.ts`).
-- Steer được mang sang lượt sau và thẻ follow-up trong queue chạy với `kit` khác nhau.
-- `src/core/domain.ts` vẫn chứa `planFromDict`, `describe`, `Toolkit` (không phải dữ liệu thuần của domain).
-- Memory vẫn in chữ "waiting …" cho fact đang chờ cổng.
+- Provider choice is spread over three places: `PREFIX` and `isCodex` in `src/brains/codex.ts`, `ALIASES` in `src/core/domain.ts`.
+- The word "sandbox" has several meanings (`src/agents/agents.ts`, `src/brains/claude.ts`, `src/brains/codex.ts`, `src/core/domain.ts`).
+- A steer carried into the next turn and a follow-up card in the queue run with different `kit`s.
+- `src/core/domain.ts` still holds `planFromDict`, `describe`, `Toolkit` (not pure domain data).
+- Memory still prints the word "waiting …" for a fact that waits for a gate.
 
 **Mail**
-- Cột `seen` của bảng `mail` (`src/mail/inbox.ts`): tên không nói là "lúc đồng bộ".
-- Cách đếm của `sync()` và `tick()`, và xử lý lỗi trong `Desk`.
+- The `seen` column of the `mail` table (`src/mail/inbox.ts`): the name does not say it is the "time of sync".
+- How `sync()` and `tick()` count, and the error handling in `Desk`.
 
-**Chat app và editor**
-- Vòng đời Reject khác nhau ở từng app; tên `live`/`draft`.
-- Phần gateway trùng nhau giữa Discord và Slack.
-- `src/ui/editor/chat.ts:304` gọi `lobby.tell` trực tiếp, không qua `steer()`, vì luồng của nó khác.
+**Chat apps and editor**
+- The Reject lifecycle differs per app; the names `live`/`draft`.
+- The gateway code duplicated between Discord and Slack.
+- `src/ui/editor/chat.ts:304` calls `lobby.tell` directly, not through `steer()`, because its flow is different.
 
 **Web**
-- Discriminator của `Run`; tên `feed`/`useFeed`; các động từ của pane.
-- `Queue.follow` trong `web/src/dock.ts` và `Queue.tsx`; các class CSS `.ask-*`.
+- The discriminator of `Run`; the names `feed`/`useFeed`; the pane verbs.
+- `Queue.follow` in `web/src/dock.ts` and `Queue.tsx`; the CSS classes `.ask-*`.
 
-## 3. Tên giữ lại có chủ ý
+## 3. Names kept on purpose
 
-- Chuỗi wire `type: "ask"`: chỉ type, route và tên file thành "slip".
-- Lệnh `/delete` và bảng TOML `[change_gate]`: người dùng đã quen.
-- Nhóm "Needs you" ở danh sách chat và ở chuông (pane Work đổi thành "Waiting for you").
-- Cột SQLite `feature_id` của UI log: khi đọc ra là `channel`.
+- The wire string `type: "ask"`: only the type, the route and the file names became "slip".
+- The `/delete` command and the TOML table `[change_gate]`: users are used to them.
+- The "Needs you" group in the chat list and in the bell (the Work pane was changed to "Waiting for you").
+- The SQLite column `feature_id` of the UI log: it reads out as `channel`.
 
-## 4. Docs chưa kiểm chứng
+## 4. Docs not verified
 
-- `agents.md`: câu "Stop từ VS Code, Telegram, Discord, Slack gọi `Lobby.stop` không có `unread`" chưa đối chiếu với mã.
-- `core.md`, `agents.md`: giới hạn "40 lượt" của `DepartmentAgent` chưa đối chiếu với `max_calls`.
-- `web-ui.md` (dòng 139, 202): nhắc `Lobby.tell`, chưa đối chiếu.
-- `orchestrator.md`: bản phác adapter Slack `{feature_id}|{gate}|{task_id}` giữ nguyên (ở đó `feature_id` đúng là một feature).
-- Phần docs do sub-agent sửa chưa được đọc lại từng dòng.
+- `agents.md`: the sentence "Stop from VS Code, Telegram, Discord, Slack calls `Lobby.stop` without `unread`" has not been checked against the code.
+- `core.md`, `agents.md`: the "40 turns" limit of `DepartmentAgent` has not been checked against `max_calls`.
+- `web-ui.md` (lines 139, 202): mentions `Lobby.tell`, not checked.
+- `orchestrator.md`: the sketch of the Slack adapter `{feature_id}|{gate}|{task_id}` stays as it is (there `feature_id` really is a feature).
+- The docs edited by sub-agents have not been re-read line by line.
 
-## 5. Chưa thử
+## 5. Not tried
 
-- Dữ liệu `.luxebots/` thật: mỗi dạng cũ (UI log, `sessions.json`, `settings.json`, `routines.json`) có một test đọc, nhưng chưa chạy trên dữ liệu thật.
-- Chiều ngược: bản mã cũ không đọc được file do bản mới ghi.
+- Real `.luxebots/` data: each old shape (UI log, `sessions.json`, `settings.json`, `routines.json`) has a read test, but none was run on real data.
+- The other direction: an old build of the code cannot read a file written by the new build.

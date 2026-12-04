@@ -1,116 +1,116 @@
-# Thiết kế: Git Hosting & Merge Request / Pull Request (Plan 1)
+# Design: Git hosting and merge request / pull request (Plan 1)
 
-**Ngày:** 2026-12-03
-**Trạng thái:** Sẵn sàng duyệt (đã qua builder-check)
-**Ngữ cảnh:** Plan 1 trong chuỗi tự động hóa SDLC 5 bước (`spec → plan → code → qa → security → done → MR/PR → Owner merge → Auto Deploy & Monitor`). Tài liệu này chỉ thiết kế phần **Git Hosting & MR/PR** và chốt điểm nối `PR_MERGED` cho Plan 2 (Auto Deploy, Monitor & Report).
-
----
-
-## 1. Mục đích & Lý do
-
-Hiện tại `luxebots` đã có đầy đủ quy trình Feature Flow 5 bước có cổng duyệt trong `src/orchestrator/`, nhưng sau khi người dùng bấm Approve ở cổng `done` (`DONE_GATE`), trạng thái nhảy thẳng sang `DEPLOYED` và mọi thao tác tạo nhánh, commit, push, mở Merge Request / Pull Request và theo dõi lúc Owner merge đều phải làm tay. Ngoài ra, toàn bộ các agent của feature đang chạy trực tiếp trên thư mục repo chính, nên dễ đụng độ với code người dùng đang sửa tay hoặc các phiên chat Developer ở Lobby.
-
-Thiết kế này giải quyết 3 vấn đề:
-1. **Cô lập công việc của mỗi feature** bằng một git worktree riêng, không làm bẩn working tree chính của người dùng và cho phép chạy nhiều feature song song an toàn.
-2. **Tự động đóng gói & mở MR/PR** sau khi feature đã vượt qua đủ 5 bước SDLC và được duyệt ở `DONE_GATE` — ưu tiên **GitLab** (bao gồm self-hosted) và hỗ trợ sẵn **GitHub** qua cùng một giao diện adapter.
-3. **Phát hiện Owner đã merge trên server cục bộ (`127.0.0.1`)** bằng cơ chế **polling API định kỳ** (không cần public URL hay tunnel), từ đó phát sự kiện `PR_MERGED` làm điểm kích hoạt chuẩn cho Plan 2 (Auto Deploy & Monitor).
+**Date:** 2026-12-03
+**Status:** Ready for approval (passed the builder check)
+**Context:** Plan 1 of the five-step SDLC automation series (`spec → plan → code → qa → security → done → MR/PR → Owner merge → Auto Deploy & Monitor`). This document designs only **Git hosting and MR/PR** and fixes the `PR_MERGED` join point for Plan 2 (Auto Deploy, Monitor and Report).
 
 ---
 
-## 2. Phạm vi
+## 1. Purpose and rationale
 
-### Goals (Mục tiêu)
-- Mỗi feature chạy trong một git worktree riêng ở `.luxebots/projects/<slug>/worktrees/<fid>` trên nhánh `luxebots/<fid>-<slug>`.
-- Hỗ trợ cấu hình repo tuỳ chọn trong `.luxebots/checks.toml` (mục `[git]`: `base`, `remote`, `draft`, `labels`, `setup`).
-- Giao diện `GitHost` theo Strategy pattern: triển khai đầy đủ **`GitLabHost`** (ưu tiên, hỗ trợ `gitlab.com` và self-hosted) và **`GitHubHost`** (cùng hợp đồng), kèm **`FakeGitHost`** cho test offline.
-- Lưu token xác thực an toàn trong `<home>/git.json`, chỉ cho phép nhập qua Web UI (`Settings › Connections` hoặc `/git` trên web), chặn rò rỉ token ở VS Code, Telegram, Discord và Slack qua `secretRefusal`.
-- Mở rộng `Orchestrator` state machine thêm pha `SHIPPING` → `WAITING_MERGE` (và trạng thái có thể phục hồi `SHIP_FAILED` với `/git retry <fid>`), đồng hồ `clock` của server polling trạng thái MR/PR định kỳ, phát `PR_MERGED` → chuyển `DEPLOYING` (hoặc `PR_CLOSED` → `DECLINED`).
-- Ghi hồ sơ `docs/features/<fid>.md` vào chính nhánh feature trước khi commit để MR/PR mang theo đầy đủ tài liệu quyết định.
-- Tương thích ngược hoàn toàn: chế độ git/worktree được snapshot ngay trong event `REQUESTED` (giống `flow`); repo chưa bật/chưa cấu hình git hosting giữ nguyên hành vi cũ (không mở MR/PR, không vỡ bất kỳ test hay project hiện có nào).
-- Thống nhất mọi gateway: khi feature chạy ở chế độ worktree/PR, kể cả khi mở hoặc duyệt từ VS Code Agent mode, harness **bỏ qua `editorKit`** và luôn dùng built-in tools chạy trong worktree (đảm bảo không bao giờ sửa nhầm repo chính).
-- Dọn worktree an toàn khi feature kết thúc (`PR_MERGED`, `PR_CLOSED`, `DECLINED`) hoặc khi `/delete <fid>` (từ chối `/delete` khi MR/PR đang mở ở `SHIPPING`/`WAITING_MERGE`).
+Today `luxebots` already has the full five-step Feature Flow with approval gates in `src/orchestrator/`. But after the user clicks Approve at the `done` gate (`DONE_GATE`), the state jumps straight to `DEPLOYED`, and every step of creating a branch, committing, pushing, opening a Merge Request / Pull Request and watching for the Owner's merge is done by hand. Also, all of a feature's agents run directly in the main repo folder, so they easily collide with code the user is editing by hand or with the Developer chat sessions in the Lobby.
 
-### Non-goals (Ngoài phạm vi Plan 1)
-- **Auto Deploy, Monitor tài nguyên và Report sau deploy** — thuộc Plan 2 (sẽ cắm vào action `Deploy` ngay sau event `PR_MERGED`).
-- **Nhận Webhook từ GitLab/GitHub** — đã chọn polling cho server cục bộ.
-- **Mở PR cho lượt chat Developer ở Lobby** — Plan 1 chỉ áp dụng cho Feature Flow (`Orchestrator`).
-- **Tự động merge MR/PR hay resolve merge conflict bằng AI** — Owner luôn là người bấm Merge trên GitLab/GitHub; nếu push/tạo MR gặp lỗi thì báo rõ cho người xử lý.
-- **Chế độ Company Server (`luxebots serve`) và Terminal light app (`light = true`)** — giống `Inbox` và `Routines`, không chạy git hosting/polling trên server công ty (vì server không giữ repo trên đĩa) hay trong app nhẹ của TUI.
-
-### Anti-goals (Những điều tuyệt đối tránh)
-- **Không bao giờ để LLM tự chạy `git commit`/`git push`/`git checkout`** — `SandboxPolicy` tiếp tục chặn các lệnh ghi git; chỉ mã harness thực hiện sau khi người duyệt `DONE_GATE`.
-- **Không bao giờ làm lộ token** trong URL remote của `.git/config`, trong dòng log/trace, trong thông báo lỗi, trong `GET /api/git` hay trong tham số tiến trình dễ bị đọc lại.
-- **Không bao giờ gộp uncommitted changes trên repo chính của người dùng** vào MR của feature.
-- **Không phá vỡ tính idempotent khi server restart giữa chừng** — nếu crash sau khi đã mở MR hoặc sau khi push, khởi động lại không được tạo MR thứ hai trùng lặp.
+This design solves three problems:
+1. **Isolate each feature's work** in its own git worktree, which keeps the user's main working tree clean and lets several features run in parallel safely.
+2. **Package the work and open the MR/PR automatically** after the feature has passed all five SDLC steps and been approved at `DONE_GATE`. **GitLab** (including self-hosted) comes first, and **GitHub** is supported through the same adapter interface.
+3. **Detect that the Owner has merged, on the local server (`127.0.0.1`)**, by **periodic API polling** (no public URL or tunnel needed), and from that emit the `PR_MERGED` event as the standard trigger for Plan 2 (Auto Deploy & Monitor).
 
 ---
 
-## 3. Ràng buộc toàn cục (Global Constraints)
+## 2. Scope
 
-- **Runtime:** Node.js ≥ 24, chạy trực tiếp file TypeScript trong `src/` (không bước build server).
-- **Không thêm thư viện ngoài:** Chỉ dùng Node built-in (`fetch`, `node:child_process`, `node:fs`, `node:crypto`, `node:path`) và các gói đã có trong `package.json` / `web/package.json`.
-- **Quy tắc 10 tầng (`tests/layers.test.ts`):** Mọi module mới phải khai báo đúng vị trí trong `LAYERS` và chỉ import từ các tầng bên trong hơn.
-- **Kiểm thử offline:** Mọi test trong `npm test` chạy với `FakeBrain` và `FakeGitHost` / `fetch` giả + repo git tạm cục bộ (`git init --bare` làm remote giả), tuyệt đối không gọi mạng.
-- **Tên sản phẩm:** Không chứa từ "Claude" trong tên tính năng/UI/nhánh (`luxebots/<fid>-<slug>`).
-- **Web UI:** Theme tối mặc định, không dùng màu tím, màu nhấn duy nhất là vàng (gold).
-- **Tài liệu:** Mã nguồn & comment bằng tiếng Anh; tài liệu trong `docs/` bằng tiếng Việt; cập nhật `CLAUDE.md` và `docs/architecture/` khi cài đặt.
-- **Định dạng file:** LF (`.gitattributes`), kiểm tra bằng `npm run check`, `npm run lint`, `npm test`, và `cd web && npm run build`.
+### Goals
+- Each feature runs in its own git worktree at `.luxebots/projects/<slug>/worktrees/<fid>` on the branch `luxebots/<fid>-<slug>`.
+- Support optional repo configuration in `.luxebots/checks.toml` (the `[git]` table: `base`, `remote`, `draft`, `labels`, `setup`).
+- A `GitHost` interface in the Strategy pattern: a full **`GitLabHost`** (first priority, supports `gitlab.com` and self-hosted) and **`GitHubHost`** (same contract), plus **`FakeGitHost`** for offline tests.
+- Store the authentication token safely in `<home>/git.json`, accept it only through the web UI (`Settings › Connections` or `/git` on the web), and block token leaks in VS Code, Telegram, Discord and Slack through `secretRefusal`.
+- Extend the `Orchestrator` state machine with the phase `SHIPPING` → `WAITING_MERGE` (and the recoverable state `SHIP_FAILED` with `/git retry <fid>`), have the server's `clock` poll the MR/PR state periodically, and emit `PR_MERGED` → move to `DEPLOYING` (or `PR_CLOSED` → `DECLINED`).
+- Write the record `docs/features/<fid>.md` into the feature branch itself before the commit, so the MR/PR carries the full documentation of the decisions.
+- Full backward compatibility: the git/worktree mode is snapshotted in the `REQUESTED` event itself (like `flow`); a repo that has not turned on or configured git hosting keeps the old behavior (no MR/PR is opened, and no existing test or project breaks).
+- One rule for every gateway: when a feature runs in worktree/PR mode, even when it is opened or approved from VS Code Agent mode, the harness **skips `editorKit`** and always uses the built-in tools running in the worktree (so it never edits the main repo by mistake).
+- Clean up the worktree safely when the feature ends (`PR_MERGED`, `PR_CLOSED`, `DECLINED`) or on `/delete <fid>` (`/delete` is refused while the MR/PR is open in `SHIPPING`/`WAITING_MERGE`).
+
+### Non-goals (out of scope for Plan 1)
+- **Auto Deploy, resource monitoring and the post-deploy report** belong to Plan 2 (they will plug into the `Deploy` action right after the `PR_MERGED` event).
+- **Receiving webhooks from GitLab/GitHub**: polling was chosen for the local server.
+- **Opening a PR for the Developer chat turns in the Lobby**: Plan 1 applies only to the Feature Flow (`Orchestrator`).
+- **Automatic merging of the MR/PR, or resolving merge conflicts with AI**: the Owner is always the one who clicks Merge on GitLab/GitHub; if a push or the MR creation fails, the failure is reported clearly to the person who handles it.
+- **Company Server mode (`luxebots serve`) and the Terminal light app (`light = true`)**: like `Inbox` and `Routines`, git hosting and polling do not run on the company server (it keeps no repo on disk) or in the TUI's light app.
+
+### Anti-goals (what to avoid at all costs)
+- **Never let the LLM run `git commit`/`git push`/`git checkout` itself**: `SandboxPolicy` keeps blocking git write commands; only harness code runs them, after the human approves `DONE_GATE`.
+- **Never leak the token** in the remote URL of `.git/config`, in a log or trace line, in an error message, in `GET /api/git`, or in process arguments that can be read back.
+- **Never merge uncommitted changes in the user's main repo** into the feature's MR.
+- **Never break idempotency when the server restarts midway**: if it crashes after the MR is opened or after the push, the restart must not create a second, duplicate MR.
 
 ---
 
-## 4. Các hướng đã cân nhắc (Approaches)
+## 3. Global constraints
 
-| Hướng | Mô tả | Đánh đổi | Quyết định |
+- **Runtime:** Node.js ≥ 24, running the TypeScript files in `src/` directly (no server build step).
+- **No new libraries:** use only Node built-ins (`fetch`, `node:child_process`, `node:fs`, `node:crypto`, `node:path`) and the packages already in `package.json` / `web/package.json`.
+- **The 10-layer rule (`tests/layers.test.ts`):** every new module must be declared at the right position in `LAYERS` and import only from the layers inside it.
+- **Offline tests:** every test in `npm test` runs with `FakeBrain` and `FakeGitHost` / a fake `fetch` + a temporary local git repo (`git init --bare` as the fake remote), and never calls the network.
+- **Product name:** the word "Claude" does not appear in a feature/UI/branch name (`luxebots/<fid>-<slug>`).
+- **Web UI:** dark theme by default, no violet, and the only accent color is gold.
+- **Docs:** code and comments in English; docs in `docs/` in Vietnamese; update `CLAUDE.md` and `docs/architecture/` at implementation.
+- **File format:** LF (`.gitattributes`), checked with `npm run check`, `npm run lint`, `npm test`, and `cd web && npm run build`.
+
+---
+
+## 4. Approaches considered
+
+| Approach | Description | Trade-off | Decision |
 | --- | --- | --- | --- |
-| **Cách 1: 1 Feature = 1 Worktree + 1 Branch + 1 MR/PR** | Tạo git worktree riêng trong `.luxebots/projects/<slug>/worktrees/<fid>` cho từng feature; chạy trọn 5 bước SDLC trong đó; qua `DONE_GATE` thì commit, push, mở 1 MR/PR và poll cho tới khi Owner merge. | Tốn thêm dung lượng checkout worktree và cần bước `setup` tuỳ chọn cho thư mục ignored (`node_modules`); đổi lại cô lập tuyệt đối, không đụng repo chính, chạy nhiều feature song song an toàn. | **Đã chọn** |
-| **Cách 2: Chạy trên repo chính, tạo branch lúc `DONE_GATE`** | Giữ 5 bước trên repo chính; duyệt xong mới `checkout -b`, commit, push, mở MR/PR rồi chuyển về branch cũ. | Ít code nhất nhưng xung đột ngay nếu người dùng đang sửa code tay hoặc chạy Lobby/2 feature cùng lúc; rủi ro gom nhầm code chưa commit. | Loại |
-| **Cách 3: 1 Task = 1 Branch + 1 PR nhỏ theo role** | Mỗi task coder tạo 1 PR riêng, cổng `change` là merge PR nhỏ. | Sinh nhiều PR lắt nhắt trong cùng 1 repo trước khi QA/Security chạy; lệch luồng SDLC 5 bước → 1 MR/PR → Owner merge → deploy. | Loại |
+| **Approach 1: 1 feature = 1 worktree + 1 branch + 1 MR/PR** | Create a separate git worktree in `.luxebots/projects/<slug>/worktrees/<fid>` for each feature; run all five SDLC steps in it; after `DONE_GATE`, commit, push, open one MR/PR and poll until the Owner merges. | Costs extra disk for the worktree checkout and needs an optional `setup` step for ignored folders (`node_modules`); in return it gives total isolation, never touches the main repo, and runs several features in parallel safely. | **Chosen** |
+| **Approach 2: Run on the main repo, create the branch at `DONE_GATE`** | Keep the five steps on the main repo; only after approval run `checkout -b`, commit, push, open the MR/PR and switch back to the old branch. | The least code, but it clashes at once if the user is editing code by hand or runs the Lobby / two features at the same time; risk of sweeping up uncommitted code by mistake. | Rejected |
+| **Approach 3: 1 task = 1 branch + 1 small PR per role** | Each coder task creates its own PR, and the `change` gate is the merge of the small PR. | Produces many small PRs in the same repo before QA/Security run; breaks the flow SDLC five steps → 1 MR/PR → Owner merge → deploy. | Rejected |
 
 ---
 
-## 5. Thiết kế chi tiết
+## 5. Detailed design
 
-### 5.1. Kiến trúc module & vị trí tầng (`tests/layers.test.ts`)
+### 5.1. Module architecture and layer position (`tests/layers.test.ts`)
 
-| Module mới / sửa | Tầng | Trách nhiệm |
+| New / changed module | Layer | Responsibility |
 | --- | --- | --- |
-| `src/core/wire.ts` *(sửa)* | 0 | Thêm kiểu `FeaturePR`, `GitHostStatus`, `GitStatus`; mở rộng `FeatureSummary` thêm `branch: string \| null`, `pr: FeaturePR \| null`. |
-| `src/integrations/git_host.ts` *(mới)* | 1 | Giao diện `GitHost`, kiểu `PR`, `PRState`, `CreatePRInput`, `GitHostError`, `parseRemote(url)`, triển khai `GitLabHost`, `GitHubHost`, `FakeGitHost` (chỉ dùng `fetch`, không phụ thuộc tầng ngoài). |
-| `src/repo/worktree.ts` *(mới)* | 2 | Quản lý vòng đời git worktree của feature: `branchName`, `worktreeDir`, `create`, `commitAndPush`, `remove`, `exists`; chạy `git` với xác thực qua `http.extraHeader` (hoặc `GIT_ASKPASS` tạm không lộ token). |
-| `src/repo/checks.ts` *(sửa)* | 2 | Đọc thêm bảng `[git]` tuỳ chọn trong `.luxebots/checks.toml` (`GitDecl`: `base`, `remote`, `draft`, `labels`, `setup`, `setup_timeout`). |
-| `src/core/git_config.ts` *(mới)* | 3 | Đọc/ghi `<home>/git.json` (token, base URL, user, `on`, `poll_interval_s`), mã hoá/bảo vệ quyền file `0600` (DPAPI trên Windows nếu cần, giống `mail/oauth.ts` hoặc file quyền riêng tư như `telegram.json`), không bao giờ trả token ra `status()`. |
-| `src/orchestrator/state.ts` *(sửa)* | 7 | Thêm `State.SHIPPING`, `State.SHIP_FAILED`, `State.WAITING_MERGE`; `EventKind.PR_OPENED`, `PR_MERGED`, `PR_CLOSED`, `PR_FAILED`, `PR_RETRY`; action `ShipPR`; trường `Feature.git`, `Feature.pr`. |
-| `src/orchestrator/slips.ts` *(sửa)* | 7 | Hàm dựng nội dung mô tả MR/PR (`prBody(f, limits)`) từ spec, plan, danh sách thay đổi, kết quả checks & QA. |
-| `src/orchestrator/runner.ts` *(sửa)* | 7 | Khi `f.git !== null`: chạy agent, checks, Undo và Staging trong `worktreeDir` của feature và **bỏ qua `editorKit`** (luôn dùng built-in tools trong worktree). |
-| `src/orchestrator/service.ts` *(sửa)* | 7 | Snapshot `git` vào `REQUESTED`, khởi tạo/tái sử dụng worktree, thực thi `ShipPR` (ghi record → commit → push → tìm/mở MR/PR idempotent, kèm retry/backoff 5s/20s/60s cho lỗi mạng/5xx), hàm `retryShip(fid)`, hàm `pollPRs()`, dọn worktree khi xong, chặn `/delete` khi đang `SHIPPING`/`WAITING_MERGE`. |
-| `src/ui/commands/git.ts` *(mới)* & `table.ts` *(sửa)* | 9 | Lệnh `/git` + cập nhật `secretRefusal` chặn thêm `glpat-`, `ghp_`, `github_pat_` và `/git gitlab\|github` ở ngoài web UI. |
-| `src/ui/routes/git.ts` *(mới)* & `server.ts`, `features.ts`, `project.ts` *(sửa)* | 9 | API `GET /api/git`, `POST /api/git`; nối `p.orch.pollPRs()` vào vòng lặp `clock` của `server.ts`; trả `branch`/`pr` trong `GET /api/features`. |
-| `web/src/components/Connections.tsx` & `Work.tsx` *(sửa)* | Web | Thẻ **Git Hosting** trong Settings › Connections (GitLab + GitHub) và liên kết + trạng thái MR/PR trên thẻ feature. |
+| `src/core/wire.ts` *(changed)* | 0 | Add the types `FeaturePR`, `GitHostStatus`, `GitStatus`; extend `FeatureSummary` with `branch: string \| null`, `pr: FeaturePR \| null`. |
+| `src/integrations/git_host.ts` *(new)* | 1 | The `GitHost` interface, the types `PR`, `PRState`, `CreatePRInput`, `GitHostError`, `parseRemote(url)`, and the implementations `GitLabHost`, `GitHubHost`, `FakeGitHost` (uses only `fetch`, depends on no outer layer). |
+| `src/repo/worktree.ts` *(new)* | 2 | Manages the lifecycle of a feature's git worktree: `branchName`, `worktreeDir`, `create`, `commitAndPush`, `remove`, `exists`; runs `git` with authentication through `http.extraHeader` (or a temporary `GIT_ASKPASS` that does not expose the token). |
+| `src/repo/checks.ts` *(changed)* | 2 | Also reads the optional `[git]` table in `.luxebots/checks.toml` (`GitDecl`: `base`, `remote`, `draft`, `labels`, `setup`, `setup_timeout`). |
+| `src/core/git_config.ts` *(new)* | 3 | Reads/writes `<home>/git.json` (token, base URL, user, `on`, `poll_interval_s`), protected with file mode `0600` (DPAPI on Windows if needed, like `mail/oauth.ts`, or a private-permission file like `telegram.json`), and never returns the token from `status()`. |
+| `src/orchestrator/state.ts` *(changed)* | 7 | Add `State.SHIPPING`, `State.SHIP_FAILED`, `State.WAITING_MERGE`; `EventKind.PR_OPENED`, `PR_MERGED`, `PR_CLOSED`, `PR_FAILED`, `PR_RETRY`; the action `ShipPR`; the fields `Feature.git`, `Feature.pr`. |
+| `src/orchestrator/slips.ts` *(changed)* | 7 | A function that builds the MR/PR description (`prBody(f, limits)`) from the spec, the plan, the list of changes, and the results of checks and QA. |
+| `src/orchestrator/runner.ts` *(changed)* | 7 | When `f.git !== null`: run the agent, checks, Undo and Staging in the feature's `worktreeDir` and **skip `editorKit`** (always use the built-in tools in the worktree). |
+| `src/orchestrator/service.ts` *(changed)* | 7 | Snapshot `git` into `REQUESTED`, create/reuse the worktree, execute `ShipPR` (write the record → commit → push → find/open the MR/PR idempotently, with retry/backoff 5s/20s/60s for network/5xx errors), the function `retryShip(fid)`, the function `pollPRs()`, clean up the worktree when done, block `/delete` while `SHIPPING`/`WAITING_MERGE`. |
+| `src/ui/commands/git.ts` *(new)* & `table.ts` *(changed)* | 9 | The `/git` command + update `secretRefusal` to also block `glpat-`, `ghp_`, `github_pat_` and `/git gitlab\|github` outside the web UI. |
+| `src/ui/routes/git.ts` *(new)* & `server.ts`, `features.ts`, `project.ts` *(changed)* | 9 | The API `GET /api/git`, `POST /api/git`; connect `p.orch.pollPRs()` to the `clock` loop of `server.ts`; return `branch`/`pr` in `GET /api/features`. |
+| `web/src/components/Connections.tsx` & `Work.tsx` *(changed)* | Web | A **Git Hosting** card in Settings › Connections (GitLab + GitHub), and the MR/PR link + status on the feature card. |
 
-*(Lưu ý quy tắc tầng: `repo/worktree.ts` nằm ở tầng 2 nên chỉ import từ tầng 0–1 như `std/compat`, `std/proc`, `repo/repo`; nó nhận đường dẫn `worktreePath` từ caller ở tầng 7 thay vì import `core/home` ở tầng 2. Tương tự, `core/git_config.ts` ở tầng 3 import `core/home`? Không — vì cùng tầng 3 không được import nhau! Do đó `core/git_config.ts` nhận đường dẫn file `file: string` qua constructor giống `Settings` / `BotFile`, để ở tầng 3 hoặc tầng 4 và không vi phạm `tests/layers.test.ts`!)*
+*(Note on the layer rule: `repo/worktree.ts` sits at layer 2, so it imports only from layers 0–1 such as `std/compat`, `std/proc`, `repo/repo`; it receives the `worktreePath` path from the caller at layer 7 instead of importing `core/home` at layer 2. Likewise, does `core/git_config.ts` at layer 3 import `core/home`? No, because modules of the same layer 3 may not import each other! So `core/git_config.ts` receives the file path `file: string` through its constructor like `Settings` / `BotFile`, and sits at layer 3 or layer 4 so that it does not violate `tests/layers.test.ts`!)*
 
 ---
 
-### 5.2. Khai báo `[git]` trong `.luxebots/checks.toml`
+### 5.2. The `[git]` declaration in `.luxebots/checks.toml`
 
-Repo không bắt buộc có mục `[git]`. Khi có:
+A repo is not required to have a `[git]` table. When it has one:
 
 ```toml
 [git]
-base = "main"              # nhánh đích của MR/PR (mặc định: nhánh mặc định của remote, fallback nhánh hiện tại của repo)
-remote = "origin"          # tên git remote (mặc định: "origin")
-draft = false              # mở MR/PR ở chế độ Draft / WIP (mặc định: false)
-labels = ["luxebots"]      # nhãn gắn vào MR/PR (mặc định: [])
-setup = ["npm", "ci"]      # lệnh tuỳ chọn chạy 1 lần sau khi tạo worktree (không qua shell, giống checks)
-setup_timeout = 300        # giây, mặc định 300
+base = "main"              # target branch of the MR/PR (default: the remote's default branch, fallback the repo's current branch)
+remote = "origin"          # name of the git remote (default: "origin")
+draft = false              # open the MR/PR as Draft / WIP (default: false)
+labels = ["luxebots"]      # labels attached to the MR/PR (default: [])
+setup = ["npm", "ci"]      # optional command run once after the worktree is created (not through a shell, like checks)
+setup_timeout = 300        # seconds, default 300
 ```
 
-- Validate chặt giống phần còn lại của `checks.ts`: `base`/`remote` là chuỗi không rỗng, `draft` là boolean, `labels` là mảng chuỗi, `setup` là chuỗi lệnh hoặc mảng chuỗi, `setup_timeout` là số dương.
-- Quy tắc bảo vệ `checks.toml` hiện tại giữ nguyên: bất kỳ thay đổi nào sửa `.luxebots/checks.toml` luôn bị giữ lại cho con người duyệt (không tự chạy `setup` hay `checks` mới chưa được duyệt).
+- Validate strictly like the rest of `checks.ts`: `base`/`remote` are non-empty strings, `draft` is a boolean, `labels` is an array of strings, `setup` is a command string or an array of strings, `setup_timeout` is a positive number.
+- The existing protection rule for `checks.toml` stays: any change that edits `.luxebots/checks.toml` is always held for a human to approve (a new `setup` or `checks` that has not been approved does not run on its own).
 
 ---
 
-### 5.3. Giao diện `GitHost` (`src/integrations/git_host.ts`)
+### 5.3. The `GitHost` interface (`src/integrations/git_host.ts`)
 
 ```ts
 export type GitProvider = "gitlab" | "github";
@@ -118,8 +118,8 @@ export type PRState = "open" | "merged" | "closed";
 
 export interface RemoteRef {
   readonly provider: GitProvider;
-  readonly baseUrl: string;      // vd: "https://gitlab.com" hoặc "https://git.company.internal"
-  readonly projectPath: string;  // vd: "group/subgroup/repo" hoặc "owner/repo"
+  readonly baseUrl: string;      // e.g.: "https://gitlab.com" or "https://git.company.internal"
+  readonly projectPath: string;  // e.g.: "group/subgroup/repo" or "owner/repo"
 }
 
 export interface CreatePRInput {
@@ -152,88 +152,88 @@ export interface GitHost {
 }
 ```
 
-#### Hỗ trợ `parseRemote(remoteUrl, configuredHosts)`
-- Nhận cả SSH (`git@gitlab.com:org/sub/app.git`, `ssh://git@git.corp:2222/org/app.git`) và HTTPS (`https://gitlab.com/org/sub/app.git`, `https://github.com/org/app`).
-- Xác định provider theo thứ tự:
-  1. Khớp hostname với URL đã cấu hình trong `git.json` (quan trọng cho **GitLab self-hosted** có domain nội bộ không chứa chữ `"gitlab"`).
-  2. Khớp mặc định `github.com` → `"github"`, hoặc hostname chứa `gitlab` → `"gitlab"`.
-  3. Không khớp được → trả `null` (không tự đoán bừa).
+#### Support for `parseRemote(remoteUrl, configuredHosts)`
+- Accepts both SSH (`git@gitlab.com:org/sub/app.git`, `ssh://git@git.corp:2222/org/app.git`) and HTTPS (`https://gitlab.com/org/sub/app.git`, `https://github.com/org/app`).
+- It decides the provider in this order:
+  1. Match the hostname against the URL configured in `git.json` (important for **self-hosted GitLab** with an internal domain that does not contain the word `"gitlab"`).
+  2. Match the defaults: `github.com` → `"github"`, or a hostname containing `gitlab` → `"gitlab"`.
+  3. No match → return `null` (never guess blindly).
 
-#### Triển khai `GitLabHost` (ưu tiên số 1)
+#### `GitLabHost` implementation (priority 1)
 - API v4: `${baseUrl}/api/v4`, header `PRIVATE-TOKEN: <token>`.
-- Project path mã hoá `encodeURIComponent(projectPath)` (hỗ trợ cả subgroup nhiều cấp như `team/backend/api`).
-- `verify()` → `GET /user` → trả `{ user: username }`.
-- `findOpenPR(branch, base)` → `GET /projects/:id/merge_requests?state=opened&source_branch=...&target_branch=...` (dùng để chống tạo trùng MR sau restart/retry).
-- `createPR(input)` → `POST /projects/:id/merge_requests` với `{ source_branch, target_branch, title: draft ? "Draft: " + title : title, description: body, labels: labels.join(","), remove_source_branch: true }`.
+- The project path is encoded with `encodeURIComponent(projectPath)` (this also supports multi-level subgroups such as `team/backend/api`).
+- `verify()` → `GET /user` → returns `{ user: username }`.
+- `findOpenPR(branch, base)` → `GET /projects/:id/merge_requests?state=opened&source_branch=...&target_branch=...` (used to prevent a duplicate MR after a restart/retry).
+- `createPR(input)` → `POST /projects/:id/merge_requests` with `{ source_branch, target_branch, title: draft ? "Draft: " + title : title, description: body, labels: labels.join(","), remove_source_branch: true }`.
 - `getPR(iid)` → `GET /projects/:id/merge_requests/:iid`:
   - `state === "merged"` → `PRState = "merged"`, `merged_by = merged_by?.username ?? merge_user?.username ?? null`, `merged_at`, `merge_commit = merge_commit_sha ?? null`.
   - `state === "closed"` → `PRState = "closed"`.
-  - `state === "opened"` (hoặc `"locked"`) → `PRState = "open"`.
-- Mọi lỗi HTTP hoặc mạng ném `GitHostError(status, message)` đã lọc sạch token.
+  - `state === "opened"` (or `"locked"`) → `PRState = "open"`.
+- Every HTTP or network error throws `GitHostError(status, message)` with the token filtered out.
 
-#### Triển khai `GitHubHost` (cùng giao diện)
-- API v3: mặc định `https://api.github.com` (hoặc `${baseUrl}/api/v3` cho GitHub Enterprise), header `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`.
+#### `GitHubHost` implementation (same interface)
+- API v3: `https://api.github.com` by default (or `${baseUrl}/api/v3` for GitHub Enterprise), header `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`.
 - `verify()` → `GET /user` → `{ user: login }`.
 - `findOpenPR(branch, base)` → `GET /repos/:owner/:repo/pulls?state=open&head=:owner::branch&base=:base`.
-- `createPR(input)` → `POST /repos/:owner/:repo/pulls` (`{ title, head: branch, base, body, draft }`) + nếu có `labels`, gọi `POST /repos/:owner/:repo/issues/:number/labels`.
+- `createPR(input)` → `POST /repos/:owner/:repo/pulls` (`{ title, head: branch, base, body, draft }`) + if there are `labels`, call `POST /repos/:owner/:repo/issues/:number/labels`.
 - `getPR(number)` → `GET /repos/:owner/:repo/pulls/:number`:
-  - `merged === true` (hoặc `merged_at !== null`) → `"merged"`, `merged_by = merged_by?.login ?? null`, `merge_commit = merge_commit_sha ?? null`.
-  - `state === "closed"` và chưa merge → `"closed"`.
-  - Ngược lại → `"open"`.
+  - `merged === true` (or `merged_at !== null`) → `"merged"`, `merged_by = merged_by?.login ?? null`, `merge_commit = merge_commit_sha ?? null`.
+  - `state === "closed"` and not merged → `"closed"`.
+  - Otherwise → `"open"`.
 
 ---
 
-### 5.4. Vòng đời Worktree, Commit & Push (`src/repo/worktree.ts`)
+### 5.4. Worktree, commit and push lifecycle (`src/repo/worktree.ts`)
 
-1. **Snapshot chế độ Git & tên nhánh ngay lúc `REQUESTED` *(quyết định thiết kế)*:**
-   - Khi `startFeature` (hoặc `restart`) tạo event `REQUESTED`, harness kiểm tra một lần: project không phải `remote` (company server), `gitConfig.on === true`, repo là git work tree có remote khớp host đã cấu hình.
-   - Nếu đủ điều kiện, payload `REQUESTED` ghi cố định: `git: { branch, base, remote }`. Nhờ vậy:
-     - `Feature.replay()` hoàn toàn tất định.
-     - Feature bắt đầu trong worktree **luôn** đi vào pha `SHIPPING` khi qua `DONE_GATE` (kể cả khi người dùng tắt `/git off` giữa chừng — tránh bỏ rơi code đã duyệt trong worktree). Nếu host bị ngắt kết nối trước `SHIPPING`, pha `SHIPPING` chuyển sạch sang `SHIP_FAILED` để người dùng nối lại rồi `/git retry <fid>`.
-     - Feature bắt đầu khi git tắt **không** tạo worktree và đi thẳng `DONE_GATE → DEPLOYING` (tương thích ngược 100%).
-   - **Tên nhánh:** `luxebots/<fid>-<run4>` (thêm 4 ký tự hex ngẫu nhiên sinh mỗi lần `REQUESTED`, kèm slug rút gọn từ request nếu cần, chỉ `[a-z0-9-]`, tối đa 48 ký tự). Nhờ hậu tố `<run4>`, nếu một feature bị `/delete` (khi chưa mở MR) rồi khởi chạy lại cùng `fid`, nhánh mới không bao giờ đụng nhánh cũ trên remote.
-   - **Thư mục worktree:** `<home>/projects/<projectSlug>/worktrees/<fid>`.
-2. **Thời điểm tạo worktree:**
-   - Tạo lazily khi `Orchestrator` chuẩn bị chạy lượt agent đầu tiên của feature có `f.git !== null` (nếu `worktreePath` chưa tồn tại).
-   - Trước khi tạo: thử `git fetch <remote> <base>` (timeout 30s; nếu offline hoặc lỗi mạng nhẹ thì fallback về `<remote>/<base>` hoặc nhánh cục bộ `<base>` kèm note).
-   - Tạo worktree: `git worktree add -B <branch> <worktreePath> <startPoint>`.
-   - Nếu `checks.toml` khai báo `[git] setup`, chạy lệnh `setup` trong `worktreePath` (không qua shell, qua `std/proc.ts` `exec` với `setup_timeout`). Nếu `setup` fail → báo lỗi rõ và không chạy coder trên môi trường hỏng.
-3. **Trong suốt 5 bước SDLC (và quy tắc với VS Code):**
-   - `AgentRunner` dùng `worktreePath` làm `cwd` cho mọi role của feature đó (BA, Tech Lead, Coder, QA, Security), đồng thời `checks.run`, `Staging`, `Undo` và `writeRecord` đều chạy trên `worktreePath`.
-   - **Bỏ qua `editorKit` cho feature có worktree *(đã chốt 1A)*:** Khi `f.git !== null`, `AgentRunner.build()` luôn truyền `kit = null` (dùng built-in tools chạy thẳng trong `worktreePath`), bất kể feature được mở hay duyệt từ VS Code Agent mode, để tuyệt đối không sửa nhầm repo chính mà VS Code đang mở.
-   - Khi bị Reject ở cổng `change`: `Undo.restore` hoàn tác file trong chính `worktreePath`.
-   - Khi bị Restart giữa chừng: `worktreePath` vẫn còn nguyên trên đĩa, `inFlight()` tiếp tục chạy đúng trên `worktreePath` đó.
-4. **Đóng gói, Commit & Push tại pha `SHIPPING`:**
-   - Ghi `docs/features/<fid>.md` vào `worktreePath` (nếu chưa có).
-   - Chạy `git add -A` trong `worktreePath`.
-   - Kiểm tra `git status --porcelain` và `git rev-list --count <baseRef>..HEAD`:
-     - Nếu có thay đổi chưa commit → `git commit -m "feat(<fid>): <title>"` (kèm body tóm tắt ngắn gọn). Nếu repo chưa có `user.name`/`user.email`, truyền `-c user.name=luxebots -c user.email=luxebots@local` chỉ cho lệnh commit đó (không sửa git config của user).
-     - Nếu cả nhánh không có thay đổi nào so với base → phát `PR_FAILED` với lý do `"no changes to ship in a merge/pull request"`.
-   - **Push an toàn không lộ token:**
-     - Nếu remote là HTTPS và có token trong `git.json`: truyền xác thực qua biến môi trường `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.<baseUrl>.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic <base64>` (GitLab hỗ trợ `oauth2:<token>`, GitHub hỗ trợ `x-access-token:<token>`) + `GIT_TERMINAL_PROMPT=0`. Cách này không ghi token vào `.git/config`, không đặt token vào dòng lệnh `argv` (ẩn khỏi `ps`), và không bị treo hỏi mật khẩu.
-     - Nếu remote là SSH (`git@...`): chạy `git push -u <remote> <branch>` dùng SSH key của máy host (`GIT_TERMINAL_PROMPT=0`).
-   - **Retry & phục hồi lỗi *(đã chốt 2A)*:** Lỗi tạm thời (mạng/timeout/HTTP 5xx/429) khi `push`, `findOpenPR` hoặc `createPR` được tự retry với backoff `5s, 20s, 60s` (tiêm `sleep` cho test). Lỗi cấu hình/xác thực (401/403/404, host bị disconnect, không có thay đổi) dừng ngay không retry. Nếu vẫn thất bại → phát `PR_FAILED` chuyển sang `SHIP_FAILED` (giữ nguyên worktree và commit) để người dùng sửa token/VPN rồi chạy `/git retry <fid>`.
-   - Sau khi push thành công: gọi `host.findOpenPR(branch, base)` trước; nếu chưa có thì gọi `host.createPR(...)`. Phát `PR_OPENED`.
-5. **Dọn dẹp worktree & quy tắc `/delete <fid>` *(quyết định thiết kế)*:**
-   - Khi feature nhận `PR_MERGED`, `PR_CLOSED`, hoặc `DECLINED`: chạy `git worktree remove --force <worktreePath>` + `git worktree prune`, và xoá nhánh local `git branch -D <branch>` (bỏ qua nếu đã xoá).
-   - **`/delete <fid>` khi MR/PR đang mở:** Từ chối chạy `/delete` nếu feature đang ở `State.SHIPPING` hoặc `State.WAITING_MERGE` (trả lỗi rõ ràng: *"close the open MR/PR on remote first, or wait for it to merge"*). Ở mọi trạng thái khác (bao gồm `HALTED` và `SHIP_FAILED`), `/delete` dọn worktree + nhánh local rồi khởi động lại với hậu tố nhánh `<run4>` mới.
-   - Khi feature ở `HALTED` hoặc `SHIP_FAILED`: **giữ nguyên worktree** để người dùng kiểm tra hoặc chạy `/git retry <fid>`.
+1. **Snapshot the Git mode and the branch name at `REQUESTED` *(design decision)*:**
+   - When `startFeature` (or `restart`) creates the `REQUESTED` event, the harness checks once: the project is not `remote` (company server), `gitConfig.on === true`, and the repo is a git work tree whose remote matches a configured host.
+   - If the conditions are met, the `REQUESTED` payload records, fixed: `git: { branch, base, remote }`. As a result:
+     - `Feature.replay()` is fully deterministic.
+     - A feature that started in a worktree **always** enters the `SHIPPING` phase when it passes `DONE_GATE` (even if the user turns `/git off` midway, so approved code in the worktree is not abandoned). If the host is disconnected before `SHIPPING`, the `SHIPPING` phase moves cleanly to `SHIP_FAILED` so the user can reconnect and then run `/git retry <fid>`.
+     - A feature that started while git was off creates **no** worktree and goes straight `DONE_GATE → DEPLOYING` (100% backward compatible).
+   - **Branch name:** `luxebots/<fid>-<run4>` (4 random hex characters added, generated at each `REQUESTED`, plus a short slug from the request if needed, only `[a-z0-9-]`, at most 48 characters). Thanks to the `<run4>` suffix, if a feature is `/delete`d (before an MR is opened) and then started again with the same `fid`, the new branch never collides with the old branch on the remote.
+   - **Worktree folder:** `<home>/projects/<projectSlug>/worktrees/<fid>`.
+2. **When the worktree is created:**
+   - Created lazily when the `Orchestrator` is about to run the first agent turn of a feature with `f.git !== null` (if `worktreePath` does not exist yet).
+   - Before creating it: try `git fetch <remote> <base>` (timeout 30s; if offline or on a minor network error, fall back to `<remote>/<base>` or the local branch `<base>`, with a note).
+   - Create the worktree: `git worktree add -B <branch> <worktreePath> <startPoint>`.
+   - If `checks.toml` declares `[git] setup`, run the `setup` command in `worktreePath` (not through a shell, through `std/proc.ts` `exec` with `setup_timeout`). If `setup` fails, report a clear error and do not run the coder on a broken environment.
+3. **Throughout the five SDLC steps (and the rule for VS Code):**
+   - `AgentRunner` uses `worktreePath` as the `cwd` for every role of that feature (BA, Tech Lead, Coder, QA, Security), and `checks.run`, `Staging`, `Undo` and `writeRecord` all run on `worktreePath` too.
+   - **Skip `editorKit` for a feature with a worktree *(settled as 1A)*:** when `f.git !== null`, `AgentRunner.build()` always passes `kit = null` (uses the built-in tools running directly in `worktreePath`), whether the feature was opened or approved from VS Code Agent mode, so that it never edits the main repo that VS Code has open.
+   - On Reject at the `change` gate: `Undo.restore` undoes the files in `worktreePath` itself.
+   - On a Restart midway: `worktreePath` is still intact on disk, and `inFlight()` keeps running correctly on that same `worktreePath`.
+4. **Packaging, commit and push at the `SHIPPING` phase:**
+   - Write `docs/features/<fid>.md` into `worktreePath` (if it is not there yet).
+   - Run `git add -A` in `worktreePath`.
+   - Check `git status --porcelain` and `git rev-list --count <baseRef>..HEAD`:
+     - If there are uncommitted changes → `git commit -m "feat(<fid>): <title>"` (with a short summary body). If the repo has no `user.name`/`user.email`, pass `-c user.name=luxebots -c user.email=luxebots@local` for that commit command only (do not edit the user's git config).
+     - If the whole branch has no change against base → emit `PR_FAILED` with the reason `"no changes to ship in a merge/pull request"`.
+   - **Push safely without exposing the token:**
+     - If the remote is HTTPS and `git.json` has a token: pass the authentication through the environment variables `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.<baseUrl>.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic <base64>` (GitLab supports `oauth2:<token>`, GitHub supports `x-access-token:<token>`) + `GIT_TERMINAL_PROMPT=0`. This does not write the token into `.git/config`, does not put the token on the `argv` command line (hidden from `ps`), and does not hang asking for a password.
+     - If the remote is SSH (`git@...`): run `git push -u <remote> <branch>` using the host machine's SSH key (`GIT_TERMINAL_PROMPT=0`).
+   - **Retry and error recovery *(settled as 2A)*:** a temporary error (network/timeout/HTTP 5xx/429) in `push`, `findOpenPR` or `createPR` is retried automatically with backoff `5s, 20s, 60s` (`sleep` is injected for tests). A configuration/authentication error (401/403/404, a disconnected host, no changes) stops at once with no retry. If it still fails → emit `PR_FAILED` and move to `SHIP_FAILED` (keeping the worktree and the commit) so the user can fix the token/VPN and then run `/git retry <fid>`.
+   - After a successful push: call `host.findOpenPR(branch, base)` first; if there is none, call `host.createPR(...)`. Emit `PR_OPENED`.
+5. **Worktree cleanup and the `/delete <fid>` rule *(design decision)*:**
+   - When the feature receives `PR_MERGED`, `PR_CLOSED`, or `DECLINED`: run `git worktree remove --force <worktreePath>` + `git worktree prune`, and delete the local branch with `git branch -D <branch>` (skip if it is already deleted).
+   - **`/delete <fid>` while the MR/PR is open:** refuse to run `/delete` if the feature is in `State.SHIPPING` or `State.WAITING_MERGE` (return a clear error: *"close the open MR/PR on remote first, or wait for it to merge"*). In every other state (including `HALTED` and `SHIP_FAILED`), `/delete` cleans up the worktree + the local branch and then starts again with a new branch suffix `<run4>`.
+   - When the feature is in `HALTED` or `SHIP_FAILED`: **keep the worktree** so the user can inspect it or run `/git retry <fid>`.
 
 ---
 
-### 5.5. Mở rộng State Machine & Poller (`src/orchestrator/`)
+### 5.5. State machine extension and poller (`src/orchestrator/`)
 
-#### Chuyển trạng thái mới trong `src/orchestrator/state.ts`
+#### New transitions in `src/orchestrator/state.ts`
 
 ```text
-DONE_GATE ──(APPROVED, f.git === null)──► DEPLOYING ──(DEPLOYED)──► DEPLOYED   [hành vi cũ]
+DONE_GATE ──(APPROVED, f.git === null)──► DEPLOYING ──(DEPLOYED)──► DEPLOYED   [old behavior]
 DONE_GATE ──(APPROVED, f.git !== null)──► SHIPPING ◄──(PR_RETRY: /git retry)──┐
                                              │                                │
                         ┌───(PR_FAILED)──────┴──────(PR_OPENED)───┐           │
                         ▼                                         ▼           │
                    SHIP_FAILED ───────────────────────────────────┘           │
-                   (giữ worktree;                                 │           │
-                    có thể retry)                           WAITING_MERGE
+                   (keeps worktree;                               │           │
+                    can retry)                              WAITING_MERGE
                                                                   │
                                          ┌───(PR_CLOSED)──────────┴──────(PR_MERGED)───┐
                                          ▼                                             ▼
@@ -244,30 +244,30 @@ DONE_GATE ──(APPROVED, f.git !== null)──► SHIPPING ◄──(PR_RETRY:
                                                                                    DEPLOYED
 ```
 
-- `isOpen(f)` trả `true` cho `SHIPPING`, `SHIP_FAILED`, và `WAITING_MERGE` (feature chưa kết thúc).
-- `inFlight()` bổ sung `case "ship_pr": open.set(EventKind.PR_OPENED, a)` (cũng xoá khỏi `open` khi nhận `PR_FAILED`) — nếu server sập giữa lúc đang commit/push/tạo MR, lúc khởi động lại `resume()` sẽ chạy lại `ShipPR` (an toàn nhờ `findOpenPR` + kiểm tra commit sẵn có).
-- `SHIP_FAILED` và `WAITING_MERGE` không nằm trong `inFlight()`: `WAITING_MERGE` được `pollPRs()` tiếp nhận sau restart, còn `SHIP_FAILED` chờ người dùng gọi `/git retry <fid>`.
+- `isOpen(f)` returns `true` for `SHIPPING`, `SHIP_FAILED`, and `WAITING_MERGE` (the feature has not ended).
+- `inFlight()` adds `case "ship_pr": open.set(EventKind.PR_OPENED, a)` (also removed from `open` on `PR_FAILED`): if the server crashes in the middle of committing/pushing/creating the MR, `resume()` runs `ShipPR` again at restart (safe thanks to `findOpenPR` + the check for an existing commit).
+- `SHIP_FAILED` and `WAITING_MERGE` are not in `inFlight()`: `pollPRs()` picks up `WAITING_MERGE` after a restart, while `SHIP_FAILED` waits for the user to call `/git retry <fid>`.
 
-#### Cơ chế Polling trong `src/ui/server.ts`
-- Trong vòng lặp `clock` sẵn có (đang chạy mỗi 5s để gọi `inbox.round()` và `r.tick()`):
-  - Duyệt mọi project trong `s.projects.all()`, gọi `p.orch.pollPRs()` (nếu không phải `remote`/company server và `git.on === true`).
-  - `pollPRs()` tự kiểm tra bộ đếm thời gian riêng theo `poll_interval_s` (mặc định **30 giây**, cấu hình được từ 10s–3600s) và khóa chống chạy chồng (`polling` lock).
-  - Với mỗi feature đang ở `State.WAITING_MERGE` có `f.pr`:
-    - Gọi `host.getPR(f.pr.number)`.
-    - Nếu `state === "merged"` → phát `EventKind.PR_MERGED` với `{ merged_by, merged_at, merge_commit }`.
-    - Nếu `state === "closed"` → phát `EventKind.PR_CLOSED` với `{ reason: "closed on remote" }`.
-    - Nếu lỗi mạng/401/5xx → ghi nhớ lỗi gần nhất theo feature và chỉ `notify` **1 lần** cho mỗi lý do khác nhau (giống cơ chế báo lỗi của `Inbox`), không làm `HALTED` feature và không chặn các feature khác.
-- Có lệnh `/git poll` để người dùng ép kiểm tra ngay lập tức mà không cần đợi 30s.
+#### The polling mechanism in `src/ui/server.ts`
+- In the existing `clock` loop (which runs every 5s to call `inbox.round()` and `r.tick()`):
+  - Walk every project in `s.projects.all()` and call `p.orch.pollPRs()` (if it is not `remote`/the company server and `git.on === true`).
+  - `pollPRs()` checks its own timer by `poll_interval_s` (default **30 seconds**, configurable from 10s to 3600s) and a lock against overlapping runs (the `polling` lock).
+  - For each feature in `State.WAITING_MERGE` that has `f.pr`:
+    - Call `host.getPR(f.pr.number)`.
+    - If `state === "merged"` → emit `EventKind.PR_MERGED` with `{ merged_by, merged_at, merge_commit }`.
+    - If `state === "closed"` → emit `EventKind.PR_CLOSED` with `{ reason: "closed on remote" }`.
+    - On a network/401/5xx error → remember the latest error per feature and `notify` only **once** for each different reason (like the error reporting of `Inbox`), do not `HALTED` the feature, and do not block other features.
+- There is a `/git poll` command so the user can force a check right away without waiting 30s.
 
-#### Điểm nối cho Plan 2 (Auto Deploy, Monitor & Report)
-- Khi `WAITING_MERGE` nhận `PR_MERGED`, state machine lưu đầy đủ thông tin merge (`f.pr.merged_by`, `f.pr.merged_at`, `f.pr.merge_commit`, `f.pr.url`, `f.pr.branch`, `f.pr.base`) vào `Feature` và trả về action `new Deploy()`.
-- Trong Plan 1, `execute` của `Deploy` vẫn giữ hành vi hiện tại (phát `DEPLOYED` và thông báo feature đã hoàn tất sau khi Owner merge), đồng thời đã mang sẵn `merge_commit` & `base` trên `Feature` để Plan 2 thay phần thân của `Deploy` bằng Auto Deploy + Resource Monitor + Report mà không phải sửa lại state machine của Git/PR.
+#### Join point for Plan 2 (Auto Deploy, Monitor and Report)
+- When `WAITING_MERGE` receives `PR_MERGED`, the state machine stores the full merge information (`f.pr.merged_by`, `f.pr.merged_at`, `f.pr.merge_commit`, `f.pr.url`, `f.pr.branch`, `f.pr.base`) in `Feature` and returns the action `new Deploy()`.
+- In Plan 1, the `execute` of `Deploy` keeps its current behavior (emit `DEPLOYED` and announce that the feature is complete after the Owner's merge), and it already carries `merge_commit` and `base` on `Feature` so that Plan 2 can replace the body of `Deploy` with Auto Deploy + Resource Monitor + Report without changing the Git/PR state machine again.
 
 ---
 
-### 5.6. Cấu hình, Lệnh `/git`, API & Web UI
+### 5.6. Configuration, the `/git` command, API and web UI
 
-#### Lưu trữ `<home>/git.json` (`src/core/git_config.ts`)
+#### Storage in `<home>/git.json` (`src/core/git_config.ts`)
 ```json
 {
   "on": true,
@@ -278,54 +278,54 @@ DONE_GATE ──(APPROVED, f.git !== null)──► SHIPPING ◄──(PR_RETRY:
   }
 }
 ```
-- File được ghi với quyền `0o600` (chỉ chủ máy đọc được), không bao giờ nằm trong repo.
-- Hỗ trợ thay đổi URL cho GitLab self-hosted (vd: `https://gitlab.company.local`).
+- The file is written with mode `0o600` (readable only by the machine's owner) and never sits in the repo.
+- Supports changing the URL for self-hosted GitLab (e.g.: `https://gitlab.company.local`).
 
-#### Lệnh `/git` (`src/ui/commands/git.ts`)
-- `/git` — xem trạng thái các host đã nối, remote phát hiện của repo hiện tại, các MR/PR đang chờ merge.
-- `/git gitlab <token> [url]` — xác thực qua `verify()`, lưu cấu hình GitLab (mặc định `https://gitlab.com`). **Chỉ chạy trên Web UI.**
-- `/git github <token> [url]` — xác thực qua `verify()`, lưu cấu hình GitHub (mặc định `https://github.com`). **Chỉ chạy trên Web UI.**
-- `/git disconnect <gitlab|github>` — xóa cấu hình host.
-- `/git on | off` — bật/tắt tính năng git hosting & polling.
-- `/git interval <seconds>` — đổi chu kỳ polling (10–3600s).
-- `/git poll` — kiểm tra trạng thái các MR/PR đang chờ ngay lập tức.
-- `/git retry <fid>` — thử đẩy lại nhánh & mở MR/PR cho feature đang ở trạng thái `ship_failed` (không phải chạy lại 5 bước SDLC).
+#### The `/git` command (`src/ui/commands/git.ts`)
+- `/git`: show the state of the connected hosts, the detected remote of the current repo, and the MR/PRs waiting to be merged.
+- `/git gitlab <token> [url]`: authenticate through `verify()` and save the GitLab configuration (default `https://gitlab.com`). **Runs only on the web UI.**
+- `/git github <token> [url]`: authenticate through `verify()` and save the GitHub configuration (default `https://github.com`). **Runs only on the web UI.**
+- `/git disconnect <gitlab|github>`: delete the host configuration.
+- `/git on | off`: turn the git hosting and polling feature on or off.
+- `/git interval <seconds>`: change the polling period (10–3600s).
+- `/git poll`: check the state of the waiting MR/PRs right away.
+- `/git retry <fid>`: try again to push the branch and open the MR/PR for a feature in the state `ship_failed` (without rerunning the five SDLC steps).
 
-#### Chính sách bảo mật `secretRefusal` (`src/ui/commands/table.ts`)
-- Bổ sung vào `secretRefusal(said, via)` cho mọi đường vào ngoài `"web"` (VS Code, Telegram, Discord, Slack):
-  - Chặn các lệnh `/git gitlab ...`, `/git github ...`.
-  - Chặn mọi chuỗi chứa prefix token phổ biến: `glpat-`, `ghp_`, `github_pat_`.
-- Các lệnh không mang bí mật (`/git`, `/git poll`, `/git retry <fid>`) vẫn dùng được từ mọi gateway (Web, VS Code, Telegram, Discord, Slack), giống mẫu của `/inbox`.
+#### The `secretRefusal` security policy (`src/ui/commands/table.ts`)
+- Added to `secretRefusal(said, via)` for every entry point other than `"web"` (VS Code, Telegram, Discord, Slack):
+  - Block the commands `/git gitlab ...`, `/git github ...`.
+  - Block any string that contains a common token prefix: `glpat-`, `ghp_`, `github_pat_`.
+- Commands that carry no secret (`/git`, `/git poll`, `/git retry <fid>`) stay usable from every gateway (Web, VS Code, Telegram, Discord, Slack), like the pattern of `/inbox`.
 
-#### HTTP API & Web UI
-- `GET /api/git` → `GitStatus` (`{ on, poll_interval_s, remote: { provider, baseUrl, projectPath } | null, hosts: [{ provider, url, connected, user, error }] }` — **không bao giờ chứa token**).
-- `POST /api/git` → nhận `{ command }` bắt đầu bằng `/git`, chạy qua `Commands.run` với `via: "web"` và thu câu trả lời (giống pattern của `/api/inbox` và `/api/settings`).
-- **Settings › Connections (`web/src/components/Connections.tsx`):** thêm thẻ **Git Hosting** cho GitLab (đặt đầu tiên) và GitHub — nhập URL (tuỳ chọn cho self-hosted) + Token, nút Connect / Disconnect, bật/tắt On/Off, nút Check now (`/git poll`), hiển thị remote tự nhận diện của repo hiện tại.
-- **Pane Work / Feature card:** khi feature có `pr`, hiển thị nút/link tới MR/PR (`!42` cho GitLab, `#42` cho GitHub) kèm nhãn trạng thái (`Waiting for merge`, `Merged`, `Closed`); khi ở `ship_failed`, hiển thị lý do lỗi và nút **Retry PR** gọi `/git retry <fid>`.
+#### HTTP API and web UI
+- `GET /api/git` → `GitStatus` (`{ on, poll_interval_s, remote: { provider, baseUrl, projectPath } | null, hosts: [{ provider, url, connected, user, error }] }`, **never containing a token**).
+- `POST /api/git` → takes `{ command }` starting with `/git`, runs it through `Commands.run` with `via: "web"` and collects the answer (like the pattern of `/api/inbox` and `/api/settings`).
+- **Settings › Connections (`web/src/components/Connections.tsx`):** add a **Git Hosting** card for GitLab (placed first) and GitHub: enter the URL (optional for self-hosted) + Token, Connect / Disconnect buttons, an On/Off switch, a Check now button (`/git poll`), and show the auto-detected remote of the current repo.
+- **Work pane / Feature card:** when the feature has a `pr`, show a button/link to the MR/PR (`!42` for GitLab, `#42` for GitHub) with a status label (`Waiting for merge`, `Merged`, `Closed`); when it is in `ship_failed`, show the failure reason and a **Retry PR** button that calls `/git retry <fid>`.
 
 ---
 
-## 6. Chiến lược kiểm thử (100% Offline)
+## 6. Test strategy (100% offline)
 
 1. **`tests/git_host.test.ts`:**
-   - Test `parseRemote` cho đủ dạng SSH/HTTPS của `gitlab.com`, GitLab self-hosted có subgroup, `github.com`, URL có port, URL không hợp lệ.
-   - Test `GitLabHost` và `GitHubHost` với `fetch` giả: `verify`, `findOpenPR`, `createPR` (cả draft + labels), `getPR` (`open` / `merged` / `closed`), xử lý HTTP 401/404/500 mà không lộ token.
+   - Test `parseRemote` for every SSH/HTTPS form of `gitlab.com`, self-hosted GitLab with subgroups, `github.com`, a URL with a port, and an invalid URL.
+   - Test `GitLabHost` and `GitHubHost` with a fake `fetch`: `verify`, `findOpenPR`, `createPR` (both draft + labels), `getPR` (`open` / `merged` / `closed`), and handling of HTTP 401/404/500 without exposing the token.
 2. **`tests/worktree.test.ts`:**
-   - Tạo repo git thật + bare remote cục bộ trong `/tmp` (không mạng): test `create`, `setup` command, `commitAndPush` (có thay đổi, không có thay đổi, push lên bare remote thật), `remove`, và tính idempotent sau restart.
+   - Create a real git repo + a local bare remote in `/tmp` (no network): test `create`, the `setup` command, `commitAndPush` (with changes, without changes, a push to a real bare remote), `remove`, and idempotency after a restart.
 3. **`tests/orchestrator_git.test.ts`:**
-   - Test state machine thuần (`SHIPPING`, `WAITING_MERGE`, `PR_OPENED`, `PR_MERGED`, `PR_CLOSED`, `PR_FAILED`, `inFlight` restart recovery, tương thích ngược khi `ship_pr = false`).
-   - Test tích hợp `Orchestrator` + `FakeBrain` + `FakeGitHost` + bare remote cục bộ: chạy trọn flow → `DONE_GATE` approved → commit & push vào worktree → mở MR → `pollPRs()` phát hiện merged → dọn worktree → `DEPLOYED`.
-   - Test `pollPRs()` khi API lỗi tạm thời (báo lỗi 1 lần, không halt, lần sau hết lỗi vẫn merge bình thường) và khi MR bị close không merge (`DECLINED`).
+   - Test the pure state machine (`SHIPPING`, `WAITING_MERGE`, `PR_OPENED`, `PR_MERGED`, `PR_CLOSED`, `PR_FAILED`, `inFlight` restart recovery, backward compatibility when `ship_pr = false`).
+   - Test the `Orchestrator` + `FakeBrain` + `FakeGitHost` + local bare remote together: run the whole flow → `DONE_GATE` approved → commit and push into the worktree → open the MR → `pollPRs()` detects merged → clean up the worktree → `DEPLOYED`.
+   - Test `pollPRs()` when the API fails temporarily (reports the error once, does not halt, and next time without the error it still merges normally) and when the MR is closed without merging (`DECLINED`).
 4. **`tests/git_commands.test.ts`:**
-   - Test `/git` commands, `GET/POST /api/git` không lộ token, `secretRefusal` chặn `glpat-`/`ghp_`/`github_pat_`/`/git gitlab` ở editor & chat apps, chế độ company server trả 404/unavailable.
-5. **Kiểm tra toàn hệ thống:**
-   - `tests/layers.test.ts` đảm bảo mọi module mới đúng tầng.
+   - Test the `/git` commands, `GET/POST /api/git` not exposing the token, `secretRefusal` blocking `glpat-`/`ghp_`/`github_pat_`/`/git gitlab` in the editor and chat apps, and company server mode returning 404/unavailable.
+5. **Whole-system checks:**
+   - `tests/layers.test.ts` makes sure every new module is in the right layer.
    - `npm run check`, `npm run lint`, `npm test`, `cd web && npm run build`.
 
 ---
 
-## 7. Phần để ngỏ cho người cài đặt (Left to the Builder)
+## 7. Left to the builder
 
-- Cách đặt bố cục chi tiết (CSS class, spacing) của thẻ **Git Hosting** trong `Connections.tsx` miễn tuân theo design system hiện tại (dark theme mặc định, không dùng tím, màu nhấn vàng).
-- Thứ tự và format chi tiết các mục Markdown bên trong `prBody(f, limits)` (miễn có đủ Spec summary, danh sách thay đổi theo task, kết quả checks và ghi chú QA/Security).
-- Cách gom nhóm helper nội bộ trong `src/integrations/git_host.ts` (1 file hay tách helper nội bộ, miễn không vi phạm quy tắc tầng).
+- The detailed layout (CSS classes, spacing) of the **Git Hosting** card in `Connections.tsx`, as long as it follows the current design system (dark theme by default, no violet, gold accent).
+- The order and detailed format of the Markdown sections inside `prBody(f, limits)` (as long as it has the Spec summary, the list of changes per task, the checks results and the QA/Security notes).
+- How to group the internal helpers in `src/integrations/git_host.ts` (one file or split internal helpers, as long as it does not violate the layer rule).

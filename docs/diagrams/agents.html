@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Các loại agent và vai chúng chạy · luxebots</title>
+  <title>Agent kinds and the roles they run · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">UML class · luxebots</p>
-    <h1>Các loại agent và vai chúng chạy</h1>
+    <h1>Agent kinds and the roles they run</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 1280 892" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agents-title agents-desc">
-        <title id="agents-title">Các loại agent và vai chúng chạy</title>
-        <desc id="agents-desc">Agent trừu tượng cố định thuật toán của một lượt chạy; sáu lớp con là sáu loại hành vi, mỗi loại trả một kiểu kết quả (Spec, Plan, Changeset, Report, Route hoặc văn bản) và nhận các vai persona của nó, riêng TextAgent có thêm DeveloperAgent, DeskAgent và DepartmentAgent.</desc>
+        <title id="agents-title">Agent kinds and the roles they run</title>
+        <desc id="agents-desc">The abstract Agent fixes the algorithm of a run; its six subclasses are six kinds of behaviour, each returning one kind of result (Spec, Plan, Changeset, Report, Route or text) and taking its persona roles; TextAgent alone also has DeveloperAgent, DeskAgent and DepartmentAgent.</desc>
         <defs>
           <!-- UML ending: hollow triangle (inheritance) -->
           <marker id="uml-tri-accent" markerWidth="12" markerHeight="10" refX="12" refY="5" orient="auto"><polygon points="0 0, 12 5, 0 10" fill="#f5f5f5" stroke="#bf4520" stroke-width="1"/></marker>
@@ -172,7 +172,7 @@
         <line x1="784" y1="672" x2="1184" y2="672" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
         <text x="792" y="686" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): string</text>
         <line x1="784" y1="696" x2="1184" y2="696" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
-        <text x="792" y="710" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', system-ui, sans-serif">Ba lớp con của TextAgent</text>
+        <text x="792" y="710" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', system-ui, sans-serif">Three subclasses of TextAgent</text>
         <text x="792" y="726" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">DeveloperAgent</text>
         <text x="936" y="726" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">role: software-engineer</text>
         <text x="792" y="742" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">DeskAgent</text>
@@ -181,26 +181,26 @@
         <text x="936" y="758" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">role: null</text>
 
         <!-- Callouts -->
-        <text x="64" y="572" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Vai là dữ liệu, loại là hành vi:</text>
-        <text x="64" y="592" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">một loại chạy được nhiều vai.</text>
-        <text x="64" y="644" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">CONSULTANTS (của TechLeadAgent) và CREW</text>
-        <text x="64" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">(của DeveloperAgent) là subagent sinh ra</text>
-        <text x="64" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">trong một lượt chạy, không phải lớp.</text>
+        <text x="64" y="572" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A role is data, a kind is behaviour:</text>
+        <text x="64" y="592" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">one kind runs many roles.</text>
+        <text x="64" y="644" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">CONSULTANTS (of TechLeadAgent) and CREW</text>
+        <text x="64" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">(of DeveloperAgent) are subagents spawned</text>
+        <text x="64" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">inside a run, not classes.</text>
 
         <!-- Legend -->
         <line x1="32" y1="800" x2="1248" y2="800" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="818" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="818" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="832" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="841" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Agent, lớp gốc; cạnh kế thừa đi vào nó</text>
+        <text x="54" y="841" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Agent, the root class; inheritance edges enter it</text>
 
         <rect x="368" y="832" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="390" y="841" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="390" y="841" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
-        <text x="540" y="841" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">+ công khai · # bảo vệ · - riêng · chữ nghiêng = abstract</text>
+        <text x="540" y="841" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">+ public · # protected · - private · italic = abstract</text>
 
         <line x1="32" y1="868" x2="68" y2="868" stroke="#bf4520" stroke-width="1.2" marker-end="url(#uml-tri-accent)"/>
-        <text x="76" y="872" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Kế thừa (extends)</text>
+        <text x="76" y="872" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Inherits (extends)</text>
       </svg>
     </div>
   </div>

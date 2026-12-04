@@ -1,6 +1,6 @@
 /**
  * The diagrams of `docs/diagrams/` keep the conventions of `docs/architecture/core.md`
- * ("Quy ước của sơ đồ") that a machine can check: the index lists them all, each is one
+ * ("Diagram conventions") that a machine can check: the index lists them all, each is one
  * self-contained page sized to its viewBox, and the source files it names exist.
  */
 import assert from "node:assert/strict";
@@ -33,11 +33,11 @@ test("test_the_index_in_core_md_lists_every_diagram_and_no_doc_links_to_one_that
   }
 });
 
-test("test_each_diagram_is_one_self_contained_vietnamese_page_sized_to_its_viewbox", () => {
+test("test_each_diagram_is_one_self_contained_english_page_sized_to_its_viewbox", () => {
   for (const slug of slugs) {
     const html = page(slug);
     assert.ok(!html.includes("\r"), `${slug}: every file is LF`);
-    assert.ok(html.includes('<html lang="vi">'), `${slug}: lang`);
+    assert.ok(html.includes('<html lang="en">'), `${slug}: lang`);
     assert.ok(!/<script\b/i.test(html), `${slug}: no script`);
     const remote = [...html.matchAll(/\b(?:href|src)="(https?:[^"]+)"/g)]
       .map((m) => m[1] as string)
@@ -56,7 +56,7 @@ test("test_each_diagram_is_one_self_contained_vietnamese_page_sized_to_its_viewb
     const title = html.indexOf(`<title id="${slug}-title">`);
     const desc = html.indexOf(`<desc id="${slug}-desc">`);
     assert.ok(title > 0 && desc > title, `${slug}: <title> then <desc>`);
-    assert.ok(html.includes(">CHÚ GIẢI<"), `${slug}: the legend strip`);
+    assert.ok(html.includes(">LEGEND<"), `${slug}: the legend strip`);
   }
 });
 

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bước 3: một cây chung hay mỗi việc một bản sao · luxebots</title>
+  <title>Step 3: one shared tree or one copy per job · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -61,13 +61,13 @@
 </head>
 <body>
   <div class="frame">
-    <p class="eyebrow">Architecture delta · luxebots · đề xuất</p>
-    <h1>Bước 3 nếu cần: một cây chung hay mỗi việc một bản sao</h1>
+    <p class="eyebrow">Architecture delta · luxebots · proposal</p>
+    <h1>Step 3 if needed: one shared tree or one copy per job</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 1280 800" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="orchestra-worktrees-title orchestra-worktrees-desc">
-        <title id="orchestra-worktrees-title">Bước 3: mỗi việc vướng file một bản sao</title>
-        <desc id="orchestra-worktrees-desc">Ở bước 1–2 mọi việc ghi vào một cây và việc vướng file thì chờ; ở bước 3 nhạc trưởng cho việc vướng file một bản sao dựng bằng git riêng, Reject chỉ bỏ bản sao, Approve áp thay đổi vào cây chính và xung đột khi gộp do chủ giải, còn việc không vướng vẫn ghi thẳng vào cây chính.</desc>
+        <title id="orchestra-worktrees-title">Step 3: one copy per clashing job</title>
+        <desc id="orchestra-worktrees-desc">In steps 1–2 every job writes into one tree and a job that clashes on a file waits; in step 3 the conductor gives a job that clashes on a file its own copy, built with a separate git, Reject only drops the copy, Approve applies the change to the main tree and the owner resolves conflicts at merge, while a job with no clash still writes straight into the main tree.</desc>
         <defs>
           <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#bf4520"/></marker>
@@ -77,12 +77,12 @@
         <rect width="100%" height="100%" fill="#f5f5f5"/>
 
         <!-- Panel headings and rules -->
-        <text x="32" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Bước 1–2: một cây</text>
-        <text x="32" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">vướng file thì việc chờ, không có gì để gộp</text>
-        <text x="480" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Thay đổi</text>
-        <text x="480" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">2 thành phần mới · 3 mũi tên mới · 1 đổi</text>
-        <text x="848" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Bước 3: bản sao cho việc vướng file</text>
-        <text x="848" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">bài toán đặt chỗ của PACT, giải tập trung</text>
+        <text x="32" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Steps 1–2: one tree</text>
+        <text x="32" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">on a file clash the job waits, nothing to merge</text>
+        <text x="480" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Changes</text>
+        <text x="480" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">2 new parts · 3 new arrows · 1 changed</text>
+        <text x="848" y="28" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', system-ui, sans-serif">Step 3: a copy for a clashing job</text>
+        <text x="848" y="48" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">PACT's placement problem, solved centrally</text>
         <path d="M448,16 V640 M832,16 V640" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
 
         <!-- Arrows (before the boxes) -->
@@ -119,128 +119,128 @@
         <rect x="152" y="96" width="160" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="152" y="96" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="164" y="111" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="164" y="132" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Việc ghi ×N</text>
-        <text x="164" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">coder và developer</text>
+        <text x="164" y="132" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Writing jobs ×N</text>
+        <text x="164" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">coder and developer</text>
 
         <!-- Steps 1-2: the conductor (changed) -->
         <rect x="48" y="208" width="368" height="72" rx="6" fill="#f5f5f5"/>
         <rect x="48" y="208" width="368" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <path d="M49,220 V268" fill="none" stroke="#4f5d75" stroke-width="3"/>
         <text x="60" y="223" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">~ CHANGED</text>
-        <text x="60" y="244" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Nhạc trưởng</text>
-        <text x="60" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">giữ file, co-change</text>
-        <text x="60" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">vướng file: việc chờ</text>
+        <text x="60" y="244" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Conductor</text>
+        <text x="60" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">holds files, co-change</text>
+        <text x="60" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">file clash: job waits</text>
 
         <!-- Steps 1-2: the tree -->
         <rect x="48" y="568" width="368" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="48" y="568" width="368" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
         <text x="60" y="583" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="60" y="604" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Cây chính</text>
-        <text x="60" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">thư mục repo; chat VS Code ghi ở đây</text>
+        <text x="60" y="604" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Main tree</text>
+        <text x="60" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">repo folder; VS Code chats write here</text>
 
         <!-- Step 3: the writing jobs -->
         <rect x="968" y="96" width="160" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="968" y="96" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="980" y="111" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="980" y="132" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Việc ghi ×N</text>
-        <text x="980" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">coder và developer</text>
+        <text x="980" y="132" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Writing jobs ×N</text>
+        <text x="980" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">coder and developer</text>
 
         <!-- Step 3: the conductor (changed) -->
         <rect x="864" y="208" width="368" height="72" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="208" width="368" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <path d="M865,220 V268" fill="none" stroke="#4f5d75" stroke-width="3"/>
         <text x="876" y="223" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">~ CHANGED</text>
-        <text x="876" y="244" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Nhạc trưởng</text>
-        <text x="876" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">giữ file, co-change</text>
-        <text x="876" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">vướng file: việc sang bản sao</text>
+        <text x="876" y="244" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Conductor</text>
+        <text x="876" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">holds files, co-change</text>
+        <text x="876" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">file clash: job moves to a copy</text>
 
         <!-- Step 3: the copies (focal, added) -->
         <rect x="864" y="328" width="160" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="328" width="160" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
         <rect x="868" y="332" width="152" height="72" rx="4" fill="none" stroke="#bf4520" stroke-width="0.8"/>
         <text x="876" y="345" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">+ ADDED</text>
-        <text x="876" y="366" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Bản sao ×K</text>
-        <text x="876" y="382" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">git riêng, như shadow.ts</text>
-        <text x="876" y="396" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Reject: bỏ bản sao</text>
+        <text x="876" y="366" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Copies ×K</text>
+        <text x="876" y="382" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">own git, like shadow.ts</text>
+        <text x="876" y="396" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Reject: drop the copy</text>
 
         <!-- Step 3: the merge (added) -->
         <rect x="864" y="448" width="160" height="80" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="448" width="160" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="868" y="452" width="152" height="72" rx="4" fill="none" stroke="#4f5d75" stroke-width="0.8"/>
         <text x="876" y="465" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">+ ADDED</text>
-        <text x="876" y="486" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Gộp khi Approve</text>
-        <text x="876" y="502" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">áp diff vào cây chính</text>
-        <text x="876" y="516" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">xung đột: chủ giải</text>
+        <text x="876" y="486" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Merge on Approve</text>
+        <text x="876" y="502" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">apply diff to main tree</text>
+        <text x="876" y="516" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">conflict: owner resolves</text>
 
         <!-- Step 3: the tree -->
         <rect x="864" y="568" width="368" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="864" y="568" width="368" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
         <text x="876" y="583" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.08em">= UNCHANGED</text>
-        <text x="876" y="604" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Cây chính</text>
-        <text x="876" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">thư mục repo; chat VS Code ghi ở đây</text>
+        <text x="876" y="604" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">Main tree</text>
+        <text x="876" y="620" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">repo folder; VS Code chats write here</text>
 
         <!-- Ledger -->
         <text x="480" y="102" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">01</text>
         <text x="512" y="100" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">CHANGED · conductor</text>
-        <text x="512" y="120" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Vướng file: cho bản sao thay vì bắt chờ</text>
+        <text x="512" y="120" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">On a clash: give a copy instead of waiting</text>
         <path d="M512,132 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="154" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">02</text>
         <text x="512" y="152" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · copies</text>
-        <text x="512" y="172" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Bản sao: git riêng, như repo/shadow.ts</text>
+        <text x="512" y="172" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Copy: own git, like repo/shadow.ts</text>
         <path d="M512,184 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="206" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">03</text>
         <text x="512" y="204" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · merge</text>
-        <text x="512" y="224" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Approve áp diff vào cây chính</text>
+        <text x="512" y="224" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Approve applies the diff to the main tree</text>
         <path d="M512,236 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="258" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">04</text>
         <text x="512" y="256" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · CONFLICT</text>
-        <text x="512" y="276" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Việc vướng file ghi vào bản sao của nó</text>
+        <text x="512" y="276" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">A clashing job writes to its own copy</text>
         <path d="M512,288 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="310" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">05</text>
         <text x="512" y="308" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · APPROVE</text>
-        <text x="512" y="328" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Approve đưa bản sao sang bước gộp</text>
+        <text x="512" y="328" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Approve sends the copy to the merge step</text>
         <path d="M512,340 H800" fill="none" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="480" y="362" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">06</text>
         <text x="512" y="360" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">ADDED · APPLY</text>
-        <text x="512" y="380" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Xung đột khi gộp: chủ giải, như một PR</text>
+        <text x="512" y="380" fill="#2d3142" font-size="12" font-family="'Geist', system-ui, sans-serif">Merge conflict: owner resolves, like a PR</text>
         <text x="480" y="410" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">UNCHANGED</text>
-        <text x="480" y="428" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Việc ghi · Cây chính · WRITE · NO CONFLICT</text>
+        <text x="480" y="428" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Writing jobs · Main tree · WRITE · NO CONFLICT</text>
 
         <!-- Callouts -->
-        <text x="48" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Đụng file thì chờ: chậm hơn,</text>
-        <text x="48" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">nhưng không ai phải gộp gì.</text>
-        <text x="864" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Mỗi bản sao cần node_modules, .venv, cổng riêng</text>
-        <text x="864" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">cho app QA; tool VS Code chỉ ghi thư mục đang mở.</text>
+        <text x="48" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A clash means waiting: slower,</text>
+        <text x="48" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">but nobody has to merge anything.</text>
+        <text x="864" y="664" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Each copy needs node_modules, .venv, its own port</text>
+        <text x="864" y="684" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">for the QA app; VS Code tools write only the open folder.</text>
 
         <!-- Legend -->
         <line x1="32" y1="712" x2="1248" y2="712" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="730" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="730" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="742" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bản sao: điều mới chính</text>
+        <text x="54" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Copies: main addition</text>
 
         <rect x="232" y="742" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="254" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="254" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
         <rect x="396" y="742" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-        <text x="418" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bên ngoài server</text>
+        <text x="418" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Outside the server</text>
 
         <rect x="556" y="741" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="1"/>
         <rect x="558" y="743" width="16" height="8" rx="1" fill="none" stroke="#4f5d75" stroke-width="0.8"/>
-        <text x="584" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">+ ADDED: thêm</text>
+        <text x="584" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">+ ADDED: new</text>
 
         <rect x="700" y="741" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="1"/>
         <path d="M701,743 V751" fill="none" stroke="#4f5d75" stroke-width="3"/>
-        <text x="728" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">~ CHANGED: đổi</text>
+        <text x="728" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">~ CHANGED: edited</text>
 
         <rect x="848" y="741" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="1"/>
-        <text x="876" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">= UNCHANGED: như cũ</text>
+        <text x="876" y="751" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">= UNCHANGED: as before</text>
 
         <line x1="32" y1="775" x2="60" y2="775" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="68" y="779" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ghi, đưa sang</text>
+        <text x="68" y="779" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Write, hand over</text>
 
         <line x1="232" y1="775" x2="260" y2="775" stroke="#4f5d75" stroke-width="2" marker-end="url(#arrow)"/>
-        <text x="268" y="779" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Mũi tên mới</text>
+        <text x="268" y="779" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">New arrow</text>
       </svg>
     </div>
   </div>

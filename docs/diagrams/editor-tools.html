@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Công cụ của VS Code chạy khi mô hình đang nghĩ · luxebots</title>
+  <title>VS Code tools run while the model is thinking · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Sequence · luxebots</p>
-    <h1>Công cụ của VS Code chạy khi mô hình đang nghĩ</h1>
+    <h1>VS Code tools run while the model is thinking</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 960 724" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="editor-tools-title editor-tools-desc">
-        <title id="editor-tools-title">Một lời gọi công cụ chạy trong VS Code</title>
-        <desc id="editor-tools-desc">Request đầu của Copilot Chat mang danh sách công cụ, agent gọi một công cụ, lời gọi nằm chờ ở Bridge và response kết thúc bằng tool_calls; VS Code chạy công cụ, request sau mang kết quả, Bridge trả kết quả cho lời gọi đang chờ và mô hình đi tiếp.</desc>
+        <title id="editor-tools-title">One tool call running in VS Code</title>
+        <desc id="editor-tools-desc">The first request of Copilot Chat carries the list of tools, the agent calls a tool, the call waits at the Bridge and the response ends with tool_calls; VS Code runs the tool, the next request carries the result, the Bridge returns the result to the waiting call and the model goes on.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -157,36 +157,36 @@
         <text x="840" y="76" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/claude.ts</text>
 
         <!-- Callouts -->
-        <text x="48" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Công cụ chạy trong VS Code, không chạy trong</text>
-        <text x="48" y="608" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">server; lời gọi chờ ở Bridge tối đa WAIT, 10 phút.</text>
-        <text x="496" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Một lượt đi qua hai request: response đầu hết</text>
-        <text x="496" y="608" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">ở tool_calls, request sau mang kết quả về.</text>
+        <text x="48" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">The tool runs in VS Code, not in the</text>
+        <text x="48" y="608" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">server; the call waits at the Bridge up to WAIT, 10 minutes.</text>
+        <text x="496" y="588" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">One turn goes through two requests: the first response ends</text>
+        <text x="496" y="608" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">at tool_calls, the next request brings the result back.</text>
 
         <!-- Legend -->
         <line x1="32" y1="640" x2="928" y2="640" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="658" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="658" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="672" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="681" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bridge: nơi lời gọi chờ</text>
+        <text x="54" y="681" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bridge: where the call waits</text>
 
         <rect x="252" y="672" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="274" y="681" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="274" y="681" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
 
         <rect x="420" y="672" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="442" y="681" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+        <text x="442" y="681" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The human's windows</text>
 
         <line x1="32" y1="701" x2="60" y2="701" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <text x="68" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Vào và ra khỏi Bridge</text>
+        <text x="68" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Into and out of the Bridge</text>
 
         <line x1="252" y1="701" x2="280" y2="701" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="288" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Gọi trong process</text>
+        <text x="288" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Call in the process</text>
 
         <line x1="420" y1="701" x2="448" y2="701" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <text x="456" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">HTTP qua ranh giới</text>
+        <text x="456" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">HTTP across the boundary</text>
 
         <line x1="620" y1="701" x2="640" y2="701" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
         <line x1="652" y1="701" x2="672" y2="701" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
-        <text x="680" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trả về, response</text>
+        <text x="680" y="705" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Returns, response</text>
       </svg>
     </div>
   </div>

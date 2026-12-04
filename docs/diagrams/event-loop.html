@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Một event đi qua orchestrator · luxebots</title>
+  <title>One event through the orchestrator · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Sequence · luxebots</p>
-    <h1>Một event đi qua orchestrator</h1>
+    <h1>One event through the orchestrator</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 960 780" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="event-loop-title event-loop-desc">
-        <title id="event-loop-title">Orchestrator xử lý một event</title>
-        <desc id="event-loop-desc">Orchestrator.handle khóa theo feature, dựng lại feature từ log, chạy step() thuần trên một bản sao, ghi event vào EventStore rồi mới chạy từng action: agent chạy nền và trả event kế tiếp, câu hỏi tới người, câu trả lời quay lại qua decide.</desc>
+        <title id="event-loop-title">The orchestrator handles one event</title>
+        <desc id="event-loop-desc">Orchestrator.handle locks by feature, rebuilds the feature from the log, runs the pure step() on a copy, writes the event to the EventStore and only then runs each action: an agent runs in the background and returns the next event, a question goes to the human, the answer comes back through decide.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -146,7 +146,7 @@
         <rect x="32" y="32" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="40" y="38" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="62" y="47" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CALLER</text>
-        <text x="104" y="66" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Người gọi</text>
+        <text x="104" y="66" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Caller</text>
         <text x="104" y="78" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">startFeature, decide</text>
         <rect x="200" y="32" width="176" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="200" y="32" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
@@ -176,27 +176,27 @@
         <text x="840" y="90" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">orchestrator/ports.ts</text>
 
         <!-- Callouts -->
-        <text x="32" y="632" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">step chạy trên bản sao trước khi ghi: event bị từ chối thì không vào log.</text>
-        <text x="32" y="656" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Flow tắt: execute giữ action lại, decide ném FLOWS_OFF; resume() làm tiếp từ log.</text>
+        <text x="32" y="632" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">step runs on a copy before the write: a rejected event does not enter the log.</text>
+        <text x="32" y="656" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Flow off: execute holds the action back, decide throws FLOWS_OFF; resume() continues from the log.</text>
 
         <!-- Legend -->
         <line x1="32" y1="692" x2="928" y2="692" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="710" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="710" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
         <rect x="32" y="724" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="733" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bước thuần, không I/O</text>
+        <text x="54" y="733" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Pure step, no I/O</text>
         <rect x="228" y="724" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="250" y="733" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="250" y="733" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
         <rect x="404" y="724" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="405" y1="731" x2="417" y2="731" stroke="#4f5d75" stroke-width="1"/>
-        <text x="426" y="733" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+        <text x="426" y="733" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">State on disk</text>
         <line x1="32" y1="757" x2="60" y2="757" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <text x="68" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ghi event vào log</text>
+        <text x="68" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Event written to the log</text>
         <line x1="228" y1="757" x2="256" y2="757" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="264" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Lời gọi</text>
+        <text x="264" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Call</text>
         <line x1="404" y1="757" x2="432" y2="757" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-        <text x="440" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trả về</text>
+        <text x="440" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Return</text>
         <line x1="572" y1="757" x2="600" y2="757" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-open)"/>
-        <text x="608" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bất đồng bộ, vào lại handle</text>
+        <text x="608" y="761" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Async, re-enters handle</text>
       </svg>
     </div>
   </div>

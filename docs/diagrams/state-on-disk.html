@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Trạng thái nằm ở tệp nào · luxebots</title>
+  <title>Which file holds which state · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,18 +62,18 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Tree · luxebots</p>
-    <h1>Trạng thái nằm ở tệp nào</h1>
+    <h1>Which file holds which state</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 1280 1320" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="state-on-disk-title state-on-disk-desc">
-        <title id="state-on-disk-title">Tệp nào giữ trạng thái nào, và module nào ghi nó</title>
-        <desc id="state-on-disk-desc">Thư mục home của luxebots giữ các tệp dùng chung cả home, kể cả git.json giữ token của các host git, và một thư mục cho mỗi project, trong đó events.db là tệp chung của nhật ký sự kiện, nhật ký giao diện và các thay đổi của chat, còn worktrees/ giữ worktree của từng feature; hai tệp còn lại nằm trong chính repo của project.</desc>
+        <title id="state-on-disk-title">Which file holds which state, and which module writes it</title>
+        <desc id="state-on-disk-desc">The luxebots home folder holds the files shared by the whole home, including git.json, which holds the tokens of the git hosts, and one folder for each project, in which events.db is the one file for the event log, the UI log and the chat changes, and worktrees/ holds each feature's worktree; the last two files sit in the project's own repo.</desc>
         <rect width="100%" height="100%" fill="#f5f5f5"/>
 
         <!-- Zone: what lives in the repo itself, outside <home> -->
         <rect x="216" y="1060" width="648" height="164" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
         <rect x="224" y="1064" width="632" height="16" rx="2" fill="#f5f5f5"/>
-        <text x="540" y="1076" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Nằm trong repo của project, ngoài &lt;home&gt;</text>
+        <text x="540" y="1076" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Lives in the project's repo, outside &lt;home&gt;</text>
 
         <!-- Connectors (before the boxes): parent right edge, bus, child left edge -->
         <path d="M172,538 H188 Q196,538 196,530 V294 Q196,286 204,286 H232" fill="none" stroke="#4f5d75" stroke-width="1"/>
@@ -103,8 +103,8 @@
         <rect x="232" y="252" width="200" height="72" rx="6" fill="#f5f5f5"/>
         <rect x="232" y="252" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="233" y1="320" x2="431" y2="320" stroke="#4f5d75" stroke-width="1"/>
-        <text x="332" y="282" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Cả home</text>
-        <text x="332" y="298" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ngay dưới &lt;home&gt;/</text>
+        <text x="332" y="282" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Whole home</text>
+        <text x="332" y="298" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">directly under &lt;home&gt;/</text>
         <rect x="232" y="768" width="200" height="72" rx="6" fill="#f5f5f5"/>
         <rect x="232" y="768" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="233" y1="836" x2="431" y2="836" stroke="#4f5d75" stroke-width="1"/>
@@ -115,7 +115,7 @@
         <rect x="232" y="1120" width="200" height="68" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="233" y1="1184" x2="431" y2="1184" stroke="#4f5d75" stroke-width="1"/>
         <text x="332" y="1150" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">&lt;repo&gt;/</text>
-        <text x="332" y="1166" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">thư mục của project</text>
+        <text x="332" y="1166" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">the project's folder</text>
         
         <!-- Leaves: files and the module that writes them -->
         <rect x="520" y="40" width="320" height="108" rx="6" fill="#f5f5f5"/>
@@ -200,7 +200,7 @@
         <rect x="520" y="1100" width="320" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="521" y1="1144" x2="839" y2="1144" stroke="#4f5d75" stroke-width="1"/>
         <text x="680" y="1122" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">.luxebots/checks.toml</text>
-        <text x="680" y="1135" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">do người viết · repo/checks.ts đọc</text>
+        <text x="680" y="1135" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">written by a human · read by repo/checks.ts</text>
         <rect x="520" y="1160" width="320" height="48" rx="6" fill="#f5f5f5"/>
         <rect x="520" y="1160" width="320" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="521" y1="1204" x2="839" y2="1204" stroke="#4f5d75" stroke-width="1"/>
@@ -208,25 +208,25 @@
         <text x="680" y="1195" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">orchestrator/service.ts · orchestrator/record.ts</text>
         
         <!-- Callouts -->
-        <text x="876" y="576" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">events.db: một tệp cho nhật ký sự kiện,</text>
-        <text x="876" y="596" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">nhật ký giao diện và các thay đổi của chat.</text>
-        <text x="876" y="812" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Máy chủ công ty không ghi shots/, worktrees/,</text>
-        <text x="876" y="832" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">git.json, routines.json hay hồ sơ trong repo.</text>
+        <text x="876" y="576" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">events.db: one file for the event log,</text>
+        <text x="876" y="596" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">the UI log and the chat changes.</text>
+        <text x="876" y="812" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">The company server does not write shots/, worktrees/,</text>
+        <text x="876" y="832" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">git.json, routines.json or the record in the repo.</text>
 
         <!-- Legend -->
         <line x1="32" y1="1256" x2="1248" y2="1256" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="1274" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="1274" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
         <rect x="32" y="1288" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
         <line x1="33" y1="1295" x2="45" y2="1295" stroke="#4f5d75" stroke-width="1"/>
-        <text x="54" y="1297" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tệp chung của ba module</text>
+        <text x="54" y="1297" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">File shared by three modules</text>
 
         <rect x="276" y="1288" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="277" y1="1295" x2="289" y2="1295" stroke="#4f5d75" stroke-width="1"/>
-        <text x="298" y="1297" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+        <text x="298" y="1297" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">State on disk</text>
 
         <line x1="476" y1="1293" x2="504" y2="1293" stroke="#4f5d75" stroke-width="1"/>
-        <text x="512" y="1297" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Thư mục chứa</text>
+        <text x="512" y="1297" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Containing folder</text>
       </svg>
     </div>
   </div>

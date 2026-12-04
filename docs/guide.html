@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hướng dẫn dùng luxebots</title>
+<title>luxebots user guide</title>
 <style>
 :root {
   color-scheme: dark light;
@@ -100,116 +100,116 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <body>
 <div class="page">
 
-<nav class="toc" aria-label="Mục lục">
-  <p>Mục lục</p>
-  <a href="#nhanh">Bắt đầu nhanh</a>
-  <a href="#cai-dat">Cài và chạy</a>
-  <a href="#dang-nhap">Đăng nhập</a>
-  <a href="#man-hinh">Màn hình</a>
-  <a href="#lam-viec">Làm việc với developer</a>
-  <a href="#dang-chay">Khi agent đang làm</a>
-  <a href="#transcript">Đọc transcript</a>
-  <a href="#duyet">Duyệt: phiếu vàng</a>
-  <a href="#checks">Khai báo cho repo</a>
-  <a href="#feature">Quy trình feature</a>
+<nav class="toc" aria-label="Contents">
+  <p>Contents</p>
+  <a href="#quick">Quick start</a>
+  <a href="#install">Install and run</a>
+  <a href="#sign-in">Sign-in</a>
+  <a href="#screen">The screen</a>
+  <a href="#working">Working with the developer</a>
+  <a href="#running">While the agent works</a>
+  <a href="#transcript">Reading the transcript</a>
+  <a href="#review">Review: the gold slip</a>
+  <a href="#checks">Declarations for the repo</a>
+  <a href="#feature">Feature flow</a>
   <a href="#git">Git hosting: MR/PR</a>
   <a href="#settings">Settings</a>
-  <a href="#cong-cu">Tìm, nhớ, retro, skill</a>
-  <a href="#lenh">Lệnh <code>/</code></a>
-  <a href="#phim">Phím tắt</a>
+  <a href="#tools">Search, memory, retro, skills</a>
+  <a href="#commands"><code>/</code> commands</a>
+  <a href="#keys">Keyboard shortcuts</a>
   <a href="#terminal">Terminal</a>
   <a href="#vscode">VS Code</a>
-  <a href="#app-chat">Telegram, Discord, Slack</a>
-  <a href="#inbox">Hộp thư và routine</a>
-  <a href="#cong-ty">Server công ty</a>
-  <a href="#luu-y">Lưu ý và giới hạn</a>
+  <a href="#chat-apps">Telegram, Discord, Slack</a>
+  <a href="#inbox">Mailbox and routines</a>
+  <a href="#company">Company server</a>
+  <a href="#notes">Notes and limits</a>
 </nav>
 
 <main>
 <header>
-  <h1>Hướng dẫn dùng luxebots</h1>
-  <p class="lead">luxebots là một đội agent AI viết phần mềm, chạy trên Claude Code. Agent làm, bạn duyệt. Mặc định mỗi chat có một <strong>developer</strong>: agent duy nhất được sửa file trong repo. Bạn giao việc, lái nó khi nó đang làm, rồi giữ hay trả lại những gì nó đã đổi. Quy trình feature nhiều vai (spec, plan, code, QA) là tuỳ chọn và tắt sẵn.</p>
+  <h1>luxebots user guide</h1>
+  <p class="lead">luxebots is a team of AI agents that write software, running on Claude Code. The agents work, you approve. By default each chat has one <strong>developer</strong>: the only agent allowed to edit files in the repo. You give it a job, steer it while it works, then keep or give back what it changed. The multi-role feature flow (spec, plan, code, QA) is optional and off by default.</p>
 </header>
 
-<section id="nhanh">
-<h2>Bắt đầu nhanh</h2>
+<section id="quick">
+<h2>Quick start</h2>
 <ol class="steps">
-  <li>Cài một lần: <code>npm install</code> ở thư mục luxebots và trong <code>web/</code>, rồi <code>npm run build</code> trong <code>web/</code>.</li>
-  <li>Chạy <code>npm start</code> rồi mở <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
-  <li>Bấm bánh răng <strong>Settings</strong>, tab <strong>Account</strong>, chọn <strong>Use subscription</strong> (gói Claude) hoặc <strong>Use API key</strong>.</li>
-  <li>Gõ yêu cầu vào ô soạn và nhấn <kbd>Enter</kbd>. Developer làm trong repo đang chọn ở ô <strong>Workspace</strong>.</li>
-  <li>Lượt xong mà developer đã ghi file thì một <strong>phiếu vàng</strong> hiện ở đầu chat. <strong>Approve</strong> để giữ thay đổi. <strong>Reject</strong> kèm lý do để trả file về như cũ, rồi developer làm lại.</li>
+  <li>Install once: <code>npm install</code> in the luxebots folder and in <code>web/</code>, then <code>npm run build</code> in <code>web/</code>.</li>
+  <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
+  <li>Click the <strong>Settings</strong> gear, the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
+  <li>Type your request into the composer and press <kbd>Enter</kbd>. The developer works in the repo chosen in the <strong>Workspace</strong> box.</li>
+  <li>When a turn ends and the developer has written files, a <strong>gold slip</strong> appears at the top of the chat. <strong>Approve</strong> keeps the change. <strong>Reject</strong> with a reason puts the files back as they were, and the developer tries again.</li>
 </ol>
 </section>
 
-<section id="cai-dat">
-<h2>Cài và chạy</h2>
-<p>Cần <strong>Node 24</strong> trở lên. Server chạy thẳng file <code>.ts</code>, không cần build. Riêng web UI phải build một lần (vào <code>web/dist</code>), và build lại sau mỗi lần cập nhật mã.</p>
-<pre><code>cd luxebots                  <span class="c"># thư mục bạn đã clone</span>
+<section id="install">
+<h2>Install and run</h2>
+<p>You need <strong>Node 24</strong> or later. The server runs <code>.ts</code> files directly, with no build. Only the web UI must be built once (into <code>web/dist</code>), and again after each code update.</p>
+<pre><code>cd luxebots                  <span class="c"># the folder you cloned</span>
 npm install
 cd web &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
 npm start                    <span class="c"># http://127.0.0.1:8765</span>
-npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></code></pre>
+npm start -- --port 8766     <span class="c"># run on another port</span></code></pre>
 <ul>
-  <li>Server chỉ nghe ở <code>127.0.0.1</code>. Lúc chạy, nó in ra <code>repo …</code>, <code>home …</code> và địa chỉ web. <kbd>Ctrl</kbd>+<kbd>C</kbd> để dừng: nó huỷ các lượt và việc đang chạy rồi chờ chúng dừng, tối đa 5 giây.</li>
-  <li><strong>Mỗi thư mục dữ liệu (home) chỉ có một app chạy</strong>. App ghi tên mình vào <code>.luxebots/server.json</code> khi nó chạy và xoá khi nó dừng. Chạy <code>npm start</code> hay <code>serve</code> khi home đã có một server hoặc một <a href="#terminal">chat terminal</a> đang chạy thì bị từ chối, và thông báo nói ai đang giữ, ví dụ <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. Lý do: hai app trên một home sẽ cùng ghi một cơ sở dữ liệu, và digest, routine sẽ gửi hai lần. Process bị tắt cứng (kill, mất điện) có thể để lại <code>server.json</code>; bản ghi mà process đã chết hay cổng không còn luxebots trả lời thì bị bỏ qua, nên xoá nó khi không có app nào chạy là an toàn.</li>
-  <li>Chạy lại server thì các phiếu thay đổi còn mở hiện lại. Feature đang dở (khi bật quy trình feature) cũng chạy tiếp. Lượt chat bị cắt ngang thì không chạy lại; bạn gửi lại tin.</li>
-  <li><strong>Dữ liệu của luxebots</strong> nằm ở <code>.luxebots/</code> trong thư mục cài (cạnh <code>src/</code>). Muốn để chỗ khác thì đặt biến <code>LUXEBOTS_HOME</code>.
+  <li>The server listens on <code>127.0.0.1</code> only. When it starts, it prints <code>repo …</code>, <code>home …</code> and the web address. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop: it cancels the running turns and jobs and waits for them to stop, for 5 seconds at most.</li>
+  <li><strong>Each data folder (home) runs only one app</strong>. The app writes its name into <code>.luxebots/server.json</code> when it starts and removes it when it stops. Running <code>npm start</code> or <code>serve</code> while the home already has a server or a <a href="#terminal">terminal chat</a> running is refused, and the message says who holds it, for example <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. The reason: two apps on one home would write to the same database, and the digest and routines would go out twice. A process that is killed hard (kill, power loss) may leave a <code>server.json</code> behind; a record whose process is dead, or whose port no luxebots answers on, is ignored, so deleting it when no app is running is safe.</li>
+  <li>When the server starts again, the change slips that were still open come back. A feature in progress (when the feature flow is on) also continues. A chat turn that was cut off does not run again; you send the message again.</li>
+  <li><strong>luxebots' own data</strong> lives in <code>.luxebots/</code> in the install folder (next to <code>src/</code>). To put it elsewhere, set the <code>LUXEBOTS_HOME</code> variable.
     <ul>
-      <li>Trong đó có <code>claude/</code> (bản đăng nhập Claude Code riêng, không đụng tới <code>~/.claude</code> của máy), <code>settings.json</code>, <code>agents/</code> và <code>projects/</code> (lịch sử, bộ nhớ, trạng thái thay đổi của từng repo).</li>
-      <li>Đừng xoá <code>.luxebots/claude</code>, vì xoá là mất đăng nhập.</li>
+      <li>It holds <code>claude/</code> (its own Claude Code sign-in, which does not touch the machine's <code>~/.claude</code>), <code>settings.json</code>, <code>agents/</code> and <code>projects/</code> (history, memory and change state of each repo).</li>
+      <li>Do not delete <code>.luxebots/claude</code>: deleting it loses the sign-in.</li>
     </ul>
   </li>
-  <li><strong>Chỉ tài khoản của bạn mở được thư mục đó</strong>: khi khởi động, luxebots đóng <code>.luxebots/</code> với các tài khoản khác trên máy (Windows: bỏ quyền kế thừa, chỉ để lại bạn, SYSTEM và Administrators). Không làm được thì nó in một dòng cảnh báo và vẫn chạy. Agent cũng không mở được thư mục này bằng tool đọc file.</li>
-  <li><strong>Bản cá nhân chỉ nghe chính máy này</strong>: mở web UI bằng <code>http://127.0.0.1:8765</code> hoặc <code>http://localhost:8765</code>. Địa chỉ khác (một tên miền trỏ về máy bạn, IP trong mạng LAN) nhận <code>this server answers only its own address</code>.</li>
+  <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
+  <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>
-<h3>Tin một repo: <code>/trust</code></h3>
-<p>Repo vừa clone là chữ của người khác: <code>CLAUDE.md</code> của nó ra chỉ dẫn cho agent, <code>.claude/</code> có thể chứa hook chạy lệnh, và <code>.luxebots/checks.toml</code> là lệnh luxebots tự chạy. Vì vậy mỗi repo bắt đầu ở trạng thái <strong>chưa tin</strong>, kể cả repo bạn đã dùng trước bản này.</p>
+<h3>Trusting a repo: <code>/trust</code></h3>
+<p>A freshly cloned repo is someone else's text: its <code>CLAUDE.md</code> gives instructions to the agent, <code>.claude/</code> may hold hooks that run commands, and <code>.luxebots/checks.toml</code> is commands luxebots runs by itself. So each repo starts <strong>untrusted</strong>, including a repo you used before this version.</p>
 <ul>
-  <li>Khi chưa tin: agent không đọc <code>CLAUDE.md</code>, <code>.claude/</code> và skill của repo; không check nào chạy và flow riêng của repo không tính; mọi lệnh shell và việc mở subagent chờ bạn bấm Approve (như chế độ <code>exec</code>); role đặt trên Codex không chạy. Chat nhắc một lần: <code>this folder is not trusted yet …</code></li>
-  <li><code>/trust</code> liệt kê những gì repo đang giữ: file chỉ dẫn, từng hook và lệnh của nó, server MCP, tên skill, và nguyên văn <code>checks.toml</code>. Đọc xong thì gõ <code>/trust on</code>. <code>/trust off</code> rút lại.</li>
-  <li>Tin là tin <code>checks.toml</code> như lúc bạn đọc. File đó đổi (developer sửa, hay <code>git pull</code> mang về) thì check thôi chạy cho tới khi bạn Approve thay đổi sửa nó, hoặc gõ <code>/trust on</code> lần nữa. Chat ghi <code>checks not run: .luxebots/checks.toml: it changed since its human read it …</code></li>
-  <li>Feature chạy trong git worktree (khi bật <code>/git</code>) lấy file từ nhánh trên remote. Nếu <code>checks.toml</code> ở đó khác bản bạn đã đọc thì check của feature không chạy và cổng change chờ bạn: <code>git pull</code> về repo, đọc, rồi <code>/trust on</code> lại.</li>
+  <li>While untrusted: the agent does not read the repo's <code>CLAUDE.md</code>, <code>.claude/</code> and skills; no check runs and the repo's own flow does not count; every shell command and every subagent start waits for you to click Approve (as in <code>exec</code> mode); a role set to Codex does not run. The chat says it once: <code>this folder is not trusted yet …</code></li>
+  <li><code>/trust</code> lists what the repo holds: instruction files, each hook and its command, MCP servers, skill names, and the verbatim <code>checks.toml</code>. When you have read it, type <code>/trust on</code>. <code>/trust off</code> takes it back.</li>
+  <li>Trust covers <code>checks.toml</code> as you read it. If that file changes (the developer edits it, or <code>git pull</code> brings a new one), checks stop running until you approve the change that edits it, or type <code>/trust on</code> again. The chat says <code>checks not run: .luxebots/checks.toml: it changed since its human read it …</code></li>
+  <li>A feature that runs in a git worktree (when <code>/git</code> is on) takes its files from the branch on the remote. If <code>checks.toml</code> there differs from the one you read, the feature's checks do not run and the change gate waits for you: <code>git pull</code> into the repo, read it, then <code>/trust on</code> again.</li>
 </ul>
-<h3>Repo nào được làm việc</h3>
+<h3>Which repo the work happens in</h3>
 <ul>
-  <li>Chat gõ trên web làm trong thư mục <code>workspaces/</code>, nằm dưới chỗ bạn chạy <code>npm start</code> (tự tạo nếu chưa có).</li>
-  <li>Chat từ VS Code làm trong workspace mà VS Code đang mở.</li>
-  <li>Chat từ <a href="#terminal">terminal</a> (<code>luxebots chat</code>) làm trong thư mục bạn đang đứng khi chạy lệnh. Chat hiện ở danh sách <strong>Chats</strong> của web với nhãn <strong>Terminal</strong>.</li>
-  <li>Ô <strong>Workspace</strong> trên web liệt kê mọi repo luxebots đã từng làm, kể cả các workspace VS Code. Chọn một repo thì trang tải lại vào repo đó.</li>
-  <li>Repo khác (chỉ ở bản cài cá nhân, server công ty không có mục này): chọn <strong>Open a folder…</strong> ở cuối danh sách, gõ hoặc dán đường dẫn đầy đủ của thư mục (ví dụ <code>D:/Work/my-app</code>; dấu ngoặc kép của "Copy as path" cũng được), rồi nhấn <kbd>Enter</kbd>.
+  <li>A chat typed on the web works in the <code>workspaces/</code> folder, under the place where you ran <code>npm start</code> (created if missing).</li>
+  <li>A chat from VS Code works in the workspace VS Code has open.</li>
+  <li>A chat from the <a href="#terminal">terminal</a> (<code>luxebots chat</code>) works in the folder you are standing in when you run the command. The chat shows in the web's <strong>Chats</strong> list with a <strong>Terminal</strong> label.</li>
+  <li>The <strong>Workspace</strong> box on the web lists every repo luxebots has ever worked in, VS Code workspaces included. Choose a repo and the page reloads into it.</li>
+  <li>Another repo (personal install only; the company server has no such entry): choose <strong>Open a folder…</strong> at the bottom of the list, type or paste the full path of the folder (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
     <ul>
-      <li>Lúc gõ, ô gợi ý các repo đã biết. <kbd>Esc</kbd> để thôi.</li>
-      <li>Đường dẫn tương đối hay thư mục không có thì bị từ chối, kèm lý do ngay dưới ô; chữ bạn gõ còn nguyên để sửa.</li>
-      <li>Mở xong, repo đó ở lại trong danh sách, kể cả sau khi khởi động lại server.</li>
+      <li>As you type, the box suggests the repos it knows. <kbd>Esc</kbd> to stop.</li>
+      <li>A relative path, or a folder that does not exist, is refused with the reason right under the box; what you typed stays so you can fix it.</li>
+      <li>Once opened, the repo stays in the list, also after the server restarts.</li>
     </ul>
   </li>
 </ul>
 </section>
 
-<section id="dang-nhap">
-<h2>Đăng nhập</h2>
-<p>Mỗi lúc chỉ dùng một cách. Chọn cách này thì cách kia bị đăng xuất.</p>
+<section id="sign-in">
+<h2>Sign-in</h2>
+<p>Only one way works at a time. Choosing one signs the other out.</p>
 <div class="cols">
   <div class="box">
-    <h3>Gói Claude (subscription)</h3>
-    <p>Vào Settings › Account › <strong>Use subscription</strong>. Mở link đăng nhập, đăng nhập xong thì dán mã vào ô <strong>Sign-in code</strong>.</p>
-    <p>Gõ trong chat web cũng được: <code>/login subscription</code>, rồi <code>/code &lt;mã&gt;</code>.</p>
+    <h3>Claude plan (subscription)</h3>
+    <p>Go to Settings › Account › <strong>Use subscription</strong>. Open the sign-in link, sign in, then paste the code into the <strong>Sign-in code</strong> box.</p>
+    <p>You can also type in the web chat: <code>/login subscription</code>, then <code>/code &lt;code&gt;</code>.</p>
   </div>
   <div class="box">
     <h3>API key Anthropic</h3>
-    <p>Vào Settings › Account › <strong>Use API key</strong>, dán key <code>sk-ant-…</code>. Cách này tính tiền theo token.</p>
+    <p>Go to Settings › Account › <strong>Use API key</strong> and paste the <code>sk-ant-…</code> key. This way is billed per token.</p>
   </div>
 </div>
 <ul>
-  <li><strong>Sign out</strong> (hay <code>/logout</code>) đăng xuất cách đang dùng. <code>/status</code> cho biết ai đang đăng nhập và quota còn bao nhiêu.</li>
-  <li>Key, mã đăng nhập, token bot, client secret của Google và webhook Slack <strong>chỉ nhập trên web</strong>. Gõ những thứ đó qua VS Code hay app chat sẽ bị từ chối, để bí mật không đi qua máy chủ của bên khác.</li>
+  <li><strong>Sign out</strong> (or <code>/logout</code>) signs out the way in use. <code>/status</code> says who is signed in and how much quota is left.</li>
+  <li>Keys, sign-in codes, bot tokens, Google's client secret and Slack webhooks are <strong>entered on the web only</strong>. Typing them through VS Code or a chat app is refused, so that secrets do not pass through someone else's server.</li>
 </ul>
 </section>
 
-<section id="man-hinh">
-<h2>Màn hình</h2>
-<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Sơ đồ màn hình luxebots: thanh trên cùng, ba cột Chats, Chat và cột Work với các tab Changes, Preview, Office, đánh số như danh sách bên dưới">
+<section id="screen">
+<h2>The screen</h2>
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar, three columns Chats, Chat and Work with the tabs Changes, Preview, Office, numbered like the list below">
   <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
   <text class="strong" x="26" y="36" style="font-size:15px">luxebots</text>
   <rect class="wf-box" x="104" y="21" width="124" height="22" rx="6"/>
@@ -223,11 +223,11 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <text class="strong" x="28" y="76">Chats</text>
   <text x="28" y="98">+ New chat</text>
   <text class="muted" x="28" y="120">Needs you</text>
-  <text x="28" y="138">Xuất CSV</text><circle cx="118" cy="134" r="4" style="fill:var(--accent)"/>
+  <text x="28" y="138">Export CSV</text><circle cx="118" cy="134" r="4" style="fill:var(--accent)"/>
   <text class="muted" x="28" y="162">Running</text>
-  <text x="28" y="180">Sửa lỗi đăng nhập</text>
+  <text x="28" y="180">Fix sign-in bug</text>
   <text class="muted" x="28" y="204">Today</text>
-  <text x="28" y="222">Đổi tên bảng</text>
+  <text x="28" y="222">Rename table</text>
   <text class="muted" x="28" y="240">Terminal</text>
   <text class="muted" x="28" y="382">Inbox · Routines</text>
   <rect class="wf-panel" x="140" y="56" width="276" height="340" rx="10"/>
@@ -240,12 +240,12 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <rect x="224" y="112" width="52" height="16" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
   <text class="ink" x="250" y="124" text-anchor="middle">Reject</text>
   <text class="strong" x="152" y="158">software-engineer</text>
-  <text x="152" y="176">Tôi sẽ thêm nút xuất CSV.</text>
+  <text x="152" y="176">I will add a CSV export button.</text>
   <rect class="wf-line" x="152" y="186" width="200" height="40" rx="4"/>
   <text class="mono" x="160" y="203">+--- [+] Read report.tsx ---</text>
   <text class="mono muted" x="160" y="219">|  58 lines</text>
   <rect class="wf-human" x="238" y="240" width="168" height="24" rx="12"/>
-  <text x="250" y="256">Thêm cả nút PDF nhé</text>
+  <text x="250" y="256">Add a PDF button too</text>
   <rect class="wf-box" x="150" y="322" width="256" height="40" rx="12"/>
   <text class="muted" x="162" y="346">Message</text>
   <rect class="wf-line" x="300" y="332" width="48" height="20" rx="10"/><text x="324" y="346" text-anchor="middle">auto</text>
@@ -254,7 +254,7 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <rect class="wf-box" x="424" y="56" width="200" height="190" rx="10"/>
   <text class="strong" x="436" y="76">Work</text>
   <text class="muted" x="436" y="98">Waiting for you</text>
-  <circle cx="442" cy="112" r="4" style="fill:var(--accent)"/><text x="452" y="116">Xuất CSV: phiếu thay đổi</text>
+  <circle cx="442" cy="112" r="4" style="fill:var(--accent)"/><text x="452" y="116">Export CSV: change slip</text>
   <text class="muted" x="436" y="140">Progress 2/4</text>
   <text class="muted" x="436" y="170">Jobs · 1 running</text>
   <text class="mono" x="436" y="186">[~] tests - 38 passed</text>
@@ -281,691 +281,691 @@ npm start -- --port 8766     <span class="c"># chạy ở cổng khác</span></c
   <circle class="wf-num" cx="140" cy="396" r="9"/><text class="num" x="140" y="400">9</text>
 </svg>
 <ol class="legend">
-  <li>Thanh trên cùng. Từ trái sang sau ô Workspace: tìm kiếm, bộ nhớ của agent, Connections (chỉ có khi dùng app chat), Settings, chuông, đổi theme, và menu <strong>Panes</strong>. Ở server công ty, tên người dùng và nút <strong>Sign out</strong> nằm cạnh tên luxebots.</li>
-  <li>Ô <strong>Workspace</strong>: repo đang làm. Ở bản cài cá nhân, mục cuối <strong>Open a folder…</strong> để gõ đường dẫn một repo khác.</li>
-  <li>Pane <strong>Chats</strong>: mọi chat của repo, chia nhóm Needs you (chat có phiếu chờ, có chấm vàng), Running, Today, Yesterday, Earlier; Inbox và Routines ở cuối. Chat không bắt đầu từ web có nhãn nguồn (VS Code, Telegram, Discord, Slack, Terminal). Nút <strong>New chat</strong> ở đầu.</li>
-  <li>Pane <strong>Chat</strong>: tên chat là dòng đầu có chữ bạn gõ (chat chỉ có ảnh thì tên là <code>1 image</code> hay <code>N images</code>), và menu ⋯ (New session, Compact, Clear history, Save as skill). Khi pane Chats không hiện, tên chat là ô chọn chat và có nút New chat.</li>
-  <li>Phiếu vàng: việc đang chờ bạn quyết. Dưới nó là transcript: lời agent, các khối tool, tin của bạn.</li>
-  <li>Ô soạn, có nút <code>+</code> đính ảnh, ô model và nút Send (thành Stop khi agent đang làm và ô soạn không có chữ lẫn ảnh). Phía trên là hàng chờ tin.</li>
-  <li>Pane <strong>Work</strong>: <strong>Waiting for you</strong> (mọi phiếu đang chờ của repo; bấm một dòng thì mở chat của nó và đưa phiếu lên), <strong>Progress N/M</strong>, <strong>Jobs</strong> và bảng <strong>Agents</strong>.</li>
-  <li>Nhóm tab <strong>Changes</strong>, <strong>Preview</strong>, <strong>Office</strong>: xem các mục dưới.</li>
-  <li>Dòng trạng thái: repo, phần context đã dùng, chi phí của chat, quota, nút <code>AG N</code> (mở pane Work) và <code>?</code> (bảng phím).</li>
+  <li>The top bar. From the left after the Workspace box: search, the agents' memory, Connections (only when chat apps are in use), Settings, the bell, the theme switch, and the <strong>Panes</strong> menu. On the company server, the user name and the <strong>Sign out</strong> button sit next to the luxebots name.</li>
+  <li>The <strong>Workspace</strong> box: the repo being worked on. On a personal install, the last entry <strong>Open a folder…</strong> lets you type the path of another repo.</li>
+  <li>The <strong>Chats</strong> pane: every chat of the repo, in groups Needs you (chats with a waiting slip, marked with a gold dot), Running, Today, Yesterday, Earlier; Inbox and Routines at the bottom. A chat that did not start on the web has a source label (VS Code, Telegram, Discord, Slack, Terminal). The <strong>New chat</strong> button is at the top.</li>
+  <li>The <strong>Chat</strong> pane: the chat's name is the first line you typed (a chat with only images is named <code>1 image</code> or <code>N images</code>), and the ⋯ menu (New session, Compact, Clear history, Save as skill). When the Chats pane is not shown, the chat name is a chat picker and there is a New chat button.</li>
+  <li>The gold slip: what is waiting for you to decide. Below it is the transcript: the agent's words, the tool blocks, your messages.</li>
+  <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue.</li>
+  <li>The <strong>Work</strong> pane: <strong>Waiting for you</strong> (every slip waiting in the repo; click a row to open its chat and bring the slip up), <strong>Progress N/M</strong>, <strong>Jobs</strong> and the <strong>Agents</strong> table.</li>
+  <li>The tab group <strong>Changes</strong>, <strong>Preview</strong>, <strong>Office</strong>: see the entries below.</li>
+  <li>The status line: repo, share of context used, the chat's cost, quota, the <code>AG N</code> button (opens the Work pane) and <code>?</code> (the key table).</li>
 </ol>
-<h3>Sắp xếp các pane</h3>
+<h3>Arranging the panes</h3>
 <ul>
-  <li>Mỗi ô là một <strong>pane</strong>: Chats, Chat, Work, Changes, Preview, Office. Mặc định là Chats, Chat, rồi một cột phải có Work ở trên và nhóm tab Changes, Preview, Office ở dưới.</li>
-  <li><strong>Kéo thả</strong>: kéo một tab thả lên một pane. Thả vào giữa thì thành tab của pane đó; thả sát một cạnh (phần tư ngoài) thì pane tách ra bên đó. Kéo thanh chia giữa hai pane để đổi cỡ; nhấp đúp vào thanh để chia đều.</li>
-  <li><strong>Bàn phím</strong>: mỗi tab có menu ⋯ với <strong>Move left/right/up/down</strong> (ghim pane vào cạnh cửa sổ), <strong>Join …</strong> (ghép vào nhóm tab khác) và <strong>Close</strong>. Thanh chia nhận <kbd>←</kbd> <kbd>→</kbd> (hoặc <kbd>↑</kbd> <kbd>↓</kbd>; thêm <kbd>Shift</kbd> thì bước lớn hơn) và <kbd>Enter</kbd> để chia đều.</li>
-  <li>Menu <strong>Panes</strong> ở thanh trên cùng bật hay tắt từng pane, và <strong>Reset layout</strong> trả về bố cục mặc định. <strong>Chat</strong> luôn có, không đóng được.</li>
-  <li>Trình duyệt nhớ bố cục. Pane Chat giữ nguyên chữ đang soạn và vị trí cuộn dù bạn kéo nó đi đâu. Các pane khác chỉ được dựng khi tab của nó đang hiện, nên đổi tab rồi quay lại thì Changes và Preview tải lại.</li>
-  <li>Màn hình hẹp (tới 900px, như điện thoại): chỉ có một dãy tab của mọi pane đang mở, Chat hiện trước, và không kéo thả được. Bố cục đã lưu vẫn còn khi màn hình rộng lại.</li>
+  <li>Each box is a <strong>pane</strong>: Chats, Chat, Work, Changes, Preview, Office. The default is Chats, Chat, then a right column with Work on top and the tab group Changes, Preview, Office below.</li>
+  <li><strong>Drag and drop</strong>: drag a tab and drop it on a pane. Dropped in the middle, it becomes a tab of that pane; dropped near an edge (the outer quarter), the pane splits off on that side. Drag the splitter between two panes to resize; double-click the splitter to even them out.</li>
+  <li><strong>Keyboard</strong>: each tab has a ⋯ menu with <strong>Move left/right/up/down</strong> (pins the pane to the window edge), <strong>Join …</strong> (merges it into another tab group) and <strong>Close</strong>. The splitter takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
+  <li>The <strong>Panes</strong> menu in the top bar shows or hides each pane, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li>The browser remembers the layout. The Chat pane keeps the text you are composing and its scroll position wherever you drag it. The other panes are built only while their tab is shown, so after you switch tabs and come back, Changes and Preview reload.</li>
+  <li>A narrow screen (up to 900px, like a phone): there is one row of tabs for all open panes, Chat is shown first, and drag and drop does not work. The saved layout is still there when the screen is wide again.</li>
 </ul>
-<h3>Các pane</h3>
+<h3>The panes</h3>
 <ul>
-  <li><strong>Changes</strong>: những gì developer của chat đã đổi trong repo kể từ lần bạn duyệt trước, kể cả khi lượt của nó còn chạy.
+  <li><strong>Changes</strong>: what the chat's developer has changed in the repo since you last approved, even while its turn is still running.
     <ul>
-      <li>Mỗi file có số dòng thêm và bớt. Bấm một file (hoặc <kbd>Enter</kbd>) để xem diff của nó, tức đúng những gì <strong>Reject</strong> sẽ trả lại. Diff dài gập ở 40 dòng; quá 2000 dòng thì bị cắt.</li>
-      <li>File chỉ đổi dấu xuống dòng (CRLF sang LF) không có diff: dòng ghi <code>line endings</code> bên tên file và câu <code>Line endings changed: CRLF to LF, 240 lines</code> nói rõ. Dòng <code>edited since</code> nghĩa là bạn đã tự sửa file sau lượt của developer: Reject sẽ để nguyên file đó.</li>
-      <li>Dưới danh sách: kết quả check của vòng gần nhất, điều bị giữ cho người xem (<strong>Held</strong>) và những chỗ nên nhìn thêm.</li>
-      <li>Khi phiếu của thay đổi đang chờ, một dòng mở phiếu đó trong chat. Pane này không có nút Approve hay Reject: trả lời ở phiếu.</li>
-      <li>File mà lệnh shell của developer ghi chỉ hiện khi lượt kết thúc.</li>
+      <li>Each file has its added and removed line counts. Click a file (or press <kbd>Enter</kbd>) to see its diff, which is exactly what <strong>Reject</strong> would give back. A long diff is folded at 40 lines; beyond 2000 lines it is cut.</li>
+      <li>A file that changed only its line endings (CRLF to LF) has no diff: the line says <code>line endings</code> beside the file name, and the sentence <code>Line endings changed: CRLF to LF, 240 lines</code> spells it out. A line saying <code>edited since</code> means you edited the file yourself after the developer's turn: Reject will leave that file as it is.</li>
+      <li>Under the list: the result of the checks of the latest round, what is held for a human to look at (<strong>Held</strong>) and the places worth a second look.</li>
+      <li>When the change's slip is waiting, one row opens that slip in the chat. This pane has no Approve or Reject button: answer on the slip.</li>
+      <li>Files written by the developer's shell commands show only when the turn ends.</li>
     </ul>
   </li>
-  <li><strong>Preview</strong>: app mà developer đang làm, chạy trên máy này, trong một khung.
+  <li><strong>Preview</strong>: the app the developer is building, running on this machine, in a frame.
     <ul>
-      <li>Gõ địa chỉ rồi <kbd>Enter</kbd>, ví dụ <code>localhost:5173</code>. Chỉ nhận <code>localhost</code>, <code>127.0.0.1</code> và <code>[::1]</code> (mọi cổng); địa chỉ khác bị từ chối kèm lý do.</li>
-      <li>Mở lần đầu, ô tự điền địa chỉ đã dùng cho repo này, hoặc <code>url</code> trong <code>[staging]</code> của <code>checks.toml</code> (server công ty thì không).</li>
-      <li><strong>Reload</strong> tải lại; <strong>Open in a tab</strong> mở ở tab riêng, cho app không cho nhúng vào khung.</li>
+      <li>Type an address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. Only <code>localhost</code>, <code>127.0.0.1</code> and <code>[::1]</code> are accepted (any port); another address is refused with the reason.</li>
+      <li>The first time it opens, the box fills in the address used for this repo, or the <code>url</code> in the <code>[staging]</code> table of <code>checks.toml</code> (not on the company server).</li>
+      <li><strong>Reload</strong> reloads; <strong>Open in a tab</strong> opens it in its own tab, for an app that does not allow framing.</li>
     </ul>
   </li>
-  <li><strong>Office</strong>: văn phòng 3D. Mỗi agent là một nhân vật ở bàn làm việc, làm theo những gì agent đang làm. Văn phòng nằm trên sân thượng một thành phố, và chuyển sang chiều tối khi dùng theme tối. Phần 3D chỉ tải khi bạn chọn tab này.</li>
-  <li>Theme tối là mặc định; nút mặt trời và mặt trăng đổi qua lại.</li>
-</ul>
-</section>
-
-<section id="lam-viec">
-<h2>Làm việc với developer</h2>
-<ul>
-  <li><strong>Mỗi tin là một lượt</strong> của developer. Developer đọc, sửa file, chạy lệnh, tìm trên web và mở trang (rồi đưa link), và có thể gọi hai subagent: <code>review</code> (chỉ đọc) và <code>test</code> (chỉ sửa test). Chữ trên trang web chỉ là dữ liệu: nó không làm developer chạy lệnh hay sửa file.</li>
-  <li><strong>Ô model</strong> cạnh nút gửi:
-    <ul>
-      <li><code>auto</code>: router chọn model và effort cho lượt.</li>
-      <li>Chọn tay: model <code>sonnet 5.5</code>, <code>opus 5.5</code>, <code>haiku 5.5</code>; effort <code>low</code>, <code>medium</code>, <code>high</code>.</li>
-      <li>Model đặt riêng cho role <code>software-engineer</code> trong Settings › Models thắng lựa chọn ở đây.</li>
-    </ul>
-  </li>
-  <li><strong>Check của repo trước khi dừng</strong> (nếu repo <a href="#checks">khai báo</a>):
-    <ul>
-      <li>Check đỏ thì developer nhận lại kết quả và sửa tiếp, tối đa 3 vòng. Nó dừng sớm nếu cùng một lỗi lặp lại.</li>
-      <li>Cuối lượt có dòng <code>checks passed: …</code>, hoặc <code>checks still failing (after 3 rounds): …</code> hay <code>checks still failing (the same failure twice): …</code>.</li>
-      <li>Check chỉ chạy khi lượt có đổi gì đó trong repo.</li>
-    </ul>
-  </li>
-  <li><kbd>@</kbd> chèn đường dẫn một file trong repo.</li>
-  <li>Dán (<kbd>Ctrl</kbd>+<kbd>V</kbd>), kéo thả hoặc bấm <code>+</code> để đính ảnh:
-    <ul>
-      <li>Tối đa 4 ảnh, mỗi ảnh không quá 5 MB, dạng png, jpeg, gif hoặc webp.</li>
-      <li>Tin cần có chữ hoặc ảnh. Gửi chỉ ảnh, không kèm chữ, được: developer đọc ảnh mà không có lời dặn, và tin đó không qua router (tới developer với model và effort mặc định, hoặc cái bạn đã chọn).</li>
-    </ul>
-  </li>
-  <li><kbd>/</kbd> mở danh sách lệnh. Khi ô soạn trống, <kbd>↑</kbd> và <kbd>↓</kbd> gọi lại các dòng đã gửi.</li>
-  <li>Menu ⋯ của chat:
-    <ul>
-      <li><strong>New session</strong>: phiên mới (<code>/new</code>); áp cho cả phiên của phòng ban tuỳ chỉnh và của bàn thư mà chat này đã dùng.</li>
-      <li><strong>Compact</strong>: thu gọn context (<code>/compact</code>), cũng cho các phiên đó.</li>
-      <li><strong>Clear history</strong>: quên lịch sử, giữ chi phí (<code>/clear</code>), cũng quên các phiên đó.</li>
-      <li><strong>Save as skill</strong>: lưu những gì chat dạy thành skill (<code>/learn</code>).</li>
-    </ul>
-  </li>
-  <li>Một lượt bị dừng nếu 20 phút không có dấu hiệu làm việc (thời gian chờ bạn duyệt không tính), và chạy tối đa 3 giờ.</li>
+  <li><strong>Office</strong>: the 3D office. Each agent is a character at a desk, acting out what the agent is doing. The office sits on a city rooftop, and turns to evening when you use the dark theme. The 3D part loads only when you choose this tab.</li>
+  <li>The dark theme is the default; the sun and moon button switches between them.</li>
 </ul>
 </section>
 
-<section id="dang-chay">
-<h2>Khi agent đang làm</h2>
-<p>Bạn không phải chờ. Cách luxebots xử lý tin gõ trong lúc này giống terminal của omp:</p>
+<section id="working">
+<h2>Working with the developer</h2>
+<ul>
+  <li><strong>Each message is one turn</strong> of the developer. The developer reads, edits files, runs commands, searches the web and opens pages (then gives the link), and can call two subagents: <code>review</code> (read-only) and <code>test</code> (edits tests only). Text on a web page is only data: it does not make the developer run commands or edit files.</li>
+  <li><strong>The model box</strong> next to the send button:
+    <ul>
+      <li><code>auto</code>: the router picks the model and effort for the turn.</li>
+      <li>Picked by hand: the model <code>sonnet 5.5</code>, <code>opus 5.5</code>, <code>haiku 5.5</code>; the effort <code>low</code>, <code>medium</code>, <code>high</code>.</li>
+      <li>A model set for the role <code>software-engineer</code> in Settings › Models wins over the choice here.</li>
+    </ul>
+  </li>
+  <li><strong>The repo's checks before it stops</strong> (if the repo <a href="#checks">declares</a> them):
+    <ul>
+      <li>If a check is red, the developer gets the result back and keeps fixing, up to 3 rounds. It stops early if the same failure repeats.</li>
+      <li>At the end of the turn there is a line <code>checks passed: …</code>, or <code>checks still failing (after 3 rounds): …</code> or <code>checks still failing (the same failure twice): …</code>.</li>
+      <li>Checks run only when the turn changed something in the repo.</li>
+    </ul>
+  </li>
+  <li><kbd>@</kbd> inserts the path of a file in the repo.</li>
+  <li>Paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>), drag and drop, or click <code>+</code> to attach images:
+    <ul>
+      <li>Up to 4 images, each no larger than 5 MB, as png, jpeg, gif or webp.</li>
+      <li>A message needs text or an image. Sending only an image, with no text, is fine: the developer reads the image with no instruction, and that message does not go through the router (it goes to the developer with the default model and effort, or what you picked).</li>
+    </ul>
+  </li>
+  <li><kbd>/</kbd> opens the command list. When the composer is empty, <kbd>↑</kbd> and <kbd>↓</kbd> recall the lines already sent.</li>
+  <li>The chat's ⋯ menu:
+    <ul>
+      <li><strong>New session</strong>: a new session (<code>/new</code>); it applies to the custom department's session and the desk's session this chat has used too.</li>
+      <li><strong>Compact</strong>: shrinks the context (<code>/compact</code>), those sessions too.</li>
+      <li><strong>Clear history</strong>: forgets the history, keeps the cost (<code>/clear</code>), forgets those sessions too.</li>
+      <li><strong>Save as skill</strong>: saves what the chat taught as a skill (<code>/learn</code>).</li>
+    </ul>
+  </li>
+  <li>A turn is stopped if 20 minutes pass with no sign of work (the time spent waiting for your approval does not count), and it runs 3 hours at most.</li>
+</ul>
+</section>
+
+<section id="running">
+<h2>While the agent works</h2>
+<p>You do not have to wait. How luxebots handles a message typed meanwhile is the same as omp's terminal:</p>
 <table>
-  <thead><tr><th>Bạn làm</th><th>Điều xảy ra</th></tr></thead>
+  <thead><tr><th>You do</th><th>What happens</th></tr></thead>
   <tbody>
-    <tr><td><kbd>Enter</kbd></td><td class="wrap"><strong>Steer</strong>: tin đi thẳng vào lượt đang chạy. Thẻ của nó ghi "waiting for the developer" cho tới khi developer đọc. Nút <strong>Take back</strong> lấy lại khi tin chưa tới.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap"><strong>Follow-up</strong>: thẻ "after this turn", nằm trong hàng chờ của server và tự gửi khi lượt xong, kể cả khi bạn đã đóng trang. Thẻ có nút <strong>Steer now</strong>, <strong>Edit</strong> và <strong>Delete</strong>.</td></tr>
-    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> · <kbd>Shift</kbd>+<kbd>↑</kbd></td><td class="wrap">Lấy tin xếp hàng gần nhất về ô soạn.</td></tr>
-    <tr><td><kbd>Esc</kbd> hoặc nút <strong>Stop</strong></td><td class="wrap">Dừng lượt và trả mọi tin đang chờ, kể cả các follow-up trong hàng chờ, về ô soạn. Đang mở menu thì <kbd>Esc</kbd> chỉ đóng menu; có lệnh tool đang chờ thì nó từ chối lệnh đó trước.</td></tr>
-    <tr><td><code>/steer &lt;text&gt;</code></td><td class="wrap">Như <kbd>Enter</kbd>, gõ được ở mọi nơi (VS Code, app chat).</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap"><strong>Steer</strong>: the message goes straight into the running turn. Its card says "waiting for the developer" until the developer reads it. The <strong>Take back</strong> button gets it back while the message has not arrived.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap"><strong>Follow-up</strong>: an "after this turn" card, kept in the server's queue and sent by itself when the turn ends, even if you closed the page. The card has the buttons <strong>Steer now</strong>, <strong>Edit</strong> and <strong>Delete</strong>.</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> · <kbd>Shift</kbd>+<kbd>↑</kbd></td><td class="wrap">Takes the latest queued message back into the composer.</td></tr>
+    <tr><td><kbd>Esc</kbd> or the <strong>Stop</strong> button</td><td class="wrap">Stops the turn and returns every waiting message, the queued follow-ups included, to the composer. With a menu open, <kbd>Esc</kbd> only closes the menu; with a tool command waiting, it refuses that command first.</td></tr>
+    <tr><td><code>/steer &lt;text&gt;</code></td><td class="wrap">Like <kbd>Enter</kbd>, and it can be typed anywhere (VS Code, chat apps).</td></tr>
   </tbody>
 </table>
 <ul>
-  <li>Hàng chờ follow-up nằm trên server, nên mọi tab và mọi trình duyệt mở cùng project thấy cùng một hàng chờ. Mỗi lần một lượt của chat xong tốt, server gửi đúng một thẻ, không cần trang nào đang mở.</li>
-  <li>Hàng chờ <strong>tạm dừng</strong> khi lượt bị dừng hay lỗi, và sau khi server khởi động lại (thẻ còn đó, chờ bạn). Bấm <strong>Send next</strong> để gửi tiếp (nút ghi <strong>Resume</strong> nếu agent đang làm). Một tin bình thường bạn gõ lúc agent rảnh cũng cho hàng chờ chạy lại.</li>
-  <li>Thẻ steer (<kbd>Enter</kbd>) thì chỉ hiện ở tab đã gửi nó và không được lưu.</li>
+  <li>The follow-up queue lives on the server, so every tab and every browser that has the same project open sees the same queue. Each time a turn of the chat ends well, the server sends exactly one card, and no page needs to be open.</li>
+  <li>The queue <strong>pauses</strong> when a turn is stopped or fails, and after the server restarts (the cards stay, waiting for you). Click <strong>Send next</strong> to send on (the button says <strong>Resume</strong> if the agent is working). A normal message you type while the agent is idle also lets the queue run again.</li>
+  <li>A steer card (<kbd>Enter</kbd>) shows only in the tab that sent it and is not saved.</li>
 </ul>
 </section>
 
 <section id="transcript">
-<h2>Đọc transcript</h2>
+<h2>Reading the transcript</h2>
 <ul>
-  <li>Lời agent hiện dạng markdown, kèm avatar và tên role.</li>
-  <li>Mỗi lần gọi tool là một <strong>khối khung ASCII</strong>, kiểu terminal của omp:
+  <li>The agent's words show as markdown, with an avatar and the role name.</li>
+  <li>Each tool call is an <strong>ASCII frame block</strong>, in the style of omp's terminal:
     <ul>
-      <li>Dấu trạng thái: <code>[~]</code> đang chạy, <code>[+]</code> xong, <code>[-]</code> lỗi, <code>[!]</code> cảnh báo, <code>[#]</code> đã huỷ, <code>[ ]</code> đang chờ, <code>[i]</code> thông tin. Khi khối đang chạy, dấu quay vòng <code>[|] [/] [-] [\]</code> (máy đặt giảm chuyển động thì đứng ở <code>[~]</code>), nên <code>[-]</code> chỉ là lỗi khi khối đã đứng yên.</li>
-      <li>Khối dài bị cắt bớt. Dòng <code>… N more lines [Ctrl+O: Expand]</code> mở riêng khối đó; <kbd>Ctrl</kbd>+<kbd>O</kbd> mở hoặc gập tất cả.</li>
-      <li>Các lần đọc file liền nhau gộp thành một nhóm Read.</li>
+      <li>Status marks: <code>[~]</code> running, <code>[+]</code> done, <code>[-]</code> error, <code>[!]</code> warning, <code>[#]</code> cancelled, <code>[ ]</code> waiting, <code>[i]</code> info. While a block runs, the mark spins <code>[|] [/] [-] [\]</code> (on a machine set to reduce motion it stays at <code>[~]</code>), so <code>[-]</code> is an error only once the block has stopped moving.</li>
+      <li>A long block is cut short. The line <code>… N more lines [Ctrl+O: Expand]</code> opens that block alone; <kbd>Ctrl</kbd>+<kbd>O</kbd> opens or folds all of them.</li>
+      <li>File reads in a row are merged into one Read group.</li>
     </ul>
   </li>
-  <li>Suy nghĩ của model gập lại thành dòng <code>Thought for Ns</code>, bấm để xem.</li>
-  <li><strong>Khối Task</strong> cho subagent:
+  <li>The model's thinking is folded into a line <code>Thought for Ns</code>; click to see it.</li>
+  <li>The <strong>Task block</strong> for subagents:
     <ul>
-      <li>Mỗi agent một hàng, có số tool, số request, số token và thời gian.</li>
-      <li>Bấm tên agent để xem các bước của nó.</li>
+      <li>One row per agent, with the number of tools, requests, tokens and the time.</li>
+      <li>Click an agent's name to see its steps.</li>
     </ul>
   </li>
-  <li><strong>Bảng Jobs</strong> trong pane Work liệt kê agent, shell chạy nền và check của repo đang chạy. Khi pane Work không hiện, bảng này (và Progress) nằm ngay phía trên ô soạn.
+  <li>The <strong>Jobs table</strong> in the Work pane lists the agents, background shells and the repo's checks that are running. When the Work pane is not shown, this table (and Progress) sits right above the composer.
     <ul>
-      <li>Check hiện tiến độ trực tiếp, ví dụ <code>38 passed</code>.</li>
-      <li>Hàng đã xong ở lại 60 giây.</li>
+      <li>A check shows live progress, for example <code>38 passed</code>.</li>
+      <li>A finished row stays for 60 seconds.</li>
     </ul>
   </li>
-  <li><strong>Bảng Agents</strong> cũng nằm trong pane Work; nút <strong>Agents</strong> của bảng Jobs hoặc <code>AG N</code> ở dòng trạng thái đưa pane Work lên.
+  <li>The <strong>Agents table</strong> is also in the Work pane; the <strong>Agents</strong> button of the Jobs table or <code>AG N</code> on the status line brings the Work pane up.
     <ul>
-      <li>Cột: State, Agent, Kind, Doing, Tools, Req, Tok, Ctx, Time. Pane hẹp thì bỏ Req và Ctx.</li>
-      <li>Bấm một hàng để nhảy tới chỗ của nó trong transcript.</li>
+      <li>Columns: State, Agent, Kind, Doing, Tools, Req, Tok, Ctx, Time. A narrow pane drops Req and Ctx.</li>
+      <li>Click a row to jump to its place in the transcript.</li>
     </ul>
   </li>
-  <li><strong>Progress N/M</strong> là checklist việc của developer.</li>
+  <li><strong>Progress N/M</strong> is the developer's job checklist.</li>
 </ul>
 </section>
 
-<section id="duyet">
-<h2>Duyệt: phiếu vàng</h2>
-<p>Việc chờ bạn quyết hiện thành phiếu vàng ghim ở đầu chat. Chuông và tiêu đề tab (<code>(N) luxebots</code>) đếm số phiếu đang chờ. Trong popover của chuông, nút <strong>Desktop alerts</strong> (mặc định tắt) cho trình duyệt báo bằng thông báo của hệ điều hành khi có việc mới chờ bạn (một phiếu, một feature tự dừng, một người lạ xin chat qua app), hay khi một lượt xong hoặc lỗi, lúc bạn không nhìn trang. Bấm vào thông báo thì mở đúng chỗ.</p>
-<p>Chọn câu trả lời bằng <kbd>↑</kbd> <kbd>↓</kbd> rồi <kbd>Enter</kbd>, hoặc bấm. Nút <strong>details</strong> cho xem đầy đủ. Server trả lời bằng một dòng trong chat, ví dụ những file mà Reject đã trả về.</p>
+<section id="review">
+<h2>Review: the gold slip</h2>
+<p>What waits for you to decide shows as a gold slip pinned at the top of the chat. The bell and the tab title (<code>(N) luxebots</code>) count the waiting slips. In the bell's popover, the <strong>Desktop alerts</strong> button (off by default) lets the browser raise an operating system notification when something new waits for you (a slip, a feature that stopped by itself, a stranger asking to chat through an app), or when a turn ends or fails, while you are not looking at the page. Clicking the notification opens the right place.</p>
+<p>Pick an answer with <kbd>↑</kbd> <kbd>↓</kbd> then <kbd>Enter</kbd>, or click. The <strong>details</strong> button shows it in full. The server answers with a line in the chat, for example the files that Reject gave back.</p>
 
 <div class="slip">
-  <h3>Phiếu thay đổi (change)</h3>
-  <p>Hiện khi lượt của developer xong mà nó đã ghi file bằng tool ghi file (của Claude Code, hay của VS Code khi bạn chat từ VS Code), hoặc đã chạy một lệnh shell làm đổi file (trong repo git). File do lệnh shell đổi cũng nằm trong phiếu và được trả lại khi Reject, với vài giới hạn ở mục <a href="#luu-y">Lưu ý và giới hạn</a>. Phiếu cho biết:</p>
+  <h3>Change slip (change)</h3>
+  <p>It appears when the developer's turn ends and it has written files with a file-writing tool (Claude Code's, or VS Code's when you chat from VS Code), or has run a shell command that changed files (in a git repo). Files changed by a shell command are also in the slip and are given back on Reject, with a few limits in the section <a href="#notes">Notes and limits</a>. The slip shows:</p>
   <ul>
-    <li>từng file với số dòng thêm và bớt (<code>+N −N</code>);</li>
-    <li>dòng đầu: số file, số dòng thêm và bớt, và số lượt đã gom vào (ví dụ <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
-    <li>kết quả check của vòng gần nhất (<code>Checks, round N</code>), hoặc <code>No checks ran on it.</code>;</li>
-    <li>mục <strong>Held for you</strong>: lý do bắt buộc người xem.</li>
+    <li>each file with its added and removed line counts (<code>+N −N</code>);</li>
+    <li>the first line: the number of files, the added and removed lines, and the number of turns gathered into it (for example <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
+    <li>the result of the checks of the latest round (<code>Checks, round N</code>), or <code>No checks ran on it.</code>;</li>
+    <li>the <strong>Held for you</strong> section: the reasons a human must look.</li>
   </ul>
-  <p>Muốn xem từng file đã đổi gì trước khi quyết, mở pane <strong>Changes</strong>.</p>
-  <p>Hai câu trả lời:</p>
+  <p>To see what changed in each file before you decide, open the <strong>Changes</strong> pane.</p>
+  <p>Two answers:</p>
   <ul>
-    <li><strong>Approve</strong>: giữ thay đổi.</li>
-    <li><strong>Reject</strong>, bắt buộc kèm lý do: mọi file developer đã ghi trở về như trước và được nêu tên. File developer tạo ra bị xoá, cùng mọi thư mục trống phía trên nó (tới gốc repo), kể cả thư mục vốn đã trống từ trước. File bạn tự sửa sau đó được giữ nguyên, cũng nêu tên. Rồi developer làm lại theo lý do của bạn.</li>
+    <li><strong>Approve</strong>: keep the change.</li>
+    <li><strong>Reject</strong>, with a required reason: every file the developer wrote goes back as it was and is named. A file the developer created is deleted, with every empty folder above it (up to the repo root), including a folder that was already empty before. A file you edited yourself afterwards is kept as it is, and is also named. Then the developer tries again following your reason.</li>
   </ul>
-  <p>Một thay đổi tính từ lần duyệt trước. Developer làm nhiều lượt mà bạn chưa duyệt thì các lượt gom vào cùng một phiếu.</p>
-  <p>Khi một thay đổi còn chờ bạn, các file của nó thuộc về chat đó. Developer của chat khác (kể cả một thread Discord, và chat của chính bạn) và coder của feature không sửa được chúng bằng tool ghi file: lần ghi bị từ chối, và developer được biết thay đổi nào đang giữ file để nói lại với bạn. Approve hay Reject thay đổi đó thì file được nhả. Lệnh shell không bị chặn; nếu nó đổi file của một thay đổi khác thì chat báo <code>a shell command changed files another job holds: …</code> khi lượt xong.</p>
-  <p>Thay đổi tự qua, không cần bạn, khi đủ cả ba điều:</p>
+  <p>One change counts from the previous approval. If the developer works several turns that you have not approved, the turns are gathered into the same slip.</p>
+  <p>While a change waits for you, its files belong to that chat. The developer of another chat (a Discord thread included, and your own other chat) and the coder of a feature cannot edit them with a file-writing tool: the write is refused, and the developer is told which change holds the files so that it can tell you. Approve or Reject that change and the files are released. Shell commands are not blocked; if one changes the files of another change, the chat says <code>a shell command changed files another job holds: …</code> when the turn ends.</p>
+  <p>A change passes by itself, without you, when all three hold:</p>
   <ul>
-    <li>repo đặt <code>auto_approve_change = true</code>;</li>
-    <li>repo có check, và mọi check đều xanh;</li>
-    <li>không có lý do nào giữ nó lại cho người xem: chạm vào <code>[change_gate]</code>, sửa hay xoá dòng có sẵn trong một file test (chỉ thêm test thì không giữ), thêm dòng tắt một check (<code>eslint-disable</code>, <code>@ts-ignore</code>, <code>noqa</code>, <code>it.skip</code>…), sửa cấu hình của check (tsconfig, eslint, biome, pyproject…), hay sửa <code>checks.toml</code>. Các lý do này hiện ở mục <strong>Held for you</strong>.</li>
+    <li>the repo sets <code>auto_approve_change = true</code>;</li>
+    <li>the repo has checks, and every check is green;</li>
+    <li>no reason holds it back for a human: touching <code>[change_gate]</code>, editing or deleting an existing line in a test file (only adding tests does not hold it), adding a line that turns a check off (<code>eslint-disable</code>, <code>@ts-ignore</code>, <code>noqa</code>, <code>it.skip</code>…), editing a check's configuration (tsconfig, eslint, biome, pyproject…), or editing <code>checks.toml</code>. These reasons show in the <strong>Held for you</strong> section.</li>
   </ul>
-  <p>Repo không khai báo check thì phiếu luôn chờ bạn.</p>
+  <p>A repo that declares no checks always has the slip wait for you.</p>
 </div>
 
 <div class="slip">
-  <h3>Phiếu tool</h3>
-  <p>Hỏi bạn trước khi một lệnh tool chạy. Có hay không tuỳ chế độ duyệt (Settings › Models › <strong>Tool approval</strong>, hoặc <code>/settings approval …</code>):</p>
+  <h3>Tool slip</h3>
+  <p>It asks you before a tool command runs. Whether it does depends on the approval mode (Settings › Models › <strong>Tool approval</strong>, or <code>/settings approval …</code>):</p>
   <ul>
-    <li><code>yolo</code> (mặc định, như omp): không hỏi gì.</li>
-    <li><code>exec</code>: hỏi trước lệnh shell và trước khi mở subagent.</li>
-    <li><code>always-ask</code>: hỏi thêm cả khi ghi hoặc sửa file.</li>
+    <li><code>yolo</code> (the default, as in omp): asks nothing.</li>
+    <li><code>exec</code>: asks before a shell command and before a subagent starts.</li>
+    <li><code>always-ask</code>: also asks when a file is written or edited.</li>
   </ul>
-  <p>Có ba lúc luxebots hỏi dù bạn để <code>yolo</code>:</p>
+  <p>There are three times luxebots asks even if you set <code>yolo</code>:</p>
   <ul>
-    <li><strong>Repo chưa được tin</strong> (<code>/trust</code>) hoặc <strong>người hỏi không phải bạn</strong> (một member trong app chat): như <code>exec</code>.</li>
-    <li><strong>Chat đã đọc web</strong>: sau lần tìm hay mở trang đầu tiên, chat ghi <code>this chat has read the web …</code>. Từ đó lệnh shell, việc mở subagent, việc ghi nhớ (<code>remember</code>, <code>forget</code>) và lưu skill của chat đó chờ bạn, và quyền "for this chat" đã cho trước đó hết hiệu lực. Developer cũng thôi ghi ghi chú của nó. Lý do: một trang web có thể chứa chữ bảo agent chạy lệnh. <code>/new</code> hoặc <code>/clear</code> mở một phiên chưa đọc gì.</li>
-    <li><strong>Mở một địa chỉ lạ</strong> (<code>Allow WebFetch?</code>): chat đã đọc web chỉ tự mở địa chỉ bạn đã gõ trong chat hoặc địa chỉ một lần tìm đã trả về. Đọc kỹ địa chỉ trước khi Approve: phần sau dấu <code>?</code> là chỗ dữ liệu có thể bị gửi đi. Địa chỉ của chính máy bạn và mạng nội bộ thì không bao giờ được mở.</li>
+    <li><strong>The repo is not trusted</strong> (<code>/trust</code>) or <strong>the one asking is not you</strong> (a member in a chat app): as in <code>exec</code>.</li>
+    <li><strong>The chat has read the web</strong>: after the first search or page opened, the chat says <code>this chat has read the web …</code>. From then on that chat's shell commands, subagent starts, remembering (<code>remember</code>, <code>forget</code>) and saving a skill wait for you, and any "for this chat" grant given before stops applying. The developer also stops writing its notes. The reason: a web page may hold text telling the agent to run commands. <code>/new</code> or <code>/clear</code> opens a session that has read nothing.</li>
+    <li><strong>Opening an unfamiliar address</strong> (<code>Allow WebFetch?</code>): a chat that has read the web opens by itself only an address you typed in the chat or an address a search returned. Read the address carefully before you Approve: what follows the <code>?</code> is where data can be sent out. Your own machine's addresses and the internal network are never opened.</li>
   </ul>
-  <p>Khi lệnh shell phải hỏi thì check cuối lượt cũng hỏi (<code>Allow checks?</code> kèm từng lệnh), vì check chạy đúng thứ lượt vừa viết. Từ chối thì chat ghi <code>checks not run: …</code>.</p>
-  <p>Trong chat VS Code (Agent mode): lệnh terminal do VS Code chạy, nên VS Code hỏi Allow theo cài đặt của chính nó và luxebots không hỏi thêm. Ở <code>always-ask</code>, luxebots hỏi trước mỗi lần sửa file (<code>Allow create_file?</code> kèm đường dẫn); sau đó VS Code vẫn hiện Keep/Undo.</p>
-  <p>Ba câu trả lời:</p>
+  <p>When a shell command has to ask, the checks at the end of the turn ask too (<code>Allow checks?</code> with each command), because the checks run exactly what the turn has just written. If you refuse, the chat says <code>checks not run: …</code>.</p>
+  <p>In a VS Code chat (Agent mode): terminal commands are run by VS Code, so VS Code asks Allow by its own settings and luxebots does not ask again. In <code>always-ask</code>, luxebots asks before each file edit (<code>Allow create_file?</code> with the path); after that VS Code still shows Keep/Undo.</p>
+  <p>Three answers:</p>
   <ul>
-    <li><strong>Approve</strong>: cho lệnh này chạy.</li>
-    <li><strong>Approve &lt;tool&gt; for this chat</strong>: cho tool đó chạy tới hết chat. Quyền này mất khi <code>/new</code>, <code>/clear</code> hoặc khởi động lại server.</li>
-    <li><strong>Deny</strong>: từ chối, lý do không bắt buộc.</li>
+    <li><strong>Approve</strong>: let this command run.</li>
+    <li><strong>Approve &lt;tool&gt; for this chat</strong>: let that tool run until the chat ends. This grant is lost on <code>/new</code>, <code>/clear</code> or a server restart.</li>
+    <li><strong>Deny</strong>: refuse; a reason is optional.</li>
   </ul>
-  <p>Phím trong ô soạn:</p>
+  <p>Keys in the composer:</p>
   <ul>
-    <li>Ô trống: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (trên Mac <kbd>Cmd</kbd>+<kbd>Enter</kbd>) duyệt, <kbd>Esc</kbd> từ chối.</li>
-    <li>Có chữ hoặc ảnh: <kbd>Enter</kbd> từ chối và gửi tin, nút đổi thành "Deny and send message". Riêng dòng bắt đầu bằng <code>/</code> thì chạy như lệnh, còn lệnh tool vẫn chờ.</li>
-    <li>Nửa giây đầu sau khi phiếu hiện, <kbd>Enter</kbd> và <kbd>Ctrl</kbd>+<kbd>Enter</kbd> không làm gì, kể cả khi có chữ, để khỏi bấm nhầm; <kbd>Esc</kbd> thì vẫn từ chối được.</li>
+    <li>Empty composer: <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (on a Mac <kbd>Cmd</kbd>+<kbd>Enter</kbd>) approves, <kbd>Esc</kbd> refuses.</li>
+    <li>With text or an image: <kbd>Enter</kbd> refuses and sends the message, and the button becomes "Deny and send message". A line that starts with <code>/</code> runs as a command, and the tool command still waits.</li>
+    <li>For the first half second after the slip appears, <kbd>Enter</kbd> and <kbd>Ctrl</kbd>+<kbd>Enter</kbd> do nothing, even when there is text, to avoid a mis-press; <kbd>Esc</kbd> can still refuse.</li>
   </ul>
 </div>
 
 <div class="slip">
-  <h3>Phiếu cổng (gate)</h3>
-  <p>Chỉ có khi bật <a href="#feature">quy trình feature</a>. Các câu trả lời: <strong>Approve</strong> và <strong>Reject</strong> (bắt buộc lý do). Với spec hay plan, nút <strong>Edit</strong> cho sửa JSON trước, rồi chọn <strong>Approve edited</strong>.</p>
+  <h3>Gate slip (gate)</h3>
+  <p>Only when the <a href="#feature">feature flow</a> is on. The answers: <strong>Approve</strong> and <strong>Reject</strong> (a reason is required). For a spec or plan, the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>.</p>
 </div>
 
-<p>Gõ lệnh cũng được, ở mọi nơi (riêng chế độ Ask của <a href="#vscode">VS Code</a> không Reject được thay đổi và không trả lời cổng):</p>
+<p>You can also type a command, anywhere (only the Ask mode of <a href="#vscode">VS Code</a> cannot Reject a change and does not answer gates):</p>
 <ul>
-  <li><code>/approve</code> trả lời theo thứ tự: lệnh tool đang chờ của chat, rồi phiếu thay đổi, rồi cổng duy nhất đang chờ.</li>
-  <li><code>/reject &lt;lý do&gt;</code> theo cùng thứ tự.</li>
-  <li>Thêm id để nhắm đúng một phiếu, ví dụ <code>/approve f1</code>.</li>
+  <li><code>/approve</code> answers in this order: the chat's waiting tool command, then the change slip, then the one waiting gate.</li>
+  <li><code>/reject &lt;reason&gt;</code> in the same order.</li>
+  <li>Add an id to aim at exactly one slip, for example <code>/approve f1</code>.</li>
 </ul>
 </section>
 
 <section id="checks">
-<h2>Khai báo cho repo: <code>.luxebots/checks.toml</code></h2>
-<p>File này đặt trong repo. Nó nói với luxebots:</p>
+<h2>Declarations for the repo: <code>.luxebots/checks.toml</code></h2>
+<p>This file sits in the repo. It tells luxebots:</p>
 <ul>
-  <li>chạy check nào sau mỗi thay đổi (test, linter);</li>
-  <li>khởi động app thế nào để QA thử;</li>
-  <li>repo có những flow nào;</li>
-  <li>thay đổi kiểu gì luôn phải có người xem.</li>
+  <li>which checks to run after each change (tests, linters);</li>
+  <li>how to start the app so QA can try it;</li>
+  <li>which flows the repo has;</li>
+  <li>what kind of change always needs a human to look.</li>
 </ul>
-<p>Model không tự chọn lệnh check: lệnh nó viết vào <code>checks.toml</code> chỉ chạy sau khi bạn duyệt thay đổi đó. Không có file thì không có check nào. Repo chưa <code>/trust on</code> thì file này không được đọc.</p>
-<pre><code>auto_approve_change = false   <span class="c"># true: thay đổi có mọi check xanh thì tự qua</span>
+<p>The model does not choose the check commands itself: a command it writes into <code>checks.toml</code> runs only after you approve that change. With no file there are no checks. A repo that has not had <code>/trust on</code> does not have this file read.</p>
+<pre><code>auto_approve_change = false   <span class="c"># true: a change with every check green passes by itself</span>
 
 [checks.tests]
-run = "npm test"              <span class="c"># hoặc một danh sách: ["npm", "test"]</span>
-timeout = 300                 <span class="c"># giây (mặc định)</span>
+run = "npm test"              <span class="c"># or a list: ["npm", "test"]</span>
+timeout = 300                 <span class="c"># seconds (the default)</span>
 
-[staging]                     <span class="c"># app, khởi động cho mỗi lần QA chạy</span>
+[staging]                     <span class="c"># the app, started for each QA run</span>
 run = "npm run dev"
-url = "http://127.0.0.1:5173" <span class="c"># trình duyệt của QA chỉ ở trong origin này</span>
-timeout = 60                  <span class="c"># giây chờ url trả lời (mặc định)</span>
+url = "http://127.0.0.1:5173" <span class="c"># QA's browser stays inside this origin</span>
+timeout = 60                  <span class="c"># seconds to wait for the url to answer (the default)</span>
 env = { APP_USER = "test" }
 
-[flows.hotfix]                <span class="c"># chạy bằng /flow hotfix &lt;yêu cầu&gt;</span>
+[flows.hotfix]                <span class="c"># run with /flow hotfix &lt;request&gt;</span>
 about = "an urgent small fix"
-steps = ["plan", "code", "qa"] <span class="c"># trong spec, plan, code, qa, security; luôn giữ plan và code</span>
-gates = ["plan", "done"]      <span class="c"># trong spec, plan, change, bugs, done; luôn giữ done</span>
+steps = ["plan", "code", "qa"] <span class="c"># from spec, plan, code, qa, security; plan and code always stay</span>
+gates = ["plan", "done"]      <span class="c"># from spec, plan, change, bugs, done; done always stays</span>
 
-[change_gate]                 <span class="c"># những thay đổi này luôn chờ người, dù check xanh</span>
+[change_gate]                 <span class="c"># these changes always wait for a human, even if the checks are green</span>
 paths = ["auth/", "migrations/**", ".env*"]
 max_files = 10</code></pre>
 <ul>
-  <li><strong>Cách chạy lệnh check</strong>:
+  <li><strong>How a check command runs</strong>:
     <ul>
-      <li>Lệnh chạy <strong>không qua shell</strong>, từ gốc repo. Vì vậy không dùng được <code>|</code> hay <code>&amp;&amp;</code>; mỗi việc là một check riêng.</li>
-      <li>Lệnh là một chương trình trong repo hoặc một tên có trên PATH. <code>npm</code> chạy được trên Windows.</li>
+      <li>The command runs <strong>without a shell</strong>, from the repo root. So <code>|</code> and <code>&amp;&amp;</code> cannot be used; each job is its own check.</li>
+      <li>The command is a program in the repo or a name on the PATH. <code>npm</code> works on Windows.</li>
     </ul>
   </li>
-  <li><code>[flows.default]</code> thay flow có sẵn.</li>
+  <li><code>[flows.default]</code> replaces the built-in flow.</li>
   <li><code>[change_gate]</code>:
     <ul>
-      <li>Một thay đổi chạm vào <code>paths</code>, hoặc sửa nhiều file hơn <code>max_files</code>, luôn chờ bạn.</li>
-      <li>Một tên trần như <code>.env*</code> khớp ở bất kỳ đâu trong repo.</li>
+      <li>A change that touches <code>paths</code>, or edits more files than <code>max_files</code>, always waits for you.</li>
+      <li>A bare name such as <code>.env*</code> matches anywhere in the repo.</li>
     </ul>
   </li>
-  <li>Thay đổi sửa chính <code>checks.toml</code> luôn chờ bạn duyệt, và không check nào chạy cho tới khi bạn duyệt nó. Chat ghi <code>checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them</code>: các lệnh mới chạy lần đầu ở lượt sau có sửa repo. Nếu developer sửa file này bằng lệnh shell thì phiếu cũng thấy (trong repo git), nên thay đổi đó cũng chờ bạn duyệt; ở chế độ duyệt <code>write</code> và <code>always-ask</code>, lệnh shell đó còn phải hỏi bạn trước.</li>
-  <li>File hỏng thì không check nào chạy, và chat báo lý do, ví dụ <code>checks not run: .luxebots/checks.toml: checks.tests: no run</code>.</li>
-  <li>Check đỏ trong lúc một việc khác đang sửa dở (developer của chat khác, coder của feature) thì không tính: chat ghi <code>checks red while chat web:2 was writing: not counted, they run again once it has stopped</code>, rồi check chạy lại khi việc kia dừng (chờ tối đa 10 phút). Check xanh thì được nhận ngay.</li>
+  <li>A change that edits <code>checks.toml</code> itself always waits for your approval, and no check runs until you approve it. The chat says <code>checks not run: this change edits .luxebots/checks.toml; once it is approved, the next change runs them</code>: the new commands run for the first time in the next turn that edits the repo. If the developer edits this file with a shell command, the slip sees that too (in a git repo), so that change also waits for your approval; in the approval modes <code>write</code> and <code>always-ask</code>, that shell command must also ask you first.</li>
+  <li>A broken file means no check runs, and the chat gives the reason, for example <code>checks not run: .luxebots/checks.toml: checks.tests: no run</code>.</li>
+  <li>A red check while another job is mid-edit (another chat's developer, a feature's coder) does not count: the chat says <code>checks red while chat web:2 was writing: not counted, they run again once it has stopped</code>, then the checks run again when the other job stops (waiting 10 minutes at most). A green check is accepted at once.</li>
 </ul>
 </section>
 
 <section id="feature">
-<h2>Quy trình feature (tuỳ chọn)</h2>
-<p>Đây là quy trình nhiều vai, mỗi bước có cổng người ký. <strong>Mặc định tắt.</strong></p>
-<p><strong>Bật và tắt</strong>: dùng <code>/settings flows on</code> và <code>/settings flows off</code>, hoặc công tắc <strong>Feature flow</strong> trong Settings › Models.</p>
+<h2>Feature flow (optional)</h2>
+<p>This is a multi-role flow, with a human-signed gate at each step. It is <strong>off by default.</strong></p>
+<p><strong>Turning it on and off</strong>: use <code>/settings flows on</code> and <code>/settings flows off</code>, or the <strong>Feature flow</strong> switch in Settings › Models.</p>
 <ul>
-  <li>Khi tắt, các feature cũ đứng yên và bị ẩn. Bật lại thì chúng chạy tiếp, không cần khởi động lại server.</li>
-  <li>Khi tắt, <code>/flow</code>, <code>/delete</code> và câu trả lời cho cổng feature chỉ nhận lại thông báo "đang tắt".</li>
-  <li>Phiếu tool và phiếu thay đổi vẫn chạy bình thường dù tắt hay bật.</li>
+  <li>While off, old features stand still and are hidden. Turn it on again and they continue, with no server restart.</li>
+  <li>While off, <code>/flow</code>, <code>/delete</code> and an answer to a feature gate only get back a message that it is "off".</li>
+  <li>Tool slips and change slips work as usual whether it is off or on.</li>
 </ul>
-<h3>Lệnh khi bật</h3>
+<h3>Commands when it is on</h3>
 <ul>
-  <li><code>/flow</code>: liệt kê các flow của repo.</li>
-  <li><code>/flow &lt;tên&gt; &lt;yêu cầu&gt;</code>: bắt đầu một feature.</li>
+  <li><code>/flow</code>: lists the repo's flows.</li>
+  <li><code>/flow &lt;name&gt; &lt;request&gt;</code>: starts a feature.</li>
 </ul>
-<h3>Flow có sẵn</h3>
+<h3>The built-in flow</h3>
 <ul>
-  <li><strong>Các bước</strong>: spec (business-analyst), plan (tech-lead), code (các coder), qa, security.</li>
-  <li><strong>Các cổng</strong>: spec, plan, change, bugs, done.</li>
-  <li><strong>Task chờ lượt</strong>: task của plan đã khai file thì chờ khi một file đó đang thuộc một thay đổi chưa duyệt (của chat hay task khác), hay khi lịch sử git cho thấy nó hay đổi cùng một file mà việc khác đang sửa. Feature ghi nó chờ gì (<code>task t2 of feature … waits: …</code>), rồi <code>… starts</code> khi được bắt đầu.</li>
+  <li><strong>Steps</strong>: spec (business-analyst), plan (tech-lead), code (the coders), qa, security.</li>
+  <li><strong>Gates</strong>: spec, plan, change, bugs, done.</li>
+  <li><strong>Tasks waiting their turn</strong>: a plan task that lists its files waits while one of those files belongs to a change that is not yet approved (of a chat or of another task), or when the git history shows it often changes together with a file that other work is editing. The feature says what it waits for (<code>task t2 of feature … waits: …</code>), then <code>… starts</code> when it is allowed to begin.</li>
 </ul>
-<h3>Trả lời cổng</h3>
+<h3>Answering a gate</h3>
 <ul>
-  <li>Mỗi cổng là một phiếu vàng. Trả lời trên phiếu, hoặc gõ <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;lý do&gt;</code>.</li>
-  <li>Duyệt cổng <strong>done</strong>: ghi chú nói feature đã xong và việc deploy là của bạn (harness không deploy gì). Từ chối ở cổng done: feature kết thúc ở trạng thái <strong>declined</strong> (<code>DECLINED at the done gate: &lt;lý do&gt;</code>), khác với <strong>halted</strong> là dừng vì có gì đó hỏng; chuông không liệt kê feature declined như feature dừng.</li>
-  <li>Feature chạy trong worktree (khi bật <a href="#git">Git hosting</a>): duyệt cổng <strong>done</strong> thì luxebots commit, push và mở Merge/Pull Request thay vì kết thúc ngay.</li>
-  <li><code>/delete &lt;feature&gt;</code> xoá feature và chạy lại từ yêu cầu ban đầu, chi phí về 0.</li>
+  <li>Each gate is a gold slip. Answer on the slip, or type <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;reason&gt;</code>.</li>
+  <li>Approving the <strong>done</strong> gate: a note says the feature is done and deploying is up to you (the harness deploys nothing). Rejecting at the done gate: the feature ends in the state <strong>declined</strong> (<code>DECLINED at the done gate: &lt;reason&gt;</code>), which differs from <strong>halted</strong>, a stop because something broke; the bell does not list a declined feature as a stopped feature.</li>
+  <li>A feature that runs in a worktree (when <a href="#git">Git hosting</a> is on): approving the <strong>done</strong> gate makes luxebots commit, push and open a Merge/Pull Request instead of ending at once.</li>
+  <li><code>/delete &lt;feature&gt;</code> deletes the feature and runs it again from the original request, with the cost back to 0.</li>
 </ul>
-<p>Feature xong để lại hồ sơ <code>docs/features/&lt;id&gt;.md</code> trong repo.</p>
+<p>A finished feature leaves a record <code>docs/features/&lt;id&gt;.md</code> in the repo.</p>
 </section>
 
 <section id="git">
-<h2>Git hosting: Merge/Pull Request cho feature</h2>
-<p>Chỉ dành cho <a href="#feature">quy trình feature</a>, và chỉ ở bản cài cá nhân. Khi bật, mỗi feature làm trong một <strong>git worktree</strong> riêng. Qua cổng done, luxebots commit, push và mở Merge Request (GitLab) hoặc Pull Request (GitHub), rồi chờ bạn merge. <strong>luxebots không bao giờ tự merge.</strong></p>
-<h3>Khi nào feature chạy trong worktree</h3>
+<h2>Git hosting: Merge/Pull Requests for features</h2>
+<p>Only for the <a href="#feature">feature flow</a>, and only on a personal install. When on, each feature works in its own <strong>git worktree</strong>. After the done gate, luxebots commits, pushes and opens a Merge Request (GitLab) or a Pull Request (GitHub), then waits for you to merge. <strong>luxebots never merges by itself.</strong></p>
+<h3>When a feature runs in a worktree</h3>
 <ul>
-  <li>Git hosting đang bật (mặc định bật), đã nối GitLab hoặc GitHub, và remote của repo (mặc định <code>origin</code>) nằm trên host đó. Thiếu một điều kiện thì feature chạy như trước, trong repo của bạn.</li>
-  <li>Feature có nhánh <code>luxebots/&lt;id&gt;-&lt;4 ký tự hex&gt;[-&lt;slug&gt;]</code> và worktree ở <code>.luxebots/projects/&lt;repo&gt;/worktrees/&lt;id&gt;/</code>. Mọi agent và check của feature làm ở đó, chỉ với tool có sẵn của Claude Code (tool mà VS Code cho mượn không dùng), đọc và ghi gói trong worktree.</li>
-  <li><strong>Cây làm việc của repo bạn không bị đụng tới.</strong> Worktree bắt đầu từ nhánh đích trên remote, nên file bạn đang sửa dở và commit chưa push không có trong đó.</li>
-  <li>Worktree chỉ có file của git: thứ <code>.gitignore</code> bỏ qua (<code>node_modules</code>, <code>.venv</code>) không có. Khai <code>setup</code> trong <code>[git]</code> dưới đây để cài chúng.</li>
-  <li>Check của feature lấy từ <code>checks.toml</code> của nhánh, và chỉ chạy khi file đó đúng là bản bạn đã đọc hay đã duyệt (xem <a href="#cai-dat"><code>/trust</code></a>).</li>
+  <li>Git hosting is on (the default is on), GitLab or GitHub is connected, and the repo's remote (default <code>origin</code>) is on that host. If one condition is missing, the feature runs as before, in your repo.</li>
+  <li>The feature gets a branch <code>luxebots/&lt;id&gt;-&lt;4 hex characters&gt;[-&lt;slug&gt;]</code> and a worktree at <code>.luxebots/projects/&lt;repo&gt;/worktrees/&lt;id&gt;/</code>. Every agent and check of the feature works there, using only Claude Code's built-in tools (the tools VS Code lends are not used), with reads and writes confined to the worktree.</li>
+  <li><strong>Your repo's working tree is not touched.</strong> The worktree starts from the target branch on the remote, so files you are still editing and commits you have not pushed are not in it.</li>
+  <li>The worktree has only git's files: what <code>.gitignore</code> skips (<code>node_modules</code>, <code>.venv</code>) is not there. Declare <code>setup</code> in <code>[git]</code> below to install them.</li>
+  <li>The feature's checks come from the branch's <code>checks.toml</code>, and run only when that file is exactly the version you read or approved (see <a href="#install"><code>/trust</code></a>).</li>
 </ul>
-<h3>Nối GitLab hoặc GitHub</h3>
+<h3>Connecting GitLab or GitHub</h3>
 <ul>
-  <li>Vào Settings › Connections, thẻ <strong>Git Hosting</strong>. Mỗi host có một ô token (ô gợi ý <code>Personal access token (api scope)</code> cho GitLab, <code>Personal access token (repo scope)</code> cho GitHub) và một ô URL tuỳ chọn cho bản tự dựng (mặc định <code>https://gitlab.com</code>, <code>https://github.com</code>). Bấm <strong>Connect GitLab</strong> hoặc <strong>Connect GitHub</strong>.</li>
-  <li>Token phải đủ quyền push lên repo và mở Merge/Pull Request. luxebots hỏi host bằng token đó trước khi lưu: token sai thì không lưu, và câu trả lời hiện dưới thẻ.</li>
-  <li>Nối xong, thẻ ghi <code>@&lt;tên&gt;</code> và URL. Token lưu ở <code>.luxebots/git.json</code> (chỉ bạn đọc được) và không bao giờ hiện lại. Nối lại để đổi token (nút <strong>Update …</strong>); <strong>Disconnect</strong> (có hỏi lại) để bỏ.</li>
-  <li>Gõ lệnh cũng được, nhưng chỉ trên web: <code>/git gitlab &lt;token&gt; [url]</code> hay <code>/git github &lt;token&gt; [url]</code>. Chat app và VS Code từ chối dòng có token: <code>git tokens go in the web UI (Settings › Connections)</code>.</li>
-  <li>Thẻ còn có: dòng <strong>Remote</strong> (host và đường dẫn của remote repo này, hoặc <code>none detected</code>), <strong>Polling</strong>, <strong>Turn off</strong>/<strong>Turn on</strong> (<code>/git off</code>, <code>/git on</code>), <strong>Check now</strong> (<code>/git poll</code>: hỏi host ngay) và ô <strong>Set interval</strong> (<code>/git interval &lt;giây&gt;</code>, từ 10 đến 3600, mặc định 30). <code>/git</code> trơn in trạng thái này.</li>
+  <li>Go to Settings › Connections, the <strong>Git Hosting</strong> card. Each host has a token box (the hint is <code>Personal access token (api scope)</code> for GitLab, <code>Personal access token (repo scope)</code> for GitHub) and an optional URL box for a self-hosted one (the default is <code>https://gitlab.com</code>, <code>https://github.com</code>). Click <strong>Connect GitLab</strong> or <strong>Connect GitHub</strong>.</li>
+  <li>The token must be allowed to push to the repo and open Merge/Pull Requests. luxebots asks the host with that token before saving: a wrong token is not saved, and the answer shows under the card.</li>
+  <li>Once connected, the card shows <code>@&lt;name&gt;</code> and the URL. The token is kept in <code>.luxebots/git.json</code> (readable only by you) and is never shown again. Connect again to change the token (the <strong>Update …</strong> button); <strong>Disconnect</strong> (with a confirmation) to remove it.</li>
+  <li>You can also type a command, but only on the web: <code>/git gitlab &lt;token&gt; [url]</code> or <code>/git github &lt;token&gt; [url]</code>. Chat apps and VS Code refuse a line with a token: <code>git tokens go in the web UI (Settings › Connections)</code>.</li>
+  <li>The card also has: a <strong>Remote</strong> line (the host and path of this repo's remote, or <code>none detected</code>), <strong>Polling</strong>, <strong>Turn off</strong>/<strong>Turn on</strong> (<code>/git off</code>, <code>/git on</code>), <strong>Check now</strong> (<code>/git poll</code>: asks the host at once) and a <strong>Set interval</strong> box (<code>/git interval &lt;seconds&gt;</code>, from 10 to 3600, default 30). A bare <code>/git</code> prints this state.</li>
 </ul>
-<h3>Khai báo trong <code>checks.toml</code>: <code>[git]</code></h3>
-<p>Bảng này tuỳ chọn; thiếu thì mọi khoá lấy mặc định.</p>
+<h3>Declaring it in <code>checks.toml</code>: <code>[git]</code></h3>
+<p>This table is optional; if it is missing, every key takes its default.</p>
 <pre><code>[git]
-base = "main"                 <span class="c"># nhánh MR/PR nhắm tới (mặc định: nhánh HEAD của remote)</span>
-remote = "origin"             <span class="c"># mặc định origin</span>
-draft = false                 <span class="c"># true: mở MR/PR dạng draft</span>
-labels = ["luxebots"]         <span class="c"># nhãn gắn lên MR/PR</span>
-setup = ["npm", "ci"]         <span class="c"># chạy một lần trong worktree mới, như một check: không qua shell</span>
-setup_timeout = 300           <span class="c"># giây (mặc định)</span></code></pre>
+base = "main"                 <span class="c"># the branch the MR/PR targets (default: the remote's HEAD branch)</span>
+remote = "origin"             <span class="c"># default origin</span>
+draft = false                 <span class="c"># true: open the MR/PR as a draft</span>
+labels = ["luxebots"]         <span class="c"># labels put on the MR/PR</span>
+setup = ["npm", "ci"]         <span class="c"># runs once in a new worktree, like a check: not through a shell</span>
+setup_timeout = 300           <span class="c"># seconds (the default)</span></code></pre>
 <ul>
-  <li>Giá trị sai làm hỏng cả file, như các bảng khác: <code>checks not run: .luxebots/checks.toml: git.base: a valid non-empty branch name</code>.</li>
-  <li>Repo chưa <code>/trust on</code> thì file không được đọc, nên <code>setup</code> không chạy và <code>base</code>, <code>remote</code> lấy mặc định.</li>
-  <li>Worktree mà <code>setup</code> chưa chạy xong (server dừng giữa chừng, hay bạn bấm Stop) chạy lại <code>setup</code> trước khi agent nào làm ở đó. Lỗi của <code>setup</code> được báo là <code>worktree setup failed (exit N): …</code>, kèm đuôi output của nó.</li>
+  <li>A wrong value breaks the whole file, like the other tables: <code>checks not run: .luxebots/checks.toml: git.base: a valid non-empty branch name</code>.</li>
+  <li>A repo that has not had <code>/trust on</code> does not have the file read, so <code>setup</code> does not run and <code>base</code>, <code>remote</code> take their defaults.</li>
+  <li>A worktree whose <code>setup</code> has not finished (the server stopped midway, or you clicked Stop) runs <code>setup</code> again before any agent works there. A failure of <code>setup</code> is reported as <code>worktree setup failed (exit N): …</code>, with the tail of its output.</li>
 </ul>
-<h3>Các trạng thái sau cổng done</h3>
-<p>Pane Work có mục <strong>Merge / Pull Requests</strong>: mỗi feature một dòng, kèm link <code>!12</code> (GitLab) hay <code>#12</code> (GitHub) khi đã có.</p>
+<h3>The states after the done gate</h3>
+<p>The Work pane has a <strong>Merge / Pull Requests</strong> entry: one row per feature, with the link <code>!12</code> (GitLab) or <code>#12</code> (GitHub) once there is one.</p>
 <ul>
-  <li><strong>Shipping</strong> (<code>SHIPPING</code>): luxebots ghi hồ sơ <code>docs/features/&lt;id&gt;.md</code> vào worktree, commit với tiêu đề <code>feat(&lt;id&gt;): &lt;tên feature&gt;</code> (phần thân liệt kê tóm tắt từng task), push nhánh rồi mở MR/PR; nhánh này đã có MR/PR mở thì nhận lại, không mở cái thứ hai. Lỗi tạm thời (mạng, host) thử lại sau 5, 20, 60 giây, chat ghi <code>PR shipping failed (…); retry 1/3 in 5s</code>.</li>
-  <li><strong>Waiting for merge</strong> (<code>WAITING_MERGE</code>): chat ghi <code>Opened MR !12 (…) — waiting for merge into main</code>. Bạn review và merge ngay trên GitLab hay GitHub. luxebots hỏi host theo chu kỳ (mặc định 30 giây), hoặc ngay khi bạn gõ <code>/git poll</code> hay bấm <strong>Check now</strong>. Thấy đã merge thì feature xong và worktree cùng nhánh local được dọn; deploy vẫn là việc của bạn.</li>
-  <li><strong>Ship failed</strong> (<code>SHIP_FAILED</code>): lỗi không thử lại được (token hết hạn hay bị host từ chối, host đã bị ngắt hay remote không nhận ra: <code>git host is disconnected or remote is unrecognized</code>, không có thay đổi để gửi: <code>no changes to ship in a merge/pull request</code>) hay đã hết 3 lần thử. Chat ghi <code>PR shipping failed: &lt;lý do&gt; (run /git retry &lt;id&gt; after fixing)</code>, dòng của feature ở Work hiện lý do, và thẻ Git Hosting hiện <code>error: …</code>. Sửa nguyên nhân, rồi gõ <code>/git retry &lt;id&gt;</code> hoặc bấm <strong>Retry PR</strong> ở Work: feature quay lại Shipping.</li>
-  <li><strong>Closed</strong>: MR/PR bị đóng trên host mà không merge thì feature kết thúc <strong>declined</strong> (<code>DECLINED: closed on remote</code>), worktree được dọn và feature không chạy lại.</li>
-  <li><code>/delete &lt;id&gt;</code> bị từ chối khi feature đang Shipping hay Waiting for merge: <code>cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge</code>.</li>
+  <li><strong>Shipping</strong> (<code>SHIPPING</code>): luxebots writes the record <code>docs/features/&lt;id&gt;.md</code> into the worktree, commits with the title <code>feat(&lt;id&gt;): &lt;feature name&gt;</code> (the body lists a summary of each task), pushes the branch, then opens the MR/PR; if this branch already has an open MR/PR, it takes that one and does not open a second. A temporary failure (network, host) is retried after 5, 20, 60 seconds, and the chat says <code>PR shipping failed (…); retry 1/3 in 5s</code>.</li>
+  <li><strong>Waiting for merge</strong> (<code>WAITING_MERGE</code>): the chat says <code>Opened MR !12 (…) — waiting for merge into main</code>. You review and merge right on GitLab or GitHub. luxebots asks the host on a cycle (default 30 seconds), or at once when you type <code>/git poll</code> or click <strong>Check now</strong>. When it sees the merge, the feature is done and the worktree and the local branch are cleaned up; deploying is still your job.</li>
+  <li><strong>Ship failed</strong> (<code>SHIP_FAILED</code>): an error that cannot be retried (the token expired or was refused by the host, the host was disconnected or the remote is not recognized: <code>git host is disconnected or remote is unrecognized</code>, there are no changes to send: <code>no changes to ship in a merge/pull request</code>) or the 3 tries are used up. The chat says <code>PR shipping failed: &lt;reason&gt; (run /git retry &lt;id&gt; after fixing)</code>, the feature's row in Work shows the reason, and the Git Hosting card shows <code>error: …</code>. Fix the cause, then type <code>/git retry &lt;id&gt;</code> or click <strong>Retry PR</strong> in Work: the feature goes back to Shipping.</li>
+  <li><strong>Closed</strong>: if the MR/PR is closed on the host without a merge, the feature ends <strong>declined</strong> (<code>DECLINED: closed on remote</code>), the worktree is cleaned up and the feature does not run again.</li>
+  <li><code>/delete &lt;id&gt;</code> is refused while the feature is Shipping or Waiting for merge: <code>cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge</code>.</li>
 </ul>
-<p>Cần quy trình feature đang bật: tắt thì không có feature nào, và luxebots cũng thôi hỏi host.</p>
+<p>It needs the feature flow on: with it off there are no features, and luxebots stops asking the host too.</p>
 </section>
 
 <section id="settings">
 <h2>Settings</h2>
 <table>
-  <thead><tr><th>Tab</th><th>Dùng để</th></tr></thead>
+  <thead><tr><th>Tab</th><th>Used for</th></tr></thead>
   <tbody>
-    <tr><td><strong>Account</strong></td><td class="wrap">Đăng nhập bằng gói hay API key, và đăng xuất.</td></tr>
-    <tr><td><strong>Models</strong></td><td class="wrap">Model và effort riêng cho từng role; chọn <code>default</code> thì role đó theo ô model của bạn. Ngoài ra: thời gian cache prompt (<code>default</code>, <code>5m</code>, <code>1h</code>), <strong>Feature flow</strong> bật/tắt, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>).</td></tr>
-    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, thẻ <strong>Inbox</strong> (thêm, đăng nhập và bỏ hộp Outlook, Gmail; Fetch now; người gửi bỏ qua; số ngày giữ thư; webhook Slack của hộp thư), thẻ <strong>Git Hosting</strong> (nối GitLab, GitHub; bật tắt; chu kỳ hỏi host; xem <a href="#git">Git hosting</a>).</td></tr>
-    <tr><td><strong>Routines</strong></td><td class="wrap">Thêm, chạy, tạm dừng, xoá routine; webhook Slack cho từng routine.</td></tr>
-    <tr><td><strong>Scorecard</strong></td><td class="wrap">Số liệu của <code>/stats</code> và đề xuất của <code>/retro</code>. <strong>Refresh</strong> hỏi lại model và tốn một chút tiền.</td></tr>
+    <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out.</td></tr>
+    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>).</td></tr>
+    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>).</td></tr>
+    <tr><td><strong>Routines</strong></td><td class="wrap">Add, run, pause and delete routines; a Slack webhook for each routine.</td></tr>
+    <tr><td><strong>Scorecard</strong></td><td class="wrap">The numbers of <code>/stats</code> and the proposals of <code>/retro</code>. <strong>Refresh</strong> asks the model again and costs a little money.</td></tr>
   </tbody>
 </table>
-<p>Gõ lệnh cũng được, ví dụ <code>/settings software-engineer opus high</code> (developer của chat là role <code>software-engineer</code>) hay <code>/settings review haiku</code>. Role chỉ đọc có thể chạy trên Codex, nếu máy đã cài và đăng nhập Codex CLI: <code>/settings tech-lead codex</code>. <code>/settings</code> không kèm gì thì in ra cài đặt hiện tại.</p>
+<p>You can also type a command, for example <code>/settings software-engineer opus high</code> (the chat's developer is the role <code>software-engineer</code>) or <code>/settings review haiku</code>. A read-only role can run on Codex, if the machine has the Codex CLI installed and signed in: <code>/settings tech-lead codex</code>. <code>/settings</code> with nothing after it prints the current settings.</p>
 </section>
 
-<section id="cong-cu">
-<h2>Tìm, nhớ, retro, skill</h2>
+<section id="tools">
+<h2>Search, memory, retro, skills</h2>
 <ul>
-  <li><strong>Tìm</strong> (kính lúp, hay <code>/search &lt;chữ&gt;</code>): tìm trong mọi chat và feature của repo. Bấm một kết quả để mở chat đúng ở dòng đó.</li>
-  <li><strong>Bộ nhớ</strong> (nút "What the agents remember", hay <code>/memory</code>):
+  <li><strong>Search</strong> (the magnifier, or <code>/search &lt;text&gt;</code>): searches every chat and feature of the repo. Click a result to open the chat at exactly that line.</li>
+  <li><strong>Memory</strong> (the "What the agents remember" button, or <code>/memory</code>):
     <ul>
-      <li>Liệt kê các fact mà team đã ghi lại, kèm nguồn, và các file auto-memory.</li>
-      <li><strong>Forget</strong> bỏ một fact nhưng giữ nó làm lịch sử; <strong>Delete</strong> xoá hẳn.</li>
-      <li><code>/memory export</code> xuất ra dạng dùng được với Obsidian.</li>
+      <li>Lists the facts the team has recorded, with their source, and the auto-memory files.</li>
+      <li><strong>Forget</strong> drops a fact but keeps it as history; <strong>Delete</strong> removes it for good.</li>
+      <li><code>/memory export</code> exports in a form Obsidian can use.</li>
     </ul>
   </li>
-  <li><code>/retro</code>: những gì cứ sai lặp lại qua các thay đổi và feature, mỗi cái kèm một đề xuất rule (vào <code>CLAUDE.md</code>) hoặc check (vào <code>checks.toml</code>). <code>/retro apply &lt;n&gt;</code> nhờ developer áp dụng đề xuất số <code>n</code>.</li>
-  <li><code>/stats</code>: số liệu không cần gọi model, gồm tỉ lệ được duyệt ngay lần đầu, số vòng sửa, chi phí, số feature bị từ chối ở cổng done (<strong>Declined</strong>, tính riêng với feature dừng vì lỗi), xem theo tuần.</li>
-  <li><code>/learn [điều gì]</code> (hay Save as skill): developer soạn một skill <code>.claude/skills/&lt;tên&gt;/SKILL.md</code> từ những gì chat dạy nó, cho bạn xem, và chỉ lưu khi bạn đồng ý.</li>
-  <li><code>/agents</code>: persona tuỳ chỉnh. <code>/agents copy &lt;role&gt;</code> chép một mẫu có sẵn để bạn sửa.</li>
+  <li><code>/retro</code>: what keeps going wrong across the changes and features, each with a proposed rule (into <code>CLAUDE.md</code>) or check (into <code>checks.toml</code>). <code>/retro apply &lt;n&gt;</code> asks the developer to apply proposal number <code>n</code>.</li>
+  <li><code>/stats</code>: numbers that need no model call, including the rate approved the first time, the number of fix rounds, the cost, the number of features rejected at the done gate (<strong>Declined</strong>, counted apart from features that stopped on an error), viewed by week.</li>
+  <li><code>/learn [what]</code> (or Save as skill): the developer drafts a skill <code>.claude/skills/&lt;name&gt;/SKILL.md</code> from what the chat taught it, shows it to you, and saves it only when you agree.</li>
+  <li><code>/agents</code>: custom personas. <code>/agents copy &lt;role&gt;</code> copies a built-in one for you to edit.</li>
 </ul>
 </section>
 
-<section id="lenh">
-<h2>Lệnh <code>/</code></h2>
-<p>Gõ <kbd>/</kbd> trong ô soạn để xem danh sách và chọn, hoặc gõ <code>/help</code>.</p>
+<section id="commands">
+<h2><code>/</code> commands</h2>
+<p>Type <kbd>/</kbd> in the composer to see the list and choose, or type <code>/help</code>.</p>
 <table>
-  <thead><tr><th>Lệnh</th><th>Tham số</th><th>Làm gì</th></tr></thead>
+  <thead><tr><th>Command</th><th>Arguments</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td><code>/login</code></td><td class="wrap"><code>subscription | api &lt;key&gt;</code></td><td class="wrap">Đăng nhập bằng gói hoặc API key; mỗi lúc một cách.</td></tr>
-    <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Hoàn tất đăng nhập gói bằng mã từ link.</td></tr>
-    <tr><td><code>/status</code></td><td></td><td class="wrap">Ai đang đăng nhập, quota.</td></tr>
-    <tr><td><code>/logout</code></td><td></td><td class="wrap">Đăng xuất cách đang dùng.</td></tr>
-    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask]</code></td><td class="wrap">Model và effort từng role (cả subagent <code>review</code>, <code>test</code>; <code>codex</code> hay <code>codex:&lt;tên&gt;</code> cho role chỉ đọc), thời gian cache, quy trình feature, chế độ duyệt tool.</td></tr>
-    <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Persona tuỳ chỉnh; chép mẫu có sẵn để sửa.</td></tr>
-    <tr><td><code>/trust</code></td><td class="wrap"><code>[on | off]</code></td><td class="wrap">Xem repo này giữ gì (chỉ dẫn, hook, check); <code>on</code> để dùng chúng, <code>off</code> để thôi.</td></tr>
-    <tr><td><code>/clear</code></td><td></td><td class="wrap">Quên lịch sử và context của chat (cả phiên phòng ban tuỳ chỉnh và bàn thư đã dùng ở chat này), giữ chi phí.</td></tr>
-    <tr><td><code>/new</code></td><td></td><td class="wrap">Phiên mới (cũng cho các phiên đó).</td></tr>
-    <tr><td><code>/compact</code></td><td></td><td class="wrap">Thu gọn context (cũng cho các phiên đó).</td></tr>
-    <tr><td><code>/steer</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Nói ngay với lượt đang chạy, hoặc mở lượt mới bằng tin này (và cho hàng chờ follow-up đang tạm dừng chạy lại).</td></tr>
-    <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Cho lệnh tool đang chờ chạy; nếu không có thì giữ thay đổi; nếu không có nữa thì duyệt cổng feature.</td></tr>
-    <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Từ chối lệnh tool đang chờ; nếu không có thì trả thay đổi về; nếu không có nữa thì trả cổng feature, kèm điều cần sửa.</td></tr>
-    <tr><td><code>/delete</code></td><td class="wrap"><code>&lt;feature&gt;</code></td><td class="wrap">Xoá một feature và chạy lại từ đầu, chi phí về 0.</td></tr>
-    <tr><td><code>/flow</code></td><td class="wrap"><code>[&lt;name&gt; &lt;request&gt;]</code></td><td class="wrap">Các flow của repo; bắt đầu một feature trên một flow.</td></tr>
-    <tr><td><code>/retro</code></td><td class="wrap"><code>[apply &lt;n&gt;]</code></td><td class="wrap">Những gì cứ sai lặp lại, kèm rule hoặc check đề xuất.</td></tr>
-    <tr><td><code>/stats</code></td><td></td><td class="wrap">Số liệu: duyệt ngay lần đầu, vòng sửa, chi phí, theo tuần.</td></tr>
-    <tr><td><code>/learn</code></td><td class="wrap"><code>[&lt;what&gt;]</code></td><td class="wrap">Biến điều chat này dạy thành một skill của repo.</td></tr>
-    <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Tìm trong mọi chat và feature của repo.</td></tr>
-    <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">Các fact team đã ghi (kèm nguồn) và file auto-memory; export cho Obsidian.</td></tr>
-    <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | outlook &lt;client-id&gt; &lt;tenant-id&gt; | gmail &lt;client-id&gt; &lt;client-secret&gt; | login [outlook|gmail] | remove &lt;outlook|gmail|mock&gt; | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">Hộp thư Outlook và Gmail, tóm tắt lúc 09:00 (cả Slack). Client secret của Gmail chỉ nhập trên web.</td></tr>
-    <tr><td><code>/git</code></td><td class="wrap"><code>[gitlab|github &lt;token&gt; [url] | disconnect &lt;provider&gt; | on | off | interval &lt;seconds&gt; | poll | retry &lt;fid&gt;]</code></td><td class="wrap">Git hosting: feature mở Merge/Pull Request trên GitLab hay GitHub và chờ merge. Token chỉ nhập trên web; xem <a href="#git">Git hosting</a>.</td></tr>
-    <tr><td><code>/routine</code></td><td class="wrap"><code>[add &lt;when&gt; [model] &lt;what&gt; | cleanup &lt;when&gt; [model] | report &lt;when&gt; [model] [how to write it] | news &lt;when&gt; [model] &lt;topic&gt; | memory &lt;when&gt; [model] | slack &lt;id&gt; &lt;webhook url&gt;|off | pause &lt;id&gt; | resume &lt;id&gt; | run &lt;id&gt; | rm &lt;id&gt;]</code></td><td class="wrap">Việc chạy theo lịch, chỉ đọc.</td></tr>
-    <tr><td><code>/telegram</code><br><code>/discord</code><br><code>/slack</code></td><td class="wrap"><code>[token &lt;bot token&gt; | allow &lt;user id&gt; | deny &lt;user id&gt; | ignore &lt;user id&gt; | disconnect | on | off | reports on|off]</code></td><td class="wrap">Chat qua app đó; token chỉ nhập trên web.</td></tr>
+    <tr><td><code>/login</code></td><td class="wrap"><code>subscription | api &lt;key&gt;</code></td><td class="wrap">Sign in with a plan or an API key; one way at a time.</td></tr>
+    <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Finish the plan sign-in with the code from the link.</td></tr>
+    <tr><td><code>/status</code></td><td></td><td class="wrap">Who is signed in, quota.</td></tr>
+    <tr><td><code>/logout</code></td><td></td><td class="wrap">Sign out the way in use.</td></tr>
+    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask]</code></td><td class="wrap">The model and effort of each role (the subagents <code>review</code>, <code>test</code> too; <code>codex</code> or <code>codex:&lt;name&gt;</code> for a read-only role), the cache time, the feature flow, the tool approval mode.</td></tr>
+    <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Custom personas; copy a built-in one to edit.</td></tr>
+    <tr><td><code>/trust</code></td><td class="wrap"><code>[on | off]</code></td><td class="wrap">See what this repo holds (instructions, hooks, checks); <code>on</code> to use them, <code>off</code> to stop.</td></tr>
+    <tr><td><code>/clear</code></td><td></td><td class="wrap">Forget the chat's history and context (the custom department sessions and the desk used in this chat too), keep the cost.</td></tr>
+    <tr><td><code>/new</code></td><td></td><td class="wrap">A new session (those sessions too).</td></tr>
+    <tr><td><code>/compact</code></td><td></td><td class="wrap">Shrink the context (those sessions too).</td></tr>
+    <tr><td><code>/steer</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Talk to the running turn at once, or open a new turn with this message (and let a paused follow-up queue run again).</td></tr>
+    <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Let the waiting tool command run; if there is none, keep the change; if there is none of those either, approve the feature gate.</td></tr>
+    <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Refuse the waiting tool command; if there is none, give the change back; if there is none of those either, send the feature gate back, with what needs fixing.</td></tr>
+    <tr><td><code>/delete</code></td><td class="wrap"><code>&lt;feature&gt;</code></td><td class="wrap">Delete a feature and run it again from the start, with the cost back to 0.</td></tr>
+    <tr><td><code>/flow</code></td><td class="wrap"><code>[&lt;name&gt; &lt;request&gt;]</code></td><td class="wrap">The repo's flows; start a feature on a flow.</td></tr>
+    <tr><td><code>/retro</code></td><td class="wrap"><code>[apply &lt;n&gt;]</code></td><td class="wrap">What keeps going wrong, with a proposed rule or check.</td></tr>
+    <tr><td><code>/stats</code></td><td></td><td class="wrap">The numbers: approved the first time, fix rounds, cost, by week.</td></tr>
+    <tr><td><code>/learn</code></td><td class="wrap"><code>[&lt;what&gt;]</code></td><td class="wrap">Turn what this chat taught into a skill of the repo.</td></tr>
+    <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Search every chat and feature of the repo.</td></tr>
+    <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">The facts the team recorded (with their source) and the auto-memory files; export for Obsidian.</td></tr>
+    <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | outlook &lt;client-id&gt; &lt;tenant-id&gt; | gmail &lt;client-id&gt; &lt;client-secret&gt; | login [outlook|gmail] | remove &lt;outlook|gmail|mock&gt; | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">The Outlook and Gmail mailbox, the summary at 09:00 (Slack too). Gmail's client secret is entered on the web only.</td></tr>
+    <tr><td><code>/git</code></td><td class="wrap"><code>[gitlab|github &lt;token&gt; [url] | disconnect &lt;provider&gt; | on | off | interval &lt;seconds&gt; | poll | retry &lt;fid&gt;]</code></td><td class="wrap">Git hosting: a feature opens a Merge/Pull Request on GitLab or GitHub and waits for the merge. The token is entered on the web only; see <a href="#git">Git hosting</a>.</td></tr>
+    <tr><td><code>/routine</code></td><td class="wrap"><code>[add &lt;when&gt; [model] &lt;what&gt; | cleanup &lt;when&gt; [model] | report &lt;when&gt; [model] [how to write it] | news &lt;when&gt; [model] &lt;topic&gt; | memory &lt;when&gt; [model] | slack &lt;id&gt; &lt;webhook url&gt;|off | pause &lt;id&gt; | resume &lt;id&gt; | run &lt;id&gt; | rm &lt;id&gt;]</code></td><td class="wrap">Scheduled, read-only jobs.</td></tr>
+    <tr><td><code>/telegram</code><br><code>/discord</code><br><code>/slack</code></td><td class="wrap"><code>[token &lt;bot token&gt; | allow &lt;user id&gt; | deny &lt;user id&gt; | ignore &lt;user id&gt; | disconnect | on | off | reports on|off]</code></td><td class="wrap">Chat through that app; the token is entered on the web only.</td></tr>
   </tbody>
 </table>
 </section>
 
-<section id="phim">
-<h2>Phím tắt</h2>
-<p>Nút <code>?</code> ở dòng trạng thái, hoặc phím <kbd>?</kbd> khi không gõ trong ô nào, mở bảng phím này ngay trong app.</p>
+<section id="keys">
+<h2>Keyboard shortcuts</h2>
+<p>The <code>?</code> button on the status line, or the <kbd>?</kbd> key when you are not typing in any box, opens this key table right in the app.</p>
 <table>
-  <thead><tr><th>Phím</th><th>Làm gì</th></tr></thead>
+  <thead><tr><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td><kbd>Enter</kbd></td><td class="wrap">Gửi. Khi agent đang làm: steer, tin vào lượt đang chạy.</td></tr>
-    <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td class="wrap">Xuống dòng.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">Khi agent đang làm: xếp follow-up, gửi khi lượt xong.</td></tr>
-    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> · <kbd>Shift</kbd>+<kbd>↑</kbd></td><td class="wrap">Lấy tin xếp hàng gần nhất về ô soạn.</td></tr>
-    <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">Dòng đã gửi trước hoặc sau (ô soạn trống).</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td class="wrap">Đóng menu đang mở. Không có menu nào: dừng lượt và lấy lại mọi tin đang chờ.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn trống: duyệt.</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td class="wrap">Có lệnh tool chờ: từ chối.</td></tr>
-    <tr><td><kbd>Enter</kbd></td><td class="wrap">Có lệnh tool chờ và ô soạn có chữ hoặc ảnh: từ chối và gửi tin.</td></tr>
-    <tr><td><kbd>/</kbd></td><td class="wrap">Lệnh.</td></tr>
-    <tr><td><kbd>@</kbd></td><td class="wrap">Chèn đường dẫn file.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Dán ảnh.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Mở mọi khối tool, hoặc gập lại.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Mở hoặc đóng pane Office, kể cả khi đang gõ. Pane đang hiện thì đóng; pane nằm sau tab khác hay đã đóng thì lên trước. Màn hình hẹp: chỉ đổi tab đang hiện.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Mở hoặc đóng pane Chats, như trên.</td></tr>
-    <tr><td><kbd>?</kbd></td><td class="wrap">Bảng này.</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">Send. While the agent works: steer, the message goes into the running turn.</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td class="wrap">New line.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td class="wrap">While the agent works: queue a follow-up, sent when the turn ends.</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> · <kbd>Shift</kbd>+<kbd>↑</kbd></td><td class="wrap">Take the latest queued message back into the composer.</td></tr>
+    <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">The line sent before or after (empty composer).</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td class="wrap">Close the open menu. With no menu: stop the turn and take back every waiting message.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd> · <kbd>Cmd</kbd>+<kbd>Enter</kbd></td><td class="wrap">A tool command is waiting and the composer is empty: approve.</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td class="wrap">A tool command is waiting: refuse.</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">A tool command is waiting and the composer has text or an image: refuse and send the message.</td></tr>
+    <tr><td><kbd>/</kbd></td><td class="wrap">Commands.</td></tr>
+    <tr><td><kbd>@</kbd></td><td class="wrap">Insert a file path.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every tool block, or fold them again.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Open or close the Office pane, even while typing. If the pane is shown, it closes; if it is behind another tab or closed, it comes to the front. Narrow screen: it only switches the shown tab.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Open or close the Chats pane, as above.</td></tr>
+    <tr><td><kbd>?</kbd></td><td class="wrap">This table.</td></tr>
   </tbody>
 </table>
 </section>
 
 <section id="terminal">
 <h2>Terminal: <code>luxebots chat</code></h2>
-<p>Cùng chat và cùng developer như trên web, nhưng gõ trong terminal. Chat terminal làm trong <strong>thư mục bạn đang đứng</strong> khi chạy lệnh, và hiện ở danh sách Chats của web với nhãn Terminal.</p>
+<p>The same chat and the same developer as on the web, but typed in a terminal. A terminal chat works in the <strong>folder you are standing in</strong> when you run the command, and shows in the web's Chats list with the Terminal label.</p>
 <pre><code>cd D:/Work/my-app
-node /path/to/luxebots/src/cli.ts chat                  <span class="c"># chat tương tác trong my-app</span>
-node /path/to/luxebots/src/cli.ts chat --continue       <span class="c"># mở lại chat terminal gần nhất của thư mục này</span>
-node /path/to/luxebots/src/cli.ts chat -p "chạy test"   <span class="c"># gửi một tin, in kết quả, thoát</span></code></pre>
-<p>Đứng trong thư mục luxebots thì dùng <code>npm run chat</code>. Các cờ: <code>--continue</code>, <code>--model</code>, <code>--effort</code> (<code>low</code>, <code>medium</code> hay <code>high</code>), <code>-p</code>, <code>--port</code>.</p>
+node /path/to/luxebots/src/cli.ts chat                  <span class="c"># an interactive chat in my-app</span>
+node /path/to/luxebots/src/cli.ts chat --continue       <span class="c"># reopen the latest terminal chat of this folder</span>
+node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># send one message, print the result, exit</span></code></pre>
+<p>Inside the luxebots folder, use <code>npm run chat</code>. The flags: <code>--continue</code>, <code>--model</code>, <code>--effort</code> (<code>low</code>, <code>medium</code> or <code>high</code>), <code>-p</code>, <code>--port</code>.</p>
 <ul>
-  <li><strong>Nó nối vào app nào?</strong> Nếu home đã có một server (hoặc một chat terminal khác) đang chạy, chat nối vào đó, trên bất cứ cổng nào. Chưa có thì chat tự chạy một app nhẹ ở cổng 8765 rồi dừng khi bạn thoát. App nhẹ làm việc trong thư mục hiện tại, không có hộp thư, không có app chat, và không tự làm gì khi không ai gọi (không chạy tiếp việc dở, không routine). <code>--port N</code> nghĩa là đúng cổng đó; nếu không có luxebots nào trả lời ở N mà home đang chạy ở cổng khác thì bị từ chối (nếu luxebots trả lời ở N thì chat nối vào đó). Có <code>--port</code> thì chat không đọc <code>server.json</code> để tìm cổng.</li>
-  <li>Chạy <code>npm start</code> khi một chat terminal đang giữ home thì bị từ chối (xem <a href="#cai-dat">Cài và chạy</a>).</li>
-  <li>Server công ty chưa được hỗ trợ: terminal chưa có chỗ nhập key cá nhân.</li>
-  <li>Khi chat tự chạy app, thoát chat (<code>/quit</code>, <kbd>Ctrl</kbd>+<kbd>C</kbd> hai lần, <kbd>Ctrl</kbd>+<kbd>D</kbd>) cũng dừng các lượt và việc chạy mà tin của bạn đã bắt đầu: không còn gì chạy hay ghi file sau khi bạn đi. Chat thoát chậm vài giây nếu việc đó chưa dừng ngay (tối đa 5 giây).</li>
+  <li><strong>Which app does it join?</strong> If the home already has a server (or another terminal chat) running, the chat joins it, on whatever port. If not, the chat starts a light app on port 8765 and stops it when you quit. The light app works in the current folder, has no mailbox, no chat apps, and does nothing by itself when nobody calls (no resuming unfinished work, no routines). <code>--port N</code> means exactly that port; if no luxebots answers on N but the home runs on another port, it is refused (if a luxebots answers on N, the chat joins it). With <code>--port</code> the chat does not read <code>server.json</code> to find the port.</li>
+  <li>Running <code>npm start</code> while a terminal chat holds the home is refused (see <a href="#install">Install and run</a>).</li>
+  <li>The company server is not supported yet: the terminal has no place to enter a personal key.</li>
+  <li>When the chat started the app itself, quitting the chat (<code>/quit</code>, <kbd>Ctrl</kbd>+<kbd>C</kbd> twice, <kbd>Ctrl</kbd>+<kbd>D</kbd>) also stops the turns and jobs that your messages started: nothing is left running or writing files after you go. The chat quits a few seconds late if the work does not stop at once (5 seconds at most).</li>
 </ul>
-<h3>Phím</h3>
+<h3>Keys</h3>
 <table>
-  <thead><tr><th>Phím</th><th>Làm gì</th></tr></thead>
+  <thead><tr><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td><kbd>Enter</kbd></td><td class="wrap">Gửi. Khi agent đang làm: steer, tin vào lượt đang chạy.</td></tr>
-    <tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td class="wrap">Xếp follow-up, gửi khi lượt xong. (Windows Terminal dùng <kbd>Alt</kbd>+<kbd>Enter</kbd> cho toàn màn hình, nên có thêm <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.)</td></tr>
-    <tr><td><code>\</code> rồi <kbd>Enter</kbd></td><td class="wrap">Xuống dòng trong tin. Dán nhiều dòng cũng giữ nguyên các dòng.</td></tr>
-    <tr><td><kbd>Esc</kbd></td><td class="wrap">Có lệnh tool đang chờ: từ chối ngay. Không thì dừng lượt và đưa tin chưa đọc về ô nhập. Đang nhập lý do Reject: huỷ.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td><td class="wrap">Xoá dòng đang gõ; ở dòng trống, bấm lần nữa trong 2 giây để thoát.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td class="wrap">Thoát, khi dòng trống (còn tin soạn dở thì chỉ báo).</td></tr>
-    <tr><td><kbd>Tab</kbd></td><td class="wrap">Điền lệnh <code>/</code> hay đường dẫn file sau <code>@</code>.</td></tr>
-    <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">Các tin đã gửi.</td></tr>
+    <tr><td><kbd>Enter</kbd></td><td class="wrap">Send. While the agent works: steer, the message goes into the running turn.</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>Enter</kbd> · <kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td class="wrap">Queue a follow-up, sent when the turn ends. (Windows Terminal uses <kbd>Alt</kbd>+<kbd>Enter</kbd> for full screen, hence the added <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.)</td></tr>
+    <tr><td><code>\</code> then <kbd>Enter</kbd></td><td class="wrap">A new line in the message. Pasting several lines also keeps the lines.</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td class="wrap">A tool command is waiting: refuse at once. Otherwise stop the turn and put the unread messages back in the input. While typing a Reject reason: cancel.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td><td class="wrap">Clear the line being typed; on an empty line, press again within 2 seconds to quit.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td class="wrap">Quit, on an empty line (with a half-written message it only warns).</td></tr>
+    <tr><td><kbd>Tab</kbd></td><td class="wrap">Complete a <code>/</code> command or the file path after <code>@</code>.</td></tr>
+    <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">The messages already sent.</td></tr>
   </tbody>
 </table>
-<p>Lệnh riêng của terminal: <code>/keys</code> (bảng phím), <code>/chats</code> (liệt kê chat terminal của thư mục này; <code>/chats 2</code> mở cái thứ hai), <code>/model [tên|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. Các lệnh <code>/</code> khác chạy như ở web. Khi một lượt lỗi hay bị dừng, các follow-up đang xếp hàng được tạm giữ; dòng trạng thái lúc rảnh ghi <code>2 queued, paused · /next sends</code> và <code>/next</code> cho chúng chạy lại (như nút Send next trên web). Mở lại một chat cũ cũng hiện hàng đợi của nó.</p>
-<h3>Phiếu</h3>
+<p>The terminal's own commands: <code>/keys</code> (the key table), <code>/chats</code> (lists this folder's terminal chats; <code>/chats 2</code> opens the second one), <code>/model [name|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. The other <code>/</code> commands run as on the web. When a turn fails or is stopped, the follow-ups waiting in the queue are held; the idle status line says <code>2 queued, paused · /next sends</code> and <code>/next</code> lets them run again (like the Send next button on the web). Reopening an old chat also shows its queue.</p>
+<h3>Slips</h3>
 <ul>
-  <li>Chat nhận cả phiếu cổng của các feature do chính nó bắt đầu, kể cả khi bạn mở lại chat bằng <code>--continue</code> hay <code>/chats</code>, hoặc khi feature bắt đầu lúc kết nối đang đứt. Quay lại chat là thấy phiếu đang chờ bạn.</li>
-  <li>Phiếu hiện thành một khung có các lựa chọn đánh số. Để trả lời, gõ <strong>một dòng chỉ gồm</strong> một chữ số, <code>y</code> hay <code>n</code>, rồi <kbd>Enter</kbd>: số là lựa chọn đó, <code>y</code> là lựa chọn đầu (Approve), <code>n</code> là lựa chọn cuối. Gõ số mà không có lựa chọn thì terminal báo và phiếu vẫn chờ.</li>
-  <li>Chọn Reject thì terminal hỏi lý do (<code>reject&gt;</code>); <kbd>Enter</kbd> gửi, <kbd>Esc</kbd> huỷ.</li>
-  <li>Gõ chữ khác: với lệnh tool thì từ chối và gửi tin đó (như trên web); với phiếu khác thì tin là một tin lái. Một chữ <code>y</code> hay chữ số nằm trong câu dài không phải câu trả lời.</li>
+  <li>The chat also receives the gate slips of the features it started itself, even when you reopen the chat with <code>--continue</code> or <code>/chats</code>, or when the feature started while the connection was down. Come back to the chat and you see the slip waiting for you.</li>
+  <li>A slip shows as a frame with numbered choices. To answer, type <strong>a line holding only</strong> a digit, <code>y</code> or <code>n</code>, then <kbd>Enter</kbd>: a number is that choice, <code>y</code> is the first choice (Approve), <code>n</code> is the last choice. Type a number that has no choice and the terminal says so and the slip keeps waiting.</li>
+  <li>If you choose Reject, the terminal asks for the reason (<code>reject&gt;</code>); <kbd>Enter</kbd> sends, <kbd>Esc</kbd> cancels.</li>
+  <li>Type any other text: for a tool command it refuses and sends that message (as on the web); for another slip the message is a steer. A <code>y</code> or a digit inside a long sentence is not an answer.</li>
 </ul>
-<h3>Chế độ in (<code>-p</code>)</h3>
+<h3>Print mode (<code>-p</code>)</h3>
 <ul>
-  <li>Gửi một tin, in các dòng của lượt, rồi thoát. Chữ cũng có thể đến từ stdin khi stdin không phải terminal.</li>
-  <li>Mã thoát <code>0</code> khi lượt xong. Mã <code>1</code> khi lượt lỗi hay bị dừng, khi có một phiếu chờ mà không ai ở đó trả lời được (phiếu tool thì lượt bị dừng; phiếu khác thì trả lời ở web hoặc <code>luxebots chat</code>), hoặc khi kết nối đứt giữa chừng và lượt kết thúc lúc đó nên không thấy kết quả.</li>
-  <li>Màu tắt khi đầu ra không phải terminal hay khi có biến <code>NO_COLOR</code>. Chế độ tương tác cần terminal thật (không <code>TERM=dumb</code>).</li>
+  <li>Sends one message, prints the lines of the turn, then exits. The text can also come from stdin when stdin is not a terminal.</li>
+  <li>Exit code <code>0</code> when the turn is done. Code <code>1</code> when the turn fails or is stopped, when a slip is waiting that nobody there can answer (for a tool slip the turn is stopped; for another slip, answer on the web or in <code>luxebots chat</code>), or when the connection drops midway and the turn ends then, so the result is not seen.</li>
+  <li>Colour is off when the output is not a terminal or when the <code>NO_COLOR</code> variable is set. Interactive mode needs a real terminal (not <code>TERM=dumb</code>).</li>
 </ul>
-<h3>Giới hạn</h3>
+<h3>Limits</h3>
 <ul>
-  <li>Không gửi ảnh từ terminal.</li>
-  <li>Tin mà kết nối bỏ lỡ lúc đứt không được phát lại. Khi đứt, chat in một dòng <code>connection lost, retrying</code> (một lần) rồi tự nối lại; nối lại được thì in <code>reconnected</code> và đọc lại trạng thái đang chạy, các phiếu đang chờ, hàng đợi follow-up và các feature của chat.</li>
-  <li>Chỉ tin một dòng của chat cũ vào lịch sử của <kbd>↑</kbd>.</li>
+  <li>No images can be sent from the terminal.</li>
+  <li>A message the connection missed while it was down is not replayed. When it drops, the chat prints one line <code>connection lost, retrying</code> (once) then reconnects by itself; when it is back, it prints <code>reconnected</code> and reads again the running state, the waiting slips, the follow-up queue and the chat's features.</li>
+  <li>Only one-line messages of an old chat go into the history of <kbd>↑</kbd>.</li>
 </ul>
 </section>
 
 <section id="vscode">
 <h2>VS Code (Copilot Chat)</h2>
 <ol class="steps">
-  <li>Để server luxebots chạy (cổng 8765).</li>
-  <li>Dán mục trong <code>docs/vscode.chatLanguageModels.json</code> vào <code>%APPDATA%/Code/User/chatLanguageModels.json</code>. Nếu chạy cổng khác thì sửa cổng trong <code>url</code>.</li>
-  <li>Trong Copilot Chat, chọn model <strong>luxebots</strong>.</li>
+  <li>Keep the luxebots server running (port 8765).</li>
+  <li>Paste the entry in <code>docs/vscode.chatLanguageModels.json</code> into <code>%APPDATA%/Code/User/chatLanguageModels.json</code>. If it runs on another port, change the port in <code>url</code>.</li>
+  <li>In Copilot Chat, choose the model <strong>luxebots</strong>.</li>
 </ol>
 <ul>
-  <li><strong>Chế độ Agent</strong>: developer sửa file qua tool của VS Code (diff hiện với Keep và Undo) và chạy lệnh trong terminal của VS Code. luxebots giữ bản cũ của từng file trước khi VS Code sửa, nên cuối lượt có phiếu thay đổi như trên web và Reject trả file về. Undo của VS Code vẫn dùng được song song.</li>
-  <li><strong>Chế độ Ask</strong>: chỉ đọc. Không sửa file, không chạy shell, không bắt đầu hay trả lời cổng feature. Approve được thay đổi và trả lời được phiếu tool, nhưng không Reject được thay đổi (vì chế độ này không làm lại được).</li>
-  <li><strong>Phiếu</strong> hiện trong bảng hỏi của Copilot với các lựa chọn Approve, Reject, Approve for this chat, Deny. Chọn Reject thì nó hỏi tiếp lý do.</li>
-  <li>Lệnh <code>/</code> gõ được. Key, token và webhook bị từ chối, hãy nhập chúng trên web.</li>
-  <li><strong>Dừng</strong>: đóng câu trả lời đang chạy là dừng lượt.</li>
-  <li>Mỗi vòng tool là một request của Copilot, tính vào giới hạn <code>chat.agent.maxRequests</code> của VS Code.</li>
-  <li><strong>Biến <code>LUXEBOTS_EDITOR_TOOLS</code></strong> (đọc lúc server khởi động):
+  <li><strong>Agent mode</strong>: the developer edits files through VS Code's tools (the diff shows with Keep and Undo) and runs commands in VS Code's terminal. luxebots keeps the old version of each file before VS Code edits it, so at the end of the turn there is a change slip as on the web, and Reject puts the files back. VS Code's Undo still works alongside.</li>
+  <li><strong>Ask mode</strong>: read-only. It does not edit files, run a shell, or start or answer a feature gate. It can Approve a change and answer a tool slip, but cannot Reject a change (because this mode cannot redo the work).</li>
+  <li><strong>Slips</strong> show in Copilot's question box with the choices Approve, Reject, Approve for this chat, Deny. Choose Reject and it asks for the reason next.</li>
+  <li>A <code>/</code> command can be typed. Keys, tokens and webhooks are refused; enter them on the web.</li>
+  <li><strong>Stopping</strong>: closing the running answer stops the turn.</li>
+  <li>Each tool round is one Copilot request, and counts against VS Code's <code>chat.agent.maxRequests</code> limit.</li>
+  <li><strong>The <code>LUXEBOTS_EDITOR_TOOLS</code> variable</strong> (read when the server starts):
     <ul>
-      <li><code>mcp</code> (mặc định): dùng tool của VS Code.</li>
-      <li><code>wrap</code>: cách dự phòng.</li>
-      <li><code>native</code>: bỏ tool của VS Code, Claude Code tự ghi đĩa.</li>
+      <li><code>mcp</code> (the default): use VS Code's tools.</li>
+      <li><code>wrap</code>: the fallback way.</li>
+      <li><code>native</code>: drop VS Code's tools; Claude Code writes to disk itself.</li>
     </ul>
   </li>
-  <li>Ở chế độ Agent, chế độ duyệt tool của luxebots gần như không áp dụng, vì VS Code có hộp hỏi riêng cho terminal và file. Chỉ việc mở subagent mới thành phiếu.</li>
+  <li>In Agent mode, luxebots' tool approval mode hardly applies, because VS Code has its own prompt for the terminal and files. Only starting a subagent becomes a slip.</li>
 </ul>
 </section>
 
-<section id="app-chat">
+<section id="chat-apps">
 <h2>Telegram, Discord, Slack</h2>
-<p>Chat từ điện thoại bằng tin nhắn riêng với bot của bạn. Phần này chỉ có ở bản cá nhân. Kết nối trong Settings › <strong>Connections</strong>: mỗi app một thẻ, có hướng dẫn, ô dán token và nút <strong>Connect</strong>.</p>
+<p>Chat from your phone with direct messages to your own bot. This part exists on the personal install only. Connect in Settings › <strong>Connections</strong>: one card per app, with instructions, a token box and a <strong>Connect</strong> button.</p>
 <div class="cols">
   <div class="box">
     <h3>Telegram</h3>
-    <p>Mở <strong>@BotFather</strong>, gửi <code>/newbot</code>, chép token rồi dán vào thẻ.</p>
+    <p>Open <strong>@BotFather</strong>, send <code>/newbot</code>, copy the token and paste it into the card.</p>
   </div>
   <div class="box">
     <h3>Discord</h3>
     <ul>
-      <li>Vào Developer Portal, tạo <strong>New Application</strong>, mở <strong>Bot</strong>, bấm <strong>Reset Token</strong>, chép token rồi dán vào thẻ. Bật luôn <strong>Message Content Intent</strong> ở đó.</li>
-      <li>Bot chỉ nhắn được cho bạn khi hai bên chung một server. Hãy mời bot vào server của bạn bằng link trong thẻ, mở profile của nó và nhắn riêng.</li>
-      <li>Trong một kênh của server đó, @mention bot hoặc reply vào tin của nó: bot mở một thread và trả lời trong đó; nhắn tiếp trong thread không cần mention. Ở kênh thường, ai cũng hỏi được và bot chỉ đọc file trong repo: không sửa code, không chạy lệnh, không đọc hộp thư hay bộ nhớ, không đọc file nào ngoài repo. Nó tìm được trên web và trả lời kèm link, nhưng không mở trang.</li>
-      <li>Kênh làm việc: bật Developer Mode của Discord, chuột phải kênh, <strong>Copy Channel ID</strong>, rồi gõ <code>/discord channel add &lt;id&gt;</code> ở web UI (<code>remove</code> để tắt). Ở đó chỉ người được Allow nói chuyện với bot, và bot sửa code cho họ. Mọi thay đổi, cổng và lệnh cần duyệt đều chờ bạn ở web UI; nút trong Discord không duyệt được.</li>
-      <li>Trong server, bot không nhận lệnh <code>/</code>.</li>
+      <li>Go to the Developer Portal, create a <strong>New Application</strong>, open <strong>Bot</strong>, click <strong>Reset Token</strong>, copy the token and paste it into the card. Turn on <strong>Message Content Intent</strong> there as well.</li>
+      <li>The bot can message you only when you share a server with it. Invite the bot to your server with the link in the card, open its profile and message it directly.</li>
+      <li>In a channel of that server, @mention the bot or reply to one of its messages: the bot opens a thread and answers in it; keep writing in the thread with no mention. In an ordinary channel anyone can ask, and the bot only reads files in the repo: it does not edit code, run commands, read the mailbox or memory, or read any file outside the repo. It can search the web and answer with links, but does not open pages.</li>
+      <li>A work channel: turn on Discord's Developer Mode, right-click the channel, <strong>Copy Channel ID</strong>, then type <code>/discord channel add &lt;id&gt;</code> in the web UI (<code>remove</code> to turn it off). There only people who are Allowed can talk to the bot, and the bot edits code for them. Every change, gate and command that needs approval waits for you in the web UI; buttons in Discord cannot approve.</li>
+      <li>In a server, the bot does not accept <code>/</code> commands.</li>
     </ul>
   </div>
   <div class="box">
     <h3>Slack</h3>
     <ol>
-      <li>Vào Your Apps › Create New App › From a manifest, dán <code>docs/slack-app-manifest.json</code>, rồi cài vào workspace.</li>
-      <li>Lấy App-Level Token có scope <code>connections:write</code> (<code>xapp-…</code>) và Bot User OAuth Token (<code>xoxb-…</code>).</li>
-      <li>Dán cả hai vào một ô, cách nhau dấu cách.</li>
+      <li>Go to Your Apps › Create New App › From a manifest, paste <code>docs/slack-app-manifest.json</code>, then install it into the workspace.</li>
+      <li>Get the App-Level Token with the scope <code>connections:write</code> (<code>xapp-…</code>) and the Bot User OAuth Token (<code>xoxb-…</code>).</li>
+      <li>Paste both into one box, separated by a space.</li>
     </ol>
   </div>
 </div>
-<h3>Ai được nói chuyện với bot</h3>
+<h3>Who can talk to the bot</h3>
 <ul>
-  <li>Người lạ nhắn lần đầu thì thành một yêu cầu: chuông báo "Needs you". Chọn <strong>Allow</strong> hay <strong>Ignore</strong> trong thẻ, hoặc gõ <code>/telegram allow &lt;id&gt;</code> (<code>deny</code>, <code>ignore</code> tương tự).</li>
-  <li><strong>Đặt tài khoản của bạn làm chủ bot</strong>: nút <strong>Make owner</strong> trong thẻ, hoặc <code>/telegram owner &lt;id&gt;</code> (<code>owner none</code> để bỏ). Chỉ tin nhắn riêng của chủ mới gõ được lệnh, bấm được phiếu và nhận báo cáo. Chưa đặt chủ thì không chat nào của app làm được những việc đó; bạn vẫn làm trên web.</li>
-  <li>Người được Allow khác là <strong>member</strong>: họ nhờ developer làm việc được, nhưng lệnh shell, check và thay đổi của lượt đó chờ bạn duyệt trên web; lượt của họ chỉ đọc file trong repo và không ghi vào bộ nhớ.</li>
-  <li><code>reports on|off</code>: có gửi tóm tắt hộp thư và báo cáo routine tới tin nhắn riêng của chủ bot hay không; mặc định là có.</li>
-  <li><code>disconnect</code>: quên token và tên bot, bỏ các yêu cầu đang chờ và tắt app; danh sách người được phép vẫn giữ.</li>
+  <li>A stranger who messages for the first time becomes a request: the bell says "Needs you". Choose <strong>Allow</strong> or <strong>Ignore</strong> in the card, or type <code>/telegram allow &lt;id&gt;</code> (<code>deny</code>, <code>ignore</code> likewise).</li>
+  <li><strong>Make your account the bot's owner</strong>: the <strong>Make owner</strong> button in the card, or <code>/telegram owner &lt;id&gt;</code> (<code>owner none</code> to remove). Only the owner's direct messages can type commands, click slips and receive reports. With no owner set, no chat of the app can do those things; you still do them on the web.</li>
+  <li>Anyone else who is Allowed is a <strong>member</strong>: they can ask the developer to work, but the shell commands, checks and changes of that turn wait for you to approve on the web; their turns only read files in the repo and do not write to memory.</li>
+  <li><code>reports on|off</code>: whether the mailbox summary and the routine reports are sent to the bot owner's direct messages; the default is yes.</li>
+  <li><code>disconnect</code>: forgets the token and the bot name, drops the waiting requests and turns the app off; the list of allowed people is kept.</li>
 </ul>
-<h3>Trong tin nhắn riêng của chủ với bot</h3>
+<h3>In the owner's direct messages with the bot</h3>
 <ul>
-  <li>Mỗi tin là một lượt của developer, giống chat web. Gõ khi lượt đang chạy là steer.</li>
-  <li>Dừng lượt: <code>/stop</code> hoặc nút <strong>Stop</strong>.</li>
-  <li>Đổi repo: <code>/repo</code> liệt kê, <code>/repo &lt;n&gt;</code> đổi.</li>
-  <li><strong>Phiếu</strong> có nút: phiếu tool có Approve, "Approve &lt;tool&gt; for this chat" và Deny; phiếu thay đổi và cổng có Approve và Reject. Reject hỏi lý do: trên Telegram và Discord, tin bạn gõ tiếp theo là lý do; trên Slack, một hộp thoại hiện ra để bạn nhập.</li>
-  <li>Lệnh <code>/</code> của luxebots gõ được, trừ đăng nhập (<code>/login</code>, <code>/code</code>, <code>/logout</code>) và các lệnh <code>/telegram</code>, <code>/discord</code>, <code>/slack</code>: những lệnh đó gõ trên web.</li>
-  <li>Slack dùng một lệnh <code>/lux</code>, ví dụ <code>/lux approve f1</code> hay <code>/lux stop</code> (<code>/lux</code> trơn là <code>/help</code>), và chỉ trong tin nhắn riêng với bot.</li>
+  <li>Each message is one developer turn, like the web chat. Typing while a turn runs is a steer.</li>
+  <li>Stop a turn: <code>/stop</code> or the <strong>Stop</strong> button.</li>
+  <li>Change repo: <code>/repo</code> lists, <code>/repo &lt;n&gt;</code> switches.</li>
+  <li><strong>Slips</strong> have buttons: a tool slip has Approve, "Approve &lt;tool&gt; for this chat" and Deny; a change slip and a gate have Approve and Reject. Reject asks for a reason: on Telegram and Discord, the next message you type is the reason; on Slack, a dialog opens for you to type it.</li>
+  <li>luxebots' <code>/</code> commands can be typed, except sign-in (<code>/login</code>, <code>/code</code>, <code>/logout</code>) and the <code>/telegram</code>, <code>/discord</code>, <code>/slack</code> commands: type those on the web.</li>
+  <li>Slack uses one command <code>/lux</code>, for example <code>/lux approve f1</code> or <code>/lux stop</code> (a bare <code>/lux</code> is <code>/help</code>), and only in direct messages with the bot.</li>
 </ul>
 </section>
 
 <section id="inbox">
-<h2>Hộp thư Outlook, Gmail và routine</h2>
-<p>luxebots đọc nhiều nhất một hộp Outlook và một hộp Gmail, cùng lúc, vào một hộp thư chung. Nó chỉ đọc: không gửi, không xoá, không đánh dấu gì. Mọi thứ nằm trong Settings › Connections › thẻ <strong>Inbox</strong>; lệnh <code>/inbox …</code> cũng làm được, trừ client secret của Gmail (chỉ nhập trên web).</p>
+<h2>Outlook and Gmail mailbox, and routines</h2>
+<p>luxebots reads at most one Outlook mailbox and one Gmail mailbox, at the same time, into one shared mailbox. It only reads: it does not send, delete or mark anything. Everything is in Settings › Connections › the <strong>Inbox</strong> card; the <code>/inbox …</code> command does it too, except Gmail's client secret (entered on the web only).</p>
 <div class="cols">
   <div class="box">
-    <h3>Nối Outlook</h3>
+    <h3>Connecting Outlook</h3>
     <ol>
-      <li>Vào <code>entra.microsoft.com</code> bằng tài khoản công ty › <strong>App registrations</strong> › <strong>New registration</strong>. Chọn <strong>Accounts in this organizational directory only</strong>. Redirect URI chọn <strong>Public client/native (mobile &amp; desktop)</strong>, giá trị <code>http://localhost</code>.</li>
-      <li><strong>API permissions</strong> › <strong>Add a permission</strong> › <strong>Microsoft Graph</strong> › <strong>Delegated permissions</strong>: tick <code>Mail.Read</code> và <code>Calendars.Read</code>.</li>
-      <li>Chép <strong>Application (client) ID</strong> và <strong>Directory (tenant) ID</strong> ở trang Overview, dán vào form <strong>Add Outlook</strong> (hay <code>/inbox outlook &lt;client-id&gt; &lt;tenant-id&gt;</code>), rồi bấm <strong>Sign in</strong> ở hàng Outlook.</li>
+      <li>Go to <code>entra.microsoft.com</code> with a company account › <strong>App registrations</strong> › <strong>New registration</strong>. Choose <strong>Accounts in this organizational directory only</strong>. For Redirect URI choose <strong>Public client/native (mobile &amp; desktop)</strong>, with the value <code>http://localhost</code>.</li>
+      <li><strong>API permissions</strong> › <strong>Add a permission</strong> › <strong>Microsoft Graph</strong> › <strong>Delegated permissions</strong>: tick <code>Mail.Read</code> and <code>Calendars.Read</code>.</li>
+      <li>Copy the <strong>Application (client) ID</strong> and the <strong>Directory (tenant) ID</strong> from the Overview page, paste them into the <strong>Add Outlook</strong> form (or <code>/inbox outlook &lt;client-id&gt; &lt;tenant-id&gt;</code>), then click <strong>Sign in</strong> on the Outlook row.</li>
     </ol>
   </div>
   <div class="box">
-    <h3>Nối Gmail</h3>
+    <h3>Connecting Gmail</h3>
     <ol>
-      <li>Mở Google Cloud personal setup (<code>console.cloud.google.com/auth/overview/personal</code>), chọn <strong>Desktop app</strong>, chép Client ID và Client secret (secret chỉ hiện một lần).</li>
-      <li>Bật <strong>Gmail API</strong> và <strong>Google Calendar API</strong> cho project đó.</li>
-      <li>Dán hai giá trị vào form <strong>Add Gmail</strong>, rồi bấm <strong>Sign in</strong> ở hàng Gmail. Tick cả hai quyền (đọc thư và đọc lịch).</li>
+      <li>Open Google Cloud personal setup (<code>console.cloud.google.com/auth/overview/personal</code>), choose <strong>Desktop app</strong>, copy the Client ID and the Client secret (the secret shows only once).</li>
+      <li>Turn on the <strong>Gmail API</strong> and the <strong>Google Calendar API</strong> for that project.</li>
+      <li>Paste the two values into the <strong>Add Gmail</strong> form, then click <strong>Sign in</strong> on the Gmail row. Tick both permissions (read mail and read the calendar).</li>
     </ol>
   </div>
 </div>
-<h3>Dùng hộp thư</h3>
+<h3>Using the mailbox</h3>
 <ul>
-  <li><strong>Đăng nhập</strong> (<strong>Sign in</strong>, hay <code>/inbox login outlook|gmail</code>) mở trình duyệt trên máy chạy server. <code>/inbox login</code> trơn chỉ dùng được khi có đúng một hộp thật. Microsoft báo "Need admin approval" nghĩa là công ty không cho tự cấp quyền: nhờ IT bấm <strong>Grant admin consent</strong> cho app.</li>
-  <li><strong>Thử với thư giả</strong>: <strong>Use mock</strong> (hay <code>/inbox mock</code>). Hộp giả đứng một mình: chọn nó thì bỏ Outlook và Gmail, thêm Outlook hay Gmail thì bỏ nó.</li>
-  <li><strong>Thẻ Inbox</strong> liệt kê từng hộp: tên, địa chỉ đã đăng nhập (hay <code>not signed in</code>), lỗi của lần lấy thư gần nhất (<code>error: …</code>), nút <strong>Sign in</strong> và <strong>Remove</strong>. Dưới đó là giờ tóm tắt, số ngày giữ thư, Slack, chi phí model của hộp thư, và các nút <strong>Use mock</strong>, <strong>Turn off</strong> (hay <strong>Turn on</strong>), <strong>Fetch now</strong>.</li>
-  <li><strong>Hỏi lại trước khi bỏ</strong>: Remove, Replace Outlook, Replace Gmail và Use mock (khi đang có hộp thật) đều hỏi lại trước, vì thư và đăng nhập của hộp bị bỏ sẽ mất. Huỷ một lần Replace thì chữ đã gõ trong form còn nguyên. Lệnh <code>/inbox remove &lt;outlook|gmail|mock&gt;</code> thì bỏ ngay, không hỏi.</li>
-  <li><strong>Lấy thư</strong>: luxebots kiểm tra thư mỗi 5 phút. <strong>Fetch now</strong> (hay <code>/inbox</code> trơn) lấy ngay và in những gì đến từ bản tóm tắt trước, kèm chi phí model của hộp thư.</li>
-  <li><strong>Tóm tắt hằng ngày</strong> lúc 09:00, vào chat <strong>Inbox</strong> và vào Slack nếu đã đặt webhook: cuộc họp hôm nay của mọi lịch, rồi thư cần chú ý. Khi có hai hộp, mỗi thư và cuộc họp ghi rõ Outlook hay Gmail.</li>
-  <li><strong>Một hộp lỗi</strong> (chưa đăng nhập, hết đăng nhập, API chưa bật…):
+  <li><strong>Signing in</strong> (<strong>Sign in</strong>, or <code>/inbox login outlook|gmail</code>) opens the browser on the machine that runs the server. A bare <code>/inbox login</code> works only when there is exactly one real mailbox. If Microsoft says "Need admin approval", the company does not allow granting permission yourself: ask IT to click <strong>Grant admin consent</strong> for the app.</li>
+  <li><strong>Try it with fake mail</strong>: <strong>Use mock</strong> (or <code>/inbox mock</code>). The mock mailbox stands alone: choosing it drops Outlook and Gmail, and adding Outlook or Gmail drops it.</li>
+  <li><strong>The Inbox card</strong> lists each mailbox: its name, the address signed in (or <code>not signed in</code>), the error of the latest mail fetch (<code>error: …</code>), the buttons <strong>Sign in</strong> and <strong>Remove</strong>. Below that are the summary time, the number of days mail is kept, Slack, the mailbox's model cost, and the buttons <strong>Use mock</strong>, <strong>Turn off</strong> (or <strong>Turn on</strong>), <strong>Fetch now</strong>.</li>
+  <li><strong>Asking again before dropping</strong>: Remove, Replace Outlook, Replace Gmail and Use mock (when a real mailbox exists) all ask again first, because the mail and sign-in of the dropped mailbox are lost. Cancel a Replace and the text typed in the form stays. The command <code>/inbox remove &lt;outlook|gmail|mock&gt;</code> drops at once, with no question.</li>
+  <li><strong>Fetching mail</strong>: luxebots checks mail every 5 minutes. <strong>Fetch now</strong> (or a bare <code>/inbox</code>) fetches at once and prints what has arrived since the previous summary, with the mailbox's model cost.</li>
+  <li><strong>The daily summary</strong> at 09:00, into the <strong>Inbox</strong> chat and into Slack if a webhook is set: today's meetings from every calendar, then the mail that needs attention. With two mailboxes, each mail and meeting says whether it is Outlook or Gmail.</li>
+  <li><strong>A failing mailbox</strong> (not signed in, signed out, API not turned on…):
     <ul>
-      <li>chat Inbox báo <code>inbox: could not fetch &lt;hộp&gt;: &lt;lý do&gt;</code> một lần cho mỗi lý do (lỗi quay lại sau một lần đọc được thì báo lại), và thẻ ghi <code>error: …</code> ở hàng của hộp đó;</li>
-      <li>hộp kia vẫn được đọc, và bản tóm tắt vẫn ra đúng giờ, kèm dòng <code>(could not fetch …)</code>;</li>
-      <li>lịch không đọc được thành một dòng <code>… calendar: not available (…)</code>, thường do thiếu quyền <code>Calendars.Read</code> hay chưa bật Calendar API: thêm quyền rồi đăng nhập lại, thư vẫn chạy;</li>
-      <li>khi mọi hộp đều lỗi thì chưa có bản tóm tắt: nó ra ở lần đầu đọc được một hộp;</li>
-      <li>đăng nhập lại thành công thì lỗi cũ được xoá.</li>
+      <li>the Inbox chat says <code>inbox: could not fetch &lt;mailbox&gt;: &lt;reason&gt;</code> once for each reason (an error that comes back after one successful read is reported again), and the card says <code>error: …</code> on that mailbox's row;</li>
+      <li>the other mailbox is still read, and the summary still comes out on time, with a line <code>(could not fetch …)</code>;</li>
+      <li>a calendar that cannot be read becomes a line <code>… calendar: not available (…)</code>, usually because the <code>Calendars.Read</code> permission is missing or the Calendar API is not turned on: add the permission and sign in again, and mail keeps working;</li>
+      <li>when every mailbox fails there is no summary yet: it comes out at the first time a mailbox can be read;</li>
+      <li>when a sign-in succeeds again, the old error is cleared.</li>
     </ul>
   </li>
-  <li><strong>Hỏi về thư</strong> trong chat Inbox. Agent chỉ đọc: nó soạn được nháp trả lời nhưng không gửi và không đổi gì trong hộp thư.</li>
-  <li><strong>Lệnh khác</strong>:
+  <li><strong>Asking about mail</strong> in the Inbox chat. The agent only reads: it can draft a reply but does not send it and changes nothing in the mailbox.</li>
+  <li><strong>Other commands</strong>:
     <ul>
-      <li><code>/inbox on|off</code>: bật hoặc tắt việc kiểm tra theo lịch.</li>
-      <li><code>skip &lt;người gửi&gt;</code>, <code>unskip</code>: bỏ qua hoặc thôi bỏ qua một người gửi.</li>
-      <li><code>keep &lt;ngày&gt;</code>: giữ thư bao nhiêu ngày (mặc định 30).</li>
-      <li><code>slack &lt;webhook&gt;|off</code>: đặt hoặc bỏ webhook Slack.</li>
+      <li><code>/inbox on|off</code>: turn the scheduled check on or off.</li>
+      <li><code>skip &lt;sender&gt;</code>, <code>unskip</code>: ignore or stop ignoring a sender.</li>
+      <li><code>keep &lt;days&gt;</code>: how many days to keep mail (default 30).</li>
+      <li><code>slack &lt;webhook&gt;|off</code>: set or remove the Slack webhook.</li>
     </ul>
   </li>
 </ul>
-<h3>Webhook Slack</h3>
+<h3>Slack webhook</h3>
 <ul>
-  <li>Nhập trên web, ở Connections › Inbox › <strong>Set Slack</strong>, hoặc ở tab Routines cho từng routine. Gõ URL webhook ở VS Code hay app chat thì bị từ chối.</li>
-  <li>URL phải bắt đầu bằng <code>https://hooks.slack.com/services/</code>. Đặt xong, luxebots gửi một tin thử.</li>
-  <li>Chỉ gửi bản tóm tắt và báo cáo. Hãy dùng kênh chỉ mình bạn đọc.</li>
+  <li>Enter it on the web, in Connections › Inbox › <strong>Set Slack</strong>, or in the Routines tab for each routine. Typing a webhook URL in VS Code or a chat app is refused.</li>
+  <li>The URL must start with <code>https://hooks.slack.com/services/</code>. Once set, luxebots sends a test message.</li>
+  <li>Only the summary and reports are sent. Use a channel that only you read.</li>
 </ul>
 <h3>Routine</h3>
-<p>Việc chạy theo lịch, chỉ đọc. Thêm trong tab Routines hoặc bằng lệnh:</p>
+<p>Scheduled, read-only jobs. Add them in the Routines tab or with a command:</p>
 <ul>
-  <li><code>/routine add &lt;when&gt; [model] &lt;what&gt;</code>: việc tuỳ ý.</li>
-  <li><code>report &lt;when&gt; [model] [cách viết]</code>: tổng kết công việc từ lần trước.</li>
-  <li><code>news &lt;when&gt; [model] &lt;topic&gt;</code>: tin tức trên web.</li>
-  <li><code>cleanup &lt;when&gt; [model]</code>: xem repo rồi mở vài feature dọn dẹp nhỏ, mỗi cái có cổng; cần bật quy trình feature.</li>
-  <li><code>memory &lt;when&gt; [model]</code>: đề xuất dọn bộ nhớ; bạn áp dụng bằng <code>/memory apply &lt;n&gt;</code>.</li>
+  <li><code>/routine add &lt;when&gt; [model] &lt;what&gt;</code>: any job.</li>
+  <li><code>report &lt;when&gt; [model] [how to write it]</code>: a summary of the work since the previous one.</li>
+  <li><code>news &lt;when&gt; [model] &lt;topic&gt;</code>: news from the web.</li>
+  <li><code>cleanup &lt;when&gt; [model]</code>: looks at the repo then opens a few small clean-up features, each with a gate; needs the feature flow on.</li>
+  <li><code>memory &lt;when&gt; [model]</code>: proposes a memory clean-up; you apply it with <code>/memory apply &lt;n&gt;</code>.</li>
 </ul>
-<p><code>&lt;when&gt;</code> là <code>daily HH:MM</code>, <code>weekly mon..sun HH:MM</code> hoặc <code>every &lt;N&gt;m|h</code> (ít nhất 5 phút). Kết quả vào chat <strong>Routines</strong> và tab "For your info" của chuông. <code>pause</code>, <code>resume</code>, <code>run</code>, <code>rm &lt;id&gt;</code> để quản lý.</p>
+<p><code>&lt;when&gt;</code> is <code>daily HH:MM</code>, <code>weekly mon..sun HH:MM</code> or <code>every &lt;N&gt;m|h</code> (at least 5 minutes). The result goes into the <strong>Routines</strong> chat and the "For your info" tab of the bell. <code>pause</code>, <code>resume</code>, <code>run</code>, <code>rm &lt;id&gt;</code> manage them.</p>
 </section>
 
-<section id="cong-ty">
-<h2>Server công ty</h2>
-<p>Một server cho nhiều người, mỗi người một key riêng.</p>
-<pre><code>npm run user -- add alice --admin   <span class="c"># in key hc_… một lần duy nhất; add lại = đổi key</span>
+<section id="company">
+<h2>Company server</h2>
+<p>One server for many people, each with their own key.</p>
+<pre><code>npm run user -- add alice --admin   <span class="c"># prints the key hc_… once only; add again = change the key</span>
 npm run user -- add bob
 npm run user -- list
-npm run user -- remove bob          <span class="c"># thu hồi ngay</span>
-npm run serve                       <span class="c"># cổng 8765; từ chối chạy khi chưa có user</span></code></pre>
+npm run user -- remove bob          <span class="c"># revoked at once</span>
+npm run serve                       <span class="c"># port 8765; refuses to run while there is no user</span></code></pre>
 <ul>
-  <li><strong>Đăng nhập</strong>: người dùng dán key vào ô đăng nhập trên web, hoặc đặt key vào <code>apiKey</code> của model luxebots trong VS Code.</li>
-  <li><strong>Chỉ admin</strong> dùng được <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code> và thấy tab Account, Models.</li>
-  <li><strong>Không có</strong> trên server công ty: app chat, hộp thư, routine, check của repo, Codex, và mọi file hay shell trên máy server.</li>
-  <li>Server chỉ nghe ở <code>127.0.0.1</code>. Muốn máy khác dùng thì đặt nó sau một reverse proxy.</li>
-  <li>Một home chỉ có một app: <code>serve</code> bị từ chối khi home đã có server hay chat terminal đang chạy.</li>
+  <li><strong>Signing in</strong>: a user pastes the key into the sign-in box on the web, or puts the key into the <code>apiKey</code> of the luxebots model in VS Code.</li>
+  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code> and sees the Account and Models tabs.</li>
+  <li><strong>Not available</strong> on the company server: chat apps, the mailbox, routines, the repo's checks, Codex, and any file or shell on the server machine.</li>
+  <li>The server listens on <code>127.0.0.1</code> only. To let other machines use it, put it behind a reverse proxy.</li>
+  <li>One home runs only one app: <code>serve</code> is refused while the home has a server or a terminal chat running.</li>
 </ul>
 </section>
 
-<section id="luu-y">
-<h2>Lưu ý và giới hạn</h2>
-<h3>Duyệt</h3>
+<section id="notes">
+<h2>Notes and limits</h2>
+<h3>Review</h3>
 <ul>
-  <li>Reject trả lại file mà developer ghi bằng tool ghi file, và file mà lệnh shell của developer đổi. Phần shell có những giới hạn sau:
+  <li>Reject gives back the files the developer wrote with a file-writing tool, and the files the developer's shell commands changed. The shell part has these limits:
     <ul>
-      <li>Chỉ trong repo là một git work tree, và git phải từ 2.40 trở lên. Ngoài đó, lệnh shell chạy bình thường nhưng không giữ gì.</li>
-      <li>Không giữ: file mà <code>.gitignore</code> bỏ qua, file nằm ngoài repo, symlink và submodule.</li>
-      <li>File bạn tự sửa tay trong lúc một lệnh shell của developer đang chạy bị tính vào thay đổi (lệnh chạy nền thì tính tới hết lượt). Việc theo dõi bắt đầu trước khi bạn bấm Allow, nên file bạn sửa trong lúc lệnh chờ Allow cũng tính: với terminal của VS Code, và với Bash ở chế độ duyệt <code>exec</code> hay <code>always-ask</code>.</li>
-      <li>File mà lệnh của một chat khác ghi trong lúc lệnh của chat này chạy cũng có thể lọt vào thay đổi của chat này.</li>
-      <li>Mỗi lệnh shell chậm thêm khoảng 0,35 giây (hai ảnh chụp repo).</li>
+      <li>Only in a repo that is a git work tree, and git must be 2.40 or later. Outside that, shell commands run as usual but nothing is kept.</li>
+      <li>Not kept: files that <code>.gitignore</code> skips, files outside the repo, symlinks and submodules.</li>
+      <li>A file you edit by hand while a developer's shell command runs is counted into the change (for a background command, until the turn ends). Tracking starts before you click Allow, so a file you edit while the command waits for Allow counts too: with VS Code's terminal, and with Bash in the <code>exec</code> or <code>always-ask</code> approval mode.</li>
+      <li>A file that another chat's command writes while this chat's command runs can also land in this chat's change.</li>
+      <li>Each shell command is slower by about 0.35 seconds (two snapshots of the repo).</li>
     </ul>
   </li>
-  <li><code>Esc</code> làm nhiều việc tuỳ lúc:
+  <li><code>Esc</code> does several things depending on the moment:
     <ul>
-      <li>Có menu đang mở: đóng menu.</li>
-      <li>Có lệnh tool đang chờ: từ chối lệnh đó.</li>
-      <li>Agent đang làm: dừng lượt.</li>
+      <li>A menu is open: close the menu.</li>
+      <li>A tool command is waiting: refuse that command.</li>
+      <li>The agent is working: stop the turn.</li>
     </ul>
   </li>
 </ul>
-<h3>Hàng chờ và thông báo</h3>
+<h3>Queue and notifications</h3>
 <ul>
-  <li>Hàng chờ follow-up nằm trên server. Thẻ xếp hàng trong trình duyệt từ trước bản này bị bỏ một lần, không được gửi. Sau khi server khởi động lại, hàng chờ đợi bạn bấm <strong>Send next</strong>. Thẻ steer chỉ hiện ở tab đã gửi nó.</li>
-  <li>Thông báo trên máy (<strong>Desktop alerts</strong> ở chuông) cần trang chạy trên https hoặc <code>localhost</code>: server công ty qua http thường thì không bật được. Chỉ báo khi trang bị ẩn hay không có focus, và một chat có thể báo hai lần (ví dụ feature dừng rồi lượt kết thúc).</li>
+  <li>The follow-up queue lives on the server. Queue cards that were in the browser from before this version are dropped once, and not sent. After the server restarts, the queue waits for you to click <strong>Send next</strong>. A steer card shows only in the tab that sent it.</li>
+  <li>Desktop notifications (<strong>Desktop alerts</strong> in the bell) need the page to run on https or <code>localhost</code>: the company server over plain http usually cannot turn them on. They fire only when the page is hidden or not focused, and a chat may notify twice (for example a feature stops and then the turn ends).</li>
 </ul>
 <h3>Git hosting</h3>
 <ul>
-  <li>Chỉ bản cài cá nhân: server công ty và app nhẹ của chat terminal trả <code>/git is not available in this app</code>. Token của mỗi host (GitLab, GitHub) lưu một lần cho cả máy và dùng cho mọi repo.</li>
-  <li>Remote HTTPS thì luxebots đưa token của host cho git qua biến môi trường, không ghi vào <code>.git/config</code>. Remote SSH thì git dùng khoá SSH của chính máy này; token chỉ dùng cho API của host (mở MR/PR, hỏi trạng thái).</li>
-  <li>Agent của feature chạy trong worktree bị chặn thêm các lệnh shell có thể dời nhánh hay worktree khỏi tay luxebots: <code>git worktree</code>, <code>branch</code>, <code>remote</code>, <code>config</code>, <code>tag</code>, <code>add</code>, <code>rm</code>, <code>mv</code>, <code>cherry-pick</code>, <code>am</code>, và <code>rm</code> với cờ <code>-r</code> hay <code>-f</code>, <code>rmdir</code>. Chat thường và feature không chạy trong worktree giữ danh sách chặn như cũ.</li>
-  <li>Chu kỳ hỏi host là 10 đến 3600 giây (mặc định 30). Chưa kịp tới chu kỳ thì <code>/git poll</code> hỏi ngay. Một MR/PR bạn merge xong có thể hiện chậm tới một chu kỳ.</li>
-  <li>luxebots chỉ mở và theo dõi MR/PR. Nó không rebase nhánh khi nhánh đích đổi và không xử lý xung đột: làm việc đó ở host.</li>
+  <li>Personal install only: the company server and the light app of a terminal chat answer <code>/git is not available in this app</code>. Each host's token (GitLab, GitHub) is stored once for the whole machine and used for every repo.</li>
+  <li>For an HTTPS remote, luxebots hands the host's token to git through an environment variable, and does not write it into <code>.git/config</code>. For an SSH remote, git uses this machine's own SSH key; the token is used only for the host's API (opening the MR/PR, asking for status).</li>
+  <li>A feature's agent that runs in a worktree is additionally blocked from shell commands that could move the branch or worktree out of luxebots' hands: <code>git worktree</code>, <code>branch</code>, <code>remote</code>, <code>config</code>, <code>tag</code>, <code>add</code>, <code>rm</code>, <code>mv</code>, <code>cherry-pick</code>, <code>am</code>, and <code>rm</code> with the <code>-r</code> or <code>-f</code> flag, <code>rmdir</code>. An ordinary chat and a feature that does not run in a worktree keep the block list as before.</li>
+  <li>The host polling interval is 10 to 3600 seconds (default 30). If the interval has not come yet, <code>/git poll</code> asks at once. An MR/PR you have just merged may show up to one interval late.</li>
+  <li>luxebots only opens and follows MR/PR. It does not rebase the branch when the target branch changes and does not handle conflicts: do that on the host.</li>
 </ul>
-<h3>Màn hình và terminal</h3>
+<h3>The screen and the terminal</h3>
 <ul>
-  <li>Pane không hiện thì không được dựng (trừ Chat): đổi tab khỏi Changes hay Preview rồi quay lại thì tải lại, mất diff đang mở và địa chỉ đã gõ mà chưa nhấn <kbd>Enter</kbd>.</li>
-  <li>Preview không hiện được app gửi <code>X-Frame-Options</code> hay <code>frame-ancestors</code> (khung trắng): dùng <strong>Open in a tab</strong>. Chỉ nhận app trên máy chạy server.</li>
-  <li>Màn hình hẹp (tới 900px) không kéo thả được pane.</li>
-  <li>Terminal: không gửi ảnh, không nối được server công ty, và tin bị bỏ lỡ lúc kết nối đứt không được phát lại (chat báo <code>connection lost, retrying</code> khi mất kết nối, rồi đọc lại trạng thái khi nối lại).</li>
+  <li>A pane that is not shown is not built (except Chat): switch the tab away from Changes or Preview and come back and it reloads, losing the open diff and any address typed without pressing <kbd>Enter</kbd>.</li>
+  <li>Preview cannot show an app that sends <code>X-Frame-Options</code> or <code>frame-ancestors</code> (a white frame): use <strong>Open in a tab</strong>. It only accepts an app on the machine that runs the server.</li>
+  <li>A narrow screen (up to 900px) cannot drag and drop panes.</li>
+  <li>Terminal: no images, cannot join the company server, and a message missed while the connection was down is not replayed (the chat says <code>connection lost, retrying</code> when the connection drops, then reads the state again when it is back).</li>
 </ul>
-<h3>Chưa chạy thử thật</h3>
+<h3>Not tried for real</h3>
 <ul>
-  <li>Telegram, Discord và Slack chưa chạy thử với bot thật.</li>
-  <li>Đăng nhập Outlook thật (kể cả các bước đăng ký app trong Entra ở trên), Gmail thật và đăng nhập Google thật chưa chạy thử; chúng mới chạy với endpoint giả. Bản thư giả (<code>/inbox mock</code>) thì đã thử.</li>
-  <li>Phiếu thay đổi cho file sửa qua tool của VS Code chưa chạy thử với VS Code thật.</li>
-  <li>Việc theo dõi lệnh shell mới chạy qua hook của Claude Code trong test (SDK giả lập), chưa chạy với một phiên Claude Code thật.</li>
-  <li>Thông báo trên máy mới thấy trong trình duyệt không giao diện, qua một <code>Notification</code> được ghi lại, chưa thấy trên màn hình thật.</li>
-  <li>Chat terminal chưa thử trên mọi terminal; phản ứng với SIGINT, SIGTERM, SIGHUP của một process thật chưa chạy thử (chỉ qua test).</li>
-  <li>Pane và kéo thả chưa thử trên Firefox, Safari và màn hình cảm ứng.</li>
+  <li>Telegram, Discord and Slack have not been tried with a real bot.</li>
+  <li>A real Outlook sign-in (the app registration steps in Entra above included), a real Gmail and a real Google sign-in have not been tried; they have only run against fake endpoints. The fake mail (<code>/inbox mock</code>) has been tried.</li>
+  <li>The change slip for files edited through VS Code's tools has not been tried with a real VS Code.</li>
+  <li>Tracking of shell commands has only run through Claude Code's hook in tests (a simulated SDK), not with a real Claude Code session.</li>
+  <li>Desktop notifications have only been seen in a headless browser, through a recorded <code>Notification</code>, not on a real screen.</li>
+  <li>The terminal chat has not been tried on every terminal; the reaction to SIGINT, SIGTERM, SIGHUP of a real process has not been tried (only through tests).</li>
+  <li>Panes and drag and drop have not been tried on Firefox, Safari and touch screens.</li>
 </ul>
 </section>
 
 <footer>
-  Viết theo mã luxebots ngày 2026-12-03. Chi tiết kỹ thuật nằm ở <code>docs/architecture/</code>, bắt đầu từ <code>core.md</code>.
+  Written against the luxebots code of 2026-12-03. Technical details are in <code>docs/architecture/</code>, starting at <code>core.md</code>.
 </footer>
 </main>
 </div>

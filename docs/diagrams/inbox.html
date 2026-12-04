@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mail từ nhà cung cấp tới bàn thư · luxebots</title>
+  <title>Mail from provider to the Desk · luxebots</title>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,12 +62,12 @@
 <body>
   <div class="frame">
     <p class="eyebrow">Architecture · luxebots</p>
-    <h1>Mail từ nhà cung cấp tới bàn thư</h1>
+    <h1>Mail from provider to the Desk</h1>
 
     <div class="diagram-container">
       <svg viewBox="0 0 960 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="inbox-title inbox-desc">
-        <title id="inbox-title">Đường của mail từ nhà cung cấp tới Desk và vào chat</title>
-        <desc id="inbox-desc">Inbox hỏi MailSource mail nào mới, MailSource đọc Outlook hoặc Gmail qua Mailboxes và OAuth, Inbox tóm tắt rồi báo vào chat web:inbox, còn câu hỏi về mail của người đi qua Lobby tới Desk, nơi đọc mail bằng ba công cụ chỉ đọc.</desc>
+        <title id="inbox-title">The path of mail from provider to Desk and into the chat</title>
+        <desc id="inbox-desc">Inbox asks MailSource which mail is new, MailSource reads Outlook or Gmail through Mailboxes and OAuth, Inbox summarizes it and alerts the web:inbox chat, and the human's questions about mail go through Lobby to Desk, which reads mail with three read-only tools.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -76,7 +76,7 @@
 
         <rect width="100%" height="100%" fill="#f5f5f5"/>
 
-        <text x="32" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Chỉ có ở bản cài cá nhân: server công ty không có inbox</text>
+        <text x="32" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Personal install only: the company server has no inbox</text>
         <!-- Arrows (before the boxes) -->
         <path d="M288,152 H208" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
         <path d="M544,152 H464" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
@@ -113,7 +113,7 @@
         <text x="746" y="327" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TOOLS</text>
         <rect x="32" y="96" width="176" height="112" rx="6" fill="#f5f5f5"/>
         <rect x="32" y="96" width="176" height="112" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-        <text x="120" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Nhà cung cấp mail</text>
+        <text x="120" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Mail provider</text>
         <text x="120" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Microsoft Graph</text>
         <text x="120" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Google: Gmail, Calendar</text>
         <text x="120" y="178" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MCP server (Outlook)</text>
@@ -132,8 +132,8 @@
         <text x="577" y="111" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SERVICE</text>
         <text x="632" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Inbox</text>
         <text x="632" y="150" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mail/inbox.ts</text>
-        <text x="632" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">đọc mail, tóm tắt</text>
-        <text x="632" y="178" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">giữ trong inbox.db</text>
+        <text x="632" y="164" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">reads, summarizes</text>
+        <text x="632" y="178" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">kept in inbox.db</text>
         <rect x="768" y="96" width="160" height="112" rx="6" fill="#f5f5f5"/>
         <rect x="768" y="96" width="160" height="112" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
         <text x="848" y="134" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Chat web:inbox</text>
@@ -157,7 +157,7 @@
         <rect x="32" y="416" width="176" height="96" rx="6" fill="#f5f5f5"/>
         <rect x="32" y="416" width="176" height="96" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="33" y1="508" x2="207" y2="508" stroke="#4f5d75" stroke-width="1"/>
-        <text x="120" y="454" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Tệp token</text>
+        <text x="120" y="454" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Token file</text>
         <text x="120" y="470" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">outlook.token</text>
         <text x="120" y="484" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">gmail.token</text>
         <text x="120" y="498" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DPAPI</text>
@@ -177,32 +177,32 @@
         <text x="848" y="342" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chat/lobby.ts</text>
         <text x="848" y="356" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DeskAgent · agents/agents.ts</text>
         <!-- Callouts -->
-        <text x="544" y="448" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Inbox chỉ đọc: không gửi, không xoá,</text>
-        <text x="544" y="468" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">không đánh dấu mail.</text>
-        <text x="544" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Một mailbox lỗi không làm dừng</text>
-        <text x="544" y="524" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">mailbox kia.</text>
+        <text x="544" y="448" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">Inbox is read-only: it does not send, delete</text>
+        <text x="544" y="468" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">or mark mail.</text>
+        <text x="544" y="504" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A failing mailbox does not stop</text>
+        <text x="544" y="524" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">the other mailbox.</text>
         <!-- Legend -->
         <line x1="32" y1="556" x2="928" y2="556" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="574" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">CHÚ GIẢI</text>
+        <text x="32" y="574" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
         <rect x="32" y="588" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
-        <text x="54" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Dịch vụ inbox</text>
+        <text x="54" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Inbox service</text>
         <rect x="200" y="588" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="222" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Chạy trong server</text>
+        <text x="222" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Runs in the server</text>
         <rect x="368" y="588" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="390" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Cửa sổ của người</text>
+        <text x="390" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">The human's windows</text>
         <rect x="536" y="588" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <line x1="537" y1="595" x2="549" y2="595" stroke="#4f5d75" stroke-width="1"/>
-        <text x="558" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Trạng thái trên đĩa</text>
+        <text x="558" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">State on disk</text>
         <rect x="720" y="588" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
-        <text x="742" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Bên ngoài server</text>
+        <text x="742" y="597" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Outside the server</text>
         <line x1="32" y1="617" x2="60" y2="617" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <text x="68" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Tin báo vào chat</text>
+        <text x="68" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Alerts into the chat</text>
         <line x1="200" y1="617" x2="228" y2="617" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="236" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Gọi trong server</text>
+        <text x="236" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Call in the server</text>
         <line x1="368" y1="617" x2="396" y2="617" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <text x="404" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Ra khỏi server</text>
+        <text x="404" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Leaves the server</text>
         <line x1="560" y1="617" x2="588" y2="617" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
-        <text x="596" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Người gõ vào chat</text>
+        <text x="596" y="621" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Human types into the chat</text>
       </svg>
     </div>
   </div>
