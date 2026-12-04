@@ -123,7 +123,7 @@ export function settingsRoutes(
     ...area("git", {
       commands: ["/git"],
       here: () => git !== null,
-      status: async (p) => git?.status(await p.orch.shipping.remoteUrl()) ?? null,
+      status: async (p) => git?.status(await p.orch.shipping.remoteUrl(), p.orch.bot.on()) ?? null,
     }),
     ...area("keys", {
       commands: ["/gemini"],

@@ -133,6 +133,11 @@ export class Shipping {
     return url ? this.git.resolve(url) : null;
   }
 
+  /** The repo's `[git] remote` on its connected host: what the repo bot talks to; null: none. */
+  async resolved(): Promise<Resolved | null> {
+    return this.host(this.declared()?.remote ?? "origin");
+  }
+
   /**
    * What a new feature keeps of git for as long as it lives: its branch, the branch it merges
    * into, the remote. Null: this feature ships nothing (hosting is off, or the repo's remote is
@@ -153,7 +158,7 @@ export class Shipping {
    * finished (see `createWorktree`). A feature with no git side works in the repo.
    */
   async worktree(feature_id: string, signal?: AbortSignal): Promise<string> {
-    const { git } = this.feature(feature_id);
+    const { git, pr } = this.feature(feature_id);
     const repo = this.repo;
     if (!git || !repo) return repo ?? process.cwd();
     const dir = this.dir(feature_id);
@@ -176,6 +181,7 @@ export class Shipping {
         branch: git.branch,
         base: git.base,
         remote: git.remote,
+        from: pr ? git.branch : undefined, // made anew in a fix round: from what was pushed
         url: to?.url ?? "",
         auth: to?.auth ?? null,
         setup: decl?.setup ?? null,

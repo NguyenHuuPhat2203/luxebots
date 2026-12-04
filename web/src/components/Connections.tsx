@@ -552,6 +552,8 @@ function GitCard() {
             </dd>
             <dt>Polling</dt>
             <dd>every {data.poll_interval_s}s</dd>
+            <dt>Bot</dt>
+            <dd>{data.bot ? "on" : "off"}</dd>
           </dl>
           <div className="row">
             <button
@@ -569,7 +571,19 @@ function GitCard() {
             >
               {label("poll", "Check now")}
             </button>
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => run(data.bot ? "/git bot off" : "/git bot on", "bot")}
+            >
+              {label("bot", data.bot ? "Turn bot off" : "Turn bot on")}
+            </button>
           </div>
+          <p className="note">
+            The bot answers <code>@luxebots</code> in this repo's issues (it starts a feature) and
+            in reviews of its own requests (it starts a fix round). It acts as the account of your
+            token, only on someone who can write to the project, and every gate stays yours.
+          </p>
           <h4>Hosts</h4>
           <ul className="card-list">
             {data.hosts.map((h) => (

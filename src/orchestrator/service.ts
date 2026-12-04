@@ -32,6 +32,7 @@ import {
   resolveReal,
   ValueError,
 } from "../std/compat.ts";
+import { RepoBot } from "./bot.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
 import type { Humans } from "./ports.ts";
 import { PATH, record } from "./record.ts";
@@ -46,6 +47,7 @@ import {
   Feature,
   Gate,
   holding,
+  type IssueRef,
   inFlight,
   isOpen,
   type Limits,
@@ -108,6 +110,8 @@ interface StartOptions {
   chat?: string;
   editor?: boolean;
   flow?: string;
+  /** the issue of a git host it answers (`RepoBot`) */
+  issue?: IssueRef;
 }
 
 interface DecideOptions {
@@ -149,6 +153,8 @@ export class Orchestrator {
   private readonly _remote: boolean;
   /** The git side of the features that have one: worktree, push, request to merge (see `Shipping`). */
   readonly shipping: Shipping;
+  /** Acts on the comments addressed to `@luxebots` in the repo's issues and on its own requests to merge. */
+  readonly bot: RepoBot;
   private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
   /** feature -> the actions `execute` was asked for while the flow was off, for `resume()` to run. */
@@ -221,6 +227,16 @@ export class Orchestrator {
       sleep,
       now: opts.now,
       trust: this.trust,
+    });
+    this.bot = new RepoBot({
+      git: this._remote ? null : (opts.git ?? null),
+      file: this._remote || repo === null ? null : path.join(projectDir(repo), "bot.json"),
+      resolve: () => this.shipping.resolved(),
+      features: () => this.features(),
+      start: (request, issue) => this.startFeature(request, { issue }),
+      handle: (event) => this.handle(event),
+      notify: (fid, text) => human.notify(fid, text),
+      now: opts.now,
     });
   }
 
@@ -361,17 +377,18 @@ export class Orchestrator {
       lock = new Lock();
       this.locks.set(fid, lock);
     }
-    const { feature, before, planned, actions } = await lock.run(async () => {
+    const { feature, before, planned, actions, reopened } = await lock.run(async () => {
       // A copy: the cached state may be in the hands of a reader right now.
       const feature = deepcopy(this.feature(fid));
       const before = feature.decisions.length;
+      const reopened = event.kind === EventKind.PR_OPENED && feature.pr !== null;
       const planned = feature.planned !== null;
       // Step first: an event the state machine refuses (a hand-edited spec of the wrong
       // type) is thrown to the caller and never written, or no replay of the log could pass it.
       const actions = step(feature, event, this.limits);
       this.store.append(event);
       this._features.set(fid, [this.store.mark(fid), feature]);
-      return { feature, before, planned, actions };
+      return { feature, before, planned, actions, reopened };
     });
     this.conductor.settle(fid, holding(feature)); // a change decided, or the feature moved on: its files go back
     if (this.memory) this.remember(this.memory.harness, feature, { before, planned });
@@ -389,6 +406,7 @@ export class Orchestrator {
     ) {
       await this.shipping.drop(feature);
     }
+    if (reopened) await this.bot.pushed(feature);
   }
 
   /**
@@ -520,7 +538,8 @@ export class Orchestrator {
    */
   async pollPRs(opts: { force?: boolean; signal?: AbortSignal } = {}): Promise<number> {
     if (!this.settings.flowsOn()) return 0;
-    return this.shipping.poll((event) => this.handle(event), opts);
+    const merged = await this.shipping.poll((event) => this.handle(event), opts);
+    return merged + (await this.bot.poll(opts));
   }
 
   /**
@@ -578,6 +597,7 @@ export class Orchestrator {
     }
     const git = await this.shipping.snapshot(request, fid);
     if (git) payload.git = git;
+    if (opts.issue) payload.issue = opts.issue;
     if (broken) await this.human.notify(fid, broken);
     await this.handle(newEvent(fid, EventKind.REQUESTED, payload));
     return fid;

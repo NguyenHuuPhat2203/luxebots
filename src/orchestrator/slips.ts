@@ -203,7 +203,8 @@ export function reviewText(f: Feature, role: Role): string {
 
 /** What a feature's request to merge says of it, as markdown: the request, the spec, each change with its checks, what the reviews left. */
 export function prBody(f: Feature, limits: Limits): string {
-  const sections: string[] = [];
+  // `Closes #n` works on both hosts, and closes the issue when the request is merged
+  const sections: string[] = f.issue ? [`Closes #${f.issue.number}`] : [];
   sections.push(`## Request\n\n${f.request || f.id}`);
 
   if (f.spec) {

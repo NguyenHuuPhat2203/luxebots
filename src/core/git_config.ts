@@ -272,8 +272,8 @@ export class GitConfig {
     };
   }
 
-  /** What `GET /api/git` and `/git` show: every host in order, and the repo's remote; no token. */
-  status(remoteUrl?: string | null): GitStatus {
+  /** What `GET /api/git` and `/git` show: every host in order, the repo's remote and whether its bot is on; no token. */
+  status(remoteUrl?: string | null, bot = false): GitStatus {
     const parsed = remoteUrl ? parseRemote(remoteUrl, this.urls()) : null;
     const remote: GitRemoteView | null = parsed
       ? {
@@ -295,6 +295,7 @@ export class GitConfig {
     return {
       on: this.data.on,
       poll_interval_s: this.data.poll_interval_s,
+      bot,
       remote,
       hosts,
     };

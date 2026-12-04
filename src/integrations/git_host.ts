@@ -63,6 +63,41 @@ export interface GitHost {
   findOpenPR(branch: string, base: string): Promise<FeaturePR | null>;
   createPR(input: CreatePRInput): Promise<FeaturePR>;
   getPR(number: number): Promise<FeaturePR>;
+  /**
+   * The repo bot's reading: the comments created at or after `since` (ISO), oldest first, and
+   * the reviews of the requests `prs`. ponytail: one page of 100 for each kind, which a poll
+   * interval never fills; the bot moves `since` on, so a busy project is read over several polls.
+   */
+  comments(since: string, prs: readonly number[]): Promise<HostComment[]>;
+  /** Whether the comment's author may write to the project: the bot acts on no one else's word. */
+  canWrite(c: HostComment): Promise<boolean>;
+  issue(number: number): Promise<HostIssue>;
+  comment(number: number, on: "issue" | "pr", body: string): Promise<void>;
+}
+
+/** A comment, or a review, on an issue or a request to merge, as the repo bot reads it. */
+export interface HostComment {
+  /** unique in the project: prefixed by kind on GitHub (`ic:`, `rc:`, `rv:`), `note:` on GitLab */
+  readonly id: string;
+  /** the issue's or the request's number */
+  readonly number: number;
+  readonly on: "issue" | "pr";
+  readonly author: string;
+  readonly author_id: number | null;
+  /** GitHub's `author_association` (OWNER, MEMBER, NONE, ...); null: the host has none */
+  readonly association: string | null;
+  readonly body: string;
+  readonly created_at: string;
+  /** a review that asks for changes; null: any other comment */
+  readonly review: "changes_requested" | null;
+  readonly url: string;
+}
+
+/** An issue, as a feature is started from it. */
+export interface HostIssue {
+  readonly title: string;
+  readonly body: string;
+  readonly url: string;
 }
 
 /** Where the harness reaches the hosts: the real ones (`realHosts`), or a test's. */
@@ -199,6 +234,21 @@ function nestedStr(obj: unknown, key: string): string | null {
   return strOrNull((obj as JsonObj)[key]);
 }
 
+function nestedNum(obj: unknown, key: string): number | null {
+  if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return null;
+  const v = (obj as JsonObj)[key];
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** The number a URL ends with (`.../issues/12`), null when it ends with none. */
+function trailingNumber(url: unknown): number | null {
+  const m = typeof url === "string" ? /\/(\d+)$/.exec(url) : null;
+  return m ? Number(m[1]) : null;
+}
+
+/** What GitHub calls the permission levels that may write. */
+const WRITE_LEVELS = ["admin", "maintain", "write"];
+
 /** A host's API as one of its adapters reaches it: its name in errors, where it is, what signs a request. */
 interface Api {
   readonly name: string;
@@ -282,10 +332,12 @@ export class GitLabHost implements GitHost {
   readonly provider: GitProvider = "gitlab";
   private readonly api: Api;
   private readonly project: string;
+  private readonly web: string;
 
   constructor(baseUrl: string, projectPath: string, token: string, fetchFn: typeof fetch = fetch) {
     this.api = gitlabApi(baseUrl, token, fetchFn);
     this.project = `/projects/${encodeURIComponent(projectPath)}`;
+    this.web = `${stripTrailingSlash(baseUrl)}/${projectPath}`;
   }
 
   private mapMR(raw: unknown): FeaturePR {
@@ -342,6 +394,79 @@ export class GitLabHost implements GitHost {
 
   async getPR(number: number): Promise<FeaturePR> {
     return this.mapMR(await call(this.api, `${this.project}/merge_requests/${number}`));
+  }
+
+  async comments(since: string, _prs: readonly number[]): Promise<HostComment[]> {
+    // `after` is a day, exclusive: the day before, then the exact time here
+    const day = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10);
+    const qs = new URLSearchParams({
+      action: "commented",
+      after: day,
+      sort: "asc",
+      per_page: "100",
+    }).toString();
+    const events = await call(this.api, `${this.project}/events?${qs}`);
+    if (!Array.isArray(events)) throw new GitHostError("unexpected GitLab events response");
+    const out: HostComment[] = [];
+    for (const e of events) {
+      const note = asObj(asObj(e, "GitLab event").note, "GitLab note");
+      const type = note.noteable_type;
+      const number = Number(note.noteable_iid);
+      const created = strOrNull(note.created_at) ?? "";
+      if (
+        (type !== "Issue" && type !== "MergeRequest") ||
+        note.system === true ||
+        !Number.isInteger(number) ||
+        !(Date.parse(created) >= Date.parse(since))
+      ) {
+        continue;
+      }
+      const on = type === "Issue" ? "issue" : "pr";
+      out.push({
+        id: `note:${note.id}`,
+        number,
+        on,
+        author: nestedStr(note.author, "username") ?? "",
+        author_id: nestedNum(note.author, "id"),
+        association: null,
+        body: typeof note.body === "string" ? note.body : "",
+        created_at: created,
+        review: null,
+        url: `${this.web}/-/${on === "issue" ? "issues" : "merge_requests"}/${number}#note_${note.id}`,
+      });
+    }
+    return out.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  }
+
+  async canWrite(c: HostComment): Promise<boolean> {
+    if (c.author_id === null) return false;
+    try {
+      const d = asObj(
+        await call(this.api, `${this.project}/members/all/${c.author_id}`),
+        "GitLab member",
+      );
+      return Number(d.access_level) >= 30; // developer
+    } catch (e) {
+      if (e instanceof GitHostError && e.status === 404) return false;
+      throw e;
+    }
+  }
+
+  async issue(number: number): Promise<HostIssue> {
+    const d = asObj(await call(this.api, `${this.project}/issues/${number}`), "GitLab issue");
+    return {
+      title: strOrNull(d.title) ?? "",
+      body: typeof d.description === "string" ? d.description : "",
+      url: safeHttpUrl(d.web_url),
+    };
+  }
+
+  async comment(number: number, on: "issue" | "pr", body: string): Promise<void> {
+    const kind = on === "issue" ? "issues" : "merge_requests";
+    await call(this.api, `${this.project}/${kind}/${number}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
   }
 }
 
@@ -416,6 +541,96 @@ export class GitHubHost implements GitHost {
 
   async getPR(number: number): Promise<FeaturePR> {
     return this.mapPR(await call(this.api, `${this.repo}/pulls/${number}`));
+  }
+
+  private mapComment(
+    d: JsonObj,
+    id: string,
+    number: number,
+    on: "issue" | "pr",
+    review: HostComment["review"] = null,
+  ): HostComment {
+    return {
+      id,
+      number,
+      on,
+      author: nestedStr(d.user, "login") ?? "",
+      author_id: nestedNum(d.user, "id"),
+      association: strOrNull(d.author_association),
+      body: typeof d.body === "string" ? d.body : "",
+      created_at: strOrNull(d.created_at) ?? strOrNull(d.submitted_at) ?? "",
+      review,
+      url: safeHttpUrl(d.html_url),
+    };
+  }
+
+  private async list(pathname: string): Promise<JsonObj[]> {
+    const data = await call(this.api, pathname);
+    if (!Array.isArray(data)) throw new GitHostError("unexpected GitHub comments response");
+    return data.map((d) => asObj(d, "GitHub comment"));
+  }
+
+  async comments(since: string, prs: readonly number[]): Promise<HostComment[]> {
+    const qs = new URLSearchParams({
+      since,
+      sort: "created",
+      direction: "asc",
+      per_page: "100",
+    }).toString();
+    const out: HostComment[] = [];
+    for (const d of await this.list(`${this.repo}/issues/comments?${qs}`)) {
+      const number = trailingNumber(d.issue_url);
+      if (number === null) continue;
+      const onPr = safeHttpUrl(d.html_url).includes("/pull/");
+      out.push(this.mapComment(d, `ic:${d.id}`, number, onPr ? "pr" : "issue"));
+    }
+    for (const d of await this.list(`${this.repo}/pulls/comments?${qs}`)) {
+      const number = trailingNumber(d.pull_request_url);
+      if (number !== null) out.push(this.mapComment(d, `rc:${d.id}`, number, "pr"));
+    }
+    for (const number of prs) {
+      for (const d of await this.list(`${this.repo}/pulls/${number}/reviews?per_page=100`)) {
+        const asked = d.state === "CHANGES_REQUESTED" ? "changes_requested" : null;
+        const c = this.mapComment(d, `rv:${d.id}`, number, "pr", asked);
+        if (Date.parse(strOrNull(d.submitted_at) ?? "") >= Date.parse(since)) out.push(c);
+      }
+    }
+    return out.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  }
+
+  async canWrite(c: HostComment): Promise<boolean> {
+    // the association is a cheap first look; only the permission says what the account may do
+    if (!["OWNER", "MEMBER", "COLLABORATOR"].includes(c.association ?? "")) return false;
+    try {
+      const d = asObj(
+        await call(
+          this.api,
+          `${this.repo}/collaborators/${encodeURIComponent(c.author)}/permission`,
+        ),
+        "GitHub permission",
+      );
+      return [d.permission, d.role_name].some((p) => WRITE_LEVELS.includes(String(p)));
+    } catch (e) {
+      if (e instanceof GitHostError && e.status === 404) return false;
+      throw e;
+    }
+  }
+
+  async issue(number: number): Promise<HostIssue> {
+    const d = asObj(await call(this.api, `${this.repo}/issues/${number}`), "GitHub issue");
+    return {
+      title: strOrNull(d.title) ?? "",
+      body: typeof d.body === "string" ? d.body : "",
+      url: safeHttpUrl(d.html_url),
+    };
+  }
+
+  async comment(number: number, _on: "issue" | "pr", body: string): Promise<void> {
+    // a pull request's conversation is its issue's
+    await call(this.api, `${this.repo}/issues/${number}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    });
   }
 }
 
@@ -500,6 +715,16 @@ export class FakeGitHost implements GitHost {
   private readonly prs = new Map<number, FeaturePR>();
   private readonly failures: Error[] = [];
   createCalls = 0;
+  /** what each request was opened with, in order */
+  readonly created: CreatePRInput[] = [];
+  private readonly held: HostComment[] = [];
+  private readonly writers = new Set<string>();
+  private readonly issues = new Map<number, HostIssue>();
+  /** what the bot said, in order */
+  readonly replies: { number: number; on: "issue" | "pr"; body: string }[] = [];
+  /** how many times the bot read the comments, and the requests it asked the reviews of last */
+  commentCalls = 0;
+  lastPrs: number[] = [];
 
   constructor(
     provider: GitProvider = "gitlab",
@@ -544,6 +769,7 @@ export class FakeGitHost implements GitHost {
   async createPR(input: CreatePRInput): Promise<FeaturePR> {
     this.maybeFail();
     this.createCalls++;
+    this.created.push(input);
     const num = this.nextNum++;
     const seg = PROVIDERS[this.provider].page;
     const pr: FeaturePR = {
@@ -567,6 +793,60 @@ export class FakeGitHost implements GitHost {
     const pr = this.prs.get(number);
     if (!pr) throw new GitHostError(`PR #${number} not found`, 404);
     return { ...pr };
+  }
+
+  /** a comment the project holds (a test's): the fields not given are an issue comment of a writer's */
+  addComment(c: Partial<HostComment> & { number: number; body: string; created_at: string }): void {
+    this.held.push({
+      id: `ic:${this.held.length + 1}`,
+      on: "issue",
+      author: "alice",
+      author_id: 1,
+      association: "OWNER",
+      review: null,
+      url: `${this.baseUrl}/${this.projectPath}/comment/${this.held.length + 1}`,
+      ...c,
+    });
+  }
+
+  /** `login` may write to the project (every other author may not) */
+  allow(login: string): void {
+    this.writers.add(login);
+  }
+
+  setIssue(number: number, issue: Partial<HostIssue> = {}): void {
+    this.issues.set(number, {
+      title: "An issue",
+      body: "Its text",
+      url: `${this.baseUrl}/${this.projectPath}/issues/${number}`,
+      ...issue,
+    });
+  }
+
+  async comments(since: string, prs: readonly number[]): Promise<HostComment[]> {
+    this.maybeFail();
+    this.commentCalls++;
+    this.lastPrs = [...prs];
+    return this.held
+      .filter((c) => Date.parse(c.created_at) >= Date.parse(since))
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  }
+
+  async canWrite(c: HostComment): Promise<boolean> {
+    this.maybeFail();
+    return this.writers.has(c.author);
+  }
+
+  async issue(number: number): Promise<HostIssue> {
+    this.maybeFail();
+    const issue = this.issues.get(number);
+    if (!issue) throw new GitHostError(`issue #${number} not found`, 404);
+    return issue;
+  }
+
+  async comment(number: number, on: "issue" | "pr", body: string): Promise<void> {
+    this.maybeFail();
+    this.replies.push({ number, on, body });
   }
 
   markMerged(

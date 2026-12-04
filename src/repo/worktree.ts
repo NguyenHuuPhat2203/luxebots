@@ -368,6 +368,8 @@ export async function createWorktree(opts: {
   dir: string;
   branch: string;
   base: string;
+  /** the branch on the remote to start from instead of `base`: a request to merge is open on it already */
+  from?: string;
   remote: string;
   /** the project's git address on its host (`Resolved.url`) */
   url: string;
@@ -382,6 +384,8 @@ export async function createWorktree(opts: {
   assertManagedBranch(opts.branch);
   assertSafeRemote(opts.remote);
   assertSafeRefName(opts.base, "base branch");
+  if (opts.from) assertSafeRefName(opts.from, "branch");
+  const start = opts.from ?? opts.base;
   if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
   if (ready(opts.dir)) return { fetched: false, note: null };
 
@@ -399,11 +403,11 @@ export async function createWorktree(opts: {
       await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
     }
 
-    const ref = `refs/remotes/${opts.remote}/${opts.base}`;
+    const ref = `refs/remotes/${opts.remote}/${start}`;
     try {
       await runGit(
         opts.repo,
-        ["fetch", "--no-tags", "--", opts.url, `+refs/heads/${opts.base}:${ref}`],
+        ["fetch", "--no-tags", "--", opts.url, `+refs/heads/${start}:${ref}`],
         {
           env,
           timeoutMs: 120_000,
@@ -414,8 +418,8 @@ export async function createWorktree(opts: {
       fetched = true;
     } catch (e) {
       if (isAbort(e)) throw e;
-      if ((await resolveBaseRef(opts.repo, opts.remote, opts.base)) === null) throw e;
-      note = `fetch of ${opts.base} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
+      if ((await resolveBaseRef(opts.repo, opts.remote, start)) === null) throw e;
+      note = `fetch of ${start} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
     }
     await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, ref], {
       env,

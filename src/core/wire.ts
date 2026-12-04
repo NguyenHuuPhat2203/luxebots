@@ -687,6 +687,8 @@ export interface GitHostStatus {
 export interface GitStatus {
   on: boolean;
   poll_interval_s: number;
+  /** whether the repo bot answers `@luxebots` in this project's repo (kept per project, not in git.json) */
+  bot: boolean;
   remote: GitRemoteView | null;
   hosts: GitHostStatus[];
 }

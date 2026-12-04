@@ -126,6 +126,17 @@ test("test_git_off_turns_hosting_off_and_git_on_turns_it_back_on", async () => {
   assert.equal(git.hostingOn(), true);
 });
 
+test("test_git_bot_on_and_off_is_kept_and_shown_in_the_status", async () => {
+  const { run, connect } = commandsEnv();
+  await connect();
+  assert.ok((await run("/git")).includes("bot off"));
+  assert.ok((await run("/git bot on")).includes("git bot: on"));
+  assert.ok((await run("/git")).includes("bot on"));
+  assert.ok((await run("/git bot off")).includes("git bot: off"));
+  assert.ok((await run("/git")).includes("bot off"));
+  assert.ok((await run("/git bot")).startsWith("usage: /git bot on|off"));
+});
+
 test("test_git_poll_says_how_many_requests_it_updated", async () => {
   const { run, connect } = commandsEnv();
   await connect();
@@ -193,6 +204,9 @@ test("test_the_git_api_shows_hosting_on_and_no_token_once_a_host_is_connected", 
     const st = (await get.json()) as GitStatus;
     assert.ok(!JSON.stringify(st).includes(API_TOKEN));
     assert.equal(st.on, true);
+    assert.equal(st.bot, false);
+    await post("/git bot on");
+    assert.equal(((await (await fetch(`${srv.url}/api/git`)).json()) as GitStatus).bot, true);
   } finally {
     await srv.close();
   }
