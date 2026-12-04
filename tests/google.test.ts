@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 import { GoogleAuth, GoogleError, googleGet } from "../src/mail/google.ts";
 import { OSError } from "../src/std/compat.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { tmpSecrets } from "./support/helpers.ts";
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const CAL_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
@@ -33,8 +31,8 @@ function browser(opened: string[], extra = "code=x") {
   };
 }
 
-test("test_google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_and_refreshes_it", async () => {
-  const file = path.join(tmpDir(), "gmail.token");
+test("test_google_auth_signs_in_with_pkce_and_the_client_secret_keeps_the_token_in_the_store_and_refreshes_it", async () => {
+  const secrets = tmpSecrets({ "google.client_secret": "secret-1" });
   const claims = Buffer.from(JSON.stringify({ email: "me@gmail.com" })).toString("base64url");
   const sent: [string, string][] = [];
   const answers = [
@@ -53,7 +51,7 @@ test("test_google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_
     return new Response(JSON.stringify(answers.shift()));
   }) as unknown as typeof fetch;
   const opened: string[] = [];
-  const auth = new GoogleAuth(file, "client-1", "secret-1", http, browser(opened));
+  const auth = new GoogleAuth(secrets, "client-1", http, browser(opened));
   assert.equal(await auth.login(), "me@gmail.com");
   const url = new URL(opened[0] as string);
   const q = url.searchParams;
@@ -75,12 +73,10 @@ test("test_google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_
   assert.equal(body.get("redirect_uri"), q.get("redirect_uri"));
   const verifier = body.get("code_verifier") as string;
   assert.equal(createHash("sha256").update(verifier).digest("base64url"), q.get("code_challenge"));
-  assert.ok(existsSync(file));
-  if (process.platform === "win32") {
-    assert.ok(!readFileSync(file).toString("latin1").includes("rt1"));
-  }
-  // expired: refreshed with the sealed refresh token, and the secret
-  const later = new GoogleAuth(file, "client-1", "secret-1", http, browser([]));
+  assert.equal(JSON.parse(secrets.get("gmail.oauth") as string).refresh_token, "rt1");
+  assert.ok(secrets.list().find((r) => r.name === "gmail.oauth")?.verified_at);
+  // expired: refreshed with the kept refresh token, and the secret
+  const later = new GoogleAuth(secrets, "client-1", http, browser([]));
   assert.equal(await later.token(), "at2");
   const refresh = new URLSearchParams(sent[1]?.[1]);
   assert.equal(sent[1]?.[0], "https://oauth2.googleapis.com/token");
@@ -94,7 +90,7 @@ test("test_google_auth_signs_in_with_pkce_and_the_client_secret_seals_the_token_
 });
 
 test("test_google_auth_without_the_gmail_permission_is_refused_and_writes_no_token", async () => {
-  const file = path.join(tmpDir(), "gmail.token");
+  const secrets = tmpSecrets();
   const http = (async () =>
     new Response(
       JSON.stringify({
@@ -104,24 +100,18 @@ test("test_google_auth_without_the_gmail_permission_is_refused_and_writes_no_tok
         scope: `openid email ${CAL_SCOPE}`,
       }),
     )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(file, "c", "s", http, browser([]));
+  const auth = new GoogleAuth(secrets, "c", http, browser([]));
   await assert.rejects(
     auth.login(),
     new GoogleError(
       "not signed in to Google: Google did not let luxebots read Gmail: sign in again and tick it",
     ),
   );
-  assert.ok(!existsSync(file));
+  assert.equal(secrets.get("gmail.oauth"), null);
 });
 
 test("test_google_auth_with_a_refused_redirect_says_the_error", async () => {
-  const auth = new GoogleAuth(
-    path.join(tmpDir(), "t"),
-    "c",
-    "s",
-    fetch,
-    browser([], "error=access_denied"),
-  );
+  const auth = new GoogleAuth(tmpSecrets(), "c", fetch, browser([], "error=access_denied"));
   await assert.rejects(auth.login(), new GoogleError("not signed in to Google: access_denied"));
 });
 
@@ -130,16 +120,16 @@ test("test_google_auth_says_the_error_description_of_a_refused_token_call_before
     new Response(
       JSON.stringify({ error: "invalid_grant", error_description: "Bad Request" }),
     )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(path.join(tmpDir(), "t"), "c", "s", http, browser([]));
+  const auth = new GoogleAuth(tmpSecrets(), "c", http, browser([]));
   await assert.rejects(auth.login(), new GoogleError("not signed in to Google: Bad Request"));
   const bare = (async () =>
     new Response(JSON.stringify({ error: "invalid_client" }))) as unknown as typeof fetch;
-  const auth2 = new GoogleAuth(path.join(tmpDir(), "t"), "c", "s", bare, browser([]));
+  const auth2 = new GoogleAuth(tmpSecrets(), "c", bare, browser([]));
   await assert.rejects(auth2.login(), new GoogleError("not signed in to Google: invalid_client"));
 });
 
 test("test_google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_no_token", async () => {
-  const none = new GoogleAuth(path.join(tmpDir(), "none"), "c", "s");
+  const none = new GoogleAuth(tmpSecrets(), "c");
   await assert.rejects(
     none.token(),
     new GoogleError("not signed in to Google: sign in with /inbox login gmail"),
@@ -153,7 +143,7 @@ test("test_google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_n
         scope: GMAIL_SCOPE,
       }),
     )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(path.join(tmpDir(), "t"), "c", "s", http, browser([]));
+  const auth = new GoogleAuth(tmpSecrets(), "c", http, browser([]));
   await auth.login();
   assert.equal(await auth.token(), "at");
   auth.retire();

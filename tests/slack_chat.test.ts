@@ -4,6 +4,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { type Handle, sleep, spawn } from "../src/std/aio.ts";
@@ -12,7 +13,7 @@ import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import { SlackChat, type SocketApi, type WebApi } from "../src/ui/chat_apps/slack_chat.ts";
 import type { Project } from "../src/ui/project.ts";
 import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Slack payloads are JSON, read by key
@@ -184,14 +185,11 @@ function bridge(
 ): [SlackProbe, FakeWeb, FakeSocket] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(
-    path.join(home, "slack.json"),
-    JSON.stringify({
-      token: opts.tokens ?? TOKENS,
-      allow,
-      owner: opts.owner === undefined ? (allow.includes(ME) ? ME : null) : opts.owner,
-    }),
-  );
+  writeBotFile(home, "slack", {
+    token: opts.tokens ?? TOKENS,
+    allow,
+    owner: opts.owner === undefined ? (allow.includes(ME) ? ME : null) : opts.owner,
+  });
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
@@ -778,7 +776,7 @@ test("test_a_token_change_makes_the_next_report_open_a_dm_of_the_new_bot", async
   assert.ok(rest.posts().some((m) => m.channel === "D0DM11"));
 });
 
-function bare(dir: string): [SlackChat, FakeWeb, FakeSocket] {
+function bare(dir: string, secrets?: Secrets): [SlackChat, FakeWeb, FakeSocket] {
   const hub: Hub = {
     current: () => {
       throw new Error("unused");
@@ -792,7 +790,7 @@ function bare(dir: string): [SlackChat, FakeWeb, FakeSocket] {
   };
   const web = new FakeWeb();
   const socket = new FakeSocket();
-  return [new SlackChat(dir, hub, { web: web.make, socket: socket.make }), web, socket];
+  return [new SlackChat(dir, hub, { web: web.make, socket: socket.make, secrets }), web, socket];
 }
 
 test("test_the_slack_command_wants_both_tokens_checks_each_and_never_echoes_them", async () => {
@@ -838,7 +836,12 @@ test("test_the_slack_command_wants_both_tokens_checks_each_and_never_echoes_them
   await note("allow u123abc"); // not an id: ids are capitals and digits
   await note("allow 12345");
   const saved = JSON.parse(readFileSync(path.join(dir, "slack.json"), "utf-8"));
-  assert.equal(saved.token, "xoxb-1-good xapp-1-good");
+  assert.ok(!("token" in saved)); // the tokens are in the store, not in the bot's file
+  const kept = Secrets.in(dir);
+  assert.deepEqual(
+    [kept.get("slack.app_token"), kept.get("slack.bot_token")],
+    ["xapp-1-good", "xoxb-1-good"],
+  );
   assert.deepEqual(saved.allow, ["U123ABC", "W9ZZ"]);
   const status = JSON.stringify(dc.status()) + (await note(""));
   assert.ok(!status.includes("xoxb-1-good") && !status.includes("xapp-1-good"));
@@ -857,10 +860,44 @@ test("test_a_new_token_answers_with_the_link_and_the_steps_and_a_failed_link_kee
   const link = await dc.command("token xapp-2-good xoxb-2-good");
   assert.ok(!link.includes("app_redirect") && link.includes("Messages tab"));
   assert.equal(dc.status().link, "");
-  assert.equal(
-    JSON.parse(readFileSync(path.join(dir, "slack.json"), "utf-8")).token,
-    "xapp-2-good xoxb-2-good",
+  const kept = Secrets.in(dir);
+  assert.deepEqual(
+    [kept.get("slack.app_token"), kept.get("slack.bot_token")],
+    ["xapp-2-good", "xoxb-2-good"],
   );
+});
+
+test("test_the_two_slack_tokens_are_followed_together_once_both_are_in_the_store", async () => {
+  const dir = tmpDir();
+  const secrets = Secrets.in(dir);
+  const [dc, , socket] = bare(dir, secrets);
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  try {
+    secrets.set("slack.bot_token", "xoxb-1-good"); // one of two: nothing to connect with
+    await dc.adopted();
+    assert.equal(dc.status().connected, false);
+
+    secrets.set("slack.app_token", "xapp-1-good");
+    await dc.adopted();
+    assert.deepEqual([dc.status().connected, dc.status().name], [true, "crewbot"]);
+    for (let i = 0; i < 40 && socket.appTokens.length < 1; i++) await sleep(50);
+    assert.deepEqual(socket.appTokens, ["xapp-1-good"]);
+
+    secrets.drop("slack.app_token"); // either one missing stops the bot
+    await dc.adopted();
+    assert.equal(dc.status().connected, false);
+    assert.equal(secrets.get("slack.bot_token"), "xoxb-1-good"); // the other stays kept
+
+    // what `/slack token` writes is both tokens in one write: one connection, not two
+    await dc.command("token xapp-2-good xoxb-2-good");
+    await dc.adopted();
+    for (let i = 0; i < 40 && socket.appTokens.length < 2; i++) await sleep(50);
+    assert.deepEqual(socket.appTokens, ["xapp-1-good", "xapp-2-good"]);
+  } finally {
+    stop.abort();
+    await server;
+  }
 });
 
 test("test_the_socket_feeds_the_bot_with_the_app_token_and_stopping_the_server_closes_it", async () => {

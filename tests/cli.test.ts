@@ -9,7 +9,15 @@ import { mock, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { type ChatArgs, chat, chatApp, editorToolsOf, main, shutdown } from "../src/cli.ts";
+import {
+  type ChatArgs,
+  chat,
+  chatApp,
+  editorToolsOf,
+  main,
+  runSecret,
+  shutdown,
+} from "../src/cli.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -17,6 +25,7 @@ import {
   type Trace,
 } from "../src/core/domain.ts";
 import { home, projectDir } from "../src/core/home.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
 import { abortable } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/compat.ts";
@@ -70,7 +79,10 @@ test("test_wrong_arguments_print_the_usage_and_exit_2", async () => {
     [["launch"], /argument cmd: invalid choice: 'launch'/],
     [["--nope"], /nope/],
     [["serve"], /no users yet: luxebots user add <name> --admin/],
-    [["import"], /argument cmd: invalid choice: 'import' \(choose from 'serve', 'user', 'chat'\)/],
+    [
+      ["import"],
+      /argument cmd: invalid choice: 'import' \(choose from 'serve', 'user', 'secret', 'chat'\)/,
+    ],
     [
       ["chat", "--effort", "turbo"],
       /argument --effort: invalid choice: 'turbo' \(choose from 'low', 'medium', 'high'\)/,
@@ -652,4 +664,94 @@ test("test_shutdown_waits_for_a_stop_that_ends_in_time_and_survives_one_that_fai
   const again = createServer();
   await once(again.listen(0, "127.0.0.1"), "listening");
   await shutdown(again, () => Promise.reject(new Error("boom")));
+});
+
+/** `luxebots secret` over a store in a fresh folder, its stdin one piece of `typed`, what it wrote kept. */
+function secretCli(typed = "") {
+  const secrets = Secrets.in(tmpDir());
+  const out = new PassThrough().setEncoding("utf-8");
+  const err = new PassThrough().setEncoding("utf-8");
+  const input = new PassThrough();
+  input.end(typed);
+  const said = (stream: PassThrough): string => {
+    stream.end();
+    return stream.read() ?? "";
+  };
+  return {
+    secrets,
+    run: (action: string | undefined, name?: string, noCheck = false) =>
+      runSecret(action, name, noCheck, { secrets, input, out, err }),
+    out: () => said(out),
+    err: () => said(err),
+  };
+}
+
+test("test_secret_set_reads_the_value_from_stdin_keeps_it_and_never_prints_it", async () => {
+  const cli = secretCli("discord-token-VALUE\n");
+  assert.equal(await cli.run("set", "discord.token"), 0);
+  assert.equal(cli.secrets.get("discord.token"), "discord-token-VALUE");
+  assert.equal(cli.out(), "discord.token set\n");
+  assert.ok(!cli.err().includes("VALUE"));
+});
+
+test("test_secret_set_runs_the_check_of_a_known_name_unless_told_not_to", async () => {
+  const refused = secretCli("not-a-key\n");
+  assert.equal(await refused.run("set", "anthropic.api_key"), 1);
+  assert.match(refused.err(), /not an Anthropic API key/);
+  assert.ok(!refused.err().includes("not-a-key\n\n")); // the value is not echoed
+  assert.equal(refused.secrets.get("anthropic.api_key"), null);
+
+  const skipped = secretCli("sk-ant-offline\n");
+  assert.equal(await skipped.run("set", "anthropic.api_key", true), 0);
+  assert.equal(skipped.secrets.get("anthropic.api_key"), "sk-ant-offline");
+  assert.equal(
+    skipped.secrets.list().find((r) => r.name === "anthropic.api_key")?.verified_at,
+    null,
+  );
+});
+
+test("test_secret_set_refuses_an_unknown_name_with_the_known_ones_and_reads_no_stdin", async () => {
+  const cli = secretCli("VALUE");
+  await assert.rejects(
+    cli.run("set", "made.up"),
+    /unknown secret made\.up; known: anthropic\.api_key/,
+  );
+  assert.equal(cli.secrets.get("made.up"), null);
+  await assert.rejects(cli.run("set"), /secret set needs a name/);
+  await assert.rejects(cli.run("frobnicate"), /invalid choice: 'frobnicate'/);
+});
+
+test("test_secret_list_names_every_secret_and_its_state_and_never_a_value", async () => {
+  const cli = secretCli();
+  cli.secrets.set("telegram.token", "tg-VALUE", { verified: true });
+  cli.secrets.markUnreadable("gitlab.token");
+  assert.equal(await cli.run("list"), 0);
+  const out = cli.out();
+  assert.ok(!out.includes("VALUE"));
+  assert.match(out, /^telegram\.token +Telegram bot token: set, updated \S+, verified \S+$/m);
+  assert.match(out, /^gemini\.api_key +Gemini API key: not set$/m);
+  assert.match(out, /^gitlab\.token +GitLab token: needs to be set again$/m);
+});
+
+test("test_secret_drop_forgets_a_secret_and_says_when_there_was_none", async () => {
+  const cli = secretCli();
+  cli.secrets.set("telegram.token", "tg");
+  assert.equal(await cli.run("drop", "telegram.token"), 0);
+  assert.equal(await cli.run("drop", "telegram.token"), 0);
+  assert.equal(cli.out(), "telegram.token dropped\ntelegram.token was not set\n");
+  assert.equal(cli.secrets.get("telegram.token"), null);
+});
+
+test("test_every_start_moves_what_an_older_version_kept_into_the_store_first", async () => {
+  const root = home();
+  mkdirSync(root, { recursive: true });
+  writeFileSync(path.join(root, "anthropic_api_key"), "sk-ant-OLDKEY\n");
+  const listed = await run("secret", "list");
+  assert.equal(listed.code, 0);
+  assert.ok(!existsSync(path.join(root, "anthropic_api_key")));
+  assert.equal(Secrets.in(root).get("anthropic.api_key"), "sk-ant-OLDKEY");
+  assert.ok(existsSync(path.join(root, "pre-secrets")));
+  const unknown = await run("secret", "set", "made.up");
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.err, /unknown secret made\.up/);
 });

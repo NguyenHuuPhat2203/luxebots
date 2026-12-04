@@ -4,6 +4,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { GUILD_MESSAGES, MESSAGE_CONTENT } from "../src/integrations/discord.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
@@ -13,7 +14,7 @@ import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/chat_apps/discord_chat.ts";
 import type { Project } from "../src/ui/project.ts";
 import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 import { DiscordProbe } from "./support/probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Discord payloads are JSON, read by key
@@ -166,7 +167,7 @@ function bridge(
 ): [DiscordProbe, FakeRest, FakeGateway] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "discord.json"), JSON.stringify({ token: "t0k3n", allow, owner }));
+  writeBotFile(home, "discord", { token: "t0k3n", allow, owner });
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
@@ -666,7 +667,8 @@ test("test_the_discord_command_checks_the_token_and_never_echoes_it", async () =
   await dc.command("deny 7");
   await dc.command("allow 12abc"); // not an id
   const saved = JSON.parse(readFileSync(path.join(dir, "discord.json"), "utf-8"));
-  assert.equal(saved.token, "123.good");
+  assert.ok(!("token" in saved)); // the token is in the store, not in the bot's file
+  assert.equal(Secrets.in(dir).get("discord.token"), "123.good");
   assert.deepEqual(saved.allow, [ME]); // a string, whole
   assert.ok(!(await dc.command("")).includes("123.good"));
 });
@@ -857,7 +859,53 @@ test("test_a_new_token_answers_with_the_invite_link_and_the_steps", async () => 
   const bare = await dc.command("token 456.good");
   assert.ok(!bare.includes("oauth2") && bare.includes("send it a message"));
   assert.ok(!bare.includes("456.good"));
-  assert.equal(JSON.parse(readFileSync(path.join(dir, "discord.json"), "utf-8")).token, "456.good");
+  assert.equal(Secrets.in(dir).get("discord.token"), "456.good");
+});
+
+test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one_stops_the_bot", async () => {
+  const dir = tmpDir();
+  const secrets = Secrets.in(dir);
+  secrets.set("discord.token", "old.token");
+  const hub: Hub = {
+    current: () => {
+      throw new Error("unused");
+    },
+    projects: () => [],
+    command: async () => {},
+    known: () => [],
+    switch: () => {},
+    loggedIn: async () => true,
+    changed: () => {},
+  };
+  const rest = new FakeRest();
+  const gateway = new FakeGateway();
+  const dc = new DiscordChat(dir, hub, { rest: rest.make, gateway: gateway.make, secrets });
+  const stop = new AbortController();
+  const server = dc.run(stop.signal);
+  try {
+    await sleep(20);
+    assert.deepEqual([gateway.made, dc.status().connected], [1, true]);
+
+    // `luxebots secret set discord.token` in another process, seen by the server's clock
+    Secrets.in(dir).set("discord.token", "123.good");
+    assert.equal(gateway.made, 1); // not before the clock looks
+    secrets.refresh();
+    await dc.adopted();
+    for (let i = 0; i < 40 && gateway.made < 2; i++) await sleep(50);
+    assert.deepEqual([gateway.made, gateway.closed], [2, 1]); // the old session ended, a new one opened
+    assert.equal(dc.status().name, "crewbot");
+    assert.equal(dc.status().connected, true);
+
+    Secrets.in(dir).drop("discord.token");
+    secrets.refresh();
+    await dc.adopted();
+    for (let i = 0; i < 40 && gateway.closed < 2; i++) await sleep(50);
+    assert.deepEqual([dc.status().connected, dc.status().on, gateway.closed], [false, false, 2]);
+    assert.equal(gateway.made, 2); // nothing opened for it
+  } finally {
+    stop.abort();
+    await server;
+  }
 });
 
 test("test_a_gateway_drop_shows_in_the_command_and_a_token_change_still_opens_a_session", async () => {

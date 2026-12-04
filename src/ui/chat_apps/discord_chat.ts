@@ -21,6 +21,7 @@
 
 import type { Seat } from "../../chat/lobby.ts";
 import { asImageType, type Image } from "../../core/domain.ts";
+import { Secrets } from "../../core/secrets.ts";
 import {
   DIRECT_MESSAGES,
   Gateway,
@@ -71,6 +72,8 @@ interface Parts {
   ) => GatewayApi;
   /** Milliseconds, for the edit rate; tests move it. */
   clock?: () => number;
+  /** where the token is kept; default: the store of the home the bridge is built over */
+  secrets?: Secrets;
 }
 
 // What is read of Discord's payloads. Aliases, not interfaces: `Json` payloads cast to them.
@@ -169,11 +172,11 @@ export class DiscordChat extends ChatBridge<string> {
   private intents = INTENTS; // without Message Content when the portal refused it
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
-    super(root, hub, "discord");
+    super(root, hub, "discord", parts.secrets ?? Secrets.in(root), ["discord.token"]);
     this.makeRest = parts.rest ?? ((t) => new Rest(t));
     this.makeGateway = parts.gateway ?? ((t, on, intents) => new Gateway(t, intents, on));
     this.clock = parts.clock ?? (() => performance.now());
-    this.token = this.file.token;
+    this.token = this.start();
     this.rest = this.token ? this.makeRest(this.token) : null;
   }
 

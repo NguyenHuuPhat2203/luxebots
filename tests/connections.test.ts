@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { OSError } from "../src/std/compat.ts";
 import type { ChatBridge, Hub } from "../src/ui/chat_apps/chat_bridge.ts";
 import { DiscordChat, type RestApi } from "../src/ui/chat_apps/discord_chat.ts";
 import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API and Discord payloads are JSON, read by key
 type Json = Record<string, any>;
@@ -42,7 +43,7 @@ function hubOf(dir: string, count: { n: number }): Hub {
 function telegram(dir: string, saved: Json = { token: "t0k3n", name: "crewbot" }): App {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ allow: [], ...saved }));
+  writeBotFile(home, "telegram", { allow: [], ...saved });
   const count = { n: 0 };
   const calls: Json[] = [];
   const bot: BotApi = {
@@ -77,7 +78,7 @@ function telegram(dir: string, saved: Json = { token: "t0k3n", name: "crewbot" }
 function discord(dir: string, saved: Json = { token: "t0k3n", name: "crewbot" }): App {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "discord.json"), JSON.stringify({ allow: [], ...saved }));
+  writeBotFile(home, "discord", { allow: [], ...saved });
   const count = { n: 0 };
   const calls: { channel: string; text: string }[] = [];
   const rest: RestApi = {
@@ -259,11 +260,14 @@ for (const [name, make] of APPS) {
     assert.equal(s.link, "");
     assert.deepEqual(s.allow, [{ id: "999", name: "Ann Lee" }]);
     const saved = JSON.parse(readFileSync(app.file, "utf-8"));
-    assert.equal(saved.token, "");
+    assert.ok(!("token" in saved)); // never in the bot's file
+    const store = Secrets.in(path.dirname(app.file));
+    assert.equal(store.get(`${name}.token`), null); // dropped from the store
     assert.deepEqual(saved.allow.map(String), ["999"]);
     assert.ok((await app.bridge.command("")).includes("no bot yet"));
     // a new token brings the bot back for the same users
     await app.bridge.command("token 1:new");
+    assert.equal(store.get(`${name}.token`), "1:new");
     assert.equal(app.bridge.status().connected, true);
     assert.equal(app.bridge.status().on, true);
     assert.equal(app.bridge.status().allow.length, 1);
@@ -344,7 +348,7 @@ test("test_a_greeting_that_cannot_be_sent_is_recorded_not_thrown", async () => {
     },
     download: async () => new Uint8Array(),
   };
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t", name: "crewbot" }));
+  writeBotFile(home, "telegram", { token: "t", name: "crewbot" });
   const tg = new TelegramChat(home, hubOf(dir, { n: 0 }), () => bot);
   await tg.handle({
     message: { chat: { id: 9, type: "private" }, from: { id: 9, first_name: "Ann" }, text: "hi" },

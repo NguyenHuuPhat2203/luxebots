@@ -9,8 +9,9 @@ import type {
   GitProvider,
   GitStatus,
   InboxStatus,
-  KeysStatus,
   MailboxKind,
+  SecretRow,
+  SecretsStatus,
 } from "../../../src/core/wire.ts";
 
 /** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on, and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
@@ -103,7 +104,7 @@ export default function Connections(p: {
       ))}
       <InboxCard fetchInbox={p.fetchInbox} />
       <GitCard />
-      <KeysCard />
+      <SecretsCard />
     </div>
   );
 }
@@ -643,47 +644,72 @@ function GitCard() {
   );
 }
 
-/** Model provider keys (Gemini): sent once through POST /api/keys, kept sealed by the server, never shown again. */
-function KeysCard() {
-  const { data, error, loading, load } = useResource<KeysStatus>("/api/keys", 2000);
-  const { busy, reply, run, label } = useRun("/api/keys", load);
+/** What a row of the card says of when a secret was kept and when its provider last took it. */
+function when(r: SecretRow): string {
+  if (r.needs_reset) return "needs to be set again";
+  if (!r.set) return "not set";
+  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "never");
+  return `set ${day(r.updated_at)} · checked ${day(r.verified_at)}`;
+}
+
+/** Every key and token luxebots keeps (Settings › Connections): names and state only, a value goes in once through POST /api/secrets and is never shown again. The ones with a flow of their own say where to set them. */
+function SecretsCard() {
+  const { data, error, loading, load } = useResource<SecretsStatus>("/api/secrets", 2000);
+  const { busy, reply, run, label } = useRun("/api/secrets", load);
   return (
     <section className="card">
-      <h3>
-        Model keys{" "}
-        {data && (
-          <small>
-            Gemini:{" "}
-            {data.gemini === "sealed" ? "kept" : data.gemini === "env" ? "from .env" : "none"}
-          </small>
-        )}
-      </h3>
+      <h3>Keys &amp; tokens</h3>
       {data && (
         <>
           <p className="note">
-            A Gemini API key from Google AI Studio lets a role that only reads run on Gemini (Models
-            tab, or <code>/settings quality-assurance gemini</code>). Google checks the key before
-            it is kept; it is sealed for your Windows user and never shown again. Or put{" "}
-            <code>GEMINI_API_KEY=…</code> in the <code>.env</code> of luxebots' home (
-            <code>.luxebots/.env</code>) yourself; a key kept here wins over it.
+            Everything luxebots keeps secret is in one file, <code>secrets.json</code> in its home
+            (plain text; the home is closed to other accounts). Or use{" "}
+            <code>luxebots secret list|set|drop</code>: a change reaches the running server within
+            seconds.
           </p>
-          <FieldForm
-            fields={[{ label: "Gemini API key", placeholder: "AIza…", type: "password" }]}
-            submit={label("gemini", data.gemini ? "Replace key" : "Keep key")}
-            busy={!!busy}
-            send={([key]) => run(`/gemini key ${key}`, "gemini")}
-          />
-          {data.gemini === "sealed" && (
-            <div className="row">
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => confirm("Drop the Gemini key?") && run("/gemini off", "off")}
-              >
-                {label("off", "Drop key")}
-              </button>
-            </div>
-          )}
+          <ul className="card-list">
+            <li>
+              <span>Claude subscription</span>
+              <small>
+                {data.subscription ? "signed in" : "not signed in"} · kept by Claude Code itself
+                (/login)
+              </small>
+            </li>
+            {data.secrets.map((r) => (
+              <li key={r.name}>
+                <span>{r.label}</span>
+                <small>
+                  <code>{r.name}</code> · {when(r)}
+                </small>
+                {r.where !== null && <small>set with {r.where}</small>}
+                {r.set && (
+                  <div>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() =>
+                        confirm(`Drop ${r.label}?`) &&
+                        run(`/secret drop ${r.name}`, `drop ${r.name}`)
+                      }
+                    >
+                      {label(`drop ${r.name}`, "Drop")}
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {data.secrets
+            .filter((r) => r.where === null)
+            .map((r) => (
+              <FieldForm
+                key={r.name}
+                fields={[{ label: r.label, placeholder: "Value", type: "password" }]}
+                submit={label(`set ${r.name}`, r.set ? "Replace" : "Keep")}
+                busy={!!busy}
+                send={([value]) => run(`/secret set ${r.name} ${value}`, `set ${r.name}`)}
+              />
+            ))}
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply} />

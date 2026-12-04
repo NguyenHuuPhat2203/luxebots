@@ -4,6 +4,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
@@ -13,7 +14,7 @@ import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
 import type { BotApi } from "../src/ui/chat_apps/telegram_chat.ts";
 import type { Project } from "../src/ui/project.ts";
 import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API params and updates are JSON, read by key
@@ -86,7 +87,7 @@ function bridge(
 ): [TelegramProbe, FakeBot] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow, owner }));
+  writeBotFile(home, "telegram", { token: "t0k3n", allow, owner });
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
@@ -277,7 +278,8 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
   await tg.command("allow 7");
   await tg.command("deny 7");
   const saved = JSON.parse(readFileSync(path.join(dir, "telegram.json"), "utf-8"));
-  assert.equal(saved.token, "123:good");
+  assert.ok(!("token" in saved)); // the token is in the store, not in the bot's file
+  assert.equal(Secrets.in(dir).get("telegram.token"), "123:good");
   assert.deepEqual(saved.allow, [42]);
   assert.ok(!(await tg.command("")).includes("123:good"));
 });

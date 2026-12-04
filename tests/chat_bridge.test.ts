@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { Secrets } from "../src/core/secrets.ts";
 import type { ChannelMsg } from "../src/core/wire.ts";
+import { OSError } from "../src/std/compat.ts";
 import { BotFile, type Hub, type Out, plainLinks } from "../src/ui/chat_apps/chat_bridge.ts";
 import { TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { NullBridge, tmpDir } from "./support/helpers.ts";
@@ -54,7 +56,8 @@ test("test_note_keeps_a_failure_of_another_kind_and_replaces_its_own", () => {
 
 test("test_a_failed_telegram_update_is_kept_in_error", async () => {
   const dir = tmpDir();
-  writeFileSync(path.join(dir, "telegram.json"), JSON.stringify({ token: "t", allow: [42] }));
+  writeFileSync(path.join(dir, "telegram.json"), JSON.stringify({ allow: [42] }));
+  Secrets.in(dir).set("telegram.token", "t");
   const sent: unknown[] = [];
   const tg = new TelegramChat(
     dir,
@@ -80,7 +83,8 @@ test("test_a_failed_telegram_update_is_kept_in_error", async () => {
 
 test("test_a_telegram_whose_name_has_no_link_saves_the_link_it_shows_without_telling_the_hub", () => {
   const dir = tmpDir();
-  writeFileSync(path.join(dir, "telegram.json"), JSON.stringify({ token: "t", name: "crewbot" }));
+  writeFileSync(path.join(dir, "telegram.json"), JSON.stringify({ name: "crewbot" }));
+  Secrets.in(dir).set("telegram.token", "t");
   let told = 0;
   const tg = new TelegramChat(dir, { ...hub(), changed: () => told++ }, () => ({
     call: async () => ({}),
@@ -146,19 +150,18 @@ test("test_requests_keep_the_last_twenty", () => {
   assert.equal(bot.requests[0].id, "6");
 });
 
-test("test_connected_and_disconnected_write_the_token_and_forget_the_requests", () => {
+test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_and_no_token", () => {
   const { file, bot } = botFile();
   bot.knock(3, "C", "hi", "c");
-  bot.connected("tok", "crewbot", "https://t.me/crewbot");
-  assert.deepEqual(
-    [bot.token, bot.name, bot.link, bot.on],
-    ["tok", "crewbot", "https://t.me/crewbot", true],
-  );
+  bot.connected("crewbot", "https://t.me/crewbot");
+  assert.deepEqual([bot.name, bot.link, bot.on], ["crewbot", "https://t.me/crewbot", true]);
   bot.set("on", false);
   bot.set("reports", false);
-  assert.deepEqual([saved(file).on, saved(file).reports, saved(file).token], [false, false, "tok"]);
+  assert.deepEqual([saved(file).on, saved(file).reports], [false, false]);
+  bot.connected("crewbot2", "https://t.me/crewbot2", true); // a new token of a bot already there: on stays as it was
+  assert.equal(bot.on, false);
   bot.disconnected();
-  assert.deepEqual([bot.token, bot.name, bot.link, bot.on, bot.requests], ["", "", "", false, []]);
+  assert.deepEqual([bot.name, bot.link, bot.on, bot.requests], ["", "", false, []]);
   assert.equal(bot.knock(3, "C", "hi", "c"), "asked"); // a new bot greets them again
   assert.deepEqual(Object.keys(saved(file)).sort(), [
     "allow",
@@ -170,7 +173,6 @@ test("test_connected_and_disconnected_write_the_token_and_forget_the_requests", 
     "owner",
     "reports",
     "requests",
-    "token",
   ]);
 });
 
@@ -355,4 +357,85 @@ test("test_the_owner_commands_answer_and_the_status_names_the_owner", async () =
   );
   assert.deepEqual([bridge.status().owner, bridge.status().allow.length], ["", 1]);
   assert.ok((await bridge.command("owner")).startsWith("usage: /fake"));
+});
+
+/** A Telegram bot over a fake Bot API: each token it is made for is kept, and one that starts with "bad" is refused. */
+function telegramOver(dir: string, secrets: Secrets) {
+  const made: string[] = [];
+  const tg = new TelegramChat(
+    dir,
+    hub(),
+    (token) => {
+      made.push(token);
+      return {
+        call: async (method) => {
+          if (method !== "getMe") return [];
+          if (token.startsWith("bad")) throw new OSError("Unauthorized");
+          return { username: `bot_${token}` };
+        },
+        download: async () => new Uint8Array(),
+      };
+    },
+    secrets,
+  );
+  return { tg, made };
+}
+
+test("test_a_token_changed_in_the_store_reconnects_the_bot_and_a_dropped_one_stops_it", async () => {
+  const dir = tmpDir();
+  const secrets = Secrets.in(dir);
+  const { tg, made } = telegramOver(dir, secrets);
+  assert.equal(tg.status().connected, false);
+
+  secrets.set("telegram.token", "one"); // `luxebots secret set`, seen by the server's clock
+  await tg.adopted();
+  assert.deepEqual(
+    [tg.status().connected, tg.status().name, tg.status().on],
+    [true, "bot_one", true],
+  );
+  assert.equal(tg.status().link, "https://t.me/bot_one");
+
+  secrets.set("telegram.token", "two");
+  await tg.adopted();
+  assert.deepEqual([made, tg.status().name], [["one", "two"], "bot_two"]);
+
+  secrets.drop("telegram.token");
+  await tg.adopted();
+  assert.deepEqual([tg.status().connected, tg.status().name, tg.status().on], [false, "", false]);
+
+  // what `/telegram token` writes itself is not followed a second time
+  assert.match(await tg.command("token three"), /^connected as @bot_three/);
+  await tg.adopted();
+  assert.deepEqual(made, ["one", "two", "three"]);
+  assert.equal(secrets.get("telegram.token"), "three");
+  assert.ok(!("token" in JSON.parse(readFileSync(path.join(dir, "telegram.json"), "utf-8")))); // never in the bot's file
+  assert.equal(
+    await tg.command("disconnect"),
+    "Telegram disconnected; its users stay for the next token",
+  );
+  await tg.adopted();
+  assert.equal(secrets.get("telegram.token"), null);
+});
+
+test("test_a_token_the_app_refuses_leaves_the_bot_as_it_was_and_says_why", async () => {
+  const dir = tmpDir();
+  const secrets = Secrets.in(dir);
+  const { tg } = telegramOver(dir, secrets);
+  secrets.set("telegram.token", "good");
+  await tg.adopted();
+  secrets.set("telegram.token", "bad-rotated");
+  await tg.adopted();
+  assert.equal(tg.status().name, "bot_good");
+  assert.equal(tg.status().error, "token: token refused: Unauthorized");
+  secrets.set("telegram.token", "better");
+  await tg.adopted();
+  assert.deepEqual([tg.status().name, tg.status().error], ["bot_better", ""]);
+});
+
+test("test_a_bot_started_with_a_token_in_the_store_is_connected_from_the_first_moment", () => {
+  const dir = tmpDir();
+  const secrets = Secrets.in(dir);
+  secrets.set("telegram.token", "kept");
+  const { tg, made } = telegramOver(dir, secrets);
+  assert.deepEqual([tg.status().connected, made], [true, ["kept"]]);
 });

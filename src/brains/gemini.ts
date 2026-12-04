@@ -2,14 +2,14 @@
  * Gemini as a model provider through the Gemini API's REST `generateContent`, with luxebots
  * running the tool loop itself: no SDK, no CLI. Read-only roles only: it has `Read`, `Glob` and
  * `Grep` of its own, kept inside the repo, plus the harness's tools a run is lent (QA's browser,
- * recall), and refuses a request that needs to write files or run commands. The key lives sealed
- * (`std/seal.ts`) in `<home>/gemini_api_key` (`/gemini key <key>`, typed in the web UI); a
- * conversation is kept in `<home>/gemini/<id>.json`, since the API keeps none.
+ * recall), and refuses a request that needs to write files or run commands. The key is
+ * `gemini.api_key` in the home's `Secrets` (`/gemini key <key>`, the Keys & tokens card or
+ * `luxebots secret set`), read at each run; a conversation is kept in `<home>/gemini/<id>.json`,
+ * since the API keeps none.
  */
 import { randomUUID } from "node:crypto";
-import { globSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { parseEnv } from "node:util";
 import {
   type BrainRequest,
   type BrainResult,
@@ -21,9 +21,9 @@ import {
   type Trace,
   type Usage,
 } from "../core/domain.ts";
+import { Secrets } from "../core/secrets.ts";
 import { abortError, isAbort } from "../std/aio.ts";
 import { errorText, isFile, relativeTo, resolveReal, ValueError } from "../std/compat.ts";
-import { type Sealer, seal, unseal } from "../std/seal.ts";
 import {
   Brain,
   BrainError,
@@ -267,89 +267,20 @@ function priced(model: string, usage: Usage): number {
   return ((usage.input + usage.cache_read) * input + usage.output * output) / 1_000_000;
 }
 
-/**
- * The key: sealed for this OS user (base64) in `file` by `/gemini key`, else `GEMINI_API_KEY`
- * of the home's `.env`, written by hand. The `.env` is read on each use (an edit counts at once)
- * and never loaded into `process.env`, which every agent's process inherits.
- */
-export class GeminiKey {
-  readonly file: string;
-  /** the home's `.env`; null: none looked at */
-  readonly envFile: string | null;
-  private readonly sealer: Sealer;
-  /** the key in the clear once unsealed; undefined: not read yet */
-  private clear: string | null | undefined;
-
-  constructor(file: string, sealer: Sealer = { seal, unseal }, envFile: string | null = null) {
-    this.file = file;
-    this.envFile = envFile;
-    this.sealer = sealer;
-  }
-
-  /** Where the key comes from: `sealed` (`/gemini key`), `env` (the `.env`), null: nowhere. */
-  source(): "sealed" | "env" | null {
-    if (isFile(this.file)) return "sealed";
-    return this.fromEnv() !== null ? "env" : null;
-  }
-
-  kept(): boolean {
-    return this.source() !== null;
-  }
-
-  private fromEnv(): string | null {
-    if (this.envFile === null || !isFile(this.envFile)) return null;
-    return parseEnv(readFileSync(this.envFile, "utf-8")).GEMINI_API_KEY?.trim() || null;
-  }
-
-  /** The key, unsealed on first use; null: none kept, or it cannot be unsealed (another user). */
-  async get(): Promise<string | null> {
-    if (!isFile(this.file)) return this.fromEnv();
-    if (this.clear === undefined) {
-      const blob = Buffer.from(readFileSync(this.file, "utf-8").trim(), "base64");
-      this.clear = await this.sealer.unseal(blob).then(
-        (b) => b.toString("utf-8") || null,
-        () => null,
-      );
-    }
-    return this.clear;
-  }
-
-  /** Keep `key` once Google says it works (one model list call); never echoes it. */
-  async set(key: string, fetchFn: typeof fetch = fetch): Promise<void> {
-    const k = key.trim();
-    if (!k || /\s/.test(k)) throw new ValueError("usage: /gemini key <key>");
-    const res = await fetchFn(`${API}/models?pageSize=1`, {
-      headers: { "x-goog-api-key": k },
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-    });
-    await res.body?.cancel();
-    if (!res.ok) throw new ValueError(`Google rejected the key (HTTP ${res.status})`);
-    const sealed = await this.sealer.seal(Buffer.from(k, "utf-8"));
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, sealed.toString("base64"), { encoding: "utf-8", mode: 0o600 });
-    this.clear = k;
-  }
-
-  /** Drops the sealed key (a `.env` line stays: it is the human's file). */
-  drop(): boolean {
-    const had = isFile(this.file);
-    rmSync(this.file, { force: true });
-    this.clear = undefined;
-    return had;
-  }
-}
+/** The store's name for the key. */
+export const GEMINI_KEY = "gemini.api_key";
 
 export class GeminiBrain extends Brain {
-  readonly key: GeminiKey;
   /** where conversations are kept, one file per session */
   private readonly sessions: string;
   private readonly fetchFn: typeof fetch;
 
-  /** `home`: luxebots' home (the key, its `.env` and the conversations live there); `fetchFn`, `sealer`: a test's. */
-  constructor(home: string, fetchFn: typeof fetch = fetch, sealer?: Sealer) {
+  private readonly secrets: Secrets;
+
+  /** `home`: luxebots' home (the conversations live there); `secrets`: its store (default: the one in `home`); `fetchFn`: a test's. */
+  constructor(home: string, fetchFn: typeof fetch = fetch, secrets: Secrets = Secrets.in(home)) {
     super();
-    this.key = new GeminiKey(path.join(home, "gemini_api_key"), sealer, path.join(home, ".env"));
+    this.secrets = secrets;
     this.sessions = path.join(home, "gemini");
     this.fetchFn = fetchFn;
   }
@@ -359,7 +290,7 @@ export class GeminiBrain extends Brain {
     trace?: Trace,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    const key = await this.key.get();
+    const key = this.secrets.get(GEMINI_KEY);
     if (key === null)
       throw new Unsupported("gemini: no API key here (/gemini key <key> in the web UI)");
     const writing = request.tools

@@ -10,6 +10,7 @@ import { InMemorySessionStore } from "../../src/brains/sessions.ts";
 import { Context } from "../../src/chat/context.ts";
 import { compose, type Personal } from "../../src/cli.ts";
 import { home } from "../../src/core/home.ts";
+import { Secrets } from "../../src/core/secrets.ts";
 import { Settings } from "../../src/core/settings.ts";
 import { UiLog } from "../../src/core/uilog.ts";
 import type { Users } from "../../src/core/users.ts";
@@ -48,6 +49,38 @@ export function tmpDir(): string {
   return dir;
 }
 
+/**
+ * A bot file as an older luxebots left it, `token` included, laid out as it is kept now: the file
+ * without the token, and the token (Slack's two words, split by their prefix) in the home's store.
+ */
+export function writeBotFile(
+  home: string,
+  app: "telegram" | "discord" | "slack",
+  saved: Record<string, unknown>,
+): void {
+  const { token, ...rest } = saved;
+  mkdirSync(home, { recursive: true });
+  writeFileSync(path.join(home, `${app}.json`), JSON.stringify(rest));
+  if (typeof token !== "string" || token === "") return;
+  const word = (prefix: string) => token.split(/\s+/).find((w) => w.startsWith(prefix));
+  const tokens: Record<string, string | undefined> =
+    app === "slack"
+      ? { "slack.app_token": word("xapp-"), "slack.bot_token": word("xoxb-") }
+      : { [`${app}.token`]: token };
+  Secrets.in(home).setAll(
+    Object.fromEntries(
+      Object.entries(tokens).filter((e): e is [string, string] => e[1] !== undefined),
+    ),
+  );
+}
+
+/** A store of secrets in a fresh folder, with `init` (name -> value) already kept. */
+export function tmpSecrets(init: Record<string, string> = {}): Secrets {
+  const secrets = Secrets.in(tmpDir());
+  if (Object.keys(init).length > 0) secrets.setAll(init);
+  return secrets;
+}
+
 /** A home whose inbox.json has these mailboxes (their owners, or none) and what else `extra` says. */
 export function homeWith(
   kinds: Partial<Record<MailboxKind, string>> | MailboxKind[],
@@ -55,10 +88,7 @@ export function homeWith(
 ): string {
   const owners = Array.isArray(kinds) ? Object.fromEntries(kinds.map((k) => [k, ""])) : kinds;
   const mailboxes = Object.fromEntries(
-    Object.entries(owners).map(([k, owner]) => [
-      k,
-      { client_id: "", tenant_id: "", client_secret: "", owner },
-    ]),
+    Object.entries(owners).map(([k, owner]) => [k, { client_id: "", tenant_id: "", owner }]),
   );
   const root = tmpDir();
   writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, ...extra }), "utf-8");
@@ -109,7 +139,7 @@ export class FakeAuth extends ClaudeAuth {
   ok = true;
 
   constructor() {
-    super("unused");
+    super("unused", { secrets: Secrets.in(tmpDir()) }); // never the store of the folder the tests run in
   }
 
   override async status(): Promise<Record<string, unknown>> {
@@ -161,6 +191,8 @@ export function personalApp(
   brain: Brain,
   opts: Partial<Pick<Personal, "inbox" | "bots" | "git">> & {
     auth?: ClaudeAuth;
+    /** the store the app is built over (default: the one in the test's home) */
+    secrets?: Secrets;
     repo?: string;
     period?: number;
     editorTools?: EditorTools;
@@ -182,6 +214,7 @@ export function personalApp(
       users: null,
       personal,
       editorTools: opts.editorTools,
+      secrets: opts.secrets,
     },
     opts.period,
   );
@@ -280,8 +313,9 @@ export class NullBridge extends ChatBridge<string> {
   protected readonly limit: number = 4000;
   private readonly reachText: string;
 
-  constructor(root: string, hub: Hub, name = "fake", reachText = "") {
-    super(root, hub, name);
+  /** The stand-in keeps its token under the name of a known app: the store takes no other. */
+  constructor(root: string, hub: Hub, name = "fake", reachText = "", secrets = Secrets.in(root)) {
+    super(root, hub, name, secrets, ["telegram.token"]);
     this.reachText = reachText;
   }
   protected override get reach(): string {

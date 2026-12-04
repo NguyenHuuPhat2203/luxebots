@@ -7,6 +7,8 @@ import { costLine, FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
+import { home } from "../src/core/home.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
@@ -244,7 +246,11 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
     got.push([url, text]);
     if (url === gone || down) throw new OSError("Slack answered 404 no_service");
   };
-  const brain = new FakeBrain(said(true, "<!channel> & co: tests red"), said(true, "still red"));
+  const brain = new FakeBrain(
+    said(true, "<!channel> & co: tests red"),
+    said(true, "still red"),
+    said(true, "red again"),
+  );
   const notes: string[] = [];
   const rs = new Routines(
     path.join(tmp, "routines.json"),
@@ -282,6 +288,16 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
     notes.at(-1),
     `routine ${rid}: the report did not reach Slack: Slack answered 404 no_service`,
   );
+  // the webhook is in the store under the project and the routine, never in routines.json
+  const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
+  assert.equal(Secrets.in(home()).get(name), live);
+  assert.ok(!readFileSync(path.join(tmp, "routines.json"), "utf-8").includes("hooks.slack.com"));
+  // another webhook put there by `luxebots secret` is used by the next report, no restart
+  const other = "https://hooks.slack.com/services/T/B/other";
+  Secrets.in(home()).set(name, other);
+  down = false;
+  await rs.command(`run ${rid}`);
+  assert.equal((got.at(-1) as [string, string])[0], other);
   // a routines.json written by Python (same keys) loads
   const file = path.join(tmp, "py.json");
   writeFileSync(
@@ -313,6 +329,28 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
   assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
 });
 
+test("test_a_removed_routine_takes_its_webhook_with_it", async () => {
+  const tmp = tmpDir();
+  const post = async (): Promise<void> => {};
+  const brain = new FakeBrain();
+  const rs = new Routines(
+    path.join(tmp, "routines.json"),
+    tmp,
+    brain,
+    ...wiring(brain, () => {}, { post }),
+  );
+  await rs.command("add daily 08:00 x");
+  const rid = rs.status()[0].id;
+  await rs.command(`slack ${rid} https://hooks.slack.com/services/T/B/live`);
+  assert.equal(rs.status()[0].slack, true);
+  await rs.command(`slack ${rid} off`);
+  assert.equal(rs.status()[0].slack, false);
+  await rs.command(`slack ${rid} https://hooks.slack.com/services/T/B/live`);
+  await rs.command(`rm ${rid}`);
+  const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
+  assert.equal(Secrets.in(home()).get(name), null);
+});
+
 test("test_a_routines_json_with_the_four_kind_booleans_loads_as_one_kind_and_is_saved_with_kind", async () => {
   const tmp = tmpDir();
   const file = path.join(tmp, "routines.json");
@@ -338,7 +376,7 @@ test("test_a_routines_json_with_the_four_kind_booleans_loads_as_one_kind_and_is_
   for (const r of saved) {
     assert.equal(
       Object.keys(r).join(" "),
-      "id when prompt model kind last_run last_report cost_usd slack paused",
+      "id when prompt model kind last_run last_report cost_usd paused",
     );
   }
   assert.deepEqual(

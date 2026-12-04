@@ -6,38 +6,32 @@
  * Exactly one of two credentials exists at a time:
  * - subscription: the official OAuth flow driven through the CLI; the harness never reads
  *   or forwards the token.
- * - Anthropic API key: kept in `<home>/anthropic_api_key` and passed as `ANTHROPIC_API_KEY`.
- * Switching to one removes the other (`claude auth logout` on the isolated dir, or deleting
- * the key file), and credential env vars the host may have set are blanked for the binary.
+ * - Anthropic API key: kept as `anthropic.api_key` in the home's `Secrets` and passed as
+ *   `ANTHROPIC_API_KEY`; the env follows the store whoever changes it (this process, or
+ *   `luxebots secret` once the server's clock has looked).
+ * Switching to one removes the other (`claude auth logout` on the isolated dir, or dropping
+ * the key), and credential env vars the host may have set are blanked for the binary.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { Secrets } from "../core/secrets.ts";
 import { timeout } from "../std/aio.ts";
-import { ValueError } from "../std/compat.ts";
 import { exec, exited } from "../std/proc.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stops at OSC-8 hyperlink escapes
 const URL_RE = /https:\/\/[^\s\x1b\x07]+/;
 export const KEY_ENV = "ANTHROPIC_API_KEY";
+/** The store's name for the API key. */
+const KEY_NAME = "anthropic.api_key";
 // Host env vars that could hand the binary a second credential: blanked (empty = unset).
 const CREDENTIAL_ENV = [KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 /** A one-shot `claude` call (status, logout) that has not ended by then is stopped. */
 const CLI_TIMEOUT_MS = 30_000;
 /** `loggedIn` keeps its answer this long: every chat message asks, and each ask runs the binary. */
 const LOGGED_IN_TTL_MS = 30_000;
-
-/** One cheap authenticated call; never echoes the key. */
-async function checkKey(key: string, fetchFn: typeof fetch): Promise<void> {
-  const res = await fetchFn("https://api.anthropic.com/v1/models?limit=1", {
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
-    signal: AbortSignal.timeout(15_000),
-  });
-  await res.body?.cancel();
-  if (!res.ok) throw new ValueError(`Anthropic rejected the key (HTTP ${res.status})`);
-}
 
 /** A child's stdout and stderr as one stream, like Python's `stderr=STDOUT`. */
 function merged(child: ChildProcess): PassThrough {
@@ -63,7 +57,6 @@ interface AuthStatus {
 
 export class ClaudeAuth {
   readonly configDir: string;
-  readonly keyFile: string;
   /**
    * Live: ClaudeBrain holds this same object, so switching method at runtime applies to the
    * next turn without a restart.
@@ -73,37 +66,52 @@ export class ClaudeAuth {
   private readonly cliTimeoutMs: number;
   private readonly bin: () => string;
   private readonly fetchFn: typeof fetch;
+  private readonly secrets: Secrets;
+  /** `setApiKey` is writing the key: it has signed the subscription out itself */
+  private writing = false;
   private seen: { loggedIn: boolean; at: number } | null = null;
   private generation = 0; // bumped by every credential change
 
   /**
    * `bin` finds the CLI to run (a function, so a missing package throws only when it is used);
    * `cliTimeoutMs` stops one that hangs; `fetchFn` makes the one HTTP call (the key check).
-   * Tests pass all three.
+   * `secrets`: the home's store (default: the one beside `configDir`). Tests pass all of them.
    */
   constructor(
     configDir: string,
-    opts: { cliTimeoutMs?: number; bin?: () => string; fetchFn?: typeof fetch } = {},
+    opts: {
+      cliTimeoutMs?: number;
+      bin?: () => string;
+      fetchFn?: typeof fetch;
+      secrets?: Secrets;
+    } = {},
   ) {
     this.configDir = configDir;
     this.cliTimeoutMs = opts.cliTimeoutMs ?? CLI_TIMEOUT_MS;
     this.bin = opts.bin ?? ClaudeAuth.bin;
     this.fetchFn = opts.fetchFn ?? fetch;
-    this.keyFile = path.join(path.dirname(configDir), "anthropic_api_key");
+    this.secrets = opts.secrets ?? Secrets.in(path.dirname(configDir));
     this.env = { CLAUDE_CONFIG_DIR: configDir };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
-    if (existsSync(this.keyFile) && statSync(this.keyFile).isFile()) {
-      this.env[KEY_ENV] = readFileSync(this.keyFile, "utf-8").trim();
-    }
+    this.env[KEY_ENV] = this.secrets.get(KEY_NAME) ?? "";
+    this.secrets.on(KEY_NAME, (_name, key) => this.follow(key));
+  }
+
+  /**
+   * The key in the store changed (set or dropped here, or by `luxebots secret`): the next turn
+   * uses it. A key that someone else set puts the subscription away too, since the two are never
+   * both in use (best effort: the key wins in the binary's env whatever this says).
+   */
+  private follow(key: string | null): void {
+    this.env[KEY_ENV] = key ?? "";
+    this.forgetLogin();
+    if (key !== null && !this.writing) void this.run("auth", "logout").catch(() => {});
   }
 
   /** Check the key, drop the subscription login, then use the key. */
   async setApiKey(key: string): Promise<void> {
     key = key.trim();
-    if (!key.startsWith("sk-ant-")) {
-      throw new ValueError("not an Anthropic API key (expected sk-ant-…)");
-    }
-    await checkKey(key, this.fetchFn);
+    await this.secrets.validate(KEY_NAME, key, this.fetchFn);
     const out = await this.run("auth", "logout"); // the isolated dir only, never the host's
     if (out.code !== 0) {
       // the subscription is still there: do not keep both credentials
@@ -111,18 +119,18 @@ export class ClaudeAuth {
         `claude auth logout exited with code ${out.code}: ${out.output.trim().slice(0, 300)}`,
       );
     }
-    mkdirSync(path.dirname(this.keyFile), { recursive: true });
-    writeFileSync(this.keyFile, key, { encoding: "utf-8", mode: 0o600 }); // owner-only from its first byte on POSIX; Windows: the sealed home
-    this.env[KEY_ENV] = key;
-    this.forgetLogin();
+    this.writing = true;
+    try {
+      this.secrets.set(KEY_NAME, key, { verified: true });
+    } finally {
+      this.writing = false;
+    }
   }
 
-  /** Delete the key (before a subscription login). Returns whether one was set. */
+  /** Drop the key (before a subscription login). Returns whether one was set. */
   dropApiKey(): boolean {
-    rmSync(this.keyFile, { force: true });
-    const had = Boolean(this.env[KEY_ENV]);
-    this.env[KEY_ENV] = "";
-    this.forgetLogin();
+    const had = this.secrets.drop(KEY_NAME);
+    this.forgetLogin(); // also when there was no key: the caller is about to look at the subscription
     return had;
   }
 

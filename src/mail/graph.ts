@@ -1,8 +1,9 @@
 /**
  * Microsoft Graph, as far as it has nothing to do with mail: the owner's sign-in (authorization
- * code with PKCE in the system browser, tokens kept sealed by DPAPI) and the authenticated GET.
+ * code with PKCE in the system browser, tokens kept in the home's `Secrets`) and the authenticated GET.
  * The inbox builds its mail source on these; this module never imports it.
  */
+import type { Secrets } from "../core/secrets.ts";
 import type { Json } from "../std/compat.ts";
 import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
 
@@ -34,8 +35,8 @@ export async function graphGet(url: string, token: string): Promise<Json> {
 
 /**
  * Microsoft sign-in as the mailbox owner, in the system browser (authorization code with
- * PKCE to http://localhost on a free port). The tokens are kept in `file`, sealed for this
- * user. The app registration is the owner's: `clientId`, `tenantId` (not secrets).
+ * PKCE to http://localhost on a free port). The tokens are kept as `outlook.oauth` in the
+ * home's `Secrets`. The app registration is the owner's: `clientId`, `tenantId` (not secrets).
  */
 export class GraphAuth extends OAuth {
   static readonly SCOPES = ["Mail.Read"];
@@ -50,14 +51,14 @@ export class GraphAuth extends OAuth {
   protected readonly clientId: string;
 
   constructor(
-    file: string,
+    secrets: Secrets,
     clientId: string,
     tenantId: string,
     http?: typeof fetch,
     open?: (url: string) => Promise<void>,
     waitMs?: number,
   ) {
-    super(file, http, open, waitMs);
+    super(secrets, "outlook.oauth", http, open, waitMs);
     this.clientId = clientId;
     const authority = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0`;
     this.authorizeUrl = `${authority}/authorize`;

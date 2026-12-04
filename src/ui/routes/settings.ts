@@ -3,7 +3,7 @@
  * connections, and the command palette: each area's POST runs one line through `Commands`.
  */
 import type { ServerResponse } from "node:http";
-import type { AccountStatus, Connections, KeysStatus, ScorecardBody } from "../../core/wire.ts";
+import type { AccountStatus, Connections, ScorecardBody, SecretsStatus } from "../../core/wire.ts";
 import { card } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
 import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
@@ -12,9 +12,9 @@ import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 export function settingsRoutes(
-  s: Pick<Server, "projects" | "auth" | "inbox" | "git" | "gemini" | "apps" | "nothing">,
+  s: Pick<Server, "projects" | "auth" | "inbox" | "git" | "secrets" | "apps" | "nothing">,
 ): Route[] {
-  const { projects, auth, inbox, git, gemini, apps, nothing } = s;
+  const { projects, auth, inbox, git, secrets, apps, nothing } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /**
@@ -125,10 +125,13 @@ export function settingsRoutes(
       here: () => git !== null,
       status: async (p) => git?.status(await p.orch.shipping.remoteUrl(), p.orch.bot.on()) ?? null,
     }),
-    ...area("keys", {
-      commands: ["/gemini"],
-      here: () => gemini !== null,
-      status: (): KeysStatus => ({ gemini: gemini?.source() ?? null }),
+    ...area("secrets", {
+      commands: ["/secret"],
+      here: () => !projects.remote,
+      status: async (): Promise<SecretsStatus> => ({
+        secrets: secrets.list(),
+        subscription: !auth.usingApiKey() && (await auth.loggedIn()),
+      }),
     }),
     ...area("routines", {
       commands: ["/routine"],

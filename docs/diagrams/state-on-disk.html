@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 1320" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="state-on-disk-title state-on-disk-desc">
         <title id="state-on-disk-title">Which file holds which state, and which module writes it</title>
-        <desc id="state-on-disk-desc">The luxebots home folder holds the files shared by the whole home, including git.json, which holds the tokens of the git hosts, and one folder for each project, in which events.db is the one file for the event log, the UI log and the chat changes, and worktrees/ holds each feature's worktree; the last two files sit in the project's own repo.</desc>
+        <desc id="state-on-disk-desc">The luxebots home folder holds the files shared by the whole home, including secrets.json, which holds every key and token, and git.json, which holds the addresses of the git hosts, and one folder for each project, in which events.db is the one file for the event log, the UI log and the chat changes, and worktrees/ holds each feature's worktree; the last two files sit in the project's own repo.</desc>
         <rect width="100%" height="100%" fill="#f5f5f5"/>
 
         <!-- Zone: what lives in the repo itself, outside <home> -->
@@ -123,8 +123,8 @@
         <line x1="521" y1="144" x2="839" y2="144" stroke="#4f5d75" stroke-width="1"/>
         <text x="680" y="62" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">claude/</text>
         <text x="680" y="75" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/auth.ts</text>
-        <text x="680" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">anthropic_api_key</text>
-        <text x="680" y="105" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/auth.ts</text>
+        <text x="680" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">secrets.json</text>
+        <text x="680" y="105" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">core/secrets.ts</text>
         <text x="680" y="122" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">git.json</text>
         <text x="680" y="135" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">core/git_config.ts</text>
         <rect x="520" y="160" width="320" height="76" rx="6" fill="#f5f5f5"/>
@@ -153,8 +153,8 @@
         <line x1="521" y1="528" x2="839" y2="528" stroke="#4f5d75" stroke-width="1"/>
         <text x="680" y="446" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">inbox.json · inbox.db</text>
         <text x="680" y="459" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mail/inbox.ts</text>
-        <text x="680" y="476" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">outlook.token · gmail.token</text>
-        <text x="680" y="489" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mail/oauth.ts</text>
+        <text x="680" y="476" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">pre-secrets/</text>
+        <text x="680" y="489" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">core/secrets_migration.ts</text>
         <text x="680" y="506" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">inbox-mock/</text>
         <text x="680" y="519" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mail/source.ts</text>
         <rect x="520" y="556" width="320" height="48" rx="6" fill="#f5f5f5"/>

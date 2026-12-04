@@ -11,7 +11,8 @@
  * - `news` searches the web on a topic instead: no file, no command.
  * - `memory` lints the project's memory (`memory`) and, when that finds something,
  *   has a model propose a clean-up that a human applies one by one (`/memory apply <n>`).
- * Each report may also go to a Slack channel (`slack`).
+ * Each report may also go to a Slack channel: the webhook is `routines.slack_webhook:<project>:<id>`
+ * in the home's `Secrets`, read when a report is sent.
  *
  * <project>/routines.json   the routines, with each one's last run and last report
  */
@@ -22,6 +23,8 @@ import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import { ALIASES, modelOf, newBrainRequest } from "../core/domain.ts";
 import { text as checksText } from "../core/flow.ts";
+import { home } from "../core/home.ts";
+import { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import type { Memory } from "../memory/index.ts";
@@ -140,8 +143,6 @@ interface Routine {
   /** what it last had to say */
   last_report: string;
   cost_usd: number;
-  /** a Slack incoming webhook its reports also go to */
-  slack: string;
   /** the clock skips it; `/routine run` still runs it */
   paused: boolean;
 }
@@ -157,7 +158,6 @@ function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Rout
     last_run: init.last_run ?? "",
     last_report: init.last_report ?? "",
     cost_usd: init.cost_usd ?? 0.0,
-    slack: init.slack ?? "",
     paused: init.paused ?? false,
   };
 }
@@ -311,6 +311,10 @@ export interface RoutinesOptions {
   /** local time */
   now?: () => Date;
   post?: slack.Post;
+  /** where the Slack webhooks are kept (default: the home's store) */
+  secrets?: Secrets;
+  /** which project's webhooks these are, in their names (default: the name of the project's folder) */
+  scope?: string;
 }
 
 /** What a run asks the model: `parts`, with the memory when it is a memory run's to propose on; or `done`, the run's own end when there is nothing to ask (`true`: a note was already posted; `false`: nothing new). */
@@ -327,6 +331,8 @@ export class Routines {
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
   private readonly post: slack.Post;
+  private readonly secrets: Secrets;
+  private readonly scope: string;
   private readonly busy = new Lock(); // the clock and /routine run never overlap
 
   constructor(file: string, repo: string, brain: Brain, orch: Orchestrator, opts: RoutinesOptions) {
@@ -339,11 +345,18 @@ export class Routines {
     this.notify = opts.notify;
     this.now = opts.now ?? (() => new Date());
     this.post = opts.post ?? slack.post;
+    this.secrets = opts.secrets ?? Secrets.in(home());
+    this.scope = opts.scope ?? path.basename(path.dirname(file));
     this.items = readJson<StoredRoutine[]>(file, []).map(loadRoutine);
   }
 
   private save(): void {
     writeFileSync(this.file, JSON.stringify(this.items, null, 1), "utf-8");
+  }
+
+  /** The store's name of a routine's Slack webhook. */
+  private hook(r: Routine): string {
+    return `routines.slack_webhook:${this.scope}:${r.id}`;
   }
 
   /** What a screen shows of each routine: no Slack URL (a secret), only whether there is one. */
@@ -354,7 +367,7 @@ export class Routines {
       when: r.when,
       model: r.model,
       prompt: r.prompt,
-      slack: r.slack !== "",
+      slack: this.secrets.get(this.hook(r)) !== null,
       paused: r.paused,
       last_run: r.last_run,
       next_run: r.paused ? null : isoSeconds(nextRun(r.when, fromIso(r.last_run))),
@@ -485,8 +498,9 @@ export class Routines {
   /** A report is a note in the Routines chat, and in Slack when the routine has a channel. */
   private async deliver(r: Routine, text: string): Promise<void> {
     this.notify(text);
-    if (r.slack === "") return;
-    await slack.deliver(this.post, r.slack, text, (why) =>
+    const url = this.secrets.get(this.hook(r));
+    if (url === null) return;
+    await slack.deliver(this.post, url, text, (why) =>
       this.notify(`routine ${r.id}: the report did not reach Slack: ${why}`),
     );
   }
@@ -584,13 +598,11 @@ export class Routines {
    */
   private async slackTo(r: Routine, url: string): Promise<string> {
     if (url === "off") {
-      r.slack = "";
-      this.save();
+      this.secrets.drop(this.hook(r));
       return `routine ${r.id}: its reports go to the Routines chat only`;
     }
     const hello = `luxebots: routine ${r.id} (${this.title(r)}) posts its reports here.`;
-    r.slack = await slack.connect(this.post, url, hello);
-    this.save();
+    this.secrets.set(this.hook(r), await slack.connect(this.post, url, hello), { verified: true });
     return `routine ${r.id}: its reports also go to that Slack channel (a test message is there)`;
   }
 
@@ -606,7 +618,7 @@ export class Routines {
         return this.items
           .map(
             (r) =>
-              `${r.id} · ${r.when} · ${r.model}${r.slack !== "" ? " · slack" : ""}${r.paused ? " · paused" : ""}` +
+              `${r.id} · ${r.when} · ${r.model}${this.secrets.get(this.hook(r)) !== null ? " · slack" : ""}${r.paused ? " · paused" : ""}` +
               ` · last run ${r.last_run.slice(0, 16).replace("T", " ")} · $${fixed(r.cost_usd, 3)}` +
               ` · ${this.title(r)}`,
           )
@@ -640,6 +652,7 @@ export class Routines {
         return `routine ${r.id}: ${isNew ? "reported in the Routines chat" : "nothing new"}`;
       }
       case "rm":
+        this.secrets.drop(this.hook(this.find(rest.trim())));
         this.items.splice(this.items.indexOf(this.find(rest.trim())), 1);
         this.save();
         return `routine ${rest.trim()} removed`;

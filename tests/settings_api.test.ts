@@ -17,7 +17,7 @@ import {
 type Json = Record<string, any>;
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
-const AREAS = ["account", "settings", "inbox", "routines", "scorecard"];
+const AREAS = ["account", "settings", "inbox", "routines", "scorecard", "secrets"];
 
 const post = (url: string, route: string, body: unknown, headers: Record<string, string> = {}) =>
   fetch(url + route, {
@@ -196,9 +196,11 @@ test("test_admin_areas_are_403_for_others_and_personal_areas_404_on_a_company_se
       assert.equal((await post(server.url, route, { command: line }, plain)).status, 403);
       assert.equal((await fetch(server.url + route, { headers: admin })).status, 200);
     }
+    assert.equal((await fetch(`${server.url}/api/secrets`, { headers: plain })).status, 403);
     for (const [area, line] of [
       ["inbox", "/inbox keep 3"],
       ["routines", "/routine"],
+      ["secrets", "/secret"],
     ]) {
       const route = `/api/${area}`;
       assert.equal((await fetch(server.url + route, { headers: admin })).status, 404);
@@ -307,6 +309,95 @@ test("test_a_command_typed_in_the_chat_still_posts_its_reply_there", async () =>
     assert.ok(msg.text.includes("no overrides"));
   } finally {
     project.channels.unsubscribe(q);
+    await server.close();
+  }
+});
+
+test("test_the_secrets_area_lists_every_key_and_token_without_a_value_and_sets_and_drops_one", async () => {
+  const { server, auth } = await personal();
+  const HEADERS = '{"Authorization": "Bearer HEADERVALUE"}';
+  try {
+    let body = await get(server.url, "/api/secrets");
+    assert.deepEqual(Object.keys(body), ["secrets", "subscription"]);
+    assert.equal(body.subscription, true);
+    assert.deepEqual(Object.keys(body.secrets[0]), [
+      "name",
+      "label",
+      "set",
+      "updated_at",
+      "verified_at",
+      "where",
+      "needs_reset",
+    ]);
+    const names = body.secrets.map((r: Json) => r.name);
+    for (const n of ["anthropic.api_key", "gemini.api_key", "gitlab.token", "slack.bot_token"]) {
+      assert.ok(names.includes(n), n);
+    }
+    const row = (name: string) => body.secrets.find((r: Json) => r.name === name);
+    assert.equal(row("inbox.mcp_headers").set, false);
+    assert.equal(row("inbox.mcp_headers").where, null); // the card sets this one
+    assert.equal(row("discord.token").where, "/discord token <token>"); // this one has its own flow
+
+    const set = (await (
+      await post(server.url, "/api/secrets", {
+        command: `/secret set inbox.mcp_headers ${HEADERS}`,
+      })
+    ).json()) as Json;
+    assert.equal(set.reply, "inbox.mcp_headers kept");
+    body = set.status;
+    assert.equal(row("inbox.mcp_headers").set, true);
+    assert.ok(!JSON.stringify(set).includes("HEADERVALUE")); // not in the reply, not in the status
+
+    const bad = (await (
+      await post(server.url, "/api/secrets", { command: "/secret set inbox.mcp_headers nope" })
+    ).json()) as Json;
+    assert.match(bad.reply, /failed: .*JSON object/);
+    assert.equal(bad.status.secrets.find((r: Json) => r.name === "inbox.mcp_headers").set, true); // the kept one stays
+    assert.match(
+      (
+        (await (
+          await post(server.url, "/api/secrets", { command: "/secret set made.up x" })
+        ).json()) as Json
+      ).reply,
+      /unknown secret made\.up/,
+    );
+
+    const dropped = (await (
+      await post(server.url, "/api/secrets", { command: "/secret drop inbox.mcp_headers" })
+    ).json()) as Json;
+    assert.equal(dropped.reply, "inbox.mcp_headers dropped");
+    assert.equal(
+      dropped.status.secrets.find((r: Json) => r.name === "inbox.mcp_headers").set,
+      false,
+    );
+
+    // a key set by anyone is "api key" on the account card, and the secrets card says no subscription
+    auth.env[KEY_ENV] = "sk-ant-SECRETKEY";
+    const keyed = await get(server.url, "/api/secrets");
+    assert.equal(keyed.subscription, false);
+    assert.ok(!JSON.stringify(keyed).includes("SECRETKEY"));
+    assert.equal((await post(server.url, "/api/secrets", { command: "/status" })).status, 400); // another area's line
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_vscode_refuses_the_secret_command_and_runs_nothing", async () => {
+  const { server } = await personal();
+  try {
+    const r = await post(server.url, "/v1/chat/completions", {
+      stream: false,
+      messages: [{ role: "user", content: "/secret set inbox.mcp_headers {}" }],
+    });
+    assert.equal(r.status, 400);
+    assert.match(JSON.stringify(await r.json()), /web UI/);
+    assert.equal(
+      (await get(server.url, "/api/secrets")).secrets.find(
+        (x: Json) => x.name === "inbox.mcp_headers",
+      ).set,
+      false,
+    );
+  } finally {
     await server.close();
   }
 });

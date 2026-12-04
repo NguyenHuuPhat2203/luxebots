@@ -13,6 +13,7 @@
  */
 import { randomInt } from "node:crypto";
 import type { Image } from "../../core/domain.ts";
+import { Secrets } from "../../core/secrets.ts";
 import { Bot, html, LIMIT } from "../../integrations/telegram.ts";
 import { abortable, isAbort, sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json } from "../../std/compat.ts";
@@ -84,11 +85,17 @@ export class TelegramChat extends ChatBridge<number> {
   private offset = 0;
   private readonly drafts = new Map<string, Draft>();
 
-  /** `bot` makes the client for a token (tests pass a fake). */
-  constructor(root: string, hub: Hub, bot: (token: string) => BotApi = (t) => new Bot(t)) {
-    super(root, hub, "telegram");
+  /** `bot` makes the client for a token (tests pass a fake); `secrets`: the store of the token (default: the one in `root`). */
+  constructor(
+    root: string,
+    hub: Hub,
+    bot: (token: string) => BotApi = (t) => new Bot(t),
+    secrets: Secrets = Secrets.in(root),
+  ) {
+    super(root, hub, "telegram", secrets, ["telegram.token"]);
     this.make = bot;
-    this.bot = this.file.token ? bot(this.file.token) : null;
+    const token = this.start();
+    this.bot = token ? bot(token) : null;
     if (!this.file.link && this.file.name) {
       this.file.relink(`https://t.me/${this.file.name}`);
     }

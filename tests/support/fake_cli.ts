@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
+import type { Secrets } from "../../src/core/secrets.ts";
 import { tmpDir } from "./helpers.ts";
 
 /** A `fetch` that answers HTTP `status` to the key check, whatever it is asked. */
@@ -11,7 +12,10 @@ export function keyAnswering(status: number): typeof fetch {
 /** A stand-in for the `claude` binary, run by node. */
 export interface FakeCli {
   /** A `ClaudeAuth` that runs this fake instead of the real binary. */
-  auth: (configDir: string, opts?: { cliTimeoutMs?: number; fetchFn?: typeof fetch }) => ClaudeAuth;
+  auth: (
+    configDir: string,
+    opts?: { cliTimeoutMs?: number; fetchFn?: typeof fetch; secrets?: Secrets },
+  ) => ClaudeAuth;
   /** The args of every run so far, oldest first. */
   calls: () => string[][];
   /** What `claude auth login` was sent on stdin ("" before). */
@@ -57,6 +61,7 @@ ${body}`;
         bin: () => process.execPath,
         cliTimeoutMs: opts.cliTimeoutMs,
         fetchFn: opts.fetchFn ?? keyAnswering(200),
+        secrets: opts.secrets,
       });
       a.env.NODE_OPTIONS = nodeOptions;
       return a;

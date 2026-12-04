@@ -13,6 +13,7 @@ The personal install `luxebots` behaves as before.
 1. **Personal keys** (`Users`, `<home>/users.json`):
    - `luxebots user add <name> [--admin]` prints the `hc_…` key once and stores only its SHA-256;
    - `user add` again = change the key, `user remove` = revoke it, effective at once (the file is read on every request).
+   - The users' keys are not credentials luxebots uses: `users.json` keeps only their hashes. The server's own credential, the Anthropic API key (`/login api`), is `anthropic.api_key` in `<home>/secrets.json` like on a personal install (`luxebots secret set anthropic.api_key` works too, and the server picks it up within seconds); there is no Keys & tokens card, no `/secret` and no Gemini here.
    - Every `/api/*` route and `/v1/chat/completions` needs `Authorization: Bearer <key>` (`authed(users, routes)` of `ui/http.ts`), a wrong key gets 401; `/` and `/assets` stay open.
 2. **A project per (user, workspace)** (`Projects.for`):
    - the workspace is taken verbatim from VS Code's prompt (`editorCwd(remote=True)`, the server's disk is not checked);
