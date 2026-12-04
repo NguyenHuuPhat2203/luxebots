@@ -227,3 +227,19 @@ test("test_a_key_is_kept_sealed_only_once_google_takes_it_and_one_that_cannot_be
   assert.equal(key.drop(), true);
   assert.equal(await key.get(), null);
 });
+
+test("test_a_key_in_the_home_env_file_is_used_when_none_is_sealed_and_a_sealed_one_wins", async () => {
+  const dir = tmpDir();
+  const env = path.join(dir, ".env");
+  const key = new GeminiKey(path.join(dir, "gemini_api_key"), SEALER, env);
+  assert.equal(key.source(), null);
+  writeFileSync(env, '# mine\nOTHER=x\nGEMINI_API_KEY="AIza-from-env"\n');
+  assert.equal(key.source(), "env");
+  assert.equal(await key.get(), "AIza-from-env");
+  assert.equal(process.env.GEMINI_API_KEY, undefined); // never loaded into what agents inherit
+  await key.set("AIza-sealed", (async () => Response.json({})) as typeof fetch);
+  assert.equal(key.source(), "sealed");
+  assert.equal(await key.get(), "AIza-sealed");
+  key.drop();
+  assert.equal(await key.get(), "AIza-from-env");
+});

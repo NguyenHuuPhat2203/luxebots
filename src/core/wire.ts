@@ -122,7 +122,8 @@ export interface AccountStatus {
 
 /** GET /api/keys (personal install, admin): which model provider keys are kept; never a key. */
 export interface KeysStatus {
-  gemini: boolean;
+  /** where the Gemini key comes from: sealed by `/gemini key`, the home's `.env`, or none */
+  gemini: "sealed" | "env" | null;
 }
 
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */

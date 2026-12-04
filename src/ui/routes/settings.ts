@@ -128,7 +128,7 @@ export function settingsRoutes(
     ...area("keys", {
       commands: ["/gemini"],
       here: () => gemini !== null,
-      status: (): KeysStatus => ({ gemini: gemini?.kept() ?? false }),
+      status: (): KeysStatus => ({ gemini: gemini?.source() ?? null }),
     }),
     ...area("routines", {
       commands: ["/routine"],

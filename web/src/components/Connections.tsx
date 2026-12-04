@@ -649,13 +649,23 @@ function KeysCard() {
   const { busy, reply, run, label } = useRun("/api/keys", load);
   return (
     <section className="card">
-      <h3>Model keys {data && <small>Gemini: {data.gemini ? "kept" : "none"}</small>}</h3>
+      <h3>
+        Model keys{" "}
+        {data && (
+          <small>
+            Gemini:{" "}
+            {data.gemini === "sealed" ? "kept" : data.gemini === "env" ? "from .env" : "none"}
+          </small>
+        )}
+      </h3>
       {data && (
         <>
           <p className="note">
             A Gemini API key from Google AI Studio lets a role that only reads run on Gemini (Models
             tab, or <code>/settings quality-assurance gemini</code>). Google checks the key before
-            it is kept; it is sealed for your Windows user and never shown again.
+            it is kept; it is sealed for your Windows user and never shown again. Or put{" "}
+            <code>GEMINI_API_KEY=…</code> in the <code>.env</code> of luxebots' home (
+            <code>.luxebots/.env</code>) yourself; a key kept here wins over it.
           </p>
           <FieldForm
             fields={[{ label: "Gemini API key", placeholder: "AIza…", type: "password" }]}
@@ -663,7 +673,7 @@ function KeysCard() {
             busy={!!busy}
             send={([key]) => run(`/gemini key ${key}`, "gemini")}
           />
-          {data.gemini && (
+          {data.gemini === "sealed" && (
             <div className="row">
               <button
                 type="button"

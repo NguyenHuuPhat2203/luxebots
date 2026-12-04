@@ -53,9 +53,17 @@ export function geminiCommands(key: GeminiKey | null): Part {
           "gemini: key kept; put a role that only reads on it with /settings <role> gemini[:<model>]",
         );
       }
-      if (sub === "off") return say(key.drop() ? "gemini: key dropped" : "gemini: no key was kept");
+      if (sub === "off") {
+        const dropped = key.drop() ? "gemini: key dropped" : "gemini: no key was kept";
+        return say(
+          key.source() === "env" ? `${dropped}; GEMINI_API_KEY in ${key.envFile} stays` : dropped,
+        );
+      }
       if (sub !== "") return say("usage: /gemini [key <key> | off]");
-      return say(key.kept() ? "gemini: a key is kept" : "gemini: no key (/gemini key <key>)");
+      const from = key.source();
+      if (from === "sealed") return say("gemini: a key is kept (sealed)");
+      if (from === "env") return say(`gemini: the key is GEMINI_API_KEY of ${key.envFile}`);
+      return say("gemini: no key (/gemini key <key>, or GEMINI_API_KEY in the home's .env)");
     },
   };
 }

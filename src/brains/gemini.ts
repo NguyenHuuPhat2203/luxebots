@@ -9,6 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { globSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parseEnv } from "node:util";
 import {
   type BrainRequest,
   type BrainResult,
@@ -266,25 +267,43 @@ function priced(model: string, usage: Usage): number {
   return ((usage.input + usage.cache_read) * input + usage.output * output) / 1_000_000;
 }
 
-/** The key file: the key sealed for this OS user (base64), readable by its owner only. */
+/**
+ * The key: sealed for this OS user (base64) in `file` by `/gemini key`, else `GEMINI_API_KEY`
+ * of the home's `.env`, written by hand. The `.env` is read on each use (an edit counts at once)
+ * and never loaded into `process.env`, which every agent's process inherits.
+ */
 export class GeminiKey {
   readonly file: string;
+  /** the home's `.env`; null: none looked at */
+  readonly envFile: string | null;
   private readonly sealer: Sealer;
   /** the key in the clear once unsealed; undefined: not read yet */
   private clear: string | null | undefined;
 
-  constructor(file: string, sealer: Sealer = { seal, unseal }) {
+  constructor(file: string, sealer: Sealer = { seal, unseal }, envFile: string | null = null) {
     this.file = file;
+    this.envFile = envFile;
     this.sealer = sealer;
   }
 
+  /** Where the key comes from: `sealed` (`/gemini key`), `env` (the `.env`), null: nowhere. */
+  source(): "sealed" | "env" | null {
+    if (isFile(this.file)) return "sealed";
+    return this.fromEnv() !== null ? "env" : null;
+  }
+
   kept(): boolean {
-    return isFile(this.file);
+    return this.source() !== null;
+  }
+
+  private fromEnv(): string | null {
+    if (this.envFile === null || !isFile(this.envFile)) return null;
+    return parseEnv(readFileSync(this.envFile, "utf-8")).GEMINI_API_KEY?.trim() || null;
   }
 
   /** The key, unsealed on first use; null: none kept, or it cannot be unsealed (another user). */
   async get(): Promise<string | null> {
-    if (!this.kept()) return null;
+    if (!isFile(this.file)) return this.fromEnv();
     if (this.clear === undefined) {
       const blob = Buffer.from(readFileSync(this.file, "utf-8").trim(), "base64");
       this.clear = await this.sealer.unseal(blob).then(
@@ -312,8 +331,9 @@ export class GeminiKey {
     this.clear = k;
   }
 
+  /** Drops the sealed key (a `.env` line stays: it is the human's file). */
   drop(): boolean {
-    const had = this.kept();
+    const had = isFile(this.file);
     rmSync(this.file, { force: true });
     this.clear = undefined;
     return had;
@@ -326,10 +346,10 @@ export class GeminiBrain extends Brain {
   private readonly sessions: string;
   private readonly fetchFn: typeof fetch;
 
-  /** `home`: luxebots' home (the key and the conversations live there); `fetchFn`, `sealer`: a test's. */
+  /** `home`: luxebots' home (the key, its `.env` and the conversations live there); `fetchFn`, `sealer`: a test's. */
   constructor(home: string, fetchFn: typeof fetch = fetch, sealer?: Sealer) {
     super();
-    this.key = new GeminiKey(path.join(home, "gemini_api_key"), sealer);
+    this.key = new GeminiKey(path.join(home, "gemini_api_key"), sealer, path.join(home, ".env"));
     this.sessions = path.join(home, "gemini");
     this.fetchFn = fetchFn;
   }
