@@ -130,6 +130,7 @@
         <line x1="792" y1="716" x2="696" y2="716" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
         <line x1="384" y1="668" x2="384" y2="596" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
         <path d="M312,700 H60 Q52,700 52,692 V436 Q52,428 60,428 H72" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <path d="M360,732 V764" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
 
         <!-- Arrow labels -->
         <rect x="218" y="98" width="60" height="12" rx="2" fill="#f5f5f5"/>
@@ -194,6 +195,8 @@
         <text x="420" y="635" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PR_MERGED</text>
         <rect x="150" y="678" width="56" height="12" rx="2" fill="#f5f5f5"/>
         <text x="178" y="687" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PR_CLOSED</text>
+        <rect x="326" y="741" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="360" y="750" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PR_FEEDBACK</text>
 
         <!-- Node: NEW (start) -->
         <rect x="72" y="84" width="112" height="64" rx="6" fill="#f5f5f5"/>
@@ -380,7 +383,7 @@
         <text x="32" y="951" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">INTEGRATION: a finding of kind integration exists, the tech lead drafts a fix plan. BLOCKING: a blocking finding exists. ALL_TASKS_IN: every task has passed the change gate.</text>
         <text x="32" y="969" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">AGENT_FINISHED in EXECUTING: red checks send the coder back to redo it; green checks and a repo that allows self-pass (selfPass) let the change gate pass without a human.</text>
         <text x="32" y="987" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">GIT and NO_GIT: the done gate is signed (APPROVED) when the feature has or has no git snapshot. SHIPPING: commit, push, open or accept an MR/PR; a transient error retries after 5, 20, 60 seconds.</text>
-        <text x="32" y="1005" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">WAITING_MERGE: poll until the MR/PR is merged or closed. SHIP_FAILED: a non-transient error, the human fixes the cause and then runs /git retry (or presses the Retry button).</text>
+        <text x="32" y="1005" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">WAITING_MERGE: poll until the MR/PR is merged or closed; PR_FEEDBACK (a review of the bot's own MR/PR) starts a fix round at PLANNING. SHIP_FAILED: a non-transient error, then /git retry.</text>
       </svg>
     </div>
   </div>

@@ -120,11 +120,18 @@ export interface AccountStatus {
   rate_limit: RateLimit | null;
 }
 
+/** GET /api/keys (personal install, admin): which model provider keys are kept; never a key. */
+export interface KeysStatus {
+  /** where the Gemini key comes from: sealed by `/gemini key`, the home's `.env`, or none */
+  gemini: "sealed" | "env" | null;
+}
+
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */
 export interface RoleSetting {
   name: string;
   subagent: boolean;
-  codex: boolean;
+  /** it only reads, so it may also run on `SettingsStatus.readers` */
+  reader: boolean;
   model: string | null;
   effort: string | null;
 }
@@ -132,6 +139,8 @@ export interface RoleSetting {
 export interface SettingsStatus {
   roles: RoleSetting[];
   models: string[];
+  /** the models only a reading role may use (Codex, Gemini) */
+  readers: string[];
   efforts: string[];
   /** The prompt cache's time to live, null = the default. */
   cache: string | null;
@@ -679,6 +688,8 @@ export interface GitHostStatus {
 export interface GitStatus {
   on: boolean;
   poll_interval_s: number;
+  /** whether the repo bot answers `@luxebots` in this project's repo (kept per project, not in git.json) */
+  bot: boolean;
   remote: GitRemoteView | null;
   hosts: GitHostStatus[];
 }

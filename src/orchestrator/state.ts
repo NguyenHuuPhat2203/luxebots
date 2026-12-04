@@ -96,6 +96,7 @@ export const EventKind = {
   PR_CLOSED: "pr_closed",
   PR_FAILED: "pr_failed",
   PR_RETRY: "pr_retry",
+  PR_FEEDBACK: "pr_feedback", // {author, text, url}: a review of the feature's open request
   DEPLOYED: "deployed",
 } as const;
 export type EventKind = (typeof EventKind)[keyof typeof EventKind];
@@ -123,8 +124,16 @@ export type Payloads = {
   pr_closed: { reason?: string };
   pr_failed: { reason: string };
   pr_retry: Record<string, never>;
+  pr_feedback: { author: string; text: string; url: string };
   deployed: Record<string, never>;
 };
+
+/** The issue of a git host a feature was started from: the request to merge says it closes it. */
+export interface IssueRef {
+  readonly provider: GitProvider;
+  readonly number: number;
+  readonly url: string;
+}
 
 /** Git worktree & branch settings snapshotted into a feature's REQUESTED event. */
 export interface FeatureGit {
@@ -151,6 +160,8 @@ type Requested = {
   flow?: { name: string; steps: string[]; gates: unknown[] };
   /** git worktree & PR shipping parameters snapshotted at feature start */
   git?: FeatureGit;
+  /** the issue the repo bot started it from (older logs have none) */
+  issue?: IssueRef;
 };
 type Finished = {
   role: Role;
@@ -343,6 +354,7 @@ interface FeatureInit {
   runs?: Run[];
   git?: FeatureGit | null;
   pr?: FeaturePR | null;
+  issue?: IssueRef | null;
 }
 
 export class Feature {
@@ -392,6 +404,8 @@ export class Feature {
   git: FeatureGit | null;
   /** Opened/merged/closed MR or PR associated with this feature, else null. */
   pr: FeaturePR | null;
+  /** The issue a repo bot started it from, else null. */
+  issue: IssueRef | null;
 
   constructor(id: string, init: FeatureInit = {}) {
     this.id = id;
@@ -423,6 +437,7 @@ export class Feature {
     this.runs = init.runs ?? [];
     this.git = init.git ?? null;
     this.pr = init.pr ?? null;
+    this.issue = init.issue ?? null;
   }
 
   /**
@@ -685,6 +700,7 @@ function onRequested(f: Feature, e: Event): Action[] {
   if (p.git) {
     f.git = { branch: p.git.branch, base: p.git.base, remote: p.git.remote };
   }
+  if (p.issue) f.issue = { provider: p.issue.provider, number: p.issue.number, url: p.issue.url };
   if (!f.steps.has("spec")) {
     return startPlanning(f, `Plan this request (this flow writes no spec):\n${f.request}`);
   }
@@ -1055,6 +1071,20 @@ function onPrOpened(f: Feature, e: Event): Action[] {
   return [new Notify(`Opened ${label} (${p.url}) — waiting for merge into ${p.base}`)];
 }
 
+/**
+ * A reviewer asked for more on the bot's own request (see `RepoBot`): a fix round, planned like
+ * the integration findings of `onBugsConfirmed`. Every gate is a human's again, then the same
+ * branch is pushed and the same request reported.
+ */
+function onPrFeedback(f: Feature, e: Event): Action[] {
+  const p = payloadOf(e, EventKind.PR_FEEDBACK);
+  f.fix_round += 1;
+  f.findings = [];
+  f.findings_by = null;
+  const label = f.pr ? prLabel(f.pr.provider, f.pr.number) : "the request";
+  return startPlanning(f, `Plan a fix for this review of ${label} by ${p.author}:\n${p.text}`);
+}
+
 function onPrFailed(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.PR_FAILED);
   f.state = State.SHIP_FAILED;
@@ -1129,5 +1159,6 @@ const HANDLERS = new Map<string, Handler>([
   [`${State.SHIP_FAILED}|${EventKind.PR_RETRY}`, onPrRetry],
   [`${State.WAITING_MERGE}|${EventKind.PR_MERGED}`, onPrMerged],
   [`${State.WAITING_MERGE}|${EventKind.PR_CLOSED}`, onPrClosed],
+  [`${State.WAITING_MERGE}|${EventKind.PR_FEEDBACK}`, onPrFeedback],
   [`${State.DEPLOYING}|${EventKind.DEPLOYED}`, onDeployed],
 ]);

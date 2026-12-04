@@ -7,7 +7,8 @@
  *   session_costs.json  what each Claude session has cost so far (see ClaudeBrain)
  *   agents/<name>/      custom personas and departments (/agents copy <role>)
  *   projects/<slug>/    one repo's state: events.db (feature events, the UI log, the chats' changes),
- *                       sessions.json, repo.txt (whose folder it is), routines.json (src/reports/routines.ts);
+ *                       sessions.json, repo.txt (whose folder it is), routines.json (src/reports/routines.ts),
+ *                       bot.json (whether the repo bot is on and how far it has read, src/orchestrator/bot.ts);
  *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
  *                       shots/<feature>/ QA's screenshots of the running app (src/repo/browser.ts)
  *   inbox.json, inbox.db, outlook.token, gmail.token, inbox-mock/   the Outlook and Gmail inbox (see src/mail/inbox.ts)

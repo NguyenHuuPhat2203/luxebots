@@ -54,27 +54,6 @@ const RISKY_KEYS: readonly RegExp[] = [
 const TRANSIENT_GIT =
   /Could not resolve host|Connection timed out|Connection refused|Failed to connect|The requested URL returned error: 5|RPC failed|timed out|Temporary failure in name resolution|Recv failure|SSL_ERROR_SYSCALL|Remote end hung up/i;
 
-/**
- * The shell commands an agent working in a feature worktree may not run: they would move the
- * branch, the worktree or the remote out from under the harness, or delete what a Reject must
- * put back.
- */
-export const WORKTREE_DENIED: readonly string[] = [
-  "Bash(git worktree*)",
-  "Bash(git branch*)",
-  "Bash(git remote*)",
-  "Bash(git config*)",
-  "Bash(git tag*)",
-  "Bash(git add*)",
-  "Bash(git rm*)",
-  "Bash(git mv*)",
-  "Bash(git cherry-pick*)",
-  "Bash(git am*)",
-  "Bash(rm -*r*)",
-  "Bash(rm -*f*)",
-  "Bash(rmdir *)",
-];
-
 /** A failure while creating, committing, or pushing a feature worktree. */
 export class WorktreeError extends Error {
   override name = "WorktreeError";
@@ -389,6 +368,8 @@ export async function createWorktree(opts: {
   dir: string;
   branch: string;
   base: string;
+  /** the branch on the remote to start from instead of `base`: a request to merge is open on it already */
+  from?: string;
   remote: string;
   /** the project's git address on its host (`Resolved.url`) */
   url: string;
@@ -403,6 +384,8 @@ export async function createWorktree(opts: {
   assertManagedBranch(opts.branch);
   assertSafeRemote(opts.remote);
   assertSafeRefName(opts.base, "base branch");
+  if (opts.from) assertSafeRefName(opts.from, "branch");
+  const start = opts.from ?? opts.base;
   if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
   if (ready(opts.dir)) return { fetched: false, note: null };
 
@@ -420,11 +403,11 @@ export async function createWorktree(opts: {
       await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
     }
 
-    const ref = `refs/remotes/${opts.remote}/${opts.base}`;
+    const ref = `refs/remotes/${opts.remote}/${start}`;
     try {
       await runGit(
         opts.repo,
-        ["fetch", "--no-tags", "--", opts.url, `+refs/heads/${opts.base}:${ref}`],
+        ["fetch", "--no-tags", "--", opts.url, `+refs/heads/${start}:${ref}`],
         {
           env,
           timeoutMs: 120_000,
@@ -435,8 +418,8 @@ export async function createWorktree(opts: {
       fetched = true;
     } catch (e) {
       if (isAbort(e)) throw e;
-      if ((await resolveBaseRef(opts.repo, opts.remote, opts.base)) === null) throw e;
-      note = `fetch of ${opts.base} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
+      if ((await resolveBaseRef(opts.repo, opts.remote, start)) === null) throw e;
+      note = `fetch of ${start} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
     }
     await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, ref], {
       env,

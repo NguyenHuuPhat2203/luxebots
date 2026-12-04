@@ -3,6 +3,7 @@
  * rules about where a command may be typed: the admin's, and the secrets that never go
  * through a chat.
  */
+import { TOKEN_PREFIXES } from "../../core/flow.ts";
 import type { CommandRow } from "../../core/wire.ts";
 import { isProvider } from "../../integrations/git_host.ts";
 import type { AppCommand, Via } from "./part.ts";
@@ -39,9 +40,10 @@ export const COMMANDS: readonly CommandRow[] = [
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
       " approval yolo|exec|always-ask]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> codex" +
-      " or codex:<name> puts a role that only reads on Codex); cache: how long conversations" +
-      " stay cached",
+      " or codex:<name>, gemini or gemini:<name> puts a role that only reads on Codex or Gemini);" +
+      " cache: how long conversations stay cached",
   ],
+  ["/gemini", "[key <key> | off]", "the Gemini API key the roles put on Gemini use"],
   ["/agents", "[copy <role>]", "custom personas; copy a built-in template to edit"],
   [
     "/trust",
@@ -118,6 +120,7 @@ export const ADMIN: readonly string[] = [
   "/status",
   "/settings",
   "/agents",
+  "/gemini",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */
@@ -133,7 +136,9 @@ export const ROUTE = "type it in the web UI";
 export function secretRefusal(said: string, via: Via): string | null {
   if (via === "web") return null;
   const [word, sub] = said.split(/\s+/).filter(Boolean);
-  if (said.includes("sk-ant-") || ["/login", "/code"].includes(word)) {
+  const holds = (whose: keyof typeof TOKEN_PREFIXES) =>
+    TOKEN_PREFIXES[whose].some((t) => said.includes(t));
+  if (holds("anthropic") || ["/login", "/code"].includes(word)) {
     return "/login, /code and keys go in the web UI";
   }
   // `/<app> token <t>`: any word but a command of `COMMANDS` that is not a chat app's (`/search
@@ -146,29 +151,17 @@ export function secretRefusal(said: string, via: Via): string | null {
   if (said.includes("hooks.slack.com/")) {
     return "Slack webhook URLs go in the web UI (Settings)";
   }
-  if (["xoxb-", "xoxp-", "xapp-"].some((t) => said.includes(t))) {
-    return "Slack tokens go in the web UI (Settings)";
-  }
-  if (said.includes("GOCSPX-") || (word === "/inbox" && sub === "gmail")) {
+  if (holds("slack")) return "Slack tokens go in the web UI (Settings)";
+  if (holds("googleSecret") || (word === "/inbox" && sub === "gmail")) {
     return "Google client secrets go in the web UI (Settings › Connections)";
   }
-  if (
-    [
-      "glpat-",
-      "gldt-",
-      "glrt-",
-      "gloas-",
-      "ghp_",
-      "gho_",
-      "ghu_",
-      "ghs_",
-      "ghr_",
-      "github_pat_",
-    ].some((t) => said.includes(t)) ||
-    (word === "/git" && isProvider(sub))
-  ) {
+  if (holds("googleKey") || (word === "/gemini" && sub === "key")) {
+    return "Google API keys go in the web UI (Settings)";
+  }
+  if (holds("git") || (word === "/git" && isProvider(sub))) {
     return "git tokens go in the web UI (Settings › Connections)";
   }
+  if (holds("aws")) return "AWS keys go in the web UI (Settings)";
   return null;
 }
 

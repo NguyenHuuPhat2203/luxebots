@@ -9,6 +9,7 @@ import type {
   GitProvider,
   GitStatus,
   InboxStatus,
+  KeysStatus,
   MailboxKind,
 } from "../../../src/core/wire.ts";
 
@@ -102,6 +103,7 @@ export default function Connections(p: {
       ))}
       <InboxCard fetchInbox={p.fetchInbox} />
       <GitCard />
+      <KeysCard />
     </div>
   );
 }
@@ -550,6 +552,8 @@ function GitCard() {
             </dd>
             <dt>Polling</dt>
             <dd>every {data.poll_interval_s}s</dd>
+            <dt>Bot</dt>
+            <dd>{data.bot ? "on" : "off"}</dd>
           </dl>
           <div className="row">
             <button
@@ -567,7 +571,19 @@ function GitCard() {
             >
               {label("poll", "Check now")}
             </button>
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => run(data.bot ? "/git bot off" : "/git bot on", "bot")}
+            >
+              {label("bot", data.bot ? "Turn bot off" : "Turn bot on")}
+            </button>
           </div>
+          <p className="note">
+            The bot answers <code>@luxebots</code> in this repo's issues (it starts a feature) and
+            in reviews of its own requests (it starts a fix round). It acts as the account of your
+            token, only on someone who can write to the project, and every gate stays yours.
+          </p>
           <h4>Hosts</h4>
           <ul className="card-list">
             {data.hosts.map((h) => (
@@ -620,6 +636,54 @@ function GitCard() {
             busy={!!busy}
             send={([secs]) => run(`/git interval ${secs}`, "interval")}
           />
+        </>
+      )}
+      <TabStatus error={error} loading={loading} reply={reply} />
+    </section>
+  );
+}
+
+/** Model provider keys (Gemini): sent once through POST /api/keys, kept sealed by the server, never shown again. */
+function KeysCard() {
+  const { data, error, loading, load } = useResource<KeysStatus>("/api/keys", 2000);
+  const { busy, reply, run, label } = useRun("/api/keys", load);
+  return (
+    <section className="card">
+      <h3>
+        Model keys{" "}
+        {data && (
+          <small>
+            Gemini:{" "}
+            {data.gemini === "sealed" ? "kept" : data.gemini === "env" ? "from .env" : "none"}
+          </small>
+        )}
+      </h3>
+      {data && (
+        <>
+          <p className="note">
+            A Gemini API key from Google AI Studio lets a role that only reads run on Gemini (Models
+            tab, or <code>/settings quality-assurance gemini</code>). Google checks the key before
+            it is kept; it is sealed for your Windows user and never shown again. Or put{" "}
+            <code>GEMINI_API_KEY=…</code> in the <code>.env</code> of luxebots' home (
+            <code>.luxebots/.env</code>) yourself; a key kept here wins over it.
+          </p>
+          <FieldForm
+            fields={[{ label: "Gemini API key", placeholder: "AIza…", type: "password" }]}
+            submit={label("gemini", data.gemini ? "Replace key" : "Keep key")}
+            busy={!!busy}
+            send={([key]) => run(`/gemini key ${key}`, "gemini")}
+          />
+          {data.gemini === "sealed" && (
+            <div className="row">
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => confirm("Drop the Gemini key?") && run("/gemini off", "off")}
+              >
+                {label("off", "Drop key")}
+              </button>
+            </div>
+          )}
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply} />

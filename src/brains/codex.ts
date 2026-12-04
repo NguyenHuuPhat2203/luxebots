@@ -27,6 +27,7 @@ import {
   Brain,
   BrainError,
   clipText,
+  type Route,
   resultEvent,
   runCost,
   SNIPPET,
@@ -445,34 +446,10 @@ class Run {
   }
 }
 
-/**
- * Routes by model: Codex requests to `codex`, the rest to `main`. A conversation never
- * crosses providers: a session id of the other one is dropped.
- */
-export class WithCodex extends Brain {
-  private readonly main: Brain;
-  private readonly codex: Brain | null;
-
-  constructor(main: Brain, codex: Brain | null) {
-    super();
-    this.main = main;
-    this.codex = codex;
-  }
-
-  override async run(
-    request: BrainRequest,
-    trace?: Trace,
-    signal?: AbortSignal,
-  ): Promise<BrainResult> {
-    const use = isCodex(request.model);
-    const sid = request.session_id ?? "";
-    let req = request;
-    if (sid !== "" && sid.startsWith(PREFIX) !== use) {
-      // the other provider's conversation
-      req = { ...request, session_id: null };
-    }
-    if (!use) return await this.main.run(req, trace, signal);
-    if (this.codex === null) throw new Unsupported("Codex is not available on this server");
-    return await this.codex.run(req, trace, signal);
-  }
-}
+/** Codex as `ByModel` routes to it: `codex[:<model>]`, its sessions `codex:<thread>`; null: not on this server. */
+export const codexRoute = (brain: Brain | null): Route => ({
+  name: "Codex",
+  owns: isCodex,
+  prefix: PREFIX,
+  brain,
+});

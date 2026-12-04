@@ -7,12 +7,12 @@ import { State } from "../../orchestrator/state.ts";
 import { type Part, unavailableCommands, words } from "./part.ts";
 
 const USAGE =
-  "usage: /git [gitlab|github <token> [url] | disconnect <gitlab|github> | on | off | interval <seconds> | poll | retry <fid>]";
+  "usage: /git [gitlab|github <token> [url] | disconnect <gitlab|github> | on | off | interval <seconds> | poll | retry <fid> | bot on|off]";
 
 async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
-  const st = git.status(await orch.shipping.remoteUrl());
+  const st = git.status(await orch.shipping.remoteUrl(), orch.bot.on());
   const lines: string[] = [
-    `git hosting: ${st.on ? "on" : "off"}, poll every ${st.poll_interval_s}s`,
+    `git hosting: ${st.on ? "on" : "off"}, poll every ${st.poll_interval_s}s, bot ${st.bot ? "on" : "off"}`,
   ];
   for (const h of st.hosts) {
     const state = h.connected ? `connected as @${h.user} (${h.url})` : `not connected (${h.url})`;
@@ -64,11 +64,11 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
       if (sub === "disconnect") {
         const target = isProvider(rest[0]) ? rest[0] : null;
         if (target === null) return say("usage: /git disconnect <gitlab|github>");
-        const removed = git.disconnect(target);
+        const removed = await git.disconnect(target);
         return say(removed ? `${target}: disconnected` : `${target}: not connected`);
       }
       if (sub === "on" || sub === "off") {
-        git.setHostingOn(sub === "on");
+        await git.setHostingOn(sub === "on");
         return say(`git hosting: ${sub}`);
       }
       if (sub === "interval") {
@@ -76,7 +76,7 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
         if (!rest[0] || !Number.isInteger(secs)) {
           return say("usage: /git interval <seconds>");
         }
-        git.setPollIntervalS(secs);
+        await git.setPollIntervalS(secs);
         return say(`git poll interval: ${secs}s`);
       }
       if (sub === "poll") {
@@ -88,6 +88,15 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
         if (!fid) return say("usage: /git retry <feature id>");
         await orch.retryShip(fid);
         return say(`retrying MR/PR for ${fid}`);
+      }
+      if (sub === "bot") {
+        if (rest[0] !== "on" && rest[0] !== "off") return say("usage: /git bot on|off");
+        await orch.bot.setOn(rest[0] === "on");
+        return say(
+          rest[0] === "on"
+            ? "git bot: on (it answers @luxebots in comments written from now on)"
+            : "git bot: off",
+        );
       }
       return say(USAGE);
     },

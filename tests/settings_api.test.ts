@@ -57,17 +57,26 @@ test("test_get_of_each_area_has_its_shape", async () => {
     assert.ok(!JSON.stringify(keyed).includes("SECRETKEY"));
 
     const s = await get(server.url, "/api/settings");
-    assert.deepEqual(Object.keys(s), ["roles", "models", "efforts", "cache", "flows", "approval"]);
+    assert.deepEqual(Object.keys(s), [
+      "roles",
+      "models",
+      "readers",
+      "efforts",
+      "cache",
+      "flows",
+      "approval",
+    ]);
     assert.equal(s.flows, true); // the helper turns it on: the real default is off
     assert.equal(s.approval, "yolo");
     assert.ok(s.roles.some((r: Json) => r.name === "tech-lead" && !r.subagent));
     assert.ok(s.roles.some((r: Json) => r.name === "review" && r.subagent));
-    // `codex` = may use Codex (the /settings rule), not "is on Codex now"
-    const may = (name: string) => s.roles.find((r: Json) => r.name === name).codex;
+    // `reader` = may use Codex or Gemini (the /settings rule), not "is on one now"
+    const may = (name: string) => s.roles.find((r: Json) => r.name === name).reader;
     assert.equal(may("tech-lead"), true);
     assert.equal(may("software-engineer"), false);
     assert.equal(may("review"), false);
-    assert.deepEqual(Object.keys(s.roles[0]), ["name", "subagent", "codex", "model", "effort"]);
+    assert.deepEqual(Object.keys(s.roles[0]), ["name", "subagent", "reader", "model", "effort"]);
+    assert.ok(s.readers.includes("codex") && s.readers.includes("gemini:gemini-4-hydrogen"));
     assert.deepEqual(s.efforts, ["low", "medium", "high"]);
     assert.equal(s.cache, null);
 

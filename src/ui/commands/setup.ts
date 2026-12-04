@@ -2,6 +2,7 @@
 import { CREW } from "../../agents/agents.ts";
 import type { Roster } from "../../agents/roster.ts";
 import { isCodex } from "../../brains/codex.ts";
+import { GEMINI_MODELS, isGemini } from "../../brains/gemini.ts";
 import {
   ALIASES,
   APPROVALS,
@@ -66,11 +67,12 @@ async function settingsCmd(
   } else if (parts.length > 2 && asEffort(parts[2]) === null) {
     await say(`effort must be one of ${EFFORTS.join(", ")}`);
   } else if (
-    isCodex(parts[1]) &&
+    (isCodex(parts[1]) || isGemini(parts[1])) &&
     (CODER_ROLES.has(parts[0] as Role) || !roles.includes(parts[0]))
   ) {
     const readers = roles.filter((r) => !CODER_ROLES.has(r as Role)).join(", ");
-    await say(`codex only reads here, it never writes: one of ${readers}`);
+    const provider = parts[1].split(":")[0];
+    await say(`${provider} only reads here, it never writes: one of ${readers}`);
   } else {
     s.set(parts[0], parts[1], asEffort(parts[2]));
     await say(s.describe());
@@ -128,7 +130,7 @@ export function setupCommands(
 export function settingsStatus(s: Settings): SettingsStatus {
   const row = (name: string, subagent: boolean) => {
     const { model, effort } = s.role(name);
-    return { name, subagent, codex: !subagent && !CODER_ROLES.has(name as Role), model, effort };
+    return { name, subagent, reader: !subagent && !CODER_ROLES.has(name as Role), model, effort };
   };
   return {
     roles: [
@@ -136,6 +138,7 @@ export function settingsStatus(s: Settings): SettingsStatus {
       ...CREW.map((c) => row(c.name, true)),
     ],
     models: Object.values(ALIASES),
+    readers: ["codex", "gemini", ...Object.keys(GEMINI_MODELS).map((m) => `gemini:${m}`)],
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),
     flows: s.flowsOn(),

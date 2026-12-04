@@ -15,11 +15,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
   const row = (r: RoleSetting, d: SettingsStatus) => {
     const model = pick(r.model);
     const effort = pick(r.effort);
-    const models = withCurrent(
-      d.models.filter((m) => r.codex || m !== "codex"),
-      model,
-    );
-    if (r.codex && !models.includes("codex")) models.push("codex");
+    const models = withCurrent([...d.models, ...(r.reader ? d.readers : [])], model);
     return (
       <tr key={r.name}>
         <td>

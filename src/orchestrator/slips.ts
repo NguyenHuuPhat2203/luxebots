@@ -5,7 +5,7 @@
  */
 
 import { type Criterion, describe, type Finding, Role, type Spec } from "../core/domain.ts";
-import { text as checksText } from "../core/flow.ts";
+import { text as checksText, redactTokens, verdict } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
 import { fixed, pyDumps, splitLines } from "../std/compat.ts";
 import type { Feature, Limits, Review, TaskChange } from "./state.ts";
@@ -203,7 +203,8 @@ export function reviewText(f: Feature, role: Role): string {
 
 /** What a feature's request to merge says of it, as markdown: the request, the spec, each change with its checks, what the reviews left. */
 export function prBody(f: Feature, limits: Limits): string {
-  const sections: string[] = [];
+  // `Closes #n` works on both hosts, and closes the issue when the request is merged
+  const sections: string[] = f.issue ? [`Closes #${f.issue.number}`] : [];
   sections.push(`## Request\n\n${f.request || f.id}`);
 
   if (f.spec) {
@@ -229,7 +230,9 @@ export function prBody(f: Feature, limits: Limits): string {
         lines.push(`- Files: ${change.files.map((p) => `\`${p}\``).join(", ")}`);
       }
       if (change.checks && change.checks.length > 0) {
-        lines.push(`- Checks:\n${checksText(change.checks)}`);
+        lines.push(
+          `- Checks: ${change.checks.map((c) => `${c.name} ${verdict(c.ok)}`).join(", ")}`,
+        );
       }
       rows.push(lines.join("\n"));
     }
@@ -254,5 +257,5 @@ export function prBody(f: Feature, limits: Limits): string {
   }
 
   sections.push(`---\nFeature \`${f.id}\` · Record: \`docs/features/${f.id}.md\``);
-  return sections.join("\n\n");
+  return redactTokens(sections.join("\n\n"));
 }

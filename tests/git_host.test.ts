@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import {
   FakeGitHost,
@@ -301,6 +303,31 @@ test("test_a_host_that_gives_no_answer_is_a_transient_error", async () => {
   );
 });
 
+test("test_a_redirect_from_the_api_is_not_followed_and_is_no_transient_error", async () => {
+  let seen = 0;
+  const srv = createServer((_req, res) => {
+    seen++;
+    res.writeHead(302, { location: "http://127.0.0.1:1/elsewhere" });
+    res.end();
+  });
+  await new Promise<void>((done) => srv.listen(0, "127.0.0.1", done));
+  const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  try {
+    const host = new GitLabHost(base, "team/api", "glpat-tok", fetch);
+    await assert.rejects(
+      () => host.getPR(1),
+      (e: unknown) =>
+        e instanceof GitHostError &&
+        !(e instanceof HostDown) &&
+        !e.transient &&
+        e.message.includes("answered with a redirect: the project moved, update the repo's remote"),
+    );
+    assert.equal(seen, 1);
+  } finally {
+    srv.close();
+  }
+});
+
 test("test_fake_git_host_finds_an_open_request_by_its_branch", async () => {
   const fake = new FakeGitHost("gitlab");
   const pr = await fake.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
@@ -375,4 +402,289 @@ test("test_a_pr_page_that_is_not_http_is_dropped_to_an_empty_url", async () => {
 test("test_a_github_label_error_does_not_fail_the_creation_of_the_pr", async () => {
   const pr = await withHostileUrl().createPR(SAFE_URL);
   assert.equal(pr.number, 9);
+});
+
+// --- The repo bot's reading and writing ---------------------------------------
+
+/** A host that answers each request with the first route whose pattern its URL matches; every call is kept. */
+function routed(routes: [RegExp, number, unknown][]) {
+  const calls: { url: string; method: string; body?: string }[] = [];
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({
+      url,
+      method: init?.method ?? "GET",
+      body: init?.body ? String(init.body) : undefined,
+    });
+    const hit = routes.find(([re]) => re.test(url));
+    if (!hit) return new Response("no route", { status: 500 });
+    return new Response(JSON.stringify(hit[2]), { status: hit[1] });
+  };
+  return { fetchFn, calls };
+}
+
+const SINCE = "2026-12-04T10:00:00Z";
+const alice = { login: "alice", id: 1 };
+
+test("test_github_comments_reads_issue_comments_review_comments_and_reviews_oldest_first", async () => {
+  const { fetchFn, calls } = routed([
+    [
+      /issues\/comments\?/,
+      200,
+      [
+        {
+          id: 11,
+          html_url: "https://github.com/acme/web/pull/5#issuecomment-11",
+          issue_url: "https://api.github.com/repos/acme/web/issues/5",
+          user: alice,
+          author_association: "OWNER",
+          body: "@luxebots on the PR",
+          created_at: "2026-12-04T10:00:30Z",
+        },
+        {
+          id: 12,
+          html_url: "https://github.com/acme/web/issues/3#issuecomment-12",
+          issue_url: "https://api.github.com/repos/acme/web/issues/3",
+          user: { login: "bob", id: 2 },
+          author_association: "NONE",
+          body: "@luxebots on an issue",
+          created_at: "2026-12-04T10:02:00Z",
+        },
+      ],
+    ],
+    [
+      /pulls\/comments\?/,
+      200,
+      [
+        {
+          id: 21,
+          html_url: "https://github.com/acme/web/pull/5#discussion_r21",
+          pull_request_url: "https://api.github.com/repos/acme/web/pulls/5",
+          user: alice,
+          author_association: "OWNER",
+          body: "a line comment",
+          created_at: "2026-12-04T10:01:00Z",
+        },
+      ],
+    ],
+    [
+      /pulls\/5\/reviews/,
+      200,
+      [
+        {
+          id: 31,
+          html_url: "https://github.com/acme/web/pull/5#pullrequestreview-31",
+          user: alice,
+          author_association: "OWNER",
+          body: null,
+          state: "CHANGES_REQUESTED",
+          submitted_at: "2026-12-04T10:03:00Z",
+        },
+        {
+          id: 32,
+          user: alice,
+          author_association: "OWNER",
+          body: "old",
+          state: "APPROVED",
+          submitted_at: "2026-12-04T09:00:00Z",
+        },
+      ],
+    ],
+  ]);
+  const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
+  const found = await host.comments(SINCE, [5]);
+
+  assert.deepEqual(
+    found.map((c) => [c.id, c.on, c.number, c.review]),
+    [
+      ["ic:11", "pr", 5, null],
+      ["rc:21", "pr", 5, null],
+      ["ic:12", "issue", 3, null],
+      ["rv:31", "pr", 5, "changes_requested"],
+    ],
+  );
+  assert.equal(found[0].author, "alice");
+  assert.equal(found[0].author_id, 1);
+  assert.equal(found[0].association, "OWNER");
+  assert.equal(found[3].body, "");
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      `https://api.github.com/repos/acme/web/issues/comments?since=${encodeURIComponent(SINCE)}&sort=created&direction=asc&per_page=100`,
+      `https://api.github.com/repos/acme/web/pulls/comments?since=${encodeURIComponent(SINCE)}&sort=created&direction=asc&per_page=100`,
+      "https://api.github.com/repos/acme/web/pulls/5/reviews?per_page=100",
+    ],
+  );
+});
+
+const commentBy = (author: string, association: string | null) => ({
+  id: "ic:1",
+  number: 5,
+  on: "issue" as const,
+  author,
+  author_id: 1,
+  association,
+  body: "@luxebots",
+  created_at: SINCE,
+  review: null,
+  url: "",
+});
+
+test("test_github_canWrite_needs_a_member_association_and_a_write_permission", async () => {
+  const perms: Record<string, unknown> = {
+    writer: { permission: "write" },
+    maintainer: { permission: "read", role_name: "maintain" },
+    reader: { permission: "read", role_name: "read" },
+  };
+  const calls: string[] = [];
+  const fetchFn: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    const login = /collaborators\/([^/]+)\/permission/.exec(url)?.[1] ?? "";
+    const body = perms[login];
+    return body
+      ? new Response(JSON.stringify(body), { status: 200 })
+      : new Response("{}", { status: 404 });
+  };
+  const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
+
+  assert.equal(await host.canWrite(commentBy("writer", "COLLABORATOR")), true);
+  assert.equal(await host.canWrite(commentBy("maintainer", "MEMBER")), true);
+  assert.equal(await host.canWrite(commentBy("reader", "COLLABORATOR")), false);
+  assert.equal(await host.canWrite(commentBy("gone", "OWNER")), false); // 404
+  assert.equal(calls.length, 4);
+  assert.equal(await host.canWrite(commentBy("writer", "NONE")), false);
+  assert.equal(await host.canWrite(commentBy("writer", null)), false);
+  assert.equal(calls.length, 4); // the association alone refused those: no call
+  assert.ok(calls[0].endsWith("/repos/acme/web/collaborators/writer/permission"));
+});
+
+test("test_github_canWrite_passes_on_an_error_that_is_not_a_missing_user", async () => {
+  const host = new GitHubHost(
+    "https://github.com",
+    "acme/web",
+    "ghp_tok",
+    async () => new Response("boom", { status: 502 }),
+  );
+  await assert.rejects(host.canWrite(commentBy("writer", "OWNER")), GitHostError);
+});
+
+test("test_github_reads_an_issue_and_replies_on_the_issues_conversation_for_a_pr_too", async () => {
+  const { fetchFn, calls } = routed([
+    [
+      /\/issues\/7$/,
+      200,
+      { title: "Add login", body: null, html_url: "https://github.com/acme/web/issues/7" },
+    ],
+    [/\/issues\/\d+\/comments$/, 201, {}],
+  ]);
+  const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
+
+  assert.deepEqual(await host.issue(7), {
+    title: "Add login",
+    body: "",
+    url: "https://github.com/acme/web/issues/7",
+  });
+  await host.comment(7, "issue", "hello");
+  await host.comment(5, "pr", "on the pr");
+
+  assert.deepEqual(
+    calls.slice(1).map((c) => [c.method, c.url, c.body]),
+    [
+      ["POST", "https://api.github.com/repos/acme/web/issues/7/comments", '{"body":"hello"}'],
+      ["POST", "https://api.github.com/repos/acme/web/issues/5/comments", '{"body":"on the pr"}'],
+    ],
+  );
+});
+
+test("test_gitlab_comments_reads_the_notes_of_issues_and_merge_requests_since_the_day_before", async () => {
+  const note = (id: number, type: string, iid: number, at: string, extra: object = {}) => ({
+    action_name: "commented on",
+    note: {
+      id,
+      body: `@luxebots ${id}`,
+      created_at: at,
+      noteable_type: type,
+      noteable_iid: iid,
+      author: { id: 7, username: "carol" },
+      ...extra,
+    },
+  });
+  const { fetchFn, calls } = routed([
+    [
+      /\/events\?/,
+      200,
+      [
+        note(1, "Issue", 4, "2026-12-04T10:05:00.000Z"),
+        note(2, "MergeRequest", 9, "2026-12-04T10:06:00.000Z"),
+        note(3, "Issue", 4, "2026-12-04T09:00:00.000Z"), // before `since`: the day filter let it through
+        note(4, "Issue", 4, "2026-12-04T10:07:00.000Z", { system: true }),
+        note(5, "Commit", 0, "2026-12-04T10:08:00.000Z"),
+      ],
+    ],
+  ]);
+  const host = new GitLabHost("https://code.corp.local", "team/sub/api", "glpat", fetchFn);
+  const found = await host.comments(SINCE, []);
+
+  assert.deepEqual(
+    found.map((c) => [c.id, c.on, c.number, c.author, c.author_id, c.association, c.review]),
+    [
+      ["note:1", "issue", 4, "carol", 7, null, null],
+      ["note:2", "pr", 9, "carol", 7, null, null],
+    ],
+  );
+  assert.equal(found[1].url, "https://code.corp.local/team/sub/api/-/merge_requests/9#note_2");
+  assert.equal(
+    calls[0].url,
+    "https://code.corp.local/api/v4/projects/team%2Fsub%2Fapi/events?action=commented&after=2026-12-03&sort=asc&per_page=100",
+  );
+});
+
+test("test_gitlab_canWrite_needs_developer_access_and_a_missing_member_is_no_writer", async () => {
+  const levels: Record<string, number> = { "7": 30, "8": 20 };
+  const fetchFn: typeof fetch = async (input) => {
+    const id = /members\/all\/(\d+)$/.exec(String(input))?.[1] ?? "";
+    return id in levels
+      ? new Response(JSON.stringify({ access_level: levels[id] }), { status: 200 })
+      : new Response("{}", { status: 404 });
+  };
+  const host = new GitLabHost("https://code.corp.local", "team/api", "glpat", fetchFn);
+  const by = (author_id: number | null) => ({ ...commentBy("carol", null), author_id });
+
+  assert.equal(await host.canWrite(by(7)), true);
+  assert.equal(await host.canWrite(by(8)), false);
+  assert.equal(await host.canWrite(by(9)), false);
+  assert.equal(await host.canWrite(by(null)), false);
+});
+
+test("test_gitlab_reads_an_issue_description_and_posts_notes_on_issues_and_merge_requests", async () => {
+  const { fetchFn, calls } = routed([
+    [
+      /\/issues\/4$/,
+      200,
+      {
+        title: "Fix it",
+        description: "Details",
+        web_url: "https://code.corp.local/team/api/-/issues/4",
+      },
+    ],
+    [/\/notes$/, 201, {}],
+  ]);
+  const host = new GitLabHost("https://code.corp.local", "team/api", "glpat", fetchFn);
+
+  assert.deepEqual(await host.issue(4), {
+    title: "Fix it",
+    body: "Details",
+    url: "https://code.corp.local/team/api/-/issues/4",
+  });
+  await host.comment(4, "issue", "on the issue");
+  await host.comment(9, "pr", "on the mr");
+
+  assert.deepEqual(
+    calls.slice(1).map((c) => [c.method, c.url]),
+    [
+      ["POST", "https://code.corp.local/api/v4/projects/team%2Fapi/issues/4/notes"],
+      ["POST", "https://code.corp.local/api/v4/projects/team%2Fapi/merge_requests/9/notes"],
+    ],
+  );
 });

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { BrainError, FakeBrain, Unsupported } from "../src/brains/brain.ts";
-import { CodexBrain, isCodex, WithCodex } from "../src/brains/codex.ts";
+import { BrainError, ByModel, FakeBrain, Unsupported } from "../src/brains/brain.ts";
+import { CodexBrain, codexRoute, isCodex } from "../src/brains/codex.ts";
+import { geminiRoute } from "../src/brains/gemini.ts";
 import {
   asEffort,
   type BrainRequest,
@@ -310,16 +311,19 @@ test("test_missing_binary", async () => {
   );
 });
 
-test("test_with_codex_routes_and_keeps_sessions_apart", async () => {
+test("test_by_model_routes_each_provider_and_keeps_its_sessions_apart", async () => {
   const dir = tmpDir();
   const ok = newBrainResult({ session_id: "s", text: "" });
   const main = new FakeBrain(ok, ok, ok);
   const cx = new FakeBrain(ok, ok);
-  const brain = new WithCodex(main, cx);
+  const gm = new FakeBrain(ok, ok);
+  const brain = new ByModel(main, [codexRoute(cx), geminiRoute(gm)]);
   await brain.run(req(dir, { model: "opus", session_id: "codex:T1" }));
   await brain.run(req(dir, { model: "opus", session_id: "claude-1" }));
   await brain.run(req(dir, { model: "codex", session_id: "claude-1" }));
   await brain.run(req(dir, { model: "codex:m", session_id: "codex:T1" }));
+  await brain.run(req(dir, { model: "gemini", session_id: "codex:T1" }));
+  await brain.run(req(dir, { model: "gemini:gemini-4-neon", session_id: "gemini:G1" }));
   assert.deepEqual(
     main.requests.slice(0, 2).map((r) => r.session_id),
     [null, "claude-1"],
@@ -328,9 +332,13 @@ test("test_with_codex_routes_and_keeps_sessions_apart", async () => {
     cx.requests.map((r) => r.session_id),
     [null, "codex:T1"],
   );
+  assert.deepEqual(
+    gm.requests.map((r) => r.session_id),
+    [null, "gemini:G1"],
+  );
   await assert.rejects(
-    () => new WithCodex(main, null).run(req(dir)),
-    (e) => e instanceof Unsupported && /not available/.test(e.message),
+    () => new ByModel(main, [codexRoute(null)]).run(req(dir, { model: "codex" })),
+    (e) => e instanceof Unsupported && e.message === "Codex is not available on this server",
   );
 });
 
@@ -472,7 +480,7 @@ test("test_an_unservable_request_is_not_a_retryable_brain_error", async () => {
   const attempts = [
     new CodexBrain([""]).run(request),
     new CodexBrain([process.execPath]).run({ ...request, tools: ["Edit"] }),
-    new WithCodex(new FakeBrain(), null).run({ ...request, model: "codex" }),
+    new ByModel(new FakeBrain(), [codexRoute(null)]).run({ ...request, model: "codex" }),
   ];
   for (const attempt of attempts) {
     await assert.rejects(attempt, (e) => e instanceof Unsupported && !(e instanceof BrainError));
