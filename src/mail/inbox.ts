@@ -23,17 +23,18 @@
  * the skip list is never stored nor shown to the model; a mail is forgotten `keep_days` after it
  * was fetched.
  *
- * <home>/inbox.json      `mailboxes` (Microsoft app ids, Google client id and secret, owners),
- *                        on/off, `interval_s`, `digest_at`, `skip`, `keep_days`, `mcp`, `slack`
+ * <home>/inbox.json      `mailboxes` (Microsoft app ids, Google client id, owners),
+ *                        on/off, `interval_s`, `digest_at`, `skip`, `keep_days`, `mcp` (its url or command)
  *                        (edit to tune); the single-mailbox shape (`source`, `client_id`, ...) is
  *                        read as `mailboxes` and written back
  * <home>/inbox.db        mails (each with its mailbox), summaries, each mailbox's cursor, the
  *                        last digest
- * <home>/outlook.token   Microsoft token cache, sealed for this Windows user (DPAPI)
- * <home>/gmail.token     Google token cache, sealed the same way
+ * <home>/secrets.json    what the inbox keeps secret, in the home's `Secrets`: `outlook.oauth` and
+ *                        `gmail.oauth` (the token caches), `google.client_secret`,
+ *                        `inbox.slack_webhook`, `inbox.mcp_headers` and `inbox.mcp_env`
  * <home>/inbox-mock/     the mock mailbox
  */
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { loadPersona, PERSONAS, personaPrompt } from "../agents/agents.ts";
@@ -46,6 +47,7 @@ import {
   newBrainRequest,
   newHarnessTool,
 } from "../core/domain.ts";
+import { Secrets } from "../core/secrets.ts";
 import type { InboxStatus, MailboxKind } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import { Lock } from "../std/aio.ts";
@@ -72,6 +74,10 @@ import {
   OutlookSource,
   utc,
 } from "./source.ts";
+
+/** the store's names of the Slack webhook of the digest and of the Google client secret */
+const SLACK = "inbox.slack_webhook";
+const CLIENT_SECRET = "google.client_secret";
 
 export const INBOX_CHAT = "web:inbox"; // the lobby chat its notes and digests go to
 export const DESK = "inbox"; // the inbox's agent, and the department the router sends mail questions to
@@ -304,11 +310,6 @@ interface Config {
    * started on this machine. {} = none: it reads what the fetch reads and stored.
    */
   mcp: McpServer;
-  /**
-   * A Slack incoming webhook the daily digest also goes to ("" = none). Mail summaries: a
-   * channel only the owner reads.
-   */
-  slack: string;
 }
 
 function newConfig(init: Partial<Config> = {}): Config {
@@ -320,7 +321,6 @@ function newConfig(init: Partial<Config> = {}): Config {
     skip: [],
     keep_days: 30,
     mcp: {},
-    slack: "",
     ...init,
   };
 }
@@ -335,10 +335,9 @@ interface Legacy {
 
 /**
  * inbox.json as it is now, or in luxebots's older one-mailbox shape (before Gmail, 2026-11-24):
- * the old keys become `mailboxes`. `old`: the file has to be written back;
- * `outlook`: its mailbox was Outlook, so its token file is Outlook's.
+ * the old keys become `mailboxes`. `old`: the file has to be written back.
  */
-function readConfig(file: string): { config: Config; old: boolean; outlook: boolean } {
+function readConfig(file: string): { config: Config; old: boolean } {
   const saved = readJson<Partial<Config> & Legacy>(file, {});
   const { source, client_id, tenant_id, owner, ...rest } = saved;
   const old = ["source", "client_id", "tenant_id", "owner"].some((k) => k in saved);
@@ -353,15 +352,13 @@ function readConfig(file: string): { config: Config; old: boolean; outlook: bool
     const given = named[kind];
     if (given) {
       config.mailboxes[kind] = {
-        client_id: "",
-        tenant_id: "",
-        client_secret: "",
-        owner: "",
-        ...given,
+        client_id: given.client_id ?? "",
+        tenant_id: given.tenant_id ?? "",
+        owner: given.owner ?? "",
       };
     }
   }
-  return { config, old, outlook: source === "graph" && rest.mailboxes === undefined };
+  return { config, old };
 }
 
 /** One mail of the model's answer to `SCHEMA`. */
@@ -469,6 +466,7 @@ function sinceDigest(store: Store): [head: string, rows: MailRow[]] {
 /** What the `Desk` shares with the `Inbox` that builds it: the live config and the stored mail. */
 interface DeskParts {
   config: Config;
+  secrets: Secrets;
   mailboxes: Mailboxes;
   store: Store;
   notify: (text: string) => void;
@@ -659,8 +657,17 @@ export class Desk {
    * does not answer: said once, and the caller reads what the fetch has.
    */
   private async server<T>(read: (s: OutlookSource) => Promise<T>): Promise<T | null> {
-    const mcp = this.parts.config.mcp;
-    if (Object.keys(mcp).length === 0) return null;
+    const { secrets } = this.parts;
+    const header = secrets.get("inbox.mcp_headers");
+    const env = secrets.get("inbox.mcp_env");
+    const named = this.parts.config.mcp;
+    if (Object.keys(named).length === 0) return null;
+    // the server's headers and environment are secrets: read from the store at each call
+    const mcp: McpServer = {
+      ...named,
+      ...(header !== null ? { headers: JSON.parse(header) as Record<string, string> } : {}),
+      ...(env !== null ? { env: JSON.parse(env) as Record<string, string> } : {}),
+    };
     let got: T;
     try {
       got = await read(new OutlookSource(graphThroughMcp(mcp)));
@@ -689,8 +696,10 @@ interface InboxOptions {
   now?: () => Date;
   /** sends to Slack (tests replace it) */
   post?: slack.Post;
-  /** builds the owner's sign-in to a mailbox over its token file (tests replace it: no browser) */
+  /** builds the owner's sign-in to a mailbox over the store (tests replace it: no browser) */
   signIn?: SignIn;
+  /** where the inbox's secrets are kept; default: the store of `root` */
+  secrets?: Secrets;
 }
 
 /** A mailbox's source failed: what its fetch says, as opposed to the inbox's own store or model failing. */
@@ -711,6 +720,7 @@ export class Inbox {
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
   private readonly post: slack.Post;
+  private readonly secrets: Secrets;
   private readonly store: Store;
   private readonly file: string;
   private readonly busy = new Lock(); // the scheduled fetch, /inbox and a mailbox change never overlap
@@ -727,19 +737,17 @@ export class Inbox {
     this.notify = notify;
     this.now = opts.now ?? (() => new Date());
     this.post = opts.post ?? slack.post;
+    this.secrets = opts.secrets ?? Secrets.in(root);
     this.store = new Store(path.join(root, "inbox.db"));
     this.file = path.join(root, "inbox.json");
-    const { config, old, outlook } = readConfig(this.file);
+    const { config, old } = readConfig(this.file);
     this.config = config;
-    if (old) {
-      const [was, now] = [path.join(root, "inbox.token"), path.join(root, "outlook.token")];
-      if (outlook && existsSync(was) && !existsSync(now)) renameSync(was, now);
-      this.save();
-    }
-    this.mailboxes = new Mailboxes(config.mailboxes, root, opts.sources, opts.signIn);
+    if (old) this.save();
+    this.mailboxes = new Mailboxes(config.mailboxes, root, this.secrets, opts.sources, opts.signIn);
     this.store.adopt(this.mailboxes.kinds());
     this.desk = new Desk({
       config: this.config,
+      secrets: this.secrets,
       mailboxes: this.mailboxes,
       store: this.store,
       notify,
@@ -756,7 +764,7 @@ export class Inbox {
     });
   }
 
-  /** What the settings sheet shows: no client id or secret, no Slack webhook URL, no MCP URL or headers. */
+  /** What the settings sheet shows: no client id, no Slack webhook URL, no MCP URL or headers. */
   status(): InboxStatus {
     const c = this.config;
     return {
@@ -770,7 +778,7 @@ export class Inbox {
       interval_s: c.interval_s,
       keep_days: c.keep_days,
       skip: [...c.skip],
-      slack: Boolean(c.slack),
+      slack: this.secrets.get(SLACK) !== null,
       cost_usd: this.spent(),
     };
   }
@@ -950,8 +958,9 @@ export class Inbox {
 
   /** The digest in Slack too, when inbox.json names a webhook. A failure is a note. */
   private async slackNote(text: string): Promise<void> {
-    if (this.config.slack) {
-      await slack.deliver(this.post, this.config.slack, text, (why) =>
+    const hook = this.secrets.get(SLACK);
+    if (hook !== null) {
+      await slack.deliver(this.post, hook, text, (why) =>
         this.notify(`inbox: the digest did not reach Slack: ${why}`),
       );
     }
@@ -993,6 +1002,7 @@ export class Inbox {
         this.errors.delete(k);
         this.store.clearBox(k);
       }
+      if (gone.includes("gmail")) this.secrets.drop(CLIENT_SECRET); // not the next Gmail mailbox's
       this.save();
     });
   }
@@ -1007,12 +1017,7 @@ export class Inbox {
       }
       case "mock": {
         if (rest.length > 0) return USAGE;
-        await this.change("mock", {
-          client_id: "",
-          tenant_id: "",
-          client_secret: "",
-          owner: MOCK_OWNER,
-        });
+        await this.change("mock", { client_id: "", tenant_id: "", owner: MOCK_OWNER });
         const mock = new MockSource(path.join(this.root, "inbox-mock"));
         mock.seed(this.now());
         return (
@@ -1022,21 +1027,12 @@ export class Inbox {
       }
       case "outlook":
         if (rest.length !== 2) return USAGE;
-        await this.change("outlook", {
-          client_id: rest[0],
-          tenant_id: rest[1],
-          client_secret: "",
-          owner: "",
-        });
+        await this.change("outlook", { client_id: rest[0], tenant_id: rest[1], owner: "" });
         return "inbox: Microsoft app saved. Now /inbox login outlook (opens your browser).";
       case "gmail":
         if (rest.length !== 2) return USAGE;
-        await this.change("gmail", {
-          client_id: rest[0],
-          tenant_id: "",
-          client_secret: rest[1],
-          owner: "",
-        });
+        await this.change("gmail", { client_id: rest[0], tenant_id: "", owner: "" });
+        this.secrets.set(CLIENT_SECRET, rest[1]);
         return "inbox: Google client saved. Now /inbox login gmail (opens your browser).";
       case "login":
         return this.login(rest);
@@ -1104,21 +1100,21 @@ export class Inbox {
   private async slackCommand(rest: string[]): Promise<string> {
     const when = `daily digest (${this.config.digest_at})`;
     if (rest.length === 0) {
-      const where = this.config.slack ? "a Slack channel too" : "the Inbox chat only";
+      const where =
+        this.secrets.get(SLACK) !== null ? "a Slack channel too" : "the Inbox chat only";
       return `inbox: the ${when} goes to ${where}`;
     }
     if (rest.length > 1) return USAGE;
     if (rest[0] === "off") {
-      this.config.slack = "";
-      this.save();
+      this.secrets.drop(SLACK);
       return "inbox: the daily digest goes to the Inbox chat only";
     }
-    this.config.slack = await slack.connect(
+    const url = await slack.connect(
       this.post,
       rest[0],
       `luxebots: the inbox's ${when} comes here.`,
     );
-    this.save();
+    this.secrets.set(SLACK, url, { verified: true });
     return `inbox: the ${when} also goes to that Slack channel; a test message is there now`;
   }
 }

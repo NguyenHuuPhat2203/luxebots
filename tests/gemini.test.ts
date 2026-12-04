@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Unsupported } from "../src/brains/brain.ts";
-import { GeminiBrain, GeminiKey } from "../src/brains/gemini.ts";
+import { GeminiBrain } from "../src/brains/gemini.ts";
 import {
   type BrainRequest,
   newBrainRequest,
   newHarnessTool,
   type TraceEvent,
 } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { tmpDir } from "./support/helpers.ts";
-import { SEALER } from "./support/sealer.ts";
 
 const KEY = "AIza-test-key-0001";
 
@@ -43,9 +43,7 @@ const answer = (parts: Json[], tokens = { prompt: 1000, out: 200 }): Json => ({
 /** A home with a key, and a repo with a file, a dependency and git's folder. */
 function setup() {
   const home = tmpDir();
-  // the key as `SEALER` seals it: never the key itself
-  const sealed = Buffer.from(Buffer.from(KEY).map((x) => x ^ 0x5a));
-  writeFileSync(path.join(home, "gemini_api_key"), sealed.toString("base64"));
+  Secrets.in(home).set("gemini.api_key", KEY, { verified: true });
   const repo = tmpDir();
   writeFileSync(path.join(repo, "app.ts"), "export const answer = 42;\n// TODO: check the bell\n");
   mkdirSync(path.join(repo, "node_modules", "dep"), { recursive: true });
@@ -75,7 +73,7 @@ test("test_a_review_reads_with_its_own_tools_gives_back_thought_signatures_and_r
     answer([{ text: '{"findings":[],"summary":"fine"}' }], { prompt: 3000, out: 400 }),
   );
   const events: TraceEvent[] = [];
-  const brain = new GeminiBrain(home, api.fetchFn, SEALER);
+  const brain = new GeminiBrain(home, api.fetchFn);
   const schema = { type: "object", properties: { summary: { type: "string" } } };
   const r = await brain.run(req(repo, { output_schema: schema, effort: "high" }), (e) => {
     events.push(e);
@@ -118,7 +116,7 @@ test("test_a_review_reads_with_its_own_tools_gives_back_thought_signatures_and_r
 test("test_a_resumed_conversation_sends_the_turns_before_it", async () => {
   const { home, repo } = setup();
   const api = fakeApi(answer([{ text: "first answer" }]), answer([{ text: "second answer" }]));
-  const brain = new GeminiBrain(home, api.fetchFn, SEALER);
+  const brain = new GeminiBrain(home, api.fetchFn);
   const one = await brain.run(req(repo, { tools: [] }));
   const two = await brain.run(
     req(repo, { tools: [], session_id: one.session_id, instruction: "and now?" }),
@@ -143,7 +141,7 @@ test("test_its_reads_stay_inside_the_repo_and_skip_git_and_dependencies", async 
     call("Glob", { pattern: "**/*.ts" }),
     answer([{ text: "done" }]),
   );
-  await new GeminiBrain(home, api.fetchFn, SEALER).run(req(repo));
+  await new GeminiBrain(home, api.fetchFn).run(req(repo));
   const said = (i: number) =>
     JSON.stringify(
       ((api.bodies[i] as { contents: Json[] }).contents.at(-1) as { parts: Json[] }).parts[0],
@@ -179,9 +177,7 @@ test("test_a_lent_tool_runs_and_one_that_writes_or_runs_a_command_is_not_offered
     answer([{ functionCall: { name: "browser_shot", args: { name: "bell-open" } } }]),
     answer([{ text: "seen" }]),
   );
-  await new GeminiBrain(home, api.fetchFn, SEALER).run(
-    req(repo, { tools: [], functions: [shot, edit] }),
-  );
+  await new GeminiBrain(home, api.fetchFn).run(req(repo, { tools: [], functions: [shot, edit] }));
   const declared = (
     api.bodies[0] as { tools: { functionDeclarations: { name: string }[] }[] }
   ).tools[0].functionDeclarations.map((d) => d.name);
@@ -191,55 +187,42 @@ test("test_a_lent_tool_runs_and_one_that_writes_or_runs_a_command_is_not_offered
 
 test("test_a_run_without_a_key_or_with_a_tool_that_writes_is_unsupported_and_an_http_error_is_an_error_result", async () => {
   const { home, repo } = setup();
-  const keyless = new GeminiBrain(tmpDir(), fakeApi().fetchFn, SEALER);
+  const keyless = new GeminiBrain(tmpDir(), fakeApi().fetchFn);
   await assert.rejects(
     () => keyless.run(req(repo)),
     (e) => e instanceof Unsupported && /no API key/.test(e.message),
   );
-  const brain = new GeminiBrain(home, fakeApi().fetchFn, SEALER);
+  const brain = new GeminiBrain(home, fakeApi().fetchFn);
   await assert.rejects(
     () => brain.run(req(repo, { tools: ["Read", "Edit", "Bash"] })),
     (e) => e instanceof Unsupported && /needs Bash, Edit/.test(e.message),
   );
-  const failing = new GeminiBrain(
-    home,
-    fakeApi({ status: 429, text: `quota for ${KEY}` }).fetchFn,
-    SEALER,
-  );
+  const failing = new GeminiBrain(home, fakeApi({ status: 429, text: `quota for ${KEY}` }).fetchFn);
   const r = await failing.run(req(repo));
   assert.equal(r.is_error, true);
   assert.match(r.error ?? "", /^gemini HTTP 429: quota for \[key\]$/);
   assert.ok(!existsSync(path.join(home, "gemini", `${r.session_id.slice("gemini:".length)}.json`)));
 });
 
-test("test_a_key_is_kept_sealed_only_once_google_takes_it_and_one_that_cannot_be_unsealed_is_none", async () => {
-  const file = path.join(tmpDir(), "gemini_api_key");
-  const key = new GeminiKey(file, SEALER);
-  const refused = (async () => new Response("", { status: 400 })) as typeof fetch;
-  await assert.rejects(() => key.set("AIza-bad", refused), /Google rejected the key \(HTTP 400\)/);
-  assert.equal(key.kept(), false);
-  const taken = (async () => Response.json({ models: [] })) as typeof fetch;
-  await key.set(" AIza-good ", taken);
-  assert.ok(!readFileSync(file, "utf-8").includes("AIza"));
-  assert.equal(await new GeminiKey(file, SEALER).get(), "AIza-good"); // a later start reads it back
-  const foreign = { ...SEALER, unseal: async () => Promise.reject(new Error("another user")) };
-  assert.equal(await new GeminiKey(file, foreign).get(), null);
-  assert.equal(key.drop(), true);
-  assert.equal(await key.get(), null);
-});
+test("test_the_key_is_read_from_the_store_at_each_run_so_a_change_needs_no_restart", async () => {
+  const { home, repo } = setup();
+  Secrets.in(home).drop("gemini.api_key");
+  const seen: (string | undefined)[] = [];
+  const fetchFn = (async (_url: string | URL, init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    seen.push(headers["x-goog-api-key"]);
+    return Response.json(answer([{ text: "ok" }]));
+  }) as typeof fetch;
+  const brain = new GeminiBrain(home, fetchFn);
+  await assert.rejects(() => brain.run(req(repo)), Unsupported);
 
-test("test_a_key_in_the_home_env_file_is_used_when_none_is_sealed_and_a_sealed_one_wins", async () => {
-  const dir = tmpDir();
-  const env = path.join(dir, ".env");
-  const key = new GeminiKey(path.join(dir, "gemini_api_key"), SEALER, env);
-  assert.equal(key.source(), null);
-  writeFileSync(env, '# mine\nOTHER=x\nGEMINI_API_KEY="AIza-from-env"\n');
-  assert.equal(key.source(), "env");
-  assert.equal(await key.get(), "AIza-from-env");
-  assert.equal(process.env.GEMINI_API_KEY, undefined); // never loaded into what agents inherit
-  await key.set("AIza-sealed", (async () => Response.json({})) as typeof fetch);
-  assert.equal(key.source(), "sealed");
-  assert.equal(await key.get(), "AIza-sealed");
-  key.drop();
-  assert.equal(await key.get(), "AIza-from-env");
+  // `luxebots secret set`, another process: the next run uses it
+  Secrets.in(home).set("gemini.api_key", "AIza-one");
+  await brain.run(req(repo));
+  Secrets.in(home).set("gemini.api_key", "AIza-two");
+  await brain.run(req(repo));
+  assert.deepEqual(seen, ["AIza-one", "AIza-two"]);
+
+  Secrets.in(home).drop("gemini.api_key");
+  await assert.rejects(() => brain.run(req(repo)), /no API key/);
 });

@@ -1,15 +1,14 @@
 /**
  * The owner's sign-in to a mail provider, as far as it is the same for every provider:
- * authorization code with PKCE in the system browser, tokens kept sealed by DPAPI, refreshed
+ * authorization code with PKCE in the system browser, tokens kept in the home's `Secrets`, refreshed
  * when they run short. A provider (`GraphAuth`, `GoogleAuth`) says where, with what, and who.
  */
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Secrets } from "../core/secrets.ts";
 import { errorText, OSError } from "../std/compat.ts";
-import { seal, unseal } from "../std/seal.ts";
 
 /** The system browser, as Python's `webbrowser.open` does it. */
 async function openBrowser(url: string): Promise<void> {
@@ -77,24 +76,30 @@ export async function bearerGet(
   }
 }
 
+/**
+ * A provider's sign-in. The token cache (access and refresh token) is one secret of the home's
+ * `Secrets` (`name`: `outlook.oauth`, `gmail.oauth`; its value is the cache as JSON), read at each
+ * use and written by each refresh, so a change of it needs no restart.
+ */
 export abstract class OAuth {
-  private readonly file: string;
+  protected readonly secrets: Secrets;
+  private readonly name: string;
   private readonly http: typeof fetch;
   private readonly open: (url: string) => Promise<void>;
   /** how long `login` waits for the owner in the browser */
   private readonly waitMs: number;
-  private cache: TokenCache | null = null;
-  private loaded: Promise<void> | null = null;
   private retired = false;
 
   /** `http` and `open` (the browser) are replaced in tests, and so is how long `login` waits. */
   constructor(
-    file: string,
+    secrets: Secrets,
+    name: string,
     http: typeof fetch = fetch,
     open: (url: string) => Promise<void> = openBrowser,
     waitMs = 300_000,
   ) {
-    this.file = file;
+    this.secrets = secrets;
+    this.name = name;
     this.http = http;
     this.open = open;
     this.waitMs = waitMs;
@@ -129,15 +134,10 @@ export abstract class OAuth {
     );
   }
 
-  private load(): Promise<void> {
-    this.loaded ??= (async () => {
-      if (existsSync(this.file)) {
-        this.cache = JSON.parse(
-          (await unseal(readFileSync(this.file))).toString("utf-8"),
-        ) as TokenCache;
-      }
-    })();
-    return this.loaded;
+  /** The cache in the store; null: not signed in. */
+  private cache(): TokenCache | null {
+    const kept = this.secrets.get(this.name);
+    return kept === null ? null : (JSON.parse(kept) as TokenCache);
   }
 
   private async form(body: Record<string, string>): Promise<TokenReply> {
@@ -160,31 +160,28 @@ export abstract class OAuth {
   }
 
   /**
-   * Remembers a token reply and writes the cache (unless retired); the access token it
-   * carries.
+   * Writes a token reply as the cache (unless retired); the access token it carries.
    */
-  private async keep(result: TokenReply, username = ""): Promise<string> {
+  private keep(result: TokenReply, username = ""): string {
     if (!result.access_token) this.signedOut(result.error_description || result.error);
-    this.cache = {
+    const was = this.cache();
+    const cache: TokenCache = {
       access_token: result.access_token,
-      refresh_token: result.refresh_token ?? this.cache?.refresh_token ?? "",
+      refresh_token: result.refresh_token ?? was?.refresh_token ?? "",
       expires_at: Date.now() / 1000 + Number(result.expires_in ?? 3600),
-      username: username || this.cache?.username || "",
+      username: username || was?.username || "",
     };
-    const sealed = await seal(Buffer.from(JSON.stringify(this.cache), "utf-8"));
-    if (!this.retired) {
-      writeFileSync(this.file, sealed, { mode: 0o600 });
-    }
+    if (!this.retired) this.secrets.set(this.name, JSON.stringify(cache), { verified: true });
     return result.access_token;
   }
 
   /**
-   * Another mailbox takes the file over: removes what is cached in it, and writes nothing
+   * Another mailbox takes the secret over: removes what is cached in it, and writes nothing
    * more (a sign-in or refresh still in flight ends without touching it).
    */
   retire(): void {
     this.retired = true;
-    rmSync(this.file, { force: true });
+    this.secrets.drop(this.name);
   }
 
   /**
@@ -192,7 +189,6 @@ export abstract class OAuth {
    * signed in ("" when the token did not say).
    */
   async login(signal?: AbortSignal): Promise<string> {
-    await this.load();
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     const state = randomBytes(16).toString("base64url");
@@ -239,7 +235,7 @@ export abstract class OAuth {
       });
       if (result.access_token) this.accept(result);
       const name = this.who(result);
-      await this.keep(result, name);
+      this.keep(result, name);
       return name;
     } finally {
       clearTimeout(timer);
@@ -255,16 +251,15 @@ export abstract class OAuth {
   }
 
   async token(): Promise<string> {
-    await this.load();
     this.live();
-    const c = this.cache;
+    const c = this.cache();
     if (c && c.expires_at - 60 > Date.now() / 1000) return c.access_token;
     if (!c?.refresh_token) this.signedOut();
     const result = await this.form({
       grant_type: "refresh_token",
       refresh_token: c.refresh_token,
     });
-    const access = await this.keep(result);
+    const access = this.keep(result);
     this.live();
     return access;
   }

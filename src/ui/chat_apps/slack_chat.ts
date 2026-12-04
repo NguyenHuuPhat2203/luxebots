@@ -17,6 +17,7 @@
  */
 
 import { asImageType, type Image } from "../../core/domain.ts";
+import { Secrets } from "../../core/secrets.ts";
 import { LIMIT, Socket, Web } from "../../integrations/slack_bot.ts";
 import { sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json, OSError } from "../../std/compat.ts";
@@ -52,6 +53,8 @@ interface Parts {
   socket?: (token: string, onEvent: (type: string, payload: Json) => Json | undefined) => SocketApi;
   /** Milliseconds, for the edit rate; tests move it. */
   clock?: () => number;
+  /** where the tokens are kept; default: the store of the home the bridge is built over */
+  secrets?: Secrets;
 }
 
 // What is read of Slack's payloads. Aliases, not interfaces: `Json` payloads cast to them.
@@ -129,6 +132,11 @@ export class SlackChat extends ChatBridge<string> {
   private readonly clock: () => number;
   protected override readonly tokenWords = 2;
 
+  protected override tokenValues(token: string): Record<string, string> {
+    const tokens = pair(token);
+    return tokens ? { "slack.app_token": tokens.app, "slack.bot_token": tokens.bot } : {};
+  }
+
   protected readonly noBot =
     "Slack: no bot yet. Make a Slack app from docs/slack-app-manifest.json (api.slack.com/apps," +
     " Create New App, From a manifest), install it to your workspace and make an app-level token" +
@@ -161,11 +169,14 @@ export class SlackChat extends ChatBridge<string> {
   private tail: Promise<void> = Promise.resolve(); // messages and commands run one at a time, in order
 
   constructor(root: string, hub: Hub, parts: Parts = {}) {
-    super(root, hub, "slack");
+    super(root, hub, "slack", parts.secrets ?? Secrets.in(root), [
+      "slack.app_token",
+      "slack.bot_token",
+    ]);
     this.makeWeb = parts.web ?? ((t) => new Web(t));
     this.makeSocket = parts.socket ?? ((t, on) => new Socket(t, on));
     this.clock = parts.clock ?? (() => performance.now());
-    this.token = this.file.token;
+    this.token = this.start();
     const tokens = pair(this.token);
     this.web = tokens ? this.makeWeb(tokens.bot) : null;
   }

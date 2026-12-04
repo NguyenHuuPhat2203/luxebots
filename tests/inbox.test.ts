@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { BrainError, FakeBrain } from "../src/brains/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import type { MailboxKind } from "../src/core/wire.ts";
 import { GraphAuth } from "../src/mail/graph.ts";
 import { Inbox } from "../src/mail/inbox.ts";
@@ -18,8 +19,8 @@ import {
   MockSource,
   OutlookSource,
 } from "../src/mail/source.ts";
-import { type Json, OSError, readJson, ValueError } from "../src/std/compat.ts";
-import { Box, homeWith, tmpDir } from "./support/helpers.ts";
+import { OSError, ValueError } from "../src/std/compat.ts";
+import { Box, homeWith, tmpDir, tmpSecrets } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({
@@ -153,13 +154,12 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   const brain = new FakeBrain(summed(["Office closed", false, ""]));
   const root = homeWith(["mock"]);
   const file = path.join(root, "inbox.json");
-  const open = (): Inbox =>
-    new Inbox(root, brain, (t) => notes.push(t), {
-      sources: { mock: box },
-      now: () => clock,
-      post,
-    });
-  let inbox = open();
+  const secrets = Secrets.in(root);
+  const inbox = new Inbox(root, brain, (t) => notes.push(t), {
+    sources: { mock: box },
+    now: () => clock,
+    post,
+  });
 
   await assert.rejects(inbox.command("slack https://example.com/hook"), (e) => {
     assert.ok(e instanceof ValueError);
@@ -167,7 +167,8 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
     return true;
   });
   assert.ok((await inbox.command(`slack ${live}`)).includes("a test message is there now"));
-  assert.equal(readJson<Json>(file, {}).slack, live); // saved to inbox.json
+  assert.equal(secrets.get("inbox.slack_webhook"), live); // kept in the store, not in inbox.json
+  assert.ok(!readFileSync(file, "utf-8").includes("hooks.slack.com"));
   assert.deepEqual(posted, [[live, "luxebots: the inbox's daily digest (09:00) comes here."]]);
   await inbox.tick(); // 08:00: a note in the Inbox chat only
   clock = new Date(2026, 10, 16, 9, 1);
@@ -175,9 +176,8 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   await inbox.tick();
   assert.ok((notes.at(-1) as string).startsWith("daily digest · "));
   assert.deepEqual(posted.slice(1), [[live, notes.at(-1) as string]]);
-  // the channel was deleted since: inbox.json names it, and the inbox is opened again
-  writeFileSync(file, JSON.stringify({ ...readJson<Json>(file, {}), slack: gone }));
-  inbox = open();
+  // the channel was deleted since: the store names the other one (`luxebots secret set`), no restart
+  Secrets.in(root).set("inbox.slack_webhook", gone);
   clock = new Date(2026, 10, 17, 8, 0);
   box.inbox = [OFFER];
   brain.queue(summed(["Minh offers 3% off", true, ""]));
@@ -190,7 +190,7 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
     "inbox: the digest did not reach Slack: Slack answered 404 no_service",
   );
   assert.equal(notes.filter((n) => n.startsWith("daily digest")).length, 2); // no twin after a failure
-  assert.equal(readJson<Json>(file, {}).slack, gone); // a failed post leaves the saved webhook alone
+  assert.equal(Secrets.in(root).get("inbox.slack_webhook"), gone); // a failed post leaves the saved webhook alone
 });
 
 test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
@@ -316,7 +316,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   );
   const home = path.join(tmp, "home");
   mkdirSync(home);
-  const outlook = { client_id: "c", tenant_id: "t", client_secret: "", owner: MOCK_OWNER };
+  const outlook = { client_id: "c", tenant_id: "t", owner: MOCK_OWNER };
   writeFileSync(path.join(home, "inbox.json"), JSON.stringify({ mailboxes: { outlook } }), "utf-8");
   const folder = path.join(home, "inbox-mock");
   const open = () =>
@@ -465,8 +465,8 @@ test("test_graph_source_reads_the_meetings_of_a_day", async () => {
   );
 });
 
-test("test_graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refreshes_it", async () => {
-  const file = path.join(tmpDir(), "inbox.token");
+test("test_graph_auth_signs_in_in_the_browser_with_pkce_keeps_the_token_in_the_store_and_refreshes_it", async () => {
+  const secrets = tmpSecrets();
   const claims = Buffer.from(JSON.stringify({ preferred_username: "me@x" })).toString("base64url");
   const sent: [string, string][] = [];
   const answers = [
@@ -486,7 +486,7 @@ test("test_graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refr
       fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {});
     }, 10);
   };
-  const auth = new GraphAuth(file, "client-1", "tenant-1", http, open);
+  const auth = new GraphAuth(secrets, "client-1", "tenant-1", http, open);
   assert.equal(await auth.login(), "me@x");
   const q = new URL(opened).searchParams;
   assert.ok(opened.startsWith("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/authorize?"));
@@ -503,10 +503,9 @@ test("test_graph_auth_signs_in_in_the_browser_with_pkce_seals_the_token_and_refr
   const verifier = body.get("code_verifier") as string;
   assert.equal(createHash("sha256").update(verifier).digest("base64url"), q.get("code_challenge"));
   assert.equal(body.get("scope"), "openid profile offline_access Mail.Read");
-  assert.ok(existsSync(file));
-  assert.ok(!readFileSync(file).toString("latin1").includes("rt1") || process.platform !== "win32");
-  const later = new GraphAuth(file, "client-1", "tenant-1", http, open);
-  assert.equal(await later.token(), "at2"); // expired: refreshed with the sealed refresh token
+  assert.equal(JSON.parse(secrets.get("outlook.oauth") as string).refresh_token, "rt1");
+  const later = new GraphAuth(secrets, "client-1", "tenant-1", http, open);
+  assert.equal(await later.token(), "at2"); // expired: refreshed with the kept refresh token
   assert.ok(sent[1]?.[1].includes("refresh_token=rt1"));
   assert.equal(
     new URLSearchParams(sent[1]?.[1]).get("scope"),
@@ -525,7 +524,7 @@ test("test_graph_auth_says_when_microsoft_answers_with_something_that_is_not_jso
       10,
     );
   };
-  const auth = new GraphAuth(path.join(tmpDir(), "t"), "c", "t", http, open);
+  const auth = new GraphAuth(tmpSecrets(), "c", "t", http, open);
   await assert.rejects(auth.login(), /Microsoft sign-in answered HTTP 502/);
 });
 
@@ -682,8 +681,8 @@ function microsoft() {
     );
   };
   const auths: GraphAuth[] = [];
-  const signIn = (_kind: "outlook" | "gmail", file: string, box: MailboxConfig) => {
-    const auth = new GraphAuth(file, box.client_id, box.tenant_id, http, open);
+  const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig) => {
+    const auth = new GraphAuth(secrets, box.client_id, box.tenant_id, http, open);
     auths.push(auth);
     return auth;
   };
@@ -715,5 +714,5 @@ test("test_a_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", async (
   ms.arrive();
   assert.match(await login, /changed during the sign-in/);
   assert.deepEqual(inbox.status().mailboxes, [{ kind: "mock", owner: MOCK_OWNER, error: "" }]);
-  assert.equal(existsSync(path.join(root, "outlook.token")), false);
+  assert.equal(Secrets.in(root).get("outlook.oauth"), null);
 });

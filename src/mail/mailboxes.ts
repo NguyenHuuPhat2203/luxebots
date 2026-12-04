@@ -5,9 +5,10 @@
  * of inbox.json and changes it in place, because the inbox's config and its agent share it; it
  * saves nothing and keeps no mail: the inbox does, for what `set` and `remove` say is forgotten.
  *
- * Token files, one per real mailbox, are <home>/outlook.token and <home>/gmail.token.
+ * The sign-ins, one per real mailbox, are `outlook.oauth` and `gmail.oauth` in the home's `Secrets`.
  */
 import path from "node:path";
+import type { Secrets } from "../core/secrets.ts";
 import type { MailboxKind } from "../core/wire.ts";
 import { GoogleAuth, googleGet } from "./google.ts";
 import { GraphAuth, graphGet } from "./graph.ts";
@@ -28,42 +29,44 @@ export type Real = "outlook" | "gmail";
 
 /**
  * One mailbox as inbox.json keeps it: Outlook uses `client_id` and `tenant_id`, Gmail `client_id`
- * and `client_secret`, the mock only `owner`. `owner`: the address that signed in; whether a mail
+ * (its client secret is `google.client_secret` of the `Secrets`), the mock only `owner`. `owner`: the address that signed in; whether a mail
  * is theirs to answer.
  */
 export interface MailboxConfig {
   client_id: string;
   tenant_id: string;
-  client_secret: string;
   owner: string;
 }
 
-/** Builds the owner's sign-in to a mailbox over its token file. */
-export type SignIn = (kind: Real, file: string, config: MailboxConfig) => OAuth;
+/** Builds the owner's sign-in to a mailbox over the store that keeps its tokens. */
+export type SignIn = (kind: Real, secrets: Secrets, config: MailboxConfig) => OAuth;
 
-function signInTo(kind: Real, file: string, config: MailboxConfig): OAuth {
+function signInTo(kind: Real, secrets: Secrets, config: MailboxConfig): OAuth {
   return kind === "outlook"
-    ? new GraphAuth(file, config.client_id, config.tenant_id)
-    : new GoogleAuth(file, config.client_id, config.client_secret);
+    ? new GraphAuth(secrets, config.client_id, config.tenant_id)
+    : new GoogleAuth(secrets, config.client_id);
 }
 
 export class Mailboxes {
   private readonly configs: Partial<Record<MailboxKind, MailboxConfig>>;
   private readonly root: string;
+  private readonly secrets: Secrets;
   private readonly sources: Partial<Record<MailboxKind, MailSource>>;
   private readonly makeAuth: SignIn;
-  /** each real mailbox's sign-in, kept: each use of it unseals the token file */
+  /** each real mailbox's sign-in, kept: each use of it reads its token cache from the store */
   private readonly auths: Partial<Record<MailboxKind, OAuth>> = {};
 
   /** `configs`: the object of inbox.json, never replaced. `sources`, `makeAuth`: tests replace them. */
   constructor(
     configs: Partial<Record<MailboxKind, MailboxConfig>>,
     root: string,
+    secrets: Secrets,
     sources: Partial<Record<MailboxKind, MailSource>> = {},
     makeAuth: SignIn = signInTo,
   ) {
     this.configs = configs;
     this.root = root;
+    this.secrets = secrets;
     this.sources = sources;
     this.makeAuth = makeAuth;
     for (const kind of this.kinds()) this.dial(kind);
@@ -103,7 +106,7 @@ export class Mailboxes {
   private dial(kind: MailboxKind): void {
     const config = this.configs[kind];
     if (config && kind !== "mock") {
-      this.auths[kind] = this.makeAuth(kind, path.join(this.root, `${kind}.token`), config);
+      this.auths[kind] = this.makeAuth(kind, this.secrets, config);
     }
   }
 

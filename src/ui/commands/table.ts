@@ -44,6 +44,11 @@ export const COMMANDS: readonly CommandRow[] = [
       " cache: how long conversations stay cached",
   ],
   ["/gemini", "[key <key> | off]", "the Gemini API key the roles put on Gemini use"],
+  [
+    "/secret",
+    "[set <name> <value> | drop <name>]",
+    "the keys and tokens luxebots keeps in one file (names only; the web UI's Keys & tokens card)",
+  ],
   ["/agents", "[copy <role>]", "custom personas; copy a built-in template to edit"],
   [
     "/trust",
@@ -121,6 +126,7 @@ export const ADMIN: readonly string[] = [
   "/settings",
   "/agents",
   "/gemini",
+  "/secret",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */
@@ -136,6 +142,8 @@ export const ROUTE = "type it in the web UI";
 export function secretRefusal(said: string, via: Via): string | null {
   if (via === "web") return null;
   const [word, sub] = said.split(/\s+/).filter(Boolean);
+  if (word === "/secret")
+    return "keys and tokens go in the web UI (Settings › Connections) or `luxebots secret set`";
   const holds = (whose: keyof typeof TOKEN_PREFIXES) =>
     TOKEN_PREFIXES[whose].some((t) => said.includes(t));
   if (holds("anthropic") || ["/login", "/code"].includes(word)) {

@@ -6,6 +6,7 @@ import { KEY_ENV } from "../src/brains/auth.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Changes } from "../src/chat/changes.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
@@ -83,17 +84,19 @@ test("test_retro_status_lists_the_last_proposals_by_number", async () => {
 test("test_inbox_status_names_the_mailboxes_and_has_no_secret_nor_slack_url_nor_mcp_headers", () => {
   const url = "https://hooks.slack.com/services/T0/B0/secret";
   const root = tmpDir();
-  const mcp = { type: "http", url: "https://mcp.example/x", headers: { a: "tok" } };
+  const mcp = { type: "http", url: "https://mcp.example/x" };
   const box = (owner: string, more: object) => ({ client_id: "cid-77", owner, ...more });
   const mailboxes = {
-    gmail: box("me@gmail.com", { client_secret: "GOCSPX-hidden" }),
+    gmail: box("me@gmail.com", {}),
     outlook: box("", { tenant_id: "tenant-77" }),
   };
-  writeFileSync(
-    path.join(root, "inbox.json"),
-    JSON.stringify({ mailboxes, slack: url, mcp }),
-    "utf-8",
-  );
+  writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, mcp }), "utf-8");
+  // what the inbox keeps secret is in the store, not in inbox.json
+  Secrets.in(root).setAll({
+    "google.client_secret": "GOCSPX-hidden",
+    "inbox.slack_webhook": url,
+    "inbox.mcp_headers": JSON.stringify({ a: "tok" }),
+  });
   const inbox = new Inbox(root, new FakeBrain(), () => {});
   const s = inbox.status();
   assert.deepEqual(s.mailboxes, [

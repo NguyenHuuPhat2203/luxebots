@@ -110,7 +110,7 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 ## 10. Security
 
-- A token, a key or a webhook URL is typed only in the web UI; `secretRefusal` (`ui/commands/table.ts`) refuses it in the editor and in the chat apps.
+- A token, a key or a webhook URL is typed only in the web UI (or given to `luxebots secret set` on stdin); `secretRefusal` (`ui/commands/table.ts`) refuses it in the editor and in the chat apps. A credential is kept only in `core/secrets.ts`'s one file, `<home>/secrets.json`, by a known name of its `KNOWN` table, never in a config file, a key file or the environment, and no module reads one from anywhere else.
 - A file that holds a secret is written with mode `0600`; a secret is never printed to a log, an error, an event or an answer.
 - A guard hook that breaks refuses the call. It never lets it through.
 - A stranger's words (a web page, a repo not yet under `/trust`, anyone but the owner) make nothing run and nothing kept on their own. The details are in `docs/architecture/core.md`, section "Security and injection review".

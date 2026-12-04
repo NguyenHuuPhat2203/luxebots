@@ -11,13 +11,15 @@
  *                       bot.json (whether the repo bot is on and how far it has read, src/orchestrator/bot.ts);
  *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
  *                       shots/<feature>/ QA's screenshots of the running app (src/repo/browser.ts)
- *   inbox.json, inbox.db, outlook.token, gmail.token, inbox-mock/   the Outlook and Gmail inbox (see src/mail/inbox.ts)
+ *   inbox.json, inbox.db, inbox-mock/   the Outlook and Gmail inbox (see src/mail/inbox.ts)
+ *   secrets.json        every key and token luxebots keeps, plain JSON mode 0600 (src/core/secrets.ts)
+ *   pre-secrets/<time>/ the older files `core/secrets_migration.ts` changed, copied before it did (a rollback)
  *   users.json          company server (`luxebots serve`): who may use it, keys hashed
  *   users/<name>/projects/<slug>/   company server: one user's workspace, `cwd/` kept empty.
  *                       What is kept by the folder the agents work in (memory/, undo/) is found
  *                       by that `cwd` path, so it sits under projects/<slug of the cwd path>/
  *
- * The home holds the Claude login, the bot tokens, the API key and every chat's transcript, so
+ * The home holds the Claude login, secrets.json (the bot tokens, the API keys) and every chat's transcript, so
  * `sealHome` leaves it to its owner (mode 0700; on Windows an ACL that names the owner, SYSTEM and
  * Administrators). Without it a home inherits its parent's rights: outside the user's profile
  * that is usually every account of the machine.

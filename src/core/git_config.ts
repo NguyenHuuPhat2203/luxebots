@@ -1,8 +1,9 @@
 /**
- * The git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address,
- * token (sealed, see `std/seal.ts`) and account, whether shipping is on, and how often merges
- * are looked for. A token is checked against its host before it is saved, and nothing here
- * shows it again (`status`): it leaves only as what a push signs in with (`resolve`).
+ * The git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address
+ * and account, whether shipping is on, and how often merges are looked for. A host's token is
+ * `github.token` or `gitlab.token` in the home's `Secrets`, read when it is used (so a change
+ * of it needs no restart). A token is checked against its host before it is saved, and nothing
+ * here shows it again (`status`): it leaves only as what a push signs in with (`resolve`).
  */
 import { randomBytes } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -19,7 +20,7 @@ import {
   scrubToken,
 } from "../integrations/git_host.ts";
 import { isFile, readJson, ValueError } from "../std/compat.ts";
-import { type Sealer, seal, unseal } from "../std/seal.ts";
+import { Secrets } from "./secrets.ts";
 import type { GitHostStatus, GitProvider, GitRemoteView, GitStatus } from "./wire.ts";
 
 const MIN_POLL_S = 10;
@@ -28,10 +29,6 @@ const DEFAULT_POLL_S = 30;
 
 interface SavedHost {
   url: string;
-  /** the token in the clear; null until `resolve` has unsealed it */
-  token: string | null;
-  /** base64 of the sealed token, what the file holds; null: a file from before sealing */
-  sealed: string | null;
   user: string;
   error: string;
 }
@@ -55,6 +52,12 @@ export interface Resolved {
 
 /** What a host kept from before over plain http says: its token never travels unencrypted. */
 const HTTP_REFUSED = "http is not allowed: connect again with an https address";
+
+/** A host whose token is gone from the store (dropped, or one that could not be moved from an older file). */
+const NO_TOKEN = "no token is kept for it: connect again";
+
+/** The token of an older, sealed file could not be read by this user. */
+const UNREADABLE = "the saved token cannot be read: connect again";
 
 const isHttps = (url: string): boolean => /^https:\/\//i.test(url);
 
@@ -95,16 +98,19 @@ export class GitConfig {
   private readonly hosts: Hosts;
   private data: StoredFile;
 
-  private readonly sealer: Sealer;
+  private readonly secrets: Secrets;
 
   /**
    * `hosts`: where a token's account and a project's requests are reached; default the real
-   * hosts over `fetchFn`. `sealer`: what keeps a token in the file; default `std/seal.ts`.
+   * hosts over `fetchFn`. `secrets`: where the tokens are kept (default: the store beside `file`).
    */
-  constructor(file: string, opts: { fetchFn?: typeof fetch; hosts?: Hosts; sealer?: Sealer } = {}) {
+  constructor(
+    file: string,
+    opts: { fetchFn?: typeof fetch; hosts?: Hosts; secrets?: Secrets } = {},
+  ) {
     this.file = file;
     this.hosts = opts.hosts ?? realHosts(opts.fetchFn);
-    this.sealer = opts.sealer ?? { seal, unseal };
+    this.secrets = opts.secrets ?? Secrets.in(path.dirname(file));
     this.data = this.load();
   }
 
@@ -133,13 +139,8 @@ export class GitConfig {
         if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
         const e = entry as Record<string, unknown>;
         if (typeof e.url !== "string") continue;
-        const sealed = typeof e.sealed === "string" && e.sealed !== "" ? e.sealed : null;
-        const plain = typeof e.token === "string" && e.token !== "" ? e.token : null;
-        if (sealed === null && plain === null) continue;
         hosts[provider] = {
           url: e.url.replace(/\/+$/, ""),
-          token: sealed === null ? plain : null,
-          sealed,
           user: typeof e.user === "string" ? e.user : "",
           error: typeof e.error === "string" ? e.error : "",
         };
@@ -148,23 +149,12 @@ export class GitConfig {
     return { on, poll_interval_s: poll, hosts };
   }
 
-  /**
-   * Written beside the file, then moved over it: a reader never finds half a file. A token
-   * that is not sealed yet (a file from before sealing) is sealed first; the file is built
-   * after that, so the last save always writes the latest data.
-   */
-  private async save(): Promise<void> {
-    for (const saved of Object.values(this.data.hosts)) {
-      if (saved.sealed === null && saved.token !== null) {
-        saved.sealed = (await this.sealer.seal(Buffer.from(saved.token, "utf-8"))).toString(
-          "base64",
-        );
-      }
-    }
+  /** Written beside the file, then moved over it: a reader never finds half a file. */
+  private save(): void {
     const hosts = Object.fromEntries(
       Object.entries(this.data.hosts).map(([provider, h]) => [
         provider,
-        { url: h.url, sealed: h.sealed, user: h.user, error: h.error },
+        { url: h.url, user: h.user, error: h.error },
       ]),
     );
     mkdirSync(path.dirname(this.file), { recursive: true });
@@ -176,12 +166,17 @@ export class GitConfig {
     renameSync(tmp, this.file);
   }
 
-  /** The connected hosts' addresses: what a remote URL is matched against first. */
+  /** A host's token in the store (read at each use); null: none, or it was dropped. */
+  private tokenOf(provider: GitProvider): string | null {
+    return this.secrets.get(`${provider}.token`);
+  }
+
+  /** The connected hosts' addresses (those with a token): what a remote URL is matched against first. */
   private urls(): Partial<Record<GitProvider, string>> {
     const out: Partial<Record<GitProvider, string>> = {};
     for (const provider of PROVIDER_NAMES) {
       const saved = this.data.hosts[provider];
-      if (saved) out[provider] = saved.url;
+      if (saved && this.tokenOf(provider) !== null) out[provider] = saved.url;
     }
     return out;
   }
@@ -191,23 +186,23 @@ export class GitConfig {
     return this.data.on;
   }
 
-  async setHostingOn(on: boolean): Promise<void> {
+  setHostingOn(on: boolean): void {
     this.data.on = on;
-    await this.save();
+    this.save();
   }
 
   pollIntervalS(): number {
     return this.data.poll_interval_s;
   }
 
-  async setPollIntervalS(seconds: number): Promise<void> {
+  setPollIntervalS(seconds: number): void {
     if (!Number.isInteger(seconds) || seconds < MIN_POLL_S || seconds > MAX_POLL_S) {
       throw new ValueError(
         `poll interval must be an integer between ${MIN_POLL_S} and ${MAX_POLL_S} seconds`,
       );
     }
     this.data.poll_interval_s = seconds;
-    await this.save();
+    this.save();
   }
 
   /** Keep `token` for the host at `url` (default: the public one), once the host says whose it is. */
@@ -222,47 +217,40 @@ export class GitConfig {
     }
     const cleanUrl = normalizeUrl(provider, url);
     const user = await this.hosts.account(provider, cleanUrl, cleanToken);
-    this.data.hosts[provider] = { url: cleanUrl, token: cleanToken, sealed: null, user, error: "" };
-    await this.save();
+    this.secrets.set(`${provider}.token`, cleanToken, { verified: true });
+    this.data.hosts[provider] = { url: cleanUrl, user, error: "" };
+    this.save();
     return { user, url: cleanUrl };
   }
 
-  async disconnect(provider: GitProvider): Promise<boolean> {
-    if (!this.data.hosts[provider]) return false;
+  disconnect(provider: GitProvider): boolean {
+    const had = this.secrets.drop(`${provider}.token`);
+    if (!this.data.hosts[provider]) return had;
     delete this.data.hosts[provider];
-    await this.save();
+    this.save();
     return true;
   }
 
   /** The host's last failure, for its card (`""`: it works). */
-  async setError(provider: GitProvider, error: string): Promise<void> {
+  setError(provider: GitProvider, error: string): void {
     const cur = this.data.hosts[provider];
     if (!cur || cur.error === error) return;
     cur.error = error;
-    await this.save();
+    this.save();
   }
 
   /**
    * `remoteUrl` as a project of a connected host; null when it is none, or its host is not
-   * connected, or its token cannot be unsealed (the host's card says so).
+   * connected (no token in the store: the host's card says so).
    */
-  async resolve(remoteUrl: string): Promise<Resolved | null> {
+  resolve(remoteUrl: string): Resolved | null {
     const ref = parseRemote(remoteUrl, this.urls());
     if (!ref) return null;
     const saved = this.data.hosts[ref.provider];
     if (!saved || !isHttps(saved.url)) return null;
     if (!sameOrigin(saved.url, ref.baseUrl)) return null;
-    if (saved.token === null) {
-      try {
-        saved.token = (
-          await this.sealer.unseal(Buffer.from(saved.sealed ?? "", "base64"))
-        ).toString("utf-8");
-      } catch {
-        saved.error = "the saved token cannot be read: connect again";
-        return null;
-      }
-    }
-    const { token } = saved;
+    const token = this.tokenOf(ref.provider);
+    if (token === null) return null;
     return {
       ref,
       host: this.hosts.host(ref, token),
@@ -284,12 +272,15 @@ export class GitConfig {
       : null;
     const hosts: GitHostStatus[] = PROVIDER_NAMES.map((provider) => {
       const saved = this.data.hosts[provider];
+      const name = `${provider}.token`;
+      const token = this.secrets.get(name) !== null;
+      const lost = saved && !token ? (this.secrets.needsReset(name) ? UNREADABLE : NO_TOKEN) : "";
       return {
         provider,
         url: saved?.url ?? PROVIDERS[provider].url,
-        connected: saved !== undefined,
+        connected: saved !== undefined && token,
         user: saved?.user ?? "",
-        error: saved && !isHttps(saved.url) ? HTTP_REFUSED : (saved?.error ?? ""),
+        error: saved && !isHttps(saved.url) ? HTTP_REFUSED : lost || (saved?.error ?? ""),
       };
     });
     return {

@@ -31,6 +31,7 @@ import {
   tmpDir,
   WEB,
   withEnv,
+  writeBotFile,
 } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
 
@@ -121,8 +122,7 @@ test("test_a_key_or_slack_url_typed_in_a_chat_app_is_refused_and_never_kept", as
   const brain = new FakeBrain();
   const p = personalApp(dir, brain).project;
   const home = path.join(dir, "tg");
-  mkdirSync(home, { recursive: true });
-  writeFileSync(path.join(home, "telegram.json"), JSON.stringify({ token: "t0k3n", allow: [ME] }));
+  writeBotFile(home, "telegram", { token: "t0k3n", allow: [ME] });
   const ran: string[] = [];
   const hub: Hub = {
     current: () => p,

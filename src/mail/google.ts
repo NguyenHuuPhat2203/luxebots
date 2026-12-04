@@ -4,6 +4,7 @@
  * APIs live, the authenticated GET, and what Google refusing looks like. The inbox builds its
  * Gmail source on this module, as it does Outlook's on `graph.ts`; this module never imports it.
  */
+import type { Secrets } from "../core/secrets.ts";
 import type { Json } from "../std/compat.ts";
 import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
 
@@ -42,9 +43,10 @@ export async function googleGet(url: string, token: string): Promise<Json> {
 
 /**
  * Google sign-in as the mailbox owner, in the system browser (authorization code with PKCE to
- * http://127.0.0.1 on a free port). The tokens are kept in `file`, sealed for this user. The
- * OAuth client is the owner's own: `clientId` and `clientSecret` (a desktop client's secret
- * is not a secret, but Google's /token wants it).
+ * http://127.0.0.1 on a free port). The tokens are kept as `gmail.oauth` in the home's
+ * `Secrets`. The OAuth client is the owner's own: `clientId`, and the client secret
+ * `google.client_secret` of the same store, read at each call (a desktop client's secret is not
+ * a secret, but Google's /token wants it).
  */
 export class GoogleAuth extends OAuth {
   readonly provider = "Google";
@@ -53,19 +55,16 @@ export class GoogleAuth extends OAuth {
   protected readonly authorizeUrl = "https://accounts.google.com/o/oauth2/v2/auth";
   protected readonly tokenUrl = "https://oauth2.googleapis.com/token";
   protected readonly clientId: string;
-  private readonly clientSecret: string;
 
   constructor(
-    file: string,
+    secrets: Secrets,
     clientId: string,
-    clientSecret: string,
     http?: typeof fetch,
     open?: (url: string) => Promise<void>,
     waitMs?: number,
   ) {
-    super(file, http, open, waitMs);
+    super(secrets, "gmail.oauth", http, open, waitMs);
     this.clientId = clientId;
-    this.clientSecret = clientSecret;
   }
 
   protected fail(message: string): Error {
@@ -81,7 +80,10 @@ export class GoogleAuth extends OAuth {
   }
 
   protected tokenParams(): Record<string, string> {
-    return { client_id: this.clientId, client_secret: this.clientSecret };
+    return {
+      client_id: this.clientId,
+      client_secret: this.secrets.get("google.client_secret") ?? "",
+    };
   }
 
   protected who(reply: TokenReply): string {

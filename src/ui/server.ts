@@ -2,6 +2,7 @@
 import type { RequestListener } from "node:http";
 import type { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
+import { errorText } from "../std/compat.ts";
 import type { EditorEndpoint } from "./editor/chat.ts";
 import { authed, OwnHostOnly, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
@@ -51,8 +52,18 @@ export function createApp(
     await s.projects.openKnown();
 
     async function clock(signal: AbortSignal): Promise<void> {
+      let unreadable = ""; // the secrets file's last problem, said once
       try {
         while (!signal.aborted) {
+          // a key or token changed by `luxebots secret` reaches every consumer here, git on or off
+          try {
+            s.secrets.refresh();
+            unreadable = "";
+          } catch (e) {
+            const why = errorText(e);
+            if (why !== unreadable) console.error(`luxebots: ${why}`);
+            unreadable = why;
+          }
           const inbox = s.inbox;
           const jobs: (() => Promise<void>)[] = inbox ? [() => inbox.round()] : [];
           for (const p of s.projects.all()) {

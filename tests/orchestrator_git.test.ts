@@ -44,7 +44,6 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { Trust } from "../src/repo/trust.ts";
 import { ValueError } from "../src/std/compat.ts";
 import { flowsOn, noWait, tmpDir } from "./support/helpers.ts";
-import { SEALER } from "./support/sealer.ts";
 import { node } from "./support/writer.ts";
 
 function reachDoneGate(withGit: boolean): { f: Feature; log: Event[] } {
@@ -413,7 +412,6 @@ function makeGitEnv(opts: { writeInCoder?: boolean; git?: string } = {}) {
   });
   const gitCfg = new GitConfig(path.join(root, "git.json"), {
     hosts: fakeHost.hosts(),
-    sealer: SEALER,
   });
 
   const coderCwds: string[] = [];

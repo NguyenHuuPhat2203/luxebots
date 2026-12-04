@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { BrainError, FakeBrain } from "../src/brains/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { GoogleAuth } from "../src/mail/google.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { MailboxConfig } from "../src/mail/mailboxes.ts";
@@ -59,7 +60,7 @@ const saved = (root: string) =>
 /** A sign-in that signs in as `who` and notes which mailboxes were retired. */
 function pretend(who = "me@x") {
   const retired: string[] = [];
-  const signIn = (kind: "outlook" | "gmail", _file: string, _box: MailboxConfig): OAuth =>
+  const signIn = (kind: "outlook" | "gmail", _secrets: Secrets, _box: MailboxConfig): OAuth =>
     ({
       provider: kind === "outlook" ? "Microsoft" : "Google",
       login: async () => who,
@@ -69,7 +70,7 @@ function pretend(who = "me@x") {
   return { signIn, retired };
 }
 
-test("test_an_old_inbox_json_is_read_as_mailboxes_written_back_and_its_token_renamed", () => {
+test("test_an_old_inbox_json_is_read_as_mailboxes_and_written_back", () => {
   const old = (settings: object): string => {
     const root = tmpDir();
     writeFileSync(path.join(root, "inbox.json"), JSON.stringify(settings), "utf-8");
@@ -85,29 +86,24 @@ test("test_an_old_inbox_json_is_read_as_mailboxes_written_back_and_its_token_ren
     on: false,
     keep_days: 7,
   });
-  writeFileSync(path.join(graph, "inbox.token"), "sealed", "utf-8");
   const inbox = new Inbox(graph, new FakeBrain(), () => {});
   const saved = read(graph);
   assert.deepEqual(saved.mailboxes, {
-    outlook: { client_id: "cid", tenant_id: "tid", client_secret: "", owner: "me@corp.example" },
+    outlook: { client_id: "cid", tenant_id: "tid", owner: "me@corp.example" },
   });
   for (const gone of ["source", "client_id", "tenant_id", "owner"]) {
     assert.equal(gone in saved, false, gone);
   }
   assert.deepEqual([saved.on, saved.keep_days], [false, 7]); // the rest is kept
-  assert.equal(existsSync(path.join(graph, "inbox.token")), false);
-  assert.equal(readFileSync(path.join(graph, "outlook.token"), "utf-8"), "sealed");
   assert.deepEqual(inbox.status().mailboxes, [
     { kind: "outlook", owner: "me@corp.example", error: "" },
   ]);
 
   const mock = old({ source: "mock", owner: "you@hrst.example" });
-  writeFileSync(path.join(mock, "inbox.token"), "left alone", "utf-8");
   new Inbox(mock, new FakeBrain(), () => {});
   assert.deepEqual(read(mock).mailboxes, {
-    mock: { client_id: "", tenant_id: "", client_secret: "", owner: "you@hrst.example" },
+    mock: { client_id: "", tenant_id: "", owner: "you@hrst.example" },
   });
-  assert.equal(existsSync(path.join(mock, "outlook.token")), false); // no Microsoft sign-in to move
 
   const none = old({ source: "", client_id: "", tenant_id: "", owner: "" });
   assert.equal(new Inbox(none, new FakeBrain(), () => {}).ready(), false);
@@ -322,12 +318,9 @@ test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alon
     "inbox: Google client saved. Now /inbox login gmail (opens your browser).",
   );
   assert.deepEqual(kinds(), ["outlook", "gmail"]);
-  assert.deepEqual(file().mailboxes.gmail, {
-    client_id: "gid",
-    tenant_id: "",
-    client_secret: "GOCSPX-s3",
-    owner: "",
-  });
+  assert.deepEqual(file().mailboxes.gmail, { client_id: "gid", tenant_id: "", owner: "" });
+  assert.equal(Secrets.in(root).get("google.client_secret"), "GOCSPX-s3"); // not in inbox.json
+  assert.ok(!readFileSync(path.join(root, "inbox.json"), "utf-8").includes("GOCSPX"));
   assert.equal(inbox.ready(), true);
   await inbox.sync();
   assert.equal(rows(root, "SELECT id FROM mail").length, 2);
@@ -415,8 +408,8 @@ test("test_a_google_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", 
       fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {}),
     );
   };
-  const signIn = (_kind: "outlook" | "gmail", file: string, box: MailboxConfig) =>
-    new GoogleAuth(file, box.client_id, box.client_secret, http, open);
+  const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig) =>
+    new GoogleAuth(secrets, box.client_id, http, open);
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
   await inbox.command("gmail a GOCSPX-a");
@@ -427,7 +420,7 @@ test("test_a_google_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", 
   assert.equal(await login, "inbox: the mailbox changed during the sign-in; not saved.");
   assert.deepEqual(inbox.status().mailboxes, [{ kind: "gmail", owner: "", error: "" }]);
   assert.equal(saved(root).mailboxes.gmail?.owner, "");
-  assert.equal(existsSync(path.join(root, "gmail.token")), false);
+  assert.equal(Secrets.in(root).get("gmail.oauth"), null);
 });
 
 test("test_a_mailbox_change_waits_for_the_fetch_in_flight_and_keeps_the_others_mail", async () => {
@@ -630,7 +623,8 @@ test("test_the_digest_waits_while_every_mailbox_failed_and_comes_when_one_works"
     posted.push(text);
   };
   const slack = "https://hooks.slack.com/services/T0/B0/live";
-  const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00", slack });
+  const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00" });
+  Secrets.in(root).set("inbox.slack_webhook", slack);
   let clock9 = new Date(2026, 10, 16, 9, 5);
   const brain = new FakeBrain(summed(["Ann asks", false]));
   const inbox = new Inbox(root, brain, (t) => notes.push(t), {
@@ -649,4 +643,20 @@ test("test_the_digest_waits_while_every_mailbox_failed_and_comes_when_one_works"
   assert.ok(digest, notes.join("|"));
   assert.ok(digest.includes("could not fetch Outlook: not signed in to Microsoft"), digest);
   assert.equal(posted.length, 1);
+});
+
+test("test_the_google_client_secret_goes_with_the_gmail_mailbox_and_its_sign_in", async () => {
+  const { signIn } = pretend();
+  const root = tmpDir();
+  const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
+  const secrets = Secrets.in(root);
+  await inbox.command("gmail gid GOCSPX-one");
+  assert.equal(secrets.get("google.client_secret"), "GOCSPX-one");
+  await inbox.command("gmail gid2 GOCSPX-two"); // replaced, not kept beside the new one
+  assert.equal(secrets.get("google.client_secret"), "GOCSPX-two");
+  await inbox.command("remove gmail");
+  assert.equal(secrets.get("google.client_secret"), null);
+  await inbox.command("gmail gid3 GOCSPX-three");
+  await inbox.command("mock"); // the mock takes the real mailboxes away
+  assert.equal(secrets.get("google.client_secret"), null);
 });

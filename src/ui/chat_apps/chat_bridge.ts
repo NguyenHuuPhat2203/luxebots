@@ -9,13 +9,17 @@
  * A subclass is one transport (Telegram, Discord, Slack): it brings the messages in (`receive`), sends
  * text, shows a running turn, sends a gate slip with its buttons and checks a token. It keeps its
  * own state, such as a poll offset or the message it is editing, keyed by chat if it needs any.
- * `<home>/<name>.json` = token, on/off, allowed user ids, the owner, reports on/off.
+ * `<home>/<name>.json` = name, on/off, allowed user ids, the owner, reports on/off; the token is
+ * in the home's `Secrets` (`telegram.token`, `discord.token`, `slack.app_token` and
+ * `slack.bot_token`): the bridge follows it, reconnecting when it changes and stopping when it is
+ * dropped, whoever changed it.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Seat } from "../../chat/lobby.ts";
 import type { Image } from "../../core/domain.ts";
+import type { Secrets } from "../../core/secrets.ts";
 import type { BotStatus, ChannelMsg, SlipMsg } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
 import { ROUTINES_CHAT } from "../../reports/routines.ts";
@@ -44,7 +48,6 @@ interface Request extends Person {
 const MAX_REQUESTS = 20;
 
 interface Config<Id extends string | number> {
-  token: string;
   name: string; // the bot's username, shown by `/<app>`
   link: string; // how to reach the bot: t.me/<name>, or Discord's invite link; "" when unknown
   on: boolean;
@@ -153,7 +156,7 @@ export function plainLinks(text: string): string {
 }
 
 /**
- * One bot's file, `<root>/<name>.json`: its token and name, on/off, the users allowed, the
+ * One bot's file, `<root>/<name>.json`: its name, on/off, the users allowed, the
  * strangers waiting and what each is called. Every change is written and reported to `changed`.
  */
 export class BotFile<Id extends string | number> {
@@ -169,7 +172,6 @@ export class BotFile<Id extends string | number> {
       Config<Id>
     >;
     this.config = {
-      token: saved.token ?? "",
       name: saved.name ?? "",
       on: saved.on ?? true,
       allow: saved.allow ?? [],
@@ -182,9 +184,6 @@ export class BotFile<Id extends string | number> {
     };
   }
 
-  get token(): string {
-    return this.config.token;
-  }
   get name(): string {
     return this.config.name;
   }
@@ -271,20 +270,18 @@ export class BotFile<Id extends string | number> {
     return this.answer("allow", id);
   }
 
-  /** A token the app accepted: the bot is on. */
-  connected(token: string, name: string, link: string): void {
+  /** A token the app accepted: the bot is on (`keepOn`: a new token of a bot that was already there leaves it as it was). */
+  connected(name: string, link: string, keepOn = false): void {
     const c = this.config;
-    c.token = token;
     c.name = name;
     c.link = link;
-    c.on = true;
+    if (!keepOn) c.on = true;
     this.save();
   }
 
   /** No bot any more; its users stay for the next token. */
   disconnected(): void {
     const c = this.config;
-    c.token = "";
     c.name = "";
     c.link = "";
     c.requests = []; // a card with no bot cannot show them, a new bot cannot greet them
@@ -334,7 +331,7 @@ export class BotFile<Id extends string | number> {
   }
 }
 
-type Failure = { kind: "poll" | "gateway" | "event" | "send" | "pump"; text: string };
+type Failure = { kind: "poll" | "gateway" | "event" | "send" | "pump" | "token"; text: string };
 
 export abstract class ChatBridge<Id extends string | number> {
   /** Every chat's outbox: for the subclasses, which test it through a probe. */
@@ -342,6 +339,12 @@ export abstract class ChatBridge<Id extends string | number> {
 
   protected readonly hub: Hub;
   protected readonly file: BotFile<Id>;
+  private readonly secrets: Secrets;
+  /** the store's names of this app's tokens, in the order `token` words them */
+  private readonly tokenNames: readonly string[];
+  /** the tokens the client in use was made from, as `stored` words them; "": no client */
+  private live = "";
+  private adopting: Promise<void> = Promise.resolve();
   readonly name: string; // "telegram": the file, the command and the chats' prefix
   readonly label: string; // "Telegram": what a user reads
   protected readonly prefix: string; // "telegram:"
@@ -355,12 +358,69 @@ export abstract class ChatBridge<Id extends string | number> {
   protected readonly taken = new Set<string>(); // slip keys answered or gone: the last 200 (tests count them)
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
-  protected constructor(root: string, hub: Hub, name: string) {
+  protected constructor(
+    root: string,
+    hub: Hub,
+    name: string,
+    secrets: Secrets,
+    tokenNames: readonly string[],
+  ) {
     this.hub = hub;
+    this.secrets = secrets;
+    this.tokenNames = tokenNames;
     this.name = name;
     this.label = name[0].toUpperCase() + name.slice(1);
     this.prefix = `${name}:`;
     this.file = new BotFile(path.join(root, `${name}.json`), () => hub.changed());
+    for (const n of tokenNames) secrets.on(n, () => this.adopt());
+  }
+
+  /** The tokens in the store as `connect` takes them (joined by a space); "" while one is missing. */
+  protected stored(): string {
+    const tokens = this.tokenNames.map((n) => this.secrets.get(n));
+    return tokens.every((t) => t !== null) ? tokens.join(" ") : "";
+  }
+
+  /** What a subclass's constructor makes its client from: the stored tokens, which the bridge then counts as in use. */
+  protected start(): string {
+    this.live = this.stored();
+    return this.live;
+  }
+
+  /** The store's value of each name for what `/<name> token` was given. */
+  protected tokenValues(token: string): Record<string, string> {
+    return { [this.tokenNames[0]]: token };
+  }
+
+  /** A token changed in the store: one at a time, a client is made from the new tokens or dropped with them. */
+  private adopt(): void {
+    this.adopting = this.adopting.then(() => this.follow());
+  }
+
+  /** Settles once the changes of the store seen so far are followed (tests wait for it). */
+  adopted(): Promise<void> {
+    return this.adopting;
+  }
+
+  private async follow(): Promise<void> {
+    const token = this.stored();
+    if (token === this.live) return; // what `/<name> token` or `disconnect` itself wrote
+    if (token === "") {
+      this.drop();
+      this.live = "";
+      this.failure = null;
+      this.file.disconnected();
+      return;
+    }
+    try {
+      const bot = await this.connect(token);
+      this.failure = null;
+      this.file.connected(bot.name, bot.link, this.live !== "");
+      this.live = token;
+    } catch (e) {
+      // the client in use stays as it was; the card says why the new token is not used
+      this.fail("token", `token refused: ${errorText(e)}`);
+    }
   }
 
   /** What failed last, as `<kind>: <text>`; "" when nothing did. */
@@ -459,7 +519,7 @@ export abstract class ChatBridge<Id extends string | number> {
    * was.
    */
   protected abstract connect(token: string): Promise<{ name: string; link: string }>;
-  /** `/<name> disconnect`: forget the client (the config's token is cleared by the caller). */
+  /** `/<name> disconnect`: forget the client (the tokens are dropped from the store by the caller). */
   protected abstract drop(): void;
   /**
    * How many words `/<name> token` takes: Slack has two tokens, the rest one. `connect` gets them
@@ -871,7 +931,9 @@ export abstract class ChatBridge<Id extends string | number> {
         return `token refused: ${errorText(e)}`;
       }
       this.failure = null;
-      f.connected(token, bot.name, bot.link);
+      this.live = token;
+      this.secrets.setAll(this.tokenValues(token), { verified: true });
+      f.connected(bot.name, bot.link);
       return this.reach
         ? `connected as @${f.name}. ${this.reach}`
         : `connected as @${f.name}. Message it from ${this.label}: it waits under Connections in the web UI until you Allow it (or /${this.name} allow <id>)`;
@@ -879,6 +941,8 @@ export abstract class ChatBridge<Id extends string | number> {
     if (w[0] === "disconnect" && w.length === 1) {
       this.drop();
       this.failure = null;
+      this.live = "";
+      for (const n of this.tokenNames) this.secrets.drop(n);
       f.disconnected();
       return `${this.label} disconnected; its users stay for the next token`;
     }

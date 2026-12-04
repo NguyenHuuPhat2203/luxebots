@@ -120,10 +120,23 @@ export interface AccountStatus {
   rate_limit: RateLimit | null;
 }
 
-/** GET /api/keys (personal install, admin): which model provider keys are kept; never a key. */
-export interface KeysStatus {
-  /** where the Gemini key comes from: sealed by `/gemini key`, the home's `.env`, or none */
-  gemini: "sealed" | "env" | null;
+/** One key or token of the home's store (`core/secrets.ts`): what it is and how it was set; never its value. */
+export interface SecretRow {
+  name: string;
+  label: string;
+  set: boolean;
+  updated_at: string | null;
+  verified_at: string | null;
+  /** the command that sets it when it has a flow of its own; null: the card sets it */
+  where: string | null;
+  /** an older file held a value this user could not read: it has to be set again */
+  needs_reset: boolean;
+}
+
+/** GET /api/secrets (personal install, admin): every key and token, and whether a Claude subscription is signed in (kept by Claude Code itself, read-only here). */
+export interface SecretsStatus {
+  secrets: SecretRow[];
+  subscription: boolean;
 }
 
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */

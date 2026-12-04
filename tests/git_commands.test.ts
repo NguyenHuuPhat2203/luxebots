@@ -12,7 +12,6 @@ import type { FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { secretRefusal } from "../src/ui/commands/table.ts";
 import { companyApp, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
-import { SEALER } from "./support/sealer.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -77,7 +76,6 @@ function commandsEnv() {
   });
   const git = new GitConfig(path.join(dir, "git.json"), {
     hosts: fakeHost.hosts(),
-    sealer: SEALER,
   });
   const { project } = personalApp(dir, new FakeBrain(), { repo, git });
   const run = async (cmd: string): Promise<string> => {
@@ -167,7 +165,6 @@ async function personalApi() {
   gitSync(repo, ["remote", "add", "origin", "https://gitlab.com/acme/web.git"]);
   const git = new GitConfig(path.join(dir, "git.json"), {
     hosts: new FakeGitHost("gitlab", { user: "alice" }).hosts(),
-    sealer: SEALER,
   });
   const { app } = personalApp(dir, new FakeBrain(), { repo, git });
   const srv = await startServer(app);
@@ -273,7 +270,6 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
   });
   const git = new GitConfig(path.join(dir, "git.json"), {
     hosts: fakeHost.hosts(),
-    sealer: SEALER,
   });
   await git.connect("gitlab", "glpat-feat-token");
 

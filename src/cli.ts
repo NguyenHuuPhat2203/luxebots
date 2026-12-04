@@ -6,6 +6,10 @@
  * Harness state never lives there: see `home` (<install>/.luxebots, override LUXEBOTS_HOME).
  * Log in once from the chat box with /login.
  *
+ * Credentials: every key and token luxebots keeps is in `<home>/secrets.json` (`core/secrets.ts`);
+ * `luxebots secret list|set <name>|drop <name>` reads and changes it, with or without a server
+ * running (the server looks at the file on its clock). Older places are moved into it at each start.
+ *
  * Company server: `luxebots serve [--port 8765]` runs for many people behind a reverse proxy,
  * each with a personal key from `luxebots user add <name> [--admin]` (also `user remove <name>`,
  * `user list`). Nothing of theirs is on the server: agents work through the tools their VS Code
@@ -21,10 +25,12 @@ import { ClaudeAuth } from "./brains/auth.ts";
 import { type Brain, ByModel } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
 import { CodexBrain, codexRoute } from "./brains/codex.ts";
-import { GeminiBrain, type GeminiKey, geminiRoute } from "./brains/gemini.ts";
+import { GeminiBrain, geminiRoute } from "./brains/gemini.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
+import { Secrets } from "./core/secrets.ts";
+import { migrateSecrets } from "./core/secrets_migration.ts";
 import { Users } from "./core/users.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
 import { timeout } from "./std/aio.ts";
@@ -51,9 +57,10 @@ import { ApiError, Client } from "./ui/tui/client.ts";
 import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
 
 const USAGE =
-  "usage: luxebots [-h] [--port PORT] {serve,user,chat} ...\n" +
+  "usage: luxebots [-h] [--port PORT] {serve,user,secret,chat} ...\n" +
   "       luxebots serve [--port PORT]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
+  "       luxebots secret {list,set,drop} [name] [--no-check]\n" +
   "       luxebots chat [--port PORT] [--continue] [--model MODEL] [--effort EFFORT] [-p TEXT]";
 
 /** Wrong arguments: `main` prints the usage and the message, and exits 2 (argparse's `ap.error`). */
@@ -68,8 +75,6 @@ export interface Personal {
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
   /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
   readonly git: GitConfig | null;
-  /** the Gemini API key of this home (`/gemini`); absent: none */
-  readonly gemini?: GeminiKey | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
@@ -82,6 +87,8 @@ interface Parts {
   readonly personal: Personal | null;
   /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`); default mcp */
   readonly editorTools?: EditorTools;
+  /** the home's credentials, the one instance every consumer shares; default: the store of `home()` */
+  readonly secrets?: Secrets;
 }
 
 /**
@@ -96,6 +103,7 @@ export function compose(
   light = false,
 ): { app: App; projects: Projects } {
   const { auth, brain, users, personal, editorTools } = parts;
+  const secrets = parts.secrets ?? Secrets.in(home());
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
   let projects: Projects;
   const hub: Hub = {
@@ -117,7 +125,7 @@ export function compose(
     auth,
     inbox,
     git,
-    gemini: personal?.gemini ?? null,
+    secrets,
     apps,
     nothing,
     editorKit: (chat) => editor.kit(chat),
@@ -129,7 +137,7 @@ export function compose(
   );
   if (personal) projects.for("", ""); // the default project exists from the start
   const app = createApp(
-    { projects, auth, inbox, git, gemini: shared.gemini, apps, nothing },
+    { projects, auth, inbox, git, secrets, apps, nothing },
     editor,
     users,
     period,
@@ -155,18 +163,18 @@ export function editorToolsOf(value: string | undefined): EditorTools | undefine
 }
 
 /** The real identity, brain, mailbox and bots of `luxebots` (`serve`: a company server). */
-function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
+function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: string): Parts {
   const editorTools = editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS); // read once, for every request; compose defaults it
   const root = home();
-  const auth = new ClaudeAuth(path.join(root, "claude"));
+  const auth = new ClaudeAuth(path.join(root, "claude"), { secrets });
   const ledger = path.join(root, "session_costs.json");
   if (serve) {
     // No Codex and no Gemini: they would read this machine's disk.
     const claude = new ClaudeBrain({ env: auth.env, disk: false, ledger });
     const brain = new ByModel(claude, [codexRoute(null), geminiRoute(null)]);
-    return { auth, brain, users, personal: null, editorTools };
+    return { auth, brain, users, personal: null, editorTools, secrets };
   }
-  const gemini = new GeminiBrain(root);
+  const gemini = new GeminiBrain(root, fetch, secrets);
   const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger }), [
     codexRoute(new CodexBrain()),
     geminiRoute(gemini),
@@ -177,26 +185,26 @@ function realParts(serve: boolean, users: Users, chatRepo?: string): Parts {
       auth,
       brain,
       users: null,
-      personal: { repo: chatRepo, inbox: null, bots: null, git: null, gemini: gemini.key },
+      personal: { repo: chatRepo, inbox: null, bots: null, git: null },
       editorTools,
+      secrets,
     };
   }
   const repo = path.join(process.cwd(), "workspaces");
   mkdirSync(repo, { recursive: true });
   // another app is one more bridge in this list
   const bots = (hub: Hub) => [
-    new TelegramChat(root, hub),
-    new DiscordChat(root, hub),
-    new SlackChat(root, hub),
+    new TelegramChat(root, hub, undefined, secrets),
+    new DiscordChat(root, hub, { secrets }),
+    new SlackChat(root, hub, { secrets }),
   ];
   const personal = {
     repo,
-    inbox: (note: (text: string) => void) => new Inbox(root, brain, note),
+    inbox: (note: (text: string) => void) => new Inbox(root, brain, note, { secrets }),
     bots,
-    git: new GitConfig(path.join(root, "git.json")),
-    gemini: gemini.key,
+    git: new GitConfig(path.join(root, "git.json"), { secrets }),
   };
-  return { auth, brain, users: null, personal, editorTools };
+  return { auth, brain, users: null, personal, editorTools, secrets };
 }
 
 /** `luxebots user ...`: what it prints. */
@@ -226,6 +234,96 @@ function runUser(
     if (e instanceof ValueError) throw new UsageError(e.message);
     throw e;
   }
+}
+
+/** What `luxebots secret` talks through: the store, and where the value comes from and the lines go. */
+export interface SecretDeps {
+  secrets: Secrets;
+  input: Readable & Partial<Pick<NodeJS.ReadStream, "isTTY" | "setRawMode">>;
+  out: Writable;
+  err: Writable;
+}
+
+/** One line from a terminal without echoing it: what a key is typed in. */
+function promptHidden(input: SecretDeps["input"], err: Writable, label: string): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  let value = "";
+  err.write(`${label}: `);
+  input.setRawMode?.(true);
+  input.resume();
+  input.setEncoding("utf-8");
+  const done = () => {
+    input.setRawMode?.(false);
+    input.pause();
+    input.off("data", onData);
+    err.write("\n");
+  };
+  const onData = (chunk: string) => {
+    for (const ch of chunk) {
+      if (ch === "\r" || ch === "\n") {
+        done();
+        return resolve(value);
+      }
+      if (ch === "\u0003") {
+        done();
+        return reject(new Error("cancelled"));
+      }
+      value = ch === "\u007f" || ch === "\b" ? value.slice(0, -1) : value + ch;
+    }
+  };
+  input.on("data", onData);
+  return promise;
+}
+
+/**
+ * `luxebots secret list|set <name>|drop <name>`: its exit code. The value of `set` comes from
+ * stdin, never from the arguments (a hidden prompt on a terminal); a known name is checked the
+ * way the web UI checks it unless `noCheck`. No line it writes holds a value.
+ */
+export async function runSecret(
+  action: string | undefined,
+  name: string | undefined,
+  noCheck: boolean,
+  d: SecretDeps,
+): Promise<number> {
+  if (action === undefined || !["list", "set", "drop"].includes(action)) {
+    throw new UsageError(
+      `argument action: invalid choice: '${action ?? ""}' (choose from 'list', 'set', 'drop')`,
+    );
+  }
+  if (action === "list") {
+    const rows = d.secrets.list();
+    const width = Math.max(...rows.map((r) => r.name.length));
+    for (const r of rows) {
+      const state = r.needs_reset
+        ? "needs to be set again"
+        : r.set
+          ? `set, updated ${r.updated_at || "-"}, verified ${r.verified_at ?? "-"}`
+          : "not set";
+      d.out.write(`${r.name.padEnd(width)}  ${r.label}: ${state}\n`);
+    }
+    return 0;
+  }
+  if (!name) throw new UsageError(`secret ${action} needs a name`);
+  if (action === "drop") {
+    d.out.write(d.secrets.drop(name) ? `${name} dropped\n` : `${name} was not set\n`);
+    return 0;
+  }
+  try {
+    d.secrets.known(name);
+  } catch (e) {
+    throw new UsageError(errorText(e));
+  }
+  try {
+    const value = d.input.isTTY ? await promptHidden(d.input, d.err, name) : await readAll(d.input);
+    await d.secrets.put(name, value.trim(), { check: !noCheck });
+  } catch (e) {
+    d.err.write(`luxebots: ${errorText(e)}\n`);
+    return 1;
+  }
+  const verified = d.secrets.list().find((r) => r.name === name)?.verified_at;
+  d.out.write(`${name} set${verified ? " (checked)" : ""}\n`);
+  return 0;
 }
 
 /** The port the server listens on unless told otherwise. */
@@ -440,7 +538,7 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
 /** The app a terminal chat runs when none runs: the light one, over the folder the chat works in. */
 export function chatApp(cwd: string): { app: App; projects: Projects } {
   const users = new Users(path.join(home(), "users.json"));
-  return compose(realParts(false, users, cwd), undefined, true);
+  return compose(realParts(false, users, Secrets.in(home()), cwd), undefined, true);
 }
 
 /** All of `stream`, as text. */
@@ -459,6 +557,14 @@ function parse(argv: string[]) {
   }
 }
 
+/** The home's store, once what older versions kept elsewhere is in it; what the migration reports goes to stderr. */
+async function moved(): Promise<Secrets> {
+  const root = home();
+  const secrets = Secrets.in(root);
+  await migrateSecrets(root, secrets);
+  return secrets;
+}
+
 async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parse(argv);
   if (values.help) {
@@ -466,9 +572,9 @@ async function run(argv: string[]): Promise<number> {
     return 0;
   }
   const [cmd, ...rest] = positionals;
-  if (cmd !== undefined && !["serve", "user", "chat"].includes(cmd)) {
+  if (cmd !== undefined && !["serve", "user", "secret", "chat"].includes(cmd)) {
     throw new UsageError(
-      `argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user', 'chat')`,
+      `argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user', 'secret', 'chat')`,
     );
   }
   const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
@@ -476,6 +582,8 @@ async function run(argv: string[]): Promise<number> {
     throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
   }
 
+  // before anything reads a credential, whatever an older luxebots kept elsewhere moves into the store
+  const secrets = cmd === "user" ? null : await moved();
   if (cmd === "chat") {
     const effort = values.effort;
     if (effort !== undefined && asEffort(effort) === null) {
@@ -516,6 +624,16 @@ async function run(argv: string[]): Promise<number> {
     console.log(runUser(users, rest[0], rest[1], values.admin));
     return 0;
   }
+  if (cmd === "secret" && secrets) {
+    const closed = sealHome();
+    if (closed) console.error(`luxebots: ${closed}`);
+    return runSecret(rest[0], rest[1], values["no-check"], {
+      secrets,
+      input: process.stdin,
+      out: process.stdout,
+      err: process.stderr,
+    });
+  }
   if (cmd === "serve" && users.all().length === 0) {
     throw new UsageError("no users yet: luxebots user add <name> --admin");
   }
@@ -526,7 +644,7 @@ async function run(argv: string[]): Promise<number> {
   }
   const sealed = sealHome();
   if (sealed) console.error(`luxebots: ${sealed}`);
-  const parts = realParts(cmd === "serve", users);
+  const parts = realParts(cmd === "serve", users, secrets ?? Secrets.in(root));
   const { app } = compose(parts);
   console.log(
     parts.personal
@@ -575,6 +693,7 @@ const OPTIONS = {
   model: { type: "string" },
   effort: { type: "string" },
   print: { type: "string", short: "p" },
+  "no-check": { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 

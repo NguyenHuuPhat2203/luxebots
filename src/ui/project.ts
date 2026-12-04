@@ -5,7 +5,6 @@ import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped } from "../brains/brain.ts";
-import type { GeminiKey } from "../brains/gemini.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { Changes } from "../chat/changes.ts";
@@ -16,6 +15,7 @@ import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
+import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
 import type { ChannelMsg, JobMsg } from "../core/wire.ts";
@@ -47,6 +47,7 @@ import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
+import { secretCommands } from "./commands/secrets.ts";
 import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { LIVE } from "./lines.ts";
@@ -301,8 +302,8 @@ export interface Shared {
   readonly inbox: Inbox | null;
   /** a personal install's git hosting config; null on company server or terminal light app */
   readonly git: GitConfig | null;
-  /** a personal install's Gemini API key (`/gemini`); null: none */
-  readonly gemini: GeminiKey | null;
+  /** the home's credentials (`core/secrets.ts`) */
+  readonly secrets: Secrets;
   /** the chat apps by name (none on a company server) */
   readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
   /** chat -> the tools its editor lends, or null */
@@ -367,7 +368,8 @@ function commandsOf(
   return new Commands(
     [
       authCommands(shared.auth),
-      geminiCommands(remote ? null : shared.gemini),
+      geminiCommands(remote ? null : shared.secrets),
+      secretCommands(remote ? null : shared.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
       featureCommands(p, p.context, reset),
@@ -483,6 +485,8 @@ export function buildProject(
         memory,
         links,
         notify: (text) => channels.alert(ROUTINES_CHAT, text),
+        secrets: shared.secrets,
+        scope: path.basename(project),
       });
   const retro = new Retro(orch, brain, repo, changes);
   const built = {

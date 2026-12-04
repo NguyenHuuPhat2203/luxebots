@@ -5,7 +5,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 
 ## Map
 
-`src/` is folders by area, with `cli.ts` at its root: the entry point (`main`, and `chat` for `luxebots chat`); its `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`. One line per module, from its JSDoc.
+`src/` is folders by area, with `cli.ts` at its root: the entry point (`main`, `chat` for `luxebots chat`, `runSecret` for `luxebots secret`); its `compose` builds the inbox, the bots, the hub, the editor endpoint and `Projects`. One line per module, from its JSDoc.
 
 `std/`: what Node lacks, and child processes.
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
@@ -13,7 +13,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered (`onOutput` hands over new text every 500 ms), stop it with everything it started.
-- `seal.ts`: a secret kept so that only this OS user reads it back: DPAPI (CurrentUser) through PowerShell on Windows; elsewhere the bytes as they are, and the file mode protects them.
+- `seal.ts`: reads back what an older luxebots sealed for this OS user (DPAPI through PowerShell on Windows): `unseal` only, for `core/secrets_migration.ts`; nothing seals any more.
 - `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them (`stop` aborts them and waits).
 
 `core/`: the values every area shares, and where luxebots keeps its own state.
@@ -22,8 +22,9 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `HoldRules` (its `[change_gate]`: what keeps a change for a human), a check's result and its text, `signals` (review hints read from a diff), `fnmatch`, and a gate slip's key (`gateKey`, `gateOfKey`). Pure.
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
+- `secrets.ts`: every credential luxebots keeps, in one plain JSON file `<home>/secrets.json` (mode 0600, not encrypted yet): `Secrets` (`get`, `set`, `put`, `drop`, `list` without values, `on`, `refresh` for hot reload on the server's clock) and `KNOWN`, the one table of names (`<area>.<key>[:<scope>]`); `luxebots secret list|set|drop` is its CLI, the Keys & tokens card its web side. `secrets_migration.ts` moves the older places (key files, `.env`, tokens in `git.json`, the bots' files, `inbox.json`, `routines.json`, sealed token files) into it, with a backup in `<home>/pre-secrets/`.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
-- `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address, token (sealed with `std/seal`) and account, whether shipping is on, how often merges are looked for; a token is checked against its host before it is saved and nothing shows it again.
+- `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address and account, whether shipping is on, how often merges are looked for; its token is `github.token`/`gitlab.token` of `core/secrets.ts`, checked against its host before it is saved, read from the store at each use, and shown by nothing.
 - `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
 
 `repo/`: what the harness reads of, runs in and keeps of the repo it works in.
@@ -41,7 +42,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`, and `ByModel`, which sends each request to the provider its model names (one `Route` per extra provider); no SDK.
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
 - `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and its `codexRoute`.
-- `gemini.ts`: Gemini as a third brain for the roles that only read: the REST API with luxebots' own tool loop (`Read`, `Glob`, `Grep` kept in the repo, the harness's lent tools), its key (`GeminiKey`, `/gemini`) and `geminiRoute`.
+- `gemini.ts`: Gemini as a third brain for the roles that only read: the REST API with luxebots' own tool loop (`Read`, `Glob`, `Grep` kept in the repo, the harness's lent tools), its key (`gemini.api_key` of `core/secrets.ts`, `/gemini`) and `geminiRoute`.
 - `sessions.ts`: `SessionStore` = (channel, who) → provider session id, so an agent resumes its conversation; a channel is a feature's id or a chat's, `who` a role or `department:<name>`.
 - `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
 
@@ -57,7 +58,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `export.ts`: the graph written as an Obsidian vault (`exportVault`).
 
 `mail/`: the owner's mail, read-only.
-- `oauth.ts`: the owner's sign-in to a mail provider as far as it is the same for all: authorization code with PKCE in the system browser, sealed token file (`std/seal`), refresh (`OAuth`).
+- `oauth.ts`: the owner's sign-in to a mail provider as far as it is the same for all: authorization code with PKCE in the system browser, token cache kept in `core/secrets.ts` (`outlook.oauth`, `gmail.oauth`), refresh (`OAuth`).
 - `graph.ts`: Microsoft Graph without the mail: `GraphAuth` (Outlook's sign-in on `OAuth`) and the authenticated GET; the inbox builds its Outlook source on it.
 - `google.ts`: Google without the mail: `GoogleAuth` (Gmail's sign-in on `OAuth`) and the authenticated GET; the Gmail source builds on it.
 - `mime.ts`: the MIME text of a Gmail message: encoded words, charsets, HTML to text, address lists; pure.
@@ -94,7 +95,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `project.ts`: `Project`, `buildProject`, `steer` (the one way a typed message reaches a chat's developer) and `Channels` (a project's channels, its one `Humans`: it logs and sends to every subscriber, which is what the web's stream, the terminal chat, the chat apps and the editor endpoint are: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`).
 - `slips.ts`: the slips waiting for a human, whose chat a slip is, and the one funnel every answer goes through (`GET /api/slips`, `POST /api/slips/answer`, `/approve`, `/reject`, buttons, the picker).
 - `lines.ts`: `Lines` (a chat window's text; its messages are `ChannelMsg` of `core/wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged).
-- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`).
+- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `secrets`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`).
 - `editor/`: VS Code. `chat.ts` the endpoint, `messages.ts` how it reads an editor request's messages, `picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `tools.ts` VS Code runs the tools.
 - `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`).
 - `tui/`: the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting).
@@ -108,8 +109,8 @@ Elsewhere:
 
 A folder is an area, not a layer: the layers run across the folders, inner to outer.
 
-1. `std/aio`, `std/compat`, `std/difflib`, `std/seal`, `core/wire`
-2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `integrations/*`
+1. `std/aio`, `std/compat`, `std/difflib`, `std/seal`, `core/wire`, `core/secrets`
+2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `integrations/*`
 3. `core/domain`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
 5. `brains/codex`, `brains/claude`, `brains/gemini`, `mail/source`
@@ -139,6 +140,7 @@ Web UI, in `web/` (the director check is `tests/web/director.test.ts`, part of `
 - One app per home: the process that runs the app records itself in `<home>/server.json` (it listens, claims the record, then starts); the default command and `serve` refuse to start beside a live record. A record is never written over unless it is judged stale. Do not start a second server on a home that already has one.
 - Stopping an app (`App.stop`) aborts and waits for the turns and runs its requests started, in every project: a chat that built its own app leaves nothing running, and its cut-off work is picked up by the next start.
 - Company server: `node src/cli.ts serve`; add a user with `node src/cli.ts user add <name> [--admin]`.
+- Credentials: `node src/cli.ts secret list` (names and state, never a value), `secret set <name>` (the value from stdin or a hidden prompt; `--no-check` skips the provider check), `secret drop <name>`; with or without a server running (it picks a change up within seconds). Every older place is moved into `<home>/secrets.json` at the next start, the old files copied first to `<home>/pre-secrets/<time>/` (a rollback is putting them back and running the previous version).
 
 ## Rules
 
