@@ -136,6 +136,16 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .card-list .none { color: var(--muted); }
 .card-list .owner { color: var(--accent-ink); }
 .card-list div { display: flex; gap: var(--s-2); }
+/* Git hosting: this repo's line, its left rule says whether features ship (green), wait for a host (amber) or stay in the repo; the connect panel */
+.git-repo { margin: 0; padding: var(--s-2) var(--s-3); border-left: 2px solid var(--border2); border-radius: var(--r-sm); background: var(--surface); }
+.git-repo[data-state=ready] { border-left-color: var(--success); }
+.git-repo[data-state=wait] { border-left-color: var(--warning); }
+.git-repo small { display: block; margin-top: 2px; color: var(--muted); }
+.card-list .git-error { color: var(--warning); }
+.git-connect { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--border2); border-radius: var(--r-md); }
+.git-connect ol { display: flex; flex-direction: column; gap: var(--s-1); }
+.git-connect summary { cursor: pointer; color: var(--muted); }
+.git-connect details input { width: 100%; margin-top: var(--s-2); }
 .steps { margin: var(--s-2) 0; padding-left: 1.2em; color: var(--muted); font-size: var(--t-label); }
 .card > button { align-self: flex-start; }
 .settings a { color: var(--fg); text-decoration: underline; } /* the text colour, underlined: not the browser's blue, nor its visited violet, nor the human's gold */
