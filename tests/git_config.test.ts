@@ -168,6 +168,19 @@ test("test_connect_refuses_a_url_with_embedded_credentials", async () => {
   );
 });
 
+test("test_a_host_over_plain_http_is_refused_and_one_kept_from_before_ships_nothing", async () => {
+  const { file, cfg, reopen } = configIn();
+  await assert.rejects(
+    () => cfg.connect("gitlab", TOKEN, "http://git.corp.local"),
+    (e: unknown) => e instanceof ValueError && /must start with https/.test(e.message),
+  );
+  const old = { url: "http://git.corp.local", token: TOKEN, user: "alice", error: "" };
+  writeFileSync(file, JSON.stringify({ on: true, poll_interval_s: 30, hosts: { gitlab: old } }));
+  const kept = reopen();
+  assert.equal(kept.resolve("http://git.corp.local/org/sub/repo.git"), null);
+  assert.match(kept.status().hosts[0].error, /^http is not allowed/);
+});
+
 test("test_connect_refuses_a_token_with_whitespace", async () => {
   await assert.rejects(
     () => configIn().cfg.connect("gitlab", "glpat-tok extra", "https://gitlab.com"),

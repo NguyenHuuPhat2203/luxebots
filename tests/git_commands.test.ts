@@ -229,14 +229,13 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
   gitSync(repo, ["add", "-A"]);
   gitSync(repo, ["commit", "-m", "init"]);
   gitSync(repo, ["remote", "add", "origin", "https://gitlab.com/acme/web.git"]);
-  gitSync(repo, [
-    "config",
-    `url.${bare.replaceAll("\\", "/")}.insteadOf`,
-    "https://gitlab.com/acme/web.git",
-  ]);
-  gitSync(repo, ["push", "-u", "origin", "main"]);
+  gitSync(repo, ["push", bare, "main"]);
 
-  const fakeHost = new FakeGitHost("gitlab", { projectPath: "acme/web", user: "alice" });
+  const fakeHost = new FakeGitHost("gitlab", {
+    projectPath: "acme/web",
+    user: "alice",
+    gitUrl: bare,
+  });
   const git = new GitConfig(path.join(dir, "git.json"), { hosts: fakeHost.hosts() });
   await git.connect("gitlab", "glpat-feat-token");
 

@@ -1,7 +1,11 @@
 /**
  * The git worktree a feature works in, from its creation inside a sandbox folder to the commit
- * and push that ships it. The host's token travels in the environment only, never in argv or
- * `.git/config`, and every git call turns off hooks, fsmonitor and the `ext::` transport.
+ * and push that ships it, with the user's own git: their global and system config, their
+ * credentials. The repo's own config is not trusted (`assertRepoConfigSafe`): a setting there
+ * that makes git run a program or send a request elsewhere stops every git call of luxebots,
+ * since anything that can write to the repo, an agent too, could have put it there. The
+ * host's token travels in the environment only, never in argv or `.git/config`; every git call
+ * turns off hooks, fsmonitor and the `ext::` transport, and never waits for a password.
  */
 import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -24,8 +28,29 @@ const SAFE_GIT_FLAGS = [
 ] as const;
 const GIT_ENV = {
   GIT_TERMINAL_PROMPT: "0",
-  GIT_ALLOW_PROTOCOL: "https:http:ssh:file",
+  // Git Credential Manager: never a window asking for a password
+  GCM_INTERACTIVE: "never",
+  GIT_ALLOW_PROTOCOL: "https:ssh:file",
 } as const;
+/**
+ * The keys of a repo's own git config that make git run a program, read another file or send a
+ * request (and the token) elsewhere. Hooks and fsmonitor are turned off by flags instead, so a
+ * repo's `core.hooksPath` (husky) does not stop it.
+ */
+const RISKY_KEYS: readonly RegExp[] = [
+  /^core\.(sshcommand|askpass|gitproxy|worktree|alternaterefscommand)$/,
+  /^credential\./,
+  /^gpg\.(.+\.)?program$/,
+  /^https?\.(.+\.)?(proxy|sslverify|sslcainfo|sslcapath|sslcert|sslkey|extraheader|cookiefile)$/,
+  /^remote\..+\.(uploadpack|receivepack|proxy|pushurl)$/,
+  /^url\..+\.(insteadof|pushinsteadof)$/,
+  /^filter\./,
+  /^lfs\./,
+  /^include\.path$/,
+  /^includeif\./,
+  /^submodule\..+\.update$/,
+  /^extensions\.worktreeconfig$/,
+];
 const TRANSIENT_GIT =
   /Could not resolve host|Connection timed out|Connection refused|Failed to connect|The requested URL returned error: 5|RPC failed|timed out|Temporary failure in name resolution|Recv failure|SSL_ERROR_SYSCALL|Remote end hung up/i;
 
@@ -158,14 +183,25 @@ function setupEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Build env for git remote calls: disables prompts, restricts protocols, and injects HTTPS Basic auth without touching .git/config. */
+/**
+ * `base` with git never asking for a password and the transports it may use narrowed to
+ * `GIT_ENV`'s: a narrower `GIT_ALLOW_PROTOCOL` already set (a test's `file`) stays narrower.
+ */
+function quiet(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const ours = GIT_ENV.GIT_ALLOW_PROTOCOL.split(":");
+  const theirs = base.GIT_ALLOW_PROTOCOL?.split(":");
+  const allowed = theirs === undefined ? ours : ours.filter((p) => theirs.includes(p));
+  return { ...base, ...GIT_ENV, GIT_ALLOW_PROTOCOL: allowed.join(":") };
+}
+
+/** Build env for git remote calls: disables prompts, restricts protocols, and injects HTTPS Basic auth (over https only) without touching .git/config. */
 export function gitAuthEnv(
   url: string | null,
   auth?: PushAuth | null,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...baseEnv, ...GIT_ENV };
-  if (auth?.token && url && /^https?:\/\//i.test(url.trim())) {
+  const env = quiet(baseEnv);
+  if (auth?.token && url && /^https:\/\//i.test(url.trim())) {
     const user = PROVIDERS[auth.provider].pushUser;
     const basic = Buffer.from(`${user}:${auth.token}`, "utf-8").toString("base64");
     const baseUrl = auth.baseUrl.replace(/\/+$/, "");
@@ -179,6 +215,24 @@ export function gitAuthEnv(
 /** A read-only git query with the hardened flags: its output, null when it fails. */
 function query(args: string[], cwd: string): Promise<Buffer | null> {
   return git([...SAFE_GIT_FLAGS, ...args], cwd);
+}
+
+/**
+ * The repo's own git config (`.git/config`, also from a worktree of it) sets nothing in
+ * `RISKY_KEYS`; else a `WorktreeError` naming the keys, and no git runs. The user's global and
+ * system config are theirs and are not read here.
+ */
+export async function assertRepoConfigSafe(cwd: string): Promise<void> {
+  const out = await query(["config", "--local", "--name-only", "--list"], cwd);
+  if (out === null) throw new WorktreeError(`cannot read the repo's git config in ${cwd}`);
+  const keys = out
+    .toString("utf-8")
+    .split(/\r?\n/)
+    .filter((k) => k !== "" && RISKY_KEYS.some((r) => r.test(k.toLowerCase())));
+  if (keys.length === 0) return;
+  throw new WorktreeError(
+    `the repo's own git config (.git/config) sets ${[...new Set(keys)].join(", ")}: git would run a program or send a request elsewhere for it, so luxebots runs no git here. Move it to your global git config, or remove it`,
+  );
 }
 
 /** Read the configured URL for `remote` (default `"origin"`), or null if absent. */
@@ -246,7 +300,7 @@ async function runGit(
   const gitExe = which("git");
   if (gitExe === null) throw new WorktreeError("git is not installed");
   const token = opts.token ?? "";
-  const env: NodeJS.ProcessEnv = { ...(opts.env ?? process.env), ...GIT_ENV };
+  const env = quiet(opts.env ?? process.env);
   let res: { code: number | null; output: string };
   try {
     res = await exec(gitExe, ["-C", cwd, ...SAFE_GIT_FLAGS, ...args], {
@@ -272,11 +326,10 @@ async function runGit(
   return res.output;
 }
 
+/** The base branch as last fetched from the remote: never a local branch, which may hold commits not pushed. */
 async function resolveBaseRef(cwd: string, remote: string, base: string): Promise<string | null> {
-  for (const ref of [`refs/remotes/${remote}/${base}`, `refs/heads/${base}`]) {
-    if ((await query(["rev-parse", "--verify", "-q", ref], cwd)) !== null) return ref;
-  }
-  return null;
+  const ref = `refs/remotes/${remote}/${base}`;
+  return (await query(["rev-parse", "--verify", "-q", ref], cwd)) !== null ? ref : null;
 }
 
 /** True when HEAD is at least one commit ahead of `remote`/`base`. */
@@ -323,10 +376,12 @@ async function runSetup(
 
 /**
  * Make the feature's worktree ready: an isolated worktree at `opts.dir` (strictly inside
- * `opts.worktreesRoot`) on `opts.branch`, started from `opts.remote`/`opts.base`, with `setup`
- * run in it. A ready worktree is left alone. A directory that is no worktree (half created) is
- * made anew. A worktree whose setup did not finish is kept, since it may hold an agent's
- * uncommitted work: only its setup runs again.
+ * `opts.worktreesRoot`) on `opts.branch`, started from `opts.base` as fetched from the project's
+ * address `opts.url` into `refs/remotes/<remote>/<base>`, with `setup` run in it. A failed fetch
+ * goes on from the copy fetched before, and stops when there is none: never from a local branch.
+ * A ready worktree is left alone. A directory that is no worktree (half created) is made anew.
+ * A worktree whose setup did not finish is kept, since it may hold an agent's uncommitted
+ * work: only its setup runs again.
  */
 export async function createWorktree(opts: {
   repo: string;
@@ -335,6 +390,8 @@ export async function createWorktree(opts: {
   branch: string;
   base: string;
   remote: string;
+  /** the project's git address on its host (`Resolved.url`) */
+  url: string;
   auth?: PushAuth | null;
   setup?: readonly string[] | null;
   setupTimeoutS?: number;
@@ -352,10 +409,10 @@ export async function createWorktree(opts: {
   let fetched = false;
   let note: string | null = null;
   if (!existsSync(path.join(opts.dir, ".git"))) {
+    assertSafeRemoteUrl(opts.url);
+    await assertRepoConfigSafe(opts.repo);
     mkdirSync(opts.worktreesRoot, { recursive: true });
-    const url = await remoteUrl(opts.repo, opts.remote);
-    if (url) assertSafeRemoteUrl(url);
-    const env = gitAuthEnv(url, opts.auth);
+    const env = gitAuthEnv(opts.url, opts.auth);
     const token = opts.auth?.token;
     rmSync(marker, { force: true });
     if (existsSync(opts.dir)) {
@@ -363,22 +420,25 @@ export async function createWorktree(opts: {
       await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
     }
 
-    if (url) {
-      try {
-        await runGit(opts.repo, ["fetch", "--", opts.remote, opts.base], {
+    const ref = `refs/remotes/${opts.remote}/${opts.base}`;
+    try {
+      await runGit(
+        opts.repo,
+        ["fetch", "--no-tags", "--", opts.url, `+refs/heads/${opts.base}:${ref}`],
+        {
           env,
-          timeoutMs: 30_000,
+          timeoutMs: 120_000,
           signal: opts.signal,
           token,
-        });
-        fetched = true;
-      } catch (e) {
-        if (isAbort(e)) throw e;
-        note = `fetch ${opts.remote}/${opts.base} skipped: ${scrubToken(errorText(e), token ?? "")}`;
-      }
+        },
+      );
+      fetched = true;
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      if ((await resolveBaseRef(opts.repo, opts.remote, opts.base)) === null) throw e;
+      note = `fetch of ${opts.base} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
     }
-    const startPoint = (await resolveBaseRef(opts.repo, opts.remote, opts.base)) ?? "HEAD";
-    await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, startPoint], {
+    await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, ref], {
       env,
       signal: opts.signal,
       token,
@@ -406,13 +466,14 @@ export async function hasChanges(opts: {
   assertConfinedWorktreeDir(opts.worktreesRoot, opts.dir);
   assertSafeRemote(opts.remote);
   assertSafeRefName(opts.base, "base branch");
+  await assertRepoConfigSafe(opts.dir); // `status` runs the filters the config names
   return (await isDirty(opts.dir)) || (await isAhead(opts.dir, opts.remote, opts.base));
 }
 
 /**
- * Stage, commit (when dirty), verify at least one commit ahead of base, and push `branch` to `remote`.
- * Strictly confined to `opts.worktreesRoot` and `luxebots/*` branches. `message` may hold a
- * subject, a blank line and a body.
+ * Stage, commit (when dirty), verify at least one commit ahead of base, and push `branch` to the
+ * project's address `url`. Strictly confined to `opts.worktreesRoot` and `luxebots/*` branches.
+ * `message` may hold a subject, a blank line and a body.
  */
 export async function commitAndPush(opts: {
   worktreesRoot: string;
@@ -420,6 +481,8 @@ export async function commitAndPush(opts: {
   branch: string;
   base: string;
   remote: string;
+  /** the project's git address on its host (`Resolved.url`) */
+  url: string;
   message: string;
   auth?: PushAuth | null;
   signal?: AbortSignal;
@@ -428,6 +491,8 @@ export async function commitAndPush(opts: {
   assertManagedBranch(opts.branch);
   assertSafeRemote(opts.remote);
   assertSafeRefName(opts.base, "base branch");
+  assertSafeRemoteUrl(opts.url);
+  await assertRepoConfigSafe(opts.dir);
 
   const token = opts.auth?.token ?? "";
   await runGit(opts.dir, ["add", "-A"], { signal: opts.signal, token });
@@ -453,14 +518,11 @@ export async function commitAndPush(opts: {
   const headBuf = await query(["rev-parse", "HEAD"], opts.dir);
   const commit = headBuf ? headBuf.toString("utf-8").trim() : "";
 
-  const url = await remoteUrl(opts.dir, opts.remote);
-  if (!url) throw new WorktreeError(`git remote '${opts.remote}' is not configured`);
-  assertSafeRemoteUrl(url);
-  const env = gitAuthEnv(url, opts.auth);
+  const env = gitAuthEnv(opts.url, opts.auth);
 
   await runGit(
     opts.dir,
-    ["push", "--no-verify", "-u", "--", opts.remote, `HEAD:refs/heads/${opts.branch}`],
+    ["push", "--no-verify", "--", opts.url, `HEAD:refs/heads/${opts.branch}`],
     { env, signal: opts.signal, token },
   );
 

@@ -17,6 +17,7 @@ import {
   defaultBase,
   hasChanges,
   makeBranchName,
+  ready,
   remoteUrl,
   removeWorktree,
   WorktreeError,
@@ -163,6 +164,10 @@ export class Shipping {
     }
     return lock.run(async () => {
       const decl = this.declared();
+      const to = await this.host(git.remote);
+      if (to === null && !ready(dir)) {
+        throw new WorktreeError("git host is disconnected or the repo's remote is on none (/git)");
+      }
       const made = await createWorktree({
         repo,
         worktreesRoot: this.root(),
@@ -170,7 +175,8 @@ export class Shipping {
         branch: git.branch,
         base: git.base,
         remote: git.remote,
-        auth: (await this.host(git.remote))?.auth ?? null,
+        url: to?.url ?? "",
+        auth: to?.auth ?? null,
         setup: decl?.setup ?? null,
         setupTimeoutS: decl?.setup_timeout,
         signal,
@@ -240,7 +246,14 @@ export class Shipping {
     const backoff = this.limits.retry_backoff_s;
     for (let attempt = 0; ; attempt++) {
       try {
-        await commitAndPush({ ...at, branch: git.branch, message, auth: to.auth, signal });
+        await commitAndPush({
+          ...at,
+          branch: git.branch,
+          url: to.url,
+          message,
+          auth: to.auth,
+          signal,
+        });
         const pr =
           (await to.host.findOpenPR(git.branch, git.base)) ?? (await to.host.createPR(request));
         this.git?.setError(to.ref.provider, "");
