@@ -8,8 +8,11 @@
  * waits, and its feature is told why. A chat's developer knows its files only as it writes them:
  * a write into a file another job holds is refused with a reason the model reads. A chat's holds
  * are its open change's files (`watch`); a task's are kept here until the orchestrator sees its
- * change decided (`settle`). The checks ask who is writing (`busy`, `quiet`): a red run while
- * another job was writing runs again once it has stopped.
+ * change decided (`settle`). The checks ask who is writing in the tree they check (`busy`,
+ * `quiet`): a red run while another job was writing there runs again once it has stopped.
+ * A feature in a git worktree of its own writes in another tree of the same repo: its files and
+ * a chat's never hold each other, and a file both change is only said (`elsewhere`), since the
+ * merge of its branch will have to put the two together.
  */
 import path from "node:path";
 import { cochange, coupled, type Graph } from "../repo/cochange.ts";
@@ -48,10 +51,11 @@ export interface ChatHold {
 /** How long a red run's second try waits for the others to stop writing before it runs anyway. */
 const QUIET_MS = 10 * 60 * 1000;
 
-/** What a job holds: each file by the key it is compared with, and how it is shown. */
+/** What a job holds: each file by the key it is compared with, and how it is shown; `root`: the key of the tree it writes in. */
 interface Holds {
   key: string;
   label: string;
+  root: string;
   files: Map<string, string>;
 }
 
@@ -67,6 +71,10 @@ function keyOf(file: string, cwd: string): string {
 const clash = (a: string, b: string): boolean =>
   a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
+/** What is said of `files` (`Conductor.elsewhere`) that another tree of the repo changes too. */
+export const apartNote = (files: readonly string[]): string =>
+  `also changed in another working tree of this repo: ${files.join(", ")}; the merge will have to put the two together`;
+
 export class Conductor {
   /** task key -> its feature, task and what it holds */
   private readonly tasks = new Map<string, Holds & { feature: string; task: string }>();
@@ -79,6 +87,8 @@ export class Conductor {
   private readonly lastWrite = new Map<string, number>();
   /** key -> when its runs began (ms): what it wrote since then it may have left half done */
   private readonly began = new Map<string, number>();
+  /** key -> the tree its runs write in (`keyOf(".", cwd)`) */
+  private readonly trees = new Map<string, string>();
   private chats: () => readonly ChatHold[] = () => [];
   /** set and replaced at every move: whoever waits looks again */
   private moved = new Event();
@@ -110,13 +120,19 @@ export class Conductor {
       const key = chatHolder(c.chat).key;
       if (key === me) continue;
       const files = new Map(c.files.map((f) => [keyOf(f, c.cwd), f]));
-      out.push({ key, label: `change #${c.id} of chat ${c.chat}`, files });
+      const label = `change #${c.id} of chat ${c.chat}`;
+      out.push({ key, label, root: keyOf(".", c.cwd), files });
     }
     return out;
   }
 
   private writing(key: string): boolean {
     return (this.runs.get(key) ?? 0) > 0 && (this.checks.get(key) ?? 0) === 0;
+  }
+
+  /** `key` writes in the tree `root` (a job not seen running yet may write anywhere). */
+  private within(key: string, root: string): boolean {
+    return (this.trees.get(key) ?? root) === root;
   }
 
   /**
@@ -140,6 +156,8 @@ export class Conductor {
       }
     }
     this.lastWrite.set(h.key, Date.now());
+    this.labels.set(h.key, h.label);
+    this.trees.set(h.key, keyOf(".", cwd)); // what it wrote is in this tree
     this.tasks.get(h.key)?.files.set(key, rel);
     return null;
   }
@@ -152,7 +170,8 @@ export class Conductor {
     if (this.off || h.feature === undefined || h.task === undefined) return;
     let t = this.tasks.get(h.key);
     if (t === undefined) {
-      t = { key: h.key, label: h.label, feature: h.feature, task: h.task, files: new Map() };
+      const { key, label } = h;
+      t = { key, label, feature: h.feature, task: h.task, root: keyOf(".", cwd), files: new Map() };
       this.tasks.set(h.key, t);
     }
     for (const f of files) t.files.set(keyOf(f, cwd), f);
@@ -247,10 +266,11 @@ export class Conductor {
     if (freed) this.wake();
   }
 
-  /** `fn` is a run of `h` that writes: others see it writing while it runs. */
-  async running<T>(h: Holder, fn: () => Promise<T>): Promise<T> {
+  /** `fn` is a run of `h` that writes in the tree `cwd`: others see it writing while it runs. */
+  async running<T>(h: Holder, cwd: string, fn: () => Promise<T>): Promise<T> {
     if (this.off) return fn();
     this.labels.set(h.key, h.label);
+    this.trees.set(h.key, keyOf(".", cwd));
     const n = this.runs.get(h.key) ?? 0;
     if (n === 0) this.began.set(h.key, Date.now());
     this.runs.set(h.key, n + 1);
@@ -294,24 +314,29 @@ export class Conductor {
     );
   }
 
-  /** Who but `me` has work half done in the repo now, or wrote a file since `since` (ms). */
-  busy(me: Holder, since: number): string[] {
+  /** Who but `me` has work half done in the tree `cwd` now, or wrote a file there since `since` (ms). */
+  busy(me: Holder, since: number, cwd: string): string[] {
+    const root = keyOf(".", cwd);
     const out = new Set<string>();
     for (const key of this.runs.keys()) {
-      if (key !== me.key && this.dirty(key)) out.add(this.labels.get(key) ?? key);
+      if (key !== me.key && this.within(key, root) && this.dirty(key))
+        out.add(this.labels.get(key) ?? key);
     }
     for (const [key, at] of this.lastWrite) {
-      if (key !== me.key && at >= since) out.add(this.labels.get(key) ?? key);
+      if (key !== me.key && this.within(key, root) && at >= since)
+        out.add(this.labels.get(key) ?? key);
     }
     return [...out];
   }
 
-  /** Resolves once no job but `me` has work half done in the repo, or after `quietMs` all the same. */
-  async quiet(me: Holder, signal?: AbortSignal): Promise<void> {
+  /** Resolves once no job but `me` has work half done in the tree `cwd`, or after `quietMs` all the same. */
+  async quiet(me: Holder, cwd: string, signal?: AbortSignal): Promise<void> {
+    const root = keyOf(".", cwd);
     const until = Date.now() + this.quietMs;
     for (;;) {
       const moved = this.moved;
-      if (![...this.runs.keys()].some((k) => k !== me.key && this.dirty(k))) return;
+      const half = (k: string) => k !== me.key && this.within(k, root) && this.dirty(k);
+      if (![...this.runs.keys()].some(half)) return;
       const left = until - Date.now();
       if (left <= 0) return;
       try {
@@ -332,6 +357,31 @@ export class Conductor {
     for (const f of mine.files) {
       const key = keyOf(f, mine.cwd);
       const other = others.find((o) => [...o.files.keys()].some((k) => clash(key, k)));
+      if (other !== undefined) out.push(`${f} (${other.label})`);
+    }
+    return out;
+  }
+
+  /**
+   * The `files` of `h` (in the tree `cwd`) that a job writing in another tree of the repo holds
+   * too (a feature in its own worktree), as `file (label)`: the merge will have to put both together.
+   */
+  elsewhere(h: Holder, files: readonly string[], cwd: string): string[] {
+    if (this.off) return [];
+    const root = keyOf(".", cwd);
+    const inside = (k: string, r: string): string | null =>
+      k.startsWith(`${r}/`) ? k.slice(r.length + 1) : null;
+    const others = this.holds(h.key).filter((o) => o.root !== root);
+    const out: string[] = [];
+    for (const f of files) {
+      const mine = inside(keyOf(f, cwd), root);
+      if (mine === null) continue;
+      const other = others.find((o) =>
+        [...o.files.keys()].some((k) => {
+          const theirs = inside(k, o.root);
+          return theirs !== null && clash(mine, theirs);
+        }),
+      );
       if (other !== undefined) out.push(`${f} (${other.label})`);
     }
     return out;

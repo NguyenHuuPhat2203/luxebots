@@ -49,7 +49,7 @@ import {
   resolveReal,
   ValueError,
 } from "../std/compat.ts";
-import { type Conductor, type Holder, taskHolder } from "./conductor.ts";
+import { apartNote, type Conductor, type Holder, taskHolder } from "./conductor.ts";
 import { criterionLine } from "./slips.ts";
 import {
   By,
@@ -293,12 +293,12 @@ export class AgentRunner {
       const since = Date.now();
       const results = await once();
       if (!results.some((c) => c.ok === false)) return results;
-      const others = this.conductor.busy(holder, since);
+      const others = this.conductor.busy(holder, since, repo);
       if (others.length === 0) return results;
       await say?.(
         `checks red while ${others.join(", ")} was writing: not counted, they run again once it has stopped`,
       );
-      await this.conductor.quiet(holder, signal);
+      await this.conductor.quiet(holder, repo, signal);
       return once();
     });
   }
@@ -337,7 +337,7 @@ export class AgentRunner {
       try {
         await this.waitRateLimit(feature_id, signal);
         const one = () => this.once(feature_id, action, brief, trace, signal);
-        ran = holder !== null ? await this.conductor.running(holder, one) : await one();
+        ran = holder !== null ? await this.conductor.running(holder, place.cwd, one) : await one();
       } catch (e) {
         if (isAbort(e)) throw e;
         const reason = errorText(e);
@@ -632,10 +632,18 @@ export class AgentRunner {
         output.files,
       );
       const files = taskFiles(this.feature(feature_id), task_id, output.files);
+      const marked = marks(declared, files, kept);
+      // a feature in its own worktree and a chat (or another feature) both changed these
+      const holder = this.holderOf(feature_id, action);
+      const apart = holder !== null ? this.conductor.elsewhere(holder, files, task.cwd) : [];
+      if (apart.length > 0) {
+        marked.hints = [...(marked.hints ?? []), apartNote(apart)];
+        await this.notify(feature_id, `${holder?.label}: ${apartNote(apart)}`);
+      }
       out = {
         ...output,
         ...(results.length > 0 && { checks: results }),
-        ...marks(declared, files, kept),
+        ...marked,
       };
       if (results.length > 0) extra.auto = auto;
     } else {

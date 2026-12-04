@@ -117,7 +117,7 @@ test("test_a_task_waits_while_another_job_writes_a_file_that_changes_with_one_it
   const c = new Conductor();
   c.watch(() => [{ chat: "web:1", id: 1, cwd: repo, files: ["b.ts"] }]);
   const writing = Promise.withResolvers<void>();
-  const run = c.running(chatHolder("web:1"), () => writing.promise);
+  const run = c.running(chatHolder("web:1"), repo, () => writing.promise);
   const said: string[] = [];
   const admitted = c.admit(taskHolder("F", "t1"), ["a.ts"], repo, signal, async (t) => {
     said.push(t);
@@ -134,20 +134,21 @@ test("test_a_task_waits_while_another_job_writes_a_file_that_changes_with_one_it
 });
 
 test("test_quiet_waits_for_the_others_with_work_half_done_but_not_for_ever", async () => {
+  const repo = tmpDir();
   const c = new Conductor({ quietMs: 60 });
   const me = chatHolder("web:1");
   const web2 = chatHolder("web:2");
   const other = Promise.withResolvers<void>();
-  const run = c.running(web2, () => other.promise);
+  const run = c.running(web2, repo, () => other.promise);
   const later = () => Date.now() + 1; // no write since: only work half done counts
-  assert.deepEqual(c.busy(me, later()), []); // it runs, but has written nothing yet
+  assert.deepEqual(c.busy(me, later(), repo), []); // it runs, but has written nothing yet
   c.wrote(web2);
-  assert.deepEqual(c.busy(me, later()), ["chat web:2"]);
+  assert.deepEqual(c.busy(me, later(), repo), ["chat web:2"]);
   await c.checking(web2, async () => {
-    assert.deepEqual(c.busy(me, later()), []); // in its checks it is not writing
+    assert.deepEqual(c.busy(me, later(), repo), []); // in its checks it is not writing
   });
   let quiet = false;
-  const q = c.quiet(me).then(() => {
+  const q = c.quiet(me, repo).then(() => {
     quiet = true;
   });
   await sleep(10);
@@ -158,13 +159,46 @@ test("test_quiet_waits_for_the_others_with_work_half_done_but_not_for_ever", asy
   assert.equal(quiet, true);
   const never = Promise.withResolvers<void>();
   const web3 = chatHolder("web:3");
-  const stuck = c.running(web3, () => never.promise);
+  const stuck = c.running(web3, repo, () => never.promise);
   c.wrote(web3);
   const t0 = Date.now();
-  await c.quiet(me); // gives up after its limit
+  await c.quiet(me, repo); // gives up after its limit
   assert.ok(Date.now() - t0 >= 50);
   never.resolve();
   await stuck;
+});
+
+test("test_a_job_in_another_tree_of_the_repo_neither_holds_nor_reddens_but_a_file_both_change_is_said", async () => {
+  const repo = tmpDir();
+  const tree = tmpDir(); // a feature's own worktree
+  const c = new Conductor({ quietMs: 2000 });
+  const t1 = taskHolder("F", "t1");
+  const web1 = chatHolder("web:1");
+  c.hold(t1, ["src/auth.ts", "lib/"], tree);
+  assert.equal(c.refuse(web1, "src/auth.ts", repo), null); // the worktree's copy is not the repo's
+  c.watch(() => [{ chat: "web:1", id: 1, cwd: repo, files: ["src/auth.ts", "src/other.ts"] }]);
+  const mine = ["src/auth.ts", "src/other.ts", "lib/x.ts"];
+  assert.deepEqual(c.elsewhere(web1, mine, repo), [
+    "src/auth.ts (task t1 of feature F)",
+    "lib/x.ts (task t1 of feature F)",
+  ]);
+  assert.deepEqual(c.elsewhere(t1, ["src/auth.ts"], tree), [
+    "src/auth.ts (change #1 of chat web:1)",
+  ]);
+  // web:1's change is in web:2's tree: that one holds (`refuse`), it is no note
+  assert.deepEqual(c.elsewhere(chatHolder("web:2"), ["src/auth.ts"], repo), [
+    "src/auth.ts (task t1 of feature F)",
+  ]);
+  const writing = Promise.withResolvers<void>();
+  const run = c.running(t1, tree, () => writing.promise);
+  c.wrote(t1);
+  assert.deepEqual(c.busy(web1, 0, repo), []); // it writes in its own tree
+  assert.deepEqual(c.busy(chatHolder("web:2"), 0, tree), ["task t1 of feature F"]);
+  const t0 = Date.now();
+  await c.quiet(web1, repo);
+  assert.ok(Date.now() - t0 < 1000); // nothing half done in the repo's tree
+  writing.resolve();
+  await run;
 });
 
 /** A coder that writes through the PreToolUse hook (`before_write`) first, as Claude Code does; a refused write is not made. */
@@ -351,7 +385,7 @@ test("test_red_checks_while_another_job_writes_run_again_once_it_stops_and_that_
 
   // another job has work half done (what it writes is what the check is missing): red, not counted
   const writing = Promise.withResolvers<void>();
-  const other = conductor.running(chatHolder("web:2"), () => writing.promise);
+  const other = conductor.running(chatHolder("web:2"), repo, () => writing.promise);
   conductor.wrote(chatHolder("web:2"));
   const ran = runner.runChecks(repo, declared, { holder: t1, say });
   await until(() => said.length > 0);

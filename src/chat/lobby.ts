@@ -48,7 +48,7 @@ import type { SlipMsg } from "../core/wire.ts";
 import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "../mail/inbox.ts";
 import { type Memory, Who } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
-import { chatHolder } from "../orchestrator/conductor.ts";
+import { apartNote, chatHolder } from "../orchestrator/conductor.ts";
 import type { Humans } from "../orchestrator/ports.ts";
 import type { Orchestrator } from "../orchestrator/service.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
@@ -256,8 +256,8 @@ export class Lobby {
   /** The worst way a settled turn ended, while the chat's other turns go on. */
   private readonly worst = new Map<string, "done" | "stopped" | "failed">();
   private readonly onTurn: LobbyOptions["onTurn"];
-  /** chat -> the files of its change another job holds too, as last said: said again only when it changes */
-  private readonly overlaps = new Map<string, string>();
+  /** chat -> what was last said of its change's files that other jobs change too: said again only when it changes */
+  private readonly overlaps = new Map<string, string[]>();
   private readonly trust: Trust | null;
   /** The chats told their repo is not trusted, in this run of the app: said once each. */
   private readonly warned = new Set<string>();
@@ -272,8 +272,15 @@ export class Lobby {
   ) {
     this.changes = opts.changes ?? null;
     const changes = this.changes;
-    // a chat holds the files of its open change until a human decides it
-    if (changes !== null) orch.conductor.watch(() => changes.held());
+    // a chat holds the files of its open change until a human decides it; its slip says what
+    // another tree of the repo (a feature's worktree) changes too
+    if (changes !== null) {
+      orch.conductor.watch(() => changes.held());
+      changes.noting((chat, files) => {
+        const apart = orch.conductor.elsewhere(chatHolder(chat), files, this.cwd);
+        return apart.length > 0 ? [apartNote(apart)] : [];
+      });
+    }
     this.approvals = opts.approvals ?? new Approvals(human);
     this.trust = opts.trust ?? null;
     this.orch = orch;
@@ -655,7 +662,8 @@ export class Lobby {
    * the turn ends with the rule of the change gate, which passes it on its own or puts a slip
    * to a human (always, when someone but the owner asked: `seat`). The developer never waits
    * for the slip. While it works the conductor counts it as writing; when the turn is over, a
-   * file of its change that another job holds too (a shell command wrote it) is said.
+   * file of its change that another job holds too (a shell command wrote it), or that another
+   * tree of the repo changes too (a feature's worktree), is said.
    */
   private async developerTurn(
     task: AgentTask,
@@ -668,7 +676,7 @@ export class Lobby {
     this.changes?.begin(chat, seat !== null);
     let ended: "done" | "stopped" | "failed" = "done";
     try {
-      await this.orch.conductor.running(holder, () => this.work(task, kit, signal, seat));
+      await this.orch.conductor.running(holder, task.cwd, () => this.work(task, kit, signal, seat));
     } catch (e) {
       ended = isAbort(e) ? "stopped" : "failed";
       throw e;
@@ -676,14 +684,20 @@ export class Lobby {
       if (this.failures.has(signal)) ended = "failed";
       await this.changes?.end(chat, ended);
       this.orch.conductor.wake(); // the change may have passed or been dropped: its files are free
-      const both = this.orch.conductor.shared(holder).join(", ");
-      if (both !== "" && both !== this.overlaps.get(chat)) {
-        await this.human.notify(
-          chat,
-          `a shell command changed files another job holds: ${both}; a Reject of either change puts them back`,
-        );
-      }
-      this.overlaps.set(chat, both);
+      const shared = this.orch.conductor.shared(holder);
+      const files = this.changes?.files(chat) ?? [];
+      const apart = this.orch.conductor.elsewhere(holder, files, task.cwd);
+      const notes = [
+        ...(shared.length > 0
+          ? [
+              `a shell command changed files another job holds: ${shared.join(", ")}; a Reject of either change puts them back`,
+            ]
+          : []),
+        ...(apart.length > 0 ? [apartNote(apart)] : []),
+      ];
+      const said = this.overlaps.get(chat) ?? [];
+      for (const note of notes) if (!said.includes(note)) await this.human.notify(chat, note);
+      this.overlaps.set(chat, notes);
     }
   }
 

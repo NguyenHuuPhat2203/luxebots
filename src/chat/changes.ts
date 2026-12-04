@@ -136,6 +136,9 @@ export class Changes {
   /** chat -> the last thing said of a shell command that could not be watched: said once */
   private readonly told = new Map<string, string>();
 
+  /** chat, its change's files -> what other jobs' work says of them, for its slip (see `noting`) */
+  private others: (chat: string, files: string[]) => string[] = () => [];
+
   /**
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
    * `undo/` under it); `cwd`: the repo. The changes still open are loaded, their slips up.
@@ -193,6 +196,11 @@ export class Changes {
   /** The slips waiting: the open changes whose turn is over. */
   slips(): SlipMsg[] {
     return [...this.open.values()].filter((e) => e.asked).map((e) => this.askOf(e));
+  }
+
+  /** Where a change's slip learns what other jobs say of its files (the conductor: another tree changes them too). */
+  noting(others: (chat: string, files: string[]) => string[]): void {
+    this.others = others;
   }
 
   /** The key of the slip `chat` has up for its change, or null. */
@@ -512,7 +520,7 @@ export class Changes {
           ? [`edits ${edited}: a check is a command, a person reads what it says first`]
           : []),
       ],
-      hints: seen.hints,
+      hints: [...seen.hints, ...this.others(e.rec.chat, files)],
     };
   }
 
