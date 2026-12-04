@@ -18,7 +18,7 @@ import { GitConfig } from "../src/core/git_config.ts";
 import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
-import { BOT_MARKER } from "../src/orchestrator/bot.ts";
+import { BOT_MARKER, BOT_SIGN } from "../src/orchestrator/bot.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
@@ -1113,7 +1113,7 @@ test("test_an_issue_comment_of_a_writer_that_mentions_the_bot_starts_one_feature
     [[7, "issue"]],
   );
   const [reply] = env.fakeHost.replies;
-  assert.ok(reply.body.startsWith(`${BOT_MARKER}\nOn it: feature \`${fid}\`.`));
+  assert.ok(reply.body.startsWith(`${BOT_MARKER}\n${BOT_SIGN} On it: feature \`${fid}\`.`));
 
   await orch.waitIdle();
   await orch.decide(fid, true);
@@ -1273,7 +1273,7 @@ test("test_a_review_that_asks_for_changes_and_a_mention_on_the_bots_own_request_
   assert.deepEqual(env.fakeHost.replies[0], {
     number: 1,
     on: "pr",
-    body: `${BOT_MARKER}\nFix round 1 started for this review; its gates wait for a human in luxebots.`,
+    body: `${BOT_MARKER}\n${BOT_SIGN} Fix round 1 started for this review; its gates wait for a human in luxebots.`,
   });
 
   await orch.waitIdle();
@@ -1299,7 +1299,7 @@ test("test_a_review_that_asks_for_changes_and_a_mention_on_the_bots_own_request_
   assert.deepEqual(env.fakeHost.replies.at(-1), {
     number: 1,
     on: "pr",
-    body: `${BOT_MARKER}\nPushed fix round 1 to \`${branch}\`.`,
+    body: `${BOT_MARKER}\n${BOT_SIGN} Pushed fix round 1 to \`${branch}\`.`,
   });
 });
 

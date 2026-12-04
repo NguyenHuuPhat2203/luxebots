@@ -25,6 +25,9 @@ import {
 /** The first line of everything the bot posts: it posts as the owner, so this is how it knows its own words. */
 export const BOT_MARKER = "<!-- luxebots -->";
 
+/** The visible start of every reply: it posts with the owner's name, so a reader tells it apart by this. */
+export const BOT_SIGN = "**🤖 luxebots:**";
+
 const MENTION = /(?<!\w)@luxebots(?![\w-])/i;
 const MAX_TEXT = 4000;
 const MAX_SEEN = 500;
@@ -322,7 +325,7 @@ export class RepoBot {
     );
   }
 
-  /** A reply as the owner, marked; one that fails is told in the feature (when there is one) and not tried again. */
+  /** A reply as the owner, marked and signed; one that fails is told in the feature (when there is one) and not tried again. */
   private async say(
     at: Resolved,
     number: number,
@@ -331,7 +334,7 @@ export class RepoBot {
     fid: string | null,
   ): Promise<void> {
     try {
-      await at.host.comment(number, on, `${BOT_MARKER}\n${text}`);
+      await at.host.comment(number, on, `${BOT_MARKER}\n${BOT_SIGN} ${text}`);
     } catch (e) {
       if (isAbort(e)) throw e;
       const why = `the bot could not reply on ${on === "pr" ? "the request" : `issue #${number}`}: ${at.scrub(errorText(e))}`;
