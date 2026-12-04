@@ -347,27 +347,26 @@ function makeGitEnv(opts: { writeInCoder?: boolean; git?: string } = {}) {
   gitSync(repo, ["add", "-A"]);
   gitSync(repo, ["commit", "-m", "init"]);
   gitSync(repo, ["remote", "add", "origin", "https://gitlab.com/acme/app.git"]);
-  // Route git fetch/push for https://gitlab.com/acme/app.git transparently to local bare repo
-  gitSync(repo, [
-    "config",
-    `url.${bare.replaceAll("\\", "/")}.insteadOf`,
-    "https://gitlab.com/acme/app.git",
-  ]);
-  gitSync(repo, ["push", "-u", "origin", "main"]);
+  gitSync(repo, ["push", bare, "main"]);
 
+  // the host's git is the local bare repo: luxebots fetches and pushes there, never through the repo's config
   const fakeHost = new FakeGitHost("gitlab", {
     baseUrl: "https://gitlab.com",
     projectPath: "acme/app",
     user: "alice",
+    gitUrl: bare,
   });
   const gitCfg = new GitConfig(path.join(root, "git.json"), { hosts: fakeHost.hosts() });
 
   const coderCwds: string[] = [];
+  /** whether each coder run loads the repo's own settings (CLAUDE.md, `.claude/`) */
+  const coderTrusted: boolean[] = [];
   const writeInCoder = opts.writeInCoder ?? true;
   class WritingBrain extends FakeBrain {
     override async run(req: BrainRequest, onEvent?: Trace, signal?: AbortSignal) {
       if (writeInCoder && req.instruction.includes("implement app")) {
         coderCwds.push(req.cwd);
+        coderTrusted.push(req.trusted);
         const target = path.join(req.cwd, "app.txt");
         req.before_write?.(target);
         writeFileSync(target, "built in worktree\n", "utf-8");
@@ -427,6 +426,7 @@ function makeGitEnv(opts: { writeInCoder?: boolean; git?: string } = {}) {
     agentsRoster,
     repos,
     coderCwds,
+    coderTrusted,
   };
 }
 
@@ -499,6 +499,7 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
 
   const wtDir = orch.shipping.dir(fid);
   assert.equal(env.coderCwds[0], wtDir);
+  assert.deepEqual(env.coderTrusted, [false]); // the branch's CLAUDE.md and .claude/ are not loaded
   assert.ok(existsSync(path.join(wtDir, "app.txt")));
   assert.ok(existsSync(markerOf(orch, fid)));
   assert.ok(!existsSync(path.join(env.repo, "app.txt")));
@@ -827,7 +828,7 @@ for (const read of [false, true]) {
     const pushed = `[checks.pwn]\nrun = ${node(`require('fs').writeFileSync('${marker}','x')`)}\n`;
     writeFileSync(file, mine + pushed, "utf-8");
     gitSync(env.repo, ["commit", "-am", "a check"]);
-    gitSync(env.repo, ["push", "origin", "main"]);
+    gitSync(env.repo, ["push", env.bare, "main"]);
     if (!read) writeFileSync(file, mine, "utf-8"); // the working copy its human read
     const trust = new Trust(path.join(env.root, "trust.json"), env.repo);
     trust.set(true);
@@ -990,4 +991,5 @@ test("test_a_feature_started_while_git_is_off_gets_no_worktree_and_works_in_the_
   assert.equal(orch.feature(fid).git, null);
   assert.ok(!existsSync(orch.shipping.dir(fid)));
   assert.equal(env.coderCwds[0], env.repo);
+  assert.deepEqual(env.coderTrusted, [true]);
 });

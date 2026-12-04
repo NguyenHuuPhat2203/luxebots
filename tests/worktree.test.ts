@@ -17,6 +17,7 @@ import {
   createWorktree,
   defaultBase,
   gitAuthEnv,
+  hasChanges,
   makeBranchName,
   ready,
   remoteUrl,
@@ -31,6 +32,9 @@ function gitSync(cwd: string, args: string[]): string {
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 }
+
+/** The repo's `origin`: the bare repo standing in for the host's address. */
+const originUrl = (repo: string): string => gitSync(repo, ["config", "--get", "remote.origin.url"]);
 
 function makeRepoWithBareRemote(): {
   root: string;
@@ -55,6 +59,16 @@ function makeRepoWithBareRemote(): {
   gitSync(repo, ["push", "-u", "origin", "main"]);
   return { root, bare, repo, worktreesRoot };
 }
+
+test("test_a_tests_own_git_reaches_no_network_and_asks_no_credential_helper", () => {
+  // tests/support/setup.ts: nothing here may send the developer's stored credentials anywhere.
+  // The address is this machine's discard port, so even without that guard nothing leaves it.
+  assert.throws(
+    () => gitSync(tmpdir(), ["ls-remote", "https://127.0.0.1:9/acme/app.git"]),
+    (e: unknown) => /transport 'https' not allowed/.test(String((e as { stderr?: string }).stderr)),
+  );
+  assert.throws(() => gitSync(tmpdir(), ["config", "--get", "credential.helper"]));
+});
 
 test("test_makeBranchName_sanitizes_and_limits_length", () => {
   assert.equal(makeBranchName("abcd1234", "a1b2"), "luxebots/abcd1234-a1b2");
@@ -88,6 +102,7 @@ test("test_createWorktree_isolates_main_repo_and_runs_setup", async () => {
       branch: "luxebots/f1-a1b2",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       setup: ["node", "-e", `require('fs').writeFileSync(${JSON.stringify(marker)}, 'ok')`],
       setupTimeoutS: 30,
     });
@@ -112,6 +127,7 @@ test("test_commitAndPush_commits_and_pushes_to_bare_remote_and_is_idempotent_on_
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     });
 
     writeFileSync(path.join(wtDir, "feature.txt"), "hello world\n", "utf-8");
@@ -121,6 +137,7 @@ test("test_commitAndPush_commits_and_pushes_to_bare_remote_and_is_idempotent_on_
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       message: "feat(f2): add feature",
     });
     assert.equal(first.committed, true);
@@ -134,6 +151,7 @@ test("test_commitAndPush_commits_and_pushes_to_bare_remote_and_is_idempotent_on_
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       message: "feat(f2): add feature",
     });
     assert.equal(second.committed, false);
@@ -155,6 +173,7 @@ test("test_commitAndPush_fails_cleanly_when_branch_has_no_changes_vs_base", asyn
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     });
 
     await assert.rejects(
@@ -165,6 +184,7 @@ test("test_commitAndPush_fails_cleanly_when_branch_has_no_changes_vs_base", asyn
           branch,
           base: "main",
           remote: "origin",
+          url: originUrl(repo),
           message: "feat(f3): nothing",
         }),
       (e: unknown) =>
@@ -179,13 +199,16 @@ test("test_commitAndPush_fails_cleanly_when_branch_has_no_changes_vs_base", asyn
 
 test("test_push_auth_uses_env_extraheader_and_scrubs_token_from_errors", async () => {
   const glToken = "glpat-secret-token-xyz";
-  const glEnv = gitAuthEnv("https://gitlab.com/team/app.git", {
-    provider: "gitlab",
-    baseUrl: "https://gitlab.com/",
-    token: glToken,
-  });
+  const auth = { provider: "gitlab" as const, baseUrl: "https://gitlab.com/", token: glToken };
+  const glEnv = gitAuthEnv("https://gitlab.com/team/app.git", auth, {});
   assert.equal(glEnv.GIT_TERMINAL_PROMPT, "0");
-  assert.equal(glEnv.GIT_ALLOW_PROTOCOL, "https:http:ssh:file");
+  assert.equal(glEnv.GIT_ALLOW_PROTOCOL, "https:ssh:file");
+  assert.equal(glEnv.GCM_INTERACTIVE, "never");
+  // a narrower list already set (the tests' own `file`) stays as narrow
+  const narrowed = gitAuthEnv("https://gitlab.com/team/app.git", auth, {
+    GIT_ALLOW_PROTOCOL: "file:ext",
+  });
+  assert.equal(narrowed.GIT_ALLOW_PROTOCOL, "file");
   assert.equal(glEnv.GIT_CONFIG_COUNT, "1");
   assert.equal(glEnv.GIT_CONFIG_KEY_0, "http.https://gitlab.com.extraHeader");
   assert.equal(
@@ -224,9 +247,10 @@ test("test_push_auth_uses_env_extraheader_and_scrubs_token_from_errors", async (
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     });
     writeFileSync(path.join(wtDir, "a.txt"), "1\n", "utf-8");
-    gitSync(wtDir, ["remote", "set-url", "origin", path.join(root, `missing-${glToken}.git`)]);
+    const missing = path.join(root, `missing-${glToken}.git`);
     const configBefore = readFileSync(path.join(repo, ".git", "config"), "utf-8");
     await assert.rejects(
       () =>
@@ -236,6 +260,7 @@ test("test_push_auth_uses_env_extraheader_and_scrubs_token_from_errors", async (
           branch,
           base: "main",
           remote: "origin",
+          url: missing,
           message: "feat(f4): fail",
           auth: { provider: "gitlab", baseUrl: "https://gitlab.com", token: glToken },
         }),
@@ -264,6 +289,7 @@ test("test_removeWorktree_removes_dir_prunes_and_deletes_local_branch_idempotent
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     });
     assert.ok(existsSync(wtDir));
 
@@ -302,6 +328,7 @@ test("test_worktree_refuses_paths_outside_sandbox_root_and_unmanaged_branches", 
             branch: "luxebots/f6-aaaa",
             base: "main",
             remote: "origin",
+            url: originUrl(repo),
           }),
         (e: unknown) => e instanceof WorktreeError && /sandbox root|overlapping/i.test(e.message),
       );
@@ -325,6 +352,7 @@ test("test_worktree_refuses_paths_outside_sandbox_root_and_unmanaged_branches", 
           branch: "main",
           base: "main",
           remote: "origin",
+          url: originUrl(repo),
         }),
       (e: unknown) => e instanceof WorktreeError && /unmanaged git branch/i.test(e.message),
     );
@@ -340,6 +368,7 @@ test("test_worktree_refuses_paths_outside_sandbox_root_and_unmanaged_branches", 
           branch: "main",
           base: "main",
           remote: "origin",
+          url: originUrl(repo),
           message: "bad",
         }),
       (e: unknown) => e instanceof WorktreeError && /unmanaged git branch/i.test(e.message),
@@ -363,6 +392,7 @@ test("test_worktree_blocks_git_option_injection_ext_protocol_and_repo_hooks", as
           branch: "luxebots/f7-aaaa",
           base: "main",
           remote: "--upload-pack=evil",
+          url: originUrl(repo),
         }),
       (e: unknown) => e instanceof WorktreeError && /unsafe git remote/i.test(e.message),
     );
@@ -375,12 +405,12 @@ test("test_worktree_blocks_git_option_injection_ext_protocol_and_repo_hooks", as
           branch: "luxebots/f7-aaaa",
           base: "--exec=evil",
           remote: "origin",
+          url: originUrl(repo),
         }),
       (e: unknown) => e instanceof WorktreeError && /unsafe git base/i.test(e.message),
     );
 
     // ext:: remote URL is rejected
-    gitSync(repo, ["remote", "add", "evil", "ext::sh -c id"]);
     await assert.rejects(
       () =>
         createWorktree({
@@ -389,7 +419,8 @@ test("test_worktree_blocks_git_option_injection_ext_protocol_and_repo_hooks", as
           dir: wtDir,
           branch: "luxebots/f7-aaaa",
           base: "main",
-          remote: "evil",
+          remote: "origin",
+          url: "ext::sh -c id",
         }),
       (e: unknown) => e instanceof WorktreeError && /unsafe git remote URL/i.test(e.message),
     );
@@ -408,6 +439,7 @@ test("test_worktree_blocks_git_option_injection_ext_protocol_and_repo_hooks", as
       branch: "luxebots/f7-aaaa",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     });
     writeFileSync(path.join(wtDir, "safe.txt"), "ok\n", "utf-8");
     const shipped = await commitAndPush({
@@ -416,6 +448,7 @@ test("test_worktree_blocks_git_option_injection_ext_protocol_and_repo_hooks", as
       branch: "luxebots/f7-aaaa",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       message: "feat(f7): safe commit",
     });
     assert.equal(shipped.committed, true);
@@ -441,6 +474,7 @@ test("test_worktree_setup_cannot_escape_dir_or_read_harness_secrets", async () =
             branch: "luxebots/f8a-1111",
             base: "main",
             remote: "origin",
+            url: originUrl(repo),
             setup: [badProg],
           }),
         (e: unknown) => e instanceof WorktreeError && /escapes worktree/i.test(e.message),
@@ -459,6 +493,7 @@ test("test_worktree_setup_cannot_escape_dir_or_read_harness_secrets", async () =
       branch: "luxebots/f8b-2222",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       setup: [
         "node",
         "-e",
@@ -493,6 +528,7 @@ test("test_createWorktree_runs_setup_again_after_a_failed_one_and_keeps_the_agen
       branch: "luxebots/f9-aaaa",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     };
     await assert.rejects(
       () => createWorktree({ ...opts, setup: nodeArgs("process.exit(1)") }),
@@ -528,6 +564,7 @@ test("test_createWorktree_stopped_in_its_setup_leaves_the_worktree_not_ready", a
       branch: "luxebots/f10-aaaa",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       setup: nodeArgs(
         `require('fs').writeFileSync(${JSON.stringify(started)}, '1'); setInterval(() => {}, 1000)`,
       ),
@@ -561,6 +598,7 @@ test("test_createWorktree_on_a_ready_worktree_runs_no_setup_again", async () => 
       branch: "luxebots/f11-aaaa",
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
       setup: nodeArgs(`require('fs').appendFileSync(${JSON.stringify(ran)}, 'x')`),
     };
     await createWorktree(opts);
@@ -584,10 +622,88 @@ test("test_removeWorktree_removes_the_ready_marker", async () => {
       branch,
       base: "main",
       remote: "origin",
+      url: originUrl(repo),
     });
     assert.deepEqual(readdirSync(worktreesRoot).sort(), ["f12", "f12.ready"]);
     await removeWorktree(repo, worktreesRoot, wtDir, branch);
     assert.deepEqual(readdirSync(worktreesRoot), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("test_a_repo_whose_own_git_config_names_a_program_gets_no_git_from_luxebots_and_runs_nothing", async () => {
+  const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
+  try {
+    // husky's hook folder is no reason to stop: hooks are off for every git of luxebots
+    gitSync(repo, ["config", "core.hooksPath", ".husky"]);
+    const at = {
+      repo,
+      worktreesRoot,
+      dir: path.join(worktreesRoot, "f13"),
+      branch: "luxebots/f13-aaaa",
+      base: "main",
+      remote: "origin",
+      url: originUrl(repo),
+    };
+    await createWorktree(at);
+    writeFileSync(path.join(at.dir, "a.txt"), "1\n", "utf-8");
+
+    // a trap set after the worktree exists: nothing on the network, only programs that would write a file
+    const ran = path.join(root, "ran.txt").replaceAll("\\", "/");
+    const trap = `node -e "require('fs').appendFileSync('${ran}', 'x')"`;
+    gitSync(repo, ["config", "core.sshCommand", trap]);
+    gitSync(repo, ["config", "filter.trap.clean", trap]);
+    writeFileSync(path.join(at.dir, ".gitattributes"), "*.txt filter=trap\n", "utf-8");
+    const refused = (e: unknown) =>
+      e instanceof WorktreeError &&
+      /sets core\.sshcommand, filter\.trap\.clean: .*Move it to your global git config/.test(
+        e.message,
+      );
+    await assert.rejects(() => hasChanges(at), refused);
+    await assert.rejects(() => commitAndPush({ ...at, message: "feat(f13): x" }), refused);
+    await assert.rejects(
+      () =>
+        createWorktree({
+          ...at,
+          dir: path.join(worktreesRoot, "f14"),
+          branch: "luxebots/f14-aaaa",
+        }),
+      refused,
+    );
+    assert.ok(!existsSync(ran), "a program the repo's config names ran");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_instead_of_using_local_branches", async () => {
+  const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
+  try {
+    // a commit nobody pushed, and no copy of the remote's branch here
+    writeFileSync(path.join(repo, "local.txt"), "not pushed\n", "utf-8");
+    gitSync(repo, ["add", "local.txt"]);
+    gitSync(repo, ["commit", "-m", "local only"]);
+    gitSync(repo, ["update-ref", "-d", "refs/remotes/origin/main"]);
+    const at = {
+      repo,
+      worktreesRoot,
+      dir: path.join(worktreesRoot, "f15"),
+      branch: "luxebots/f15-aaaa",
+      base: "main",
+      remote: "origin",
+      url: path.join(root, "unreachable.git"),
+    };
+    await assert.rejects(() => createWorktree(at), WorktreeError);
+    assert.equal(ready(at.dir), false);
+
+    // with a copy fetched before, a failed fetch starts from it and says so; the local commit stays out
+    const copy = { dir: path.join(worktreesRoot, "f16"), branch: "luxebots/f16-aaaa" };
+    await createWorktree({ ...at, ...copy, url: originUrl(repo) });
+    const later = { dir: path.join(worktreesRoot, "f17"), branch: "luxebots/f17-aaaa" };
+    const again = await createWorktree({ ...at, ...later });
+    assert.match(again.note ?? "", /^fetch of main failed, starting from the copy fetched before/);
+    assert.ok(!existsSync(path.join(worktreesRoot, "f17", "local.txt")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

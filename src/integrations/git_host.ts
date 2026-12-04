@@ -70,6 +70,8 @@ export interface Hosts {
   /** The user name of the account `token` belongs to on the host at `baseUrl`. */
   account(provider: GitProvider, baseUrl: string, token: string): Promise<string>;
   host(ref: RemoteRef, token: string): GitHost;
+  /** Where the project's git is fetched from and pushed to. */
+  gitUrl(ref: RemoteRef): string;
 }
 
 /** What differs between the hosts, in one place: a third host is one more entry. */
@@ -464,6 +466,7 @@ export const prLabel = (provider: GitProvider, number: number): string =>
 export const realHosts = (fetchFn: typeof fetch = fetch): Hosts => ({
   account: (provider, baseUrl, token) => PROVIDERS[provider].account(baseUrl, token, fetchFn),
   host: (ref, token) => PROVIDERS[ref.provider].host(ref, token, fetchFn),
+  gitUrl: (ref) => `${stripTrailingSlash(ref.baseUrl)}/${ref.projectPath}.git`,
 });
 
 /** `text` without `token`, however it was written: as it is, URL-encoded, or inside a Basic header. */
@@ -485,6 +488,8 @@ export class FakeGitHost implements GitHost {
   private readonly baseUrl: string;
   private readonly projectPath: string;
   private readonly user: string;
+  /** where the project's git is: a test's bare repository */
+  private readonly gitUrl: string;
   private nextNum = 1;
   private readonly prs = new Map<number, FeaturePR>();
   private readonly failures: Error[] = [];
@@ -492,12 +497,13 @@ export class FakeGitHost implements GitHost {
 
   constructor(
     provider: GitProvider = "gitlab",
-    opts: { baseUrl?: string; projectPath?: string; user?: string } = {},
+    opts: { baseUrl?: string; projectPath?: string; user?: string; gitUrl?: string } = {},
   ) {
     this.provider = provider;
     this.baseUrl = stripTrailingSlash(opts.baseUrl ?? PROVIDERS[provider].url);
     this.projectPath = opts.projectPath ?? "acme/app";
     this.user = opts.user ?? "tester";
+    this.gitUrl = opts.gitUrl ?? `${this.baseUrl}/${this.projectPath}.git`;
   }
 
   /** This fake as every host there is: any token is `user`'s, any project is this one. */
@@ -508,6 +514,7 @@ export class FakeGitHost implements GitHost {
         return this.user;
       },
       host: () => this,
+      gitUrl: () => this.gitUrl,
     };
   }
 

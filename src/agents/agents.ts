@@ -155,6 +155,12 @@ export interface AgentOptions {
   seat?: string | null;
   /** its reads stay inside the task's cwd (`BrainRequest.read_root`); default: the kit's `confined`. A feature's git worktree sets it. */
   confined?: boolean;
+  /**
+   * the repo's own settings (CLAUDE.md, `.claude/`, skills) are not loaded, whether its human
+   * trusts the repo or not. A feature's git worktree sets it: its files come from the host, not
+   * from what the human read.
+   */
+  isolated?: boolean;
   /** shell commands refused on top of the sandbox's own and the kit's (Claude Code deny rules) */
   denied?: readonly string[];
   /** see `BrainRequest.web` */
@@ -246,7 +252,7 @@ export abstract class Agent<T> {
   private readonly note: string;
   /** `Toolkit.denied` of the kit it was lent */
   private readonly denied: readonly string[];
-  /** `Toolkit.confined` of the kit it was lent: a stranger's turn, which the repo's own settings do not shape */
+  /** a turn the repo's own settings do not shape: a stranger's (`Toolkit.confined` of the kit it was lent), or one in files from the host (`isolated`) */
   private readonly stranger: boolean;
   /** reads stay inside the task's repo */
   private readonly confined: boolean;
@@ -307,7 +313,7 @@ export abstract class Agent<T> {
     this.subagents = gear.subagents;
     this.note = gear.note;
     this.denied = [...(opts.kit?.denied ?? []), ...(opts.denied ?? [])];
-    this.stranger = opts.kit?.confined ?? false;
+    this.stranger = (opts.kit?.confined ?? false) || (opts.isolated ?? false);
     this.confined = opts.confined ?? this.stranger;
     this.web = opts.web ?? null;
     this.afterEdits = opts.afterEdits ?? [];

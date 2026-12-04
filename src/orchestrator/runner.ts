@@ -432,6 +432,7 @@ export class AgentRunner {
       prompt,
       kit,
       confined: own || undefined,
+      isolated: own || undefined, // the worktree's CLAUDE.md and .claude/ are the host's, not what its human read
       denied: own ? WORKTREE_DENIED : undefined,
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),

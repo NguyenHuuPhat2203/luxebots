@@ -42,15 +42,22 @@ interface StoredFile {
 export interface Resolved {
   readonly ref: RemoteRef;
   readonly host: GitHost;
+  /** where the project's git is fetched from and pushed to (`Hosts.gitUrl`) */
+  readonly url: string;
   readonly auth: PushAuth;
   /** `text` without the host's token, for anything a human will read */
   scrub(text: string): string;
 }
 
+/** What a host kept from before over plain http says: its token never travels unencrypted. */
+const HTTP_REFUSED = "http is not allowed: connect again with an https address";
+
+const isHttps = (url: string): boolean => /^https:\/\//i.test(url);
+
 function normalizeUrl(provider: GitProvider, raw?: string): string {
   const value = (raw ?? PROVIDERS[provider].url).trim();
-  if (!/^https?:\/\//i.test(value)) {
-    throw new ValueError(`${provider} url must start with http:// or https://`);
+  if (!isHttps(value)) {
+    throw new ValueError(`${provider} url must start with https://`);
   }
   let parsed: URL;
   try {
@@ -210,12 +217,13 @@ export class GitConfig {
     const ref = parseRemote(remoteUrl, this.urls());
     if (!ref) return null;
     const saved = this.data.hosts[ref.provider];
-    if (!saved) return null;
+    if (!saved || !isHttps(saved.url)) return null;
     if (!sameOrigin(saved.url, ref.baseUrl)) return null;
     const { token } = saved;
     return {
       ref,
       host: this.hosts.host(ref, token),
+      url: this.hosts.gitUrl(ref),
       auth: { provider: ref.provider, baseUrl: ref.baseUrl, token },
       scrub: (text) => scrubToken(text, token),
     };
@@ -238,7 +246,7 @@ export class GitConfig {
         url: saved?.url ?? PROVIDERS[provider].url,
         connected: saved !== undefined,
         user: saved?.user ?? "",
-        error: saved?.error ?? "",
+        error: saved && !isHttps(saved.url) ? HTTP_REFUSED : (saved?.error ?? ""),
       };
     });
     return {
