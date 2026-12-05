@@ -51,7 +51,7 @@ export default function Account() {
               disabled={!!busy}
               onClick={() => {
                 setAsked(true);
-                run("/login subscription", "sub");
+                run("/login anthropic subscription", "sub");
               }}
             >
               {label("sub", "Use subscription")}
@@ -76,7 +76,7 @@ export default function Account() {
               submit={label("api", "Use API key")}
               primary
               busy={!!busy}
-              send={([key]) => run(`/login api ${key}`, "api")}
+              send={([key]) => run(`/login anthropic api-key ${key}`, "api")}
             />
           </section>
           {data.logged_in && (
@@ -84,7 +84,9 @@ export default function Account() {
               <button
                 type="button"
                 disabled={!!busy}
-                onClick={() => confirm("Sign out of whichever is in use?") && run("/logout", "out")}
+                onClick={() =>
+                  confirm("Sign out of whichever is in use?") && run("/logout anthropic", "out")
+                }
               >
                 {label("out", "Sign out")}
               </button>

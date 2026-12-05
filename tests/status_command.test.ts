@@ -93,7 +93,7 @@ test("test_inbox_status_names_the_mailboxes_and_has_no_secret_nor_slack_url_nor_
   writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, mcp }), "utf-8");
   // what the inbox keeps secret is in the store, not in inbox.json
   Secrets.in(root).setAll({
-    "google.client_secret": "GOCSPX-hidden",
+    "gmail.client_secret": "GOCSPX-hidden",
     "inbox.slack_webhook": url,
     "inbox.mcp_headers": JSON.stringify({ a: "tok" }),
   });

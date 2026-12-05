@@ -319,7 +319,7 @@ test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alon
   );
   assert.deepEqual(kinds(), ["outlook", "gmail"]);
   assert.deepEqual(file().mailboxes.gmail, { client_id: "gid", tenant_id: "", owner: "" });
-  assert.equal(Secrets.in(root).get("google.client_secret"), "GOCSPX-s3"); // not in inbox.json
+  assert.equal(Secrets.in(root).get("gmail.client_secret"), "GOCSPX-s3"); // not in inbox.json
   assert.ok(!readFileSync(path.join(root, "inbox.json"), "utf-8").includes("GOCSPX"));
   assert.equal(inbox.ready(), true);
   await inbox.sync();
@@ -651,12 +651,12 @@ test("test_the_google_client_secret_goes_with_the_gmail_mailbox_and_its_sign_in"
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
   const secrets = Secrets.in(root);
   await inbox.command("gmail gid GOCSPX-one");
-  assert.equal(secrets.get("google.client_secret"), "GOCSPX-one");
+  assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-one");
   await inbox.command("gmail gid2 GOCSPX-two"); // replaced, not kept beside the new one
-  assert.equal(secrets.get("google.client_secret"), "GOCSPX-two");
+  assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-two");
   await inbox.command("remove gmail");
-  assert.equal(secrets.get("google.client_secret"), null);
+  assert.equal(secrets.get("gmail.client_secret"), null);
   await inbox.command("gmail gid3 GOCSPX-three");
   await inbox.command("mock"); // the mock takes the real mailboxes away
-  assert.equal(secrets.get("google.client_secret"), null);
+  assert.equal(secrets.get("gmail.client_secret"), null);
 });

@@ -729,7 +729,7 @@ test("test_secret_list_names_every_secret_and_its_state_and_never_a_value", asyn
   const out = cli.out();
   assert.ok(!out.includes("VALUE"));
   assert.match(out, /^telegram\.token +Telegram bot token: set, updated \S+, verified \S+$/m);
-  assert.match(out, /^gemini\.api_key +Gemini API key: not set$/m);
+  assert.match(out, /^google\.api_key +Google API key \(Gemini\): not set$/m);
   assert.match(out, /^gitlab\.token +GitLab token: needs to be set again$/m);
 });
 

@@ -52,7 +52,7 @@ const LAYERS: Set<string>[] = [
     "chat/turn_checks",
     "repo/trust",
   ]),
-  new Set(["brains/codex", "brains/claude", "brains/gemini", "mail/source"]),
+  new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
   new Set(["agents/agents", "mail/mailboxes"]),
   new Set(["agents/roster", "mail/inbox"]),
   new Set(["orchestrator"]),

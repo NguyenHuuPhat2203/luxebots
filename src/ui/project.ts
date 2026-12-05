@@ -40,7 +40,7 @@ import { Background } from "../std/background.ts";
 import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
-import { authCommands, geminiCommands } from "./commands/auth.ts";
+import { authCommands } from "./commands/auth.ts";
 import { featureCommands } from "./commands/features.ts";
 import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
@@ -367,8 +367,7 @@ function commandsOf(
   };
   return new Commands(
     [
-      authCommands(shared.auth),
-      geminiCommands(remote ? null : shared.secrets),
+      authCommands(shared.auth, remote ? null : shared.secrets),
       secretCommands(remote ? null : shared.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),

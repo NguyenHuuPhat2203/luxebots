@@ -9,9 +9,10 @@
  *
  * The old places: `anthropic_api_key`, `gemini_api_key` (sealed) and `.env` (`GEMINI_API_KEY`),
  * the token of each host in `git.json`, the token of `telegram.json`, `discord.json` and
- * `slack.json`, the Google client secret, the Slack webhook and the MCP headers and environment
+ * `slack.json`, the Gmail client secret, the Slack webhook and the MCP headers and environment
  * of `inbox.json`, the sign-in caches `outlook.token`, `gmail.token` and `inbox.token` (sealed),
- * and the Slack webhook of each routine in `projects/<slug>/routines.json`.
+ * and the Slack webhook of each routine in `projects/<slug>/routines.json`. Names the store
+ * itself once had (`RENAMED`) are moved to their new name first, `secrets.json` copied before.
  */
 import {
   cpSync,
@@ -42,11 +43,19 @@ interface Found {
 export interface Migrated {
   /** the names moved into the store */
   moved: string[];
+  /** the old names of the store moved to their new one (`RENAMED`) */
+  renamed: string[];
   /** the names whose old value could not be read */
   unreadable: string[];
   /** where the old files were copied; null: nothing changed */
   backup: string | null;
 }
+
+/** Names `secrets.json` once kept, and what each is called now. */
+export const RENAMED: Readonly<Record<string, string>> = {
+  "gemini.api_key": "google.api_key",
+  "google.client_secret": "gmail.client_secret",
+};
 
 /** How the old files are indented, as their writers did. */
 const INDENT = { git: 2, bot: 1, inbox: 1, routines: 1 } as const;
@@ -104,6 +113,23 @@ export async function migrateSecrets(
   const open = opts.unseal ?? unseal;
   const report = opts.report ?? ((line) => console.error(line));
   const at = (...p: string[]) => path.join(home, ...p);
+  const backup = at(
+    "pre-secrets",
+    new Date(opts.now ?? Date.now()).toISOString().replaceAll(":", "-"),
+  );
+  /** copies `file` into the backup, at its place under the home */
+  const keep = (file: string) => {
+    const to = path.join(backup, path.relative(home, file));
+    mkdirSync(path.dirname(to), { recursive: true });
+    cpSync(file, to);
+  };
+
+  // the store's own old names first: the old places below give their values by the new ones
+  const stale = Object.keys(RENAMED).filter(
+    (n) => secrets.get(n) !== null || secrets.needsReset(n),
+  );
+  if (stale.length > 0) keep(secrets.file);
+  for (const from of stale) secrets.rename(from, RENAMED[from] as string);
   /** the text of a blob an older luxebots sealed (base64 of the sealed bytes, as its files kept it) */
   const sealedText = async (b64: string): Promise<string | null> =>
     text((await open(Buffer.from(b64.trim(), "base64"))).toString("utf-8"));
@@ -117,7 +143,7 @@ export async function migrateSecrets(
     )(),
   );
   add(
-    await wholeFile(at("gemini_api_key"), "gemini.api_key", (raw) =>
+    await wholeFile(at("gemini_api_key"), "google.api_key", (raw) =>
       sealedText(raw.toString("utf-8")),
     )(),
   );
@@ -129,7 +155,7 @@ export async function migrateSecrets(
     if (key !== null) {
       add({
         file: env,
-        values: { "gemini.api_key": key },
+        values: { "google.api_key": key },
         unreadable: [],
         strip: () => rmSync(env, { force: true }),
       });
@@ -164,24 +190,18 @@ export async function migrateSecrets(
   }
 
   const changing = found.filter((f) => Object.keys(f.values).length > 0);
-  if (changing.length === 0) return { moved: [], unreadable, backup: null };
+  if (changing.length === 0) {
+    return { moved: [], renamed: stale, unreadable, backup: stale.length > 0 ? backup : null };
+  }
 
   // expand: the copies come first, then the store, and only then the old files lose their secrets
-  const backup = at(
-    "pre-secrets",
-    new Date(opts.now ?? Date.now()).toISOString().replaceAll(":", "-"),
-  );
-  for (const f of changing) {
-    const to = path.join(backup, path.relative(home, f.file));
-    mkdirSync(path.dirname(to), { recursive: true });
-    cpSync(f.file, to);
-  }
+  for (const f of changing) keep(f.file);
   const missing = Object.fromEntries(
     Object.entries(values).filter(([n]) => secrets.get(n) === null),
   );
   if (Object.keys(missing).length > 0) secrets.setAll(missing);
   for (const f of changing) f.strip(Object.keys(f.values).filter((n) => secrets.get(n) !== null));
-  return { moved: Object.keys(missing), unreadable, backup };
+  return { moved: Object.keys(missing), renamed: stale, unreadable, backup };
 }
 
 async function gitHosts(
@@ -253,7 +273,7 @@ function chatToken(file: string, app: string, report: (line: string) => void): F
   };
 }
 
-/** `inbox.json`: the Google client secret, the Slack webhook, and the MCP server's headers and environment. */
+/** `inbox.json`: the Gmail client secret, the Slack webhook, and the MCP server's headers and environment. */
 async function inboxFile(file: string, report: (line: string) => void): Promise<Found | null> {
   if (!isFile(file)) return null;
   const obj = readObject(file, report);
@@ -261,7 +281,7 @@ async function inboxFile(file: string, report: (line: string) => void): Promise<
   const values: Record<string, string> = {};
   const gmail = (obj.mailboxes as Record<string, Json> | undefined)?.gmail;
   const secret = text(gmail?.client_secret);
-  if (secret !== null) values["google.client_secret"] = secret;
+  if (secret !== null) values["gmail.client_secret"] = secret;
   const slack = text(obj.slack);
   if (slack !== null) values["inbox.slack_webhook"] = slack;
   const mcp = obj.mcp as Json | undefined;
@@ -282,7 +302,7 @@ async function inboxFile(file: string, report: (line: string) => void): Promise<
     strip: (names) =>
       rewrite(file, INDENT.inbox, (o) => {
         const has = (n: string) => names.includes(n);
-        if (has("google.client_secret")) {
+        if (has("gmail.client_secret")) {
           delete (o.mailboxes as Record<string, Json>).gmail.client_secret;
         }
         if (has("inbox.slack_webhook")) delete o.slack;

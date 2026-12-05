@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { googleRoute } from "../src/brains/antigravity.ts";
 import { BrainError, ByModel, FakeBrain, Unsupported } from "../src/brains/brain.ts";
-import { CodexBrain, codexRoute, isCodex } from "../src/brains/codex.ts";
-import { geminiRoute } from "../src/brains/gemini.ts";
+import { CodexBrain, isOpenAI, openaiRoute } from "../src/brains/codex.ts";
 import {
   asEffort,
   type BrainRequest,
@@ -16,7 +16,7 @@ import {
   type TraceEvent,
 } from "../src/core/domain.ts";
 import { isAbort } from "../src/std/aio.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
+import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 const inp = (e: TraceEvent | undefined) => (e?.input ?? {}) as Record<string, unknown>;
 
@@ -24,7 +24,7 @@ const inp = (e: TraceEvent | undefined) => (e?.input ?? {}) as Record<string, un
 const FAKE = `
 const fs = require("node:fs");
 const stdin = fs.readFileSync(0, "utf8");
-fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), stdin, cwd: process.cwd() }));
+fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), stdin, cwd: process.cwd(), key: process.env.CODEX_API_KEY ?? null }));
 for (const line of fs.readFileSync(process.env.FAKE_EVENTS, "utf8").split("\\n")) console.log(line.trim());
 process.exit(Number(process.env.FAKE_EXIT ?? "0"));
 `;
@@ -70,14 +70,15 @@ function req(dir: string, kw: Partial<BrainRequest> = {}): BrainRequest {
     system_prompt: "SYS",
     instruction: "INS",
     cwd: dir,
-    model: "codex",
+    model: "openai",
     tools: ["Read"],
     ...kw,
   });
 }
 
-test("test_is_codex", () => {
-  assert.ok(isCodex("codex") && isCodex("codex:gpt-5") && !isCodex("opus"));
+test("test_is_openai", () => {
+  assert.ok(isOpenAI("openai") && isOpenAI("openai/gpt-5") && !isOpenAI("opus"));
+  assert.ok(!isOpenAI("codex") && !isOpenAI("openai:T1")); // old names and a session id are no model
 });
 
 test(
@@ -97,7 +98,7 @@ test(
     const r = await brain.run(req(dir), (e) => seen.push(e));
     assert.deepEqual(
       [r.session_id, r.text, r.is_error, r.cost_usd],
-      ["codex:T1", "answer", false, 0.0],
+      ["openai:T1", "answer", false, 0.0],
     );
     assert.deepEqual(r.usage, {
       input: 40,
@@ -216,7 +217,12 @@ test(
       keeps: false,
     };
     await brain.run(
-      req(dir, { model: "codex:gpt-x", effort: "high", session_id: "claude-abc", functions: [fn] }),
+      req(dir, {
+        model: "openai/gpt-x",
+        effort: "high",
+        session_id: "claude-abc",
+        functions: [fn],
+      }),
     );
     const l = log() as { argv: string[]; stdin: string };
     const a = l.argv;
@@ -234,13 +240,13 @@ test(
   "test_resume_argv",
   fixture(async (play, log, dir) => {
     const brain = play(THREAD, item("agent_message", true, { text: "ok" }), DONE);
-    const r = await brain.run(req(dir, { session_id: "codex:T9" }));
+    const r = await brain.run(req(dir, { session_id: "openai:T9" }));
     const l = log() as { argv: string[]; stdin: string };
     assert.deepEqual(l.argv.slice(0, 2), ["exec", "resume"]);
     assert.ok(l.argv.includes("T9") && !l.argv.includes("-m"));
     assert.ok(l.argv.includes('sandbox_mode="read-only"'));
     assert.equal(l.stdin, "INS"); // the thread already holds the system prompt
-    assert.equal(r.session_id, "codex:T1");
+    assert.equal(r.session_id, "openai:T1");
   }),
 );
 
@@ -270,7 +276,7 @@ test(
       { type: "turn.failed", error: { message: "rate limited" } },
     );
     const r = await brain.run(req(dir));
-    assert.ok(r.is_error && r.error === "rate limited" && r.session_id === "codex:T1");
+    assert.ok(r.is_error && r.error === "rate limited" && r.session_id === "openai:T1");
   }),
 );
 
@@ -317,30 +323,46 @@ test("test_by_model_routes_each_provider_and_keeps_its_sessions_apart", async ()
   const main = new FakeBrain(ok, ok, ok);
   const cx = new FakeBrain(ok, ok);
   const gm = new FakeBrain(ok, ok);
-  const brain = new ByModel(main, [codexRoute(cx), geminiRoute(gm)]);
-  await brain.run(req(dir, { model: "opus", session_id: "codex:T1" }));
+  const brain = new ByModel(main, [openaiRoute(cx), googleRoute(gm)]);
+  await brain.run(req(dir, { model: "opus", session_id: "openai:T1" }));
   await brain.run(req(dir, { model: "opus", session_id: "claude-1" }));
-  await brain.run(req(dir, { model: "codex", session_id: "claude-1" }));
-  await brain.run(req(dir, { model: "codex:m", session_id: "codex:T1" }));
-  await brain.run(req(dir, { model: "gemini", session_id: "codex:T1" }));
-  await brain.run(req(dir, { model: "gemini:gemini-4-neon", session_id: "gemini:G1" }));
+  await brain.run(req(dir, { model: "openai", session_id: "claude-1" }));
+  await brain.run(req(dir, { model: "openai/m", session_id: "openai:T1" }));
+  await brain.run(req(dir, { model: "google", session_id: "openai:T1" }));
+  await brain.run(req(dir, { model: "google/gemini-4-neon", session_id: "google:G1" }));
   assert.deepEqual(
     main.requests.slice(0, 2).map((r) => r.session_id),
     [null, "claude-1"],
   );
   assert.deepEqual(
     cx.requests.map((r) => r.session_id),
-    [null, "codex:T1"],
+    [null, "openai:T1"],
   );
   assert.deepEqual(
     gm.requests.map((r) => r.session_id),
-    [null, "gemini:G1"],
+    [null, "google:G1"],
   );
   await assert.rejects(
-    () => new ByModel(main, [codexRoute(null)]).run(req(dir, { model: "codex" })),
-    (e) => e instanceof Unsupported && e.message === "Codex is not available on this server",
+    () => new ByModel(main, [openaiRoute(null)]).run(req(dir, { model: "openai" })),
+    (e) => e instanceof Unsupported && e.message === "OpenAI is not available on this server",
   );
 });
+
+test(
+  "test_a_kept_openai_key_reaches_codex_as_its_env_key_and_none_leaks_without_one",
+  fixture(async (play, log, dir) => {
+    const done = [THREAD, item("agent_message", true, { text: "ok" }), DONE];
+    await withEnv({ CODEX_API_KEY: "sk-ambient" }, async () => {
+      play(...done); // writes the events; the brains below run the same script
+      const script = path.join(dir, "fake_codex.js");
+      await new CodexBrain([process.execPath, script], tmpSecrets()).run(req(dir));
+      assert.equal(log().key, null); // the subscription: never a key from the environment
+      const kept = tmpSecrets({ "openai.api_key": "sk-kept" });
+      await new CodexBrain([process.execPath, script], kept).run(req(dir));
+      assert.equal(log().key, "sk-kept");
+    });
+  }),
+);
 
 test("test_an_abort_signal_kills_the_codex_process_and_the_run_rejects_with_an_abort_error", async () => {
   const dir = tmpDir();
@@ -414,7 +436,7 @@ async function sent(kw: Partial<BrainRequest>): Promise<{ argv: string[]; stdin:
     system_prompt: "SYS",
     instruction: "INS",
     cwd: dir,
-    model: "codex",
+    model: "openai",
     tools: ["Read"],
     claude_code: false,
     ...kw,
@@ -480,7 +502,7 @@ test("test_an_unservable_request_is_not_a_retryable_brain_error", async () => {
   const attempts = [
     new CodexBrain([""]).run(request),
     new CodexBrain([process.execPath]).run({ ...request, tools: ["Edit"] }),
-    new ByModel(new FakeBrain(), [codexRoute(null)]).run({ ...request, model: "codex" }),
+    new ByModel(new FakeBrain(), [openaiRoute(null)]).run({ ...request, model: "openai" }),
   ];
   for (const attempt of attempts) {
     await assert.rejects(attempt, (e) => e instanceof Unsupported && !(e instanceof BrainError));

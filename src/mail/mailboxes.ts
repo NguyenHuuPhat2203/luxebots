@@ -29,7 +29,7 @@ export type Real = "outlook" | "gmail";
 
 /**
  * One mailbox as inbox.json keeps it: Outlook uses `client_id` and `tenant_id`, Gmail `client_id`
- * (its client secret is `google.client_secret` of the `Secrets`), the mock only `owner`. `owner`: the address that signed in; whether a mail
+ * (its client secret is `gmail.client_secret` of the `Secrets`), the mock only `owner`. `owner`: the address that signed in; whether a mail
  * is theirs to answer.
  */
 export interface MailboxConfig {
