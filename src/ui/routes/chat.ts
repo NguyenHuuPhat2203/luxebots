@@ -104,7 +104,14 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     }
     if (text.startsWith("/")) {
       if (images.length > 0) return sendJson(res, { error: "a command takes no image" }, 400);
-      await p.commands.run(text, { chat, kit: nothing, admin: req.user.admin, via: "web" });
+      const host = req.header("host");
+      await p.commands.run(text, {
+        chat,
+        kit: nothing,
+        admin: req.user.admin,
+        via: "web",
+        origin: host === "" ? undefined : `${req.scheme}://${host}`,
+      });
       return sendJson(res, { ok: true });
     }
     if (!(await auth.loggedIn())) {

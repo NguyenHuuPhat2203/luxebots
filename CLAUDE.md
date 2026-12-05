@@ -11,6 +11,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `aio.ts`: what asyncio gave Python: `Lock`, `Queue`, `Event`, `sleep`, `timeout`, cancellation with `AbortSignal` (`spawn`, `Handle`, `isAbort`).
 - `compat.ts`: Python's small standard-library pieces Node lacks, and the one home of the small helpers: errors and `errorText`, `Json`, dates and `unixNow`, `splitLines`, `byCodePoint`, `pyRepr`/`pyReprJson`/`pyStr`/`pyType`/`pyInt`, `fixed` (an f-string's rounding, half-to-even) and `pyG`, `relativeTo`, `readJson` (a broken file's error names it), `readText`, `isFile`/`isDir`/`resolveReal`, `which`, `comparePaths`.
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
+- `redact.ts`: text with its secrets and personal data taken out: `Redactor` finds them (the store's secrets in every encoding, vendor credentials, values of secret-named keys, emails, phones, cards, IBANs, ids next to their word, public IPs, MACs, home folders, the names the machine knows) and keeps one numbering of placeholders (`[email-1]`, `[secret:github.token]`) across a whole export; pure, no I/O; lowers the risk, no guarantee.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
 - `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered (`onOutput` hands over new text every 500 ms), stop it with everything it started.
 - `seal.ts`: reads back what an older luxebots sealed for this OS user (DPAPI through PowerShell on Windows): `unseal` only, for `core/secrets_migration.ts`; nothing seals any more.
@@ -91,12 +92,13 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `stats.ts`: the scorecard: how the chat developer's changes and a project's features went, in numbers from its event logs.
 
 `ui/`: the app and every window on it, one package.
-- `server.ts`: node:http app (`createApp`: routes, lifespan; `light`: nothing runs unasked); `http.ts` request/reply/SSE plumbing and `router`/`authed`; `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `static`).
+- `server.ts`: node:http app (`createApp`: routes, lifespan; `light`: nothing runs unasked); `http.ts` request/reply/SSE plumbing and `router`/`authed`; `routes/*.ts` the handlers by area (`session`, `features`, `chat`, `slips`, `changes`, `memory`, `settings`, `export`, `static`).
+- `export.ts`: a channel's log as one Markdown file or one self-contained HTML page (`exportLog`: header, transcript, every string redacted by `std/redact.ts`, every string escaped in HTML); `routes/export.ts` serves it (`GET /api/export`, raw only for the admin).
 - `projects.ts`: `Projects` (the registry of projects; `of(req)` picks a project by the `x-luxebots-repo` header on a personal install); `server_record.ts` the home's record `<home>/server.json` (who runs the app: `readRecord`, `claimHome`, `liveRecord`, `dropRecord`).
 - `project.ts`: `Project`, `buildProject`, `steer` (the one way a typed message reaches a chat's developer) and `Channels` (a project's channels, its one `Humans`: it logs and sends to every subscriber, which is what the web's stream, the terminal chat, the chat apps and the editor endpoint are: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`).
 - `slips.ts`: the slips waiting for a human, whose chat a slip is, and the one funnel every answer goes through (`GET /api/slips`, `POST /api/slips/answer`, `/approve`, `/reject`, buttons, the picker).
 - `lines.ts`: `Lines` (a chat window's text; its messages are `ChannelMsg` of `core/wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged).
-- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `secrets`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`).
+- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `secrets`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `export`, `apps`).
 - `editor/`: VS Code. `chat.ts` the endpoint, `messages.ts` how it reads an editor request's messages, `picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `tools.ts` VS Code runs the tools.
 - `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`).
 - `tui/`: the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting).
@@ -110,7 +112,7 @@ Elsewhere:
 
 A folder is an area, not a layer: the layers run across the folders, inner to outer.
 
-1. `std/aio`, `std/compat`, `std/difflib`, `std/seal`, `core/wire`, `core/secrets`
+1. `std/aio`, `std/compat`, `std/difflib`, `std/redact`, `std/seal`, `core/wire`, `core/secrets`
 2. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `integrations/*`
 3. `core/domain`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`

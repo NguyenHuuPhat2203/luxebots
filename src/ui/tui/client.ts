@@ -137,6 +137,22 @@ export class Client {
     await this.post("/api/lobby", { chat, text, ...how });
   }
 
+  /** `GET /api/export`: the file the server makes of a chat, under the name it gives it (a bare file name). */
+  async export(
+    chat: string,
+    format: string,
+    raw: boolean,
+  ): Promise<{ name: string; body: string }> {
+    const query = `channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`;
+    const res = await fetch(`${this.url}/api/export?${query}`, { headers: this.headers() });
+    if (!res.ok) return this.read(res); // throws the server's reason
+    const named = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1];
+    return {
+      name: (named ?? `luxebots-export.${format}`).replace(/[^\w.-]/g, "_"),
+      body: await res.text(),
+    };
+  }
+
   stop(chat: string): Promise<StopBody> {
     return this.post("/api/lobby/stop", { chat });
   }
