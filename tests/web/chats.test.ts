@@ -4,6 +4,7 @@ import type { Chat, FeatureSummary, SlipMsg } from "../../src/core/wire.ts";
 import {
   chatName,
   exportHref,
+  forkable,
   groupChats,
   sourceLabel,
   waitingChats,
@@ -203,6 +204,20 @@ test("test_every_slip_of_the_project_is_listed_for_the_work_pane_with_the_chat_i
   );
   assert.equal(new Set(needs.map((n) => n.id)).size, 3);
   assert.deepEqual(waitingSlips([], features, chats), []);
+});
+
+test("test_only_the_webs_and_the_terminals_own_chats_can_be_forked", () => {
+  for (const id of ["", "web:1a2b3c4d", "tui:1a2b3c4d"]) assert.equal(forkable(id), true, id);
+  for (const id of [
+    "vscode:1a2b3c4d",
+    "telegram:7",
+    "discord:9",
+    "slack:D1",
+    "3fa85f64",
+    "inbox",
+  ]) {
+    assert.equal(forkable(id), false, id);
+  }
 });
 
 test("test_the_export_link_names_the_chat_in_a_form_the_server_reads_and_raw_only_when_asked", () => {

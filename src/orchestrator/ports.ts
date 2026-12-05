@@ -35,6 +35,14 @@ export abstract class Humans {
   abstract notify(channel: string, text: string): Promise<void>;
 
   /**
+   * Say `text` in `chat` as the answer to a side question (`/btw`): the chat's developer never saw it,
+   * so a surface may set it apart. Said as a note by default.
+   */
+  async aside(chat: string, text: string): Promise<void> {
+    await this.notify(chat, text);
+  }
+
+  /**
    * A slip that is not a feature's gate waits for a human in `chat`: `key` names it in the chat
    * (`change:<id>`, `tool:<call>`); the answer arrives through the answer funnel. Nothing by
    * default.

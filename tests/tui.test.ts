@@ -803,6 +803,27 @@ test("test_chats_lists_the_terminal_chats_of_the_folder_and_opens_one_with_its_l
   }
 });
 
+test("test_fork_opens_a_chat_from_the_nth_message_back_with_that_message_in_the_line", async () => {
+  const brain = new Dev();
+  const t = await rig(brain);
+  try {
+    await t.say("first question");
+    await t.idle();
+    await t.say("second question");
+    await t.idle();
+    await t.say("/fork 9");
+    await t.until("refused", () => t.screen().includes("there is no message 9 back in this chat"));
+    await t.say("/fork 2"); // before the first message: the developer had no session yet
+    await t.until("the fork opened", () => t.screen().includes("fork: first question"));
+    await t.until("the message in the line", () => t.out.lines().at(-1) === "> first question");
+    const forks = t.project.log.chats([]).filter((c) => c.title === "fork: first question");
+    assert.equal(forks.length, 1);
+    assert.equal(forks[0]?.source, "tui");
+  } finally {
+    await t.finish();
+  }
+});
+
 test("test_continue_opens_the_newest_terminal_chat_of_the_folder_and_shows_its_last_lines", async () => {
   const brain = new Dev();
   brain.acts.set("remember this", async (_r, say) => {

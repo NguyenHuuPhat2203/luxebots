@@ -8,6 +8,7 @@ import type {
   ChannelMsg,
   Chat,
   FeatureSummary,
+  ForkBody,
   QueueView,
   SlipMsg,
   SlipsBody,
@@ -167,6 +168,11 @@ export class Client {
 
   chats(): Promise<Chat[]> {
     return this.get("/api/chats");
+  }
+
+  /** A new chat forked from the message at log row `message` of `channel` (`POST /api/chats/fork`). */
+  fork(channel: string, message: number): Promise<ForkBody> {
+    return this.post("/api/chats/fork", { channel, message });
   }
 
   log(channel: string): Promise<ChannelMsg[]> {

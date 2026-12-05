@@ -105,6 +105,8 @@ A big job goes through the gated flow (see "The gated flow from chat" in [lobby-
 
 Model: `/settings software-engineer` > the composer's manual pick > router > default.
 
+The side question (2026-12-05, `AsideAgent`, persona `personas/aside`, `Lobby.aside`): a stateless agent with `READ_TOOLS` only and no functions or subagents; it takes a `copy` (`AgentOptions.copy`, `BrainRequest.fork`) of the developer's session and never writes the session store. The developer takes the same `copy` for a forked chat's first run, and reports where each finished run ended through `AgentOptions.onSession` (`BrainResult.tail`). `sessionName(base, seat)` is the one place a conversation's name in the store is made. See "Fork a chat, and the side question" in [lobby-and-gates.md](lobby-and-gates.md).
+
 A separate model for the crew (2026-11-16, `Lobby.ownModel`): `/settings review <model>` or `/settings test <model>`.
 By default a subagent uses the developer's model; set `review` to another model so the checker does not share the writer's blind spots.
 To check with a model from another vendor: OpenAI (Codex) and Google (Antigravity) run the read-only roles in the flow (see "OpenAI" and "Google" below); the crew are subagents inside Claude Code and cannot be set to them.

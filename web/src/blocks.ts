@@ -89,7 +89,13 @@ function blockState(
   return running ? "running" : "stopped";
 }
 
-const SHOWN: Record<string, true> = { human: true, notify: true, ask: true, trace: true };
+const SHOWN: Record<string, true> = {
+  human: true,
+  notify: true,
+  fork: true,
+  ask: true,
+  trace: true,
+};
 
 /** The chat's items as entries (see the file's head). `live`: the chat's turn runs; a call without a result from an
  *  earlier turn is stopped, not running. Only top-level lines become blocks: a subagent's own lines are not in `items`.

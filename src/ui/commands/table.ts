@@ -58,6 +58,16 @@ export const COMMANDS: readonly CommandRow[] = [
   ["/clear", "", "lobby: forget history and context, keep cost"],
   ["/new", "", "lobby: fresh session"],
   ["/compact", "", "lobby: shrink the context"],
+  [
+    "/fork",
+    "[<n>]",
+    "web and terminal chats: a new chat from your n-th message back (the last, by default), the conversation as it was before it; files stay as they are",
+  ],
+  [
+    "/btw",
+    "<question>",
+    "a side question about this chat, read-only, on a copy of its developer's session: the developer never sees it",
+  ],
   ["/steer", "<text>", "tell the running turn something now, or start a turn with it"],
   ["/delete", "<feature>", "wipe a feature and restart it, cost 0"],
   [

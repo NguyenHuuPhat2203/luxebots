@@ -130,6 +130,7 @@ const NOTES = {
   model: null,
   effort: null,
   session_id: null,
+  fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
   tools: null, // read-only by its deny rules, and `run` refuses the writers
   output_schema: null,
   images: (r) => named("images", r.images.length > 0), // agy's stream input takes text only

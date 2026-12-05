@@ -71,6 +71,11 @@ export function currentKey(key: string): string {
   return m === null ? key : `${m[2] ?? ""}:department:${m[1]}`;
 }
 
+/** Whether `id` is a Claude Code session: another provider's carries its prefix (`openai:`, `google:`). */
+export function isClaudeSession(id: string): boolean {
+  return !id.includes(":");
+}
+
 /**
  * Single JSON file; survives host restarts.
  *

@@ -10,6 +10,9 @@ const PINNED: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines
 export const chatName = (c: Pick<Chat, "id" | "title">) =>
   PINNED[c.id] ?? (c.title || (c.id ? "Untitled" : "Web"));
 
+/** Whether the chat can be forked from one of its messages: the web's own and the terminal's (a chat app's, VS Code's and a feature's cannot). */
+export const forkable = (chat: string): boolean => chat === "" || /^(web|tui):/.test(chat);
+
 const SOURCES: Record<string, string> = {
   vscode: "VS Code",
   telegram: "Telegram",

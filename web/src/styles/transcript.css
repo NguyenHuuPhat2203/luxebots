@@ -21,6 +21,15 @@
 .human { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin: var(--s-4) 0 var(--s-2); }
 .human .bubble { max-width: 85%; padding: 10px 14px; color: var(--fg); background: color-mix(in srgb, var(--accent) 14%, var(--raised)); border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); border-radius: var(--r-lg) var(--r-lg) 4px var(--r-lg); font: var(--t-prose)/1.625 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 .human .told { display: flex; align-items: center; gap: 4px; font: var(--t-meta) var(--sans); color: var(--muted); }
+.human .acts { display: flex; gap: var(--s-2); opacity: 0; transition: opacity 0.12s; }
+.human:hover .acts, .human:focus-within .acts, .human .acts.shown { opacity: 1; }
+@media (hover: none) { .human .acts { opacity: 1; } }
+.human .acts .ghost { display: inline-flex; align-items: center; gap: 4px; font: var(--t-meta) var(--sans); color: var(--muted); }
+.human .acts .ghost:hover { color: var(--accent); }
+.human .resend { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: min(85%, 640px); }
+.human .resend textarea { width: 100%; resize: vertical; padding: 10px 14px; color: var(--fg); background: var(--raised); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: var(--r-lg); font: var(--t-prose)/1.625 var(--sans); }
+.aside { margin: var(--s-3) 0; padding: 2px 0 2px 14px; border-left: 2px dashed var(--border2); color: var(--prose); }
+.aside-tag { font: var(--t-meta) var(--sans); color: var(--muted); }
 
 /* a note (the page's own, or a feed's): a muted row with an icon; a failure in the danger colour */
 .sys { display: flex; gap: var(--s-2); margin: var(--s-2) 0; color: var(--muted); font: var(--t-label)/1.5 var(--sans); overflow-wrap: anywhere; }

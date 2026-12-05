@@ -360,6 +360,7 @@ export class Lines {
       }
       return `${slip}\n${reply(msg)}\n`;
     }
+    if (msg.type === "fork") return `\n*${msg.title}*\n`;
     if (msg.type === "notify") {
       // a line in italics; a command's list stays markdown
       const text = msg.text ?? "";

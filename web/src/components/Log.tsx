@@ -8,6 +8,8 @@ import TaskView from "../blocks/task";
 import { type ChatView, turnRunning } from "../feed";
 import FeatureRun from "./FeatureRun";
 import GateRecord from "./GateRecord";
+import HumanLine, { type Forking } from "./HumanLine";
+import Markdown from "./Markdown";
 import Icon from "./Icon";
 import Rail from "./Rail";
 import { linkify, type Subscribe } from "../shared";
@@ -28,6 +30,7 @@ type Props = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "gateTexts
   marks: Marks; // which steers the developer read, which came back to the composer
   waiting: ReadonlySet<string>; // the ids of the steers this page sent and still waits for
   shown: boolean; // the Chat pane is on screen: Ctrl+O is the transcript's key only then
+  forking: Forking | null; // a chat that can be forked: its messages offer "Fork from here" and "Edit & resend"
 };
 
 /** The open chat's transcript, one element per entry (App keys it by chat, so a chat switch starts it afresh): prose, the
@@ -177,21 +180,28 @@ function LogBody(p: Props) {
             if (m.type === "human") {
               const pics = m.images ? (m.images === 1 ? "1 image" : `${m.images} images`) : "";
               return (
-                <div key={m.id ?? i} className="human" data-row={m.id}>
-                  {/* a message of images only shows its count in the bubble, not an empty bubble */}
-                  <div className="bubble">
-                    {m.text || (
-                      <>
-                        <Icon name="image" /> {pics}
-                      </>
-                    )}
-                  </div>
-                  {!!m.images && !!m.text && (
-                    <div className="told">
-                      <Icon name="image" /> {pics}
-                    </div>
-                  )}
-                  {m.told && <div className="told">{steerNote(m, p.marks, p.waiting)}</div>}
+                <HumanLine
+                  key={m.id ?? i}
+                  m={m}
+                  pics={pics}
+                  note={m.told ? steerNote(m, p.marks, p.waiting) : null}
+                  forking={p.forking}
+                />
+              );
+            }
+            if (m.type === "fork") {
+              return (
+                <div key={m.id ?? i} className="line sys" data-row={m.id}>
+                  <Icon name="git-branch" />
+                  <span>{m.title}</span>
+                </div>
+              );
+            }
+            if (m.type === "notify" && m.aside) {
+              return (
+                <div key={m.id ?? i} className="aside" data-row={m.id}>
+                  <div className="aside-tag">side question: not in the conversation</div>
+                  <Markdown text={m.text} />
                 </div>
               );
             }
