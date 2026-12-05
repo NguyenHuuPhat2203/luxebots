@@ -357,6 +357,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li><strong>Compact</strong>: shrinks the context (<code>/compact</code>), those sessions too.</li>
       <li><strong>Clear history</strong>: forgets the history, keeps the cost (<code>/clear</code>), forgets those sessions too.</li>
       <li><strong>Save as skill</strong>: saves what the chat taught as a skill (<code>/learn</code>).</li>
+      <li><strong>Export…</strong>: saves the chat as a file (<code>/export</code>): pick Markdown or an HTML page and press Download. Secrets and personal data are taken out unless you tick <strong>Keep secrets and personal data</strong> (the server's admin only; it warns you).</li>
     </ul>
   </li>
   <li>A turn is stopped if 20 minutes pass with no sign of work (the time spent waiting for your approval does not count), and it runs 3 hours at most.</li>
@@ -679,6 +680,13 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <li><code>/stats</code>: numbers that need no model call, including the rate approved the first time, the number of fix rounds, the cost, the number of features rejected at the done gate (<strong>Declined</strong>, counted apart from features that stopped on an error), viewed by week.</li>
   <li><code>/learn [what]</code> (or Save as skill): the developer drafts a skill <code>.claude/skills/&lt;name&gt;/SKILL.md</code> from what the chat taught it, shows it to you, and saves it only when you agree.</li>
   <li><code>/agents</code>: custom personas. <code>/agents copy &lt;role&gt;</code> copies a built-in one for you to edit.</li>
+  <li><code>/export [md|html] [--raw]</code> (or <strong>Export…</strong> in the chat's ⋯ menu): the whole chat as one file to keep or send on. <strong>Markdown</strong> (the default) or <strong>one HTML page</strong> (styles inside it, no script, nothing loaded from outside, light or dark by your system's setting; tool outputs fold away). It starts with a header (the chat's title, the project folder, the time, the roles and models used, the cost, and what was taken out), then the messages in order: yours, the developer's replies, each tool call with its output cut to 30 lines, the diffs, the slips and your answers to them, and notes. In the web, <code>/export</code> answers with the download link; in the terminal chat the file is saved in the folder you run it from and its path is printed. The file's name is <code>luxebots-&lt;chat title&gt;-&lt;date&gt;</code>, with the title redacted too.
+    <ul>
+      <li><strong>Redacted by default.</strong> Taken out, each as a placeholder: the keys and tokens luxebots keeps (found as they are, URL-encoded, in JSON or in base64, whatever the name they are kept under), the credentials of Anthropic, OpenAI, GitHub, GitLab, Slack, Discord, Telegram, Google, AWS and Stripe, JWTs, private keys, <code>Authorization</code> headers, passwords in <code>user:pass@</code> links and the value of anything named <code>password</code>, <code>token</code>, <code>secret</code>, <code>api_key</code>… (as <code>[credential-1]</code>, or <code>[secret:github.token]</code> for one of luxebots' own); email addresses, phone numbers (international, Vietnamese, US), payment cards (that pass the card check), IBANs, public IP addresses, MAC addresses, a national id or social security number written next to its word (<code>CCCD</code>, <code>CMND</code>, <code>căn cước</code>, <code>SSN</code>…); your home folder (<code>C:\Users\you\…</code> becomes <code>~\…</code>), your OS user name, this machine's name, the account you are signed in with and the git accounts you connected (as <code>[email-1]</code>, <code>[phone-1]</code>, <code>[name-1]</code>…). The same value is the same placeholder in the whole file, so a reader can still follow who is who. Commit ids, UUIDs, versions, dates, ports, line numbers, sizes, private and local addresses, <code>example.com</code> addresses and numbers that are not cards are left alone.</li>
+      <li><strong>It lowers the risk; it is no guarantee.</strong> The name of a person that luxebots does not know, a postal address, anything said in plain words, and a secret that is neither one luxebots keeps nor shaped like a known credential are not found. The header says so. Read the file before you share it.</li>
+      <li><code>--raw</code> (the web's tick box) keeps everything: it is for the server's admin, and on a company server anyone else is refused. Keep such a file to yourself. Typed in VS Code or a chat app, <code>/export</code> only tells you to use the web or the terminal chat.</li>
+    </ul>
+  </li>
 </ul>
 </section>
 
@@ -707,6 +715,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><code>/retro</code></td><td class="wrap"><code>[apply &lt;n&gt;]</code></td><td class="wrap">What keeps going wrong, with a proposed rule or check.</td></tr>
     <tr><td><code>/stats</code></td><td></td><td class="wrap">The numbers: approved the first time, fix rounds, cost, by week.</td></tr>
     <tr><td><code>/learn</code></td><td class="wrap"><code>[&lt;what&gt;]</code></td><td class="wrap">Turn what this chat taught into a skill of the repo.</td></tr>
+    <tr><td><code>/export</code></td><td class="wrap"><code>[md|html] [--raw]</code></td><td class="wrap">This chat as a Markdown file or one HTML page, secrets and personal data taken out; <code>--raw</code> (the admin's) keeps them. In the terminal chat the file is saved in the current folder.</td></tr>
     <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Search every chat and feature of the repo.</td></tr>
     <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">The facts the team recorded (with their source) and the auto-memory files; export for Obsidian.</td></tr>
     <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | outlook &lt;client-id&gt; &lt;tenant-id&gt; | gmail &lt;client-id&gt; &lt;client-secret&gt; | login [outlook|gmail] | remove &lt;outlook|gmail|mock&gt; | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">The Outlook and Gmail mailbox, the summary at 09:00 (Slack too). Gmail's client secret is entered on the web only.</td></tr>
@@ -773,6 +782,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   </tbody>
 </table>
 <p>The terminal's own commands: <code>/keys</code> (the key table), <code>/chats</code> (lists this folder's terminal chats; <code>/chats 2</code> opens the second one), <code>/model [name|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. The other <code>/</code> commands run as on the web. When a turn fails or is stopped, the follow-ups waiting in the queue are held; the idle status line says <code>2 queued, paused · /next sends</code> and <code>/next</code> lets them run again (like the Send next button on the web). Reopening an old chat also shows its queue.</p>
+<p><code>/export [md|html] [--raw]</code> is the terminal's too: the file is saved in the folder you run the chat from (<code>luxebots-&lt;title&gt;-&lt;date&gt;.md</code>) and its path is printed. See <a href="#tools">Search, memory, retro, skills</a> for what it holds and what it takes out.</p>
 <h3>Slips</h3>
 <ul>
   <li>The chat also receives the gate slips of the features it started itself, even when you reopen the chat with <code>--continue</code> or <code>/chats</code>, or when the feature started while the connection was down. Come back to the chat and you see the slip waiting for you.</li>
@@ -969,6 +979,13 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
     </ul>
   </li>
 </ul>
+<h3>What an agent's shell may do with git</h3>
+<ul>
+  <li>An agent never commits, pushes or rewrites history: luxebots commits and pushes a feature itself after you approve the done gate. Every command an agent sends to a shell is read before it runs, whatever hides the git call in it (<code>git -C . reset --hard</code>, <code>cd x &amp;&amp; git push</code>, <code>bash -c "git push"</code>, <code>env GIT_DIR=. git reset</code>, a full path to <code>git.exe</code>, <code>$(git push)</code>, PowerShell's <code>&amp; git push</code>), and the agent reads a one-line refusal instead.</li>
+  <li>Allowed: reading git (<code>status</code>, <code>diff</code>, <code>log</code>, <code>show</code>, <code>blame</code>, <code>grep</code>, <code>ls-files</code>, <code>rev-parse</code>, …), listing branches, tags, remotes and worktrees, <code>fetch</code>, <code>add</code>, <code>stash list</code>, <code>config --get</code>.</li>
+  <li>Refused: <code>push</code>, <code>commit</code>, <code>reset</code>, <code>checkout</code>, <code>switch</code>, <code>restore</code>, <code>stash</code>, <code>rebase</code>, <code>merge</code>, <code>pull</code>, <code>clean</code>, <code>cherry-pick</code>, <code>revert</code>, <code>am</code>, <code>rm</code>, <code>mv</code>, <code>gc</code>, <code>update-ref</code>, <code>filter-branch</code>, creating, deleting or renaming a branch or tag, <code>worktree add|remove</code>, <code>remote add|set-url|remove</code>, <code>config</code> that writes, <code>submodule update</code>, <code>apply --index</code>, any git command not on the allowed list, and a <code>-c</code> setting that makes git run a program (<code>alias.*</code>, <code>core.hooksPath</code>, <code>core.sshCommand</code>, …). A command it cannot read that mentions git is refused too.</li>
+  <li>There is no setting for it. A program the agent writes and runs itself (a script that calls git) is not seen; that is yours to review in the change slip.</li>
+</ul>
 <h3>Queue and notifications</h3>
 <ul>
   <li>The follow-up queue lives on the server. Queue cards that were in the browser from before this version are dropped once, and not sent. After the server restarts, the queue waits for you to click <strong>Send next</strong>. A steer card shows only in the tab that sent it.</li>
@@ -988,6 +1005,7 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
   <li>Preview cannot show an app that sends <code>X-Frame-Options</code> or <code>frame-ancestors</code> (a white frame): use <strong>Open in a tab</strong>. It only accepts an app on the machine that runs the server.</li>
   <li>A narrow screen (up to 900px) cannot drag and drop panes.</li>
   <li>Terminal: no images, cannot join the company server, and a message missed while the connection was down is not replayed (the chat says <code>connection lost, retrying</code> when the connection drops, then reads the state again when it is back).</li>
+  <li>Export: redaction lowers the risk and is no guarantee (see <a href="#tools">Search, memory, retro, skills</a>); a secret that luxebots does not keep and that is not shaped like a known credential, a person's name, a postal address and words that say something private are not found. A reply's markdown is kept in the Markdown file and shown as plain text (with its code blocks) in the HTML page.</li>
 </ul>
 <h3>Not tried for real</h3>
 <ul>

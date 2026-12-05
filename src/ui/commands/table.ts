@@ -105,6 +105,11 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
   ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],
+  [
+    "/export",
+    "[md|html] [--raw]",
+    "this chat as a Markdown or HTML file, secrets and personal data taken out; --raw (the admin's) keeps them",
+  ],
   ["/search", "<text>", "every chat and feature of this project"],
   [
     "/memory",

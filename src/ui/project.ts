@@ -42,6 +42,7 @@ import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
+import { exportCommands } from "./commands/export.ts";
 import { featureCommands } from "./commands/features.ts";
 import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
@@ -375,6 +376,7 @@ function commandsOf(
       secretCommands(remote ? null : shared.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
+      exportCommands(),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       gitCommands(remote ? null : shared.git, p.orch),

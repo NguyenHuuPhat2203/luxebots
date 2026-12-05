@@ -431,6 +431,7 @@ export default function App(p: { status: StatusBody | null }) {
           chats={chats}
           selected={selected}
           list={visible.has("chats")}
+          admin={p.status?.admin ?? true}
           onSelect={setSelected}
           onNew={newChat}
           onSend={send}

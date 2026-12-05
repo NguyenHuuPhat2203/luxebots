@@ -29,6 +29,7 @@ The OS comes from the environment block in the Claude Code preset prompt (see "P
 `SandboxPolicy` (`newSandboxPolicy` in `core/domain.ts`) blocks hard (Claude Code `disallowedTools`, the web path):
 
 - by default, every agent: `git push/commit/reset/checkout/switch/restore/stash/rebase/merge/clean`, `rm -r*`, `rm -fr*`, `sudo`, `curl`, `wget`, and empty `allowed_domains`;
+- on top of those prefix rules, every Bash/PowerShell/Monitor call is read by the git guard before it runs, which sees through `git -C . reset`, `cd x && git push`, `bash -c`, `env`, quoted paths and the like (see "Git guard" in [harness-loop.md](harness-loop.md));
 - added for the agent of a feature that runs in a git worktree (2026-12-03): `git worktree/branch/remote/config/tag/add/rm/mv/cherry-pick/am`, `rm -*r*`, `rm -*f*`, `rmdir`. Reason: the feature's branch and worktree belong to the harness (it builds, stages, commits, pushes and cleans them up: see "Staging, Git MR/PR and deploy" in [orchestrator.md](orchestrator.md)). A command that moves the branch, changes the remote or config, creates a tag, stages on its own, runs `cherry-pick`/`am`, or deletes a folder with `rm -r`/`rm -f`/`rmdir` would change the branch or worktree under the harness while it commits or pushes. Other agents (the chat's developer, a feature that does not run in a worktree) work in the user's repo and keep the default list: there `git add`, `git branch` or `rm` of a file is an ordinary command, and the slips and Reject already watch the rest;
 - Windows has no OS sandbox.
 
