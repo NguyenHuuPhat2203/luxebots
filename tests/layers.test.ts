@@ -51,6 +51,7 @@ const LAYERS: Set<string>[] = [
     "chat/queue",
     "chat/turn_checks",
     "repo/trust",
+    "core/mcp",
   ]),
   new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
   new Set(["agents/agents", "mail/mailboxes"]),

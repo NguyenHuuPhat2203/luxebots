@@ -82,6 +82,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "GitLab/GitHub MR/PR shipping and merge polling",
   ],
   [
+    "/mcp",
+    "[add <name> <command> [args...] | add <name> --url <url> [--sse] | on|off <name> | roles <name> <role,...|all> | reads <name> on|off | drop <name>]",
+    "your own MCP servers for the agents: Claude's roles that write get them, their tools wait for your OK as /settings approval says; headers and environment go in the web UI (Keys & tokens)",
+  ],
+  [
     "/routine",
     "[add <when> [model] <what> | cleanup <when> [model] | report <when> [model] [how to write it]" +
       " | news <when> [model] <topic> | memory <when> [model] | slack <id> <webhook url>|off" +

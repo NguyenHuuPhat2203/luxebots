@@ -21,8 +21,9 @@ import {
   type ShellWatch,
 } from "../src/core/domain.ts";
 import { home, memoryDir } from "../src/core/home.ts";
+import { McpConfig } from "../src/core/mcp.ts";
 import { ValueError } from "../src/std/compat.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
+import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 const ask = () => newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
 
@@ -681,4 +682,134 @@ test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", as
   verdict = null;
   assert.equal((await can("Bash", { command: "ls" }, extra("t3")))?.behavior, "allow");
   assert.deepEqual(calls, ["after t1 over"]); // t3 ends with its result, not here
+});
+
+/** A brain whose home keeps these MCP servers: its options for a run asking as `access`. */
+async function mcpRun(
+  servers: Record<string, object>,
+  secrets: Record<string, string>,
+  request: Partial<BrainRequest>,
+  brain: { disk?: false } = {},
+): Promise<Options> {
+  const store = tmpSecrets(secrets);
+  const file = path.join(tmpDir(), "mcp.json");
+  writeFileSync(file, JSON.stringify({ servers }));
+  const mcp = new McpConfig(file, store);
+  let options: Options | undefined;
+  const query: QueryFn = (params) => {
+    options = params.options;
+    return finished(params);
+  };
+  await new ClaudeBrain({ query, mcp, ...brain }).run({ ...ask(), tools: ["Read"], ...request });
+  assert.ok(options);
+  return options;
+}
+
+const WIKI = { type: "http", url: "https://wiki.example.com/mcp" };
+const FILES = { type: "stdio", command: "npx", args: ["x"], roles: ["software-engineer"] };
+const DEV = { role: "software-engineer", read_only: false };
+
+test("test_the_owners_servers_reach_the_sdk_beside_luxebots_with_their_secret_headers", async () => {
+  const lent = [
+    newHarnessTool({ name: "t", description: "d", schema: {}, handler: async () => "" }),
+  ];
+  const options = await mcpRun(
+    { wiki: WIKI, files: FILES },
+    {
+      "mcp.headers:wiki": '{"Authorization": "Bearer HEADERVALUE"}',
+      "mcp.env:files": '{"K": "ENVVALUE"}',
+    },
+    { mcp: DEV, functions: lent },
+  );
+  const servers = options.mcpServers ?? {};
+  assert.deepEqual(Object.keys(servers).sort(), ["files", "luxebots", "wiki"]);
+  assert.deepEqual(servers.wiki, { ...WIKI, headers: { Authorization: "Bearer HEADERVALUE" } });
+  assert.deepEqual(servers.files, {
+    type: "stdio",
+    command: "npx",
+    args: ["x"],
+    env: { K: "ENVVALUE" },
+  });
+  assert.equal(options.mcpServersDelivery, "initialize"); // env and headers off the command line
+  const plain = await optionsOf({});
+  assert.deepEqual(plain.mcpServers, {}); // none asked: as before
+  assert.equal(plain.mcpServersDelivery, undefined);
+});
+
+test("test_a_run_gets_only_the_servers_its_role_and_read_only_state_allow", async () => {
+  const names = async (mcp: BrainRequest["mcp"]) =>
+    Object.keys((await mcpRun({ wiki: WIKI, files: FILES }, {}, { mcp })).mcpServers ?? {}).sort();
+  assert.deepEqual(await names(DEV), ["files", "wiki"]);
+  assert.deepEqual(await names({ role: "ui-engineer", read_only: false }), ["wiki"]); // not in `files`
+  assert.deepEqual(await names({ role: "tech-lead", read_only: true }), []); // neither says reads
+  assert.deepEqual(await names(null), []); // a guest, a run without repo settings
+  const reads = { wiki: { ...WIKI, reads: true }, files: FILES };
+  const reader = await mcpRun(reads, {}, { mcp: { role: "tech-lead", read_only: true } });
+  assert.deepEqual(Object.keys(reader.mcpServers ?? {}), ["wiki"]);
+});
+
+test("test_a_company_server_hands_no_mcp_server_to_any_run", async () => {
+  const options = await mcpRun({ wiki: WIKI }, {}, { mcp: DEV }, { disk: false });
+  assert.deepEqual(options.mcpServers, {});
+  assert.deepEqual(options.allowedTools, ["Read"]);
+});
+
+test("test_in_yolo_the_owners_tools_run_and_in_exec_they_wait_for_the_human_through_canUseTool", async () => {
+  // yolo: allowed ahead of time, no handler in the way
+  const yolo = await mcpRun({ wiki: WIKI }, {}, { mcp: DEV, approval: "yolo", can_use_tool: null });
+  assert.ok(yolo.allowedTools?.includes("mcp__wiki"));
+  assert.equal(yolo.canUseTool, undefined);
+
+  // exec and always-ask: not allowed ahead of time, so each call reaches the handler
+  for (const approval of ["exec", "always-ask"] as const) {
+    const asked: [string, string | undefined][] = [];
+    let verdict: string | null = "the human said no";
+    const options = await mcpRun(
+      { wiki: WIKI },
+      {},
+      {
+        mcp: DEV,
+        approval,
+        can_use_tool: async (tool, _input, _signal, tier) => {
+          asked.push([tool, tier]);
+          return verdict;
+        },
+      },
+    );
+    assert.ok(!options.allowedTools?.some((t) => t.startsWith("mcp__wiki")), approval);
+    const can = options.canUseTool as CanUseTool;
+    const extra = { signal, toolUseID: "t", requestId: "r" };
+    assert.equal((await can("mcp__wiki__search", { q: "x" }, extra))?.behavior, "deny", approval);
+    verdict = null;
+    assert.equal((await can("mcp__wiki__search", { q: "x" }, extra))?.behavior, "allow", approval);
+    assert.deepEqual(
+      asked,
+      [
+        ["mcp__wiki__search", undefined],
+        ["mcp__wiki__search", undefined],
+      ],
+      approval,
+    );
+  }
+});
+
+test("test_in_yolo_the_handler_still_hears_of_an_mcp_call_so_a_chat_that_read_the_web_can_ask", async () => {
+  const heard: string[] = [];
+  const options = await mcpRun(
+    { wiki: WIKI, files: FILES },
+    {},
+    {
+      mcp: DEV,
+      approval: "yolo",
+      can_use_tool: async (tool) => {
+        heard.push(tool);
+        return tool === "mcp__wiki__search" ? "no" : null;
+      },
+    },
+  );
+  const hook = options.hooks?.PreToolUse?.find((m) => m.matcher === "^mcp__(wiki|files)__")
+    ?.hooks[0];
+  assert.equal(denial(await run(hook, preTool("mcp__wiki__search", {}))), "no");
+  assert.equal(denial(await run(hook, preTool("mcp__files__read", {}))), null);
+  assert.deepEqual(heard, ["mcp__wiki__search", "mcp__files__read"]);
 });
