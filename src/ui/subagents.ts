@@ -39,13 +39,17 @@ const REVIVED = (s: { id: string; description: string }, text: string) =>
   `The human wants your subagent ${named(s)}, which has ended, to go on with this: ${text}\n` +
   `Resume it with SendMessage to ${s.id}; start a new subagent with the same job only if that cannot resume it.`;
 
+/** What the developer is told when a human stops one of its subagents: the stop notice alone does not say who. */
+const STOPPED = (s: { id: string; description: string }) =>
+  `The human stopped your subagent ${named(s)}. Do not start it again unless the human asks.`;
+
 export class Subagents {
-  private readonly lobby: Pick<Lobby, "fleet" | "tell">;
+  private readonly lobby: Pick<Lobby, "fleet" | "tell" | "note">;
   private readonly orch: Pick<Orchestrator, "stopRun">;
   private readonly tell: Tell;
 
   constructor(
-    lobby: Pick<Lobby, "fleet" | "tell">,
+    lobby: Pick<Lobby, "fleet" | "tell" | "note">,
     orch: Pick<Orchestrator, "stopRun">,
     tell: Tell,
   ) {
@@ -73,6 +77,7 @@ export class Subagents {
       case "over":
         return { ok: false, note: `${one ? named(one) : id} has already finished` };
       case "stopped":
+        if (one) this.lobby.note(chat, STOPPED(one));
         return { ok: true, note: `stopped ${one ? named(one) : id}` };
     }
   }
