@@ -69,6 +69,8 @@ interface Config<Id extends string | number> {
   owner: Id | null; // the one allowed account whose DM is the owner's; null = none
   channels: string[]; // server channels opened for work, where an allowed user has code written
   users: Record<string, string>; // company server: app user id -> server username
+  chats: Record<string, string>; // company server: a DM's chat id -> the app user id that wrote in it
+  bot: string; // the bot the tokens belong to ("" when unknown), kept so a restart with the same tokens keeps the slips
   slips: SavedSlip[]; // gate and change slips whose buttons survive a restart
 }
 
@@ -84,7 +86,14 @@ export interface Hub {
   /** Company server: looks up a registered server user; undefined on a personal install. */
   user?: (name: string) => { name: string; admin: boolean } | null;
   /** Company server: the readonly kit agents get when no editor lends tools (`NO_TOOLS`). */
-  nothing?: Toolkit | null;
+  nothing?: Toolkit;
+}
+
+/** What an app with server channels says of `channel add|remove <id>`: which ids are one, the refusal, and what a bot with no channel open does there. */
+export interface WorkChannels {
+  readonly valid: RegExp;
+  readonly refusal: string;
+  readonly unopened: string;
 }
 
 /** One chat's outbox, sent once a second. */
@@ -208,6 +217,9 @@ export class GuestLimiter {
   }
 }
 
+const ALLOWED_UNMAPPED =
+  "luxebots: you're allowed, but an admin still has to map you to a server account before you can talk.";
+
 const UNMAPPED =
   "luxebots: your account is not mapped to a server user yet (ask the admin to run /<app> map <id> <user>).";
 
@@ -266,6 +278,8 @@ export class BotFile<Id extends string | number> {
       requests: saved.requests ?? [],
       channels: Array.isArray(saved.channels) ? saved.channels : [],
       users: saved.users && typeof saved.users === "object" ? saved.users : {},
+      chats: saved.chats && typeof saved.chats === "object" ? saved.chats : {},
+      bot: saved.bot ?? "",
       slips: Array.isArray(saved.slips) ? saved.slips : [],
     };
   }
@@ -296,6 +310,12 @@ export class BotFile<Id extends string | number> {
   }
   get users(): Readonly<Record<string, string>> {
     return this.config.users;
+  }
+  get chats(): Readonly<Record<string, string>> {
+    return this.config.chats;
+  }
+  get bot(): string {
+    return this.config.bot;
   }
   get slips(): readonly SavedSlip[] {
     return this.config.slips;
@@ -346,6 +366,7 @@ export class BotFile<Id extends string | number> {
     if (verb === "deny") {
       delete c.names[key];
       delete c.users[key];
+      this.unbind(key);
       if (c.owner === id) c.owner = null;
     } else if (request) c.names[key] = request.name;
     this.save();
@@ -378,6 +399,7 @@ export class BotFile<Id extends string | number> {
     c.name = "";
     c.link = "";
     c.requests = []; // a card with no bot cannot show them, a new bot cannot greet them
+    c.bot = "";
     this.strangers.clear();
     c.on = false;
     this.save();
@@ -399,11 +421,33 @@ export class BotFile<Id extends string | number> {
     const key = String(id);
     if (user === null) {
       delete this.config.users[key];
+      this.unbind(key);
       this.save();
       return undefined;
     }
     this.config.users[key] = user;
     return this.answer("allow", id);
+  }
+
+  /** Company server: `chat`, a DM, is `user`'s (they wrote in it); kept so its output still reaches it after a restart. */
+  bind(chat: string, user: Id): void {
+    const key = String(user);
+    if (this.config.chats[chat] === key) return;
+    this.config.chats[chat] = key;
+    this.write();
+  }
+
+  /** The bot the tokens now belong to. */
+  setBot(id: string): void {
+    this.config.bot = id;
+    this.write();
+  }
+
+  /** No DM is `key`'s any more. */
+  private unbind(key: string): void {
+    for (const [chat, id] of Object.entries(this.config.chats)) {
+      if (id === key) delete this.config.chats[chat];
+    }
   }
 
   /** Persists a gate/change slip so its buttons still work after a restart (no SSE broadcast). */
@@ -488,7 +532,6 @@ export abstract class ChatBridge<Id extends string | number> {
   // ponytail: in memory, a slip from before a restart answers "use /approve"
   private readonly slips = new Map<string, [Project, string, SlipMsg]>();
   private readonly rejecting = new Map<string, [Project, SlipMsg]>(); // chat -> slip
-  private readonly chatUsers = new Map<string, Id>(); // chat -> app user id (for company-server isolation)
   protected readonly taken = new Set<string>(); // slip keys answered or gone: the last 200 (tests count them)
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
@@ -604,8 +647,12 @@ export abstract class ChatBridge<Id extends string | number> {
 
   /** The company server user `id` is mapped to (and still registered), or null. */
   protected mappedUser(id: Id): { name: string; admin: boolean } | null {
+    return this.accountOf(String(id));
+  }
+
+  private accountOf(appId: string): { name: string; admin: boolean } | null {
     if (!this.hub.user) return null;
-    const name = this.file.users[String(id)];
+    const name = this.file.users[appId];
     return name ? this.hub.user(name) : null;
   }
 
@@ -689,6 +736,8 @@ export abstract class ChatBridge<Id extends string | number> {
    * joined by a space, and a word too few is its to refuse in words (it says which is missing).
    */
   protected readonly tokenWords: number = 1;
+  /** The server channels the app can open for work (`channel add|remove`); null: it has none. */
+  protected readonly workChannels: WorkChannels | null = null;
 
   /**
    * Steps to reach the bot, when the app needs them (Discord: a bot shares no server with its
@@ -728,7 +777,7 @@ export abstract class ChatBridge<Id extends string | number> {
         await m.reply(UNMAPPED.replace("<app>", this.name).replace("<id>", String(m.user)));
         return;
       }
-      this.chatUsers.set(m.chat, m.user);
+      if (m.seat === undefined) this.file.bind(m.chat, m.user); // a DM: the only chat that is proven to be this user's
     }
     // a DM is the owner's or a member's (on a company server, each mapped user owns their own DM's projects);
     // a server thread keeps the seat its transport gave
@@ -785,7 +834,7 @@ export abstract class ChatBridge<Id extends string | number> {
       await p.channels.notify(chat, "not logged in: type /login in the web UI");
       return;
     }
-    const kit = this.hub.nothing ?? null;
+    const kit = this.hub.nothing;
     const sent = steer(p, chat, text, { images, seat, ...(kit ? { kit } : {}) });
     if (!sent.told) this.out(chat, p.repo).turn = sent.turn;
   }
@@ -1107,14 +1156,10 @@ export abstract class ChatBridge<Id extends string | number> {
     }
   }
 
-  /** On a company server, verifies `p.user` is still active and `chat` still maps to `p.user`. */
+  /** On a company server: true only for a DM whose app user (bound when they wrote in it) is mapped to `serverUser`, who is still registered. */
   private chatBelongsTo(chat: string, serverUser: string): boolean {
-    if (!serverUser || this.hub.user?.(serverUser) === null) return false;
-    const ownerId = this.chatUsers.get(chat);
-    if (ownerId !== undefined) return this.mappedUser(ownerId)?.name === serverUser;
-    return Object.entries(this.file.users).some(
-      ([id, u]) => u === serverUser && this.file.allow.some((a) => String(a) === id),
-    );
+    const appId = this.file.chats[chat];
+    return appId !== undefined && this.accountOf(appId)?.name === serverUser;
   }
 
   private async report(text: string): Promise<void> {
@@ -1186,8 +1231,44 @@ export abstract class ChatBridge<Id extends string | number> {
 
   // -- /<name> --------------------------------------------------------------------------
 
-  /** `/<name>`, typed in the web UI (the VS Code path refuses `token`). Never echoes the token. */
+  /**
+   * `/<name>`, typed in the web UI (the VS Code path refuses `token`). Never echoes the token.
+   * Where the app has server channels (`workChannels`), `channel add|remove <id>` opens or closes one.
+   */
   async command(arg: string): Promise<string> {
+    const w = arg.split(/\s+/).filter(Boolean);
+    const channels = this.workChannels;
+    if (
+      channels !== null &&
+      !this.company &&
+      w[0] === "channel" &&
+      (w[1] === "add" || w[1] === "remove") &&
+      w.length === 3
+    ) {
+      if (!channels.valid.test(w[2])) return channels.refusal;
+      this.file.channel(w[2], w[1] === "add");
+      return this.opened(channels);
+    }
+    const said = await this.basic(arg);
+    if (said.startsWith("usage:")) {
+      if (this.company) return `${said} or /${this.name} map <user id> <user|none>`;
+      return channels === null ? said : `${said} or /${this.name} channel add|remove <channel id>`;
+    }
+    return channels !== null && !this.company && w.length === 0 && this.connected
+      ? `${said}\n${this.opened(channels)}`
+      : said;
+  }
+
+  /** The channels open for work, as `/<name>` says them. */
+  private opened(channels: WorkChannels): string {
+    const ids = this.file.channels;
+    return ids.length > 0
+      ? `work channels (allowed users have code written there): ${ids.join(", ")}`
+      : `no work channel yet (/${this.name} channel add <channel id>): ${channels.unopened}`;
+  }
+
+  /** Everything `/<name>` takes that every app takes. */
+  private async basic(arg: string): Promise<string> {
     const f = this.file;
     const w = arg.split(/\s+/).filter(Boolean);
     if (w.length === 0) {
@@ -1287,7 +1368,10 @@ export abstract class ChatBridge<Id extends string | number> {
     if (verb === "ignore") {
       return request ? `ignored ${request.name} (${id})` : `no request from ${id}`;
     }
-    if (verb === "allow") await this.welcome(request, WELCOME);
+    if (verb === "allow") {
+      const mapped = !this.company || this.mappedUser(id) !== null;
+      await this.welcome(request, mapped ? WELCOME : ALLOWED_UNMAPPED);
+    }
     return `${this.label} is for ${this.file.allow.join(", ") || "nobody"}`;
   }
 

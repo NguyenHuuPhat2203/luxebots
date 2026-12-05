@@ -237,7 +237,7 @@ export function companyApp(
   users: Users,
   brain: Brain = new FakeBrain(),
   auth: ClaudeAuth = new FakeAuth(),
-  opts: { bots?: ((hub: Hub) => ChatBridge<string | number>[]) | null; secrets?: Secrets } = {},
+  opts: { bots?: (hub: Hub) => ChatBridge<string | number>[]; secrets?: Secrets } = {},
 ): { app: App; projects: Projects } {
   flowsOn();
   return compose({
@@ -245,7 +245,7 @@ export function companyApp(
     brain,
     users,
     personal: null,
-    bots: opts.bots ?? null,
+    bots: opts.bots,
     secrets: opts.secrets,
   });
 }

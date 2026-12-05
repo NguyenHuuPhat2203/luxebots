@@ -627,26 +627,12 @@ export class DiscordChat extends ChatBridge<string> {
 
   // -- /discord -------------------------------------------------------------------------
 
-  /** `/discord channel add|remove <channel id>` opens a server channel for work or closes it; the rest is the base's. */
-  override async command(arg: string): Promise<string> {
-    const w = arg.split(/\s+/).filter(Boolean);
-    if (w[0] === "channel" && (w[1] === "add" || w[1] === "remove") && w.length === 3) {
-      if (!DIGITS.test(w[2])) return "a channel id is digits: Copy Channel ID in Discord";
-      this.file.channel(w[2], w[1] === "add");
-      return this.opened();
-    }
-    const said = await super.command(arg);
-    if (said.startsWith("usage:")) return `${said} or /discord channel add|remove <channel id>`;
-    return w.length === 0 && this.connected ? `${said}\n${this.opened()}` : said;
-  }
-
-  /** The channels open for work, as `/discord` says them. */
-  private opened(): string {
-    const ids = this.file.channels;
-    return ids.length > 0
-      ? `work channels (allowed users have code written there): ${ids.join(", ")}`
-      : "no work channel yet (/discord channel add <channel id>): in a server, the bot only reads";
-  }
+  /** `/discord channel add|remove <channel id>` (the base's `command`) opens a server channel for work or closes it. */
+  protected override readonly workChannels = {
+    valid: DIGITS,
+    refusal: "a channel id is digits: Copy Channel ID in Discord",
+    unopened: "in a server, the bot only reads",
+  };
 
   protected parseUser(text: string): string | null {
     return DIGITS.test(text) ? text : null; // a snowflake stays a string

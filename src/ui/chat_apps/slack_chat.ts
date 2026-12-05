@@ -1,15 +1,6 @@
 /**
- * Slack as a chat window, like Discord's: a DM with the bot is a lobby chat (`slack:<channel
- * id>`, a DM's id starts with `D`), and a channel thread where the bot is mentioned is a lobby
- * chat of its own (`slack:<channel id>:<thread ts>`). In a working channel (`/slack channel add`)
- * only allowed users talk, as members; in other channels anyone asks, as a read-only guest with
- * rate limits. On a company server, each Slack member is mapped to a server user (`/slack map`).
- *
- * Everything comes over Socket Mode: messages, mentions, the `/lux` slash command and clicks on
- * buttons/modals. Live replies stream through `chat.startStream` / `appendStream` / `stopStream`
- * with automatic fallback to `chat.update` + Stop button. Tokens (`slack.app_token` and
- * `slack.bot_token`) live in `<home>/secrets.json`; users, channels and open slips live in
- * `<home>/slack.json`.
+ * Slack as a chat window, like Discord's: a DM with the bot is a lobby chat, and a channel thread
+ * where the bot is mentioned is a lobby chat of its own; everything comes over Socket Mode.
  */
 
 import type { Seat } from "../../chat/lobby.ts";
@@ -38,6 +29,8 @@ const STREAM_MAX_MS = 9 * 60 * 1000; // close native streams before Slack's 10-m
 const STREAM_PERMANENT = new Set(["unknown_method", "missing_scope", "not_allowed_token_type"]);
 const CHANNEL_ID = /^[CG][A-Z0-9]+$/;
 const MAX_CACHE = 500;
+const LOOKUP_RETRY = 5 * 60 * 1000; // ms: a thread lookup that failed is not asked again for this long
+const REPLIES_READ = 200; // replies read to find out whether the bot is in a thread
 const COMPANY_NO_CHANNEL =
   "luxebots: channel chats are not available on a company server; message me in a DM.";
 
@@ -101,6 +94,7 @@ interface Live {
   at: number;
   stream: boolean;
   startedAt: number;
+  stop?: string; // a stream's Stop button, a message of its own (a stream's message takes no blocks): its ts
 }
 
 /** Where a slip's message is and what it says: Approve and Reject edit it to take the buttons off. */
@@ -115,6 +109,8 @@ const RESTART = RESTARTED.replace("/approve", "/lux approve").replace("/reject",
 const STALE_HERE = STALE.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
 const NOT_A_DM = "use /lux in a direct message with the bot";
 const text = (t: string) => ({ type: "plain_text", text: t });
+/** Slack's special mentions (`<!channel>`, `<!here>`, `<!everyone>`, `<!subteam^…>`) written out, so a reply cannot ping a channel. */
+const plain = (t: string) => t.replaceAll("<!", "&lt;!");
 const STOP = [
   { type: "actions", elements: [{ type: "button", text: text("Stop"), action_id: "stop" }] },
 ];
@@ -183,6 +179,7 @@ export class SlackChat extends ChatBridge<string> {
   private readonly lastSpeaker = new Map<string, string>(); // chat -> last user who spoke (for stream recipient)
   private readonly threads = new Set<string>(); // `<channel>:<thread_ts>` threads this bot owns
   private readonly otherThreads = new Set<string>(); // `<channel>:<thread_ts>` threads this bot does not own
+  private readonly failedLookups = new Map<string, number>(); // `<channel>:<thread_ts>` -> until when a failed lookup is not asked again
   private readonly seen = new Set<string>(); // `<channel>:<ts>` deduplicates `app_mention` + `message`
   private readonly guests = new GuestLimiter();
   protected readonly posted = new Map<string, Posted>(); // slip key -> its message, until it is decided
@@ -201,6 +198,7 @@ export class SlackChat extends ChatBridge<string> {
     this.token = this.start();
     const tokens = pair(this.token);
     this.web = tokens ? this.makeWeb(tokens.bot) : null;
+    this.botId = this.file.bot; // the same tokens pasted after a restart keep the slips of the bot
     for (const s of this.file.slips) {
       if (s.posted) this.posted.set(s.key, { ...s.posted });
     }
@@ -317,16 +315,33 @@ export class SlackChat extends ChatBridge<string> {
     this.identified = true;
   }
 
-  /** Whether `thread_ts` in `channel` is a thread this bot opened or participated in (asked once after restart). */
+  /**
+   * Whether `thread_ts` in `channel` is a thread this bot opened or participated in (asked once
+   * after restart). A lookup that fails is not ours for `LOOKUP_RETRY`, quietly: a channel the bot
+   * cannot read is no fault of the card.
+   */
   private async isOurThread(channel: string, threadTs: string): Promise<boolean> {
     const key = `${channel}:${threadTs}`;
     if (this.threads.has(key)) return true;
     if (this.otherThreads.has(key)) return false;
-    const res = (await this.api().call("conversations.replies", {
-      channel,
-      ts: threadTs,
-      limit: 20,
-    })) as { messages?: { user?: string; bot_id?: string }[] };
+    const now = this.clock();
+    if (now < (this.failedLookups.get(key) ?? 0)) return false;
+    this.failedLookups.delete(key);
+    let res: { messages?: { user?: string; bot_id?: string }[] };
+    try {
+      res = (await this.api().call("conversations.replies", {
+        channel,
+        ts: threadTs,
+        limit: REPLIES_READ,
+      })) as typeof res;
+    } catch (e) {
+      if (!isOSError(e)) throw e;
+      this.failedLookups.set(key, now + LOOKUP_RETRY);
+      if (this.failedLookups.size > MAX_CACHE) {
+        this.failedLookups.delete(this.failedLookups.keys().next().value as string);
+      }
+      return false;
+    }
     const ours = (res.messages ?? []).some(
       (msg) =>
         (this.botId !== "" && msg.bot_id === this.botId) ||
@@ -453,7 +468,11 @@ export class SlackChat extends ChatBridge<string> {
     files: SFile[],
     seat?: Seat,
   ): Promise<void> {
+    this.lastSpeaker.delete(chat); // the newest speaker last, so the oldest go first when `MAX_CACHE` is passed
     this.lastSpeaker.set(chat, user);
+    if (this.lastSpeaker.size > MAX_CACHE) {
+      this.lastSpeaker.delete(this.lastSpeaker.keys().next().value as string);
+    }
     try {
       await this.receive({
         user,
@@ -683,7 +702,8 @@ export class SlackChat extends ChatBridge<string> {
 
   /** `said` as a markdown block (and as the notification text), with `more` blocks after it. */
   private blocks(said: string, more: Json[] = []): { text: string; blocks: Json[] } {
-    return { text: said, blocks: [{ type: "markdown", text: said }, ...more] };
+    const safe = plain(said);
+    return { text: safe, blocks: [{ type: "markdown", text: safe }, ...more] };
   }
 
   private async post(chat: string, said: string, more?: Json[]): Promise<{ ts: string }> {
@@ -704,53 +724,81 @@ export class SlackChat extends ChatBridge<string> {
   /**
    * Starts a Slack native stream (`chat.startStream`) for `chat` if supported; returns null when
    * streaming is unavailable or rejected so the caller falls back to `chat.postMessage` + `chat.update`.
+   * Only a thread streams (a DM has no `thread_ts`, which Slack requires), and a streamed turn gets
+   * its own Stop message in the thread.
    */
   private async tryStartStream(chat: string, tail: string, now: number): Promise<Live | null> {
-    if (!this.streamSupported) return null;
     const { channel, thread_ts } = this.targetOf(chat);
-    const params: Json = { channel, markdown_text: tail };
-    if (thread_ts) {
-      params.thread_ts = thread_ts;
-      const recipient = this.lastSpeaker.get(chat);
-      if (recipient) {
-        if (!this.teamId) {
-          try {
-            await this.identity();
-          } catch {
-            // proceed without team id; Slack's rejection triggers fallback cleanly
-          }
+    if (!(this.streamSupported && thread_ts)) return null;
+    const params: Json = { channel, thread_ts, markdown_text: tail };
+    const recipient = this.lastSpeaker.get(chat);
+    if (recipient) {
+      if (!this.teamId) {
+        try {
+          await this.identity();
+        } catch {
+          // proceed without team id; Slack's rejection triggers fallback cleanly
         }
-        if (this.teamId) {
-          params.recipient_user_id = recipient;
-          params.recipient_team_id = this.teamId;
-        }
+      }
+      if (this.teamId) {
+        params.recipient_user_id = recipient;
+        params.recipient_team_id = this.teamId;
       }
     }
+    let res: { ts?: string };
     try {
-      const res = (await this.api().call("chat.startStream", params)) as { ts?: string };
-      if (typeof res.ts === "string" && res.ts !== "") {
-        return { ts: res.ts, text: tail, at: now, stream: true, startedAt: now };
-      }
-      return null;
+      res = (await this.api().call("chat.startStream", params)) as typeof res;
     } catch (e) {
       if (!isOSError(e)) throw e;
       if (e instanceof SlackError && STREAM_PERMANENT.has(e.code)) this.streamSupported = false;
       return null;
     }
+    if (typeof res.ts !== "string" || res.ts === "") return null;
+    const live: Live = { ts: res.ts, text: tail, at: now, stream: true, startedAt: now };
+    try {
+      live.stop = (await this.post(chat, "Working…", STOP)).ts;
+    } catch (e) {
+      if (!isOSError(e)) throw e;
+      this.fail("send", errorText(e)); // the stream runs without its button
+    }
+    return live;
   }
 
-  /** Closes an active native stream, appending `rest` if any. */
+  /** Closes an active native stream, appending `rest` if any, and takes its Stop message off. */
   private async stopStream(chat: string, live: Live, rest = ""): Promise<void> {
     const { channel } = this.targetOf(chat);
-    await this.api().call("chat.stopStream", {
-      channel,
-      ts: live.ts,
-      ...(rest ? { markdown_text: rest } : {}),
-    });
+    try {
+      await this.api().call("chat.stopStream", {
+        channel,
+        ts: live.ts,
+        ...(rest ? { markdown_text: rest } : {}),
+      });
+    } finally {
+      await this.dropStop(chat, live);
+    }
+  }
+
+  /** The Stop message of a stream that ended: deleted, or its button taken off when Slack will not delete it. */
+  private async dropStop(chat: string, live: Live): Promise<void> {
+    const ts = live.stop;
+    if (ts === undefined) return;
+    live.stop = undefined;
+    const { channel } = this.targetOf(chat);
+    try {
+      await this.api().call("chat.delete", { channel, ts });
+    } catch (e) {
+      if (!isOSError(e)) throw e;
+      try {
+        await this.edit(channel, ts, "Finished.", []);
+      } catch (again) {
+        if (!isOSError(again)) throw again;
+      }
+    }
   }
 
   /** The text finalizes the live message (closing the stream or editing without the Stop button). */
-  protected async sendText(chat: string, said: string): Promise<void> {
+  protected async sendText(chat: string, raw: string): Promise<void> {
+    const said = plain(raw);
     const live = this.lives.get(chat);
     this.lives.delete(chat);
     if (live !== undefined) {
@@ -778,9 +826,10 @@ export class SlackChat extends ChatBridge<string> {
   protected async writing(
     chat: string,
     _slipNext: boolean,
-    tail: string,
+    raw: string,
     running: boolean,
   ): Promise<void> {
+    const tail = plain(raw);
     const live = this.lives.get(chat);
     const now = this.clock();
     const { channel } = this.targetOf(chat);
@@ -883,37 +932,12 @@ export class SlackChat extends ChatBridge<string> {
 
   // -- /slack ---------------------------------------------------------------------------
 
-  /** `/slack channel add|remove <channel id>` opens a channel for work or closes it; the rest is the base's. */
-  override async command(arg: string): Promise<string> {
-    const w = arg.split(/\s+/).filter(Boolean);
-    if (
-      !this.company &&
-      w[0] === "channel" &&
-      (w[1] === "add" || w[1] === "remove") &&
-      w.length === 3
-    ) {
-      if (!CHANNEL_ID.test(w[2])) {
-        return "a Slack channel id starts with C or G (from View channel details)";
-      }
-      this.file.channel(w[2], w[1] === "add");
-      return this.opened();
-    }
-    const said = await super.command(arg);
-    if (said.startsWith("usage:")) {
-      return this.company
-        ? `${said} or /slack map <member id> <user|none>`
-        : `${said} or /slack channel add|remove <channel id>`;
-    }
-    return !this.company && w.length === 0 && this.connected ? `${said}\n${this.opened()}` : said;
-  }
-
-  /** The channels open for work, as `/slack` says them. */
-  private opened(): string {
-    const ids = this.file.channels;
-    return ids.length > 0
-      ? `work channels (allowed users have code written there): ${ids.join(", ")}`
-      : "no work channel yet (/slack channel add <channel id>): in a channel, the bot only reads";
-  }
+  /** `/slack channel add|remove <channel id>` (the base's `command`) opens a channel for work or closes it. */
+  protected override readonly workChannels = {
+    valid: CHANNEL_ID,
+    refusal: "a Slack channel id starts with C or G (from View channel details)",
+    unopened: "in a channel, the bot only reads",
+  };
 
   protected parseUser(said: string): string | null {
     return /^[UW][A-Z0-9]+$/.test(said) ? said : null; // a member id
@@ -949,6 +973,7 @@ export class SlackChat extends ChatBridge<string> {
       this.forgetAnswered();
     }
     this.botId = me.bot_id ?? "";
+    this.file.setBot(this.botId);
     this.botUserId = me.user_id ?? "";
     this.teamId = me.team_id ?? "";
     this.identified = true;
@@ -957,6 +982,7 @@ export class SlackChat extends ChatBridge<string> {
     this.names.clear();
     this.threads.clear();
     this.otherThreads.clear();
+    this.failedLookups.clear();
     this.token = token;
     let link = ""; // the tokens are good: the steps come without the link when this fails
     try {
@@ -981,6 +1007,7 @@ export class SlackChat extends ChatBridge<string> {
     this.names.clear();
     this.threads.clear();
     this.otherThreads.clear();
+    this.failedLookups.clear();
     this.seen.clear();
     this.lastSpeaker.clear();
     this.token = "";

@@ -89,7 +89,7 @@ interface Parts {
   /** personal install (null: a company server, which never has a mailbox) */
   readonly personal: Personal | null;
   /** Optional chat bots for a company server (e.g. a shared Slack bot); overrides `personal.bots` when set. */
-  readonly bots?: ((hub: Hub) => ChatBridge<string | number>[]) | null;
+  readonly bots?: (hub: Hub) => ChatBridge<string | number>[];
   /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`); default mcp */
   readonly editorTools?: EditorTools;
   /** the home's credentials, the one instance every consumer shares; default: the store of `home()` */
@@ -138,7 +138,7 @@ export function compose(
     ...(users
       ? {
           user: (name: string) => users.all().find((u) => u.name === name) ?? null,
-          nothing,
+          nothing: NO_TOOLS,
         }
       : {}),
   };

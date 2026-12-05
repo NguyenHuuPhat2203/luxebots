@@ -69,6 +69,7 @@ class FakeWeb implements WebApi {
   failReplies = false; // `conversations.replies` fails
   streaming = false; // when true, `chat.startStream` succeeds and returns a `ts`
   failStream = ""; // when set, `chat.startStream` throws a SlackError with this code
+  failDelete = false; // `chat.delete` fails
 
   /** A client for `token`: a new object over the same record, as `new Web(token)` is. */
   make = (token: string): FakeWeb => {
@@ -107,18 +108,32 @@ class FakeWeb implements WebApi {
         return { ok: true, channel: { id: this.dmOf[params.users] ?? this.dmId } };
       case "conversations.replies":
         if (this.failReplies) throw new OSError("Slack answered channel_not_found");
-        return { ok: true, messages: this.replies.get(`${params.channel}:${params.ts}`) ?? [] };
+        return {
+          ok: true,
+          messages: (this.replies.get(`${params.channel}:${params.ts}`) ?? []).slice(
+            0,
+            params.limit,
+          ),
+        };
       case "chat.startStream":
+        if (!params.thread_ts) {
+          throw new SlackError("invalid_thread_ts", "Slack answered invalid_thread_ts"); // a DM has none
+        }
         if (this.failStream) {
           throw new SlackError(this.failStream, `Slack answered ${this.failStream}`);
         }
-        if (!this.streaming) return { ok: true };
+        if (!this.streaming)
+          throw new SlackError("unknown_method", "Slack answered unknown_method");
         return { ok: true, ts: `s${++this.n}`, channel: params.channel };
       case "chat.postMessage": {
         const ts = `t${++this.n}`;
         this.ts.set(params, ts);
         return { ok: true, ts, channel: params.channel };
       }
+      case "chat.delete":
+        if (this.failDelete)
+          throw new SlackError("cant_delete_message", "Slack answered cant_delete_message");
+        return { ok: true };
       default:
         return { ok: true };
     }
@@ -1415,109 +1430,138 @@ test("test_a_report_goes_to_the_owners_dm_only_and_nowhere_without_an_owner", as
 const CHAN = "C0CHAN1";
 const GUEST = "U0GUEST9";
 
-test("test_a_mention_in_a_channel_starts_a_guest_thread_and_follow_ups_continue_without_mention", async () => {
-  const dir = tmpDir();
-  const brain = new FakeBrain(
-    result("s-r1", "", ROUTE),
-    result("s-d1", "First answer"),
-    result("s-r2", "", ROUTE),
-    result("s-d2", "Second answer"),
-    result("s-r3", "", ROUTE),
-    result("s-d3", "After restart"),
-  );
-  const p = repoProject(dir, brain);
-  const [dc, rest] = bridge(dir, p, [ME]);
-  dc.startPumps();
-
-  // Slack emits both `app_mention` and `message` for the same ts: handled exactly once
-  const mention = {
-    type: "app_mention",
+/** A channel message of `GUEST`, in the thread `thread_ts` when it has one. */
+const channelSays = (ts: string, text: string, thread_ts?: string, type = "message"): Json => ({
+  event: {
+    type,
+    channel_type: "channel",
     channel: CHAN,
     user: GUEST,
-    ts: "1700.1",
-    text: "<@U0BOT> how does auth work?",
-  };
-  await feed(dc, "events_api", { event: mention });
-  await feed(dc, "events_api", {
-    event: { ...mention, type: "message", channel_type: "channel" },
-  });
-  const threadChat = `slack:${CHAN}:1700.1`;
-  await dc.peek(threadChat)?.turn?.promise;
-  await settle(dc);
+    ts,
+    text,
+    ...(thread_ts ? { thread_ts } : {}),
+  },
+});
+const threadOf = (ts: string) => `slack:${CHAN}:${ts}`;
+const THREAD = threadOf("2100.1");
 
-  // Bot replied in the thread, with `<@U0BOT>` stripped and sender's name prefixed
-  const firstPost = rest.posts().find((m) => (m.text as string).includes("First answer"));
-  assert.ok(firstPost);
-  assert.equal(firstPost.channel, CHAN);
-  assert.equal(firstPost.thread_ts, "1700.1");
-  const human1 = p.log.load(threadChat).find((m) => m.type === "human");
-  assert.equal(
-    human1?.type === "human" ? human1.text : "",
-    "name of U0GUEST9: how does auth work?",
+/** A bridge on a project whose brain answers each of `answers` in turn (a route, then a reply). */
+function guestChannel(answers: string[], opts: Options = {}): [Project, SlackProbe, FakeWeb] {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    ...answers.flatMap((a, i) => [result(`s-r${i}`, "", ROUTE), result(`s-d${i}`, a)]),
   );
-  assert.equal(human1?.type === "human" ? human1.seat : "", "guest");
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME], opts);
+  dc.startPumps();
+  return [p, dc, rest];
+}
 
-  // Follow-up in the same thread needs no @mention
-  await feed(dc, "events_api", {
-    event: {
-      type: "message",
-      channel_type: "channel",
-      channel: CHAN,
-      user: GUEST,
-      ts: "1700.2",
-      thread_ts: "1700.1",
-      text: "tell me more",
-    },
-  });
-  await dc.peek(threadChat)?.turn?.promise;
+/** The turn of `chat` finished and what it wrote sent. */
+async function answered(dc: SlackProbe, chat: string): Promise<void> {
+  await dc.peek(chat)?.turn?.promise;
   await settle(dc);
+}
+
+const MENTION = "<@U0BOT> how does auth work?";
+
+test("test_slack_sending_app_mention_and_message_for_one_ts_runs_one_turn", async () => {
+  const [p, dc] = guestChannel(["First answer"]);
+  await feed(dc, "events_api", channelSays("1700.1", MENTION, undefined, "app_mention"));
+  await feed(dc, "events_api", channelSays("1700.1", MENTION));
+  await answered(dc, threadOf("1700.1"));
+  const asked = p.log.load(threadOf("1700.1")).filter((m) => m.type === "human");
+  assert.equal(asked.length, 1);
+});
+
+test("test_a_mention_in_a_channel_is_answered_in_its_thread", async () => {
+  const [, dc, rest] = guestChannel(["First answer"]);
+  await feed(dc, "events_api", channelSays("1700.1", MENTION, undefined, "app_mention"));
+  await answered(dc, threadOf("1700.1"));
+  const reply = rest.posts().find((m) => (m.text as string).includes("First answer"));
+  assert.equal(reply?.channel, CHAN);
+  assert.equal(reply?.thread_ts, "1700.1");
+});
+
+test("test_a_channel_mention_reaches_the_lobby_as_a_named_guest_without_the_bots_mention", async () => {
+  const [p, dc] = guestChannel(["First answer"]);
+  await feed(dc, "events_api", channelSays("1700.1", MENTION, undefined, "app_mention"));
+  await answered(dc, threadOf("1700.1"));
+  const human = p.log.load(threadOf("1700.1")).find((m) => m.type === "human");
+  assert.equal(human?.type === "human" ? human.text : "", "name of U0GUEST9: how does auth work?");
+  assert.equal(human?.type === "human" ? human.seat : "", "guest");
+});
+
+test("test_a_follow_up_in_a_thread_the_bot_answered_needs_no_mention", async () => {
+  const [, dc, rest] = guestChannel(["First answer", "Second answer"]);
+  await feed(dc, "events_api", channelSays("1700.1", MENTION, undefined, "app_mention"));
+  await answered(dc, threadOf("1700.1"));
+  await feed(dc, "events_api", channelSays("1700.2", "tell me more", "1700.1"));
+  await answered(dc, threadOf("1700.1"));
   assert.ok(rest.posts().some((m) => (m.text as string).includes("Second answer")));
+});
 
-  // Unrelated thread (no bot message in replies) is ignored; failed lookup is also ignored safely
+test("test_a_thread_the_bot_is_not_in_is_ignored", async () => {
+  const [, dc, rest] = guestChannel([]);
   rest.replies.set(`${CHAN}:1600.1`, [{ user: GUEST }]);
-  await feed(dc, "events_api", {
-    event: {
-      type: "message",
-      channel_type: "channel",
-      channel: CHAN,
-      user: GUEST,
-      ts: "1600.2",
-      thread_ts: "1600.1",
-      text: "not for bot",
-    },
-  });
-  assert.equal(dc.peek(`slack:${CHAN}:1600.1`), undefined);
+  await feed(dc, "events_api", channelSays("1600.2", "not for bot", "1600.1"));
+  assert.equal(dc.peek(threadOf("1600.1")), undefined);
+  assert.equal(rest.posts().length, 0);
+});
 
-  // Thread the bot participated in before a restart is recognized via `conversations.replies`
+test("test_a_thread_the_bot_joined_before_a_restart_is_recognised_from_its_replies", async () => {
+  const [, dc, rest] = guestChannel(["After restart"]);
+  rest.replies.set(`${CHAN}:1500.1`, [{ user: GUEST }, { bot_id: "B1" }]);
+  await feed(dc, "events_api", channelSays("1500.2", "after restart", "1500.1"));
+  await answered(dc, threadOf("1500.1"));
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("After restart")));
+});
+
+test("test_the_bots_first_reply_far_down_a_long_thread_is_still_found", async () => {
+  const [, dc, rest] = guestChannel(["Deep answer"]);
+  const replies: { user?: string; bot_id?: string }[] = Array.from({ length: 29 }, () => ({
+    user: GUEST,
+  }));
+  replies.push({ bot_id: "B1" }); // the 30th message
+  rest.replies.set(`${CHAN}:1400.1`, replies);
+  await feed(dc, "events_api", channelSays("1400.2", "and now?", "1400.1"));
+  await answered(dc, threadOf("1400.1"));
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("Deep answer")));
+  assert.equal(rest.to("conversations.replies")[0].limit, 200);
+});
+
+test("test_a_failed_thread_lookup_is_asked_once_for_five_minutes_and_the_card_stays_healthy", async () => {
+  let now = 0;
+  const [, dc, rest] = guestChannel([], { clock: () => now });
+  rest.failReplies = true;
+  await feed(dc, "events_api", channelSays("1500.2", "during outage", "1500.1"));
+  now = 4 * 60 * 1000;
+  await feed(dc, "events_api", channelSays("1500.3", "still down", "1500.1"));
+  assert.equal(rest.to("conversations.replies").length, 1);
+  assert.equal(dc.peek(threadOf("1500.1")), undefined);
+  assert.equal(dc.error, "");
+});
+
+test("test_a_thread_whose_lookup_failed_is_looked_up_again_after_five_minutes", async () => {
+  let now = 0;
+  const [, dc, rest] = guestChannel(["After outage"], { clock: () => now });
   rest.replies.set(`${CHAN}:1500.1`, [{ user: GUEST }, { bot_id: "B1" }]);
   rest.failReplies = true;
-  await feed(dc, "events_api", {
-    event: {
-      type: "message",
-      channel_type: "channel",
-      channel: CHAN,
-      user: GUEST,
-      ts: "1500.2",
-      thread_ts: "1500.1",
-      text: "during outage",
-    },
-  });
-  assert.equal(dc.peek(`slack:${CHAN}:1500.1`), undefined); // failed lookup kept nothing
+  await feed(dc, "events_api", channelSays("1500.2", "during outage", "1500.1"));
   rest.failReplies = false;
-  await feed(dc, "events_api", {
-    event: {
-      type: "message",
-      channel_type: "channel",
-      channel: CHAN,
-      user: GUEST,
-      ts: "1500.3",
-      thread_ts: "1500.1",
-      text: "after outage",
-    },
-  });
-  await dc.peek(`slack:${CHAN}:1500.1`)?.turn?.promise;
-  await settle(dc);
-  assert.ok(rest.posts().some((m) => (m.text as string).includes("After restart")));
+  now = 5 * 60 * 1000 + 1;
+  await feed(dc, "events_api", channelSays("1500.3", "after outage", "1500.1"));
+  await answered(dc, threadOf("1500.1"));
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("After outage")));
+});
+
+test("test_a_reply_that_pings_a_channel_reaches_slack_without_the_live_mention", async () => {
+  const [, dc, rest] = guestChannel(["<!channel> hi"]);
+  await feed(dc, "events_api", channelSays("1700.1", MENTION, undefined, "app_mention"));
+  await answered(dc, threadOf("1700.1"));
+  const sent = [...rest.posts(), ...rest.updates()].map((m) => `${m.text} ${m.blocks?.[0]?.text}`);
+  assert.ok(sent.some((t) => t.includes("&lt;!channel>")));
+  assert.ok(sent.every((t) => !t.includes("<!channel>")));
 });
 
 test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_slips", async () => {
@@ -1706,7 +1750,9 @@ test("test_native_streaming_uses_start_append_and_stop_stream_with_thread_recipi
   out.turn = null;
   await dc.flush(threadChat, out);
   assert.deepEqual(rest.to("chat.stopStream"), [{ channel: CHAN, ts: "s1", markdown_text: "!" }]);
-  assert.equal(rest.posts().length, 0); // streamed cleanly without posting a second message
+  // its Stop message was the only post, and it is gone now the stream ended
+  assert.equal(rest.posts().length, 1);
+  assert.deepEqual(rest.to("chat.delete"), [{ channel: CHAN, ts: rest.ts.get(rest.posts()[0]) }]);
 });
 
 test("test_when_native_streaming_is_refused_it_falls_back_to_chat_update_with_stop_button", async () => {
@@ -1716,10 +1762,10 @@ test("test_when_native_streaming_is_refused_it_falls_back_to_chat_update_with_st
   const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
   rest.failStream = "unknown_method";
 
-  const out = dc.box(CHAT);
+  const out = dc.box(THREAD);
   out.live = true;
   out.text = "working";
-  await dc.flush(CHAT, out);
+  await dc.flush(THREAD, out);
   assert.equal(rest.to("chat.startStream").length, 1);
   assert.equal(rest.posts().length, 1);
   assert.equal(rest.posts()[0].blocks[1].elements[0].action_id, "stop");
@@ -1727,11 +1773,11 @@ test("test_when_native_streaming_is_refused_it_falls_back_to_chat_update_with_st
   // Permanent error remembered: next turn skips `chat.startStream` completely
   out.live = false;
   out.text = "done";
-  await dc.flush(CHAT, out);
+  await dc.flush(THREAD, out);
   out.live = true;
   out.text = "next turn";
   now = 2000;
-  await dc.flush(CHAT, out);
+  await dc.flush(THREAD, out);
   assert.equal(rest.to("chat.startStream").length, 1);
   assert.equal(rest.posts().length, 2);
 });
@@ -1821,30 +1867,135 @@ test("test_a_native_stream_hitting_the_nine_minute_cap_switches_to_chat_update_w
   const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
   rest.streaming = true;
 
-  const out = dc.box(CHAT);
+  const out = dc.box(THREAD);
   out.live = true;
   out.text = "Part 1";
-  await dc.flush(CHAT, out);
+  await dc.flush(THREAD, out);
   assert.equal(rest.to("chat.startStream").length, 1);
 
   // Advance past the 9-minute cap: closes stream and switches the same message to `chat.update` + Stop
   now = 9 * 60 * 1000 + 1000;
   out.text = "Part 1 and 2";
-  await dc.flush(CHAT, out);
+  await dc.flush(THREAD, out);
   assert.equal(rest.to("chat.stopStream").length, 1);
   assert.equal(rest.updates().length, 1);
   assert.equal(rest.updates()[0].ts, "s1");
   assert.equal(rest.updates()[0].text, "Part 1 and 2");
   assert.equal(rest.to("chat.startStream").length, 1); // no duplicate second stream
-  assert.equal(rest.posts().length, 0); // no duplicate post
+  assert.equal(rest.posts().length, 1); // no duplicate post: the Stop message is the only one
+  assert.equal(rest.to("chat.delete").length, 1); // and it went when the stream closed
 
   // Subsequent updates continue editing `s1`, and finalization strips the Stop button cleanly
   now += 2000;
   out.text = "Part 1 and 2 done";
   out.live = false;
-  await dc.flush(CHAT, out);
+  await dc.flush(THREAD, out);
   assert.equal(rest.to("chat.stopStream").length, 1); // never double-stopped
   assert.equal(rest.updates().at(-1)?.ts, "s1");
   assert.equal(rest.updates().at(-1)?.text, "Part 1 and 2 done");
   assert.equal(rest.updates().at(-1)?.blocks.length, 1);
+});
+
+test("test_a_dm_never_starts_a_native_stream_and_shows_its_stop_button_on_the_message", async () => {
+  const [, dc, rest] = guestChannel([]);
+  rest.streaming = true;
+  const out = dc.box(CHAT);
+  out.live = true;
+  out.text = "working";
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("chat.startStream").length, 0);
+  assert.equal(rest.posts()[0].blocks[1].elements[0].action_id, "stop");
+});
+
+/** A running turn of `chat` whose first text is streaming; `stopped.aborted` counts its Stop. */
+async function streamedTurn(dc: SlackProbe, chat: string): Promise<[Out, { aborted: number }]> {
+  const stopped = { aborted: 0 };
+  const out = dc.box(chat);
+  out.turn = { done: false, abort: () => stopped.aborted++ } as unknown as Out["turn"];
+  out.text = "Hello";
+  await dc.flush(chat, out);
+  return [out, stopped];
+}
+
+/** A click on Stop, on the message `ts` of the thread. */
+const stopIn = (ts: string, thread_ts: string): Json => ({
+  type: "block_actions",
+  user: { id: ME },
+  channel: { id: CHAN },
+  container: { channel_id: CHAN, message_ts: ts, thread_ts },
+  message: { ts, thread_ts },
+  actions: [{ action_id: "stop" }],
+});
+
+test("test_a_streamed_turn_has_its_own_stop_message_that_stops_it_and_goes_when_it_ends", async () => {
+  const [, dc, rest] = guestChannel([]);
+  rest.streaming = true;
+  const [out, stopped] = await streamedTurn(dc, THREAD);
+  assert.equal(rest.to("chat.startStream").length, 1);
+  const stop = rest.posts()[0];
+  assert.equal(stop.thread_ts, "2100.1");
+  assert.equal(stop.blocks[1].elements[0].action_id, "stop");
+  const ts = rest.ts.get(stop) as string;
+
+  await feed(dc, "interactive", stopIn(ts, "2100.1"));
+  assert.equal(stopped.aborted, 1);
+
+  out.turn = { done: true } as unknown as Out["turn"]; // the turn ended
+  await dc.flush(THREAD, out);
+  assert.deepEqual(rest.to("chat.delete"), [{ channel: CHAN, ts }]);
+});
+
+test("test_a_stop_message_slack_will_not_delete_loses_its_button_instead", async () => {
+  const [, dc, rest] = guestChannel([]);
+  rest.streaming = true;
+  rest.failDelete = true;
+  const [out] = await streamedTurn(dc, THREAD);
+  const ts = rest.ts.get(rest.posts()[0]) as string;
+  out.turn = { done: true } as unknown as Out["turn"];
+  await dc.flush(THREAD, out);
+  const edited = rest.updates().find((u) => u.ts === ts);
+  assert.equal(edited?.blocks.length, 1); // the text alone
+});
+
+test("test_a_streamed_reply_does_not_ping_a_channel", async () => {
+  const [, dc, rest] = guestChannel([]);
+  rest.streaming = true;
+  const out = dc.box(THREAD);
+  out.live = true;
+  out.text = "<!here> hi";
+  await dc.flush(THREAD, out);
+  assert.equal(rest.to("chat.startStream")[0].markdown_text, "&lt;!here> hi");
+});
+
+test("test_the_same_tokens_pasted_after_a_restart_keep_the_slips_that_were_open", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [first, web1] = bridge(dir, p, [ME]);
+  first.startPumps();
+  await first.command(`token ${TOKENS}`); // the bot is known, and kept in the file
+  const fid = await p.orch.startFeature("kept across a restart", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(first);
+  const [approve] = slipButtons(web1);
+
+  const hub: Hub = {
+    current: () => p,
+    projects: () => [p],
+    command: async () => {},
+    known: () => [p.repo],
+    switch: () => {},
+    loggedIn: async () => true,
+    changed: () => {},
+  };
+  const web2 = new FakeWeb();
+  const second = new SlackProbe(path.join(dir, "home"), hub, {
+    web: web2.make,
+    socket: new FakeSocket().make,
+  });
+  await second.command(`token ${TOKENS}`);
+  await feed(second, "interactive", press(approve.action_id));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+  assert.equal(web2.ephemerals().length, 0); // not told it is from before a restart
 });

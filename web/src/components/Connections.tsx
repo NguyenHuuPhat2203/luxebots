@@ -18,10 +18,15 @@ import type {
   SecretsStatus,
 } from "../../../src/core/wire.ts";
 
-/** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on, and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
+/** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on (`serverReach`: on a company server), and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
 const APPS: Record<
   string,
-  { steps: ReactNode[]; reach?: string; token?: { label: string; placeholder: string } }
+  {
+    steps: ReactNode[];
+    reach?: string;
+    serverReach?: string;
+    token?: { label: string; placeholder: string };
+  }
 > = {
   telegram: {
     steps: [
@@ -73,6 +78,8 @@ const APPS: Record<
     ],
     reach:
       ". Find the bot under Apps in Slack and message it (commands go through /lux). In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.",
+    serverReach:
+      ". Find the bot under Apps in Slack: once an admin has mapped you to a server user, message it in its Messages tab (commands go through /lux).",
     token: { label: "Slack app-level and bot tokens", placeholder: "xapp-… xoxb-…" },
   },
 };
@@ -156,7 +163,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
         ) : (
           "Bot link not known yet"
         )}
-        {a.reach}
+        {s.users !== undefined ? (a.serverReach ?? a.reach) : a.reach}
       </p>
       <div className="row">
         <label>
