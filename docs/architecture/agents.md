@@ -265,9 +265,11 @@ input goes into the router first, the router is not a team member and says nothi
 - Model: `/settings software-engineer` > the composer's manual pick > router > default; the router's model: `/settings router` > haiku/low.
 - Tests run with a temporary `LUXEBOTS_HOME` (`tests/support/setup.ts`), and do not read the real `.luxebots/agents`.
 
+- Watchdog (2026-12-05, `agents.WatchdogAgent`, persona `personas/watchdog/`): 1 call, no tool, no repo settings (`claudeCode` false, so it also works on an untrusted repo), session `(<chat>, watchdog)` (`watchdog.<seat>` for a member's turn) so it keeps its own conversation per chat; output `{severity: none|nit|concern|blocker, note}`. The lobby runs it, see "The watchdog" in [lobby-and-gates.md](lobby-and-gates.md).
+
 ## Persona = file
 
-(`src/agents/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 roles including the router, plus `developer/`, `review/`, `test/`):
+(`src/agents/personas/<role>/SOUL.md + BEHAVIOR.md`, 8 roles including the router, plus `developer/`, `review/`, `test/`, `watchdog/`):
 the kind's rules are in BEHAVIOR.md, the code only appends facts (tools per role, the list of departments) + `NARRATE`.
 `/agents copy <role>` copies 1:1 into `.luxebots/agents/<role>/` (+ `agent.json {"role"}`) → the override is live at once; without a copy the default stays exactly as it is. `<role>` must be a role in the list (`business-analyst`, …, `router`, `tech-lead`): an empty name or the name of a persona folder that is not a role (`developer`, `review`, …) is refused with the list. A broken `agent.json` (bad JSON, unknown role, `tools` that is not a list of names) makes that folder skipped, the other folders still load, and `/agents` writes `<name>: skipped, <reason>`: one wrong comma no longer stops every agent turn or the lobby's routing.
 The tech-lead's planning prompt lists the coder roles by lowercase name (`Coder roles: ai-engineer, software-engineer, ui-engineer.`).

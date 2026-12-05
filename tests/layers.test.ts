@@ -54,7 +54,7 @@ const LAYERS: Set<string>[] = [
   ]),
   new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
   new Set(["agents/agents", "mail/mailboxes"]),
-  new Set(["agents/roster", "mail/inbox"]),
+  new Set(["agents/roster", "mail/inbox", "chat/watchdog"]),
   new Set(["orchestrator"]),
   new Set(["chat/lobby", "chat/context", "reports/routines", "reports/retro", "reports/stats"]),
   new Set(["ui"]),

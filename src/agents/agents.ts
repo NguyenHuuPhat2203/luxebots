@@ -8,7 +8,7 @@
  * Review (qa, and devops for security), Lead (plans inside a feature), Developer (the lobby's
  * one writer: the IT department), Department (a custom persona the router sends a chat's
  * message to), Router (front desk: picks the department), Desk (only the tools it is handed:
- * the inbox's agent).
+ * the inbox's agent), Watchdog (reads a stretch of the developer's turn and says whether to speak).
  *
  * Three words, three things: a department is where the router sends a lobby message (IT, the
  * inbox's desk, a custom one); a consultant is a subagent the tech-lead may spawn while it
@@ -57,6 +57,7 @@ import {
   type Ttl,
   Verify,
 } from "../core/domain.ts";
+import type { WatchSeverity } from "../core/wire.ts";
 import { abortable, sleep } from "../std/aio.ts";
 import {
   byCodePoint,
@@ -1092,6 +1093,45 @@ export class RouterAgent extends Agent<Route> {
       approved: d.approved,
       reason: d.reason,
     });
+  }
+}
+
+/** What the watchdog says of a stretch of the developer's turn: `none` (the usual answer) or a `note` of some severity. */
+export interface Verdict {
+  readonly severity: "none" | WatchSeverity;
+  readonly note: string;
+}
+
+const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
+
+/**
+ * Reads what the chat's developer did since its last look and judges it: no tools, no repo
+ * settings (it works on an untrusted repo's turn too), one call, in a session of its own per
+ * chat. Its words are the watchdog's; the lobby decides who hears them.
+ */
+export class WatchdogAgent extends Agent<Verdict> {
+  protected override readonly claudeCode = false;
+  protected override readonly outputSchema = schema({
+    severity: { type: "string", enum: [...SEVERITIES] },
+    note: { type: "string" },
+  });
+
+  /** `seat`: whose turn it watches when not the owner's (its conversation is that seat's own). */
+  constructor(brain: Brain, sessions: SessionStore, opts: Pick<AgentOptions, "seat"> = {}) {
+    super(brain, sessions, null, {
+      ...opts,
+      name: "watchdog",
+      prompt: loadPersona(path.join(PERSONAS, "watchdog")),
+      maxCalls: 1,
+      maxBudgetUsd: 0.05,
+      tools: [],
+    });
+  }
+
+  parse(result: BrainResult): Verdict {
+    const d = result.structured as Partial<Record<keyof Verdict, unknown>> | null;
+    const severity = SEVERITIES.find((s) => s === d?.severity) ?? "none";
+    return { severity, note: typeof d?.note === "string" ? d.note.trim() : "" };
   }
 }
 
