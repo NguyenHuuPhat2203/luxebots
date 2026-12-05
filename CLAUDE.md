@@ -34,6 +34,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `browser.ts`: a browser on the app under test, lent to QA as a few typed tools (Playwright, one origin only).
 - `undo.ts`: the files a coder's task wrote, kept as they were before it so a Reject puts them back, and the diffs of the change (`core/flow.ts` reads review hints from them); `patch` is one file as a unified diff and `edited` the files a Reject would leave, both for the Changes pane. Lines are compared without their endings, which are counted apart.
 - `shadow.ts`: what a shell command changed in a git work tree, found by git snapshots (a private git dir, the repo's own git state is never touched) before and after it.
+- `git_guard.ts`: what a shell command would do with git, read without running it (`gitGuard`): the refusal an agent reads for a write, a push or a program git is told to run, found under wrappers, shells and substitutions; pure; `brains/claude.ts` asks it before each shell call.
 - `trust.ts`: whether its human trusts a repo (`/trust`), kept in the project's state and never in the repo: until then its CLAUDE.md, `.claude/` and checks are left out and what executes waits for a human; the checks file is pinned by its hash.
 - `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
 - `worktree.ts`: the git worktree a feature works in, from its creation inside a sandbox folder (and its `[git] setup`, run again when it never finished) to the commit and push that ships it; the host's token travels in the environment only, and every git call turns off hooks, fsmonitor and the `ext::` transport.
@@ -110,7 +111,7 @@ Elsewhere:
 A folder is an area, not a layer: the layers run across the folders, inner to outer.
 
 1. `std/aio`, `std/compat`, `std/difflib`, `std/seal`, `core/wire`, `core/secrets`
-2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `integrations/*`
+2. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `integrations/*`
 3. `core/domain`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
 5. `brains/codex`, `brains/claude`, `brains/antigravity`, `mail/source`

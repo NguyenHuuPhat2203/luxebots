@@ -41,6 +41,7 @@ Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who
 - `src/core/uilog.ts` (layer 3): `UiLog` (the log of what the human has seen, per channel: chat, search; `load` returns `ChannelMsg[]`), `chatSource`, `SEARCH`. It is not part of the flow, so it lives outside `orchestrator/`. It sums the chat cost from `result` lines with the domain's `RunCost` type and keeps no copy of the type.
   - Depends on: compat, domain, wire. No module below layer 3 imports it.
 - `src/repo/shadow.ts` (layer 2): a git snapshot of the working folder around a shell command (`Shadow.open/close`), in a git dir of its own, without touching the repo's git; `Changes.shellWatch` uses it. See "Shell commands in the change" in [harness-loop.md](harness-loop.md).
+- `src/repo/git_guard.ts` (layer 1): `gitGuard(command, shell)`, the refusal an agent reads when its shell command would write to git, or null; pure, imports nothing. See "Git guard" in [harness-loop.md](harness-loop.md).
   - Depends on: aio, compat.
 - `src/repo/cochange.ts` (layer 2): which files often change together, read from `git log` (`cochange(cwd)` returns a `Graph`, `coupled(pair)`), read again when HEAD changes; the conductor uses it to make a task wait.
   - Depends on: repo.
