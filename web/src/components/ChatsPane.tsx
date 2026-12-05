@@ -4,8 +4,9 @@ import { ago } from "../shared.tsx";
 import type { Chat, FeatureSummary, SlipMsg } from "../../../src/core/wire.ts";
 
 /** The Chats pane: New chat, then the chats of every source (web, VS Code, the chat apps, the terminal) grouped by what
- *  needs you, what runs and the day (`groupChats`), Inbox and Routines last. A row says where the chat lives when that is
- *  not the web, has a gold dot while a slip waits in it and a pulse while it runs, and the time of its last line. */
+ *  needs you, what runs and the day (`groupChats`), Inbox and Routines last. A row has its mark on the left (a gold dot
+ *  while a slip waits in it, a pulse while it runs), says where the chat lives when that is not the web, and the time of
+ *  its last line. */
 export default function ChatsPane(p: {
   chats: Chat[];
   selected: string;
@@ -30,12 +31,15 @@ export default function ChatsPane(p: {
         aria-current={r.selected || undefined}
         onClick={() => p.onSelect(r.id)}
       >
-        <span className="cr-title">{r.name}</span>
-        <span className="cr-side">
-          {r.waiting && <i className="need-dot" role="img" aria-label="Waiting for you" />}
-          {r.running && <i className="dot" role="img" aria-label="Running" />}
-          {r.at > 0 && <time>{ago(r.at)}</time>}
+        <span className="cr-mark">
+          {r.waiting ? (
+            <i className="need-dot" role="img" aria-label="Waiting for you" />
+          ) : (
+            r.running && <i className="dot" role="img" aria-label="Running" />
+          )}
         </span>
+        <span className="cr-title">{r.name}</span>
+        {r.at > 0 && <time className="cr-side">{ago(r.at)}</time>}
         {r.source && <small className="cr-source">{r.source}</small>}
       </button>
     </li>

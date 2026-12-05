@@ -47,8 +47,8 @@ export default function Bash({ b }: { b: Block }) {
     if (r.interrupted) foot.push("interrupted");
     if (typeof r.timed_out_ms === "number") foot.push("timed out");
   }
-  if (r.background_id) foot.push(`[bg] ${r.background_id}`);
-  else if (args.run_in_background) foot.push("[bg]");
+  if (r.background_id) foot.push(`background ${r.background_id}`);
+  else if (args.run_in_background) foot.push("background");
   return (
     <Frame
       state={b.state}

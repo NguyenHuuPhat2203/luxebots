@@ -53,7 +53,7 @@ export default function Search({ b }: { b: Block }) {
   ];
   const lost = open && r.total_lines !== undefined ? r.total_lines - linesOf(text).length : 0;
   return (
-    <Plain state={b.state} sym="[/]" head={dash(parts)}>
+    <Plain state={b.state} head={dash(parts)}>
       {failed && <Err id={b.key} text={text} indent />}
       {rows.map((row, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: rows repeat (the same line in two files); their place is their identity

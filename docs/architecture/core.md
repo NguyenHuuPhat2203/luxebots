@@ -258,7 +258,7 @@ Base modules and shared services of `src/`:
   - Every `trace` carries `at` (the unix second when the channel pushed the message), so that the transcript can time a tool block; `result` has an extra `context_window` (Claude only) for the context ring in the status line.
   - The dark theme is the default (the light theme only when the user has chosen `light`).
   - The rooftop city scene replaces the garden of the 3D office.
-  - The web draws omp's TUI-style blocks (ASCII frame, one block per tool call, a Task block for a subagent, folded thinking) in place of one folded line for the steps of a turn; details in [web-ui.md](web-ui.md).
+  - The web draws one block per tool call (a card with a state's dot, a plain line and a tree for the light ones, a Task block for a subagent, folded thinking) in place of one folded line for the steps of a turn; details in [web-ui.md](web-ui.md).
   - A tool result is stored longer (40 lines or 8 KB, with `total_lines`, `clip`, the figures of Read, Grep, web, subagent, a compact diff, thinking) so that the block can be drawn in full; the chat apps still take 400 characters and do not see thinking ([agents.md](agents.md)).
   - Checks report live progress: the `job` message and `GET /api/jobs`, the prebuilt CLI readers in `src/repo/widgets.ts` ([harness-loop.md](harness-loop.md)); the web has a jobs table and an Agents table in the Work pane.
   - The web is panes that the user arranges (Chats, Chat, Work, Changes, Preview, Office), with drag and drop, saved in `localStorage["panes"]`; by default Chats | Chat | a right column (Work, and under it Changes, Preview, Office as tabs) ([web-ui.md](web-ui.md)).

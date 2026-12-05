@@ -64,7 +64,7 @@ export default function Edit({ b }: { b: Block }) {
     </>
   );
   return (
-    <Frame state={b.state} sym={fresh ? "+f" : "~"} head={head}>
+    <Frame state={b.state} head={head}>
       {b.state === "failed" ? (
         <Body>
           <Err id={b.key} text={b.result?.text ?? ""} />
