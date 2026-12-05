@@ -45,7 +45,7 @@ export async function googleGet(url: string, token: string): Promise<Json> {
  * Google sign-in as the mailbox owner, in the system browser (authorization code with PKCE to
  * http://127.0.0.1 on a free port). The tokens are kept as `gmail.oauth` in the home's
  * `Secrets`. The OAuth client is the owner's own: `clientId`, and the client secret
- * `google.client_secret` of the same store, read at each call (a desktop client's secret is not
+ * `gmail.client_secret` of the same store, read at each call (a desktop client's secret is not
  * a secret, but Google's /token wants it).
  */
 export class GoogleAuth extends OAuth {
@@ -82,7 +82,7 @@ export class GoogleAuth extends OAuth {
   protected tokenParams(): Record<string, string> {
     return {
       client_id: this.clientId,
-      client_secret: this.secrets.get("google.client_secret") ?? "",
+      client_secret: this.secrets.get("gmail.client_secret") ?? "",
     };
   }
 

@@ -61,8 +61,8 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
       {data && (
         <>
           <p className="note">
-            Default means the model chosen in the composer. Codex only reads, so only roles that
-            only read can use it.
+            Default means the model chosen in the composer. OpenAI and Google only read, so only
+            roles that only read can use them.
           </p>
           <table className="grid">
             <thead>

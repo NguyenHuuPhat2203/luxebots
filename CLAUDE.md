@@ -22,7 +22,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `HoldRules` (its `[change_gate]`: what keeps a change for a human), a check's result and its text, `signals` (review hints read from a diff), `fnmatch`, and a gate slip's key (`gateKey`, `gateOfKey`). Pure.
 - `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
-- `secrets.ts`: every credential luxebots keeps, in one plain JSON file `<home>/secrets.json` (mode 0600, not encrypted yet): `Secrets` (`get`, `set`, `put`, `drop`, `list` without values, `on`, `refresh` for hot reload on the server's clock) and `KNOWN`, the one table of names (`<area>.<key>[:<scope>]`); `luxebots secret list|set|drop` is its CLI, the Keys & tokens card its web side. `secrets_migration.ts` moves the older places (key files, `.env`, tokens in `git.json`, the bots' files, `inbox.json`, `routines.json`, sealed token files) into it, with a backup in `<home>/pre-secrets/`.
+- `secrets.ts`: every credential luxebots keeps, in one plain JSON file `<home>/secrets.json` (mode 0600, not encrypted yet): `Secrets` (`get`, `set`, `put`, `drop`, `rename`, `list` without values, `on`, `refresh` for hot reload on the server's clock) and `KNOWN`, the one table of names (`<area>.<key>[:<scope>]`); `luxebots secret list|set|drop` is its CLI, the Keys & tokens card its web side. `secrets_migration.ts` renames the store's own old names (the Gemini key to `google.api_key`, Gmail's client secret to `gmail.client_secret`) and moves the older places (key files, `.env`, tokens in `git.json`, the bots' files, `inbox.json`, `routines.json`, sealed token files) into it, with a backup in `<home>/pre-secrets/`.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`.
 - `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address and account, whether shipping is on, how often merges are looked for; its token is `github.token`/`gitlab.token` of `core/secrets.ts`, checked against its host before it is saved, read from the store at each use, and shown by nothing.
 - `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`.
@@ -41,8 +41,8 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 `brains/`: the model providers.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`, and `ByModel`, which sends each request to the provider its model names (one `Route` per extra provider); no SDK.
 - `claude.ts`: `ClaudeBrain` over the Claude Agent SDK: its hooks, in-process MCP server, ledger of session costs, and the SDK messages as trace lines.
-- `codex.ts`: Codex as a second brain for the roles that only read (`codex exec`), and its `codexRoute`.
-- `gemini.ts`: Gemini as a third brain for the roles that only read: the REST API with luxebots' own tool loop (`Read`, `Glob`, `Grep` kept in the repo, the harness's lent tools), its key (`gemini.api_key` of `core/secrets.ts`, `/gemini`) and `geminiRoute`.
+- `codex.ts`: the `openai` provider: Codex as a second brain for the roles that only read (`codex exec`; the key `openai.api_key` of `core/secrets.ts`, or the ChatGPT sign-in of `codex`), and its `openaiRoute`.
+- `antigravity.ts`: the `google` provider: Google's Antigravity CLI `agy` as a third brain for the roles that only read (one process per request, deny rules in its per-run settings), its key (`google.api_key` of `core/secrets.ts`, or the sign-in `agy` keeps) and `googleRoute`.
 - `sessions.ts`: `SessionStore` = (channel, who) → provider session id, so an agent resumes its conversation; a channel is a feature's id or a chat's, `who` a role or `department:<name>`.
 - `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time.
 
@@ -113,7 +113,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 2. `repo/repo`, `repo/undo`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `integrations/*`
 3. `core/domain`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 4. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/queue`, `chat/turn_checks`
-5. `brains/codex`, `brains/claude`, `brains/gemini`, `mail/source`
+5. `brains/codex`, `brains/claude`, `brains/antigravity`, `mail/source`
 6. `agents/agents`, `mail/mailboxes`
 7. `agents/roster`, `mail/inbox`
 8. `orchestrator`

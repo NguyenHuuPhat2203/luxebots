@@ -30,7 +30,7 @@
  * <home>/inbox.db        mails (each with its mailbox), summaries, each mailbox's cursor, the
  *                        last digest
  * <home>/secrets.json    what the inbox keeps secret, in the home's `Secrets`: `outlook.oauth` and
- *                        `gmail.oauth` (the token caches), `google.client_secret`,
+ *                        `gmail.oauth` (the token caches), `gmail.client_secret`,
  *                        `inbox.slack_webhook`, `inbox.mcp_headers` and `inbox.mcp_env`
  * <home>/inbox-mock/     the mock mailbox
  */
@@ -75,9 +75,9 @@ import {
   utc,
 } from "./source.ts";
 
-/** the store's names of the Slack webhook of the digest and of the Google client secret */
+/** the store's names of the Slack webhook of the digest and of the Gmail client secret */
 const SLACK = "inbox.slack_webhook";
-const CLIENT_SECRET = "google.client_secret";
+const CLIENT_SECRET = "gmail.client_secret";
 
 export const INBOX_CHAT = "web:inbox"; // the lobby chat its notes and digests go to
 export const DESK = "inbox"; // the inbox's agent, and the department the router sends mail questions to

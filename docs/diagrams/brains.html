@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 616" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="brains-title brains-desc">
         <title id="brains-title">Brain, the providers and SessionStore</title>
-        <desc id="brains-desc">An Agent holds one Brain and one SessionStore; ClaudeBrain, CodexBrain, GeminiBrain, ByModel and FakeBrain inherit Brain, and ByModel also holds a main Brain and one Route per extra provider and picks one by the model name; SessionStore remembers the session id by (channel, who) so the agent can continue an old conversation.</desc>
+        <desc id="brains-desc">An Agent holds one Brain and one SessionStore; ClaudeBrain, CodexBrain, AntigravityBrain, ByModel and FakeBrain inherit Brain, and ByModel also holds a main Brain and one Route per extra provider and picks one by the model name; SessionStore remembers the session id by (channel, who) so the agent can continue an old conversation.</desc>
         <defs>
           <marker id="tri-accent" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="14" refY="7" orient="auto"><polygon points="0 0, 14 7, 0 14" fill="#f5f5f5" stroke="#bf4520" stroke-width="1"/></marker>
           <marker id="diamond-open" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="10" refX="16" refY="5" orient="auto"><polygon points="0 5, 8 0, 16 5, 8 10" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/></marker>
@@ -162,15 +162,15 @@
         <line x1="496" y1="348" x2="672" y2="348" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="504" y="364" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?)</text>
 
-        <!-- Node: GeminiBrain -->
+        <!-- Node: AntigravityBrain -->
         <rect x="688" y="272" width="176" height="116" rx="6" fill="#f5f5f5"/>
         <rect x="688" y="272" width="176" height="116" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="696" y="278" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="710" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">REST</text>
-        <text x="776" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">GeminiBrain</text>
-        <text x="776" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/gemini.ts · fetch</text>
+        <text x="710" y="287" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLI</text>
+        <text x="776" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">AntigravityBrain</text>
+        <text x="776" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/antigravity.ts · agy</text>
         <line x1="688" y1="324" x2="864" y2="324" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
-        <text x="696" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ key: gemini.api_key</text>
+        <text x="696" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ key: google.api_key</text>
         <text x="696" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- sessions: string</text>
         <line x1="688" y1="362" x2="864" y2="362" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
         <text x="696" y="378" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(request, trace?, signal?)</text>

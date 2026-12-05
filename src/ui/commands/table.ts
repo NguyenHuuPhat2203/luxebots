@@ -29,21 +29,20 @@ export function appRows(chats: ReadonlyMap<string, AppCommand>): CommandRow[] {
 export const COMMANDS: readonly CommandRow[] = [
   [
     "/login",
-    "subscription | api <key>",
-    "sign in: subscription or Anthropic API key (only one at a time)",
+    "anthropic|openai|google subscription | api-key <key>",
+    "sign a provider in: its subscription or its API key (only one at a time per provider)",
   ],
-  ["/code", "<code>", "finish a subscription sign-in with the code from its link"],
-  ["/status", "", "who is logged in, quota"],
-  ["/logout", "", "sign out of whichever is in use"],
+  ["/code", "<code>", "finish Anthropic's subscription sign-in with the code from its link"],
+  ["/status", "", "how each provider is signed in, quota"],
+  ["/logout", "anthropic|openai|google", "sign a provider out of the sign-in in use"],
   [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
       " approval yolo|exec|always-ask]",
-    "per-role model and effort (roles, the developer's review and test subagents; <model> codex" +
-      " or codex:<name>, gemini or gemini:<name> puts a role that only reads on Codex or Gemini);" +
+    "per-role model and effort (roles, the developer's review and test subagents; <model> an" +
+      " alias, anthropic/<name>, or openai[/<name>] or google[/<name>] for a role that only reads);" +
       " cache: how long conversations stay cached",
   ],
-  ["/gemini", "[key <key> | off]", "the Gemini API key the roles put on Gemini use"],
   [
     "/secret",
     "[set <name> <value> | drop <name>]",
@@ -125,7 +124,6 @@ export const ADMIN: readonly string[] = [
   "/status",
   "/settings",
   "/agents",
-  "/gemini",
   "/secret",
 ];
 
@@ -135,7 +133,7 @@ export const ROUTE = "type it in the web UI";
 /**
  * Why `said` may not come in `via`, or null: the secrets that never go through a chat, the
  * editor's included: a key, an OAuth code, a bot's token (Slack's too), a Slack webhook URL or a
- * Google client secret. Every way in
+ * Gmail client secret. Every way in
  * asks this, and ends its own refusal with where it was (the editor adds why a title may
  * already have leaked it). The web UI is the owner's: nothing is refused there.
  */
@@ -161,9 +159,9 @@ export function secretRefusal(said: string, via: Via): string | null {
   }
   if (holds("slack")) return "Slack tokens go in the web UI (Settings)";
   if (holds("googleSecret") || (word === "/inbox" && sub === "gmail")) {
-    return "Google client secrets go in the web UI (Settings › Connections)";
+    return "Gmail client secrets go in the web UI (Settings › Connections)";
   }
-  if (holds("googleKey") || (word === "/gemini" && sub === "key")) {
+  if (holds("googleKey")) {
     return "Google API keys go in the web UI (Settings)";
   }
   if (holds("git") || (word === "/git" && isProvider(sub))) {

@@ -50,7 +50,7 @@ test("test_secret_refusal_names_every_secret_and_lets_the_rest_through", () => {
     const slack = web("Slack webhook URLs").concat(" (Settings)");
     assert.equal(secretRefusal(`/inbox slack ${SLACK}`, via), slack);
     assert.equal(secretRefusal(`note ${SLACK}`, via), slack);
-    const google = "Google client secrets go in the web UI (Settings › Connections)";
+    const google = "Gmail client secrets go in the web UI (Settings › Connections)";
     assert.equal(secretRefusal("/inbox gmail a b", via), google);
     assert.equal(secretRefusal("/inbox  gmail", via), google);
     assert.equal(secretRefusal("here is GOCSPX-abc ok", via), google);
@@ -299,7 +299,7 @@ test("test_a_chat_app_bridge_is_refused_logout_and_its_apps_commands_where_the_w
     apps,
   );
   const typed = { ...WEB, chat: "telegram:42" };
-  await c.run("/logout", { ...typed, via: "app" });
+  await c.run("/logout anthropic", { ...typed, via: "app" });
   await c.run("/telegram allow 7", { ...typed, via: "app" });
   assert.deepEqual(said, [
     "/logout: type it in the web UI (keys stay off Telegram)",
@@ -309,16 +309,16 @@ test("test_a_chat_app_bridge_is_refused_logout_and_its_apps_commands_where_the_w
 
   said.length = 0;
   for (const via of ["web", "editor"] as const) {
-    await c.run("/logout", { ...typed, via }); // the web UI types into an app's chat too
+    await c.run("/logout anthropic", { ...typed, via }); // the web UI types into an app's chat too
     await c.run("/telegram on", { ...typed, via });
   }
-  await c.run("/logout", { ...WEB, chat: "web:1", via: "app" }); // not an app's chat: nothing to keep off
+  await c.run("/logout anthropic", { ...WEB, chat: "web:1", via: "app" }); // not an app's chat: nothing to keep off
   assert.deepEqual(said, [
-    "signed out",
+    "anthropic: signed out",
     "telegram: on",
-    "signed out",
+    "anthropic: signed out",
     "telegram: on",
-    "signed out",
+    "anthropic: signed out",
   ]);
   assert.deepEqual(ran, ["on", "on"]);
 });
@@ -344,8 +344,8 @@ test("test_a_call_may_answer_somewhere_other_than_the_chat", async () => {
     [authCommands(new SignedOut())],
     async (_chat, text) => void chat.push(text),
   );
-  await c.run("/logout", { ...WEB, say: async (t) => void elsewhere.push(t) });
-  assert.deepEqual([chat, elsewhere], [[], ["signed out"]]);
+  await c.run("/logout anthropic", { ...WEB, say: async (t) => void elsewhere.push(t) });
+  assert.deepEqual([chat, elsewhere], [[], ["anthropic: signed out"]]);
 });
 
 /** What one command line says when typed in the web composer. */
@@ -365,7 +365,7 @@ const ROUTE = {
   reason: "",
 };
 
-test("test_settings_refuses_an_unknown_role_a_bad_effort_and_codex_on_a_writer", async () => {
+test("test_settings_refuses_an_unknown_role_a_bad_effort_and_openai_on_a_writer", async () => {
   const p = personalApp(tmpDir(), new FakeBrain()).project;
   const readers = Object.values(Role)
     .filter((r) => !CODER_ROLES.has(r))
@@ -383,21 +383,23 @@ test("test_settings_refuses_an_unknown_role_a_bad_effort_and_codex_on_a_writer",
     await typed(p, "/settings cache soon"),
     "usage: /settings cache 1h | 5m | default (Claude Code's own choice)",
   );
-  // codex and gemini read and never write: not on a coder role, not on a subagent (which may edit)
+  // openai and google read and never write: not on a coder role, not on a subagent (which may edit)
   const before = JSON.stringify(p.settings.describe());
   for (const name of [...CODER_ROLES, CREW[0].name]) {
-    for (const model of ["codex", "gemini:gemini-4-neon"]) {
+    for (const model of ["openai", "google/gemini-4-neon"]) {
       assert.equal(
         await typed(p, `/settings ${name} ${model}`),
-        `${model.split(":")[0]} only reads here, it never writes: one of ${readers}`,
+        `${model.split("/")[0]} only reads here, it never writes: one of ${readers}`,
         name,
       );
     }
   }
   assert.equal(JSON.stringify(p.settings.describe()), before); // none of the refusals set anything
 
-  assert.match(await typed(p, "/settings tech-lead codex high"), /tech-lead/);
-  assert.deepEqual(p.settings.role("tech-lead"), { model: "codex", effort: "high" });
+  assert.match(await typed(p, "/settings tech-lead openai high"), /tech-lead/);
+  assert.deepEqual(p.settings.role("tech-lead"), { model: "openai", effort: "high" });
+  await typed(p, "/settings tech-lead anthropic/claude-opus-5-5");
+  assert.deepEqual(p.settings.role("tech-lead"), { model: "claude-opus-5-5", effort: null });
   assert.equal(
     await typed(p, "/settings tech-lead default"),
     "tech-lead: back to the composer's model",

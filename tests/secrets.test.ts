@@ -60,7 +60,7 @@ test("test_list_names_every_known_secret_and_never_holds_a_value", () => {
   );
   const rows = secrets.list();
   const names = rows.map((r) => r.name);
-  assert.ok(names.includes("anthropic.api_key") && names.includes("gemini.api_key"));
+  assert.ok(names.includes("anthropic.api_key") && names.includes("google.api_key"));
   assert.ok(names.includes("routines.slack_webhook:proj:ab12"));
   assert.ok(!names.includes("routines.slack_webhook")); // a scoped one is listed once it has a scope
   const row = rows.find((r) => r.name === NAME);
@@ -198,11 +198,11 @@ test("test_a_broken_file_is_named_and_never_overwritten", () => {
 
 test("test_a_value_marked_unreadable_shows_so_until_it_is_set", () => {
   const { secrets } = store();
-  secrets.markUnreadable("gemini.api_key");
-  assert.equal(secrets.list().find((r) => r.name === "gemini.api_key")?.needs_reset, true);
-  assert.equal(Secrets.in(path.dirname(secrets.file)).needsReset("gemini.api_key"), true);
-  secrets.set("gemini.api_key", "AIza-new");
-  assert.equal(secrets.needsReset("gemini.api_key"), false);
+  secrets.markUnreadable("google.api_key");
+  assert.equal(secrets.list().find((r) => r.name === "google.api_key")?.needs_reset, true);
+  assert.equal(Secrets.in(path.dirname(secrets.file)).needsReset("google.api_key"), true);
+  secrets.set("google.api_key", "AIza-new");
+  assert.equal(secrets.needsReset("google.api_key"), false);
 });
 
 test("test_put_runs_the_check_of_a_known_name_and_keeps_nothing_it_refuses", async () => {
@@ -214,13 +214,13 @@ test("test_put_runs_the_check_of_a_known_name_and_keeps_nothing_it_refuses", asy
     return new Response("{}", { status: answers.shift() });
   }) as unknown as typeof fetch;
   await assert.rejects(
-    secrets.put("gemini.api_key", "AIza-bad", { fetchFn }),
+    secrets.put("google.api_key", "AIza-bad", { fetchFn }),
     /Google rejected the key \(HTTP 401\)/,
   );
-  assert.equal(secrets.get("gemini.api_key"), null);
-  await secrets.put("gemini.api_key", "AIza-good", { fetchFn });
-  assert.equal(secrets.get("gemini.api_key"), "AIza-good");
-  assert.ok(secrets.list().find((r) => r.name === "gemini.api_key")?.verified_at);
+  assert.equal(secrets.get("google.api_key"), null);
+  await secrets.put("google.api_key", "AIza-good", { fetchFn });
+  assert.equal(secrets.get("google.api_key"), "AIza-good");
+  assert.ok(secrets.list().find((r) => r.name === "google.api_key")?.verified_at);
   assert.equal(calls.length, 2);
 
   await assert.rejects(

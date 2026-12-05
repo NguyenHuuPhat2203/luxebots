@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="runtime-title runtime-desc">
         <title id="runtime-title">Processes and where they run</title>
-        <desc id="runtime-desc">A home has only one app: the process listens on its port and writes server.json before it runs; the browser, the terminal chat and VS Code talk to it over HTTP and SSE, it runs child processes (claude, codex, checks, the app under test, the QA browser) and talks out to messaging and mail services; the company server differs from the personal install in a personal key for each user, no Codex, no bots and no reading of the server's disk.</desc>
+        <desc id="runtime-desc">A home has only one app: the process listens on its port and writes server.json before it runs; the browser, the terminal chat and VS Code talk to it over HTTP and SSE, it runs child processes (claude, codex, agy, checks, the app under test, the QA browser) and talks out to messaging and mail services; the company server differs from the personal install in a personal key for each user, no OpenAI or Google, no bots and no reading of the server's disk.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -175,7 +175,7 @@
         <text x="768" y="106" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Brain and runs</text>
         <text x="768" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">brains/ · repo/checks.ts</text>
         <text x="768" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">repo/browser.ts · std/proc.ts</text>
-        <text x="768" y="156" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">company: no Codex, no browser</text>
+        <text x="768" y="156" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">company: no OpenAI/Google, no browser</text>
 
         <!-- Node: bots, inbox, routines (optional) -->
         <rect x="656" y="192" width="224" height="120" rx="6" fill="#f5f5f5"/>
@@ -194,7 +194,7 @@
         <rect x="1000" y="78" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="1018" y="87" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHILD</text>
         <text x="1112" y="106" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Child processes</text>
-        <text x="1112" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude (Agent SDK) · codex exec</text>
+        <text x="1112" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">claude (Agent SDK) · codex · agy</text>
         <text x="1112" y="140" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">repo checks · app under test</text>
         <text x="1112" y="156" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">QA's Playwright browser</text>
 

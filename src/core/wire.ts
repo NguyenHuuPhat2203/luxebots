@@ -152,7 +152,7 @@ export interface RoleSetting {
 export interface SettingsStatus {
   roles: RoleSetting[];
   models: string[];
-  /** the models only a reading role may use (Codex, Gemini) */
+  /** the models only a reading role may use (`openai`, `google`) */
   readers: string[];
   efforts: string[];
   /** The prompt cache's time to live, null = the default. */

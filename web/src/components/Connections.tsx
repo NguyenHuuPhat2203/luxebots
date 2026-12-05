@@ -406,7 +406,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
           <FieldForm
             fields={[
               { label: "Google client id", placeholder: "Google client id" },
-              { label: "Google client secret", placeholder: "Client secret", type: "password" },
+              { label: "Gmail client secret", placeholder: "Client secret", type: "password" },
             ]}
             submit={label("gmail", has("gmail") ? "Replace Gmail" : "Add Gmail")}
             busy={!!busy}

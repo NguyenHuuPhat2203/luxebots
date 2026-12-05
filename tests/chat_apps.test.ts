@@ -156,7 +156,9 @@ test("test_web_input_into_an_app_chat_runs_the_command", async () => {
   const { server, lobby, said } = await withThree();
   try {
     // the sidebar lists app chats like any other: what the web types there is the owner's
-    assert.deepEqual(await said("telegram:123", () => lobby("/logout", "telegram:123")), [LOGOUT]);
+    assert.deepEqual(await said("telegram:123", () => lobby("/logout anthropic", "telegram:123")), [
+      `anthropic: ${LOGOUT}`,
+    ]);
     await lobby("/discord allow 42", "telegram:123");
     const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
     assert.deepEqual(

@@ -21,11 +21,11 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { AntigravityBrain, googleRoute } from "./brains/antigravity.ts";
 import { ClaudeAuth } from "./brains/auth.ts";
 import { type Brain, ByModel } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
-import { CodexBrain, codexRoute } from "./brains/codex.ts";
-import { GeminiBrain, geminiRoute } from "./brains/gemini.ts";
+import { CodexBrain, openaiRoute } from "./brains/codex.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
@@ -169,15 +169,14 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
   const auth = new ClaudeAuth(path.join(root, "claude"), { secrets });
   const ledger = path.join(root, "session_costs.json");
   if (serve) {
-    // No Codex and no Gemini: they would read this machine's disk.
+    // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
     const claude = new ClaudeBrain({ env: auth.env, disk: false, ledger });
-    const brain = new ByModel(claude, [codexRoute(null), geminiRoute(null)]);
+    const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
     return { auth, brain, users, personal: null, editorTools, secrets };
   }
-  const gemini = new GeminiBrain(root, fetch, secrets);
   const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger }), [
-    codexRoute(new CodexBrain()),
-    geminiRoute(gemini),
+    openaiRoute(new CodexBrain(undefined, secrets)),
+    googleRoute(new AntigravityBrain(root, secrets)),
   ]);
   if (chatRepo !== undefined) {
     // a terminal chat's app: the folder it runs in, and no mailbox or chat app

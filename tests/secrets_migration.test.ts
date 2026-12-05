@@ -80,15 +80,39 @@ test("test_the_anthropic_key_file_moves_and_is_deleted", async () => {
   );
 });
 
+test("test_the_stores_old_names_move_to_the_new_ones_with_a_backup_and_a_kept_new_value_wins", async () => {
+  const store = {
+    version: 1,
+    secrets: {
+      "gemini.api_key": { value: "AIza-old", updated_at: "2026-01-01", verified_at: "2026-01-02" },
+      "google.client_secret": { value: "GOCSPX-old", updated_at: "2026-01-01", verified_at: null },
+      "gmail.client_secret": { value: "GOCSPX-new", updated_at: "2026-02-01", verified_at: null },
+    },
+  };
+  const home = homeWith({ "secrets.json": json(store) });
+  const before = read(home, "secrets.json");
+  const { result, secrets } = await migrate(home);
+  assert.deepEqual(result.renamed.sort(), ["gemini.api_key", "google.client_secret"]);
+  assert.equal(secrets.get("google.api_key"), "AIza-old");
+  assert.equal(secrets.list().find((r) => r.name === "google.api_key")?.verified_at, "2026-01-02");
+  assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-new"); // already kept: the old one is dropped
+  assert.equal(secrets.get("gemini.api_key"), null);
+  assert.equal(secrets.get("google.client_secret"), null);
+  assert.ok(result.backup);
+  assert.equal(readFileSync(path.join(result.backup, "secrets.json"), "utf-8"), before);
+  const again = await migrate(home);
+  assert.deepEqual([again.result.renamed, again.result.backup], [[], null]);
+});
+
 test("test_the_sealed_gemini_key_moves_and_its_file_is_deleted", async () => {
-  await moves({ gemini_api_key: b64("AIza-sealed") }, { "gemini.api_key": "AIza-sealed" }, (home) =>
+  await moves({ gemini_api_key: b64("AIza-sealed") }, { "google.api_key": "AIza-sealed" }, (home) =>
     assert.ok(!existsSync(path.join(home, "gemini_api_key"))),
   );
 });
 
 test("test_the_gemini_key_of_the_env_file_moves_and_the_file_goes_into_the_backup", async () => {
   const env = "OTHER=1\nGEMINI_API_KEY=AIza-env\n";
-  const home = await moves({ ".env": env }, { "gemini.api_key": "AIza-env" }, (h) =>
+  const home = await moves({ ".env": env }, { "google.api_key": "AIza-env" }, (h) =>
     assert.ok(!existsSync(path.join(h, ".env"))),
   );
   const [folder] = backups(home);
@@ -101,7 +125,7 @@ test("test_a_sealed_gemini_key_wins_over_the_env_file_and_both_leave_the_home", 
     ".env": "GEMINI_API_KEY=AIza-env\n",
   });
   const { secrets } = await migrate(home);
-  assert.equal(secrets.get("gemini.api_key"), "AIza-sealed");
+  assert.equal(secrets.get("google.api_key"), "AIza-sealed");
   assert.ok(!existsSync(path.join(home, ".env")) && !existsSync(path.join(home, "gemini_api_key")));
 });
 
@@ -185,7 +209,7 @@ test("test_the_inbox_secrets_move_and_inbox_json_keeps_its_settings", async () =
   await moves(
     { "inbox.json": json(inbox) },
     {
-      "google.client_secret": "GOCSPX-sec",
+      "gmail.client_secret": "GOCSPX-sec",
       "inbox.slack_webhook": "https://hooks.slack.com/services/T/B/H",
       "inbox.mcp_headers": JSON.stringify({ Authorization: "Bearer m" }),
     },
@@ -281,7 +305,7 @@ test("test_a_sealed_value_that_cannot_be_read_is_reported_once_marked_and_its_fi
     unseal: foreign,
     report: (l) => void say.push(l),
   });
-  assert.deepEqual(first.unreadable.sort(), ["gemini.api_key", "gitlab.token"]);
+  assert.deepEqual(first.unreadable.sort(), ["gitlab.token", "google.api_key"]);
   assert.equal(say.length, 2);
   assert.ok(
     say.every((l) => l.startsWith("secrets: ") && !l.includes("glpat") && !l.includes("AIza")),
@@ -289,7 +313,7 @@ test("test_a_sealed_value_that_cannot_be_read_is_reported_once_marked_and_its_fi
   assert.equal(first.backup, null); // nothing changed
   assert.equal(read(home, "git.json"), json(git)); // left as it is
   assert.ok(existsSync(path.join(home, "gemini_api_key")));
-  assert.ok(secrets.needsReset("gitlab.token") && secrets.needsReset("gemini.api_key"));
+  assert.ok(secrets.needsReset("gitlab.token") && secrets.needsReset("google.api_key"));
 
   // a second start does not say it again
   const again = await migrateSecrets(home, Secrets.in(home), {
