@@ -18,10 +18,15 @@ import type {
   SecretsStatus,
 } from "../../../src/core/wire.ts";
 
-/** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on, and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
+/** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on (`serverReach`: on a company server), and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
 const APPS: Record<
   string,
-  { steps: ReactNode[]; reach?: string; token?: { label: string; placeholder: string } }
+  {
+    steps: ReactNode[];
+    reach?: string;
+    serverReach?: string;
+    token?: { label: string; placeholder: string };
+  }
 > = {
   telegram: {
     steps: [
@@ -71,7 +76,10 @@ const APPS: Record<
         space between.
       </>,
     ],
-    reach: ". Find the bot under Apps in Slack and message it. Commands go through /lux.",
+    reach:
+      ". Find the bot under Apps in Slack and message it (commands go through /lux). In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.",
+    serverReach:
+      ". Find the bot under Apps in Slack: once an admin has mapped you to a server user, message it in its Messages tab (commands go through /lux).",
     token: { label: "Slack app-level and bot tokens", placeholder: "xapp-… xoxb-…" },
   },
 };
@@ -155,7 +163,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
         ) : (
           "Bot link not known yet"
         )}
-        {a.reach}
+        {s.users !== undefined ? (a.serverReach ?? a.reach) : a.reach}
       </p>
       <div className="row">
         <label>
@@ -167,15 +175,17 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
           />{" "}
           Bot
         </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={s.reports}
-            disabled={!!busy}
-            onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
-          />{" "}
-          Reports
-        </label>
+        {s.users === undefined && (
+          <label>
+            <input
+              type="checkbox"
+              checked={s.reports}
+              disabled={!!busy}
+              onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
+            />{" "}
+            Reports
+          </label>
+        )}
       </div>
       {s.requests.length > 0 && <h4>Waiting for you</h4>}
       <ul className="card-list" hidden={s.requests.length === 0}>
@@ -204,30 +214,59 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
         Can talk <small>{s.allow.length || "nobody yet"}</small>
       </h4>
       <ul className="card-list" hidden={s.allow.length === 0}>
-        {s.allow.map((u) => (
-          <li key={u.id}>
-            <span>{u.name || u.id}</span>
-            <small>{u.id}</small>
-            {u.id === s.owner && (
-              <small className="owner" title="Its chat has the commands, the slips and the reports">
-                Owner
-              </small>
-            )}
-            <div>
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => run(u.id === s.owner ? "owner none" : `owner ${u.id}`)}
-              >
-                {u.id === s.owner ? "Clear owner" : "Make owner"}
-              </button>
-              <button type="button" disabled={!!busy} onClick={() => run(`deny ${u.id}`)}>
-                Remove
-              </button>
-            </div>
-          </li>
-        ))}
+        {s.allow.map((u) => {
+          const mapped = s.users?.[u.id];
+          return (
+            <li key={u.id}>
+              <span>{u.name || u.id}</span>
+              <small>{u.id}</small>
+              {s.users !== undefined ? (
+                <small>{mapped ? `server user: ${mapped}` : "not mapped to a server user"}</small>
+              ) : (
+                u.id === s.owner && (
+                  <small
+                    className="owner"
+                    title="Its chat has the commands, the slips and the reports"
+                  >
+                    Owner
+                  </small>
+                )
+              )}
+              <div>
+                {s.users !== undefined ? (
+                  mapped && (
+                    <button type="button" disabled={!!busy} onClick={() => run(`map ${u.id} none`)}>
+                      Unmap
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => run(u.id === s.owner ? "owner none" : `owner ${u.id}`)}
+                  >
+                    {u.id === s.owner ? "Clear owner" : "Make owner"}
+                  </button>
+                )}
+                <button type="button" disabled={!!busy} onClick={() => run(`deny ${u.id}`)}>
+                  Remove
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
+      {s.users !== undefined && (
+        <FieldForm
+          fields={[
+            { label: "Slack member id", placeholder: "Member id (U…)" },
+            { label: "Server user", placeholder: "Server username" },
+          ]}
+          submit={label("map", "Map user")}
+          busy={!!busy}
+          send={([id, user]) => run(`map ${id.trim()} ${user.trim()}`, "map")}
+        />
+      )}
       <TabStatus error="" loading={false} reply={reply} />
       <button
         type="button"
@@ -244,9 +283,10 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
 
 /** The inbox's mailboxes and settings (never a secret or the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
 function InboxCard(p: { fetchInbox: () => void }) {
-  const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
+  const { data, error, gone, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
   const [locked, lock] = useLock();
+  if (gone) return null;
   const forget = (q: string) => `${q} Its mail and sign-in are forgotten.`;
   const has = (k: MailboxKind) => !!data?.mailboxes.some((m) => m.kind === k);
   const source = !data
@@ -586,9 +626,10 @@ function GitConnect(p: {
  *  panel of the remote's host is open while that host is not connected; `open` is the one a button opened (null:
  *  the human closed it). */
 function GitCard() {
-  const { data, error, loading, load } = useResource<GitStatus>("/api/git", 2000);
+  const { data, error, gone, loading, load } = useResource<GitStatus>("/api/git", 2000);
   const { busy, reply, run, label } = useRun("/api/git", load);
   const [open, setOpen] = useState<GitProvider | null | undefined>(undefined);
+  if (gone) return null;
   if (!data) {
     return (
       <details className="card">
@@ -764,8 +805,9 @@ function when(r: SecretRow): string {
 
 /** Every key and token luxebots keeps (Settings › Connections): names and state only, a value goes in once through POST /api/secrets and is never shown again. The ones with a flow of their own say where to set them. */
 function SecretsCard() {
-  const { data, error, loading, load } = useResource<SecretsStatus>("/api/secrets", 2000);
+  const { data, error, gone, loading, load } = useResource<SecretsStatus>("/api/secrets", 2000);
   const { busy, reply, run, label } = useRun("/api/secrets", load);
+  if (gone) return null;
   return (
     <details className="card">
       <summary>

@@ -36,12 +36,15 @@ import {
   ChatBridge,
   type Choice,
   DIGITS,
+  GUEST_IMAGES,
+  GuestLimiter,
   type Hub,
   MAX_IMAGE_BYTES,
   OWNER_ANSWERS,
   RESTART,
   STALE,
   verbOf,
+  WORK_ONLY,
 } from "./chat_bridge.ts";
 
 const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
@@ -125,15 +128,6 @@ const REACH =
 const NO_CONTENT =
   "no Message Content intent: in a thread, only a mention or a reply reaches the bot (turn it" +
   " on under Bot in the Developer Portal, then /discord off and on)";
-const WORK_ONLY =
-  "luxebots: in this channel I work only with the people the owner allowed; ask me in another channel.";
-const ONE_AT_A_TIME = "luxebots: one question at a time: wait for my answer in your other thread";
-const BUSY = "luxebots: busy with other questions: ask again in a minute";
-const ALL_TODAY = "luxebots: that is all for today here; the owner of this bot can do more";
-const GUEST_DAY = 20; // messages a guest may send a day
-const GUESTS_DAY = 200; // messages all guests may send a day
-const GUEST_TURNS = 3; // guest turns that run at once
-const GUEST_IMAGES = 4; // images one guest message carries
 
 /** A server channel as the bot knows it: a thread it opened (`ours`), and the channel it is in (itself when not a thread). */
 type Place = { ours: boolean; parent: string };
@@ -162,12 +156,7 @@ export class DiscordChat extends ChatBridge<string> {
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly places = new Map<string, Place>(); // a server channel, as far as the bot knows it
-  // ponytail: in memory, so a restart gives the guests a new day; a file if it matters
-  private day = 0; // the UTC day the counts below are of
-  private readonly spent = new Map<string, number>(); // guest -> messages today
-  private spentAll = 0; // messages of all guests today
-  private readonly told = new Set<string>(); // guests told today that it is all
-  private readonly guests = new Map<string, string>(); // chat of a guest's turn -> its guest
+  private readonly guests = new GuestLimiter();
   private me = ""; // the bot's user id, once asked
   private intents = INTENTS; // without Message Content when the portal refused it
 
@@ -360,7 +349,9 @@ export class DiscordChat extends ChatBridge<string> {
   private async message(m: DMessage, channel: string, seat?: Seat): Promise<void> {
     const author = m.author as DUser;
     if (seat === "guest") {
-      const said = this.guestLimit(String(author.id), this.prefix + channel);
+      const said = this.guests.check(String(author.id), this.prefix + channel, (c) =>
+        this.running(c),
+      );
       if (said !== null) {
         if (said) await this.post(channel, said);
         return;
@@ -388,47 +379,6 @@ export class DiscordChat extends ChatBridge<string> {
         await this.post(channel, text);
       },
     });
-  }
-
-  /** True while the chat's turn runs. */
-  private running(chat: string): boolean {
-    return this.outs.get(chat)?.turn?.done === false;
-  }
-
-  /**
-   * What a guest's message spends: null when it goes on (a message in a running thread, or a
-   * question that may start a turn), else what to say: "" for nothing. A guest has 20 messages a
-   * day and all guests 200 (UTC); one thread with a running turn at a time; 3 turns at once.
-   */
-  private guestLimit(user: string, chat: string): string | null {
-    const day = Math.floor(Date.now() / 86_400_000);
-    if (day !== this.day) {
-      this.day = day;
-      this.spent.clear();
-      this.spentAll = 0;
-      this.told.clear();
-    }
-    const mine = this.spent.get(user) ?? 0;
-    if (mine >= GUEST_DAY || this.spentAll >= GUESTS_DAY) {
-      if (this.told.has(user)) return "";
-      this.told.add(user);
-      return ALL_TODAY;
-    }
-    this.spent.set(user, mine + 1);
-    this.spentAll++;
-    if (this.running(chat)) return null;
-    let turns = 0;
-    for (const [other, who] of [...this.guests]) {
-      if (!this.running(other)) {
-        this.guests.delete(other);
-        continue;
-      }
-      turns++;
-      if (who === user) return ONE_AT_A_TIME;
-    }
-    if (turns >= GUEST_TURNS) return BUSY;
-    this.guests.set(chat, user);
-    return null;
   }
 
   /** The one answer an interaction takes (type: 6 defer, 7 update, 9 modal, 4 message). */
@@ -677,26 +627,12 @@ export class DiscordChat extends ChatBridge<string> {
 
   // -- /discord -------------------------------------------------------------------------
 
-  /** `/discord channel add|remove <channel id>` opens a server channel for work or closes it; the rest is the base's. */
-  override async command(arg: string): Promise<string> {
-    const w = arg.split(/\s+/).filter(Boolean);
-    if (w[0] === "channel" && (w[1] === "add" || w[1] === "remove") && w.length === 3) {
-      if (!DIGITS.test(w[2])) return "a channel id is digits: Copy Channel ID in Discord";
-      this.file.channel(w[2], w[1] === "add");
-      return this.opened();
-    }
-    const said = await super.command(arg);
-    if (said.startsWith("usage:")) return `${said} or /discord channel add|remove <channel id>`;
-    return w.length === 0 && this.connected ? `${said}\n${this.opened()}` : said;
-  }
-
-  /** The channels open for work, as `/discord` says them. */
-  private opened(): string {
-    const ids = this.file.channels;
-    return ids.length > 0
-      ? `work channels (allowed users have code written there): ${ids.join(", ")}`
-      : "no work channel yet (/discord channel add <channel id>): in a server, the bot only reads";
-  }
+  /** `/discord channel add|remove <channel id>` (the base's `command`) opens a server channel for work or closes it. */
+  protected override readonly workChannels = {
+    valid: DIGITS,
+    refusal: "a channel id is digits: Copy Channel ID in Discord",
+    unopened: "in a server, the bot only reads",
+  };
 
   protected parseUser(text: string): string | null {
     return DIGITS.test(text) ? text : null; // a snowflake stays a string

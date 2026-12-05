@@ -363,3 +363,40 @@ test("test_web_respond_posts_to_the_response_url_without_the_token_and_keeps_it_
   await assert.rejects(web.respond("https://evil.example/x", {}), /not a Slack response url/);
   assert.equal(calls.length, 3); // the last never left
 });
+
+test("test_web_download_stops_reading_past_its_byte_limit", async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls++;
+      controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+      if (pulls >= 5) controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const { fn } = fakeFetch([new Response(body, { headers: { "Content-Type": "image/png" } })]);
+  const web = new Web(BOT, fn);
+  await assert.rejects(
+    web.download("https://files.slack.com/files-pri/T-F/big.png", undefined, 5),
+    (e: Error) =>
+      e instanceof OSError && e.message === "Slack file not downloaded: more than 5 bytes",
+  );
+  assert.ok(pulls <= 3); // stopped reading before draining the stream
+  assert.equal(cancelled, true); // explicitly aborted underlying body
+  await assert.rejects(
+    web.download("https://files.slack.com.evil.example/a.png"),
+    /not a Slack file url/,
+  );
+});
+
+test("test_web_sends_conversations_replies_as_form_fields", async () => {
+  const { fn, calls } = fakeFetch([reply({ ok: true, messages: [] })]);
+  const web = new Web(BOT, fn);
+  await web.call("conversations.replies", { channel: "C1", ts: "1.2", limit: 20 });
+  const headers = calls[0].init.headers as Record<string, string>;
+  assert.equal(headers["Content-Type"], "application/x-www-form-urlencoded");
+  assert.equal(calls[0].init.body, "channel=C1&ts=1.2&limit=20");
+});

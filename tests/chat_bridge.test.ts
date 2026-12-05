@@ -165,7 +165,9 @@ test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_and_
   assert.equal(bot.knock(3, "C", "hi", "c"), "asked"); // a new bot greets them again
   assert.deepEqual(Object.keys(saved(file)).sort(), [
     "allow",
+    "bot",
     "channels",
+    "chats",
     "link",
     "name",
     "names",
@@ -173,6 +175,8 @@ test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_and_
     "owner",
     "reports",
     "requests",
+    "slips",
+    "users",
   ]);
 });
 
@@ -438,4 +442,55 @@ test("test_a_bot_started_with_a_token_in_the_store_is_connected_from_the_first_m
   secrets.set("telegram.token", "kept");
   const { tg, made } = telegramOver(dir, secrets);
   assert.deepEqual([tg.status().connected, made], [true, ["kept"]]);
+});
+
+test("test_a_dm_binding_is_kept_in_the_file_and_read_back_after_a_restart", () => {
+  const { file, told, bot } = botFile();
+  bot.bind("fake:D1", 5);
+  bot.bind("fake:D1", 5); // again: nothing new to write
+  assert.deepEqual(saved(file).chats, { "fake:D1": "5" });
+  assert.equal(told.n, 0); // the web card shows no chats
+  assert.deepEqual(new BotFile<number>(file, () => {}).chats, { "fake:D1": "5" });
+  assert.deepEqual(new BotFile<number>(path.join(tmpDir(), "none.json"), () => {}).chats, {});
+});
+
+test("test_map_none_drops_the_dms_of_that_user_and_leaves_the_others", () => {
+  const { file, bot } = botFile();
+  bot.mapUser(5, "alice");
+  bot.mapUser(6, "bob");
+  bot.bind("fake:D5", 5);
+  bot.bind("fake:D6", 6);
+  bot.mapUser(5, null);
+  assert.deepEqual(saved(file).users, { 6: "bob" });
+  assert.deepEqual(saved(file).chats, { "fake:D6": "6" });
+});
+
+test("test_deny_drops_the_mapping_and_the_dms_of_that_user", () => {
+  const { file, bot } = botFile();
+  bot.mapUser(5, "alice");
+  bot.bind("fake:D5", 5);
+  bot.bind("fake:D6", 6);
+  bot.answer("deny", 5);
+  assert.deepEqual(saved(file).users, {});
+  assert.deepEqual(saved(file).chats, { "fake:D6": "6" });
+});
+
+test("test_a_disconnected_bot_forgets_which_bot_it_was", () => {
+  const { file, bot } = botFile();
+  bot.setBot("B1");
+  assert.equal(new BotFile<number>(file, () => {}).bot, "B1");
+  bot.disconnected();
+  assert.equal(new BotFile<number>(file, () => {}).bot, "");
+});
+
+test("test_map_none_on_a_company_server_unmaps_and_the_status_no_longer_lists_the_user", async () => {
+  const company = {
+    ...hub(),
+    user: (name: string) => (name === "alice" ? { name, admin: false } : null),
+  };
+  const bridge = new NullBridge(tmpDir(), company);
+  await bridge.command("map 7 alice");
+  assert.deepEqual(bridge.status().users, { 7: "alice" });
+  assert.equal(await bridge.command("map 7 none"), "Fake: 7 is no longer mapped to a server user");
+  assert.deepEqual(bridge.status().users, {});
 });

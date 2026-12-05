@@ -877,7 +877,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 
 <section id="chat-apps">
 <h2>Telegram, Discord, Slack</h2>
-<p>Chat from your phone with direct messages to your own bot. This part exists on the personal install only. Connect in Settings › <strong>Connections</strong>: one card per app, with instructions, a token box and a <strong>Connect</strong> button.</p>
+<p>Chat from your phone with direct messages (and channels on Discord and Slack) to your bot. Telegram and Discord exist on the personal install only; Slack also runs on a company server (configured by an admin, with each Slack member mapped to a server user via <code>/slack map &lt;member id&gt; &lt;user&gt;</code>). Connect in Settings › <strong>Connections</strong>: one card per app, with instructions, a token box and a <strong>Connect</strong> button.</p>
 <div class="cols">
   <div class="box">
     <h3>Telegram</h3>
@@ -899,6 +899,8 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
       <li>Go to Your Apps › Create New App › From a manifest, paste <code>docs/slack-app-manifest.json</code>, then install it into the workspace.</li>
       <li>Get the App-Level Token with the scope <code>connections:write</code> (<code>xapp-…</code>) and the Bot User OAuth Token (<code>xoxb-…</code>).</li>
       <li>Paste both into one box, separated by a space.</li>
+      <li>In a channel, <code>@mention</code> the bot to open a read-only guest thread (follow-ups need no mention). Use <code>/slack channel add &lt;channel id&gt;</code> (<code>remove</code> to close) to open a working channel where allowed users have code written while approvals stay in the web UI. Not on a company server: there the bot answers only in direct messages.</li>
+      <li>On a company server, the admin maps each Slack member to a server user with <code>/slack map &lt;member id&gt; &lt;user&gt;</code> (or the card's <strong>Map user</strong> form; <strong>Unmap</strong> removes it). Mapped users message the bot in its <strong>Messages</strong> tab to reach their own projects. Allowing someone who is not mapped yet only lets them in: they still cannot talk until an admin maps them.</li>
     </ol>
   </div>
 </div>
@@ -913,7 +915,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 <h3>In the owner's direct messages with the bot</h3>
 <ul>
   <li>Each message is one developer turn, like the web chat. Typing while a turn runs is a steer.</li>
-  <li>Stop a turn: <code>/stop</code> or the <strong>Stop</strong> button.</li>
+  <li>Stop a turn: <code>/stop</code> or the <strong>Stop</strong> button. In a Slack thread the reply streams as it is written, and the bot posts a separate <strong>Stop</strong> message under it that goes away when the reply ends; a Slack direct message shows one message with the button instead of streaming.</li>
   <li>Change repo: <code>/repo</code> lists, <code>/repo &lt;n&gt;</code> switches.</li>
   <li><strong>Slips</strong> have buttons: a tool slip has Approve, "Approve &lt;tool&gt; for this chat" and Deny; a change slip and a gate have Approve and Reject. Reject asks for a reason: on Telegram and Discord, the next message you type is the reason; on Slack, a dialog opens for you to type it.</li>
   <li>luxebots' <code>/</code> commands can be typed, except sign-in (<code>/login</code>, <code>/code</code>, <code>/logout</code>) and the <code>/telegram</code>, <code>/discord</code>, <code>/slack</code> commands: type those on the web.</li>
@@ -997,8 +999,8 @@ npm run user -- remove bob          <span class="c"># revoked at once</span>
 npm run serve                       <span class="c"># port 8765; refuses to run while there is no user</span></code></pre>
 <ul>
   <li><strong>Signing in</strong>: a user pastes the key into the sign-in box on the web, or puts the key into the <code>apiKey</code> of the luxebots model in VS Code.</li>
-  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code> and sees the Account and Models tabs.</li>
-  <li><strong>Not available</strong> on the company server: chat apps, the mailbox, routines, the repo's checks, OpenAI, Google, and any file or shell on the server machine.</li>
+  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code>, <code>/secret</code>, <code>/slack</code>, <code>/subagent</code> and <code>/autoresearch</code>, and sees the Account, Models and Connections tabs (Connections is the shared Slack bot).</li>
+  <li><strong>Not available</strong> on the company server: Telegram and Discord, the mailbox, routines, the repo's checks, OpenAI, Google, and any file or shell on the server machine. The one chat app is the shared Slack bot: each person it maps to a server user talks to it in a direct message, never in a channel.</li>
   <li>The server listens on <code>127.0.0.1</code> only. To let other machines use it, put it behind a reverse proxy.</li>
   <li>One home runs only one app: <code>serve</code> is refused while the home has a server or a terminal chat running.</li>
 </ul>

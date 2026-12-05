@@ -168,22 +168,33 @@ function bridge(
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeBotFile(home, "discord", { token: "t0k3n", allow, owner });
-  const hub: Hub = {
-    current: () => p,
-    projects: () => [p],
-    command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
-    known: () => [p.repo],
-    switch: () => {},
-    loggedIn: async () => true,
-    changed: () => {},
-  };
   const rest = new FakeRest();
   const gateway = new FakeGateway();
   return [
-    new DiscordProbe(home, hub, { rest: rest.make, gateway: gateway.make, clock }),
+    new DiscordProbe(home, hubOf(p), { rest: rest.make, gateway: gateway.make, clock }),
     rest,
     gateway,
   ];
+}
+
+const hubOf = (p: Project): Hub => ({
+  current: () => p,
+  projects: () => [p],
+  command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
+  known: () => [p.repo],
+  switch: () => {},
+  loggedIn: async () => true,
+  changed: () => {},
+});
+
+/** The same bot after a restart: a new bridge over the files the old one left in `dir`. */
+function restarted(dir: string, p: Project): [DiscordProbe, FakeRest] {
+  const rest = new FakeRest();
+  const bridge = new DiscordProbe(path.join(dir, "home"), hubOf(p), {
+    rest: rest.make,
+    gateway: new FakeGateway().make,
+  });
+  return [bridge, rest];
 }
 
 const dm = (user: string, content: string, extra: Json = {}): Json => ({
@@ -534,6 +545,37 @@ test("test_a_gate_slip_is_answered_with_its_buttons_and_a_modal", async () => {
   assert.equal(old.data.flags, 64);
   assert.ok(old.data.content.startsWith("This slip is from before a restart"));
   assert.deepEqual(rest.to("PATCH", `/channels/${CHANNEL}/messages/7`).at(-1)?.components, []);
+});
+
+test("test_a_waiting_gate_slip_is_not_posted_again_after_a_restart_and_its_old_button_still_answers", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.startPumps();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const slip = [...rest.posts()]
+    .reverse()
+    .find((b) => b.components?.[0]?.components?.[0]?.custom_id?.startsWith("a")) as Json;
+  const [approve] = slip.components[0].components;
+
+  const [again, rest2] = restarted(dir, p);
+  again.startPumps();
+  await settle(again);
+  assert.equal(rest2.posts().length, 0);
+  await again.interact({
+    id: "i1",
+    token: "tok",
+    type: 3,
+    channel_id: CHANNEL,
+    user: { id: ME },
+    message: { id: "7", content: "slip" },
+    data: { custom_id: approve.custom_id },
+  });
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
 });
 
 test("test_a_key_in_the_reject_modal_decides_nothing_and_keeps_the_slip", async () => {

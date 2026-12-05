@@ -88,17 +88,24 @@ function bridge(
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeBotFile(home, "telegram", { token: "t0k3n", allow, owner });
-  const hub: Hub = {
-    current: () => p,
-    projects: () => [p],
-    command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
-    known: () => [p.repo],
-    switch: () => {},
-    loggedIn: async () => true,
-    changed: () => {},
-  };
   const bot = new FakeBot();
-  return [new TelegramProbe(home, hub, bot.make), bot];
+  return [new TelegramProbe(home, hubOf(p), bot.make), bot];
+}
+
+const hubOf = (p: Project): Hub => ({
+  current: () => p,
+  projects: () => [p],
+  command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
+  known: () => [p.repo],
+  switch: () => {},
+  loggedIn: async () => true,
+  changed: () => {},
+});
+
+/** The same bot after a restart: a new bridge over the files the old one left in `dir`. */
+function restarted(dir: string, p: Project): [TelegramProbe, FakeBot] {
+  const bot = new FakeBot();
+  return [new TelegramProbe(path.join(dir, "home"), hubOf(p), bot.make), bot];
 }
 
 function msg(user: number, text: string): Json {
@@ -253,6 +260,30 @@ test("test_a_gate_slip_is_answered_with_its_buttons", async () => {
   unseen.callback_query.data = `a${"0".repeat(8)}`;
   await tg.handle(unseen);
   assert.ok(bot.sent().at(-1)?.text.includes("before a restart"));
+});
+
+test("test_a_waiting_gate_slip_is_not_posted_again_after_a_restart_and_its_old_button_still_answers", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [tg, bot] = bridge(dir, p, [ME]);
+  tg.startPumps();
+  const fid = await p.orch.startFeature("build a login API", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(tg);
+  const slip = bot
+    .sent()
+    .reverse()
+    .find((m) => "reply_markup" in m) as Json;
+  const [approve] = slip.reply_markup.inline_keyboard[0];
+
+  const [again, bot2] = restarted(dir, p);
+  again.startPumps();
+  await settle(again);
+  assert.equal(bot2.sent().length, 0);
+  await again.handle(pressing(approve.callback_data));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
 });
 
 test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () => {

@@ -86,8 +86,10 @@ interface Parts {
   readonly brain: Brain;
   /** company server: who may use it (null: a personal install) */
   readonly users: Users | null;
-  /** personal install (null: a company server, which never has a mailbox or a bot per user) */
+  /** personal install (null: a company server, which never has a mailbox) */
   readonly personal: Personal | null;
+  /** Optional chat bots for a company server (e.g. a shared Slack bot); overrides `personal.bots` when set. */
+  readonly bots?: (hub: Hub) => ChatBridge<string | number>[];
   /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`); default mcp */
   readonly editorTools?: EditorTools;
   /** the home's credentials, the one instance every consumer shares; default: the store of `home()` */
@@ -110,21 +112,42 @@ export function compose(
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
   let projects: Projects;
   const hub: Hub = {
-    current: () => projects.current(""),
+    current: (user = "") => projects.current(user),
     projects: () => projects.all(),
     // only the bridges call this: text typed in an app, not the web composer's
-    command: (p, text, chat) =>
-      p.commands.run(text, { chat, kit: nothing, admin: true, via: "app" }),
-    known: () => projects.known(""),
-    switch: (ws) => projects.use(projects.for("", ws)),
+    command: (p, text, chat, opts) =>
+      p.commands.run(text, { chat, kit: nothing, admin: opts?.admin ?? true, via: "app" }),
+    known: (user = "") => projects.known(user),
+    switch: (ws, user = "") => projects.use(projects.for(user, ws)),
     loggedIn: () => auth.loggedIn(),
-    changed: () => projects.current("").channels.push({ type: "connections", channel: "" }),
+    changed: () => {
+      if (users) {
+        const admins = new Set(
+          users
+            .all()
+            .filter((u) => u.admin)
+            .map((u) => u.name),
+        );
+        for (const p of projects.all()) {
+          if (admins.has(p.user)) p.channels.push({ type: "connections", channel: "" });
+        }
+      } else {
+        projects.current("").channels.push({ type: "connections", channel: "" });
+      }
+    },
+    ...(users
+      ? {
+          user: (name: string) => users.all().find((u) => u.name === name) ?? null,
+          nothing: NO_TOOLS,
+        }
+      : {}),
   };
   const inbox =
     personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text)) ?? null;
   const git = personal?.git ?? null;
   const mcp = personal?.mcp ?? null;
-  const apps = new Map((personal?.bots?.(hub) ?? []).map((b) => [b.name, b] as const));
+  const botFactory = parts.bots ?? personal?.bots ?? null;
+  const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
   const shared: Shared = {
     auth,
     inbox,
@@ -177,7 +200,8 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
     // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
     const claude = new ClaudeBrain({ env: auth.env, disk: false, ledger });
     const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
-    return { auth, brain, users, personal: null, editorTools, secrets };
+    const bots = (hub: Hub) => [new SlackChat(root, hub, { secrets })];
+    return { auth, brain, users, personal: null, bots, editorTools, secrets };
   }
   const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
   const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger, mcp }), [

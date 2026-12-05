@@ -102,10 +102,11 @@ function Server(p: {
 /** Your own MCP servers for the agents (Settings › Connections): list, add, switch, roles, drop. Headers and environments
  *  are secrets: they go in through POST /api/secrets under a name the card shows (also listed in Keys & tokens once set). */
 export default function McpCard() {
-  const { data, error, loading, load } = useResource<McpStatus>("/api/mcp", 2000);
+  const { data, error, gone, loading, load } = useResource<McpStatus>("/api/mcp", 2000);
   const { busy, reply, run, label } = useRun("/api/mcp", load);
   const keep = useRun("/api/secrets", load);
   const [sse, setSse] = useState(false);
+  if (gone) return null;
   return (
     <details className="card">
       <summary>

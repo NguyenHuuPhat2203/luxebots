@@ -7,14 +7,28 @@ import { sleep } from "../std/aio.ts";
 import { errorText, isOSError, type Json, OSError, reason } from "../std/compat.ts";
 
 const API = "https://slack.com/api/";
-const FILES = "https://files.slack.com/"; // the only place the bot token is sent to when downloading
-const HOOKS = "https://hooks.slack.com/"; // where a command's `response_url` points
+const FILES_ORIGIN = "https://files.slack.com"; // the only origin the bot token is sent to when downloading
+const HOOKS_ORIGIN = "https://hooks.slack.com"; // where a command's `response_url` points
 export const LIMIT = 3500; // characters per message (a markdown block takes 12 000)
+
+function hasOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+}
 
 // the token or the app is wrong: opening the socket again cannot help
 const FATAL = new Set(["invalid_auth", "not_authed", "account_inactive", "token_revoked"]);
 // the methods that read: Slack takes only form fields for them, the others take JSON
-const FORM = new Set(["auth.test", "apps.connections.open", "bots.info", "users.info"]);
+const FORM = new Set([
+  "auth.test",
+  "apps.connections.open",
+  "bots.info",
+  "users.info",
+  "conversations.replies",
+]);
 
 /** Waits `ms`; returns early when `signal` aborts. */
 const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -96,9 +110,13 @@ export class Web {
     }
   }
 
-  /** The bytes of a file of Slack (`url_private_download`), which wants the bot token. */
-  async download(url: string, signal?: AbortSignal): Promise<Uint8Array> {
-    if (!url.startsWith(FILES))
+  /** The bytes of a file of Slack (`url_private_download`), which wants the bot token; reading stops past `limit` bytes. */
+  async download(
+    url: string,
+    signal?: AbortSignal,
+    limit = Number.POSITIVE_INFINITY,
+  ): Promise<Uint8Array> {
+    if (!hasOrigin(url, FILES_ORIGIN))
       throw new OSError("Slack file not downloaded: not a Slack file url");
     try {
       const res = await this.fetchFn(url, {
@@ -108,9 +126,30 @@ export class Web {
       if (!res.ok) throw new Error(res.statusText);
       // a wrong token or a missing scope gets Slack's sign-in page, not an error code
       if (res.headers.get("Content-Type")?.startsWith("text/html")) {
+        await res.body?.cancel().catch(() => {});
         throw new Error("Slack asked for a sign-in (is the files:read scope granted?)");
       }
-      return new Uint8Array(await res.arrayBuffer());
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      const reader = res.body?.getReader();
+      if (reader) {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > limit) {
+              await reader.cancel().catch(() => {});
+              throw new Error(`more than ${limit} bytes`);
+            }
+            parts.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+      const all = Buffer.concat(parts);
+      return new Uint8Array(all.buffer, all.byteOffset, all.length);
     } catch (e) {
       throw new OSError(`Slack file not downloaded: ${reason(e)}`);
     }
@@ -122,7 +161,7 @@ export class Web {
    * stays out of every error.
    */
   async respond(url: string, body: Json, signal?: AbortSignal): Promise<void> {
-    if (!url.startsWith(HOOKS))
+    if (!hasOrigin(url, HOOKS_ORIGIN))
       throw new OSError("Slack answer not sent: not a Slack response url");
     let res: Response;
     try {

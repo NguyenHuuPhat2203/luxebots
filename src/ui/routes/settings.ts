@@ -72,7 +72,8 @@ export function settingsRoutes(
     ];
   }
 
-  async function connections(_req: Req, res: ServerResponse): Promise<void> {
+  async function connections(req: Req, res: ServerResponse): Promise<void> {
+    if (!req.user.admin) return sendJson(res, { error: "this is for the server's admin" }, 403);
     if (inbox === null && git === null && apps.size === 0) {
       return sendJson(res, { error: "no connections here" }, 404);
     }
@@ -82,8 +83,9 @@ export function settingsRoutes(
     sendJson(res, body);
   }
 
-  /** One chat app (personal install only), by the name `/api/connections/<app>` uses. */
+  /** One chat app (admin only on a company server), by the name `/api/connections/<app>` uses. */
   async function connect(req: Req, res: ServerResponse): Promise<void> {
+    if (!req.user.admin) return sendJson(res, { error: "this is for the server's admin" }, 403);
     const app = apps.get(req.params.app);
     if (app === undefined) return sendJson(res, { error: "no such app" }, 404);
     const body = await req.json();
