@@ -46,12 +46,13 @@
 .needs small { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--t-meta); }
 .agents { overflow-x: auto; }
 .agents table { width: 100%; border-collapse: collapse; font: var(--t-mono)/1.45 var(--mono); font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
-.agents th { padding: 0 var(--s-4) var(--s-2) 0; color: var(--dim); font: 500 var(--t-meta)/1 var(--sans); text-align: left; white-space: nowrap; }
-.agents td { padding: 5px var(--s-4) 5px 0; border-top: 1px solid var(--border); color: var(--muted); vertical-align: baseline; white-space: nowrap; }
+.agents th { padding: 0 var(--s-3) var(--s-2) 0; color: var(--dim); font: 500 var(--t-meta)/1 var(--sans); text-align: left; white-space: nowrap; }
+.agents td { padding: 5px var(--s-3) 5px 0; border-top: 1px solid var(--border); color: var(--muted); vertical-align: middle; white-space: nowrap; }
 .agents .num { text-align: right; }
-.agents td.doing { min-width: 16ch; max-width: 48ch; white-space: normal; overflow-wrap: anywhere; }
+.agents td.doing { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--sans); }
 .agents td.name, .agents td.name button { color: var(--fg); }
 .agents td.name button { height: auto; padding: 0; border: 0; font: inherit; font-weight: 400; text-align: left; }
+.agents td.name .gl { margin-right: var(--s-1); }
 .agents td.acts { text-align: right; }
 .agents td.acts button { height: auto; padding: 0 var(--s-2); border: 0; background: none; color: var(--muted); font: inherit; }
 .agents td.acts button[aria-pressed="true"], .agents td.acts button:hover { color: var(--accent-ink); }

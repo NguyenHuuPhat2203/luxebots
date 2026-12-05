@@ -12,7 +12,7 @@ import {
   sameReads,
   target,
 } from "../blocks.ts";
-import { Body, Err, Frame, Glyph, More, Path, useExpand } from "./Frame";
+import { Body, Err, Frame, Glyph, lead, More, Path, useExpand } from "./Frame";
 
 const FILE = 12; // lines of a file before the fold
 
@@ -66,7 +66,7 @@ export default function Read({ b }: { b: Block }) {
           {range}
         </>
       }
-      foot={r.truncated ? "[truncated]" : undefined}
+      foot={r.truncated ? "truncated" : undefined}
     >
       {b.state === "failed" ? (
         <Body>
@@ -122,17 +122,22 @@ function Row({ b }: { b: Block }) {
   );
 }
 
-/** Reads in a row: no frame, `* Read (N)` and a tree of `path:from-to`. */
+/** Reads in a row: no card, `Read (N)` with the group's dot and a tree of `path:from-to`. */
 function ReadGroup({ blocks }: { blocks: Block[] }) {
+  const state = blocks.some((b) => b.state === "running")
+    ? "running"
+    : blocks.some((b) => b.state === "failed")
+      ? "failed"
+      : "done";
   return (
     <div className="blk plain group">
       <div className="plain-head">
-        <span className="gl sym">*</span> Read ({blocks.length})
+        <Glyph state={state} /> Read ({blocks.length})
       </div>
       {blocks.map((b, i) => (
         <div key={b.key} className="tree">
           <span className="lead" aria-hidden>
-            {i === blocks.length - 1 ? "'- " : "|- "}
+            {lead(i === blocks.length - 1 ? "'- " : "|- ")}
           </span>
           <div className="tree-text">
             <Row b={b} />

@@ -9,7 +9,7 @@ export default function Files({ b }: { b: Block }) {
   const paths = (b.use?.text ?? b.row.text).split(", ").filter(Boolean);
   const { shown } = clip(paths, open ? paths.length : FOLD);
   return (
-    <Frame state={b.state} sym="~" head={`Files: ${paths.length} changed`}>
+    <Frame state={b.state} head={`Files: ${paths.length} changed`}>
       {b.state === "failed" ? (
         <Body>
           <Err id={b.key} text={b.result?.text ?? ""} />

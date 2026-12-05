@@ -38,100 +38,73 @@ export const useClock = (active: boolean): number =>
     () => 0,
   );
 
-const SPIN = ["[|]", "[/]", "[-]", "[\\]"];
-const MARK: Record<BlockState | "info", { text: string; label: string }> = {
-  done: { text: "[+]", label: "done" },
-  failed: { text: "[-]", label: "failed" },
-  warning: { text: "[!]", label: "warning" },
-  info: { text: "[i]", label: "info" },
-  pending: { text: "[ ]", label: "pending" },
-  stopped: { text: "[#]", label: "stopped" },
-  running: { text: "[~]", label: "running" },
+const LABEL: Record<BlockState | "info", string> = {
+  done: "done",
+  failed: "failed",
+  warning: "warning",
+  info: "info",
+  pending: "pending",
+  stopped: "stopped",
+  running: "running",
 };
-const still = () =>
-  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** A state's mark (`[+]`, `[-]`, a spinner while running…); `sym` stands for `[+]` once the call is done (`$`, `~`, `+f`). */
-export function Glyph({ state, sym }: { state: BlockState | "info"; sym?: string }) {
-  const spin = state === "running" && !still();
-  const t = useClock(spin);
-  const m = MARK[state];
-  const text = state === "done" && sym ? sym : spin ? SPIN[t % SPIN.length] : m.text;
-  return (
-    <span
-      className={sym && state === "done" ? "gl sym" : `gl ${state}`}
-      role="img"
-      aria-label={m.label}
-    >
-      {text}
-    </span>
-  );
-}
+/** A state's mark: a dot in the state's colour, a turning ring while it runs (still when motion is reduced). */
+export const Glyph = ({ state }: { state: BlockState | "info" }) => (
+  <span className={`gl ${state}`} role="img" aria-label={LABEL[state]} title={LABEL[state]} />
+);
 
-/** A bar of a frame: `+--- label ------+`; the dashes run to the edge and are cut there. */
-export function Bar({ children, dim }: { children?: ReactNode; dim?: boolean }) {
-  return (
-    <div className="blk-bar">
-      <span aria-hidden>{children ? "+--- " : "+"}</span>
-      {children ? (
-        <span className={dim ? "blk-bar-label blk-bar-meta" : "blk-bar-label"}>{children}</span>
-      ) : null}
-      <span className="blk-bar-fill" aria-hidden>
-        {"-".repeat(400)}
-      </span>
-      <span aria-hidden>+</span>
-    </div>
-  );
-}
+/** A section of a card under its head (`Output`): a quiet label on a rule. */
+export const Bar = ({ children }: { children: ReactNode }) => (
+  <div className="blk-sec">{children}</div>
+);
 
-/** The sides of a frame around what is between two bars. */
+/** What is between a card's head and its foot. */
 export const Body = ({ children }: { children: ReactNode }) => (
   <div className="blk-body">{children}</div>
 );
 
-/** A tool block's frame: a top bar (`state`'s mark, or `sym` once done, and `head`), the body (`Body`s, and `Bar`s that
- *  name a section), a bottom bar that carries `foot`. The border takes the state's colour. */
+/** A tool block's card: a head (`state`'s dot and `head`), the body (`Body`s, and `Bar`s that name a section), a foot
+ *  that carries `foot` when there is one. The left edge takes the state's colour. */
 export function Frame(p: {
   state: BlockState;
-  sym?: string;
   head: ReactNode;
   foot?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <div className={`blk st-${p.state}`}>
-      <Bar>
-        <Glyph state={p.state} sym={p.sym} /> {p.head}
-      </Bar>
+      <div className="blk-head">
+        <Glyph state={p.state} />
+        <span className="blk-head-label">{p.head}</span>
+      </div>
       {p.children}
-      <Bar dim>{p.foot}</Bar>
+      {p.foot ? <div className="blk-foot">{p.foot}</div> : null}
     </div>
   );
 }
 
-/** A block without a frame: a status line (`head`, with its mark) and a tree under it. */
-export function Plain(p: {
-  state: BlockState;
-  sym?: string;
-  head: ReactNode;
-  children?: ReactNode;
-}) {
+/** A block without a card: a status line (`head`, with its dot) and a tree under it. */
+export function Plain(p: { state: BlockState; head: ReactNode; children?: ReactNode }) {
   return (
     <div className={`blk plain st-${p.state}`}>
       <div className="plain-head">
-        <Glyph state={p.state} sym={p.sym} /> {p.head}
+        <Glyph state={p.state} /> {p.head}
       </div>
       {p.children}
     </div>
   );
 }
 
-/** The `|- `, `'- ` and `|  ` leads of a tree row, then its text. */
+const TREE: Record<string, string> = { "|- ": "├─ ", "'- ": "└─ ", "|  ": "│  ", "| ": "│ " };
+/** A tree lead (`|- `, `'- `, `|  `) drawn with box lines. */
+export const lead = (l: string) => TREE[l] ?? l;
+
+/** The leads of a tree row (`lead`), then its text. */
 export function TreeLine(p: { lead: string; children: ReactNode; dim?: boolean }) {
   return (
     <div className={p.dim ? "tree blk-dim" : "tree"}>
       <span className="lead" aria-hidden>
-        {p.lead}
+        {lead(p.lead)}
       </span>
       <span className="tree-text">{p.children}</span>
     </div>

@@ -15,19 +15,9 @@ function prStateLabel(f: FeatureSummary): string {
   return f.state;
 }
 
-/** A part of the pane with nothing in it yet: its heading and one quiet line that says what shows there. */
-function Quiet(p: { id: string; title: string; text: string }) {
-  return (
-    <section aria-labelledby={p.id}>
-      <h2 id={p.id}>{p.title}</h2>
-      <p className="work-none">{p.text}</p>
-    </section>
-  );
-}
-
 /** The Work pane: what wants the human across the project (every slip waiting, a click opens its chat and the slip),
- *  then the open chat's progress checklist, its running jobs and its agents' table. A part with nothing to show has
- *  its heading and one line that says what will show there, so the rail reads as a place, not a gap. */
+ *  then the open chat's progress checklist, its running jobs and its agents' table. Only what has something to show is
+ *  there; "Waiting for you" always is, with `none` when nothing waits. */
 export default function Work(p: {
   waiting: readonly WaitingSlip[];
   onOpen: (w: WaitingSlip) => void;
@@ -44,11 +34,9 @@ export default function Work(p: {
     <div className="work">
       <section aria-labelledby="work-waiting">
         <h2 id="work-waiting">
-          Waiting for you{p.waiting.length > 0 && <small>{p.waiting.length}</small>}
+          Waiting for you<small>{p.waiting.length || "none"}</small>
         </h2>
-        {p.waiting.length === 0 ? (
-          <p className="work-none">Nothing is waiting for you.</p>
-        ) : (
+        {p.waiting.length > 0 && (
           <ul className="needs">
             {p.waiting.map((w) => (
               <li key={w.id}>
@@ -90,23 +78,13 @@ export default function Work(p: {
           </ul>
         </section>
       )}
-      {p.todos ? (
-        <TodoPanel todos={p.todos} startOpen />
-      ) : (
-        <Quiet id="work-progress" title="Progress" text="The agent's checklist shows here." />
-      )}
-      <Jobs
-        rows={p.rows}
-        onJump={p.onJump}
-        empty={<Quiet id="work-jobs" title="Jobs" text="Checks and agents that run show here." />}
-      />
-      {agents.length > 0 ? (
+      {p.todos && <TodoPanel todos={p.todos} startOpen />}
+      <Jobs rows={p.rows} onJump={p.onJump} />
+      {agents.length > 0 && (
         <section aria-labelledby="work-agents">
           <h2 id="work-agents">Agents</h2>
           <Agents rows={agents} onPick={p.onJump} onAct={p.onAct} />
         </section>
-      ) : (
-        <Quiet id="work-agents" title="Agents" text="The agents of this chat show here." />
       )}
     </div>
   );

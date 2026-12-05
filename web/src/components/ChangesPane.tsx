@@ -119,9 +119,7 @@ export default function ChangesPane(p: {
   if (change === null)
     return (
       <div className="changes">
-        <p className="work-none">
-          The files this chat's developer changes show here, with what each gained and lost.
-        </p>
+        <p className="work-none">No changes yet.</p>
       </div>
     );
   const sum = totals(change.files);

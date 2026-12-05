@@ -50,7 +50,7 @@ const APPS: Record<
       </>,
     ],
     reach:
-      " Invite the bot to a server you are in, open its profile there, and message it. In a channel of that server, anyone may mention it: it answers in a thread, reading only. In a channel opened with /discord channel add <channel id>, it writes code for the people you allowed, and what it does waits for you here.",
+      ": invite it, then message it. Mentioned in a server channel it answers in a thread, reading only; in a channel added with /discord channel add <id> it writes code for the people you allowed.",
   },
   slack: {
     steps: [
@@ -71,8 +71,7 @@ const APPS: Record<
         space between.
       </>,
     ],
-    reach:
-      " Find the bot under Apps in Slack and message it in its Messages tab. Commands go through /lux.",
+    reach: ". Find the bot under Apps in Slack and message it. Commands go through /lux.",
     token: { label: "Slack app-level and bot tokens", placeholder: "xapp-… xoxb-…" },
   },
 };
@@ -94,15 +93,6 @@ export default function Connections(p: {
   }, [p.reload]);
   return (
     <div className="tab">
-      {Object.keys(p.conns).length > 0 && (
-        <p className="note">
-          Chat with the team from{" "}
-          {Object.values(p.conns)
-            .map((s) => s.label)
-            .join(" or ")}
-          . Strangers who write to the bot wait here until you allow them.
-        </p>
-      )}
       {Object.values(p.conns).map((s) => (
         <AppCard key={s.app} s={s} reload={p.reload} />
       ))}
@@ -122,8 +112,12 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
   const { busy, reply, run, label } = useRun(`/api/connections/${s.app}`, reload);
   if (!s.connected)
     return (
-      <section className="card">
-        <h3>{s.label}</h3>
+      <details className="card">
+        <summary>
+          <h3>
+            {s.label} <small>not connected</small>
+          </h3>
+        </summary>
         <ol>
           {a.steps.map((step, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of steps, never reordered
@@ -143,46 +137,48 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
           send={([token]) => run(`token ${token}`, "token")}
         />
         <TabStatus error="" loading={false} reply={reply} />
-      </section>
+      </details>
     );
   return (
-    <section className="card">
-      <h3>
-        {s.label} {s.name && <small>@{s.name}</small>}
-        <small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small>
-      </h3>
+    <details className="card" open={s.requests.length > 0 || !!s.error}>
+      <summary>
+        <h3>
+          {s.label} {s.name && <small>@{s.name}</small>}
+          <small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small>
+        </h3>
+      </summary>
       <p className="note">
-        How to reach:{" "}
         {s.link ? (
           <a href={s.link} target="_blank" rel="noreferrer">
-            {s.link}
+            Bot link
           </a>
         ) : (
-          "not known yet"
+          "Bot link not known yet"
         )}
         {a.reach}
       </p>
-      <label>
-        <input
-          type="checkbox"
-          checked={s.on}
-          disabled={!!busy}
-          onChange={(e) => run(e.target.checked ? "on" : "off")}
-        />{" "}
-        Bot
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={s.reports}
-          disabled={!!busy}
-          onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
-        />{" "}
-        Reports
-      </label>
-      <h4>Waiting for you</h4>
-      <ul className="card-list">
-        {s.requests.length === 0 && <li className="none">Nobody is waiting.</li>}
+      <div className="row">
+        <label>
+          <input
+            type="checkbox"
+            checked={s.on}
+            disabled={!!busy}
+            onChange={(e) => run(e.target.checked ? "on" : "off")}
+          />{" "}
+          Bot
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={s.reports}
+            disabled={!!busy}
+            onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
+          />{" "}
+          Reports
+        </label>
+      </div>
+      {s.requests.length > 0 && <h4>Waiting for you</h4>}
+      <ul className="card-list" hidden={s.requests.length === 0}>
         {s.requests.map((r) => (
           <li key={r.id}>
             <span>{r.name}</span>
@@ -204,16 +200,17 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
           </li>
         ))}
       </ul>
-      <h4>Can talk</h4>
-      <ul className="card-list">
-        {s.allow.length === 0 && <li className="none">Nobody yet.</li>}
+      <h4>
+        Can talk <small>{s.allow.length || "nobody yet"}</small>
+      </h4>
+      <ul className="card-list" hidden={s.allow.length === 0}>
         {s.allow.map((u) => (
           <li key={u.id}>
             <span>{u.name || u.id}</span>
             <small>{u.id}</small>
             {u.id === s.owner && (
-              <small className="owner">
-                Owner: its chat has the commands, the slips and the reports
+              <small className="owner" title="Its chat has the commands, the slips and the reports">
+                Owner
               </small>
             )}
             <div>
@@ -241,7 +238,7 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
       >
         Disconnect
       </button>
-    </section>
+    </details>
   );
 }
 
@@ -258,16 +255,18 @@ function InboxCard(p: { fetchInbox: () => void }) {
       ? data.mailboxes.map((m) => NAMES[m.kind]).join(", ")
       : "not set up";
   return (
-    <section className="card">
-      <h3>
-        Inbox{" "}
-        {data && (
-          <small>
-            {source}
-            {data.mailboxes.length && !data.on ? ", off" : ""}
-          </small>
-        )}
-      </h3>
+    <details className="card">
+      <summary>
+        <h3>
+          Inbox{" "}
+          {data && (
+            <small>
+              {source}
+              {data.mailboxes.length && !data.on ? ", off" : ""}
+            </small>
+          )}
+        </h3>
+      </summary>
       {data && (
         <>
           <h4>Mailboxes</h4>
@@ -470,7 +469,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply} />
-    </section>
+    </details>
   );
 }
 
@@ -592,10 +591,12 @@ function GitCard() {
   const [open, setOpen] = useState<GitProvider | null | undefined>(undefined);
   if (!data) {
     return (
-      <section className="card">
-        <h3>Git hosting</h3>
+      <details className="card">
+        <summary>
+          <h3>Git hosting</h3>
+        </summary>
         <TabStatus error={error} loading={loading} reply={reply} />
-      </section>
+      </details>
     );
   }
   const remote = data.remote;
@@ -607,15 +608,17 @@ function GitCard() {
   const request = remote ? HOSTS[remote.provider].request : "request to merge";
   const state = !remote ? "none" : at ? "ready" : "wait";
   return (
-    <section className="card">
-      <h3>
-        Git hosting{" "}
-        <small>
-          {connected.length > 0
-            ? connected.map((h) => `${HOSTS[h.provider].name} @${h.user}`).join(", ")
-            : "not connected"}
-        </small>
-      </h3>
+    <details className="card">
+      <summary>
+        <h3>
+          Git hosting{" "}
+          <small>
+            {connected.length > 0
+              ? connected.map((h) => `${HOSTS[h.provider].name} @${h.user}`).join(", ")
+              : "not connected"}
+          </small>
+        </h3>
+      </summary>
       <p className="git-repo" data-state={state}>
         {!remote ? (
           <>
@@ -747,7 +750,7 @@ function GitCard() {
         </>
       )}
       <TabStatus error={error} loading={false} reply={reply} />
-    </section>
+    </details>
   );
 }
 
@@ -764,15 +767,15 @@ function SecretsCard() {
   const { data, error, loading, load } = useResource<SecretsStatus>("/api/secrets", 2000);
   const { busy, reply, run, label } = useRun("/api/secrets", load);
   return (
-    <section className="card">
-      <h3>Keys &amp; tokens</h3>
+    <details className="card">
+      <summary>
+        <h3>Keys &amp; tokens</h3>
+      </summary>
       {data && (
         <>
           <p className="note">
-            Everything luxebots keeps secret is in one file, <code>secrets.json</code> in its home
-            (plain text; the home is closed to other accounts). Or use{" "}
-            <code>luxebots secret list|set|drop</code>: a change reaches the running server within
-            seconds.
+            In <code>secrets.json</code> in luxebots' home (plain text, closed to other accounts),
+            or from the shell: <code>luxebots secret list|set|drop</code>.
           </p>
           <ul className="card-list">
             <li>
@@ -820,6 +823,6 @@ function SecretsCard() {
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply} />
-    </section>
+    </details>
   );
 }

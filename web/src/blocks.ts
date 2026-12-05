@@ -592,7 +592,7 @@ export function taskState(rows: readonly TaskRow[]): RunState {
 export const taskTitle = (rows: readonly unknown[]) =>
   `Task ${rows.length} ${rows.length === 1 ? "agent" : "agents"}`;
 
-/** The Task block's bottom line: `[1 succeeded - 1 failed - 12 req - 1m02s]`, only what is not zero; the time runs from the
+/** The Task block's foot: `1 succeeded - 1 failed - 12 req - 1m02s`, only what is not zero; the time runs from the
  *  first call to the last end (to `now` while one runs). */
 export function taskFooter(rows: readonly TaskRow[], now: number): string {
   const n = (s: RunState) => rows.filter((r) => r.state === s).length;
@@ -609,7 +609,7 @@ export function taskFooter(rows: readonly TaskRow[], now: number): string {
     [req, "req"],
   ].flatMap(([k, w]) => (k ? [`${k} ${w}`] : []));
   if (starts.length) parts.push(fmtDur(last - first));
-  return `[${parts.join(" - ")}]`;
+  return parts.join(" - ");
 }
 
 export type Todo = {

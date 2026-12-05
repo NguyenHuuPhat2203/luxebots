@@ -15,7 +15,7 @@ export default function Todo({ b }: { b: Block }) {
     ? `Todo ${todos.length} ${todos.length === 1 ? "task" : "tasks"} - ${done}/${todos.length} done`
     : "Todo";
   return (
-    <Frame state={b.state} sym="[x]" head={head}>
+    <Frame state={b.state} head={head}>
       {b.state === "failed" ? (
         <Body>
           <Err id={b.key} text={b.result?.text ?? ""} />
