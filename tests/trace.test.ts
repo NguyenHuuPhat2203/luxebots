@@ -485,6 +485,7 @@ test("test_rate_limit_and_task_messages_keep_the_traces_snake_case_field_names",
   assert.equal(t?.call, "call1");
   assert.deepEqual(t?.input, {
     status: "running",
+    task_id: "k", // what a stop names the subagent by
     last_tool: "Read",
     total_tokens: 5,
     tool_uses: 2,

@@ -205,7 +205,10 @@ export interface RunnerDeps {
   job?: (feature_id: string, job: checks.JobUpdate) => void;
   /** the feature as its log says (read, never changed) */
   feature: (feature_id: string) => Readonly<Feature>;
-  onTrace: ((feature_id: string, role: Role, ev: TraceEvent) => void) | null;
+  /** `task_id`: the plan task the run works on, null for a run that is none (the spec, the plan) */
+  onTrace:
+    | ((feature_id: string, role: Role, ev: TraceEvent, task_id: string | null) => void)
+    | null;
   /** default: the real one */
   sleep?: Sleep;
   /** chat -> the tools its editor lends, or null; default: no editor lends any */
@@ -311,7 +314,7 @@ export class AgentRunner {
     const { role, task_id } = action;
     const trace = (ev: TraceEvent): void => {
       if (ev.kind === "rate_limit") this.limit = ev.input;
-      if (this.onTrace) this.onTrace(feature_id, role, ev);
+      if (this.onTrace) this.onTrace(feature_id, role, ev, task_id);
     };
     let place: Place;
     try {

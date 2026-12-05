@@ -50,7 +50,9 @@ import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
 import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
+import { subagentCommands } from "./commands/subagent.ts";
 import { LIVE } from "./lines.ts";
+import { Subagents } from "./subagents.ts";
 
 /** How long a job that ended stays in the list of jobs. */
 const JOB_KEPT_S = 60;
@@ -209,8 +211,15 @@ export class Channels extends Humans {
     this.push({ type: "notify", channel, text });
   }
 
-  trace(channel: string, role: string, event: TraceEvent): void {
-    this.push({ type: "trace", channel, role, ...event, at: unixNow() });
+  trace(channel: string, role: string, event: TraceEvent, task?: string | null): void {
+    this.push({
+      type: "trace",
+      channel,
+      role,
+      ...event,
+      ...(task ? { task } : {}),
+      at: unixNow(),
+    });
   }
 
   /** A chat's turn started or ended; live, so no log keeps it. */
@@ -281,6 +290,8 @@ export interface Project {
   readonly links: Links;
   /** Whether its human trusts the repo (`/trust`); always on for a company server's project. */
   readonly trust: Trust;
+  /** What a human does to one running agent: stop a subagent or a feature's task, steer or revive a subagent. */
+  readonly subagents: Subagents;
   /** The slash commands of this project, built once; each call says where it was typed. */
   readonly commands: Commands;
 }
@@ -319,18 +330,19 @@ export type Steered = { told: true } | { told: false; turn: Handle<void> };
  * The human's words for the chat's developer, as the log keeps them: told to the running turn
  * (it reads them at its next step, and the channels say `delivered` with `id` then), else a
  * turn of their own (`opts` as `Lobby.say` takes them), which sets a paused follow-up queue
- * going again.
+ * going again. `shown`: what the log keeps when the model reads more than the human typed (a
+ * word for one subagent, wrapped in what the developer needs to pass it on).
  */
 export function steer(
   p: Pick<Project, "lobby" | "channels" | "queue">,
   chat: string,
   text: string,
-  opts: SayOptions & { id?: string } = {},
+  opts: SayOptions & { id?: string; shown?: string } = {},
 ): Steered {
-  const { id = randomUUID(), ...say } = opts;
+  const { id = randomUUID(), shown = text, ...say } = opts;
   const images = opts.images ?? [];
   const told = p.lobby.tell(chat, text, { id, images });
-  p.channels.human(chat, text, { told, images: images.length, client: id, seat: opts.seat });
+  p.channels.human(chat, shown, { told, images: images.length, client: id, seat: opts.seat });
   if (told) return { told };
   const turn = p.lobby.say(text, { ...say, chat });
   p.queue.resume(chat);
@@ -371,6 +383,7 @@ function commandsOf(
       secretCommands(remote ? null : shared.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
+      subagentCommands(p.subagents, watch),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       gitCommands(remote ? null : shared.git, p.orch),
@@ -430,7 +443,7 @@ export function buildProject(
     Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
     {
       shots: remote ? null : path.join(project, "shots"),
-      onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
+      onTrace: (fid, role, ev, task) => channels.trace(fid, role, ev, task),
       onState: (f, e) => channels.state(f, e, links.chat(f.id)),
       remote,
       settings,
@@ -456,6 +469,7 @@ export function buildProject(
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
     onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
+    tasks: (chat) => log.load(chat).flatMap((m) => (m.type === "trace" ? [m] : [])),
     onTurn: (chat, running, ended) => {
       channels.turn(chat, running, ended);
       if (ended !== undefined) queue.ended(chat, ended); // after the `turn` message: the card it sends is a new turn
@@ -488,6 +502,9 @@ export function buildProject(
         scope: path.basename(project),
       });
   const retro = new Retro(orch, brain, repo, changes);
+  const subagents = new Subagents(lobby, orch, (chat, text, { shown, kit }) =>
+    steer({ lobby, channels, queue }, chat, text, { kit, shown }),
+  );
   const built = {
     repo,
     orch,
@@ -507,6 +524,7 @@ export function buildProject(
     roster,
     links,
     trust,
+    subagents,
   };
   return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
 }

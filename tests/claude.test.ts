@@ -18,9 +18,12 @@ import {
   newBrainRequest,
   newHarnessTool,
   newSubagent,
+  type RunControl,
   type ShellWatch,
+  type TraceEvent,
 } from "../src/core/domain.ts";
 import { home, memoryDir } from "../src/core/home.ts";
+import { sleep } from "../src/std/aio.ts";
 import { ValueError } from "../src/std/compat.ts";
 import { tmpDir, withEnv } from "./support/helpers.ts";
 
@@ -681,4 +684,54 @@ test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", as
   verdict = null;
   assert.equal((await can("Bash", { command: "ls" }, extra("t3")))?.behavior, "allow");
   assert.deepEqual(calls, ["after t1 over"]); // t3 ends with its result, not here
+});
+
+test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_lines_name_the_task", async () => {
+  const stopped: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const query: QueryFn = (params) => {
+    const stream = (async function* (): AsyncGenerator<SDKMessage> {
+      yield {
+        type: "system",
+        subtype: "task_started",
+        task_id: "t1",
+        tool_use_id: "c1",
+        description: "Review the export",
+        task_type: "local_agent",
+        uuid: "u1",
+        session_id: "s1",
+      } as unknown as SDKMessage;
+      await release.promise;
+      yield* finished(params);
+    })();
+    return Object.assign(stream, {
+      stopTask: async (id: string) => {
+        stopped.push(id);
+      },
+    });
+  };
+  const controls: (RunControl | null)[] = [];
+  const lines: TraceEvent[] = [];
+  const run = new ClaudeBrain({ query }).run(
+    { ...ask(), on_control: (c) => controls.push(c) },
+    (e) => lines.push(e),
+  );
+  while (lines.length === 0) await sleep(5);
+  assert.equal((lines[0].input as Record<string, unknown>).task_id, "t1"); // what a stop names the subagent by
+  await controls[0]?.stopTask("t1");
+  assert.deepEqual(stopped, ["t1"]);
+  release.resolve();
+  await run;
+  assert.equal(controls.at(-1), null); // the control goes with the request
+
+  // a query that cannot stop a task refuses, in words
+  const plain = new ClaudeBrain({ query: finished });
+  const held: { control: RunControl | null } = { control: null };
+  await plain.run({
+    ...ask(),
+    on_control: (c) => {
+      held.control ??= c;
+    },
+  });
+  await assert.rejects(async () => held.control?.stopTask("t1"), /cannot stop a task/);
 });

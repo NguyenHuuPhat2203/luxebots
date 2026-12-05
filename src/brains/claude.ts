@@ -159,7 +159,11 @@ export function sdkServer(
 export type QueryFn = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
   options: Options;
-}) => AsyncIterable<SDKMessage> & { close?(): void };
+}) => AsyncIterable<SDKMessage> & {
+  close?(): void;
+  /** stops one subagent task; the SDK's `Query` has it, a test's fake need not */
+  stopTask?(taskId: string): Promise<void>;
+};
 
 interface ClaudeBrainOptions {
   sandbox?: boolean;
@@ -409,6 +413,13 @@ export class ClaudeBrain extends Brain {
       prompt: prompt(request, done, reads),
       options: this.options(request, trace, spent, budget, crew, controller),
     });
+    // the caller may stop one subagent while the run is live; a fake query without it refuses
+    request.on_control?.({
+      stopTask: async (id) => {
+        if (stream.stopTask === undefined) throw new BrainError("this query cannot stop a task");
+        await stream.stopTask(id);
+      },
+    });
     try {
       // Drain the stream: returning mid-iteration leaves the SDK generator un-closed.
       const messages = stream[Symbol.asyncIterator]();
@@ -466,6 +477,7 @@ export class ClaudeBrain extends Brain {
       }
     } finally {
       done.set(); // the follow-up stream ends with the run
+      request.on_control?.(null);
       signal?.removeEventListener("abort", abort);
       stream.close?.();
     }
@@ -1376,7 +1388,7 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
       newTraceEvent({
         kind: "task",
         text: description ?? "",
-        input: { status, ...known?.kind, ...agentStats(run, call) },
+        input: { status, task_id: message.task_id, ...known?.kind, ...agentStats(run, call) },
         call,
       }),
     );
@@ -1406,7 +1418,7 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
         ? (message.summary ?? message.description)
         : message.description;
   const last_tool = message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null;
-  let info: Json = { status, last_tool, ...kind };
+  let info: Json = { status, task_id: message.task_id, last_tool, ...kind };
   if ("usage" in message && message.usage) info = { ...info, ...message.usage }; // tokens/tool_uses/duration_ms per subagent
   trace(newTraceEvent({ kind: "task", text, input: { ...info, ...agentStats(run, call) }, call }));
 }

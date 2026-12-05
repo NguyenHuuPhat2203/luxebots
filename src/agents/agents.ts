@@ -171,6 +171,8 @@ export interface AgentOptions {
   steers?: BrainRequest["steers"];
   /** see `BrainRequest.on_delivered` */
   onDelivered?: BrainRequest["on_delivered"];
+  /** see `BrainRequest.on_control` */
+  onControl?: BrainRequest["on_control"];
   /** see `BrainRequest.before_write` */
   beforeWrite?: BrainRequest["before_write"];
   /** see `BrainRequest.watch_shell` */
@@ -260,6 +262,7 @@ export abstract class Agent<T> {
   private readonly cacheTtl: Ttl | null;
   private readonly steers: BrainRequest["steers"];
   private readonly onDelivered: BrainRequest["on_delivered"];
+  private readonly onControl: BrainRequest["on_control"];
   private readonly beforeWrite: BrainRequest["before_write"];
   private readonly watchShell: BrainRequest["watch_shell"];
   private readonly beforeStop: BrainRequest["before_stop"];
@@ -320,6 +323,7 @@ export abstract class Agent<T> {
     this.cacheTtl = opts.cacheTtl ?? null;
     this.steers = opts.steers ?? null;
     this.onDelivered = opts.onDelivered ?? null;
+    this.onControl = opts.onControl ?? null;
     this.beforeWrite = opts.beforeWrite ?? null;
     this.watchShell = opts.watchShell ?? null;
     this.beforeStop = opts.beforeStop ?? null;
@@ -366,6 +370,7 @@ export abstract class Agent<T> {
       cache_ttl: this.cacheTtl,
       steers: this.steers,
       on_delivered: this.onDelivered,
+      on_control: this.onControl,
       before_write: this.beforeWrite,
       read_root: this.confined ? task.cwd : null,
       web: this.web,
@@ -927,7 +932,7 @@ export class DeveloperAgent extends TextAgent {
       prompt: loadPersona(path.join(PERSONAS, "developer")),
       maxCalls: opts.maxCalls ?? 60,
       // the web through Claude Code's own tools, never the shell; the flow's coders have neither
-      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent"],
+      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent", "SendMessage"],
       subagents: opts.subagents ?? CREW,
       // both, once it changed a file (Stop hook)
       afterEdits: CREW.map((s) => s.name),

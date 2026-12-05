@@ -202,7 +202,7 @@ export type Note = { id: number; channel: string; text: string; at: number };
 export const isNote = (m: ChannelMsg): m is ChannelMsg & Note =>
   m.type === "notify" && FEEDS.includes(m.channel) && !!m.at && m.id !== undefined;
 
-/** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line.
+/** One agent run on a feature channel: consecutive traces of one (feature, role, task) up to its `result`. `at` = row id of the first line.
  *  `live`: still going (see `runLive`); `done`: over with no `result` line (see `runDone`). */
 export type Run = {
   key: string;
@@ -235,7 +235,7 @@ function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] 
   const runs: Run[] = [];
   for (const m of rows) {
     if (SKIP[m.kind]) continue;
-    const k = `${m.channel}/${m.role}`;
+    const k = `${m.channel}/${m.role}${m.task ? `/${m.task}` : ""}`; // a feature's parallel tasks are runs of their own
     let r = open.get(k);
     if (!r) {
       r = {

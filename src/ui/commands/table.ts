@@ -58,6 +58,11 @@ export const COMMANDS: readonly CommandRow[] = [
   ["/new", "", "lobby: fresh session"],
   ["/compact", "", "lobby: shrink the context"],
   ["/steer", "<text>", "tell the running turn something now, or start a turn with it"],
+  [
+    "/subagent",
+    "[stop <id> | steer <id> <text> | revive <id> <text>]",
+    "the chat's subagents with their ids; stop one, tell a running one something, or revive one that ended",
+  ],
   ["/delete", "<feature>", "wipe a feature and restart it, cost 0"],
   [
     "/approve",
@@ -115,7 +120,8 @@ export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}$
 
 /**
  * On a company server these change what everyone uses (the credential, models, personas)
- * or show it (/status: the account behind the key, the server's folders).
+ * or show it (/status: the account behind the key, the server's folders); /subagent acts on a
+ * running agent, which is the owner's call.
  */
 export const ADMIN: readonly string[] = [
   "/login",
@@ -125,6 +131,7 @@ export const ADMIN: readonly string[] = [
   "/settings",
   "/agents",
   "/secret",
+  "/subagent",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */

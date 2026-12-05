@@ -691,10 +691,7 @@ test("test_tab_completes_a_command_and_an_at_path", async () => {
     await t.until("the command", () => t.out.lines().at(-1) === "> /chats");
     await t.type("\x7f".repeat(8));
     await t.type("/s\t"); // several: they are listed
-    await t.until(
-      "the list",
-      () => /\/settings\s+\/steer/.test(t.screen()) || /\/search/.test(t.screen()),
-    );
+    await t.until("the list", () => /\/status\s+\/settings\s+\/secret/.test(t.screen()));
     await t.type("\x7f\x7f");
 
     execFileSync("git", ["init", "-q"], { cwd: server.repo });

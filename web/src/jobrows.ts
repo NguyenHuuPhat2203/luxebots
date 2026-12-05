@@ -25,6 +25,8 @@ export interface JobRow {
   tool?: { name: string; target: string; at?: number };
   stats?: { tools?: number; requests?: number; tokens?: number; context?: number };
   row?: number;
+  /** what `POST /api/agents/*` is told to act on this row (a chat's subagent, a feature's run); none: nothing to do to it */
+  act?: { channel: string; id: string };
 }
 
 /** A finished job stays on the panel this long (s). */
@@ -126,6 +128,7 @@ export function jobRows(p: JobSource): JobRow[] {
           context: inp(result).context_tokens,
         },
         row: Number.isFinite(m.at) ? m.at : undefined,
+        act: { channel: m.fid, id: m.rows.find((r) => r.task)?.task ?? m.role },
       });
       continue;
     }
@@ -169,6 +172,7 @@ export function jobRows(p: JobSource): JobRow[] {
             : { name: inp(task).last_tool ?? "", target: clip(task?.text ?? "") },
       stats,
       row: m.id,
+      act: inp(task).task_id ? { channel: p.chat, id: inp(task).task_id as string } : undefined,
     });
   }
   for (const [call, task] of tasks) {
@@ -326,6 +330,18 @@ export function stepText(t: JobRow["tool"], now?: number, root = ""): string {
   return t.at === undefined || now === undefined
     ? what
     : `${what} - ${fmtDur(Math.max(0, now - t.at) * 1000)}`;
+}
+
+/** What a human may do to one running agent: `stop` and `steer` a subagent that runs, `revive` one that ended, `stop` a
+ *  feature's run that works (its run is one message: no words). */
+export type Act = "stop" | "steer" | "revive";
+
+/** The acts a row takes now; none for a row with nothing to act on (`act`), a shell or a check. */
+export function actsOn(r: JobRow): Act[] {
+  if (!r.act) return [];
+  if (r.kind === "flow") return r.status === "running" ? ["stop"] : [];
+  if (r.kind !== "agent") return [];
+  return r.status === "running" ? ["steer", "stop"] : ["revive"];
 }
 
 /** One row of the Agents table, as the text of its cells. */
