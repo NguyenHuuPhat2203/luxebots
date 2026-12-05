@@ -458,6 +458,11 @@ export class Lobby {
     return true;
   }
 
+  /** `text` as a note of the harness to the chat's developer if it is at work (see `Steering.note`); false: nobody is listening. */
+  note(chat: string, text: string): boolean {
+    return this.steering.note(chat, text);
+  }
+
   /** Take back what `tell` put under `id`, if the model's stream has not taken it yet; see `Steering.withdraw`. */
   withdraw(chat: string, id: string): boolean {
     return this.steering.withdraw(chat, id);

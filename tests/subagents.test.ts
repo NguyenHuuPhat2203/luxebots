@@ -118,7 +118,7 @@ async function env() {
   return { brain, project, server, agent, send, humans, idle: () => project.orch.waitIdle() };
 }
 
-test("test_stop_reaches_the_running_request_with_the_subagents_task_id", async () => {
+test("test_stop_reaches_the_running_request_with_the_subagents_task_id_and_tells_the_developer_who", async () => {
   const { brain, server, agent, send, idle } = await env();
   try {
     await send("work");
@@ -127,8 +127,13 @@ test("test_stop_reaches_the_running_request_with_the_subagents_task_id", async (
     assert.equal(stopped.status, 200);
     assert.equal(stopped.body.note, "stopped Review the export (t1)");
     assert.deepEqual(brain.stopped, ["t1"]);
+    brain.reads = 1;
     brain.release.resolve();
     await idle();
+    assert.match(
+      brain.heard[0]?.text ?? "",
+      /^The human stopped your subagent Review the export \(t1\)\./,
+    );
   } finally {
     await server.close();
   }
