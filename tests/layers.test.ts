@@ -57,6 +57,7 @@ const LAYERS: Set<string>[] = [
     "chat/changes",
     "chat/approvals",
     "chat/steering",
+    "chat/fleet",
     "chat/queue",
     "chat/rewind",
     "chat/turn_checks",

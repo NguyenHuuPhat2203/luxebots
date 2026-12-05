@@ -80,6 +80,7 @@ no layer infers state from wording.
 |---|---|
 | `POST /api/lobby` | one typed message: a `/` command goes to the harness, anything else to the lobby. Needs text or an image (both empty gets 400 `a message needs text or an image`); a `/` command with an image gets 400. `kind: "steer"` (the default) goes into the running turn or becomes a new turn and lets the chat's queue run again; `kind: "follow_up"` goes into the server's queue (returns `{ok: true}`: it runs as soon as the chat is free) |
 | `POST /api/lobby/stop {chat}` | stops the chat, returns `{stopped, back, follow_ups}`: `back` is the steer not yet read, `follow_ups` is the whole follow-up queue (taken first, so the `stopped` message sees an empty queue); both carry images (`{id, text, images}`) |
+| `POST /api/agents/stop\|steer\|revive {channel, id, text}` | one agent beside the chat's Stop (see "One agent at a time" in [agents.md](agents.md)): `channel` is a chat (`id` a subagent's task id; steer and revive take `text`) or a feature (`id` a plan task's id or a role; stop only); `{ok, note}` or `409 {error}`; `403` for a non-admin |
 | `GET /api/queues` | `Record<chat, QueueView>`: the queue of every chat that has a card (`cards`: id, text, image count; `paused`: `stopped` · `failed` · `restart` · null) |
 | `POST /api/queue/next {chat}` | Send next: the queue runs again; if the chat is free the first card goes at once, otherwise after the running turn |
 | `POST /api/queue/take {chat, id}` | takes one whole card out of the queue (Edit, Delete, Alt+Up, Steer now): `{item}` or `{item: null}` when the card was already sent or taken |
@@ -185,6 +186,7 @@ The server pushes `{"type":"reset","channel"}` so the UI drops its transcript ca
 | `retroCommands` | `/retro` `/stats` `/learn` | `orch`, `retro`, `changes`, `memory`, `develop` |
 | `autoresearchCommands` | `/autoresearch` | `research` (`AutoResearch`; null on the company server, whose repo is not on its disk: the command answers "not available"); `/autoresearch` is also in `ADMIN`, since it runs a command of the repo |
 | `memoryCommands` | `/search` `/memory` | `log`, `memory`, `repo` (null: company server), the app names |
+| `subagentCommands` | `/subagent` | `Subagents` (`ui/subagents.ts`: `list`, `stop`, `steer`, `revive`, `stopTask`) and `watch` for the turn a revive may start |
 | `exportCommands` | `/export` | nothing: it answers the link of `GET /api/export` in the web (`Call.origin`), and "type it in the web UI" from an editor or a chat app; the terminal chat saves the file itself (see "Export and redaction" in [core.md](core.md)) |
 | `appCommands` | `/<app name>` | the `apps` map |
 

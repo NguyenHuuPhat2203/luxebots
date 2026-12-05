@@ -1176,6 +1176,31 @@ test("test_a_member_dm_is_a_members_and_takes_only_stop", async (t) => {
   assert.ok(running?.signal.aborted);
 });
 
+test("test_a_member_and_a_guest_cannot_stop_steer_or_revive_a_subagent_only_the_owner_can", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "ok"));
+  const p = repoProject(dir, brain);
+  const stop = mock.method(p.subagents, "stop");
+  const [dc, rest] = bridge(dir, p, [ME, MEMBER]);
+  // a server thread, opened by a mention: the guests' place
+  await dc.event(
+    "MESSAGE_CREATE",
+    said("600", "999", `<@${BOT}> how does X work?`, { mentions: [{ id: BOT }] }),
+  );
+  await dc.peek(`discord:${rest.threadId}`)?.turn?.promise;
+  for (const verb of ["stop t1", "steer t1 hurry", "revive t1 again"]) {
+    await dc.event("MESSAGE_CREATE", dm(MEMBER, `/subagent ${verb}`, { channel_id: "dm-m" }));
+    await dc.event("MESSAGE_CREATE", said(rest.threadId, "998", `/subagent ${verb}`));
+  }
+  await dc.event("MESSAGE_CREATE", dm(ME, "/subagent stop t1"));
+  await settle(dc);
+  const all = text(rest);
+  assert.equal(all.split("commands are for the owner of this bot").length - 1, 3); // the member
+  assert.equal(all.split("commands go in a DM").length - 1, 3); // the guest
+  assert.equal(all.split("ran /subagent").length - 1, 1); // the owner alone
+  assert.equal(stop.mock.callCount(), 0); // nothing reached the subagents
+});
+
 test("test_only_the_owner_presses_a_slip_in_a_dm_a_member_is_told_so_and_the_slip_stays", async () => {
   const dir = tmpDir();
   const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));

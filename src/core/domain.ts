@@ -205,6 +205,7 @@ export const EXEC_TOOLS: ReadonlySet<string> = new Set([
   "KillBash",
   "Agent",
   "Task",
+  "SendMessage", // resumes a subagent by its id: it runs one again
 ]);
 
 /**
@@ -308,6 +309,12 @@ export interface BrainRequest {
    */
   readonly on_delivered: ((id: string | typeof INSTRUCTION) => void) | null;
   /**
+   * Called with what the caller may do to the run's subagents once the run is live, and with
+   * null when it is over: a chat's developer lends it so a human can stop one subagent. An
+   * engine with no subagents to stop never calls it.
+   */
+  readonly on_control: ((control: RunControl | null) => void) | null;
+  /**
    * Called with the path a file tool is about to write, before it writes (a coder's task keeps
    * the file as it was, for an undo) -> null lets the write go on; a text refuses it and is what
    * the model reads (another job holds that file).
@@ -374,6 +381,12 @@ export function mayWrite(tools: readonly string[], functions: readonly HarnessTo
   );
 }
 
+/** What a live run lets its caller do to the subagents it started (`BrainRequest.on_control`). */
+export interface RunControl {
+  /** Stop the subagent task `id` (a `task` trace line's `task_id`): the run itself goes on. */
+  stopTask(id: string): Promise<void>;
+}
+
 /**
  * Called around a shell command of the developer (Claude Code's Bash, an editor's terminal): `before` when it is about
  * to run, `after` once it ran or will not run. A command run in the background is watched until the turn ends, unless
@@ -416,6 +429,7 @@ export function newBrainRequest(
     cache_ttl: null,
     steers: null,
     on_delivered: null,
+    on_control: null,
     before_write: null,
     read_root: null,
     web: null,

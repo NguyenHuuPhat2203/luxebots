@@ -382,6 +382,8 @@ export interface TraceInput {
   total_tokens?: number;
   requests?: number;
   model?: string;
+  /** task lines: the subagent's task id, what `POST /api/agents/*` and `SendMessage` name it by */
+  task_id?: string;
   task_type?: string;
   /** an `Agent` call's tool_use: the subagent it starts and what for (the model's own arguments) */
   subagent_type?: string;
@@ -505,6 +507,8 @@ export type ChannelMsg =
       tool?: string | null;
       input?: TraceInput | null;
       call?: string | null;
+      /** the plan task a feature's run works on (a stop names it); absent: not one, or a chat's line */
+      task?: string | null;
       parent?: string | null;
       at?: number; // unix s when the channel pushed it
       id?: number;
@@ -517,6 +521,7 @@ export type ChannelMsg =
       kind: "rate_limit";
       text: string;
       tool?: string | null;
+      task?: string | null;
       input: RateLimit;
       call?: string | null;
       parent?: string | null;

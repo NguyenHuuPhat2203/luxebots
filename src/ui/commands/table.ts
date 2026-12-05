@@ -69,6 +69,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "a side question about this chat, read-only, on a copy of its developer's session: the developer never sees it",
   ],
   ["/steer", "<text>", "tell the running turn something now, or start a turn with it"],
+  [
+    "/subagent",
+    "[stop <id> | steer <id> <text> | revive <id> <text>]",
+    "the chat's subagents with their ids; stop one, tell a running one something, or revive one that ended",
+  ],
   ["/delete", "<feature>", "wipe a feature and restart it, cost 0"],
   [
     "/approve",
@@ -142,7 +147,7 @@ export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}$
 /**
  * On a company server these change what everyone uses (the credential, models, personas)
  * or show it (/status: the account behind the key, the server's folders), or run a command
- * the repo declares (/autoresearch).
+ * the repo declares (/autoresearch); /subagent acts on a running agent, which is the owner's call.
  */
 export const ADMIN: readonly string[] = [
   "/login",
@@ -152,6 +157,7 @@ export const ADMIN: readonly string[] = [
   "/settings",
   "/agents",
   "/secret",
+  "/subagent",
   "/autoresearch",
 ];
 

@@ -52,6 +52,13 @@
 .agents td.doing { min-width: 16ch; max-width: 48ch; white-space: normal; overflow-wrap: anywhere; }
 .agents td.name, .agents td.name button { color: var(--fg); }
 .agents td.name button { height: auto; padding: 0; border: 0; font: inherit; font-weight: 400; text-align: left; }
+.agents td.acts { text-align: right; }
+.agents td.acts button { height: auto; padding: 0 var(--s-2); border: 0; background: none; color: var(--muted); font: inherit; }
+.agents td.acts button[aria-pressed="true"], .agents td.acts button:hover { color: var(--accent-ink); }
+.agents tr.agent-ask td { padding-top: 0; border-top: 0; white-space: normal; }
+.agents tr.agent-ask form { display: flex; gap: var(--s-2); }
+.agents tr.agent-ask input { flex: 1; min-width: 0; }
+.agents .agent-error { margin: var(--s-1) 0 0; color: var(--dim); }
 .agents tr.go { cursor: pointer; }
 @media (hover: hover) { .agents tr.go:hover td { background: var(--pill-bg); } }
 @container (max-width: 560px) { .agents .opt { display: none; } }

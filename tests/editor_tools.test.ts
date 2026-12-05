@@ -90,7 +90,7 @@ async function lentFor(mode: EditorTools | undefined, env?: string) {
 test("test_the_editor_tools_mode_is_the_endpoints_option_and_wrap_and_native_change_what_is_lent", async () => {
   const mcp = await lentFor(undefined);
   assert.deepEqual([...mcp.functions].sort(), [...OFFERED, ...MEMORY].sort()); // the editor's tools under their own names
-  assert.deepEqual(mcp.tools, ["WebSearch", "WebFetch", "Agent"]); // every built-in file tool off; the web stays
+  assert.deepEqual(mcp.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]); // every built-in file tool off; the web stays
 
   const wrap = await lentFor("wrap");
   assert.deepEqual(wrap.functions, ["vscode_edit", "vscode_write", "run_in_terminal", ...MEMORY]);

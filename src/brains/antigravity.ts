@@ -116,6 +116,7 @@ const NOTES = {
   cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
   steers: (r) => named("steers", r.steers !== null),
   on_delivered: null, // named with `steers`: agy reads no message typed meanwhile
+  on_control: null, // named with `subagents`: it has none to stop
   before_write: (r) => named("before_write", r.before_write !== null),
   read_root: null, // refused in `run`: agy reads the whole machine
   web: (r) => named("web", r.web !== null), // every URL tool is denied

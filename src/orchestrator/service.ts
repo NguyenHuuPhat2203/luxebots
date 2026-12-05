@@ -21,7 +21,7 @@ import type { HarnessMemory, Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
-import { Lock, sleep as realSleep } from "../std/aio.ts";
+import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import {
   errorText,
@@ -60,6 +60,9 @@ import {
 } from "./state.ts";
 import { type EventStore, Links } from "./store.ts";
 
+/** Why a feature records an agent run a human stopped alone (`stopRun`). */
+const STOPPED = "stopped by the human";
+
 /**
  * Python's `copy.deepcopy` for a feature: Maps, Sets, arrays and plain objects copied, class
  * instances (a `Plan` has methods) keep their prototype. `structuredClone` would drop it.
@@ -76,7 +79,9 @@ function deepcopy<T>(x: T): T {
 
 interface OrchestratorOptions {
   limits?: Limits;
-  onTrace?: ((feature_id: string, role: Role, ev: TraceEvent) => void) | null;
+  onTrace?:
+    | ((feature_id: string, role: Role, ev: TraceEvent, task_id: string | null) => void)
+    | null;
   /**
    * Called after every event with the feature in its new state, before the actions
    * the event sets off (so a UI sees the state, then what follows from it).
@@ -162,6 +167,8 @@ export class Orchestrator {
   private remembered = false;
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
+  /** feature -> run id (its task's id, else its role) -> what stops that one agent run alone */
+  private readonly halts = new Map<string, Map<string, AbortController>>();
   /**
    * feature -> (the store's mark when it was built, its state): replayed only when the
    * log has moved past what this process has seen.
@@ -689,12 +696,19 @@ export class Orchestrator {
     return [...(this.jobs.get(feature_id) ?? [])];
   }
 
-  private spawn(feature_id: string, job: (signal: AbortSignal) => Promise<void>): void {
+  private spawn(
+    feature_id: string,
+    job: (signal: AbortSignal) => Promise<void>,
+    own?: { id: string; halt: AbortController },
+  ): void {
     const handle = this.background.spawn(async (signal) => {
       try {
         await job(signal);
       } finally {
         this.jobs.get(feature_id)?.delete(handle);
+        if (own && this.halts.get(feature_id)?.get(own.id) === own.halt) {
+          this.halts.get(feature_id)?.delete(own.id);
+        }
       }
     });
     let mine = this.jobs.get(feature_id);
@@ -703,6 +717,23 @@ export class Orchestrator {
       this.jobs.set(feature_id, mine);
     }
     mine.add(handle);
+    if (own) {
+      const halts = this.halts.get(feature_id) ?? new Map<string, AbortController>();
+      this.halts.set(feature_id, halts);
+      halts.set(own.id, own.halt);
+    }
+  }
+
+  /**
+   * Stop the agent run `id` of the feature alone: a plan task's id, or the role of a run that is
+   * none. The feature records it as that agent's failure (`stopped by the human`), as for any
+   * agent that fails; the feature's other runs are not touched. False: no such run is in flight.
+   */
+  stopRun(feature_id: string, id: string): boolean {
+    const halt = this.halts.get(feature_id)?.get(id);
+    if (halt === undefined) return false;
+    halt.abort();
+    return true;
   }
 
   private async execute(feature: Readonly<Feature>, action: Action): Promise<void> {
@@ -714,9 +745,29 @@ export class Orchestrator {
       return;
     }
     switch (action.kind) {
-      case "run_agent":
-        this.spawn(fid, async (signal) => this.handle(await this.runner.run(fid, action, signal)));
+      case "run_agent": {
+        const own = { id: action.task_id ?? String(action.role), halt: new AbortController() };
+        this.spawn(
+          fid,
+          async (signal) => {
+            const { role, task_id } = action;
+            try {
+              await this.handle(
+                await this.runner.run(fid, action, AbortSignal.any([signal, own.halt.signal])),
+              );
+            } catch (e) {
+              // only this run was stopped: the feature records it as a failed agent. The app's own stop (signal) goes on up.
+              if (!isAbort(e) || signal.aborted || !own.halt.signal.aborted) throw e;
+              await this.handle(
+                newEvent(fid, EventKind.AGENT_FAILED, { role, task_id, reason: STOPPED }),
+              );
+            }
+          },
+          own,
+        );
         break;
+      }
+
       case "ask_human": {
         let text = action.text;
         const more = this.memory ? this.memory.harness.pendingText(fid, action.task_id) : "";

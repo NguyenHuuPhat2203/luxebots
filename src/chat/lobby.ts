@@ -63,6 +63,7 @@ import type { Background } from "../std/background.ts";
 import { errorText, fixed, relativeTo, resolveReal } from "../std/compat.ts";
 import { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
+import { Fleet, type TaskLine } from "./fleet.ts";
 import { Rewinds } from "./rewind.ts";
 import { Steering, type Unread } from "./steering.ts";
 import { turnChecks } from "./turn_checks.ts";
@@ -231,6 +232,8 @@ interface LobbyOptions {
   desk?: Desk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   changes?: Changes | null;
+  /** The trace lines a chat's log kept, for the subagents of a chat this process has not run yet; default: none. */
+  tasks?: ((chat: string) => readonly TaskLine[]) | null;
   /** The tool calls waiting for a human; `Context` forgets a chat's grants through the same one. Default: its own. */
   approvals?: Approvals;
   /** Whether its human trusts the repo (`/trust`); null: nothing here to trust, so it is. */
@@ -267,6 +270,8 @@ export class Lobby {
   private readonly approvals: Approvals;
   /** What the human types while a chat's developer works. */
   private readonly steering: Steering;
+  /** The subagents of the chats' developers and the control of their running requests. */
+  readonly fleet: Fleet;
   /** The cheap reviewer of a developer's running turn (`/settings watchdog`). */
   private readonly watchdog: Watchdog;
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
@@ -323,6 +328,7 @@ export class Lobby {
     this.memory = opts.memory;
     this.desk = opts.desk ?? null;
     this.steering = new Steering(human);
+    this.fleet = new Fleet(opts.tasks ?? undefined);
     this.watchdog = new Watchdog(brain, sessions, background, opts.settings);
   }
 
@@ -739,9 +745,12 @@ export class Lobby {
     seat: Seat | null,
     id: string,
   ): Promise<void> {
-    const on = this.onTrace;
-    const trace = on ? (ev: TraceEvent) => on(task.channel, Role.SOFTWARE_ENGINEER, ev) : undefined;
     const chat = task.channel;
+    const on = this.onTrace;
+    const { trace, control } = this.fleet.watch(
+      chat,
+      on ? (ev: TraceEvent) => on(chat, Role.SOFTWARE_ENGINEER, ev) : undefined,
+    );
     const changes = this.changes;
     const remembered = this.remembering(task, kit, seat);
     // Where the developer stands before this message is what a fork of the chat continues from;
@@ -793,6 +802,7 @@ export class Lobby {
         functions: remembered.functions,
         steers: (s) => heard.next(s),
         onDelivered: (id) => heard.delivered(id),
+        onControl: control,
         beforeStop,
         beforeWrite: (file) => {
           if (this.approvals.readWeb(chat) && this.isNote(file)) return NOTES_CLOSED;

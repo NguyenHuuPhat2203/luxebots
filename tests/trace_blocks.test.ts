@@ -520,6 +520,7 @@ test("test_a_task_line_says_its_progress_kind", () => {
   );
   assert.deepEqual(started?.input, {
     status: "running",
+    task_id: "k1",
     last_tool: null,
     task_type: "local_bash",
   });

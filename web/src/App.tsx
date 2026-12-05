@@ -55,7 +55,7 @@ import {
 import Queue, { useQueues } from "./components/Queue.tsx";
 import { useSlipKeys } from "./useSlipKeys";
 import Jobs from "./components/Jobs.tsx";
-import { agentsOf, jobRows } from "./jobrows";
+import { type Act, agentsOf, type JobRow, jobRows } from "./jobrows";
 import PaneArea, { usePanes } from "./components/PaneArea.tsx";
 import PreviewPane from "./components/PreviewPane.tsx";
 import type { PaneId } from "./panes";
@@ -200,6 +200,17 @@ export default function App(p: { status: StatusBody | null }) {
       const r = await post<{ reply?: string }>("/api/git", { command: `/git retry ${fid}` });
       if (!r.ok) notify(selected, r.error);
       else if (r.body.reply) notify(selected, r.body.reply);
+    },
+    [notify, selected],
+  );
+  /** Stop, Steer or Revive one agent of the Agents table: null when the server took it (its note is a line in the chat), else why not. */
+  const actOn = useCallback(
+    async (row: JobRow, act: Act, text: string) => {
+      if (!row.act) return "nothing to act on";
+      const r = await post<{ note?: string }>(`/api/agents/${act}`, { ...row.act, text });
+      if (!r.ok) return r.error;
+      if (r.body.note) notify(selected, r.body.note);
+      return null;
     },
     [notify, selected],
   );
@@ -545,6 +556,7 @@ export default function App(p: { status: StatusBody | null }) {
         todos={progress}
         rows={rows}
         onJump={jumpTo}
+        onAct={p.status?.admin === false ? undefined : actOn}
       />
     ),
     changes: () => {
