@@ -65,9 +65,11 @@ test("test_get_of_each_area_has_its_shape", async () => {
       "cache",
       "flows",
       "approval",
+      "watchdog",
     ]);
     assert.equal(s.flows, true); // the helper turns it on: the real default is off
     assert.equal(s.approval, "yolo");
+    assert.equal(s.watchdog, null);
     assert.ok(s.roles.some((r: Json) => r.name === "tech-lead" && !r.subagent));
     assert.ok(s.roles.some((r: Json) => r.name === "review" && r.subagent));
     // `reader` = may use OpenAI or Google (the /settings rule), not "is on one now"

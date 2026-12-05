@@ -139,6 +139,9 @@ export interface SecretsStatus {
   subscription: boolean;
 }
 
+/** How much a watchdog's note matters: `nit` is for the human, `concern` goes to the developer too, `blocker` is raised to the human. */
+export type WatchSeverity = "nit" | "concern" | "blocker";
+
 /** One MCP server of the owner's (`core/mcp.ts`) as GET /api/mcp shows it; never a header or an environment value. */
 export interface McpServerView {
   name: string;
@@ -183,6 +186,8 @@ export interface SettingsStatus {
   flows: boolean;
   /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
   approval: "yolo" | "exec" | "always-ask";
+  /** The model the watchdog reviews the developer's turns on, null = off (`/settings watchdog`). */
+  watchdog: string | null;
 }
 
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
@@ -402,8 +407,15 @@ export type ChannelMsg =
       chat: string | null;
       id?: number;
     }
-  /** `at` (unix s): a notification, listed by the bell */
-  | { type: "notify"; channel: string; text: string; at?: number; id?: number }
+  /** `at` (unix s): a notification, listed by the bell; `watchdog`: the watchdog's note on a running turn, of that severity */
+  | {
+      type: "notify";
+      channel: string;
+      text: string;
+      at?: number;
+      id?: number;
+      watchdog?: WatchSeverity;
+    }
   /** /clear or /delete: drop that channel's transcript */
   | { type: "reset"; channel: string; id?: number }
   /** the web UI switched repo: reload */

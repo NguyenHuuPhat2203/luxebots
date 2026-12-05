@@ -19,10 +19,10 @@ import type { McpConfig } from "../core/mcp.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
-import type { ChannelMsg, JobMsg } from "../core/wire.ts";
+import type { ChannelMsg, JobMsg, WatchSeverity } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
-import { type ChatSlipKind, Humans } from "../orchestrator/ports.ts";
+import { type ChatSlipKind, Humans, watchdogLine } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
 import {
   type Event,
@@ -99,6 +99,17 @@ export class Channels extends Humans {
   /** A note that the web UI's bell lists too: `at` marks a message as a notification. */
   alert(channel: string, text: string): void {
     this.push({ type: "notify", channel, text, at: unixNow() });
+  }
+
+  /** The watchdog's note on a running turn: a line of the chat, dated, so the bell can list a `blocker`. */
+  override watchdog(chat: string, severity: WatchSeverity, note: string): void {
+    this.push({
+      type: "notify",
+      channel: chat,
+      text: watchdogLine(severity, note),
+      at: unixNow(),
+      watchdog: severity,
+    });
   }
 
   /**

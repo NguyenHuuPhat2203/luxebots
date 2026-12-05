@@ -89,6 +89,20 @@ no layer infers state from wording.
 - When a turn ends `stopped` or `failed` the queue stops; after the server restarts, the cards still in `queue.json` wait for Send next (`restart`: the turn that was running before is gone).
 - A message with only images does not go through the router (see "Router" in [agents.md](agents.md)); the chat's title is the first line that has text, or `N image(s)` if none.
 
+## The watchdog
+
+(2026-12-05, `src/chat/watchdog.ts` `Watchdog`/`Watch`, `agents.WatchdogAgent`, `Steering.note`, `Humans.watchdog`; tests `tests/watchdog.test.ts`.)
+
+A cheap reviewer that reads a chat developer's running turn and can steer it before the human's gate, like omp's watchdog advisors. Off by default; `/settings watchdog on [model]|off` (default model `haiku`).
+
+- **When it looks.** `Lobby.work` gives each developer turn a `Watch` (none while it is off, none for a guest's turn) and feeds it the turn's top-level trace lines. After a file write (a `diff` line), or after 6 tool results, and only when the developer made a tool call since the last look, one review starts in the background (`Background.spawn`). Never two at once; at most 6 per turn; none once the turn's reviews cost $0.10 (checked before each look); none after a steer until the developer's next tool call (and what happened before the steer does not count for the next look).
+- **What it reads.** The human's request of the turn, its own earlier notes in this turn, and the transcript since its last look (assistant text, tool calls with their summary, results, diffs, each clipped with `clipText`, the whole at most 300 lines or 24 KB, newest kept). A tool-less `WatchdogAgent` request in its own session per chat, answering `{severity, note}`.
+- **What it does.** `none`: nothing. `nit`: a `watchdog (nit): <note>` line in the chat, for the human only. `concern`: that line too, and the note is steered into the developer through `Steering.note`, labelled `[watchdog, concern] <note>` (the developer's persona says such a message is not the human's). `blocker`: the same, and the line is a dated `notify` with `watchdog: "blocker"`, which the web bell lists under Needs you and raises as a desktop alert (see "The bell" in [web-ui.md](web-ui.md)); the run is not stopped.
+- **A watchdog steer is not the human's.** `Steering.note` queues it for the model's stream but never keeps it as `pending`: a Stop does not hand it back to the composer, no `delivered` is said for it, and one still in the queue when the run ends is dropped, never carried into a next turn.
+- **Cost.** A review's cost is added to the turn's `result` line (its `cost_usd` and its cost line, once) and to the change's cost.
+- **Failures.** A review that fails is dropped and written to the server's log; it never fails the turn. A review still running when the turn ends is aborted, and an answer that arrives anyway is dropped. It has no tools and loads no repo settings, so it also runs on a repo that is not trusted.
+- **Not covered.** The coders of a feature (the gated flow) are not watched: the gates are their review. A turn the harness asks itself (`/learn`, `/retro apply`) is watched like a chat turn.
+
 ## Shared slip (ask)
 
 (2026-11-23; `core/wire.ts` `SlipKind`/`SlipMsg`, `Humans.slip/settle`, `ui/slips.ts`, `ui/routes/slips.ts`, `Lobby.slips/kindOf/asking/answerSlip`, `ui/commands/features.ts`; test `tests/slips.test.ts`.)

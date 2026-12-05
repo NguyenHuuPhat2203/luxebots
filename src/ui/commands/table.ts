@@ -38,10 +38,11 @@ export const COMMANDS: readonly CommandRow[] = [
   [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
-      " approval yolo|exec|always-ask]",
+      " approval yolo|exec|always-ask | watchdog on [model]|off]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> an" +
       " alias, anthropic/<name>, or openai[/<name>] or google[/<name>] for a role that only reads);" +
-      " cache: how long conversations stay cached",
+      " cache: how long conversations stay cached; watchdog: a cheap reviewer that steers the" +
+      " developer's turn as it runs",
   ],
   [
     "/secret",
