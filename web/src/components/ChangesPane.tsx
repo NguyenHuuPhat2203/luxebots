@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ChangeBody, ChangeDiffBody, ChannelMsg } from "../../../src/core/wire.ts";
+import type { ChangeBody, ChangeDiffBody, ChannelMsg, SlipMsg } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
 import { clipDiff, diffLines, moreHead } from "../blocks.ts";
 import { Path } from "../blocks/Frame.tsx";
-import { type Change, checkText, fileNotes, Loader, totals, touches } from "../changes.ts";
+import { type Change, changeSlip, fileNotes, Loader, totals, touches } from "../changes.ts";
+import { slipId } from "../slips.ts";
+import { checkText } from "../fmt.ts";
 import Icon from "./Icon.tsx";
 import "../styles/changes.css";
 
@@ -56,8 +58,10 @@ function Diff({ shown }: { shown: Shown }) {
 export default function ChangesPane(p: {
   chat: string;
   subscribe: (fn: (m: ChannelMsg) => void) => () => void;
-  onOpenSlip: (() => void) | null; // null: the slip is not there to open yet
+  slips: readonly SlipMsg[];
+  onOpenSlip: (id: string, chat: string) => void;
 }) {
+  const slip = changeSlip(p.slips, p.chat); // undefined: the slip has not reached the page yet
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
   const [file, setFile] = useState(() => opened.get(p.chat) ?? "");
   const [shown, setShown] = useState<Shown | null>(null);
@@ -125,10 +129,10 @@ export default function ChangesPane(p: {
   const sum = totals(change.files);
   return (
     <div className="changes">
-      {change.waiting && p.onOpenSlip && (
+      {change.waiting && slip && (
         <ul className="needs">
           <li>
-            <button type="button" onClick={p.onOpenSlip}>
+            <button type="button" onClick={() => p.onOpenSlip(slipId(slip), p.chat)}>
               <i className="need-dot" aria-hidden />
               <span>This change waits for your answer</span>
               <small>Open its slip in the chat</small>

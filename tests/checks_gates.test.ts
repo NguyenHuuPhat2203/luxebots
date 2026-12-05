@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Changes } from "../src/chat/changes.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -16,7 +16,6 @@ import {
   type Trace,
 } from "../src/core/domain.ts";
 import { FILE, HoldRules } from "../src/core/flow.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type AskHuman,
@@ -37,7 +36,7 @@ import { Retro } from "../src/reports/retro.ts";
 import { featureCommands } from "../src/ui/commands/features.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { retroCommands } from "../src/ui/commands/retro.ts";
-import { contextFor, lobbyDeps, tmpDir, WEB } from "./support/helpers.ts";
+import { answeringOf, contextFor, lobbyDeps, newLobby, tmpDir, WEB } from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
@@ -309,7 +308,7 @@ test("test_a_feature_runs_the_repos_checks_and_leaves_its_record_in_the_repo", a
     res("s-qa", PASS_VERIFIED),
     res("s-sec", PASS_VERIFIED),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -346,7 +345,7 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
     }),
     newBrainResult({ session_id: "s-se", text: "", structured: CHANGE, cost_usd: 0.1 }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
   const links = new Links();
   const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, repos, {
@@ -360,14 +359,14 @@ test("test_the_flow_command_starts_a_feature_on_a_declared_flow", async () => {
   const reset = () => {};
   const develop = async (): Promise<void> => {};
   const sessions = new InMemorySessionStore();
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
+  const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
   const cmds = new Commands(
     [
-      featureCommands({ orch, lobby }, contextFor(brain, human, orch), reset),
+      featureCommands(answeringOf(orch, lobby, human), contextFor(brain, human, orch), reset),
       retroCommands(
         orch,
-        new Retro(orch, brain, tmp, new Changes(":memory:", tmp, tmp, new FakeHumans())),
-        new Changes(":memory:", tmp, tmp, new FakeHumans()),
+        new Retro(orch, brain, tmp, new Changes(":memory:", tmp, tmp, new FakeChatHumans())),
+        new Changes(":memory:", tmp, tmp, new FakeChatHumans()),
         null,
         develop,
       ),
@@ -412,7 +411,7 @@ test("test_a_change_to_a_held_path_waits_for_a_human_though_its_checks_pass", as
     result("s-plan", { tasks: [{ ...TASK, files: ["auth/login.py"] }] }),
     result("s-se", CHANGE),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,

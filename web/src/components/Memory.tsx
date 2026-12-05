@@ -1,41 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { FactRow, MemoryBody } from "../../../src/core/wire.ts";
+import { useEffect, useRef, useState } from "react";
+import type { MemoryBody } from "../../../src/core/wire.ts";
 import Icon from "./Icon.tsx";
 import { type Called, call, jsonInit, post } from "../api.ts";
-import { ago, useDismiss } from "../shared.tsx";
-
-type File = MemoryBody["files"][number];
-/** What a memory file is about: its frontmatter's `description`, else its first line of text. */
-const about = (text: string) =>
-  text.match(/^description:\s*(.+)$/m)?.[1] ??
-  text
-    .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
-    .split("\n")
-    .find((l) => l.trim())
-    ?.replace(/^#+\s*/, "") ??
-  "";
+import { about } from "../memory.ts";
+import { ago, useDismiss, useResource } from "../shared.tsx";
 
 /** What the agents remember about this project (Claude Code writes the files, every session
  *  starts by reading them): listed here so the human can read, correct and delete. A new `ping` (a bare /memory) opens it. */
 export default function Memory(p: { ping: object | null }) {
   const [open, setOpen] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
-  const [facts, setFacts] = useState<FactRow[]>([]);
   const [edit, setEdit] = useState<{ name: string; text: string } | null>(null);
-  const [error, setError] = useState(""); // why the last call was refused, shown over the list
+  const [refused, setRefused] = useState(""); // why the last change was refused, shown over the list
   const box = useRef<HTMLDivElement>(null);
-
-  const load = useCallback(async () => {
-    const r = await call<MemoryBody>("/api/memory");
-    if (!r.ok) return setError(r.error);
-    setFiles(r.body.files);
-    setFacts(r.body.facts);
-  }, []);
+  // asked each time the popover opens (a click, a bare /memory), and after each change; the last list stays meanwhile
+  const memory = useResource<MemoryBody>(open ? "/api/memory" : null);
+  const { load } = memory;
+  const files = memory.data?.files ?? [];
+  const facts = memory.data?.facts ?? [];
+  const error = refused || memory.error; // why the last call was refused
   /** A change the human asked for: its refusal is shown and the list reloads; says whether it went through. */
   const change = async (request: Promise<Called<unknown>>) => {
     const r = await request;
-    setError(r.ok ? "" : r.error);
-    load();
+    setRefused(r.ok ? "" : r.error);
+    void load();
     return r.ok;
   };
   const forget = (id: number) => change(post(`/api/memory/facts/${id}/forget`, {}));
@@ -45,14 +32,12 @@ export default function Memory(p: { ping: object | null }) {
   const close = () => {
     setOpen(false);
     setEdit(null);
-    setError("");
+    setRefused("");
   };
   useDismiss(open, box, close);
   useEffect(() => {
-    if (!p.ping) return;
-    load(); // a bare /memory
-    setOpen(true);
-  }, [p.ping, load]);
+    if (p.ping) setOpen(true); // a bare /memory
+  }, [p.ping]);
 
   const save = async () => {
     if (
@@ -81,7 +66,6 @@ export default function Memory(p: { ping: object | null }) {
         aria-expanded={open}
         onClick={() => {
           if (open) return close();
-          load();
           setOpen(true);
         }}
       >

@@ -2,7 +2,8 @@
 // (tests/web/jobs.test.ts). `jobRows` reads every job of the open chat off its lines and the live `job` messages; `jobs`
 // is what the panel shows of them at a time, `agentsOf` what the Agents table lists, and the rest is how a row reads.
 import type { FeatureSummary, JobMsg, JobView } from "../../src/core/wire.ts";
-import { fmtDur, fmtTok, inp, relPath } from "./blocks.ts";
+import { fmtDur, inp, relPath } from "./blocks.ts";
+import { tokens } from "./fmt.ts";
 import { clock } from "./dock.ts";
 import { agentInput, agentName, type ChatView, ownedFeatures, subagentState } from "./feed.ts";
 import type { RunState, Trace } from "./types.ts";
@@ -355,8 +356,8 @@ export function agentCells(r: JobRow, now: number, root = "") {
     doing: doing || r.label,
     tools: s?.tools === undefined ? "" : String(s.tools),
     requests: s?.requests === undefined ? "" : String(s.requests),
-    tokens: s?.tokens === undefined ? "" : fmtTok(s.tokens),
-    context: s?.context === undefined ? "" : fmtTok(s.context),
+    tokens: s?.tokens === undefined ? "" : tokens(s.tokens),
+    context: s?.context === undefined ? "" : tokens(s.context),
     time: elapsed(r, now),
   };
 }
@@ -376,9 +377,15 @@ export function applyJob(prev: Checks, m: JobMsg, now: number): Checks {
   return next;
 }
 
-/** What `GET /api/jobs` says. At load the stream may have spoken first: its word stays (`replace` false). After the
- *  stream dropped and came back what it said meanwhile is lost: the server's list is the truth (`replace` true). */
-export function seedJobs(prev: Checks, list: readonly JobMsg[], replace: boolean): Checks {
-  const from = Object.fromEntries(list.map((j) => [keyOf(j), j]));
-  return replace ? from : { ...from, ...prev };
-}
+const byKey = (list: readonly JobMsg[]): Checks =>
+  Object.fromEntries(list.map((j) => [keyOf(j), j]));
+
+/** What `GET /api/jobs` says at load: the stream may have spoken first, and its word stays. */
+export const seedJobs = (prev: Checks, list: readonly JobMsg[]): Checks => ({
+  ...byKey(list),
+  ...prev,
+});
+
+/** What `GET /api/jobs` says after the stream dropped and came back: what it said meanwhile is lost, so the server's
+ *  list is the truth. */
+export const replaceJobs = byKey;

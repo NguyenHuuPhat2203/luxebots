@@ -3,8 +3,8 @@
  * resume) over the platform WebSocket, and the cut of a reply into 2000-character
  * messages. The token is the secret (whoever holds it is the bot): it stays out of every error.
  */
-import { sleep } from "../std/aio.ts";
 import { type Json, OSError, reason } from "../std/compat.ts";
+import { backoff, CALL_TIMEOUT_MS, jsonCall, pause, readCapped } from "../std/web_call.ts";
 
 const API = "https://discord.com/api/v10";
 const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
@@ -17,9 +17,22 @@ export const LIMIT = 2000; // characters per message
 const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]); // the token or the request is wrong: retrying cannot help
 const NOT_RESUMABLE = new Set([4007, 4009]);
 
-/** Waits `ms`; returns early when `signal` aborts. */
-const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
-  sleep(ms, signal).catch(() => {});
+/** What a chat bridge needs of the REST client: `Rest` is one, tests pass a fake. */
+export interface RestApi {
+  call(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<Json | undefined>;
+  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
+}
+
+/** What a chat bridge needs of the Gateway: `Gateway` is one, tests pass a fake that feeds events. */
+export interface GatewayApi {
+  readonly error: string;
+  run(signal: AbortSignal): Promise<void>;
+}
 
 export class Rest {
   private readonly token: string;
@@ -40,36 +53,24 @@ export class Rest {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<Json | undefined> {
-    for (let attempt = 0; ; attempt++) {
-      let res: Response;
-      try {
-        res = await this.fetchFn(`${API}${path}`, {
-          method,
-          body: body === undefined ? undefined : JSON.stringify(body),
-          headers: {
-            Authorization: `Bot ${this.token}`,
-            "User-Agent": "DiscordBot (luxebots, 1.0)",
-            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-          },
-          signal: signal ?? AbortSignal.timeout(30_000),
-        });
-      } catch (e) {
-        throw new OSError(`Discord unreachable: ${reason(e)}`);
-      }
-      const text = await res.text().catch(() => "");
-      let json: { message?: string; retry_after?: number } = {};
-      try {
-        json = text ? JSON.parse(text) : {};
-      } catch {
-        json = {};
-      }
-      if (res.status === 429 && attempt === 0) {
-        await sleep((json.retry_after ?? 1) * 1000, signal);
-        continue;
-      }
-      if (!res.ok) throw new OSError(`Discord answered ${res.status} ${json.message ?? ""}`.trim());
-      return text ? json : undefined;
-    }
+    const { res, text, json } = await jsonCall({
+      fetchFn: this.fetchFn,
+      url: `${API}${path}`,
+      init: {
+        method,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: {
+          Authorization: `Bot ${this.token}`,
+          "User-Agent": "DiscordBot (luxebots, 1.0)",
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+      },
+      service: "Discord",
+      signal,
+      retryAfter: (_, said) => Number(said.retry_after ?? 1),
+    });
+    if (!res.ok) throw new OSError(`Discord answered ${res.status} ${json.message ?? ""}`.trim());
+    return text ? json : undefined;
   }
 
   /** The bytes at `url` (an attachment of the CDN, which wants no token); reading stops, with an error, past `limit` bytes. */
@@ -79,17 +80,11 @@ export class Rest {
     limit = Number.POSITIVE_INFINITY,
   ): Promise<Uint8Array> {
     try {
-      const res = await this.fetchFn(url, { signal: signal ?? AbortSignal.timeout(30_000) });
+      const res = await this.fetchFn(url, {
+        signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
+      });
       if (!res.ok) throw new Error(res.statusText);
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      for await (const part of (res.body ?? []) as AsyncIterable<Uint8Array>) {
-        size += part.byteLength;
-        if (size > limit) throw new Error(`more than ${limit} bytes`);
-        parts.push(part);
-      }
-      const all = Buffer.concat(parts);
-      return new Uint8Array(all.buffer, all.byteOffset, all.length);
+      return await readCapped(res, limit);
     } catch (e) {
       throw new OSError(`Discord file not downloaded: ${reason(e)}`);
     }
@@ -180,7 +175,7 @@ export class Gateway {
         this.invalid = false; // Discord asks for 1-5 s before identifying again
         await pause(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
       }
-      await pause(Math.min(this.backoff * 2 ** this.failures, 30_000), signal);
+      await backoff(this.backoff, this.failures, signal);
       this.failures++;
     }
   }

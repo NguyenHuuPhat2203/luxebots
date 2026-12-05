@@ -41,11 +41,31 @@ export interface MailboxConfig {
 /** Builds the owner's sign-in to a mailbox over the store that keeps its tokens. */
 export type SignIn = (kind: Real, secrets: Secrets, config: MailboxConfig) => OAuth;
 
-function signInTo(kind: Real, secrets: Secrets, config: MailboxConfig): OAuth {
-  return kind === "outlook"
-    ? new GraphAuth(secrets, config.client_id, config.tenant_id)
-    : new GoogleAuth(secrets, config.client_id);
-}
+/** What differs between the real mailboxes: how the owner signs in, what a signed-in one is read from, and whether Outlook's MCP server reads it too. */
+const REAL: Record<
+  Real,
+  {
+    signIn: (secrets: Secrets, config: MailboxConfig) => OAuth;
+    source: (auth: OAuth) => MailSource;
+    mcp: boolean;
+  }
+> = {
+  outlook: {
+    signIn: (secrets, config) => new GraphAuth(secrets, config.client_id, config.tenant_id),
+    source: (auth) => new OutlookSource(async (url) => graphGet(url, await auth.token())),
+    mcp: true,
+  },
+  gmail: {
+    signIn: (secrets, config) => new GoogleAuth(secrets, config.client_id),
+    source: (auth) => new GmailSource(async (url) => googleGet(url, await auth.token())),
+    mcp: false,
+  },
+};
+
+/** Whether `kind`'s mail and meetings can be read through the MCP server of inbox.json (`mcp`). */
+export const readsThroughMcp = (kind: MailboxKind): boolean => kind !== "mock" && REAL[kind].mcp;
+
+const signInTo: SignIn = (kind, secrets, config) => REAL[kind].signIn(secrets, config);
 
 export class Mailboxes {
   private readonly configs: Partial<Record<MailboxKind, MailboxConfig>>;
@@ -117,9 +137,7 @@ export class Mailboxes {
     if (kind === "mock") return new MockSource(path.join(this.root, "inbox-mock"));
     const auth = this.auths[kind];
     if (!auth) throw new InboxError(`no ${LABEL[kind]} mailbox`);
-    return kind === "outlook"
-      ? new OutlookSource(async (url) => graphGet(url, await auth.token()))
-      : new GmailSource(async (url) => googleGet(url, await auth.token()));
+    return REAL[kind].source(auth);
   }
 
   private drop(kind: MailboxKind): void {

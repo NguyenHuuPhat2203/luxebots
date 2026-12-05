@@ -12,6 +12,7 @@ import {
   agent,
   type Done,
   type FlowOutput,
+  type RunHooks,
 } from "../agents/agents.ts";
 import type { Roster } from "../agents/roster.ts";
 import { type Brain, BrainError } from "../brains/brain.ts";
@@ -211,6 +212,8 @@ export interface RunnerDeps {
     | null;
   /** default: the real one */
   sleep?: Sleep;
+  /** The clock (ms); a test passes one it steers. */
+  now?: () => number;
   /** chat -> the tools its editor lends, or null; default: no editor lends any */
   editorKit?: (chat: string) => Toolkit | null;
   /** where an agent of the feature works, made ready first; default: the role's repo */
@@ -234,6 +237,7 @@ export class AgentRunner {
   private readonly feature: RunnerDeps["feature"];
   private readonly onTrace: RunnerDeps["onTrace"];
   private readonly sleep: Sleep;
+  private readonly now: () => number;
   /** chat -> the tools its editor lends: a feature started from an editor chat runs its agents with them */
   private readonly editorKit: NonNullable<RunnerDeps["editorKit"]>;
   private readonly place: NonNullable<RunnerDeps["place"]>;
@@ -261,6 +265,7 @@ export class AgentRunner {
     this.feature = deps.feature;
     this.onTrace = deps.onTrace;
     this.sleep = deps.sleep ?? realSleep;
+    this.now = deps.now ?? Date.now;
     this.editorKit = deps.editorKit ?? (() => null);
     this.place =
       deps.place ??
@@ -292,7 +297,7 @@ export class AgentRunner {
     const once = () => this.checking.run(() => checks.run(repo, declared, signal, report), signal);
     if (holder === null) return once();
     return this.conductor.checking(holder, async () => {
-      const since = Date.now();
+      const since = this.now();
       const results = await once();
       if (!results.some((c) => c.ok === false)) return results;
       const others = this.conductor.busy(holder, since, repo);
@@ -387,7 +392,7 @@ export class AgentRunner {
   private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<void> {
     const rl = this.limit;
     if (rl?.status === "rejected" && rl.resets_at) {
-      const wait = rl.resets_at - Date.now() / 1000;
+      const wait = rl.resets_at - this.now() / 1000;
       if (wait > 0) {
         await this.notify(
           feature_id,
@@ -408,12 +413,15 @@ export class AgentRunner {
     return [f.request, ...said].join("\n");
   }
 
-  /** `extra`: what only this run has (a browser's tools, the undo's `beforeWrite`). */
+  /** `extra`: what only this run has (a browser's tools, the undo's `before_write`). */
   private build(
     role: Role,
     feature_id: string,
     task_id: string | null,
-    extra: Pick<AgentOptions, "functions" | "beforeWrite"> & { own: boolean },
+    extra: Pick<AgentOptions, "functions"> & {
+      before_write?: RunHooks["before_write"];
+      own: boolean;
+    },
   ): Agent<FlowOutput> {
     const [name, prompt] = this.roster.persona(role);
     // In a checkout of the feature's own an editor's tools would write the repo it has open instead.
@@ -440,7 +448,7 @@ export class AgentRunner {
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],
-      beforeWrite: extra.beforeWrite,
+      hooks: { before_write: extra.before_write },
     });
   }
 
@@ -467,7 +475,7 @@ export class AgentRunner {
   ): Promise<Ran> {
     const { role, task_id } = action;
     const { task, kept, own } = brief;
-    const start = Date.now() / 1000;
+    const start = this.now() / 1000;
     const stage = this.stage(role, task.cwd);
     if (stage !== null && this.shots !== null) {
       const app = { feature_id, role, task_id, stage, shots: this.shots, own };
@@ -489,7 +497,7 @@ export class AgentRunner {
             return refused;
           }
         : null;
-    const a = this.build(role, feature_id, task_id, { beforeWrite: keep, own });
+    const a = this.build(role, feature_id, task_id, { before_write: keep, own });
     return { ...(await a.run(task, trace, signal)), shots: null, agent: a, start };
   }
 
@@ -726,7 +734,7 @@ export class AgentRunner {
     }
     return {
       start: ran.start,
-      at: Date.now() / 1000,
+      at: this.now() / 1000,
       resumed,
       usage: ran.usage,
       model: task.model,

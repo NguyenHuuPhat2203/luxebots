@@ -13,21 +13,22 @@ import type { SlipMsg } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/service.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
 import { type Json, ValueError } from "../std/compat.ts";
+import { answerOf, SLIP, type Verb } from "./lines.ts";
 import type { Project } from "./project.ts";
 
 /** What the funnel needs of a project to answer. */
-export type Answering = Pick<Project, "orch" | "lobby">;
+export type Answering = Pick<Project, "orch" | "lobby" | "changes" | "approvals">;
 
 /** One answer: `reason` = what to change (a Reject) or why a tool call is denied; `output` = the spec or plan as the human edited it. */
 export interface SlipAnswer {
   approved: boolean;
   reason?: string;
-  output?: Json | null;
+  output?: Json;
   /** a tool call: only this one (default), or every one of that tool in the chat */
   scope?: "once" | "chat";
-  /** the chat the answer was typed in (null: the web card) and the tools its editor lends */
-  chat?: string | null;
-  kit?: Toolkit | null;
+  /** the chat the answer was typed in (none: the web card) and the tools its editor lends */
+  chat?: string;
+  kit?: Toolkit;
 }
 
 /** What the answer did (`note`), or why it did not: 400 = the answer itself is wrong, 409 = nothing waits there. */
@@ -54,7 +55,7 @@ const nothing = (channel: string, key: string): AnswerResult => ({
  * Every slip waiting in the project: the lobby's (a change, a tool call) and, while the flow
  * is on, each gate a feature waits at, as it was last put to a human.
  */
-export function listSlips(p: Pick<Project, "orch" | "lobby" | "log">): SlipMsg[] {
+export function listSlips(p: Pick<Project, "orch" | "changes" | "approvals" | "log">): SlipMsg[] {
   const out: SlipMsg[] = [];
   if (p.orch.flowsOn) {
     for (const fid of p.orch.featureIds()) {
@@ -64,7 +65,30 @@ export function listSlips(p: Pick<Project, "orch" | "lobby" | "log">): SlipMsg[]
       }
     }
   }
-  return [...out, ...p.lobby.slips()];
+  return [...out, ...lobbySlips(p)];
+}
+
+/** The slips waiting in the lobby's chats: the developer's changes and the tool calls it waits to make. */
+export function lobbySlips(p: Pick<Project, "changes" | "approvals">): SlipMsg[] {
+  return [...p.changes.slips(), ...p.approvals.slips()];
+}
+
+/** What `key` names in `chat`: the change it has up, a tool call (`tool:`), or null when no slip is up. */
+export function kindOf(
+  p: Pick<Project, "changes">,
+  chat: string,
+  key: string,
+): "change" | "tool" | null {
+  if (key.startsWith("tool:")) return "tool";
+  return p.changes.asking(chat) === key ? "change" : null;
+}
+
+/** The keys of the slips `chat` has up, by kind: what `/approve` with no id picks from. */
+export function asking(
+  p: Pick<Project, "changes" | "approvals">,
+  chat: string,
+): { tool: string | null; change: string | null } {
+  return { tool: p.approvals.asking(chat), change: p.changes.asking(chat) };
 }
 
 /** The chat a message or slip of `channel` belongs to: the channel itself when it is a chat, the chat a feature answers to otherwise (the feature's own id when it answers to none). */
@@ -74,7 +98,7 @@ export function chatOf(p: Pick<Project, "links">, channel: string): string {
 
 /** The slips waiting in `chat`: those of the chat itself and those of the features that answer to it. */
 export function chatSlips(
-  p: Pick<Project, "orch" | "lobby" | "log" | "links">,
+  p: Pick<Project, "orch" | "changes" | "approvals" | "log" | "links">,
   chat: string,
 ): SlipMsg[] {
   return listSlips(p).filter((ask) => chatOf(p, ask.channel) === chat);
@@ -90,7 +114,7 @@ export async function answer(
   key: string,
   reply: SlipAnswer,
 ): Promise<AnswerResult> {
-  const { approved, reason = "", output = null, scope = "once", chat = null, kit = null } = reply;
+  const { approved, reason = "", output, scope = "once", chat, kit } = reply;
   const at = gateOfKey(key);
   if (at === null) {
     const note = p.lobby.answerSlip(channel, key, { approved, reason, scope, kit });
@@ -103,7 +127,7 @@ export async function answer(
     if (e instanceof ValueError) return nothing(channel, key);
     throw e;
   }
-  if (output !== null) {
+  if (output !== undefined) {
     const refused = refusal(gate, output);
     if (refused !== null) return { error: refused, status: 400 };
   }
@@ -112,10 +136,22 @@ export async function answer(
     reason,
     at: [gate, at[1]],
     chat,
-    editor: kit !== null,
+    editor: kit !== undefined,
     output,
   });
   return note === null ? nothing(channel, key) : { note };
+}
+
+/** Answers `ask` with `verb` through the funnel from `chat` (`reason`: what to change), and tells the chat what came of it. */
+export async function decide(
+  p: Answering & Pick<Project, "channels">,
+  chat: string,
+  ask: SlipMsg,
+  verb: Verb,
+  reason = "",
+): Promise<void> {
+  const done = await answer(p, ask.channel, ask.key, { ...answerOf(verb), reason, chat });
+  await p.channels.notify(chat, outcomeText(ask, done));
 }
 
 /**
@@ -124,7 +160,7 @@ export async function answer(
  * the flow switch says.
  */
 export function outcomeText(ask: SlipMsg, done: AnswerResult): string {
-  const gate = ask.kind === "gate";
+  const gate = SLIP[ask.kind].named;
   if ("note" in done) return gate ? `feature ${ask.channel} ${done.note}` : done.note;
   if (done.status === 409 && !gate) return "that slip is not waiting any more";
   if (done.error === FLOWS_OFF) return done.error;

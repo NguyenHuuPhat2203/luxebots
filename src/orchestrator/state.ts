@@ -30,7 +30,7 @@ import {
   Verify,
 } from "../core/domain.ts";
 import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
-import type { FeaturePR, GitProvider } from "../core/wire.ts";
+import type { FeaturePR, GitProvider, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_host.ts";
 import { errorText, fixed, type Json, ValueError } from "../std/compat.ts";
 import {
@@ -244,8 +244,52 @@ export class Notify {
   }
 }
 
+/** The feature is finished: its kept undo files are no longer needed. */
+export class DropUndo {
+  readonly kind = "drop_undo";
+}
+
+/** The feature's record is written into its repo (a git feature's goes in with its pull request instead). */
+export class WriteRecord {
+  readonly kind = "write_record";
+}
+
+/** The feature's pull request is settled: its worktree and branch go. */
+export class DropWorktree {
+  readonly kind = "drop_worktree";
+}
+
+/** A branch that already has a request to merge was pushed again: the repo bot says so there. */
+export class Repushed {
+  readonly kind = "repushed";
+}
+
+/** Whether an action waits while the flow is off (`/settings flows off`): work does, bookkeeping does not. */
+export const FROZEN_WHILE_OFF: Readonly<Record<Action["kind"], boolean>> = {
+  run_agent: true,
+  ask_human: true,
+  staging: true,
+  ship_pr: true,
+  deploy: true,
+  notify: false,
+  drop_undo: false,
+  write_record: false,
+  drop_worktree: false,
+  repushed: false,
+};
+
 /** What the service does next: switch on `kind`. */
-export type Action = RunAgent | AskHuman | BringUpStaging | ShipPR | Deploy | Notify;
+export type Action =
+  | RunAgent
+  | AskHuman
+  | BringUpStaging
+  | ShipPR
+  | Deploy
+  | Notify
+  | DropUndo
+  | WriteRecord
+  | DropWorktree
+  | Repushed;
 
 export interface Limits {
   readonly max_fix_rounds: number;
@@ -555,6 +599,13 @@ export function waitingGate(f: Feature): [Gate, string | null] | null {
   return waitingGates(f)[0] ?? null;
 }
 
+/** Where a plan task stands: `gate` is its change waiting at the change gate. */
+export function taskStatus(f: Feature, task_id: string): TaskSummary["status"] {
+  if (f.done_tasks.has(task_id)) return "done";
+  if (f.changes.has(task_id)) return "gate";
+  return f.dispatched.has(task_id) ? "running" : "pending";
+}
+
 type Handler = (f: Feature, e: Event, limits: Limits) => Action[];
 
 export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
@@ -628,6 +679,10 @@ export function inFlight(
           break;
         case "ask_human":
         case "notify":
+        case "drop_undo":
+        case "write_record":
+        case "drop_worktree":
+        case "repushed":
           break;
         default: {
           const unreachable: never = a;
@@ -1053,6 +1108,7 @@ function onDoneApproved(f: Feature): Action[] {
 
 function onPrOpened(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.PR_OPENED);
+  const reopened = f.pr !== null;
   f.state = State.WAITING_MERGE;
   f.halted = "";
   f.pr = {
@@ -1068,7 +1124,8 @@ function onPrOpened(f: Feature, e: Event): Action[] {
     merge_commit: null,
   };
   const label = prLabel(p.provider, p.number);
-  return [new Notify(`Opened ${label} (${p.url}) — waiting for merge into ${p.base}`)];
+  const said = new Notify(`Opened ${label} (${p.url}) — waiting for merge into ${p.base}`);
+  return reopened ? [said, new Repushed()] : [said];
 }
 
 /**
@@ -1112,7 +1169,11 @@ function onPrMerged(f: Feature, e: Event): Action[] {
   f.state = State.DEPLOYING;
   const label = f.pr ? prLabel(f.pr.provider, f.pr.number) : "PR";
   const who = p.merged_by ? ` by ${p.merged_by}` : "";
-  return [new Notify(`${label} merged${who} — proceeding to deploy`), new Deploy()];
+  return [
+    new Notify(`${label} merged${who} — proceeding to deploy`),
+    new Deploy(),
+    new DropWorktree(),
+  ];
 }
 
 function onPrClosed(f: Feature, e: Event): Action[] {
@@ -1122,18 +1183,22 @@ function onPrClosed(f: Feature, e: Event): Action[] {
   }
   f.state = State.DECLINED;
   f.halted = p.reason || "MR/PR closed without merging";
-  return [new Notify(`DECLINED: ${f.halted}`)];
+  return [new Notify(`DECLINED: ${f.halted}`), new DropWorktree()];
 }
 
 function onDeployed(f: Feature): Action[] {
   f.state = State.DEPLOYED;
-  return [new Notify(`${f.id} is done: approved at the done gate (the deploy itself is yours)`)];
+  const said = new Notify(
+    `${f.id} is done: approved at the done gate (the deploy itself is yours)`,
+  );
+  // Git features already wrote and committed their record into the worktree during ShipPR.
+  return f.git === null ? [said, new DropUndo(), new WriteRecord()] : [said, new DropUndo()];
 }
 
 function onDoneRejected(f: Feature, e: Event): Action[] {
   f.state = State.DECLINED;
   f.halted = payloadOf(e, EventKind.REJECTED).reason || "no reason given";
-  return [new Notify(`DECLINED at the done gate: ${f.halted}`)];
+  return [new Notify(`DECLINED at the done gate: ${f.halted}`), new DropWorktree()];
 }
 
 const HANDLERS = new Map<string, Handler>([

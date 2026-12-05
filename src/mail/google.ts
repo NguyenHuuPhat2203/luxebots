@@ -6,7 +6,7 @@
  */
 import type { Secrets } from "../core/secrets.ts";
 import type { Json } from "../std/compat.ts";
-import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
+import { bearerGet, idClaims, OAuth, type OAuthOptions, type TokenReply } from "./oauth.ts";
 
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const CALENDAR_URL = "https://www.googleapis.com/calendar/v3";
@@ -56,14 +56,8 @@ export class GoogleAuth extends OAuth {
   protected readonly tokenUrl = "https://oauth2.googleapis.com/token";
   protected readonly clientId: string;
 
-  constructor(
-    secrets: Secrets,
-    clientId: string,
-    http?: typeof fetch,
-    open?: (url: string) => Promise<void>,
-    waitMs?: number,
-  ) {
-    super(secrets, "gmail.oauth", http, open, waitMs);
+  constructor(secrets: Secrets, clientId: string, opts?: OAuthOptions) {
+    super(secrets, "gmail.oauth", opts);
     this.clientId = clientId;
   }
 

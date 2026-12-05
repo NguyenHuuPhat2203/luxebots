@@ -2,11 +2,18 @@
  * Small helpers the other modules share, in four groups: Python-shaped errors and formats
  * (`ValueError`, `OSError`, `pyRepr`, `pyInt`, `pyG`, `fixed`, `pyDumps`, `splitLines`,
  * `byCodePoint`), dates (`isoDate`, `isoSeconds`, `unixNow`...), files and PATH lookups (`isFile`, `which`,
- * `resolveReal`, `relativeTo`, `readJson`, `readText`, `sha256Hex`, `comparePaths`), and chat
+ * `resolveReal`, `relativeTo`, `readJson`, `writeJson`, `readText`, `sha256Hex`, `comparePaths`), and chat
  * text (`pieces`, `reason`). Nothing here does I/O at import time.
  */
-import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 export class ValueError extends Error {
@@ -287,6 +294,20 @@ export function readJson<T>(file: string, fallback: T): T {
   } catch (e) {
     throw new ValueError(`${file}: ${errorText(e)}`);
   }
+}
+
+/**
+ * `data` as JSON in `file`: written beside it, then moved over it, so a reader never finds half
+ * a file. `mode` is for a file that holds a secret.
+ */
+export function writeJson(file: string, data: unknown, options: { mode?: number } = {}): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, {
+    encoding: "utf-8",
+    mode: options.mode,
+  });
+  renameSync(tmp, file);
 }
 
 /** `Path.read_text`: universal newlines, so a CRLF file (Windows checkout) reads as LF. */

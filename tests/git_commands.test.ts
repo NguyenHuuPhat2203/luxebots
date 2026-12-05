@@ -8,7 +8,7 @@ import { newBrainResult } from "../src/core/domain.ts";
 import { TOKEN_PREFIXES } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { Users } from "../src/core/users.ts";
-import type { FeatureSummary, GitStatus } from "../src/core/wire.ts";
+import type { AreaReply, FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { secretRefusal } from "../src/ui/commands/table.ts";
 import { companyApp, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
@@ -163,9 +163,8 @@ async function personalApi() {
   mkdirSync(repo, { recursive: true });
   gitSync(repo, ["init", "-b", "main"]);
   gitSync(repo, ["remote", "add", "origin", "https://gitlab.com/acme/web.git"]);
-  const git = new GitConfig(path.join(dir, "git.json"), {
-    hosts: new FakeGitHost("gitlab", { user: "alice" }).hosts(),
-  });
+  const fake = new FakeGitHost("gitlab", { user: "alice" });
+  const git = new GitConfig(path.join(dir, "git.json"), { hosts: fake.hosts() });
   const { app } = personalApp(dir, new FakeBrain(), { repo, git });
   const srv = await startServer(app);
   const post = (command: string) =>
@@ -174,7 +173,7 @@ async function personalApi() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ command }),
     });
-  return { srv, post };
+  return { srv, post, fake };
 }
 
 test("test_the_git_api_connects_a_host_and_answers_with_its_status_and_no_token", async () => {
@@ -187,6 +186,35 @@ test("test_the_git_api_connects_a_host_and_answers_with_its_status_and_no_token"
     assert.ok(!JSON.stringify(body).includes(API_TOKEN));
     assert.equal(body.status.hosts[0].connected, true);
     assert.equal(body.status.remote?.project_path, "acme/web");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("test_the_git_api_answers_not_ok_when_a_connected_host_refuses_a_new_token", async () => {
+  const { srv, post, fake } = await personalApi();
+  try {
+    await post(`/git gitlab ${API_TOKEN}`);
+    fake.failNext(new GitHostError("GitLab HTTP 401", 401));
+    const body = (await (await post("/git gitlab glpat-refused-000")).json()) as {
+      ok: boolean;
+      status: GitStatus;
+    };
+    assert.equal(body.ok, false);
+    assert.equal(body.status.hosts[0].connected, true); // still the old token: status alone cannot tell
+  } finally {
+    await srv.close();
+  }
+});
+
+test("test_the_git_api_answers_not_ok_to_a_usage_reply", async () => {
+  const { srv, post } = await personalApi();
+  try {
+    const body = (await (await post("/git gitlab")).json()) as AreaReply;
+    assert.equal(body.ok, false);
+    assert.equal(body.reply, "usage: /git gitlab <token> [url]");
+    const said = (await (await post("/git on")).json()) as AreaReply;
+    assert.equal(said.ok, true);
   } finally {
     await srv.close();
   }

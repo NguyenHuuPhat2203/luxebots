@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { newRoute } from "../src/agents/agents.ts";
+import { newRoute } from "../src/agents/lobby_agents.ts";
 import { IT, Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { classify, Lobby } from "../src/chat/lobby.ts";
+import { Approvals } from "../src/chat/approvals.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
+import { classify } from "../src/chat/lobby.ts";
+import { Steering } from "../src/chat/steering.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -15,35 +18,35 @@ import {
 } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { DESK } from "../src/mail/inbox.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Event } from "../src/std/aio.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 
 const route = (department: string, flow = "none") =>
   newRoute({ department, flow, model: "sonnet", effort: "low" });
 
 test("test_classify_says_where_a_message_goes_without_a_brain", () => {
-  assert.equal(classify(route(IT), null, false, false, true), "developer");
-  assert.equal(classify(route(IT, "start"), null, false, false, true), "start");
-  assert.equal(classify(route(IT, "decide"), null, false, false, true), "decide");
-  assert.equal(classify(route("legal"), null, false, false, true), "department");
+  const on = { readonly: false, remote: false, flows: true };
+  assert.equal(classify(route(IT), null, on), "developer");
+  assert.equal(classify(route(IT, "start"), null, on), "start");
+  assert.equal(classify(route(IT, "decide"), null, on), "decide");
+  assert.equal(classify(route("legal"), null, on), "department");
   const desk = "the inbox's agent"; // classify only passes it on: no mailbox is needed
-  assert.deepEqual(classify(route(DESK), desk, false, false, true), { desk });
-  assert.equal(classify(route(DESK), null, false, false, true), "department"); // no inbox chosen
+  assert.deepEqual(classify(route(DESK), desk, on), { desk });
+  assert.equal(classify(route(DESK), null, on), "department"); // no inbox chosen
   // a flow named by a custom department is ignored; only a decision survives it
-  assert.equal(classify(route("legal", "start"), null, false, false, true), "department");
-  assert.equal(classify(route("legal", "decide"), null, false, false, true), "decide");
+  assert.equal(classify(route("legal", "start"), null, on), "department");
+  assert.equal(classify(route("legal", "decide"), null, on), "decide");
 });
 
 test("test_a_guest_in_a_discord_server_starts_no_feature", async () => {
   const routed = newBrainResult({ session_id: "s-r", text: "", structured: route(IT, "start") });
   const brain = new FakeBrain(routed);
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
+  const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
   await lobby.say("u2: build a login page", { chat: "discord:2", seat: "guest" }).promise;
   assert.deepEqual(human.notices, [
     ["discord:2", "read-only here: a feature or a gate's answer is for the owner of this bot"],
@@ -52,17 +55,20 @@ test("test_a_guest_in_a_discord_server_starts_no_feature", async () => {
 });
 
 test("test_classify_sends_start_and_decide_to_the_developer_while_the_flow_is_off", () => {
-  assert.equal(classify(route(IT, "start"), null, false, false, false), "developer");
-  assert.equal(classify(route(IT, "decide"), null, false, false, false), "developer");
-  assert.equal(classify(route("legal", "decide"), null, false, false, false), "department");
-  assert.equal(classify(route(IT, "start"), null, true, true, false), "developer"); // not even ask-only
+  const off = { readonly: false, remote: false, flows: false };
+  assert.equal(classify(route(IT, "start"), null, off), "developer");
+  assert.equal(classify(route(IT, "decide"), null, off), "developer");
+  assert.equal(classify(route("legal", "decide"), null, off), "department");
+  const askOff = { readonly: true, remote: true, flows: false };
+  assert.equal(classify(route(IT, "start"), null, askOff), "developer"); // not even ask-only
 });
 
 test("test_classify_keeps_ask_mode_from_starting_or_deciding", () => {
-  assert.equal(classify(route(IT, "start"), null, true, true, true), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, true, false, true), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, true, true, true), "decide"); // a company server's feature keeps its own chat's tools
-  assert.equal(classify(route(IT), null, true, false, true), "developer"); // a question is still answered
+  const ask = (remote: boolean) => ({ readonly: true, remote, flows: true });
+  assert.equal(classify(route(IT, "start"), null, ask(true)), "ask_only");
+  assert.equal(classify(route(IT, "decide"), null, ask(false)), "ask_only");
+  assert.equal(classify(route(IT, "decide"), null, ask(true)), "decide"); // a company server's feature keeps its own chat's tools
+  assert.equal(classify(route(IT), null, ask(false)), "developer"); // a question is still answered
 });
 
 test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", async () => {
@@ -81,7 +87,7 @@ test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", asy
       },
     }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const broken = {
@@ -93,7 +99,7 @@ test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", asy
   const roster = new Roster();
   roster.department = () => broken as never;
   roster.departments = () => new Map([["legal", "law"]]);
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     roster,
   });
@@ -134,11 +140,13 @@ class Developer extends FakeBrain {
 
 /** A lobby working in `repo` over `brain`. */
 function lobbyIn(repo: string, brain: Developer, deps = lobbyDeps()) {
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, { ...deps, cwd: repo });
-  return { lobby, human, orch };
+  const approvals = new Approvals(human);
+  const steering = new Steering(human, approvals);
+  const lobby = newLobby(orch, brain, sessions, human, { ...deps, cwd: repo, steering, approvals });
+  return { lobby, human, orch, steering };
 }
 
 const declared = (repo: string, toml: string) => {
@@ -151,9 +159,9 @@ test("test_a_developer_that_cannot_start_stops_listening_to_its_chat", async () 
   deps.settings.cacheTtl = () => {
     throw new Error("no ttl");
   };
-  const { lobby } = lobbyIn(tmpDir(), new Developer(), deps);
+  const { lobby, steering } = lobbyIn(tmpDir(), new Developer(), deps);
   await assert.rejects(lobby.say("fix it", { chat: "web:1" }).promise, /no ttl/);
-  assert.equal(lobby.tell("web:1", "anyone there?"), false); // said, not queued for nobody
+  assert.equal(steering.tell("web:1", "anyone there?"), false); // said, not queued for nobody
 });
 
 test("test_a_broken_checks_file_runs_nothing_and_the_chat_is_told_why", async () => {
@@ -235,10 +243,10 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
   }
 
   const brain = new Hanging();
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, lobbyDeps());
+  const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
 
   const first = lobby.say("hang", { chat: "web:1" });
   await brain.began.wait();

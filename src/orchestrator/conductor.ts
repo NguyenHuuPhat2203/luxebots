@@ -94,11 +94,13 @@ export class Conductor {
   private moved = new Event();
   private readonly off: boolean;
   private readonly quietMs: number;
+  private readonly now: () => number;
 
-  /** `off`: a company server, where the repos are on its users' machines and nothing is held. */
-  constructor(opts: { off?: boolean; quietMs?: number } = {}) {
+  /** `off`: a company server, where the repos are on its users' machines and nothing is held. `now`: the clock (ms). */
+  constructor(opts: { off?: boolean; quietMs?: number; now?: () => number } = {}) {
     this.off = opts.off ?? false;
     this.quietMs = opts.quietMs ?? QUIET_MS;
+    this.now = opts.now ?? Date.now;
   }
 
   /** Where the chats' holds come from: their open changes (`Changes.held`). */
@@ -155,7 +157,7 @@ export class Conductor {
         }
       }
     }
-    this.lastWrite.set(h.key, Date.now());
+    this.lastWrite.set(h.key, this.now());
     this.labels.set(h.key, h.label);
     this.trees.set(h.key, keyOf(".", cwd)); // what it wrote is in this tree
     this.tasks.get(h.key)?.files.set(key, rel);
@@ -272,7 +274,7 @@ export class Conductor {
     this.labels.set(h.key, h.label);
     this.trees.set(h.key, keyOf(".", cwd));
     const n = this.runs.get(h.key) ?? 0;
-    if (n === 0) this.began.set(h.key, Date.now());
+    if (n === 0) this.began.set(h.key, this.now());
     this.runs.set(h.key, n + 1);
     try {
       return await fn();
@@ -304,7 +306,7 @@ export class Conductor {
 
   /** A shell command of `h` ran: it may have written files no file tool announced. */
   wrote(h: Holder): void {
-    if (!this.off) this.lastWrite.set(h.key, Date.now());
+    if (!this.off) this.lastWrite.set(h.key, this.now());
   }
 
   /** `key` is writing and wrote a file in this run: the repo may hold its work half done. */
@@ -332,12 +334,12 @@ export class Conductor {
   /** Resolves once no job but `me` has work half done in the tree `cwd`, or after `quietMs` all the same. */
   async quiet(me: Holder, cwd: string, signal?: AbortSignal): Promise<void> {
     const root = keyOf(".", cwd);
-    const until = Date.now() + this.quietMs;
+    const until = this.now() + this.quietMs;
     for (;;) {
       const moved = this.moved;
       const half = (k: string) => k !== me.key && this.within(k, root) && this.dirty(k);
       if (![...this.runs.keys()].some(half)) return;
-      const left = until - Date.now();
+      const left = until - this.now();
       if (left <= 0) return;
       try {
         await timeout(moved.wait(signal), left);

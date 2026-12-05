@@ -6,10 +6,7 @@
  * `mcp.env:<name>` (a JSON object of strings), and never reaches the file, `status` or an error.
  * The file is read at each use, so a change applies to the next run with no restart.
  */
-import { randomBytes } from "node:crypto";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { readJson, ValueError } from "../std/compat.ts";
+import { readJson, ValueError, writeJson } from "../std/compat.ts";
 import type { McpAccess } from "./domain.ts";
 import { redactTokens } from "./flow.ts";
 import type { Secrets } from "./secrets.ts";
@@ -160,13 +157,7 @@ export class McpConfig {
         { ...s.where, on: s.on, roles: s.roles, reads: s.reads },
       ]),
     );
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ servers: body }, null, 2)}\n`, {
-      encoding: "utf-8",
-      mode: 0o600,
-    });
-    renameSync(tmp, this.file);
+    writeJson(this.file, { servers: body }, { mode: 0o600 });
   }
 
   /** What the owner has added, and how many more may be; no secret. */
@@ -182,7 +173,7 @@ export class McpConfig {
         roles: s.roles === "all" ? "all" : [...s.roles],
         reads: s.reads,
         secret,
-        secret_set: this.secrets.get(secret) !== null,
+        secret_set: this.secrets.has(secret),
       };
     });
     return { servers, limit: MAX_SERVERS };

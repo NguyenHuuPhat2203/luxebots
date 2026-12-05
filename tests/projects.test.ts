@@ -8,11 +8,10 @@ import { newBrainResult } from "../src/core/domain.ts";
 import { projectDir, userProjectDir } from "../src/core/home.ts";
 import { chatSource } from "../src/core/uilog.ts";
 import { LOCAL, type User, Users } from "../src/core/users.ts";
-import { REPO_HEADER } from "../src/core/wire.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { resolveReal } from "../src/std/compat.ts";
-import { BadRequest, Req } from "../src/ui/http.ts";
+import { BadRequest, REPO_HEADER, Req } from "../src/ui/http.ts";
 import { companyApp, personalApp, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {

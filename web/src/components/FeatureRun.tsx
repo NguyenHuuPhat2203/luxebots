@@ -2,6 +2,7 @@ import { memo, useState } from "react";
 import { fmtDur, target } from "../blocks.ts";
 import { Body, dash, Frame, lead, useClock, useRel } from "../blocks/Frame.tsx";
 import { AgentName, Nested } from "../blocks/task.tsx";
+import { money } from "../fmt.ts";
 import { latestTool, type Run, resultInput } from "../feed.ts";
 
 /** One agent run on a feature channel, drawn as one subagent row in a card: `role fid` with the state's dot, the tool it
@@ -31,7 +32,7 @@ function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
     at &&
     (target(at.tool ?? "", (at.input ?? {}) as Record<string, unknown>) || at.text.split("\n")[0]);
   const meta = [`${tools} ${tools === 1 ? "tool" : "tools"}`];
-  if (info.cost_usd != null) meta.push(`$${info.cost_usd.toFixed(2)}`);
+  if (info.cost_usd != null) meta.push(money(info.cost_usd, 2));
   if (ms !== undefined) meta.push(fmtDur(ms));
   return (
     <div className="blk-wrap" data-row={run.at}>

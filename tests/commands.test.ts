@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { CREW } from "../src/agents/agents.ts";
+import { CREW } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { CODER_ROLES, EFFORTS, newBrainResult, Role } from "../src/core/domain.ts";
 import { memoryDir } from "../src/core/home.ts";
@@ -12,11 +12,11 @@ import { Inbox } from "../src/mail/inbox.ts";
 import type { OAuth } from "../src/mail/oauth.ts";
 import { Memory } from "../src/memory/index.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { Hub } from "../src/ui/chat_apps/chat_bridge.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
 import type { BotApi } from "../src/ui/chat_apps/telegram_chat.ts";
 import { appCommands } from "../src/ui/commands/apps.ts";
 import { authCommands } from "../src/ui/commands/auth.ts";
-import { inboxCommands, routineCommands } from "../src/ui/commands/inbox.ts";
+import { inboxCommand, inboxCommands, routineCommands } from "../src/ui/commands/inbox.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { memoryCommands } from "../src/ui/commands/memory.ts";
 import type { AppCommand, Part } from "../src/ui/commands/part.ts";
@@ -134,7 +134,7 @@ test("test_a_key_or_slack_url_typed_in_a_chat_app_is_refused_and_never_kept", as
     changed: () => {},
   };
   const bot = new FakeBot();
-  const tg = new TelegramProbe(home, hub, () => bot);
+  const tg = new TelegramProbe(home, hub, { bot: () => bot });
   const typed = ["my key sk-ant-SECRETKEY", `/inbox slack ${SLACK}`, `use ${SLACK} please`];
   for (const text of typed) {
     await tg.handle({ message: { chat: { id: ME, type: "private" }, from: { id: ME }, text } });
@@ -196,7 +196,7 @@ test("test_one_message_says_a_command_is_off_in_an_app_built_without_its_part", 
 test("test_the_inbox_states_facts_and_commands_add_where_to_fetch", async () => {
   const root = tmpDir();
   const make = () => new Inbox(root, new FakeBrain(), () => {});
-  const bare = await make().command("mock");
+  const bare = await inboxCommand(make(), "mock");
   assert.ok(!bare.includes("Settings") && !bare.includes("VS Code") && !bare.includes("Fetch now"));
 
   const web: string[] = [];
@@ -236,7 +236,7 @@ test("test_a_login_that_signed_in_says_where_to_fetch_and_one_that_did_not_does_
   const signIn = () =>
     ({ provider: "Google", login: async () => "me@gmail.com", retire() {} }) as unknown as OAuth;
   const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
-  await inbox.command("gmail client-id GOCSPX-x");
+  await inboxCommand(inbox, "gmail client-id GOCSPX-x");
   const said: string[] = [];
   const run = (line: string) => commands(said, inboxCommands(inbox, [])).run(line, WEB);
   await run("/inbox login gmail");

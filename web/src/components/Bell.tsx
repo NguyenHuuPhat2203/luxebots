@@ -12,6 +12,10 @@ import Icon from "./Icon.tsx";
 import { ago, useDismiss, useTablist } from "../shared.tsx";
 import type { Connections, FeatureSummary, SlipMsg } from "../../../src/core/wire.ts";
 import { FEEDS, type Tab as SheetTab } from "../types.ts";
+import { useStored } from "../useStored.ts";
+
+const isOn = (raw: string | null) => raw === "on";
+const onOff = (on: boolean) => (on ? "on" : "off");
 
 const TABS = [
   ["need", "Needs you"],
@@ -49,8 +53,8 @@ function Bell(p: {
   ready: boolean; // the first lists of features and slips have come back
 }) {
   const { notes } = p;
-  const [seen, setSeen] = useState(() => Number(localStorage.getItem("bell") ?? 0)); // `at` of the last note read
-  const [acked, setAcked] = useState(() => readAcked(localStorage.getItem("bell-ack"))); // stopped features opened once
+  const [seen, setSeen] = useStored("bell", (raw) => Number(raw ?? 0), String); // `at` of the last note read
+  const [acked, setAcked] = useStored("bell-ack", readAcked, JSON.stringify); // stopped features opened once
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<BellTab>("need");
   const box = useRef<HTMLDivElement>(null);
@@ -59,8 +63,7 @@ function Bell(p: {
 
   const read = useCallback(() => {
     setSeen(last);
-    localStorage.setItem("bell", String(last));
-  }, [last]);
+  }, [last, setSeen]);
   const looked = useRef(false); // the info tab was on screen while the list was open
   useEffect(() => {
     if (open && tab === "info") looked.current = true;
@@ -76,11 +79,7 @@ function Bell(p: {
   const go = (to: BellOpen) => {
     if (to.kind === "slip") return p.onSlip(to.id, to.chat);
     if (to.kind === "connections") return p.setSheet("connections");
-    if (to.ack) {
-      const next = ack(acked, to.ack);
-      setAcked(next);
-      localStorage.setItem("bell-ack", JSON.stringify(next));
-    }
+    if (to.ack) setAcked(ack(acked, to.ack));
     if (to.chat !== null) p.onChat(to.chat);
   };
   const rows = bellRows({
@@ -95,7 +94,7 @@ function Bell(p: {
   const tabId = (id: BellTab) => `${ids}-tab-${id}`;
 
   // Desktop alerts: off until the human turns them on (and the browser lets them); only raised when the page is not looked at.
-  const [stored, setStored] = useState(() => localStorage.getItem("alerts") === "on");
+  const [stored, setStored] = useStored("alerts", isOn, onOff);
   const [broke, setBroke] = useState(false); // a `new Notification` threw (Android Chrome): no alerts on this page
   const [, setPerm] = useState(0); // redraw when the permission changes
   const env: AlertEnv = {
@@ -127,17 +126,13 @@ function Bell(p: {
     }
   });
   const toggle = async () => {
-    if (on) {
-      localStorage.setItem("alerts", "off");
-      return setStored(false);
-    }
+    if (on) return setStored(false);
     const perm =
       Notification.permission === "default"
         ? await Notification.requestPermission()
         : Notification.permission;
     setPerm((n) => n + 1);
     if (perm !== "granted") return;
-    localStorage.setItem("alerts", "on");
     setStored(true);
   };
   const tabs = useTablist(TAB_IDS, tab, setTab, tabId);

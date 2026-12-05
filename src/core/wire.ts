@@ -1,7 +1,7 @@
 /**
  * What the server answers the web UI with: the shape of each JSON body, one place for both
  * sides (`web/src` imports these as types; the server's handlers and `status()` methods
- * return them). Types only, but for one constant (`REPO_HEADER`, at the end): no import.
+ * return them). Types only: no import.
  */
 
 /** Last RateLimitEvent from the Claude CLI (subscription quota), any agent. */
@@ -767,5 +767,9 @@ export interface GitStatus {
   hosts: GitHostStatus[];
 }
 
-/** The one value of this file: the header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
-export const REPO_HEADER = "x-luxebots-repo";
+/** `POST /api/<area>` (a Settings card's command): what the command said, whether it succeeded (`ok` false: a refusal it worded itself, such as a usage line), and the area's status afterwards. */
+export interface AreaReply<S = unknown> {
+  reply: string;
+  ok: boolean;
+  status: S;
+}

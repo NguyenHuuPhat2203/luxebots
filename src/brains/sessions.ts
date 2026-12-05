@@ -6,9 +6,7 @@
  *
  * Lets an agent resume its own conversation the next time it runs in the same channel.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { readJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/compat.ts";
 
 export abstract class SessionStore {
   abstract get(channel: string, who: string): string | null;
@@ -18,22 +16,25 @@ export abstract class SessionStore {
   /** Forget the session: `who` starts a fresh conversation next turn. */
   abstract clear(channel: string, who: string): void;
 
-  /** Every key the store holds (`key`). */
-  protected abstract keys(): string[];
+  /** Every session the store holds, by `key`. */
+  protected abstract entries(): ReadonlyMap<string, string>;
 
   /** Who has an open session on this channel. */
   open(channel: string): string[] {
-    const head = SessionStore.key(channel, "");
-    return this.keys()
-      .filter((k) => k.startsWith(head))
-      .map((k) => k.slice(head.length))
-      .filter((who) => this.get(channel, who));
+    return SessionStore.opened(this.entries(), channel);
   }
 
   clearAll(channel: string): string[] {
     const open = this.open(channel);
     for (const who of open) this.clear(channel, who);
     return open;
+  }
+
+  protected static opened(entries: ReadonlyMap<string, string>, channel: string): string[] {
+    const head = SessionStore.key(channel, "");
+    return [...entries]
+      .filter(([k, id]) => k.startsWith(head) && id)
+      .map(([k]) => k.slice(head.length));
   }
 
   protected static key(channel: string, who: string): string {
@@ -56,8 +57,8 @@ export class InMemorySessionStore extends SessionStore {
     this.data.delete(SessionStore.key(channel, who));
   }
 
-  protected keys(): string[] {
-    return [...this.data.keys()];
+  protected entries(): ReadonlyMap<string, string> {
+    return this.data;
   }
 }
 
@@ -106,13 +107,21 @@ export class JsonSessionStore extends SessionStore {
     this.save(data);
   }
 
-  protected keys(): string[] {
-    return [...this.load().keys()];
+  /** One read and one write, whatever the number of sessions. */
+  override clearAll(channel: string): string[] {
+    const data = this.load();
+    const open = SessionStore.opened(data, channel);
+    for (const who of open) data.delete(SessionStore.key(channel, who));
+    if (open.length > 0) this.save(data);
+    return open;
+  }
+
+  protected entries(): ReadonlyMap<string, string> {
+    return this.load();
   }
 
   private save(data: Map<string, string>): void {
-    mkdirSync(path.dirname(this.path), { recursive: true });
-    writeFileSync(this.path, JSON.stringify(Object.fromEntries(data), null, 2), "utf8");
+    writeJson(this.path, Object.fromEntries(data));
   }
 
   private load(): Map<string, string> {

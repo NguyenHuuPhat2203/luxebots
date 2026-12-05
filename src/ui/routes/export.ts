@@ -11,11 +11,6 @@ import type { Server } from "../projects.ts";
 async function knownToThisMachine(
   s: Pick<Server, "auth" | "secrets" | "git">,
 ): Promise<RedactContext> {
-  const secrets: Record<string, string> = {};
-  for (const { name, set } of s.secrets.list()) {
-    const value = set ? s.secrets.get(name) : null;
-    if (value !== null) secrets[name] = value;
-  }
   const identities = [
     process.env.USERNAME,
     process.env.USER,
@@ -28,7 +23,7 @@ async function knownToThisMachine(
     if (typeof field === "string") identities.push(field);
   }
   return {
-    secrets,
+    secrets: s.secrets.redactable(),
     identities: identities.filter((i): i is string => typeof i === "string"),
     host: hostname(),
   };

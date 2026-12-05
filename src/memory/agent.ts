@@ -20,7 +20,6 @@ import {
   MAX_ABOUT,
   MAX_TEXT,
   NOTHING,
-  now,
   type Outcome,
   oneLine,
   parts,
@@ -137,7 +136,7 @@ export class AgentMemory {
     const replaces = memo.replaces ?? [];
     const old = unique(replaces);
     for (const fact of old) this.facts.open(who, fact);
-    const at = now();
+    const at = this.store.now();
     const created = this.facts.add(
       {
         text,
@@ -240,7 +239,7 @@ export class AgentMemory {
         if (replacedBy !== null && !this.facts.has(replacedBy)) {
           throw new ValueError(`no fact #${replacedBy}`);
         }
-        return this.facts.close(who, fact, why.trim(), replacedBy, now());
+        return this.facts.close(who, fact, why.trim(), replacedBy, this.store.now());
       });
     } catch (e) {
       return failed(e, fact);

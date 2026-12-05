@@ -12,7 +12,6 @@ import {
   answerBody,
   applySlips,
   changeOf,
-  checkLine,
   checksNote,
   choices,
   fetchSlips,
@@ -279,9 +278,6 @@ test("test_a_calls_detail_shows_as_one_line_and_says_when_there_is_more", () => 
 });
 
 test("test_the_checks_of_a_change_read_in_words", () => {
-  assert.equal(checkLine({ name: "tests", ok: true }), "tests: passed");
-  assert.equal(checkLine({ name: "lint", ok: false }), "lint: failed");
-  assert.equal(checkLine({ name: "build", ok: null }), "build: not run");
   const d = changeOf(change("web:a", 1, { rounds: 2 }));
   assert.equal(d && checksNote(d), "Checks, round 2:");
   const none = changeOf(change("web:a", 1, { rounds: 0, checks: [] }));

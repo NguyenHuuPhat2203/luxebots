@@ -19,52 +19,43 @@
  * `/discord token` typed in its composer), never typed in Discord and refused on the VS Code path.
  */
 
-import type { Seat } from "../../chat/lobby.ts";
+import type { Seat } from "../../chat/seats.ts";
 import { asImageType, type Image } from "../../core/domain.ts";
 import { Secrets } from "../../core/secrets.ts";
 import {
   DIRECT_MESSAGES,
   Gateway,
+  type GatewayApi,
   GUILD_MESSAGES,
   LIMIT,
   MESSAGE_CONTENT,
   Rest,
+  type RestApi,
 } from "../../integrations/discord.ts";
 import { sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json } from "../../std/compat.ts";
+import { MAX_IMAGE_BYTES, MAX_IMAGES } from "../images.ts";
+import { rejectTarget } from "../lines.ts";
 import {
   ChatBridge,
   type Choice,
-  DIGITS,
-  GUEST_IMAGES,
-  GuestLimiter,
-  type Hub,
-  MAX_IMAGE_BYTES,
   OWNER_ANSWERS,
   RESTART,
   STALE,
   verbOf,
   WORK_ONLY,
 } from "./chat_bridge.ts";
+import { DIGITS } from "./chat_commands.ts";
+import { DiscordOut } from "./discord_out.ts";
+import { GuestLimiter } from "./guest_limiter.ts";
+import type { Hub } from "./hub.ts";
 
-const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Discord rate limits)
-
-/** What the bridge needs of the REST client (tests pass a fake). */
-export interface RestApi {
-  call(
-    method: string,
-    path: string,
-    body?: unknown,
-    signal?: AbortSignal,
-  ): Promise<Json | undefined>;
-  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
-}
-
-/** What the bridge needs of the Gateway (tests pass a fake that feeds events). */
-export interface GatewayApi {
-  readonly error: string;
-  run(signal: AbortSignal): Promise<void>;
-}
+/** What an interaction is answered with (`callback` types), and the flag that shows the answer to its user alone. */
+const REPLY = { message: 4, defer: 6, update: 7, modal: 9 } as const;
+type Reply = (typeof REPLY)[keyof typeof REPLY];
+const EPHEMERAL = 64;
+/** The interaction types Discord sends: a button press, a modal's submit. */
+const INTERACTION = { component: 3, modalSubmit: 5 } as const;
 
 interface Parts {
   rest?: (token: string) => RestApi;
@@ -107,15 +98,6 @@ type Interaction = {
   };
 };
 
-/** The message a running turn is shown in: its text as last sent, and when. */
-interface Live {
-  id: string;
-  text: string;
-  at: number;
-}
-
-const STOP = [{ type: 1, components: [{ type: 2, style: 2, label: "Stop", custom_id: "stop" }] }];
-const NO_MENTION = { parse: [] };
 const INTENTS = DIRECT_MESSAGES | GUILD_MESSAGES | MESSAGE_CONTENT;
 // View Channel, Send Messages, Read Message History, Create Public Threads, Send Messages in Threads
 const PERMISSIONS = (1n << 10n) | (1n << 11n) | (1n << 16n) | (1n << 35n) | (1n << 38n);
@@ -153,7 +135,7 @@ export class DiscordChat extends ChatBridge<string> {
   private readonly makeRest: (token: string) => RestApi;
   private readonly makeGateway: NonNullable<Parts["gateway"]>;
   private token: string;
-  private readonly lives = new Map<string, Live>();
+  private readonly sender: DiscordOut;
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly places = new Map<string, Place>(); // a server channel, as far as the bot knows it
   private readonly guests = new GuestLimiter();
@@ -165,6 +147,12 @@ export class DiscordChat extends ChatBridge<string> {
     this.makeRest = parts.rest ?? ((t) => new Rest(t));
     this.makeGateway = parts.gateway ?? ((t, on, intents) => new Gateway(t, intents, on));
     this.clock = parts.clock ?? (() => performance.now());
+    this.sender = new DiscordOut({
+      prefix: this.prefix,
+      api: () => this.api(),
+      clock: () => this.clock(),
+      fail: (kind, said) => this.fail(kind, said),
+    });
     this.token = this.start();
     this.rest = this.token ? this.makeRest(this.token) : null;
   }
@@ -252,7 +240,7 @@ export class DiscordChat extends ChatBridge<string> {
       await this.message(d, to.at, to.seat);
     } catch (e) {
       await this.failed(e, async () => {
-        await this.post(to.at, `failed: ${errorText(e)}`);
+        await this.sender.post(to.at, `failed: ${errorText(e)}`);
       });
     }
   }
@@ -277,7 +265,7 @@ export class DiscordChat extends ChatBridge<string> {
       if (!(called || here.ours)) return null;
       const work = this.file.channels.includes(here.parent);
       if (work && !this.allowed(String(m.author?.id ?? ""))) {
-        if (called) await this.post(channel, WORK_ONLY);
+        if (called) await this.sender.post(channel, WORK_ONLY);
         return null;
       }
       const at = here.ours ? channel : await this.thread(m, channel, here.parent);
@@ -353,7 +341,7 @@ export class DiscordChat extends ChatBridge<string> {
         this.running(c),
       );
       if (said !== null) {
-        if (said) await this.post(channel, said);
+        if (said) await this.sender.post(channel, said);
         return;
       }
     }
@@ -365,7 +353,7 @@ export class DiscordChat extends ChatBridge<string> {
       seat,
       images: async (): Promise<Image[]> => {
         const out: Image[] = [];
-        const most = seat === "guest" ? GUEST_IMAGES : Number.POSITIVE_INFINITY;
+        const most = seat === "guest" ? MAX_IMAGES : Number.POSITIVE_INFINITY;
         for (const a of m.attachments ?? []) {
           if (out.length >= most) break;
           const media_type = asImageType(String(a.content_type ?? "").split(";")[0]);
@@ -376,33 +364,43 @@ export class DiscordChat extends ChatBridge<string> {
         return out;
       },
       reply: async (text) => {
-        await this.post(channel, text);
+        await this.sender.post(channel, text);
       },
     });
   }
 
-  /** The one answer an interaction takes (type: 6 defer, 7 update, 9 modal, 4 message). */
-  private answer(d: Interaction, type: number, data?: Json): Promise<Json | undefined> {
+  /** The one answer an interaction takes (`REPLY`). */
+  private answer(d: Interaction, type: Reply, data?: Json): Promise<Json | undefined> {
     return this.api().call("POST", `/interactions/${d.id}/${d.token}/callback`, { type, data });
+  }
+
+  /** A message only the user of the interaction sees. */
+  private whisper(d: Interaction, content: string): Promise<Json | undefined> {
+    return this.answer(d, REPLY.message, { content, flags: EPHEMERAL });
   }
 
   /** Before a restart (or a slip long forgotten): said to the user alone, and the buttons go. */
   private async restart(d: Interaction): Promise<void> {
-    await this.answer(d, 4, { content: RESTART, flags: 64 });
+    await this.whisper(d, RESTART);
     if (d.message?.id) {
-      await this.edit(String(d.channel_id), String(d.message.id), d.message.content ?? "", []);
+      await this.sender.edit(
+        String(d.channel_id),
+        String(d.message.id),
+        d.message.content ?? "",
+        [],
+      );
     }
   }
 
   /**
    * True when the slip `key` is no longer there, after the one answer that says so: `ackType` if
-   * the key was answered already (7 also takes the buttons off), the restart notice if it never was.
+   * the key was answered already (an update also takes the buttons off), the restart notice if it never was.
    */
-  private async stale(d: Interaction, key: string, ackType: number): Promise<boolean> {
-    const verdict = this.press(key);
+  private async stale(d: Interaction, key: string, ackType: Reply): Promise<boolean> {
+    const verdict = this.book.press(key);
     if (verdict === "live") return false;
     if (verdict === "answered") {
-      await this.answer(d, ackType, ackType === 7 ? { components: [] } : undefined);
+      await this.answer(d, ackType, ackType === REPLY.update ? { components: [] } : undefined);
     } else {
       await this.restart(d);
     }
@@ -416,17 +414,21 @@ export class DiscordChat extends ChatBridge<string> {
     }
     const user = String(d.user?.id ?? d.member?.user?.id ?? "");
     if (!this.allowed(user)) {
-      await this.answer(d, 4, { content: "not allowed", flags: 64 });
+      await this.whisper(d, "not allowed");
       return;
     }
     const id = d.data?.custom_id ?? "";
-    if (!this.owns(user) && (verbOf(id) !== null || (d.type === 5 && id.startsWith("why")))) {
-      await this.answer(d, 4, { content: OWNER_ANSWERS, flags: 64 }); // the slip stays
+    if (
+      !this.owns(user) &&
+      (verbOf(id) !== null || (d.type === INTERACTION.modalSubmit && id.startsWith("why")))
+    ) {
+      await this.whisper(d, OWNER_ANSWERS); // the slip stays
       return;
     }
-    if (d.type === 3) await this.button(d, id);
-    else if (d.type === 5 && id.startsWith("why")) await this.modal(d, id.slice(3));
-    else await this.answer(d, 6); // every interaction gets one answer
+    if (d.type === INTERACTION.component) await this.button(d, id);
+    else if (d.type === INTERACTION.modalSubmit && id.startsWith("why"))
+      await this.modal(d, id.slice(3));
+    else await this.answer(d, REPLY.defer); // every interaction gets one answer
   }
 
   /**
@@ -436,13 +438,13 @@ export class DiscordChat extends ChatBridge<string> {
   private async serverPress(d: Interaction): Promise<void> {
     const id = d.data?.custom_id ?? "";
     if (id !== "stop") {
-      if (verbOf(id) !== null) await this.answer(d, 4, { content: OWNER_ANSWERS, flags: 64 });
-      else await this.answer(d, 6);
+      if (verbOf(id) !== null) await this.whisper(d, OWNER_ANSWERS);
+      else await this.answer(d, REPLY.defer);
       return;
     }
-    await this.answer(d, 6);
+    await this.answer(d, REPLY.defer);
     const channel = String(d.channel_id);
-    if (!this.outs.get(this.prefix + channel)?.turn) return; // nothing runs there
+    if (!this.running(this.prefix + channel)) return; // nothing runs there
     const work = this.file.channels.includes((await this.place(channel)).parent);
     if (!work || this.allowed(String(d.member?.user?.id ?? d.user?.id ?? ""))) {
       this.stop(this.prefix + channel);
@@ -454,21 +456,18 @@ export class DiscordChat extends ChatBridge<string> {
     const key = id.slice(1);
     const verb = verbOf(id);
     if (id === "stop") {
-      await this.answer(d, 6);
+      await this.answer(d, REPLY.defer);
       this.stop(this.prefix + String(d.channel_id));
     } else if (verb !== null && verb !== "reject") {
-      if (await this.stale(d, key, 7)) return;
-      await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
-      const slip = this.takeSlip(key);
-      if (slip === undefined) return; // another click decided it meanwhile
-      this.markAnswered(key);
-      await this.decide(slip[0], slip[1], slip[2], verb);
+      if (await this.stale(d, key, REPLY.update)) return;
+      await this.answer(d, REPLY.update, { components: [] }); // a failed answer leaves the slip to try again
+      await this.settle(key, verb); // false: another click decided it meanwhile
     } else if (verb === "reject") {
-      if (await this.stale(d, key, 7)) return;
-      const ask = this.slip(key)?.[2];
-      await this.answer(d, 9, {
+      if (await this.stale(d, key, REPLY.update)) return;
+      const ask = this.book.peek(key)?.[2];
+      await this.answer(d, REPLY.modal, {
         custom_id: `why${key}`,
-        title: `Reject ${this.target(ask)}`,
+        title: `Reject ${rejectTarget(ask)}`,
         components: [
           {
             type: 1,
@@ -485,108 +484,44 @@ export class DiscordChat extends ChatBridge<string> {
         ],
       });
     } else {
-      await this.answer(d, 6);
+      await this.answer(d, REPLY.defer);
     }
   }
 
   /** The modal's submit: the reason to reject the slip `key` with. */
   private async modal(d: Interaction, key: string): Promise<void> {
-    if (this.press(key) === "answered") {
+    if (this.book.press(key) === "answered") {
       // the reason that was typed would be lost without a word: say so, to the user alone
-      await this.answer(d, 4, { content: STALE, flags: 64 });
+      await this.whisper(d, STALE);
       return;
     }
-    if (await this.stale(d, key, 6)) return;
+    if (await this.stale(d, key, REPLY.defer)) return;
     const reason = d.data?.components?.[0]?.components?.[0]?.value ?? "";
     const refused = this.refused(reason); // a key must not reach the log or the coder's prompt
     if (refused) {
-      await this.answer(d, 4, { content: refused, flags: 64 }); // the slip and its buttons stay
+      await this.whisper(d, refused); // the slip and its buttons stay
       return;
     }
-    await this.answer(d, 7, { components: [] }); // a failed answer leaves the slip to try again
-    const slip = this.takeSlip(key);
-    if (slip === undefined) return; // another submit decided it meanwhile
-    this.markAnswered(key);
-    await this.decide(slip[0], slip[1], slip[2], "reject", reason);
+    await this.answer(d, REPLY.update, { components: [] }); // a failed answer leaves the slip to try again
+    await this.settle(key, "reject", reason); // false: another submit decided it meanwhile
   }
 
   // -- out ------------------------------------------------------------------------------
 
   protected readonly limit = LIMIT;
 
-  private async post(
-    channel: string,
-    content: string,
-    components?: Json[],
-  ): Promise<{ id: string }> {
-    return (await this.api().call("POST", `/channels/${channel}/messages`, {
-      content,
-      allowed_mentions: NO_MENTION,
-      ...(components ? { components } : {}),
-    })) as { id: string };
-  }
-
-  private edit(
-    channel: string,
-    id: string,
-    content: string,
-    components: Json[],
-  ): Promise<Json | undefined> {
-    return this.api().call("PATCH", `/channels/${channel}/messages/${id}`, {
-      content,
-      allowed_mentions: NO_MENTION,
-      components,
-    });
-  }
-
-  private channel(chat: string): string {
-    return chat.slice(this.prefix.length);
-  }
-
   /** The text edits the live message into it (no button) and the live message is forgotten. */
-  protected async sendText(chat: string, text: string): Promise<void> {
-    const live = this.lives.get(chat);
-    this.lives.delete(chat);
-    if (live !== undefined) {
-      try {
-        await this.edit(this.channel(chat), live.id, text, []);
-        return;
-      } catch (e) {
-        if (!isOSError(e)) throw e;
-        // the live message is gone: a new one
-      }
-    }
-    await this.post(this.channel(chat), text);
+  protected sendText(chat: string, text: string): Promise<void> {
+    return this.sender.finish(chat, text);
   }
 
-  protected async writing(
+  protected writing(
     chat: string,
     _slipNext: boolean,
     tail: string,
     running: boolean,
   ): Promise<void> {
-    const live = this.lives.get(chat);
-    const now = this.clock();
-    try {
-      if (running && tail !== "") {
-        if (live === undefined) {
-          const m = await this.post(this.channel(chat), tail, STOP);
-          this.lives.set(chat, { id: m.id, text: tail, at: now });
-        } else if (tail !== live.text && now - live.at >= EDIT_EVERY) {
-          await this.edit(this.channel(chat), live.id, tail, STOP);
-          live.at = now; // after it went: a failed edit is tried again with the next flush
-          live.text = tail;
-        }
-      } else if (live !== undefined) {
-        // nothing left to show (the turn ended, or a slip is next): the message as it stands
-        this.lives.delete(chat);
-        await this.edit(this.channel(chat), live.id, live.text, []);
-      }
-    } catch (e) {
-      // a preview: the messages themselves come later
-      if (!isOSError(e)) throw e;
-      this.fail("send", errorText(e));
-    }
+    return this.sender.show(chat, tail, running);
   }
 
   protected async sendSlip(
@@ -608,8 +543,8 @@ export class DiscordChat extends ChatBridge<string> {
       },
     ];
     const last = parts.pop() as string;
-    for (const part of parts) await this.post(this.channel(chat), part);
-    await this.post(this.channel(chat), last, buttons);
+    for (const part of parts) await this.sender.post(this.sender.channel(chat), part);
+    await this.sender.post(this.sender.channel(chat), last, buttons);
   }
 
   /** A DM is opened once, then remembered. */
@@ -643,7 +578,7 @@ export class DiscordChat extends ChatBridge<string> {
     const me = (await rest.call("GET", "/users/@me")) as DUser & { username: string };
     this.rest = rest;
     this.dms.clear(); // a DM channel belongs to one bot: the new token opens its own
-    this.lives.clear();
+    this.sender.reset();
     this.places.clear();
     this.me = String(me.id);
     this.intents = INTENTS;
@@ -661,7 +596,7 @@ export class DiscordChat extends ChatBridge<string> {
   protected drop(): void {
     this.rest = null;
     this.dms.clear();
-    this.lives.clear();
+    this.sender.reset();
     this.places.clear();
     this.me = "";
     this.token = "";

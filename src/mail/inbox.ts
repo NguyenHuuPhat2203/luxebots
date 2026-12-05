@@ -36,8 +36,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { loadPersona, PERSONAS, personaPrompt } from "../agents/agents.ts";
+import { personaPrompt, promptFor } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import {
   ALIASES,
@@ -60,7 +59,15 @@ import {
   type Json,
   readJson,
 } from "../std/compat.ts";
-import { KINDS, LABEL, type MailboxConfig, Mailboxes, type SignIn } from "./mailboxes.ts";
+import {
+  KINDS,
+  LABEL,
+  type MailboxConfig,
+  Mailboxes,
+  type Real,
+  readsThroughMcp,
+  type SignIn,
+} from "./mailboxes.ts";
 import {
   DAY_MS,
   graphThroughMcp,
@@ -74,6 +81,7 @@ import {
   OutlookSource,
   utc,
 } from "./source.ts";
+import { type MailRow, Store } from "./store.ts";
 
 /** the store's names of the Slack webhook of the digest and of the Gmail client secret */
 const SLACK = "inbox.slack_webhook";
@@ -84,213 +92,13 @@ export const DESK = "inbox"; // the inbox's agent, and the department the router
 export const DESK_FOR =
   "the human's own e-mail and calendar: what came in, what a mail says, who is waiting for" +
   " an answer, a reply to draft, today's meetings";
-export const USAGE =
-  "usage: /inbox (fetch now, show what came in since the last digest) | /inbox mock (a" +
-  " stand-in mailbox) | /inbox outlook <client-id> <tenant-id>, then /inbox login outlook" +
-  " (Outlook through Microsoft Graph) | /inbox gmail <client-id> <client-secret>, then /inbox" +
-  " login gmail (Gmail and Google Calendar) | /inbox remove <outlook|gmail|mock> | /inbox on |" +
-  " /inbox off (the scheduled fetch) | /inbox skip [<sender text>] | /inbox unskip <sender" +
-  " text> (senders never stored nor read by the model) | /inbox keep <days> | /inbox slack" +
-  " <webhook url> | /inbox slack off (the daily digest in a Slack channel too). Anything else," +
-  " ask in words in the Inbox chat: read a mail, draft a reply, today's meetings.";
+/** An inbox with no mailbox set up yet: a fetch has nothing to read. */
+export class NoMailbox extends InboxError {}
 const CHUNK = 15; // mails per model call
 const BODY = 3000; // characters of a mail the model reads
 const EARLIER = 8; // earlier mails of a conversation shown to the model
 const LINES = 15; // mails listed in one note or digest
 const THREADS = 20; // conversations whose history one fetch looks up
-
-/** A row of `mail`. `n` is its rowid: the number a human names a mail by. */
-interface MailRow {
-  n: number;
-  id: string;
-  thread: string;
-  subject: string;
-  sender: string;
-  received: string;
-  body: string;
-  sent_to: string;
-  seen: string;
-  pending: number;
-  summary: string | null;
-  needs_reply: number;
-  story: string;
-  /** the mailbox it came from (the `box` column) */
-  kind: MailboxKind;
-}
-
-/**
- * `pending`: arrived and not yet summed up. A mail with no summary and not pending was only
- * looked up as the history of a conversation.
- */
-class Store {
-  private readonly db: DatabaseSync;
-
-  constructor(file: string) {
-    this.db = new DatabaseSync(file);
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, thread TEXT NOT NULL," +
-        " subject TEXT NOT NULL, sender TEXT NOT NULL, received TEXT NOT NULL," +
-        " body TEXT NOT NULL, sent_to TEXT NOT NULL, seen TEXT NOT NULL," +
-        " pending INTEGER NOT NULL," +
-        " summary TEXT, needs_reply INTEGER NOT NULL DEFAULT 0, story TEXT NOT NULL DEFAULT ''," +
-        " box TEXT NOT NULL DEFAULT '')",
-    );
-    // a store of the single-mailbox inbox has no `box`
-    if (!this.query<{ name: string }>("PRAGMA table_info(mail)").some((c) => c.name === "box")) {
-      this.db.exec("ALTER TABLE mail ADD COLUMN box TEXT NOT NULL DEFAULT ''");
-    }
-    this.db.exec("CREATE INDEX IF NOT EXISTS mail_thread ON mail(thread, received)");
-    this.db.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)");
-  }
-
-  private tx<T>(fn: () => T): T {
-    this.db.exec("BEGIN");
-    try {
-      const out = fn();
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    }
-  }
-
-  get(key: string): string | null {
-    return (
-      this.query<{ value: string }>("SELECT value FROM state WHERE key = ?", key)[0]?.value ?? null
-    );
-  }
-
-  set(key: string, value: string): void {
-    this.tx(() => this.db.prepare("INSERT OR REPLACE INTO state VALUES (?, ?)").run(key, value));
-  }
-
-  /**
-   * What a store of the single-mailbox inbox left (mails with no `box`, the `cursor` key) is the
-   * only mailbox's; with several it is not known whose it was, and the mails are dropped.
-   */
-  adopt(kinds: MailboxKind[]): void {
-    const cursor = this.get("cursor");
-    this.tx(() => {
-      if (kinds.length === 1) {
-        this.db.prepare("UPDATE mail SET box = ? WHERE box = ''").run(kinds[0] as string);
-        if (cursor !== null) {
-          this.db
-            .prepare("INSERT OR REPLACE INTO state VALUES (?, ?)")
-            .run(`cursor:${kinds[0]}`, cursor);
-        }
-      } else {
-        this.db.exec("DELETE FROM mail WHERE box = ''");
-      }
-      this.db.exec("DELETE FROM state WHERE key = 'cursor'");
-    });
-  }
-
-  /** Forgets a mailbox's mails and where its fetch stood; the rest of the state stays. */
-  clearBox(kind: MailboxKind): void {
-    this.tx(() => {
-      this.db.prepare("DELETE FROM mail WHERE box = ?").run(kind);
-      this.db.prepare("DELETE FROM state WHERE key = ?").run(`cursor:${kind}`);
-    });
-  }
-
-  /** Drops the mails fetched before `before`. */
-  forget(before: string): void {
-    this.tx(() => this.db.prepare("DELETE FROM mail WHERE seen < ?").run(before));
-  }
-
-  drop(ids: Iterable<string>): void {
-    this.tx(() => {
-      const del = this.db.prepare("DELETE FROM mail WHERE id = ?");
-      for (const i of ids) del.run(i);
-    });
-  }
-
-  /** Keeps the mails of `kind` it has not seen; returns those. */
-  add(mails: Iterable<Mail>, seen: string, pending: boolean, kind: MailboxKind): Mail[] {
-    const fresh: Mail[] = [];
-    this.tx(() => {
-      const sql =
-        "INSERT OR IGNORE INTO mail" +
-        " (id, thread, subject, sender, received, body, sent_to, seen, pending, box)" +
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-      const ins = this.db.prepare(sql);
-      for (const m of mails) {
-        const r = ins.run(
-          m.id, m.thread, m.subject, m.sender, m.received, m.body, m.to, seen, pending ? 1 : 0, kind,
-        ); // biome-ignore format: one row of columns
-        if (Number(r.changes)) fresh.push(m);
-      }
-    });
-    return fresh;
-  }
-
-  done(id: string, summary: string, needsReply: boolean, story: string): void {
-    this.tx(() =>
-      this.db
-        .prepare(
-          "UPDATE mail SET pending = 0, summary = ?, needs_reply = ?, story = ? WHERE id = ?",
-        )
-        .run(summary, needsReply ? 1 : 0, story, id),
-    );
-  }
-
-  /** The rows of `sql` as `T`: the one cast of this store's SQLite rows. */
-  private query<T>(sql: string, ...args: (string | number)[]): T[] {
-    return this.db.prepare(sql).all(...args) as unknown as T[];
-  }
-
-  private rows(where: string, ...args: (string | number)[]): MailRow[] {
-    return this.query<MailRow>(
-      `SELECT rowid AS n, *, box AS kind FROM mail WHERE ${where} ORDER BY received, id`,
-      ...args,
-    );
-  }
-
-  all(): MailRow[] {
-    return this.rows("1");
-  }
-
-  /** Arrived and not yet summed up. */
-  pending(): MailRow[] {
-    return this.rows("pending = 1");
-  }
-
-  /** The summed-up mails among `ids`. */
-  byIds(ids: string[]): MailRow[] {
-    const marks = ids.map(() => "?").join(",");
-    return this.rows(`summary IS NOT NULL AND (id IN (${marks}))`, ...ids);
-  }
-
-  /** The summed-up mails fetched after `since` (UTC, ISO 8601; "" = all). */
-  seenSince(since: string): MailRow[] {
-    return this.rows("summary IS NOT NULL AND (seen > ?)", since);
-  }
-
-  /** The summed-up mails received after `since` (UTC, ISO 8601). */
-  receivedSince(since: string): MailRow[] {
-    return this.rows("summary IS NOT NULL AND (received > ?)", since);
-  }
-
-  /** The mail a human names by `n`, as typed; null when there is none. */
-  byNumber(n: string): MailRow | null {
-    return (/^[0-9]+$/.test(n) ? this.rows("rowid = ?", n)[0] : undefined) ?? null;
-  }
-
-  /** The conversations stored for `kind`. */
-  threads(kind: MailboxKind): Set<string> {
-    return new Set(
-      this.query<{ thread: string }>("SELECT DISTINCT thread FROM mail WHERE box = ?", kind).map(
-        (r) => r.thread,
-      ),
-    );
-  }
-
-  /** The mails of its conversation that came before it, oldest first. */
-  earlier(row: MailRow): MailRow[] {
-    return this.rows("thread = ? AND box = ? AND received < ?", row.thread, row.kind, row.received);
-  }
-}
 
 interface Config {
   /** the mailboxes read: at most one of each kind, and the mock only alone */
@@ -500,7 +308,7 @@ export class Desk {
    * for each calendar that is not available; '' on a day without any. `server`: read Outlook's
    * through the MCP server when there is one (the inbox's agent asks).
    */
-  async agenda(now: Date, server = false): Promise<string> {
+  async agenda(now: Date, { server = false }: { server?: boolean } = {}): Promise<string> {
     const day = new Date(now);
     day.setHours(0, 0, 0, 0);
     const end = new Date(day);
@@ -512,7 +320,7 @@ export class Desk {
     for (const kind of kinds) {
       try {
         const through =
-          server && kind === "outlook" ? await this.server((s) => s.events(day, end)) : null;
+          server && readsThroughMcp(kind) ? await this.server((s) => s.events(day, end)) : null;
         for (const m of through ?? (await this.parts.mailboxes.source(kind).events(day, end)))
           found.push([m, kind]);
       } catch (e) {
@@ -581,7 +389,7 @@ export class Desk {
     }
     const shown: MailRow = { ...r };
     // as the mailbox has it: only Outlook's has a server
-    const now = r.kind === "outlook" ? await this.server((s) => s.mail(r.id)) : null;
+    const now = readsThroughMcp(r.kind) ? await this.server((s) => s.mail(r.id)) : null;
     if (now) {
       Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
       shown.body = now.body;
@@ -594,7 +402,8 @@ export class Desk {
   }
 
   private async calendarTool(): Promise<string> {
-    const agenda = (await this.agenda(this.parts.now(), true)) || "today's calendar: no meetings";
+    const agenda =
+      (await this.agenda(this.parts.now(), { server: true })) || "today's calendar: no meetings";
     return fenced("calendar, data from outside the team", agenda);
   }
 
@@ -649,7 +458,7 @@ export class Desk {
 
   /** The system prompt of the inbox's agent. */
   persona(): string {
-    return `${loadPersona(path.join(PERSONAS, "inbox-desk"))}\n\nMailbox owner: ${this.parts.mailboxes.owners()}`;
+    return `${promptFor("inbox-desk")}\n\nMailbox owner: ${this.parts.mailboxes.owners()}`;
   }
 
   /**
@@ -778,7 +587,7 @@ export class Inbox {
       interval_s: c.interval_s,
       keep_days: c.keep_days,
       skip: [...c.skip],
-      slack: this.secrets.get(SLACK) !== null,
+      slack: this.secrets.has(SLACK),
       cost_usd: this.spent(),
     };
   }
@@ -811,7 +620,7 @@ export class Inbox {
   async sync(): Promise<number> {
     return this.busy.run(async () => {
       const kinds = this.mailboxes.kinds();
-      if (kinds.length === 0) throw new InboxError(`no mailbox yet. ${USAGE}`);
+      if (kinds.length === 0) throw new NoMailbox("no mailbox yet");
       this.store.forget(utc(new Date(this.now().getTime() - this.config.keep_days * DAY_MS)));
       const seen = utc(this.now());
       for (const kind of kinds) {
@@ -1007,114 +816,100 @@ export class Inbox {
     });
   }
 
-  /** `/inbox <arg>` -> the reply for the chat it was typed in. */
-  async command(arg: string): Promise<string> {
-    const [head, ...rest] = arg.split(/\s+/).filter(Boolean);
-    switch (head) {
-      case undefined: {
-        await this.sync();
-        return `${this.digest()}\n(model cost of the inbox so far: $${fixed(this.spent(), 3)})`;
-      }
-      case "mock": {
-        if (rest.length > 0) return USAGE;
-        await this.change("mock", { client_id: "", tenant_id: "", owner: MOCK_OWNER });
-        const mock = new MockSource(path.join(this.root, "inbox-mock"));
-        mock.seed(this.now());
-        return (
-          `inbox: using the mock mailbox ${mock.folder} (a JSON file there is a` +
-          " mail; add one to see it arrive)."
-        );
-      }
-      case "outlook":
-        if (rest.length !== 2) return USAGE;
-        await this.change("outlook", { client_id: rest[0], tenant_id: rest[1], owner: "" });
-        return "inbox: Microsoft app saved. Now /inbox login outlook (opens your browser).";
-      case "gmail":
-        if (rest.length !== 2) return USAGE;
-        await this.change("gmail", { client_id: rest[0], tenant_id: "", owner: "" });
-        this.secrets.set(CLIENT_SECRET, rest[1]);
-        return "inbox: Google client saved. Now /inbox login gmail (opens your browser).";
-      case "login":
-        return this.login(rest);
-      case "remove": {
-        const kind = KINDS.find((k) => k === rest[0]);
-        if (rest.length !== 1 || kind === undefined) return USAGE;
-        if (!this.mailboxes.has(kind)) return `inbox: no ${LABEL[kind]} mailbox`;
-        await this.change(kind, null);
-        return `inbox: ${LABEL[kind]} removed; its mail and sign-in are forgotten.`;
-      }
-      case "on":
-      case "off":
-        if (rest.length > 0) return USAGE;
-        this.config.on = head === "on";
-        this.save();
-        return `inbox: scheduled fetch ${head}`;
-      case "skip": {
-        if (rest.length === 0) return this.skipping();
-        const text = fold(rest.join(" "));
-        this.config.skip = [...new Set([...this.config.skip, text])].sort();
-        this.save();
-        const gone = this.store
-          .all()
-          .filter((r) => fold(r.sender).includes(text))
-          .map((r) => r.id);
-        this.store.drop(gone);
-        return `inbox: skipping senders containing '${text}'; ${gone.length} mail forgotten`;
-      }
-      case "unskip":
-        this.config.skip = this.config.skip.filter((s) => s !== fold(rest.join(" ")));
-        this.save();
-        return this.skipping();
-      case "keep": {
-        const days = rest[0];
-        if (rest.length !== 1 || !/^[0-9]+$/.test(days) || Number(days) <= 0) return USAGE;
-        this.config.keep_days = Number(days);
-        this.save();
-        return `inbox: a mail is forgotten ${days} days after it was fetched`;
-      }
-      case "slack":
-        return this.slackCommand(rest);
-      default:
-        return USAGE;
-    }
+  /** A fetch on request: what came in since the last digest, and what the model has cost the inbox so far. */
+  async fetchNow(): Promise<{ digest: string; spent: number }> {
+    await this.sync();
+    return { digest: this.digest(), spent: this.spent() };
   }
 
-  /** `/inbox login [outlook|gmail]`: the browser opens; bare, when only one real mailbox is set up. */
-  private async login(rest: string[]): Promise<string> {
-    const real = this.mailboxes.real();
-    const kind = rest.length === 0 && real.length === 1 ? real[0] : real.find((k) => k === rest[0]);
-    if (rest.length > 1 || kind === undefined) return USAGE;
+  /** Switches to the mock mailbox, seeded with a few mails -> the folder whose JSON files are its mail. */
+  async useMock(): Promise<string> {
+    await this.change("mock", { client_id: "", tenant_id: "", owner: MOCK_OWNER });
+    const mock = new MockSource(path.join(this.root, "inbox-mock"));
+    mock.seed(this.now());
+    return mock.folder;
+  }
+
+  /** Saves the Microsoft app of the Outlook mailbox; `login` signs in to it. */
+  async connectOutlook(clientId: string, tenantId: string): Promise<void> {
+    await this.change("outlook", { client_id: clientId, tenant_id: tenantId, owner: "" });
+  }
+
+  /** Saves the Google client of the Gmail mailbox (its secret goes to the store); `login` signs in to it. */
+  async connectGmail(clientId: string, clientSecret: string): Promise<void> {
+    await this.change("gmail", { client_id: clientId, tenant_id: "", owner: "" });
+    this.secrets.set(CLIENT_SECRET, clientSecret);
+  }
+
+  /** The real mailboxes set up. */
+  real(): Real[] {
+    return this.mailboxes.real();
+  }
+
+  /**
+   * Signs in to the real mailbox `kind` (the browser opens) -> who signed in and with which
+   * provider; null: the mailbox was replaced or removed meanwhile, and nothing is kept.
+   */
+  async login(kind: Real): Promise<{ who: string; provider: string } | null> {
     const signed = await this.mailboxes.signIn(kind);
-    // another mailbox of this kind, or none, may have come while the owner was in the browser
-    if (signed === null) return "inbox: the mailbox changed during the sign-in; not saved.";
+    if (signed === null) return null;
     this.errors.delete(kind); // it signed in: what the last fetch said is stale
     this.save();
-    return `inbox: signed in to ${signed.provider} as ${signed.who || "this account"}.`;
+    return signed;
   }
 
-  private skipping(): string {
-    return `inbox: skipping senders containing: ${this.config.skip.join(", ") || "-"}`;
+  /** Removes the mailbox `kind` and forgets its mail and sign-in; false: there was none. */
+  async remove(kind: MailboxKind): Promise<boolean> {
+    if (!this.mailboxes.has(kind)) return false;
+    await this.change(kind, null);
+    return true;
   }
 
-  /** `/inbox slack` (where the digest goes), `slack off`, `slack <webhook url>`. */
-  private async slackCommand(rest: string[]): Promise<string> {
-    const when = `daily digest (${this.config.digest_at})`;
-    if (rest.length === 0) {
-      const where =
-        this.secrets.get(SLACK) !== null ? "a Slack channel too" : "the Inbox chat only";
-      return `inbox: the ${when} goes to ${where}`;
-    }
-    if (rest.length > 1) return USAGE;
-    if (rest[0] === "off") {
+  /** The scheduled fetch on or off. */
+  setScheduled(on: boolean): void {
+    this.config.on = on;
+    this.save();
+  }
+
+  /** Never store nor show senders containing `sender` -> the text as kept, and how many stored mails were forgotten. */
+  skip(sender: string): { text: string; forgotten: number } {
+    const text = fold(sender);
+    this.config.skip = [...new Set([...this.config.skip, text])].sort();
+    this.save();
+    const gone = this.store
+      .all()
+      .filter((r) => fold(r.sender).includes(text))
+      .map((r) => r.id);
+    this.store.drop(gone);
+    return { text, forgotten: gone.length };
+  }
+
+  unskip(sender: string): void {
+    this.config.skip = this.config.skip.filter((s) => s !== fold(sender));
+    this.save();
+  }
+
+  /** A mail is forgotten this many days after it was fetched. */
+  keepDays(days: number): void {
+    this.config.keep_days = days;
+    this.save();
+  }
+
+  /**
+   * Where the daily digest also goes: the Slack channel at `url`, or (null) the Inbox chat
+   * only. A test message goes first: a wrong URL is said now, not at the next digest.
+   */
+  async slackTo(url: string | null): Promise<void> {
+    if (url === null) {
       this.secrets.drop(SLACK);
-      return "inbox: the daily digest goes to the Inbox chat only";
+      return;
     }
-    const url = await slack.connect(
+    const when = `daily digest (${this.config.digest_at})`;
+    const checked = await slack.connect(
       this.post,
-      rest[0],
+      url,
       `luxebots: the inbox's ${when} comes here.`,
     );
-    this.secrets.set(SLACK, url, { verified: true });
-    return `inbox: the ${when} also goes to that Slack channel; a test message is there now`;
+    this.secrets.set(SLACK, checked, { verified: true });
   }
 }

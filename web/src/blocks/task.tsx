@@ -4,7 +4,6 @@ import {
   clip,
   entries,
   fmtDur,
-  fmtTok,
   foldTasks,
   linesOf,
   sameTasks,
@@ -14,6 +13,7 @@ import {
   taskState,
   taskTitle,
 } from "../blocks.ts";
+import { tokens } from "../fmt";
 import { colorFor } from "../office/colors";
 import Transcript, { Prose } from "../components/Transcript.tsx";
 import { ROLES, type Trace } from "../types.ts";
@@ -96,7 +96,7 @@ function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live
   const cut = clip(lines, open ? OUT.open : row.state === "failed" ? ERR_FOLD : OUT.fold);
   const meta: ReactNode[] = [`${row.tools} ${row.tools === 1 ? "tool" : "tools"}`];
   if (row.req) meta.push(`${row.req} req`);
-  if (row.tok) meta.push(`${fmtTok(row.tok)} tok`);
+  if (row.tok) meta.push(`${tokens(row.tok)} tok`);
   if (row.ms !== undefined) meta.push(fmtDur(row.ms));
   return (
     <div className="trow">

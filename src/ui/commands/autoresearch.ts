@@ -1,6 +1,6 @@
 /** `/autoresearch`: the optimise loop over the chat's repo. Not on a company server, whose repo is not on its disk. */
 import { type AutoResearch, AutoResearchError, parseSpec, USAGE } from "../../chat/autoresearch.ts";
-import { ASK_ONLY } from "../../chat/lobby.ts";
+import { ASK_ONLY } from "../../chat/seats.ts";
 import { type Part, unavailableCommands } from "./part.ts";
 
 export function autoresearchCommands(research: AutoResearch | null): Part {

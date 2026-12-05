@@ -5,9 +5,7 @@
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { readJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/compat.ts";
 import {
   ALIASES,
   type Approval,
@@ -176,8 +174,7 @@ export class Settings {
   }
 
   private save(data: Data): void {
-    mkdirSync(path.dirname(this.path), { recursive: true });
-    writeFileSync(this.path, JSON.stringify(data, null, 2), "utf-8");
+    writeJson(this.path, data);
   }
 
   private load(): Data {

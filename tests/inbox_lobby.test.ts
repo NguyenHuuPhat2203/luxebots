@@ -4,14 +4,14 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
+import type { Lobby } from "../src/chat/lobby.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { Mail } from "../src/mail/source.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Box, lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { Box, lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needs_reply, story], i) => ({
@@ -61,10 +61,10 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail", async () => {
       now: () => new Date(2026, 10, 16, 8),
     });
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const lobbyOf = (inbox: Inbox): Lobby =>
-    new Lobby(orch, brain, sessions, human, orch.background, { ...lobbyDeps(), desk: inbox.desk });
+    newLobby(orch, brain, sessions, human, { ...lobbyDeps(), desk: inbox.desk });
   const first = inboxOf();
   let lobby = lobbyOf(first);
 
@@ -128,9 +128,9 @@ test("test_no_one_in_a_discord_server_reaches_the_owners_mail", async () => {
   await inbox.sync();
   assert.ok(inbox.desk.ready()); // the owner's desk is there: they are kept from it, not missing it
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     desk: inbox.desk,
   });

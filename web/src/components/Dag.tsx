@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { agentInput, agentName, resultInput, subagentState, taskInput } from "../feed.ts";
 import type { TaskSummary } from "../../../src/core/wire.ts";
+import { money, tokens } from "../fmt.ts";
 import type { RunState, Trace } from "../types.ts";
 
 const W = 190,
@@ -106,8 +107,6 @@ function DagView({ nodes }: { nodes: Node[] }) {
   );
 }
 
-const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
-
 /** The developer's current turn as a fan-out: developer → every subagent it spawned, in parallel.
  *  Per-subagent usage comes from the CLI's task messages (tokens, time); USD is the turn's
  *  total split by tokens (≈), since the CLI prices the turn as a whole. */
@@ -136,10 +135,10 @@ export const LeadDag = memo(function LeadDag(p: {
     const u = taskInput(task);
     const state = subagentState(task, p.results.get(c.call));
     const parts: string[] = [];
-    if (u.total_tokens) parts.push(`${k(u.total_tokens)} tok`);
+    if (u.total_tokens) parts.push(`${tokens(u.total_tokens)} tok`);
     if (u.duration_ms) parts.push(`${Math.round(u.duration_ms / 1000)}s`);
     if (u.total_tokens && turnCost.cost_usd && turnCost.tokens)
-      parts.push(`≈$${((turnCost.cost_usd * u.total_tokens) / turnCost.tokens).toFixed(3)}`);
+      parts.push(`≈${money((turnCost.cost_usd * u.total_tokens) / turnCost.tokens, 3)}`);
     nodes.push({
       id: c.call,
       role: name,

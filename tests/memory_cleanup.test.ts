@@ -23,12 +23,12 @@ const files = new WeakMap<Memory, string>(); // the file each graph of these tes
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
-function graph(tmp: string, notes = false): Memory {
+function graph(tmp: string, notes = false, now?: () => number): Memory {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
   const file = path.join(tmp, "memory.db");
-  const g = new Memory(file, repo, notes ? path.join(tmp, "notes") : null);
+  const g = new Memory(file, repo, notes ? path.join(tmp, "notes") : null, now);
   files.set(g, file);
   return g;
 }
@@ -137,7 +137,8 @@ test("test_a_note_that_cites_a_feature_id_mentions_it_in_lint", () => {
 });
 
 function linted(tmp: string): Memory {
-  const g = graph(tmp, true);
+  let t = Date.now() / 1000; // the memory's clock: a fact said 31 days ago is a fact said when it read so
+  const g = graph(tmp, true, () => t);
   const h = new Who("human", { chat: "web:1" });
   g.agents.remember(DEV, {
     text: "LIMIT is 10",
@@ -152,10 +153,9 @@ function linted(tmp: string): Memory {
   say("billing runs nightly!", "project", "billing"); // 3: duplicate of 2
   say("PDF is built in a queue", "project", "pdf export"); // 4
   say("PDF fonts are embedded", "project", "pdf exports"); // 5
+  t -= 31 * 86400;
   say("Vendor allows ten calls a second", "reference", "vendor"); // 6
-  second(g, (db) =>
-    db.prepare("UPDATE fact SET used_at = ? WHERE id = 6").run(Date.now() / 1000 - 31 * 86400),
-  );
+  t += 31 * 86400;
   say("Staging is slow on Mondays", "project", "staging"); // 7
   const who = new Who("software-engineer", { feature: A, task: "api", gated: true });
   g.agents.remember(DEV, {

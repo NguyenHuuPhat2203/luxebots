@@ -57,14 +57,13 @@ ${body}`;
   appendFileSync(log, "");
   return {
     auth: (configDir, opts = {}) => {
-      const a = new ClaudeAuth(configDir, {
+      return new ClaudeAuth(configDir, {
         bin: () => process.execPath,
         cliTimeoutMs: opts.cliTimeoutMs,
         fetchFn: opts.fetchFn ?? keyAnswering(200),
         secrets: opts.secrets,
+        env: { NODE_OPTIONS: nodeOptions },
       });
-      a.env.NODE_OPTIONS = nodeOptions;
-      return a;
     },
     calls: () =>
       readFileSync(log, "utf-8")

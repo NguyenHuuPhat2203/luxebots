@@ -11,7 +11,9 @@ import type {
   QueueView,
 } from "../../src/core/wire.ts";
 import { type Todo, todosOf } from "./blocks.ts";
+import type { Pic } from "./compose.ts";
 import { resultInput } from "./feed.ts";
+import { tokens } from "./fmt.ts";
 import type { Trace } from "./types.ts";
 
 // ---- which chats run -------------------------------------------------------------------------------------------
@@ -84,8 +86,6 @@ export function resync(t: Turns, chats: readonly Chat[]): Turns {
 
 // ---- the queue -------------------------------------------------------------------------------------------------
 
-/** An image of a message in the composer (its `Shot`, as far as the queue cares). */
-export type Pic = { media_type: string; data: string; name: string };
 /** A message typed while the chat's agent worked, whole. `id` is unique across tabs and is the `client` id the server
  *  and the transcript know it by. */
 export type Queued = { id: string; text: string; images: Pic[] };
@@ -174,11 +174,16 @@ export const reached = (q: Queue, id: string): Queue => ({
   steer: q.steer.map((s) => (s.id === id ? { ...s, reached: true, taking: false } : s)),
 });
 
-/** A withdraw of the steer `id` is on its way (`taking`), or failed to get an answer (not). */
-export const taking = (q: Queue, id: string, on: boolean): Queue => ({
+const markTaking = (q: Queue, id: string, on: boolean): Queue => ({
   ...q,
   steer: q.steer.map((s) => (s.id === id ? { ...s, taking: on } : s)),
 });
+
+/** A withdraw of the steer `id` is on its way. */
+export const taking = (q: Queue, id: string): Queue => markTaking(q, id, true);
+
+/** The withdraw of the steer `id` got no answer: it can be tried again. */
+export const released = (q: Queue, id: string): Queue => markTaking(q, id, false);
 
 /** What Alt+Up takes back: the last follow-up (by id: the server gives it back whole), else the last steer that can
  *  still be withdrawn and is not being. */
@@ -300,20 +305,9 @@ export function contextOf(msgs: readonly ChannelMsg[], chat: string): Context | 
 export const contextPct = (c: Context) =>
   c.window ? Math.round((c.used / c.window) * 100) : undefined;
 
-/** Tokens as `950`, `1.5k`, `84k`, `1.2M`. */
-export function tokens(n: number): string {
-  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
-  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
-  if (n >= 1000) return `${Number((n / 1000).toFixed(1))}k`;
-  return String(n);
-}
-
 /** `84k of 200k tokens`, or `84k tokens` when the window is not known. */
 export const contextTip = (c: Context) =>
   c.window ? `${tokens(c.used)} of ${tokens(c.window)} tokens` : `${tokens(c.used)} tokens`;
-
-/** `$0.042`, `$1.20`. */
-export const money = (usd: number) => `$${usd.toFixed(usd >= 1 ? 2 : 3)}`;
 
 /** The folder's own name, whichever way the path is written. */
 export const repoName = (path: string) => path.replace(/[\\/]+$/, "").replace(/^.*[\\/]/, "");

@@ -5,9 +5,9 @@ import path from "node:path";
 import { test } from "node:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { BrainError, FakeBrain } from "../src/brains/brain.ts";
-import { traceMessage } from "../src/brains/claude.ts";
+import { traceMessage } from "../src/brains/claude_trace.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -17,14 +17,20 @@ import {
   type TraceEvent,
 } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { searchFiles } from "../src/repo/repo.ts";
 import { Event } from "../src/std/aio.ts";
 import { LIVE } from "../src/ui/lines.ts";
 import { Channels } from "../src/ui/project.ts";
-import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import {
+  FakeAuth,
+  lobbyDeps,
+  newLobby,
+  personalApp,
+  startServer,
+  tmpDir,
+} from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
@@ -65,11 +71,11 @@ class Hanging extends FakeBrain {
 
 type Turns = [string, boolean, string | undefined][];
 
-function lobbyOf(brain: Hanging, human = new FakeHumans()) {
+function lobbyOf(brain: Hanging, human = new FakeChatHumans()) {
   const turns: Turns = [];
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     onTurn: (chat, running, ended) => turns.push([chat, running, ended]),
   });
@@ -95,7 +101,7 @@ test("test_onTurn_tells_a_start_and_an_end_and_two_turns_in_line_make_one_pair",
 
 test("test_stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () => {
   const brain = new Hanging();
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const { lobby, turns } = lobbyOf(brain, human);
   assert.equal(lobby.stop("c:1"), false); // nothing to stop
   const first = lobby.say("hang", { chat: "c:1" });
@@ -130,7 +136,7 @@ test("test_stop_ends_the_running_turn_and_the_one_in_line_as_stopped", async () 
 });
 
 test("test_a_turn_whose_provider_fails_ends_failed_and_the_chat_hears_the_error", async () => {
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const { lobby, turns } = lobbyOf(new Hanging(), human);
   await lobby.say("boom", { chat: "c:1" }).promise; // the handle still resolves
   assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
@@ -365,7 +371,7 @@ test("test_the_files_route_lists_the_project_repo", async () => {
 
 test("test_a_failed_turn_aborted_before_it_settles_still_ends_failed", async () => {
   let handle: { abort(): void } | null = null;
-  class Aborting extends FakeHumans {
+  class Aborting extends FakeChatHumans {
     override async notify(chat: string, text: string): Promise<void> {
       await super.notify(chat, text);
       if (text.includes("could not finish")) handle?.abort(); // a Stop lands between failure and settle

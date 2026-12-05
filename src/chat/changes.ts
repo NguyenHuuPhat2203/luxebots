@@ -13,24 +13,19 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ShellWatch } from "../core/domain.ts";
-import {
-  type CheckResult,
-  checksFileIn,
-  text as checksText,
-  selfPass,
-  signals,
-} from "../core/flow.ts";
+import { type CheckResult, checksFileIn, selfPass, signals } from "../core/flow.ts";
 import { slug } from "../core/home.ts";
 import type { ChangeBody, ChangeData, ChangeDiffBody, SlipMsg } from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
 import { Shadow, type ShadowWindow } from "../repo/shadow.ts";
 import { endingLines, endingsText, Undo } from "../repo/undo.ts";
 import { errorText, unixNow } from "../std/compat.ts";
+import { changeSlip } from "./change_slip.ts";
 
 /** Where the slips of a change go: `Humans` is one. */
 export interface Slips {
   slip(chat: string, kind: "change", key: string, text: string, data: ChangeData): void;
-  settle(chat: string, key: string, approved: boolean | null): void;
+  settle(chat: string, kind: "change", key: string, approved: boolean | null): void;
   notify(chat: string, text: string): Promise<void>;
 }
 
@@ -286,7 +281,7 @@ export class Changes {
     const e = this.open.get(chat);
     if (e?.asked) {
       e.asked = false;
-      this.host.settle(chat, changeKey(e.rec.id), null); // a new slip follows when the turn ends
+      this.host.settle(chat, "change", changeKey(e.rec.id), null); // a new slip follows when the turn ends
     }
   }
 
@@ -545,12 +540,12 @@ export class Changes {
     if (approved) {
       e.undo.drop();
       this.close(e, "approved", "human", reason);
-      this.host.settle(chat, key, true);
+      this.host.settle(chat, "change", key, true);
       return { note: `change #${id} approved` };
     }
     const { put, left } = e.undo.restore();
     this.close(e, "rejected", "human", reason);
-    this.host.settle(chat, key, false);
+    this.host.settle(chat, "change", key, false);
     const why = reason.trim();
     const said = why === "" ? "" : `: ${why}`;
     const back = put.length > 0 ? `; put back: ${put.join(", ")}` : "";
@@ -567,45 +562,10 @@ export class Changes {
 
   /** The slip's words and data for the open change `e`. */
   private slipOf(e: Entry): { text: string; data: ChangeData } {
-    const rec = e.rec;
-    const sum = rec.files.reduce(
-      (n, f) => ({ removed: n.removed + f.removed, added: n.added + f.added }),
-      { removed: 0, added: 0 },
-    );
-    const lines = [
-      `Change #${rec.id}: ${rec.files.length} file${rec.files.length === 1 ? "" : "s"}` +
-        ` (+${sum.added} -${sum.removed}), ${rec.turns} turn${rec.turns === 1 ? "" : "s"}`,
-      ...rec.files.map((f) => {
-        const eol = f.endings
-          ? `, line endings of ${f.endings} line${f.endings === 1 ? "" : "s"}`
-          : "";
-        return `- ${f.file} (+${f.added} -${f.removed}${eol})`;
-      }),
-    ];
-    const last = rec.rounds.at(-1);
-    const fresh = this.fresh(e);
-    if (last === undefined) lines.push("", "No checks ran on it.");
-    else {
-      const stale = fresh === null ? " (the developer wrote after them)" : "";
-      lines.push("", `Checks, round ${rec.rounds.length}${stale}:`, checksText(last.results));
-    }
-    if (rec.held.length > 0)
-      lines.push("", "Look at these first:", ...rec.held.map((h) => `- ${h}`));
-    if (rec.hints.length > 0) lines.push("", "Also:", ...rec.hints.map((h) => `- ${h}`));
-    if (e.ended !== "") lines.push("", `(${e.ended})`);
-    const shown = last?.results ?? [];
-    return {
-      text: lines.join("\n"),
-      data: {
-        id: rec.id,
-        files: rec.files,
-        held: rec.held,
-        hints: rec.hints,
-        checks: shown.map((c) => ({ name: c.name, ok: c.ok })),
-        rounds: rec.rounds.length,
-        turns: rec.turns,
-      },
-    };
+    return changeSlip(e.rec, {
+      stale: e.rec.rounds.length > 0 && this.fresh(e) === null,
+      ended: e.ended,
+    });
   }
 
   private askOf(e: Entry): SlipMsg {

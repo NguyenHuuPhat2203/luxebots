@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { address, startAddress, storeKey } from "../preview";
+import { useStored } from "../useStored";
 import "../styles/preview.css";
 
 /** The address typed in each repo's Preview pane and not loaded, kept while the page lives. */
@@ -12,8 +13,10 @@ const typed = new Map<string, string>();
  *  again. */
 export default function PreviewPane(p: { repo: string; declared: string | null }) {
   const own = location.origin;
-  const [url, setUrl] = useState(() =>
-    startAddress(localStorage.getItem(storeKey(p.repo)), p.declared, own),
+  const [url, setUrl] = useStored(
+    storeKey(p.repo),
+    (raw) => startAddress(raw, p.declared, own),
+    String,
   );
   const [text, setText] = useState(() => typed.get(p.repo) ?? url);
   const type = (t: string) => {
@@ -32,7 +35,6 @@ export default function PreviewPane(p: { repo: string; declared: string | null }
     setUrl(a.url);
     setRound((n) => n + 1);
     typed.delete(p.repo);
-    localStorage.setItem(storeKey(p.repo), a.url);
   };
 
   return (

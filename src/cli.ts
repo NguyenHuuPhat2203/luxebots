@@ -36,15 +36,16 @@ import { Users } from "./core/users.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
 import { timeout } from "./std/aio.ts";
 import { errorText, resolveReal, ValueError } from "./std/compat.ts";
-import type { ChatBridge, Hub } from "./ui/chat_apps/chat_bridge.ts";
+import type { ChatBridge } from "./ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
+import type { Hub } from "./ui/chat_apps/hub.ts";
 import { SlackChat } from "./ui/chat_apps/slack_chat.ts";
 import { TelegramChat } from "./ui/chat_apps/telegram_chat.ts";
 import { EditorEndpoint } from "./ui/editor/chat.ts";
 import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor/tools.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
-import { type App, createApp } from "./ui/server.ts";
+import { type App, type AppOptions, createApp } from "./ui/server.ts";
 import {
   ClaimError,
   claimHome,
@@ -104,8 +105,7 @@ interface Parts {
  */
 export function compose(
   parts: Parts,
-  period?: number,
-  light = false,
+  opts: Pick<AppOptions, "period" | "light"> = {},
 ): { app: App; projects: Projects } {
   const { auth, brain, users, personal, editorTools } = parts;
   const secrets = parts.secrets ?? Secrets.in(home());
@@ -115,26 +115,16 @@ export function compose(
     current: (user = "") => projects.current(user),
     projects: () => projects.all(),
     // only the bridges call this: text typed in an app, not the web composer's
-    command: (p, text, chat, opts) =>
-      p.commands.run(text, { chat, kit: nothing, admin: opts?.admin ?? true, via: "app" }),
+    command: async (p, text, chat, opts) => {
+      await p.commands.run(text, { chat, kit: nothing, admin: opts?.admin ?? true, via: "app" });
+    },
     known: (user = "") => projects.known(user),
     switch: (ws, user = "") => projects.use(projects.for(user, ws)),
     loggedIn: () => auth.loggedIn(),
-    changed: () => {
-      if (users) {
-        const admins = new Set(
-          users
-            .all()
-            .filter((u) => u.admin)
-            .map((u) => u.name),
-        );
-        for (const p of projects.all()) {
-          if (admins.has(p.user)) p.channels.push({ type: "connections", channel: "" });
-        }
-      } else {
-        projects.current("").channels.push({ type: "connections", channel: "" });
-      }
-    },
+    changed: () =>
+      projects.connectionsChanged(
+        (name) => users?.all().some((u) => u.name === name && u.admin) ?? false,
+      ),
     ...(users
       ? {
           user: (name: string) => users.all().find((u) => u.name === name) ?? null,
@@ -164,13 +154,10 @@ export function compose(
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const app = createApp(
-    { projects, auth, inbox, git, mcp, secrets, apps, nothing },
-    editor,
-    users,
-    period,
-    light,
-  );
+  const app = createApp({ projects, auth, inbox, git, mcp, secrets, apps, nothing }, editor, {
+    ...(users ? { users } : {}),
+    ...opts,
+  });
   return { app, projects };
 }
 
@@ -190,40 +177,69 @@ export function editorToolsOf(value: string | undefined): EditorTools | undefine
   return mode;
 }
 
-/** The real identity, brain, mailbox and bots of `luxebots` (`serve`: a company server). */
-function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: string): Parts {
-  const editorTools = editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS); // read once, for every request; compose defaults it
+/** The identity every `luxebots` shares: where its state is, who it signs in as, and where the cost of its sessions is kept. */
+function identity(secrets: Secrets) {
   const root = home();
-  const auth = new ClaudeAuth(path.join(root, "claude"), { secrets });
-  const ledger = path.join(root, "session_costs.json");
-  if (serve) {
-    // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
-    const claude = new ClaudeBrain({ env: auth.env, disk: false, ledger });
-    const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
-    const bots = (hub: Hub) => [new SlackChat(root, hub, { secrets })];
-    return { auth, brain, users, personal: null, bots, editorTools, secrets };
-  }
+  return {
+    root,
+    auth: new ClaudeAuth(path.join(root, "claude"), { secrets }),
+    ledger: path.join(root, "session_costs.json"),
+  };
+}
+
+/** What a personal install (and a terminal chat's app) is made of: its identity, its MCP servers, and Claude with the roles that only read going to Codex or Antigravity. */
+function personalBase(secrets: Secrets) {
+  const { root, auth, ledger } = identity(secrets);
   const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
-  const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger, mcp }), [
-    openaiRoute(new CodexBrain(undefined, secrets)),
+  const brain = new ByModel(new ClaudeBrain({ env: () => auth.runEnv(), ledger, mcp }), [
+    openaiRoute(new CodexBrain(secrets)),
     googleRoute(new AntigravityBrain(root, secrets)),
   ]);
-  if (chatRepo !== undefined) {
-    // a terminal chat's app: the folder it runs in, and no mailbox or chat app
-    return {
-      auth,
-      brain,
-      users: null,
-      personal: { repo: chatRepo, inbox: null, bots: null, git: null, mcp },
-      editorTools,
-      secrets,
-    };
-  }
+  return { root, auth, mcp, brain };
+}
+
+/** `LUXEBOTS_EDITOR_TOOLS`, read once for every request; `compose` defaults it. */
+const editorToolsFromEnv = () => editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS);
+
+/** `luxebots serve`: a company server, whose chat bot (if any) is Slack's. */
+function serverParts(users: Users, secrets: Secrets): Parts {
+  const { root, auth, ledger } = identity(secrets);
+  // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
+  const claude = new ClaudeBrain({ env: () => auth.runEnv(), disk: false, ledger });
+  const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
+  const bots = (hub: Hub) => [new SlackChat(root, hub, { secrets })];
+  return {
+    auth,
+    brain,
+    users,
+    personal: null,
+    bots,
+    editorTools: editorToolsFromEnv(),
+    secrets,
+  };
+}
+
+/** A terminal chat's app: the folder it runs in, and no mailbox or chat app. */
+function chatParts(secrets: Secrets, repo: string): Parts {
+  const { auth, mcp, brain } = personalBase(secrets);
+  return {
+    auth,
+    brain,
+    users: null,
+    personal: { repo, inbox: null, bots: null, git: null, mcp },
+    editorTools: editorToolsFromEnv(),
+    secrets,
+  };
+}
+
+/** The default `luxebots`: a personal install over `workspaces/`, with its mailbox and chat apps. */
+function personalParts(secrets: Secrets): Parts {
+  const { root, auth, mcp, brain } = personalBase(secrets);
   const repo = path.join(process.cwd(), "workspaces");
   mkdirSync(repo, { recursive: true });
   // another app is one more bridge in this list
   const bots = (hub: Hub) => [
-    new TelegramChat(root, hub, undefined, secrets),
+    new TelegramChat(root, hub, { secrets }),
     new DiscordChat(root, hub, { secrets }),
     new SlackChat(root, hub, { secrets }),
   ];
@@ -234,7 +250,7 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
     mcp,
   };
-  return { auth, brain, users: null, personal, editorTools, secrets };
+  return { auth, brain, users: null, personal, editorTools: editorToolsFromEnv(), secrets };
 }
 
 /** `luxebots user ...`: what it prints. */
@@ -567,8 +583,7 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
 
 /** The app a terminal chat runs when none runs: the light one, over the folder the chat works in. */
 export function chatApp(cwd: string): { app: App; projects: Projects } {
-  const users = new Users(path.join(home(), "users.json"));
-  return compose(realParts(false, users, Secrets.in(home()), cwd), undefined, true);
+  return compose(chatParts(Secrets.in(home()), cwd), { light: true });
 }
 
 /** All of `stream`, as text. */
@@ -595,6 +610,69 @@ async function moved(): Promise<Secrets> {
   return secrets;
 }
 
+type Values = ReturnType<typeof parse>["values"];
+
+/** `luxebots chat`: the terminal chat, on this home's app or one it builds. */
+async function chatCommand(values: Values, port: number): Promise<number> {
+  const effort = values.effort;
+  if (effort !== undefined && asEffort(effort) === null) {
+    const choices = EFFORTS.map((e) => `'${e}'`).join(", ");
+    throw new UsageError(`argument --effort: invalid choice: '${effort}' (choose from ${choices})`);
+  }
+  let owned = false;
+  const code = await chat(
+    {
+      port: values.port === undefined ? undefined : port,
+      resume: values.continue,
+      model: values.model,
+      effort,
+      print: values.print ?? (process.stdin.isTTY ? undefined : await readAll(process.stdin)),
+    },
+    {
+      input: process.stdin,
+      output: process.stdout,
+      err: process.stderr,
+      env: process.env,
+      cwd: process.cwd(),
+      build: () => {
+        owned = true;
+        return chatApp(process.cwd()).app;
+      },
+    },
+  );
+  // The app stopped its runs, but a child process of one may outlive that: end the process as
+  // the signal path does, once what was written is out.
+  if (owned) await flushAndExit(code);
+  return code;
+}
+
+/** `luxebots` and `luxebots serve`: the app of this home (`build` makes what it is made of, once nobody else serves the home), until a signal ends it. */
+async function serve(build: () => Parts, port: number): Promise<number> {
+  const live = await liveRecord();
+  if (live) {
+    console.error(`luxebots: this home is already served by ${holder(live)}`);
+    return 1;
+  }
+  const sealed = sealHome();
+  if (sealed) console.error(`luxebots: ${sealed}`);
+  const parts = build();
+  const { app } = compose(parts);
+  const root = home();
+  console.log(
+    parts.personal
+      ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://127.0.0.1:${port}`
+      : `company server\nhome ${root}\nhttp://127.0.0.1:${port}`,
+  );
+  try {
+    await listen(app, port);
+  } catch (e) {
+    if (!(e instanceof ClaimError)) throw e;
+    console.error(`luxebots: ${e.message}`); // another process claimed the home, or kept taking it, while this one started
+    return 1;
+  }
+  return 0;
+}
+
 async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parse(argv);
   if (values.help) {
@@ -614,42 +692,8 @@ async function run(argv: string[]): Promise<number> {
 
   // before anything reads a credential, whatever an older luxebots kept elsewhere moves into the store
   const secrets = cmd === "user" ? null : await moved();
-  if (cmd === "chat") {
-    const effort = values.effort;
-    if (effort !== undefined && asEffort(effort) === null) {
-      const choices = EFFORTS.map((e) => `'${e}'`).join(", ");
-      throw new UsageError(
-        `argument --effort: invalid choice: '${effort}' (choose from ${choices})`,
-      );
-    }
-    let owned = false;
-    const code = await chat(
-      {
-        port: values.port === undefined ? undefined : port,
-        resume: values.continue,
-        model: values.model,
-        effort,
-        print: values.print ?? (process.stdin.isTTY ? undefined : await readAll(process.stdin)),
-      },
-      {
-        input: process.stdin,
-        output: process.stdout,
-        err: process.stderr,
-        env: process.env,
-        cwd: process.cwd(),
-        build: () => {
-          owned = true;
-          return chatApp(process.cwd()).app;
-        },
-      },
-    );
-    // The app stopped its runs, but a child process of one may outlive that: end the process as
-    // the signal path does, once what was written is out.
-    if (owned) await flushAndExit(code);
-    return code;
-  }
-  const root = home();
-  const users = new Users(path.join(root, "users.json"));
+  if (cmd === "chat") return chatCommand(values, port);
+  const users = new Users(path.join(home(), "users.json"));
   if (cmd === "user") {
     console.log(runUser(users, rest[0], rest[1], values.admin));
     return 0;
@@ -664,31 +708,11 @@ async function run(argv: string[]): Promise<number> {
       err: process.stderr,
     });
   }
-  if (cmd === "serve" && users.all().length === 0) {
+  const store = secrets ?? Secrets.in(home());
+  if (cmd !== "serve") return serve(() => personalParts(store), port);
+  if (users.all().length === 0)
     throw new UsageError("no users yet: luxebots user add <name> --admin");
-  }
-  const live = await liveRecord();
-  if (live) {
-    console.error(`luxebots: this home is already served by ${holder(live)}`);
-    return 1;
-  }
-  const sealed = sealHome();
-  if (sealed) console.error(`luxebots: ${sealed}`);
-  const parts = realParts(cmd === "serve", users, secrets ?? Secrets.in(root));
-  const { app } = compose(parts);
-  console.log(
-    parts.personal
-      ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://127.0.0.1:${port}`
-      : `company server\nhome ${root}\nhttp://127.0.0.1:${port}`,
-  );
-  try {
-    await listen(app, port);
-  } catch (e) {
-    if (!(e instanceof ClaimError)) throw e;
-    console.error(`luxebots: ${e.message}`); // another process claimed the home, or kept taking it, while this one started
-    return 1;
-  }
-  return 0;
+  return serve(() => serverParts(users, store), port);
 }
 
 /** The command line: runs `argv` (without `node` and the script), answers the exit code. */

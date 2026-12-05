@@ -125,9 +125,7 @@ export async function migrateSecrets(
   };
 
   // the store's own old names first: the old places below give their values by the new ones
-  const stale = Object.keys(RENAMED).filter(
-    (n) => secrets.get(n) !== null || secrets.needsReset(n),
-  );
+  const stale = Object.keys(RENAMED).filter((n) => secrets.has(n) || secrets.needsReset(n));
   if (stale.length > 0) keep(secrets.file);
   for (const from of stale) secrets.rename(from, RENAMED[from] as string);
   /** the text of a blob an older luxebots sealed (base64 of the sealed bytes, as its files kept it) */
@@ -180,7 +178,7 @@ export async function migrateSecrets(
   const unreadable: string[] = [];
   for (const f of found) {
     for (const name of f.unreadable) {
-      if (secrets.get(name) !== null || secrets.needsReset(name) || name in values) continue;
+      if (secrets.has(name) || secrets.needsReset(name) || name in values) continue;
       unreadable.push(name);
       report(
         `secrets: ${name} in ${f.file} cannot be read by this user (sealed for another): set it again; the old file is left as it is`,
@@ -196,11 +194,9 @@ export async function migrateSecrets(
 
   // expand: the copies come first, then the store, and only then the old files lose their secrets
   for (const f of changing) keep(f.file);
-  const missing = Object.fromEntries(
-    Object.entries(values).filter(([n]) => secrets.get(n) === null),
-  );
+  const missing = Object.fromEntries(Object.entries(values).filter(([n]) => !secrets.has(n)));
   if (Object.keys(missing).length > 0) secrets.setAll(missing);
-  for (const f of changing) f.strip(Object.keys(f.values).filter((n) => secrets.get(n) !== null));
+  for (const f of changing) f.strip(Object.keys(f.values).filter((n) => secrets.has(n)));
   return { moved: Object.keys(missing), renamed: stale, unreadable, backup };
 }
 

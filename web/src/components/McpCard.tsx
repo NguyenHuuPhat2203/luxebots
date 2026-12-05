@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { McpServerView, McpStatus } from "../../../src/core/wire.ts";
-import { TabStatus, useResource, useRun } from "../shared.tsx";
+import { type Run, TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
 
 /** What a server is for, in words: its roles and whether a read-only role may have it. */
@@ -15,7 +15,7 @@ function Server(p: {
   busy: string;
   run: (command: string, key?: string) => Promise<boolean>;
   label: (key: string, text: string) => string;
-  keep: ReturnType<typeof useRun>;
+  keep: Run;
 }) {
   const { s, busy, run, label, keep } = p;
   const kind = s.type === "stdio" ? "Environment" : "Headers";
@@ -102,13 +102,13 @@ function Server(p: {
 /** Your own MCP servers for the agents (Settings › Connections): list, add, switch, roles, drop. Headers and environments
  *  are secrets: they go in through POST /api/secrets under a name the card shows (also listed in Keys & tokens once set). */
 export default function McpCard() {
-  const { data, error, gone, loading, load } = useResource<McpStatus>("/api/mcp", 2000);
+  const { props, data, error, gone, loading, load } = useCard<McpStatus>("/api/mcp");
   const { busy, reply, run, label } = useRun("/api/mcp", load);
   const keep = useRun("/api/secrets", load);
   const [sse, setSse] = useState(false);
   if (gone) return null;
   return (
-    <details className="card">
+    <details className="card" {...props}>
       <summary>
         <h3>
           MCP servers{" "}

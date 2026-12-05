@@ -5,7 +5,8 @@
  * `SendMessage`; a feature's task takes no words, its run is a single message. The web's routes
  * and the `/subagent` command both go through here and say the same things.
  */
-import type { Lobby } from "../chat/lobby.ts";
+import type { Fleet } from "../chat/fleet.ts";
+import type { Steering } from "../chat/steering.ts";
 import type { Toolkit } from "../core/domain.ts";
 import type { Orchestrator } from "../orchestrator/service.ts";
 import type { Handle } from "../std/aio.ts";
@@ -44,31 +45,34 @@ const STOPPED = (s: { id: string; description: string }) =>
   `The human stopped your subagent ${named(s)}. Do not start it again unless the human asks.`;
 
 export class Subagents {
-  private readonly lobby: Pick<Lobby, "fleet" | "tell" | "note">;
+  private readonly fleet: Fleet;
+  private readonly steering: Pick<Steering, "note">;
   private readonly orch: Pick<Orchestrator, "stopRun">;
   private readonly tell: Tell;
 
   constructor(
-    lobby: Pick<Lobby, "fleet" | "tell" | "note">,
+    fleet: Fleet,
+    steering: Pick<Steering, "note">,
     orch: Pick<Orchestrator, "stopRun">,
     tell: Tell,
   ) {
-    this.lobby = lobby;
+    this.fleet = fleet;
+    this.steering = steering;
     this.orch = orch;
     this.tell = tell;
   }
 
   /** The chat's subagents, one a line (id, state, what it does); empty when there are none. */
   list(chat: string): string[] {
-    return this.lobby.fleet
+    return this.fleet
       .list(chat)
       .map((s) => `${s.id}  ${s.standing}  ${s.description || "(no description)"}`);
   }
 
   /** Stop subagent `id` of the chat's running turn; the developer goes on and reads that it was stopped. */
   async stop(chat: string, id: string): Promise<Answer> {
-    const one = this.lobby.fleet.find(chat, id);
-    const done = await this.lobby.fleet.stop(chat, id);
+    const one = this.fleet.find(chat, id);
+    const done = await this.fleet.stop(chat, id);
     switch (done) {
       case "idle":
         return { ok: false, note: NO_TURN };
@@ -77,14 +81,14 @@ export class Subagents {
       case "over":
         return { ok: false, note: `${one ? named(one) : id} has already finished` };
       case "stopped":
-        if (one) this.lobby.note(chat, STOPPED(one));
+        if (one) this.steering.note(chat, STOPPED(one));
         return { ok: true, note: `stopped ${one ? named(one) : id}` };
     }
   }
 
   /** Words for a subagent that is running, through the developer at work. */
   steer(chat: string, id: string, text: string, kit: Toolkit | null): Answer {
-    const one = this.lobby.fleet.find(chat, id);
+    const one = this.fleet.find(chat, id);
     if (one === null) return { ok: false, note: `no subagent ${id} in this chat` };
     if (one.standing !== "running") {
       return { ok: false, note: `${named(one)} is not running: revive it to give it more work` };
@@ -100,7 +104,7 @@ export class Subagents {
    * a turn of the chat starts with the words (`turn`).
    */
   revive(chat: string, id: string, text: string, kit: Toolkit | null): Answer {
-    const one = this.lobby.fleet.find(chat, id);
+    const one = this.fleet.find(chat, id);
     if (one === null) return { ok: false, note: `no subagent ${id} in this chat` };
     if (one.standing === "running") {
       return { ok: false, note: `${named(one)} is running: steer it instead` };

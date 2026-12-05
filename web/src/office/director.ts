@@ -1,4 +1,6 @@
 import { fmtDur } from "../blocks.ts";
+import { money } from "../fmt.ts";
+import { toolInfo } from "../tools.ts";
 import { slipId } from "../slips.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
@@ -39,41 +41,6 @@ const short = (s: string) => {
   return s.length > 24 ? `${s.slice(0, 23)}…` : s;
 };
 
-const FETCH: Record<string, true> = Object.fromEntries(
-  [
-    "Read",
-    "Glob",
-    "Grep",
-    "WebFetch",
-    "WebSearch",
-    "read_file",
-    "file_search",
-    "grep_search",
-    "semantic_search",
-    "list_dir",
-    "search_workspace_symbols",
-    "view_image",
-    "get_errors",
-    "get_changed_files",
-    "fetch_webpage",
-  ].map((k) => [k, true as const]),
-);
-const WRITE: Record<string, true> = Object.fromEntries(
-  [
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "replace_string_in_file",
-    "multi_replace_string_in_file",
-    "insert_edit_into_file",
-    "apply_patch",
-    "create_file",
-    "create_directory",
-    "edit_notebook_file",
-    "vscode_edit",
-    "vscode_write",
-  ].map((k) => [k, true as const]),
-);
 /** Which role a gate's slip walks to (`GATES` of src/orchestrator/state.ts are its keys; a test compares them). */
 export const GATE_ROLE: Record<string, string> = {
   spec: "business-analyst",
@@ -336,8 +303,8 @@ export class Director {
           this.owners.set(m.call, fig);
           cue({ kind: "type" });
           out.push({ fig: `sub:${m.call}`, role: name, sub: true, action: { kind: "enter" } });
-        } else if (FETCH[tool]) cue({ kind: "fetch" });
-        else if (WRITE[tool]) cue({ kind: "write" });
+        } else if (toolInfo(tool)?.fetch) cue({ kind: "fetch" });
+        else if (toolInfo(tool)?.edit) cue({ kind: "write" });
         else cue({ kind: "type" });
         break;
       }
@@ -345,7 +312,8 @@ export class Director {
         // the server sends a diff instead of the tool_result of an edit
         if (m.call && f.inflight.has(m.call)) f.inflight.delete(m.call);
         else {
-          const edit = [...f.inflight].findLast(([, c]) => WRITE[c.tool]) ?? [...f.inflight].at(-1);
+          const edit =
+            [...f.inflight].findLast(([, c]) => toolInfo(c.tool)?.edit) ?? [...f.inflight].at(-1);
           if (edit) f.inflight.delete(edit[0]);
         }
         f.thinking = false;
@@ -372,7 +340,7 @@ export class Director {
         f.thinking = false;
         if (res.is_error) f.err = "turn";
         else f.done = true;
-        f.summary = `$${(res.cost_usd ?? 0).toFixed(2)} · ${fmtDur(res.duration_ms ?? 0)}`;
+        f.summary = `${money(res.cost_usd ?? 0, 2)} · ${fmtDur(res.duration_ms ?? 0)}`;
         break;
       }
     }

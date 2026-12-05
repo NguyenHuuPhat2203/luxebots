@@ -21,12 +21,12 @@ import {
   lastQueued,
   latestTodos,
   mergeQueues,
-  money,
   NO_TURNS,
   type Queue,
   type Queued,
   queuedOf,
   reached,
+  released,
   repoName,
   resync,
   seed,
@@ -35,8 +35,8 @@ import {
   shownQueue,
   showProgress,
   taking,
-  tokens,
 } from "../../web/src/dock.ts";
+import { money, tokens } from "../../web/src/fmt.ts";
 import type { Trace } from "../../web/src/types.ts";
 
 const card = (id: string, text = id, images: Queued["images"] = []): Queued => ({
@@ -212,6 +212,7 @@ test("test_numbers_read_short", () => {
   ]);
   assert.equal(money(0.042), "$0.042");
   assert.equal(money(1.2), "$1.20");
+  assert.equal(money(0.5, 2), "$0.50");
   assert.equal(repoName("D:\\Work\\my-repo\\"), "my-repo");
   assert.equal(repoName("/home/me/repo"), "repo");
 });
@@ -400,10 +401,10 @@ test("test_a_line_goes_to_the_lobby_as_a_steer_or_a_follow_up_with_its_id", () =
 
 test("test_a_steer_being_taken_back_is_skipped_by_a_second_alt_up_until_the_request_fails", () => {
   const q = steers("s1", "s2");
-  const taken = taking(q, "s2", true);
+  const taken = taking(q, "s2");
   assert.equal(steerOf(taken), "s1"); // not s2 again: its withdraw is on its way
-  assert.equal(lastQueued(taking(taken, "s1", true)), null);
-  assert.equal(steerOf(taking(taken, "s2", false)), "s2"); // no answer: it can be tried again
+  assert.equal(lastQueued(taking(taken, "s1")), null);
+  assert.equal(steerOf(released(taken, "s2")), "s2"); // no answer: it can be tried again
   const found = reached(taken, "s2"); // the withdraw found it with the developer
   assert.deepEqual(
     found.steer.map((s) => [s.reached, s.taking]),

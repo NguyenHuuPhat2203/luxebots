@@ -34,7 +34,7 @@ test("test_set_api_key_throws_when_the_subscription_logout_fails_and_writes_no_k
   const a = cli.auth(path.join(dir, "claude"));
   await assert.rejects(a.setApiKey("sk-ant-good"), /logout exited with code 1: boom/);
   assert.equal(Secrets.in(dir).get("anthropic.api_key"), null);
-  assert.equal(a.env[KEY_ENV], "");
+  assert.equal(a.runEnv()[KEY_ENV], "");
 });
 
 test("test_the_cli_exit_code_and_output_reach_the_error_of_a_failed_logout", async () => {
@@ -160,14 +160,14 @@ test("test_api_key_replaces_the_subscription_and_masks_host_credentials", async 
   const a = cli.auth(path.join(tmp, "claude"), {
     fetchFn: (async () => new Response("{}", { status })) as typeof fetch,
   });
-  const shared = a.env; // what ClaudeBrain holds
-  assert.ok(shared[KEY_ENV] === "" && shared.CLAUDE_CODE_OAUTH_TOKEN === ""); // host's blanked
+  const shared = { get: () => a.runEnv() }; // what ClaudeBrain reads at each run
+  assert.ok(shared.get()[KEY_ENV] === "" && shared.get().CLAUDE_CODE_OAUTH_TOKEN === ""); // host's blanked
 
   await assert.rejects(a.setApiKey("hello"), /not an Anthropic API key/);
 
   await assert.rejects(a.setApiKey("sk-ant-bad"), /HTTP 401/);
   assert.ok(
-    shared[KEY_ENV] === "" &&
+    shared.get()[KEY_ENV] === "" &&
       Secrets.in(tmp).get("anthropic.api_key") === null &&
       cli.calls().length === 0,
   ); // sub kept
@@ -175,14 +175,14 @@ test("test_api_key_replaces_the_subscription_and_masks_host_credentials", async 
   status = 200;
   await a.setApiKey("  sk-ant-good \n");
   assert.deepEqual(cli.calls(), [["auth", "logout"]]);
-  assert.equal(shared[KEY_ENV], "sk-ant-good");
-  assert.equal(new ClaudeAuth(path.join(tmp, "claude")).env[KEY_ENV], "sk-ant-good"); // survives restart
+  assert.equal(shared.get()[KEY_ENV], "sk-ant-good");
+  assert.equal(new ClaudeAuth(path.join(tmp, "claude")).runEnv()[KEY_ENV], "sk-ant-good"); // survives restart
   if (process.platform !== "win32") {
     assert.equal(statSync(path.join(tmp, "secrets.json")).mode & 0o777, 0o600);
   }
 
   assert.equal(await a.logout(), "API key removed");
-  assert.equal(shared[KEY_ENV], "");
+  assert.equal(shared.get()[KEY_ENV], "");
   assert.equal(Secrets.in(tmp).get("anthropic.api_key"), null);
 });
 
@@ -191,10 +191,10 @@ test("test_the_api_key_env_follows_the_store_whoever_changes_it", async () => {
   const cli = fakeCli();
   const secrets = Secrets.in(tmp);
   const a = cli.auth(path.join(tmp, "claude"), { secrets });
-  assert.equal(a.env[KEY_ENV], "");
+  assert.equal(a.runEnv()[KEY_ENV], "");
 
   secrets.set("anthropic.api_key", "sk-ant-set");
-  assert.equal(a.env[KEY_ENV], "sk-ant-set");
+  assert.equal(a.runEnv()[KEY_ENV], "sk-ant-set");
   assert.ok(a.usingApiKey());
   // a key put there by another hand puts the subscription away: the two are never both in use
   await until(
@@ -202,15 +202,15 @@ test("test_the_api_key_env_follows_the_store_whoever_changes_it", async () => {
     "the subscription's logout",
   );
 
-  // `luxebots secret set` in another process: the server sees it at its next look
+  // `luxebots secret set` in another process: the next run reads it at once (the key is read at use);
+  // the server's next look tells the listeners (the subscription is put away)
   Secrets.in(tmp).set("anthropic.api_key", "sk-ant-other");
-  assert.notEqual(a.env[KEY_ENV], "sk-ant-other");
   secrets.refresh();
-  assert.equal(a.env[KEY_ENV], "sk-ant-other");
+  assert.equal(a.runEnv()[KEY_ENV], "sk-ant-other");
 
   Secrets.in(tmp).drop("anthropic.api_key");
   secrets.refresh();
-  assert.ok(a.env[KEY_ENV] === "" && !a.usingApiKey());
+  assert.ok(a.runEnv()[KEY_ENV] === "" && !a.usingApiKey());
 });
 
 test("test_setting_the_key_signs_the_subscription_out_once", async () => {

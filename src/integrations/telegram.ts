@@ -4,6 +4,7 @@
  * is the bot): it stays out of every error.
  */
 import { OSError, reason } from "../std/compat.ts";
+import { CALL_TIMEOUT_MS, readCapped } from "../std/web_call.ts";
 
 const API = "https://api.telegram.org";
 export const LIMIT = 3500; // characters per message; Telegram takes 4096 after its own parsing
@@ -46,14 +47,15 @@ export class Bot {
     return ((await res.json()) as { result: unknown }).result;
   }
 
-  async download(fileId: string): Promise<Uint8Array> {
+  /** The bytes of a file of Telegram; reading stops, with an error, past `limit` bytes. */
+  async download(fileId: string, limit = Number.POSITIVE_INFINITY): Promise<Uint8Array> {
     const file = (await this.call("getFile", 30, { file_id: fileId })) as { file_path: string };
     try {
       const res = await this.fetchFn(`${API}/file/bot${this.token}/${file.file_path}`, {
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(res.statusText);
-      return new Uint8Array(await res.arrayBuffer());
+      return await readCapped(res, limit);
     } catch (e) {
       throw new OSError(`Telegram file not downloaded: ${reason(e)}`);
     }

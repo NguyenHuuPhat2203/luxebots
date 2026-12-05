@@ -9,33 +9,20 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import Icon from "./Icon";
 import {
   beyond,
   clampShare,
-  close as closePane,
-  even,
-  flatten,
   type Group,
   groups,
-  initial,
-  isOpen,
   type Layout,
   MIN_SHARE,
-  move,
-  moveToEdge,
-  onScreen,
-  open as openPane,
   PANES,
   type PaneId,
   paneIds,
-  parse,
-  resize,
   type Side,
   type Split,
   type Tree,
@@ -43,115 +30,8 @@ import {
   zoneAt,
 } from "../panes";
 import { useDismiss, useMenuKeys, useTablist } from "../shared";
+import type { PanesApi } from "../usePanes";
 import "../styles/panes.css";
-
-/** Under this width the panes are one group of tabs. */
-const NARROW = "(max-width: 900px)";
-const watchNarrow = (fn: () => void) => {
-  const m = matchMedia(NARROW);
-  m.addEventListener("change", fn);
-  return () => m.removeEventListener("change", fn);
-};
-const isNarrow = () => matchMedia(NARROW).matches;
-
-/** The tab that takes the focus once the layout has changed (a keyboard move leaves it behind). With `lost` it does only
- *  if the change left the focus nowhere (on the page, or in a pane that is now hidden). */
-type FocusAfter = { id: PaneId; lost?: boolean };
-
-/** What App holds of the layout: what is drawn, which panes are on screen, and the ways to change it. */
-export type PanesApi = {
-  /** what is drawn: the saved layout, or on a narrow screen one group of every open pane */
-  view: Layout;
-  narrow: boolean;
-  /** the panes the human sees now: the shown tab of each group */
-  visible: ReadonlySet<PaneId>;
-  /** a pane open (shown or behind another tab) */
-  isOpen: (id: PaneId) => boolean;
-  /** open it if closed, bring its tab forward either way */
-  show: (id: PaneId) => void;
-  /** a key's toggle (Ctrl+B, Ctrl+\): a pane on screen closes, one behind a tab or closed comes to the front. On a narrow
-   *  screen an open pane only changes the tab shown (back to chat when it is the one shown) and leaves the saved layout
-   *  alone; a closed one is opened in the saved layout and brought to the front. A focus the change leaves nowhere goes
-   *  to a tab (`focusAfter`). */
-  toggle: (id: PaneId) => void;
-  /** the menu's toggle: an open pane closes, a closed one opens */
-  setOpen: (id: PaneId, on: boolean) => void;
-  reset: () => void;
-  edit: (fn: (l: Layout) => Layout) => void;
-  focusAfter: RefObject<FocusAfter | null>;
-};
-
-/** The layout, kept in `localStorage["panes"]`, and what follows from it. The narrow screen's shown tab is not saved. */
-export function usePanes(): PanesApi {
-  const [layout, setLayout] = useState(() => parse(localStorage.getItem("panes")));
-  const [pick, setPick] = useState<PaneId>("chat");
-  const narrow = useSyncExternalStore(watchNarrow, isNarrow);
-  const focusAfter = useRef<FocusAfter | null>(null);
-  useEffect(() => {
-    localStorage.setItem("panes", JSON.stringify(layout));
-  }, [layout]);
-  const view = useMemo(() => (narrow ? flatten(layout, pick) : layout), [narrow, layout, pick]);
-  const visible = useMemo(() => onScreen(view), [view]);
-  const latest = useRef({ layout, visible, narrow, pick });
-  latest.current = { layout, visible, narrow, pick };
-  const show = useCallback((id: PaneId) => {
-    setLayout((l) => openPane(l, id));
-    setPick(id);
-  }, []);
-  const toggle = useCallback(
-    (id: PaneId) => {
-      const now = latest.current;
-      let to = id; // the tab that takes the focus if the change leaves it nowhere
-      if (now.narrow && isOpen(now.layout, id)) {
-        to = now.pick === id ? "chat" : id;
-        setPick((p) => (p === id ? "chat" : id));
-      } else if (!now.narrow && id !== "chat" && now.visible.has(id)) {
-        to = "chat";
-        setLayout((l) => closePane(l, id));
-      } else show(id);
-      // anything of the pane area can hold the focus that the change takes away: a pane's body, its tab, its menu
-      // button, a splitter beside it
-      if (document.activeElement?.closest(".panes")) focusAfter.current = { id: to, lost: true };
-    },
-    [show],
-  );
-  const setOpen = useCallback(
-    (id: PaneId, on: boolean) => (on ? show(id) : setLayout((l) => closePane(l, id))),
-    [show],
-  );
-  const reset = useCallback(() => {
-    setLayout(initial());
-    setPick("chat");
-  }, []);
-  // Ctrl+\ opens or closes the Office pane and Ctrl+B the Chats pane, from anywhere, the composer too: taken in the
-  // capture phase, like Ctrl+O.
-  useEffect(() => {
-    const flip = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
-      const pane = e.key === "\\" ? "office" : e.key.toLowerCase() === "b" ? "chats" : null;
-      if (pane === null) return;
-      e.preventDefault();
-      toggle(pane);
-    };
-    window.addEventListener("keydown", flip, true);
-    return () => window.removeEventListener("keydown", flip, true);
-  }, [toggle]);
-  return useMemo(
-    () => ({
-      view,
-      narrow,
-      visible,
-      isOpen: (id: PaneId) => isOpen(layout, id),
-      show,
-      toggle,
-      setOpen,
-      reset,
-      edit: setLayout,
-      focusAfter,
-    }),
-    [view, narrow, visible, layout, show, toggle, setOpen, reset],
-  );
-}
 
 const MIME = "application/x-luxebots-pane";
 const tabId = (id: PaneId) => `ptab-${id}`;
@@ -182,11 +62,10 @@ export default function PaneArea(p: {
 }) {
   const [drag, setDrag] = useState<PaneId | null>(null);
   const slot = useRef<HTMLDivElement | null>(null);
-  const { focusAfter } = p.api;
+  const { takeFocus } = p.api;
   useLayoutEffect(() => {
-    const f = focusAfter.current;
+    const f = takeFocus();
     if (f === null) return;
-    focusAfter.current = null;
     const now = document.activeElement;
     if (f.lost && now && now !== document.body && !now.closest("[inert]")) return; // the focus has a home still
     document.getElementById(tabId(f.id))?.focus();
@@ -371,7 +250,7 @@ function Splitter(p: {
     cells: [HTMLElement, HTMLElement];
   } | null>(null);
   const [held, setHeld] = useState(false);
-  const set = (first: number) => p.c.api.edit((l) => resize(l, p.path, at, first));
+  const set = (first: number) => p.c.api.resize(p.path, at, first);
   const name = (i: number) => PANES[paneIds(t.kids[i])[0]].title;
   const first = Math.round(t.sizes[at] * 100);
   const onKeyDown = (e: ReactKeyboardEvent) => {
@@ -380,7 +259,7 @@ function Splitter(p: {
     const step = e.shiftKey ? STEP * 5 : STEP;
     if (e.key === less) set(t.sizes[at] - step);
     else if (e.key === more) set(t.sizes[at] + step);
-    else if (e.key === "Enter") p.c.api.edit((l) => even(l, p.path));
+    else if (e.key === "Enter") p.c.api.even(p.path);
     else return;
     e.preventDefault();
   };
@@ -437,7 +316,7 @@ function Splitter(p: {
       onPointerUp={up}
       onPointerCancel={up}
       onLostPointerCapture={up}
-      onDoubleClick={() => p.c.api.edit((l) => even(l, p.path))}
+      onDoubleClick={() => p.c.api.even(p.path)}
     />
   );
 }
@@ -462,8 +341,7 @@ function GroupView(p: { g: Group; c: Ctx }) {
     setZone(null);
     c.setDrag(null);
     if (id === null || onto === null) return;
-    c.api.focusAfter.current = { id };
-    c.api.edit((l) => move(l, id, onto, z));
+    c.api.moveTab(id, onto, z);
   };
   const over = (e: ReactDragEvent, z: Zone) => {
     e.preventDefault();
@@ -600,28 +478,25 @@ function TabMenu(p: {
   const keys = useMenuKeys(menu !== null, shut);
   // one group holds every pane on a narrow screen: nowhere to move or join, a pane can only be closed
   if (api.narrow && id === "chat") return null;
-  const act =
-    (fn: (l: Layout) => Layout, focus: PaneId = id) =>
-    () => {
-      setMenu(null);
-      api.focusAfter.current = { id: focus };
-      api.edit(fn);
-    };
+  const act = (fn: () => void) => () => {
+    setMenu(null);
+    fn();
+  };
   const items: { label: string; run: () => void }[] = api.narrow
     ? []
     : [
         ...(["left", "right", "top", "bottom"] as const).map((side) => ({
           label: `Move ${SIDE_NAME[side]}`,
-          run: act((l) => moveToEdge(l, id, side)),
+          run: act(() => api.moveToEdge(id, side)),
         })),
         ...groups(api.view.root)
           .filter((x) => x !== g)
           .map((x) => ({
             label: `Join ${x.ids.map((i) => PANES[i].title).join(" / ")}`,
-            run: act((l) => move(l, id, x.active, "center")),
+            run: act(() => api.moveTab(id, x.active, "center")),
           })),
       ];
-  if (id !== "chat") items.push({ label: "Close", run: act((l) => closePane(l, id), "chat") });
+  if (id !== "chat") items.push({ label: "Close", run: act(() => api.closeTab(id)) });
   return (
     <div className="ptab-tools" ref={box}>
       <button

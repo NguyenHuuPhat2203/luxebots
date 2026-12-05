@@ -17,8 +17,8 @@ import { abortable, isAbort, type Queue, sleep, spawn } from "../../std/aio.ts";
 import { type Json, unixNow } from "../../std/compat.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { type Req, sendJson, sse } from "../http.ts";
-import { answerOf, Calls, Lines } from "../lines.ts";
-import type { Project } from "../project.ts";
+import { answerOf, Calls, Lines, SLIP, verbs } from "../lines.ts";
+import { type Project, steer } from "../project.ts";
 import type { Projects } from "../projects.ts";
 import { answer, chatSlips, outcomeText } from "../slips.ts";
 import {
@@ -119,15 +119,6 @@ function together(jobs: Job[]): Job {
  */
 const NOT_RUN =
   "no result came back: the human sent a new message instead (the call may not have run)";
-
-/** What the chat is told when a picker left a slip unanswered: how else it is answered. */
-function still(ask: SlipMsg): string {
-  const fid = ask.channel;
-  if (ask.kind === "tool") return "tool call still waiting: `/approve` or `/reject <why>`";
-  if (ask.kind === "change")
-    return "change still waiting: `/approve` or `/reject <what to change>`";
-  return `gate still waiting: \`/approve ${fid}\` or \`/reject ${fid} <what to change>\``;
-}
 
 /**
  * One editor turn across requests: its lines, tool bridge, running agent task, the calls it
@@ -295,15 +286,7 @@ function startJobs(
   stalled: EditorTurn[],
 ): { queue: Queue<ChannelMsg>; jobs: Job[] } {
   const command = said.startsWith("/");
-  const ctx = editorContext(c.messages);
-  const imgs = images(c.messages);
-  const told =
-    stalled.length > 0 &&
-    !command &&
-    imgs.length === 0 &&
-    p.lobby.tell(chat, ctx ? `${said}\n\n${ctx}` : said);
-  if (!command) p.channels.human(chat, said, { told, at: c.created });
-  const queue = p.channels.subscribe();
+  const queue = p.channels.subscribe(); // before the jobs start, so nothing they say is missed
   const jobs: Job[] = stalled.map((t) => t.task);
   if (command) {
     // its answer is a note in `chat`; the response stays open for a turn it asks of the developer
@@ -312,17 +295,16 @@ function startJobs(
         p.commands.run(said, { chat, kit, admin: c.user.admin, via: "editor", signal }),
       ),
     );
-  } else if (!told) {
-    jobs.push(
-      p.lobby.say(said, {
-        chat,
-        effort: asEffort(c.body.reasoning_effort),
-        kit,
-        editorContext: ctx,
-        images: imgs,
-      }),
-    );
+    return { queue, jobs };
   }
+  const sent = steer(p, chat, said, {
+    effort: asEffort(c.body.reasoning_effort),
+    kit,
+    editorContext: editorContext(c.messages),
+    images: images(c.messages),
+    at: c.created,
+  });
+  if (!sent.told) jobs.push(sent.turn);
   return { queue, jobs };
 }
 
@@ -347,7 +329,7 @@ export class EditorEndpoint {
     if (!this.host.projects.remote) return toolkit(e.bridge, tools, this.mode);
     const kit = toolkit(e.bridge, tools, "mcp");
     if (kit === null || kit === ASK) return NO_TOOLS;
-    return new Toolkit(kit.functions, kit.swap, kit.readonly, e.note);
+    return new Toolkit(kit.functions, kit.swap, { readonly: kit.readonly, note: e.note });
   }
 
   /** The chat's lent tools; a chat this run never saw has none to lend. */
@@ -381,8 +363,8 @@ export class EditorEndpoint {
     const verb = ask.rejecting ? "reject" : pickedVerb(ask, choice);
     if (verb === null) {
       // a tool call waiting when the human typed instead is denied by that message, not told to wait
-      if (ask.kind !== "tool" || said !== NOT_RUN)
-        await t.project.channels.notify(t.chat, still(ask));
+      if (!verbs(ask).includes("deny") || said !== NOT_RUN)
+        await t.project.channels.notify(t.chat, SLIP[ask.kind].still(ask));
       return;
     }
     if (ask.rejecting) {
@@ -394,12 +376,14 @@ export class EditorEndpoint {
       t.lines.requeue({ ...ask, rejecting: true });
       return;
     }
+    const output = picked && !ask.rejecting ? answered(ask, picked) : null;
+    const kit = this.kit(t.chat);
     const done = await answer(t.project, ask.channel, ask.key, {
       ...answerOf(verb),
       reason: why,
-      output: picked && !ask.rejecting ? answered(ask, picked) : null,
+      ...(output ? { output } : {}),
       chat: t.chat,
-      kit: this.kit(t.chat),
+      ...(kit ? { kit } : {}),
     });
     await t.project.channels.notify(t.chat, outcomeText(ask, done));
   }
@@ -619,14 +603,13 @@ export class EditorEndpoint {
     const stalled = await this.settleStalled(chat, p, c.messages);
     const { queue, jobs } = startJobs(c, p, chat, said, kit, stalled);
     const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);
-    const lines = new Lines(
-      watched(p, chat, c.tools, stalled),
+    const lines = new Lines(watched(p, chat, c.tools, stalled), {
       chat,
       box,
       drawn,
-      p.repo,
-      editor.calls,
-    );
+      root: p.repo,
+      calls: editor.calls,
+    });
     for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
     if (fresh && box) {
       // a chat this run never saw: what already waits in it was pushed to nobody, so it goes to the picker now

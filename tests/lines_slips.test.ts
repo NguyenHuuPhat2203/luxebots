@@ -15,7 +15,7 @@ const ask = (fid: string, gate = "spec"): SlipMsg => ({
 });
 
 test("test_lines_hand_over_the_slips_they_kept_once_and_take_them_back_on_requeue", () => {
-  const lines = new Lines(["f1"], "", true);
+  const lines = new Lines(["f1"], { box: true });
   lines.call(ask("f1"));
   lines.call(ask("f1", "plan"));
   assert.deepEqual(
@@ -33,7 +33,7 @@ test("test_lines_hand_over_the_slips_they_kept_once_and_take_them_back_on_requeu
 });
 
 test("test_lines_follow_a_feature_by_follow_or_by_a_state_message_naming_their_chat", () => {
-  const lines = new Lines([], "vscode:1");
+  const lines = new Lines([], { chat: "vscode:1" });
   assert.equal(lines.call(ask("f1")), null); // not theirs yet
   lines.watch("f1");
   assert.ok(lines.call(ask("f1"))?.includes("Gate `spec` · f1"));
@@ -50,13 +50,13 @@ test("test_lines_follow_a_feature_by_follow_or_by_a_state_message_naming_their_c
 
 test("test_what_a_lines_is_given_to_follow_is_not_shared_with_the_caller", () => {
   const given = new Set(["f1"]);
-  const lines = new Lines(given, "vscode:1");
+  const lines = new Lines(given, { chat: "vscode:1" });
   lines.watch("f2");
   assert.deepEqual([...given], ["f1"]);
 });
 
 test("test_a_result_trace_of_the_chat_sets_the_usage_the_editor_reports", () => {
-  const lines = new Lines([], "vscode:1");
+  const lines = new Lines([], { chat: "vscode:1" });
   lines.call({
     type: "trace",
     channel: "vscode:1",
@@ -89,7 +89,7 @@ const TOOL: SlipMsg = {
 };
 
 test("test_a_change_and_a_tool_call_are_drawn_by_their_kind_and_never_as_a_feature_gate", () => {
-  const lines = new Lines([], "vscode:1");
+  const lines = new Lines([], { chat: "vscode:1" });
   const change = lines.call(CHANGE) ?? "";
   assert.ok(change.includes("**Change #2: 1 file (+1 -0), 1 turn**\n- a.txt (+1 -0)"), change);
   assert.ok(
@@ -103,13 +103,13 @@ test("test_a_change_and_a_tool_call_are_drawn_by_their_kind_and_never_as_a_featu
     assert.ok(!text.includes("/approve vscode:1"), text); // `/approve <chat>` names no slip
     assert.ok(!text.includes("Reply here"), text);
   }
-  const boxed = new Lines([], "vscode:1", true);
+  const boxed = new Lines([], { chat: "vscode:1", box: true });
   assert.ok(!(boxed.call(TOOL) as string).includes("/approve")); // the picker asks instead
   assert.deepEqual(boxed.asks, [TOOL]);
 });
 
 test("test_a_slip_answered_before_the_picker_took_it_is_not_put", () => {
-  const lines = new Lines([], "vscode:1", true);
+  const lines = new Lines([], { chat: "vscode:1", box: true });
   lines.call(TOOL);
   lines.call(CHANGE);
   lines.call({

@@ -6,51 +6,34 @@
  * child as `CODEX_API_KEY`; without one, the ChatGPT subscription the Codex CLI itself signed
  * in (`~/.codex`), which luxebots never reads.
  */
-import type { ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import {
   type BrainRequest,
   type BrainResult,
-  describe,
-  FILE_WRITERS,
-  newBrainRequest,
-  newBrainResult,
   newTraceEvent,
   type Trace,
   type Usage,
 } from "../core/domain.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { viewOf } from "../repo/widgets.ts";
-import { abortable, abortError } from "../std/aio.ts";
-import { errorText, which } from "../std/compat.ts";
-import { launch, stop } from "../std/proc.ts";
+import { which } from "../std/compat.ts";
+import { type Brain, BrainError, clipText, type Route, SNIPPET } from "./brain.ts";
 import {
-  Brain,
-  BrainError,
-  clipText,
-  type Route,
-  resultEvent,
-  runCost,
-  SNIPPET,
-  Unsupported,
-} from "./brain.ts";
+  CliBrain,
+  conclude,
+  type Engine,
+  type Fold,
+  type Launch,
+  type Plan,
+  parseEvent,
+  READ_ONLY_NOTES,
+  scrubbing,
+} from "./cli.ts";
 
 /** Its sessions' prefix (`openai:<thread>`) and its models' (`openai/<name>`). */
 const PREFIX = "openai:";
 const MODEL = "openai/";
-const TAIL = 800;
-const NO_USAGE: Usage = {
-  input: 0,
-  cache_read: 0,
-  cache_write: 0,
-  cache_write_1h: 0,
-  output: 0,
-  context: 0,
-};
-
 /** The store's name for the key. */
 export const OPENAI_KEY = "openai.api_key";
 
@@ -58,14 +41,6 @@ export const OPENAI_KEY = "openai.api_key";
 export function isOpenAI(model: string): boolean {
   return model === "openai" || model.startsWith(MODEL);
 }
-
-/** What a request without any special ask looks like: the baseline for "was this field set". */
-const PLAIN = newBrainRequest({ system_prompt: "", instruction: "", cwd: "" });
-
-/** The note a request field earns in the prompt when the caller set it; null: Codex honours the field, or it needs none. */
-type Note = ((request: BrainRequest) => string | null) | null;
-
-const named = (name: string, set: boolean): string | null => (set ? name : null);
 
 /** An MCP call's arguments (an object, or JSON text of one) as the `input` of its `tool_use`; null when they are neither. */
 function argsOf(arguments_: unknown): Record<string, unknown> | null {
@@ -82,100 +57,35 @@ function argsOf(arguments_: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/**
- * What the request asks of its engine that Codex cannot do here, field by field, as the
- * prompt names it, so the model does not plan with a team or a limit it does not have. The
- * table names every `BrainRequest` field: a new one does not compile until it is given a
- * note or null. The keys' order is the note's order. A field counts when the caller set
- * it: `max_calls`, `max_budget_usd` and `sandbox` when they differ from `newBrainRequest`'s.
- * `tools` is null (the read-only sandbox is the limit, and `run` refuses the writers) and
- * so is `claude_code` (Claude Code's repo settings: no meaning here). `approval` is named when
- * it asks (not `yolo`); `can_use_tool` is its handler, so it is null.
- */
-const NOTES = {
-  functions: (r) =>
-    r.functions.length > 0 ? `tools ${r.functions.map((f) => f.name).join(", ")}` : null,
-  subagents: (r) =>
-    r.subagents.length > 0 ? `subagents ${r.subagents.map((s) => s.name).join(", ")}` : null,
-  after_edits: (r) => named("after_edits", r.after_edits.length > 0),
-  max_calls: (r) => named("max_calls", r.max_calls !== PLAIN.max_calls),
-  max_budget_usd: (r) => named("max_budget_usd", r.max_budget_usd !== PLAIN.max_budget_usd),
-  sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
-  cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
-  steers: (r) => named("steers", r.steers !== null),
-  on_delivered: null, // named with `steers`: Codex reads no message typed meanwhile, so a steer waits for the next turn
-  on_control: null, // named with `subagents`: it has none to stop
-  before_write: (r) => named("before_write", r.before_write !== null),
-  read_root: null, // refused in `run`: Codex reads the whole machine, so it cannot honour it
-  web: null, // Codex has no web tool here
-  watch_shell: null, // Codex only reads: none of its commands changes a file
-  before_stop: (r) => named("before_stop", r.before_stop !== null),
-  approval: (r) => named("approval", r.approval !== PLAIN.approval),
-  can_use_tool: null,
-  mcp: null, // the owner's MCP servers are for Claude's agents only (`/mcp` says so)
-  system_prompt: null,
-  instruction: null,
-  cwd: null,
-  model: null,
-  effort: null,
-  session_id: null,
-  fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
-  tools: null,
-  output_schema: null,
-  images: null,
-  claude_code: null,
-  trusted: null, // refused in `run` when false: Codex reads the repo's AGENTS.md and the whole machine
-} satisfies Record<keyof BrainRequest, Note>;
+const ENGINE: Engine = {
+  name: "codex",
+  prefix: PREFIX,
+  notInstalled: "codex: the codex CLI is not installed (not on PATH)",
+  untrusted: "codex reads the whole machine and does what a repo's files say",
+  notes: READ_ONLY_NOTES,
+};
 
-function unavailable(request: BrainRequest): string[] {
-  return Object.values(NOTES).flatMap((note) => (note === null ? [] : (note(request) ?? [])));
-}
+export class CodexBrain extends CliBrain {
+  private readonly secrets: Secrets;
 
-export class CodexBrain extends Brain {
-  private readonly command: string[];
-  private readonly secrets: Secrets | null;
-
-  /** `secrets`: where `openai.api_key` is kept (null: always the Codex CLI's own sign-in). */
-  constructor(command?: string[], secrets: Secrets | null = null) {
-    super();
-    this.command = command ?? [which("codex") ?? ""];
+  /** `secrets`: where `openai.api_key` is kept (none kept: the Codex CLI's own sign-in). */
+  constructor(secrets: Secrets, command?: string[]) {
+    super(ENGINE, command ?? [which("codex") ?? ""]);
     this.secrets = secrets;
   }
 
-  override async run(
-    request: BrainRequest,
-    trace?: Trace,
-    signal?: AbortSignal,
-  ): Promise<BrainResult> {
-    if (this.command[0] === "")
-      throw new Unsupported("codex: the codex CLI is not installed (not on PATH)");
-    const writing = request.tools.filter((t) => FILE_WRITERS.has(t) || t === "Bash").sort();
-    if (writing.length > 0) {
-      throw new Unsupported(
-        `codex runs read-only roles here; the role needs ${writing.join(", ")}`,
-      );
-    }
-    if (request.read_root !== null) {
-      throw new Unsupported("codex cannot keep its reads inside the repo, as this chat needs");
-    }
-    if (!request.trusted) {
-      throw new Unsupported(
-        "codex reads the whole machine and does what a repo's files say: /trust this folder first, or put the role on a Claude model",
-      );
-    }
-    const sid = request.session_id ?? "";
-    const resume = sid.startsWith(PREFIX) ? sid.slice(PREFIX.length) : null;
-    let prompt = request.instruction;
-    if (resume === null) prompt = `${request.system_prompt}\n\n${prompt}`;
-    const missing = unavailable(request);
-    if (missing.length > 0) prompt += `\n\n(Unavailable on this engine: ${missing.join("; ")}.)`;
-    const tmp = mkdtempSync(path.join(tmpdir(), "luxebots-codex-"));
-    try {
-      const argv = this.argv(request, resume, tmp);
-      return await this.exec(argv, prompt, request, tmp, trace, signal);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+  protected override plan({ request, resume, prompt, tmp, trace }: Launch): Plan {
+    // the key, when one is kept, wins over the CLI's own sign-in; without one, never a stray env key
+    const { CODEX_API_KEY: _, ...env } = process.env;
+    const key = this.secrets.get(OPENAI_KEY);
+    const scrub = scrubbing(key);
+    return {
+      argv: this.argv(request, resume, tmp),
+      env: key === null ? env : { ...env, CODEX_API_KEY: key },
+      stdin: prompt,
+      scrub,
+      run: new Run(request.output_schema !== null, trace, scrub),
+    };
   }
 
   private argv(request: BrainRequest, resume: string | null, tmp: string): string[] {
@@ -200,58 +110,6 @@ export class CodexBrain extends Brain {
     });
     if (resume) argv.push(resume);
     return [...argv, "-"]; // the prompt on stdin: argv is short on Windows
-  }
-
-  private async exec(
-    argv: string[],
-    prompt: string,
-    request: BrainRequest,
-    tmp: string,
-    trace: Trace | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<BrainResult> {
-    if (signal?.aborted) throw abortError(signal);
-    const started = performance.now();
-    const saidFile = path.join(tmp, "said.txt");
-    const said = openSync(saidFile, "w");
-    let proc: ChildProcess;
-    // the key, when one is kept, wins over the CLI's own sign-in; without one, never a stray env key
-    const { CODEX_API_KEY: _, ...env } = process.env;
-    const key = this.secrets?.get(OPENAI_KEY) ?? null;
-    try {
-      proc = await launch(argv[0], argv.slice(1), {
-        cwd: request.cwd,
-        env: key === null ? env : { ...env, CODEX_API_KEY: key },
-        stdio: ["pipe", "pipe", said],
-      });
-    } catch (e) {
-      throw new BrainError(`codex: cannot start ${argv[0]}: ${errorText(e)}`);
-    } finally {
-      closeSync(said);
-    }
-    const run = new Run(request.output_schema !== null, trace);
-    try {
-      const out = proc.stdout as NodeJS.ReadableStream;
-      const stdin = proc.stdin as NodeJS.WritableStream;
-      stdin.on("error", () => undefined); // codex ended before reading all of it: its exit says why
-      stdin.end(prompt, "utf8");
-      const lines = createInterface({ input: out, crlfDelay: Number.POSITIVE_INFINITY });
-      await abortable(
-        (async () => {
-          for await (const line of lines) run.feed(line);
-          if (proc.exitCode === null && proc.signalCode === null) {
-            await new Promise((r) => proc.once("exit", r));
-          }
-        })(),
-        signal,
-      );
-    } catch (e) {
-      // the human pressed Stop (or we are being torn down)
-      await stop(proc);
-      throw e;
-    }
-    const tail = readFileSync(saidFile, "utf8").trim().slice(-TAIL);
-    return run.finish(proc.exitCode, tail, Math.trunc(performance.now() - started));
   }
 }
 
@@ -281,8 +139,13 @@ interface CodexItem {
   error?: { message?: string } | null;
 }
 
+type Phase = "started" | "completed";
+type Took = () => { duration_ms?: number };
+/** What an item of one kind shows in one phase: `took` is how long since it started (once). */
+type Show = (item: CodexItem, call: string | null, took: Took) => void;
+
 /** Folds the JSONL events of one run into a result, tracing the visible ones. */
-class Run {
+class Run implements Fold {
   private thread: string | null = null;
   private text = "";
   private failed: string | null = null;
@@ -292,28 +155,24 @@ class Run {
   private readonly trace: Trace;
   private readonly began = new Map<string, number>(); // call -> when its item started (no clock in the item)
   private readonly structured: boolean;
+  private readonly scrub: (text: string) => string;
 
-  constructor(structured: boolean, trace: Trace | undefined) {
+  constructor(structured: boolean, trace: Trace | undefined, scrub: (text: string) => string) {
     this.structured = structured;
     this.trace = trace ?? (() => undefined);
+    this.scrub = scrub;
   }
 
   feed(line: string): void {
-    let ev: unknown;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      return; // a log line among the events
-    }
-    if (typeof ev !== "object" || ev === null || Array.isArray(ev)) return;
-    const e = ev as CodexEvent; // the one cast: the boundary with the codex CLI
+    const e = parseEvent<CodexEvent>(line);
+    if (e === null) return; // a log line among the events
     const kind = e.type;
     if (kind === "thread.started") {
       this.thread = e.thread_id ?? null;
     } else if (kind === "error") {
-      this.lastError = e.message || ""; // "Reconnecting..." is not a failure
+      this.lastError = this.scrub(e.message || ""); // "Reconnecting..." is not a failure
     } else if (kind === "turn.failed") {
-      this.failed = e.error?.message || this.lastError || "failed";
+      this.failed = this.scrub(e.error?.message || "") || this.lastError || "failed";
     } else if (kind === "turn.completed") {
       this.done = true;
       const u = e.usage ?? {};
@@ -331,8 +190,40 @@ class Run {
     }
   }
 
+  /** What each kind of item shows when it starts and when it completes; a kind or a phase not here shows nothing. */
+  private readonly items: Readonly<Record<string, Partial<Record<Phase, Show>>>> = {
+    agent_message: { completed: (item) => this.say(item) },
+    reasoning: { completed: (item) => this.think(item) },
+    command_execution: {
+      started: (item, call) => this.commandStarted(item, call),
+      completed: (item, call, took) => this.commandDone(item, call, took),
+    },
+    mcp_tool_call: {
+      started: (item, call) =>
+        this.use(`${item.server}.${item.tool}`, call, {
+          text: String(item.arguments || "").slice(0, SNIPPET),
+          input: argsOf(item.arguments),
+        }),
+      completed: (item, call, took) => this.mcpDone(item, call, took),
+    },
+    web_search: {
+      started: (item, call) =>
+        this.use("WebSearch", call, {
+          text: item.query || "",
+          input: { query: item.query || "" },
+        }),
+      completed: (_item, call, took) => this.resulted("WebSearch", call, took),
+    },
+    file_change: {
+      started: (item, call) => {
+        const files = (item.changes ?? []).map((c) => c.path ?? "").join(", ");
+        this.use("FileChange", call, { text: files, input: { path: files } });
+      },
+      completed: (_item, call, took) => this.resulted("FileChange", call, took),
+    },
+  };
+
   private item(completed: boolean, item: CodexItem): void {
-    const kind = item.type;
     const call = item.id ?? null;
     const took = (): { duration_ms?: number } => {
       const t0 = call === null ? undefined : this.began.get(call);
@@ -340,97 +231,74 @@ class Run {
       return t0 === undefined ? {} : { duration_ms: Math.round(performance.now() - t0) };
     };
     if (!completed && call !== null) this.began.set(call, performance.now());
-    if (kind === "agent_message" && completed) {
-      this.text = item.text || "";
-      if (!this.structured && this.text.trim() !== "") {
-        this.trace(newTraceEvent({ kind: "text", text: this.text }));
-      }
-    } else if (kind === "reasoning" && completed) {
-      if ((item.text || "").trim() !== "") {
-        this.trace(
-          newTraceEvent({ kind: "text", text: item.text || "", input: { thinking: true } }),
-        );
-      }
-    } else if (kind === "command_execution") {
-      if (!completed) {
-        this.trace(
-          newTraceEvent({
-            kind: "tool_use",
-            text: item.command || "",
-            tool: "Bash",
-            input: { command: item.command || "" },
-            call,
-          }),
-        );
-      } else {
-        const whole = String(item.aggregated_output || "").trim();
-        const { text, ...clip } = clipText(whole, "tail");
-        const view = viewOf(item.command || "", whole);
-        const input = {
-          ...(item.exit_code != null && item.exit_code !== 0 ? { is_error: true } : {}),
-          ...(item.exit_code != null ? { exit_code: item.exit_code } : {}),
-          ...took(),
-          ...clip,
-          ...(view === null ? {} : { view }),
-        };
-        this.trace(
-          newTraceEvent({
-            kind: "tool_result",
-            text,
-            tool: "Bash",
-            input: Object.keys(input).length > 0 ? input : null,
-            call,
-          }),
-        );
-      }
-    } else if (kind === "mcp_tool_call" && completed) {
-      const said = (item.result?.content ?? [])
-        .map((p) => p.text ?? "")
-        .filter(Boolean)
-        .join("\n");
-      const failed = item.error != null;
-      const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
-      const input = { ...(failed ? { is_error: true } : {}), ...took(), ...clip };
-      const tool = `${item.server}.${item.tool}`;
-      this.trace(newTraceEvent({ kind: "tool_result", text, input, call, tool }));
-    } else if ((kind === "web_search" || kind === "file_change") && completed) {
-      const tool = kind === "web_search" ? "WebSearch" : "FileChange";
-      this.trace(newTraceEvent({ kind: "tool_result", text: "", input: took(), call, tool }));
-    } else if (!completed) {
-      if (kind === "mcp_tool_call") {
-        const tool = `${item.server}.${item.tool}`;
-        this.trace(
-          newTraceEvent({
-            kind: "tool_use",
-            text: String(item.arguments || "").slice(0, SNIPPET),
-            tool,
-            input: argsOf(item.arguments),
-            call,
-          }),
-        );
-      } else if (kind === "web_search") {
-        this.trace(
-          newTraceEvent({
-            kind: "tool_use",
-            text: item.query || "",
-            tool: "WebSearch",
-            input: { query: item.query || "" },
-            call,
-          }),
-        );
-      } else if (kind === "file_change") {
-        const files = (item.changes ?? []).map((c) => c.path ?? "").join(", ");
-        this.trace(
-          newTraceEvent({
-            kind: "tool_use",
-            text: files,
-            tool: "FileChange",
-            input: { path: files },
-            call,
-          }),
-        );
-      }
+    this.items[item.type ?? ""]?.[completed ? "completed" : "started"]?.(item, call, took);
+  }
+
+  private say(item: CodexItem): void {
+    this.text = item.text || "";
+    if (!this.structured && this.text.trim() !== "") {
+      this.trace(newTraceEvent({ kind: "text", text: this.text }));
     }
+  }
+
+  private think(item: CodexItem): void {
+    if ((item.text || "").trim() === "") return;
+    this.trace(newTraceEvent({ kind: "text", text: item.text || "", input: { thinking: true } }));
+  }
+
+  /** A `tool_use` line for `tool`. */
+  private use(
+    tool: string,
+    call: string | null,
+    shown: { text: string; input: Record<string, unknown> | null },
+  ): void {
+    this.trace(newTraceEvent({ kind: "tool_use", tool, call, ...shown }));
+  }
+
+  /** The `tool_result` line of a tool with nothing to show but how long it took. */
+  private resulted(tool: string, call: string | null, took: Took): void {
+    this.trace(newTraceEvent({ kind: "tool_result", text: "", input: took(), call, tool }));
+  }
+
+  private commandStarted(item: CodexItem, call: string | null): void {
+    this.use("Bash", call, {
+      text: item.command || "",
+      input: { command: item.command || "" },
+    });
+  }
+
+  private commandDone(item: CodexItem, call: string | null, took: Took): void {
+    const whole = String(item.aggregated_output || "").trim();
+    const { text, ...clip } = clipText(whole, "tail");
+    const view = viewOf(item.command || "", whole);
+    const input = {
+      ...(item.exit_code != null && item.exit_code !== 0 ? { is_error: true } : {}),
+      ...(item.exit_code != null ? { exit_code: item.exit_code } : {}),
+      ...took(),
+      ...clip,
+      ...(view === null ? {} : { view }),
+    };
+    this.trace(
+      newTraceEvent({
+        kind: "tool_result",
+        text,
+        tool: "Bash",
+        input: Object.keys(input).length > 0 ? input : null,
+        call,
+      }),
+    );
+  }
+
+  private mcpDone(item: CodexItem, call: string | null, took: Took): void {
+    const said = (item.result?.content ?? [])
+      .map((p) => p.text ?? "")
+      .filter(Boolean)
+      .join("\n");
+    const failed = item.error != null;
+    const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
+    const input = { ...(failed ? { is_error: true } : {}), ...took(), ...clip };
+    const tool = `${item.server}.${item.tool}`;
+    this.trace(newTraceEvent({ kind: "tool_result", text, input, call, tool }));
   }
 
   finish(code: number | null, tail: string, ms: number): BrainResult {
@@ -451,18 +319,15 @@ class Run {
     }
     // a ChatGPT plan reports no price. ponytail: an API key's run is not priced either; a price
     // table per model (as `antigravity.ts` has) once the key is used for more than a review
-    const cost = runCost(this.usage ?? NO_USAGE, 0.0, ms, error !== null);
-    let shown: string | null = null;
-    if (error) shown = error;
-    else if (structured !== null) shown = describe(structured);
-    this.trace(resultEvent(cost, shown));
-    return newBrainResult({
+    return conclude({
+      trace: this.trace,
       session_id: PREFIX + this.thread,
       text: this.text,
       structured,
-      is_error: error !== null,
       error,
-      usage: this.usage ?? {},
+      usage: this.usage,
+      cost_usd: 0.0,
+      ms,
     });
   }
 }

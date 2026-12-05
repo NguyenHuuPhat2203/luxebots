@@ -27,7 +27,7 @@ import { readJson } from "../std/compat.ts";
 /** Where the slips go: `Humans` is one. */
 export interface Slips {
   slip(chat: string, kind: "tool", key: string, text: string, data: ToolData): void;
-  settle(chat: string, key: string, approved: boolean | null): void;
+  settle(chat: string, kind: "tool", key: string, approved: boolean | null): void;
 }
 
 /** A human's answer to a waiting call. */
@@ -150,7 +150,7 @@ export class Approvals {
     const settle = (verdict: string | null, withdrawn = false): void => {
       if (!this.waiting.delete(key)) return;
       signal.removeEventListener("abort", stopped);
-      this.host.settle(chat, key, withdrawn ? null : verdict === null);
+      this.host.settle(chat, "tool", key, withdrawn ? null : verdict === null);
       done.resolve(verdict);
     };
     const stopped = (): void => settle(STOPPED, true);
@@ -192,6 +192,16 @@ export class Approvals {
     return `approved ${w.tool} for this chat`;
   }
 
+  /** The human typed `text` in `chat` (`""`: an image): the calls that wait are denied with it, so the model learns why. */
+  denyForText(chat: string, text: string): void {
+    this.denyAll(
+      chat,
+      text.trim() === ""
+        ? "the human sent an image instead"
+        : `the human sent a message instead: ${text}`,
+    );
+  }
+
   /** Deny every call of `chat` that waits, with `why` for the model; how many. */
   denyAll(chat: string, why: string): number {
     const mine = [...this.waiting.values()].filter((w) => w.chat === chat);
@@ -219,7 +229,10 @@ export class Approvals {
    * unasked only at an address the chat's human typed (`typed`) or one of its web calls
    * returned: any other waits for a human, who reads all of it, since a secret can leave in one.
    */
-  watch(chat: string, typed: () => string, careful: boolean, told: () => void): WebWatch {
+  watch(
+    chat: string,
+    { typed, careful, told }: { typed: () => string; careful: boolean; told: () => void },
+  ): WebWatch {
     return {
       before: (tool, input, signal) => {
         const wary = careful || this.web.has(chat);

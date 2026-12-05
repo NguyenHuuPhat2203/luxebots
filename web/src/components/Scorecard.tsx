@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { TabStatus, useLock, useResource, useRun } from "../shared.tsx";
 import type { CacheNumbers, ScorecardBody } from "../../../src/core/wire.ts";
+import { money } from "../fmt.ts";
 
-const usd = (n: number, d = 2) => `$${n.toFixed(d)}`;
 const pct = (signed: number, asked: number) =>
   asked ? `${Math.round((signed / asked) * 100)}% (${signed} of ${asked})` : "none asked";
+const usd = (n: number) => money(n, 2);
 const KEYS: Record<keyof CacheNumbers, string> = {
   runs: "Agent runs",
   input: "Uncached input tokens",

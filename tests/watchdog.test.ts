@@ -3,12 +3,15 @@
  * developer's trace and the reviewer's answers with a `FakeBrain` and reads what the human, the
  * developer and the cost line were told.
  */
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IT } from "../src/agents/roster.ts";
 import { BrainError, FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { Approvals } from "../src/chat/approvals.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
+import { Steering } from "../src/chat/steering.ts";
 import { steerText } from "../src/chat/watchdog.ts";
 import {
   ALIASES,
@@ -20,10 +23,9 @@ import {
   type Trace,
   type TraceEvent,
 } from "../src/core/domain.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, personalApp, tmpDir } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, personalApp, tmpDir } from "./support/helpers.ts";
 
 const CHAT = "web:wd";
 const ROUTE = {
@@ -132,14 +134,18 @@ class Scene extends FakeBrain {
 
 function setup(on: boolean) {
   const brain = new Scene();
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const deps = lobbyDeps();
   deps.settings.setWatchdog(on ? "haiku" : null);
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const traced: TraceEvent[] = [];
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const approvals = new Approvals(human);
+  const steering = new Steering(human, approvals);
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...deps,
+    steering,
+    approvals,
     cwd: tmpDir(),
     onTrace: (_chat, _role, ev) => void traced.push(ev),
   });
@@ -147,7 +153,7 @@ function setup(on: boolean) {
     await lobby.say("fix the bug", { chat: CHAT, ...opts }).promise;
     await orch.background.waitIdle();
   };
-  return { brain, human, sessions, lobby, run, traced, orch };
+  return { brain, human, sessions, lobby, steering, run, traced, orch };
 }
 
 test("test_the_watchdog_is_off_by_default_and_asks_for_no_review", async () => {
@@ -164,7 +170,7 @@ test("test_the_watchdog_is_off_by_default_and_asks_for_no_review", async () => {
 });
 
 test("test_a_blocker_is_steered_into_the_developer_labelled_and_raised_to_the_human", async () => {
-  const { brain, human, sessions, lobby, run } = setup(true);
+  const { brain, human, sessions, steering, run } = setup(true);
   brain.looks = [
     { severity: "blocker", note: "you are deleting src/auth.ts, the request never touched it" },
   ];
@@ -187,7 +193,7 @@ test("test_a_blocker_is_steered_into_the_developer_labelled_and_raised_to_the_hu
   assert.match(review.instruction, /fix the bug/);
   assert.match(review.instruction, /diff of f1\.ts:\n\+changed line 1/);
   assert.equal(sessions.get(CHAT, "watchdog"), "s-wd");
-  assert.deepEqual(lobby.unread(CHAT), []);
+  assert.deepEqual(steering.unread(CHAT), []);
 });
 
 test("test_a_concern_is_said_to_the_human_and_steered_while_a_nit_reaches_only_the_human", async () => {
@@ -228,13 +234,13 @@ test("test_a_none_says_nothing_to_anyone", async () => {
 });
 
 test("test_a_steer_is_never_handed_back_as_the_humans_and_starts_no_turn_of_its_own", async () => {
-  const { brain, human, lobby, run } = setup(true);
+  const { brain, human, steering, run } = setup(true);
   brain.looks = [{ severity: "concern", note: "check the callers" }];
   const back: unknown[][] = [];
   brain.script = async (_request, trace) => {
     edit(trace, 1);
     await brain.reviewed(1);
-    back.push(lobby.unread(CHAT)); // a Stop would hand these to the composer
+    back.push(steering.unread(CHAT)); // a Stop would hand these to the composer
   };
   await run(); // the developer ends without having read the steer
   assert.deepEqual(back, [[]]);

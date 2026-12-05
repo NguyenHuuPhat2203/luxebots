@@ -22,6 +22,7 @@ import {
   splitWhen,
 } from "../src/reports/routines.ts";
 import { OSError, ValueError, which } from "../src/std/compat.ts";
+import { routineCommand } from "../src/ui/commands/inbox.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
@@ -103,7 +104,9 @@ test("test_a_routine_reports_only_what_is_new_and_is_told_its_last_report", asyn
   );
 
   assert.ok(
-    (await rs.command("add daily 08:00 are the tests green?")).includes("added: daily 08:00"),
+    (await routineCommand(rs, "add daily 08:00 are the tests green?")).includes(
+      "added: daily 08:00",
+    ),
   );
   await rs.tick();
   assert.equal(brain.requests.length, 0); // added at 07:00: its first run is 08:00
@@ -152,11 +155,11 @@ test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => 
     notify: (t) => notes.push(t),
   });
 
-  await rs.command("cleanup weekly fri 17:00");
+  await routineCommand(rs, "cleanup weekly fri 17:00");
   const rid = rs.status()[0].id;
-  assert.ok((await rs.command(`run ${rid}`)).includes("reported"));
+  assert.ok((await routineCommand(rs, `run ${rid}`)).includes("reported"));
   await orch.waitIdle();
-  assert.ok((await rs.command(`run ${rid}`)).includes("reported")); // its three are still open
+  assert.ok((await routineCommand(rs, `run ${rid}`)).includes("reported")); // its three are still open
 
   const features = orch.features();
   assert.deepEqual(
@@ -205,9 +208,9 @@ test("test_a_news_routine_reads_only_the_web_and_a_report_is_handed_the_work_sin
 
   const fid = await orch.startFeature("add login", { chat: "web:1" });
   await orch.waitIdle(); // the AI team's feature waits at its spec gate
-  await rs.command("news daily 08:00 tin AI cho lập trình");
-  await rs.command("report daily 17:30 viết tiếng Việt");
-  for (const r of rs.status()) await rs.command(`run ${r.id}`);
+  await routineCommand(rs, "news daily 08:00 tin AI cho lập trình");
+  await routineCommand(rs, "report daily 17:30 viết tiếng Việt");
+  for (const r of rs.status()) await routineCommand(rs, `run ${r.id}`);
 
   const [news, report] = brain.requests.slice(1) as [
     (typeof brain.requests)[number],
@@ -259,18 +262,18 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
     ...wiring(brain, (t) => notes.push(t), { post }),
   );
 
-  await rs.command("add daily 08:00 are the tests green?");
+  await routineCommand(rs, "add daily 08:00 are the tests green?");
   const rid = rs.status()[0].id;
-  await assert.rejects(rs.command(`slack ${rid} https://example.com/hook`), (e) => {
+  await assert.rejects(routineCommand(rs, `slack ${rid} https://example.com/hook`), (e) => {
     assert.ok(e instanceof ValueError); // never another site
     assert.match(e.message, /not a Slack incoming webhook/);
     return true;
   });
-  await assert.rejects(rs.command(`slack ${rid} ${gone}`), /Slack answered 404 no_service/); // a wrong URL is said at once
-  assert.ok((await rs.command(`slack ${rid} ${live}`)).includes("test message"));
-  await rs.command(`run ${rid}`);
+  await assert.rejects(routineCommand(rs, `slack ${rid} ${gone}`), /Slack answered 404 no_service/); // a wrong URL is said at once
+  assert.ok((await routineCommand(rs, `slack ${rid} ${live}`)).includes("test message"));
+  await routineCommand(rs, `run ${rid}`);
   down = true;
-  await rs.command(`run ${rid}`);
+  await routineCommand(rs, `run ${rid}`);
 
   assert.deepEqual(
     got.map(([u]) => u.split("/").at(-1)),
@@ -296,7 +299,7 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
   const other = "https://hooks.slack.com/services/T/B/other";
   Secrets.in(home()).set(name, other);
   down = false;
-  await rs.command(`run ${rid}`);
+  await routineCommand(rs, `run ${rid}`);
   assert.equal((got.at(-1) as [string, string])[0], other);
   // a routines.json written by Python (same keys) loads
   const file = path.join(tmp, "py.json");
@@ -339,14 +342,14 @@ test("test_a_removed_routine_takes_its_webhook_with_it", async () => {
     brain,
     ...wiring(brain, () => {}, { post }),
   );
-  await rs.command("add daily 08:00 x");
+  await routineCommand(rs, "add daily 08:00 x");
   const rid = rs.status()[0].id;
-  await rs.command(`slack ${rid} https://hooks.slack.com/services/T/B/live`);
+  await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
   assert.equal(rs.status()[0].slack, true);
-  await rs.command(`slack ${rid} off`);
+  await routineCommand(rs, `slack ${rid} off`);
   assert.equal(rs.status()[0].slack, false);
-  await rs.command(`slack ${rid} https://hooks.slack.com/services/T/B/live`);
-  await rs.command(`rm ${rid}`);
+  await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
+  await routineCommand(rs, `rm ${rid}`);
   const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
   assert.equal(Secrets.in(home()).get(name), null);
 });
@@ -371,7 +374,7 @@ test("test_a_routines_json_with_the_four_kind_booleans_loads_as_one_kind_and_is_
     rs.status().map((r) => r.kind),
     ["memory", "report", "custom"],
   );
-  await rs.command("add daily 08:00 x");
+  await routineCommand(rs, "add daily 08:00 x");
   const saved = JSON.parse(readFileSync(file, "utf-8")) as Record<string, unknown>[];
   for (const r of saved) {
     assert.equal(
@@ -391,24 +394,24 @@ test("test_a_paused_routine_is_skipped_by_the_clock_but_runs_on_demand", async (
   const file = path.join(tmp, "routines.json");
   const brain = new FakeBrain(said(false), said(false));
   const rs = new Routines(file, tmp, brain, ...wiring(brain, () => {}, { now: () => clock }));
-  await rs.command("add every 5m x");
+  await routineCommand(rs, "add every 5m x");
   const rid = rs.status()[0].id;
   assert.equal(
-    await rs.command(`pause ${rid}`),
+    await routineCommand(rs, `pause ${rid}`),
     `routine ${rid} paused: it runs only with /routine run until /routine resume ${rid}`,
   );
-  assert.ok((await rs.command("")).includes(" · paused"));
+  assert.ok((await routineCommand(rs, "")).includes(" · paused"));
   assert.equal(rs.status()[0]?.next_run, null);
   clock = new Date(2026, 10, 16, 9, 0);
   await rs.tick();
   assert.equal(brain.requests.length, 0);
-  await rs.command(`run ${rid}`);
+  await routineCommand(rs, `run ${rid}`);
   assert.equal(brain.requests.length, 1);
   assert.equal(new Routines(file, tmp, brain, ...wiring(brain)).status()[0].paused, true);
-  assert.equal(await rs.command(`resume ${rid}`), `routine ${rid} resumed`);
-  assert.ok(!(await rs.command("")).includes("paused"));
+  assert.equal(await routineCommand(rs, `resume ${rid}`), `routine ${rid} resumed`);
+  assert.ok(!(await routineCommand(rs, "")).includes("paused"));
   assert.equal(rs.status()[0]?.next_run, "2026-11-16T09:05:00");
-  await assert.rejects(rs.command("pause nope"), ValueError);
+  await assert.rejects(routineCommand(rs, "pause nope"), ValueError);
 });
 
 test("test_next_run_is_the_first_slot_after_the_last_run", () => {
@@ -430,10 +433,10 @@ test("test_status_has_no_slack_url_and_names_the_kind", async () => {
     brain,
     ...wiring(brain, () => {}, { post: async () => {} }),
   );
-  await rs.command("memory every 1h");
-  await rs.command("news every 1h ai");
+  await routineCommand(rs, "memory every 1h");
+  await routineCommand(rs, "news every 1h ai");
   const secret = "https://hooks.slack.com/services/T/B/secret";
-  await rs.command(`slack ${rs.status()[1].id} ${secret}`);
+  await routineCommand(rs, `slack ${rs.status()[1].id} ${secret}`);
   const st = rs.status();
   assert.deepEqual(
     st.map((x) => x.kind),
@@ -477,7 +480,7 @@ test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", asy
   });
   const [r] = routines.status();
   assert.equal(r.kind, "memory");
-  await routines.command(`run ${r.id}`); // the memory kind: it looks at the memory, not the web
+  await routineCommand(routines, `run ${r.id}`); // the memory kind: it looks at the memory, not the web
   assert.equal(brain.requests.length, 0);
   assert.match(notes[0], /memory clean-up\nthere is no memory here/);
 });
@@ -506,8 +509,8 @@ test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
     links,
     notify: () => {},
   });
-  await routines.command("report daily 17:30 write it");
-  await routines.command(`run ${routines.status()[0].id}`);
+  await routineCommand(routines, "report daily 17:30 write it");
+  await routineCommand(routines, `run ${routines.status()[0].id}`);
   const told = brain.requests[0].instruction;
   assert.match(told, /Commits since then \(git log\):\n\(git: fatal: not a git repository/);
   assert.match(told, /Uncommitted changes \(git status\):\n\(git: fatal: not a git repository/);
@@ -534,8 +537,8 @@ test("test_a_routine_goes_on_without_checks_when_the_checks_file_is_broken", asy
     links: new Links(),
     notify: (t) => notes.push(t),
   });
-  await routines.command("add daily 08:00 look");
-  await routines.command(`run ${routines.status()[0].id}`);
+  await routineCommand(routines, "add daily 08:00 look");
+  await routineCommand(routines, `run ${routines.status()[0].id}`);
   assert.equal(brain.requests.length, 1);
   assert.ok(!brain.requests[0].instruction.includes("declared checks"));
   assert.match(notes[0], /ok$/);
@@ -571,7 +574,7 @@ test("test_the_routine_list_and_the_cost_line_print_an_exact_tie_the_same_way", 
     links: new Links(),
     notify: () => undefined,
   });
-  const cost = (await routines.command("")).match(/\$\d+\.\d+/)?.[0];
+  const cost = (await routineCommand(routines, "")).match(/\$\d+\.\d+/)?.[0];
   assert.equal(cost, "$0.062");
   assert.ok(costLine({ cost_usd: 0.0625, tokens: 0, duration_ms: 0 }).startsWith(cost as string));
 });

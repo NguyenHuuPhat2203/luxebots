@@ -5,14 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newBrainResult, Role } from "../src/core/domain.ts";
 import { BRIEF_HEAD, Memory, NOTHING, PENDING_HEAD, Who } from "../src/memory/index.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, noWait, tmpDir } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, noWait, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -53,7 +52,7 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
     [Role.SOFTWARE_ENGINEER, Role.TECH_LEAD, Role.BUSINESS_ANALYST].map((r) => [r, tmp]),
   );
   const memory = new Memory(path.join(tmp, file), tmp);
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     store ?? new EventStore(path.join(tmp, "events.db")),
     brain,
@@ -238,7 +237,7 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
     newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
     newBrainResult({ session_id: "s-dev", text: "done" }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const g = new Memory(path.join(tmpDir(), "memory.db"), null);
   const orch = new Orchestrator(
@@ -249,7 +248,7 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
     {},
     { ...lobbyDeps(), memory: g },
   );
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     memory: g,
   });

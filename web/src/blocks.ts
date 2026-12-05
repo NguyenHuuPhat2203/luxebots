@@ -3,6 +3,7 @@
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
 import type { ChannelMsg, JobView, TraceInput } from "../../src/core/wire.ts";
 import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
+import { TARGETS, toolInfo } from "./tools.ts";
 import type { RunState, Trace } from "./types.ts";
 
 /** A tool call's state: the `RunState`s, and `pending` (its arguments still stream in) and `warning` (done, with a caveat). `stopped`: its turn ended before it did, or the call says it was interrupted. */
@@ -59,13 +60,6 @@ export interface BlockContext {
   tasks: ReadonlyMap<string, Trace>;
   results: ReadonlyMap<string, Trace>;
 }
-
-const EDITS: Record<string, true> = {
-  Edit: true,
-  MultiEdit: true,
-  NotebookEdit: true,
-  Write: true,
-};
 
 /** How a call stands: failed on `is_error`; with a result done, unless it says it stopped or came back with a
  *  warning (a Grep or Glob without a hit, a cut answer, a timeout); without one pending while its arguments stream in,
@@ -155,7 +149,9 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
     } else if (m.kind === "tool_result" || m.kind === "diff") {
       let b = call ? blocks.get(call) : undefined;
       if (!b && m.kind === "diff")
-        b = made.findLast((x) => EDITS[x.b.tool] && !x.b.result && x.b.row.role === m.role)?.b;
+        b = made.findLast(
+          (x) => toolInfo(x.b.tool)?.edit && !x.b.result && x.b.row.role === m.role,
+        )?.b;
       (b ?? make(m, m.kind === "diff" ? "Edit" : (m.tool ?? "Tool"), i, call)).result = m;
     } else if (m.kind === "task") {
       const b = call ? blocks.get(call) : undefined;
@@ -279,13 +275,6 @@ export function fmtDur(ms: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
-/** 950 → `950`, 32100 → `32.1K`, 1200000 → `1.2M`. */
-export function fmtTok(n: number): string {
-  if (n < 1000) return String(Math.round(n));
-  if (n < 999_950) return `${(n / 1000).toFixed(1)}K`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
-}
-
 /** A path as `dir/` and `name` (`dir` is empty for a bare name). */
 export function pathParts(path: string): { dir: string; name: string } {
   const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
@@ -306,27 +295,11 @@ export function relPath(path: string, root: string): string {
 
 /** The thing a call is about, as the bar shows it: a path, a pattern, a url, a query; Bash: its description. */
 export function target(tool: string, input: Record<string, unknown>): string {
-  const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
-  switch (tool) {
-    case "Read":
-    case "Edit":
-    case "Write":
-    case "MultiEdit":
-      return s("file_path");
-    case "NotebookEdit":
-      return s("notebook_path") || s("file_path");
-    case "Grep":
-    case "Glob":
-      return s("pattern");
-    case "WebFetch":
-      return s("url");
-    case "WebSearch":
-      return s("query");
-    case "Bash":
-      return s("description");
-    default:
-      return s("file_path") || s("path") || s("url") || s("query") || s("pattern");
+  for (const key of toolInfo(tool)?.target ?? TARGETS) {
+    const v = input[key];
+    if (typeof v === "string" && v) return v;
   }
+  return "";
 }
 
 /** The arguments of a call whose JSON is still arriving: the string fields written so far (a cut one is kept as far as it got). */

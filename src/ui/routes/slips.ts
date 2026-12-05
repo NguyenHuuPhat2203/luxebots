@@ -33,7 +33,7 @@ export function slipRoutes(s: Pick<Server, "projects">): Route[] {
     const done = await answer(cur(req), channel, key, {
       approved,
       reason: field(body, "reason"),
-      output: (output ?? null) as Json | null,
+      ...(output ? { output: output as Json } : {}),
       scope: body.scope === "chat" ? "chat" : "once",
     });
     if ("error" in done) return sendJson(res, { error: done.error }, done.status);

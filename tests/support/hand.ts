@@ -1,4 +1,5 @@
 /** What the tests of slips in the chat apps and the editor share: a developer that writes files and makes tool calls as a script. */
+
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { IT } from "../../src/agents/roster.ts";
@@ -7,6 +8,7 @@ import { type Approval, type BrainRequest, newBrainResult } from "../../src/core
 import type { ToolData } from "../../src/core/wire.ts";
 import { sleep } from "../../src/std/aio.ts";
 import type { Project } from "../../src/ui/project.ts";
+import { lobbySlips } from "../../src/ui/slips.ts";
 import { personalApp, tmpDir } from "./helpers.ts";
 
 const ROUTE = {
@@ -96,8 +98,7 @@ export function handApp(mode: Approval = "yolo") {
 
 /** The slips of `kind` the project waits on, as `[key, text]`. */
 export const waiting = (p: Project, kind: "tool" | "change"): [string, string][] =>
-  p.lobby
-    .slips()
+  lobbySlips(p)
     .filter((a) => a.kind === kind)
     .map((a) => [a.key, a.text]);
 
@@ -120,7 +121,6 @@ export function checksAllowed(p: Project): void {
           approved: true,
           reason: "",
           scope: "chat",
-          kit: null,
         });
       }
     }

@@ -12,7 +12,9 @@ import type {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { BrainError } from "../src/brains/brain.ts";
-import { ClaudeBrain, localHost, type QueryFn, sdkServer } from "../src/brains/claude.ts";
+import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { localHost } from "../src/brains/claude_hooks.ts";
+import { sdkServer } from "../src/brains/claude_sdk.ts";
 import {
   type BrainRequest,
   newBrainRequest,

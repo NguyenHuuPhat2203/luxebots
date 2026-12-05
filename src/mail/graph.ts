@@ -5,7 +5,7 @@
  */
 import type { Secrets } from "../core/secrets.ts";
 import type { Json } from "../std/compat.ts";
-import { bearerGet, idClaims, OAuth, type TokenReply } from "./oauth.ts";
+import { bearerGet, idClaims, OAuth, type OAuthOptions, type TokenReply } from "./oauth.ts";
 
 export const GRAPH = "https://graph.microsoft.com/v1.0";
 
@@ -50,15 +50,8 @@ export class GraphAuth extends OAuth {
   protected readonly tokenUrl: string;
   protected readonly clientId: string;
 
-  constructor(
-    secrets: Secrets,
-    clientId: string,
-    tenantId: string,
-    http?: typeof fetch,
-    open?: (url: string) => Promise<void>,
-    waitMs?: number,
-  ) {
-    super(secrets, "outlook.oauth", http, open, waitMs);
+  constructor(secrets: Secrets, clientId: string, tenantId: string, opts?: OAuthOptions) {
+    super(secrets, "outlook.oauth", opts);
     this.clientId = clientId;
     const authority = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0`;
     this.authorizeUrl = `${authority}/authorize`;

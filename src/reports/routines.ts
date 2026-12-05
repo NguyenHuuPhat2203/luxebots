@@ -21,7 +21,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
-import { ALIASES, modelOf, newBrainRequest } from "../core/domain.ts";
+import { ALIASES, newBrainRequest } from "../core/domain.ts";
 import { text as checksText } from "../core/flow.ts";
 import { home } from "../core/home.ts";
 import { Secrets } from "../core/secrets.ts";
@@ -47,17 +47,6 @@ import {
 } from "../std/compat.ts";
 
 export const ROUTINES_CHAT = "web:routines"; // the lobby chat their reports go to
-const USAGE =
-  "usage: /routine (list) | /routine add <when> [sonnet|opus|haiku] <what to look at> |" +
-  " /routine cleanup <when> [model] (dead code and stale docs become small gated features) |" +
-  " /routine report <when> [model] [how to write it] (the work since its last run:" +
-  " commits, changes, the AI team's features) | /routine news <when> [model] <topic> (looked" +
-  " up on the web) | /routine memory <when> [model] (the memory's clean-up: stale, duplicate," +
-  " unused facts; proposals you apply with /memory apply <n>) | /routine slack <id>" +
-  " <webhook url>|off (its reports in a Slack channel" +
-  " too) | /routine pause <id> | /routine resume <id> (a paused one runs only with run) |" +
-  " /routine run <id> | /routine rm <id>. <when>: daily HH:MM | weekly mon..sun HH:MM" +
-  " | every <N>m | every <N>h";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WHEN = new RegExp(
   `^(?:(?:daily|weekly (?:${DAYS.join("|")})) (?:[01]\\d|2[0-3]):[0-5]\\d|every [1-9]\\d*[mh])`,
@@ -181,11 +170,14 @@ function loadRoutine(r: StoredRoutine): Routine {
   return newRoutine({ ...rest, kind: r.kind ?? old });
 }
 
-/** `<when> <rest>` -> [when, rest]. ValueError names what is accepted. */
+/** A routine asked for in a way that fits no kind: the command answers with its usage text. */
+export class Misfit extends ValueError {}
+
+/** `<when> <rest>` -> [when, rest]. A `Misfit` when `arg` does not start with a time; a ValueError names a time that is too often. */
 export function splitWhen(arg: string): [string, string] {
   const m = WHEN.exec(arg);
   if (m === null || arg.slice(m[0].length, m[0].length + 1).trim() !== "") {
-    throw new ValueError(USAGE);
+    throw new Misfit(`not a time: ${arg.slice(0, 20)}`);
   }
   const when = m[0];
   if (when.startsWith("every") && everyMs(when) < SHORTEST * 60_000) {
@@ -232,6 +224,9 @@ export function nextRun(when: string, last: Date): Date {
   return slot;
 }
 
+/** What one run of a routine may spend: few calls and little money, whatever its kind. */
+const ROUTINE_RUN = { max_calls: 25, max_budget_usd: 0.5 } as const;
+
 /** What each kind runs with; `title` is what its notes and the list call it. */
 const KINDS: Record<
   RoutineKind,
@@ -246,7 +241,9 @@ const KINDS: Record<
     fixed: string | null;
     /** `add`: the human must give one (report: how to write it, if anything) */
     asks: boolean;
-    title: (r: Routine, repo: string) => string;
+    /** it opens gated features: refused and skipped while the feature flow is off */
+    needsFlow: boolean;
+    title: (r: Pick<Routine, "kind" | "prompt">, repo: string) => string;
   }
 > = {
   custom: {
@@ -257,6 +254,7 @@ const KINDS: Record<
     claudeCode: true,
     fixed: null,
     asks: true,
+    needsFlow: false,
     title: (r) => r.prompt.slice(0, 60),
   },
   cleanup: {
@@ -267,6 +265,7 @@ const KINDS: Record<
     claudeCode: true,
     fixed: CLEANUP,
     asks: false,
+    needsFlow: true,
     title: () => "cleanup",
   },
   report: {
@@ -277,6 +276,7 @@ const KINDS: Record<
     claudeCode: true,
     fixed: null,
     asks: false,
+    needsFlow: false,
     title: (_, repo) => `report on ${path.basename(repo)}`,
   },
   news: {
@@ -287,6 +287,7 @@ const KINDS: Record<
     claudeCode: false,
     fixed: null,
     asks: true,
+    needsFlow: false,
     title: (r) => `news: ${r.prompt.slice(0, 60)}`,
   },
   memory: {
@@ -297,6 +298,7 @@ const KINDS: Record<
     claudeCode: true,
     fixed: PROPOSE,
     asks: false,
+    needsFlow: false,
     title: () => "memory clean-up",
   },
 };
@@ -367,7 +369,7 @@ export class Routines {
       when: r.when,
       model: r.model,
       prompt: r.prompt,
-      slack: this.secrets.get(this.hook(r)) !== null,
+      slack: this.secrets.has(this.hook(r)),
       paused: r.paused,
       last_run: r.last_run,
       next_run: r.paused ? null : isoSeconds(nextRun(r.when, fromIso(r.last_run))),
@@ -400,7 +402,7 @@ export class Routines {
       r.last_run = isoSeconds(now);
       this.save();
       const kind = r.kind;
-      if (kind === "cleanup" && !this.orch.flowsOn) {
+      if (KINDS[kind].needsFlow && !this.orch.flowsOn) {
         this.notify(`routine ${r.id} skipped: ${CLEANUP_OFF}`);
         return false;
       }
@@ -431,8 +433,7 @@ export class Routines {
           effort: "low",
           tools: k.tools,
           output_schema: k.schema,
-          max_calls: 25,
-          max_budget_usd: 0.5,
+          ...ROUTINE_RUN,
           claude_code: k.claudeCode,
         }),
       );
@@ -447,7 +448,7 @@ export class Routines {
         const shown = graph.cleanup.propose(out.proposals ?? []);
         if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
       }
-      if (kind === "cleanup") lines.push(...(await this.openFeatures(out.requests)));
+      if (k.needsFlow) lines.push(...(await this.openFeatures(out.requests)));
       this.save();
       await this.deliver(r, lines.join("\n"));
       return true;
@@ -536,7 +537,7 @@ export class Routines {
   }
 
   /** What a routine is about, as its notes and the list name it. */
-  private title(r: Routine): string {
+  title(r: Pick<Routine, "kind" | "prompt">): string {
     return KINDS[r.kind].title(r, this.repo);
   }
 
@@ -564,20 +565,16 @@ export class Routines {
   }
 
   /**
-   * `kind`: add (`arg` names what to look at), cleanup, report (how to write it, if
-   * anything) or news (the topic).
+   * A routine of `kind` (add: `prompt` names what to look at; cleanup; report: how to write
+   * it, if anything; news: the topic) -> it. A `Misfit` when the prompt does not fit the kind
+   * (a kind with a prompt of its own takes none, one that asks for it needs it).
    */
-  private add(kind: RoutineKind, arg: string): string {
-    if (kind === "cleanup" && !this.orch.flowsOn) throw new ValueError(CLEANUP_OFF);
-    const [when, rest] = splitWhen(arg);
-    const cut = rest.indexOf(" ");
-    const first = cut < 0 ? rest : rest.slice(0, cut);
-    const more = cut < 0 ? "" : rest.slice(cut + 1);
-    const aliased = modelOf(first);
-    const [model, prompt] = aliased === undefined ? ["", rest] : [aliased, more.trim()];
+  add(kind: RoutineKind, spec: { when: string; model: string; prompt: string }): Routine {
     const k = KINDS[kind];
+    if (k.needsFlow && !this.orch.flowsOn) throw new ValueError(CLEANUP_OFF);
+    const { when, model, prompt } = spec;
     if ((k.fixed !== null && prompt !== "") || (k.asks && prompt === "")) {
-      throw new ValueError(USAGE);
+      throw new Misfit(`${kind}: ${prompt === "" ? "needs" : "takes no"} text`);
     }
     const r = newRoutine({
       id: randomBytes(2).toString("hex"),
@@ -589,76 +586,39 @@ export class Routines {
     });
     this.items.push(r);
     this.save();
-    return `routine ${r.id} added: ${when}. /routine run ${r.id} runs it now.`;
+    return r;
   }
 
   /**
-   * `/routine slack <id> <url>|off`. A test message first: a wrong URL is said now,
-   * not at the next report.
+   * Where routine `rid`'s reports also go: the Slack channel at `url`, or (null) the Routines
+   * chat only. A test message first: a wrong URL is said now, not at the next report.
    */
-  private async slackTo(r: Routine, url: string): Promise<string> {
-    if (url === "off") {
+  async slackTo(rid: string, url: string | null): Promise<void> {
+    const r = this.find(rid);
+    if (url === null) {
       this.secrets.drop(this.hook(r));
-      return `routine ${r.id}: its reports go to the Routines chat only`;
+      return;
     }
     const hello = `luxebots: routine ${r.id} (${this.title(r)}) posts its reports here.`;
     this.secrets.set(this.hook(r), await slack.connect(this.post, url, hello), { verified: true });
-    return `routine ${r.id}: its reports also go to that Slack channel (a test message is there)`;
   }
 
-  /** `/routine <arg>` -> the reply for the chat it was typed in. */
-  async command(arg: string): Promise<string> {
-    const text = arg.trim();
-    const cut = text.indexOf(" ");
-    const sub = cut < 0 ? text : text.slice(0, cut);
-    const rest = cut < 0 ? "" : text.slice(cut + 1);
-    switch (sub) {
-      case "":
-        if (this.items.length === 0) return `no routines yet. ${USAGE}`;
-        return this.items
-          .map(
-            (r) =>
-              `${r.id} · ${r.when} · ${r.model}${this.secrets.get(this.hook(r)) !== null ? " · slack" : ""}${r.paused ? " · paused" : ""}` +
-              ` · last run ${r.last_run.slice(0, 16).replace("T", " ")} · $${fixed(r.cost_usd, 3)}` +
-              ` · ${this.title(r)}`,
-          )
-          .join("\n");
-      case "add":
-        return this.add("custom", rest.trim());
-      case "cleanup":
-      case "report":
-      case "news":
-      case "memory":
-        return this.add(sub, rest.trim());
-      case "slack": {
-        const t = rest.trim();
-        const i = t.indexOf(" ");
-        const rid = i < 0 ? t : t.slice(0, i);
-        const url = i < 0 ? "" : t.slice(i + 1);
-        return this.slackTo(this.find(rid), url.trim());
-      }
-      case "pause":
-      case "resume": {
-        const r = this.find(rest.trim());
-        r.paused = sub === "pause";
-        this.save();
-        return r.paused
-          ? `routine ${r.id} paused: it runs only with /routine run until /routine resume ${r.id}`
-          : `routine ${r.id} resumed`;
-      }
-      case "run": {
-        const r = this.find(rest.trim());
-        const isNew = await this.run(r);
-        return `routine ${r.id}: ${isNew ? "reported in the Routines chat" : "nothing new"}`;
-      }
-      case "rm":
-        this.secrets.drop(this.hook(this.find(rest.trim())));
-        this.items.splice(this.items.indexOf(this.find(rest.trim())), 1);
-        this.save();
-        return `routine ${rest.trim()} removed`;
-      default:
-        return USAGE;
-    }
+  /** A paused routine runs only when asked (`runNow`). */
+  setPaused(rid: string, paused: boolean): void {
+    this.find(rid).paused = paused;
+    this.save();
+  }
+
+  /** Run routine `rid` now -> whether it had something new to say (then it was reported). */
+  runNow(rid: string): Promise<boolean> {
+    return this.run(this.find(rid));
+  }
+
+  remove(rid: string): void {
+    const r = this.find(rid);
+    this.secrets.drop(this.hook(r));
+    this.items.splice(this.items.indexOf(r), 1);
+    this.save();
   }
 }
 

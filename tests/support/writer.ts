@@ -6,14 +6,13 @@ import { FakeBrain } from "../../src/brains/brain.ts";
 import { InMemorySessionStore } from "../../src/brains/sessions.ts";
 import { Approvals } from "../../src/chat/approvals.ts";
 import { Changes } from "../../src/chat/changes.ts";
-import { Lobby } from "../../src/chat/lobby.ts";
+import { FakeChatHumans } from "../../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../../src/core/domain.ts";
 import { FILE } from "../../src/core/flow.ts";
-import { FakeHumans } from "../../src/orchestrator/ports.ts";
 import { Orchestrator } from "../../src/orchestrator/service.ts";
 import { EventStore } from "../../src/orchestrator/store.ts";
 import { abortable } from "../../src/std/aio.ts";
-import { lobbyDeps, tmpDir } from "./helpers.ts";
+import { lobbyDeps, newLobby, tmpDir } from "./helpers.ts";
 
 export const CHAT = "web:1";
 const ROUTE = {
@@ -116,14 +115,14 @@ export function chatEnv(toml = "") {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   if (toml) writeFileSync(path.join(repo, FILE), toml, "utf-8");
   const brain = new Writer(repo);
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const db = path.join(tmp, "events.db");
   const state = path.join(tmp, "state");
   const changes = new Changes(db, state, repo, human);
   const approvals = new Approvals(human);
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     cwd: repo,
     changes,

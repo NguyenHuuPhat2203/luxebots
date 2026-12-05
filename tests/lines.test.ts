@@ -11,7 +11,7 @@ import {
   lastUserText,
 } from "../src/ui/editor/messages.ts";
 import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
-import { fmtBytes as webBytes, fmtDur as webDur, fmtTok as webTok } from "../web/src/blocks.ts";
+import { fmtBytes as webBytes, fmtDur as webDur } from "../web/src/blocks.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: messages are JSON, as the editor sends them
@@ -133,7 +133,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
     out.split("title: T").length - 1 === 1 && !out.includes("Read") && !out.includes("Tôi sẽ"),
   );
   assert.ok(out.includes("/approve e7b1dd97") && lines.asks.length === 0); // no picker: the commands
-  const boxed = new Lines(new Set(["e7b1dd97"]), "", true);
+  const boxed = new Lines(new Set(["e7b1dd97"]), { box: true });
   assert.ok(!(boxed.call(ask) as string).includes("/approve"));
   assert.deepEqual(boxed.asks, [ask]); // the picker asks instead
 });
@@ -250,7 +250,7 @@ test("test_a_late_tool_use_does_not_leak_the_next_calls_json", () => {
 test("test_calls_the_editor_draws_itself_get_no_marker", () => {
   // Agent mode: VS Code shows each call of its own tools (`Read app.py`, `Edited
   // app.py`), so a marker showed them twice; Claude's own tools (Agent) it never sees.
-  const lines = new Lines(new Set(), "", false, new Set(["read_file", "replace_string_in_file"]));
+  const lines = new Lines(new Set(), { drawn: new Set(["read_file", "replace_string_in_file"]) });
   const tr = (k: Msg): Channel =>
     loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const seq = [
@@ -311,7 +311,7 @@ function call(
 ): string {
   const tr = (k: Msg): Channel =>
     loose({ type: "trace", channel: "", role: "software-engineer", ...k });
-  return show(new Lines(new Set(), "", false, new Set(), root), [
+  return show(new Lines(new Set(), { root }), [
     tr({ kind: "tool_use", tool, call: "c", input: args }),
     tr({ kind, call: "c", text, input: result }),
   ]);
@@ -568,15 +568,20 @@ test("test_a_path_inside_the_repo_is_written_from_its_root_and_one_outside_is_ke
   );
 });
 
-test("test_the_server_formatters_equal_the_webs", () => {
+test("test_the_server_formatters_for_durations_and_sizes_equal_the_webs", () => {
   const durs = [
     -5, 0, 1, 183.6, 184, 999, 999.4, 1000, 1200, 59_949, 59_950, 59_999, 60_000, 88_000, 119_999,
     120_000, 3_600_000,
   ];
   for (let ms = 0; ms < 400_000; ms += 37) durs.push(ms);
   for (const ms of durs) assert.equal(fmtDur(ms), webDur(ms), String(ms));
-  const toks = [0, 1, 950, 999, 999.5, 1000, 32_100, 999_949, 999_950, 1_200_000, 12_345_678];
-  for (const n of toks) assert.equal(fmtTok(n), webTok(n), String(n));
+  assert.deepEqual([950, 32_100, 999_949, 999_950, 1_200_000].map(fmtTok), [
+    "950",
+    "32.1K",
+    "999.9K",
+    "1.0M",
+    "1.2M",
+  ]);
   const bytes = [0, 1, 1023, 1024, 1536, 1_048_575, 1_048_576, 5_000_000];
   for (const n of bytes) assert.equal(fmtBytes(n), webBytes(n), String(n));
 });
@@ -585,7 +590,7 @@ test("test_calls_kept_between_requests_still_end_in_a_line", () => {
   const tr = (k: Msg): Channel =>
     loose({ type: "trace", channel: "", role: "software-engineer", ...k });
   const calls = new Calls();
-  const first = new Lines(new Set(), "", false, new Set(), "", calls);
+  const first = new Lines(new Set(), { calls });
   assert.equal(
     show(first, [
       tr({ kind: "tool_use", tool: "Bash", call: "b", input: { description: "Build" } }),
@@ -600,7 +605,7 @@ test("test_calls_kept_between_requests_still_end_in_a_line", () => {
     "\n`[/] scout: Map - in background`\n",
   );
   // the next request: a new `Lines`, the same chat's calls
-  const second = new Lines(new Set(), "", false, new Set(), "", calls);
+  const second = new Lines(new Set(), { calls });
   assert.equal(
     show(second, [
       tr({ kind: "tool_result", call: "b", text: "", input: { duration_ms: 90 } }),
@@ -633,7 +638,7 @@ test("test_a_result_whose_call_was_never_seen_is_printed_from_the_result_alone",
     "\n`[-] tool - bad`\n",
   );
   // a drawn call's result, in a request that did not see its start by name, is still not printed
-  const drawn = new Lines(new Set(), "", false, new Set(["read_file"]));
+  const drawn = new Lines(new Set(), { drawn: new Set(["read_file"]) });
   assert.equal(
     show(drawn, [
       tr({ kind: "tool_use", tool: "read_file", call: "r" }),
@@ -670,7 +675,7 @@ test("test_a_turn_that_ended_without_a_result_stops_its_open_calls_once_and_not_
     loose({ type: "trace", channel: "c", role: "software-engineer", ...k });
   const turn = (running: boolean): Channel =>
     loose({ type: "turn", channel: "c", running, ...(running ? {} : { ended: "stopped" }) });
-  const lines = new Lines(new Set(), "c");
+  const lines = new Lines(new Set(), { chat: "c" });
   assert.equal(show(lines, [turn(true)]), "");
   assert.equal(
     show(lines, [
@@ -691,7 +696,7 @@ test("test_a_turn_that_ended_without_a_result_stops_its_open_calls_once_and_not_
 test("test_an_unseen_result_of_a_drawn_tool_prints_nothing_and_of_another_tool_its_name", () => {
   const tr = (k: Msg): Channel =>
     loose({ type: "trace", channel: "", role: "software-engineer", ...k });
-  const lines = new Lines(new Set(), "", false, new Set(["read_file"]));
+  const lines = new Lines(new Set(), { drawn: new Set(["read_file"]) });
   assert.equal(
     show(lines, [
       tr({ kind: "tool_result", tool: "read_file", call: "u1", text: "", input: { lines: 3 } }),
@@ -732,32 +737,32 @@ test("test_prose_that_starts_like_a_tool_line_does_not_read_as_one", () => {
   ];
   for (const line of forged) {
     const want = line.replace(/\[(.)\]/, "($1)");
-    assert.equal(show(new Lines([], ""), [asText(`${line}\nmore`)]), `\n${want}\nmore\n`);
+    assert.equal(show(new Lines([]), [asText(`${line}\nmore`)]), `\n${want}\nmore\n`);
     // a first line, and one after other prose
-    assert.equal(show(new Lines([], ""), [asText(`before\n${line}`)]), `\nbefore\n${want}\n`);
+    assert.equal(show(new Lines([]), [asText(`before\n${line}`)]), `\nbefore\n${want}\n`);
     // streamed whole, and cut at every place
     for (let cut = 0; cut <= line.length; cut++) {
-      const lines = new Lines([], "");
+      const lines = new Lines([]);
       const out = show(lines, said(line.slice(0, cut), line.slice(cut), "\nnext\n"));
       assert.equal(out, `${want}\nnext\n`, `cut at ${cut} of ${JSON.stringify(line)}`);
     }
     // one character at a time, behind a line of prose
-    const slow = show(new Lines([], ""), said(..."ok\n", ...line, "\n"));
+    const slow = show(new Lines([]), said(..."ok\n", ...line, "\n"));
     assert.equal(slow, `ok\n${want}\n`);
   }
 });
 
 test("test_prose_that_only_mentions_a_marker_or_ends_before_it_is_whole_is_unchanged", () => {
   assert.equal(
-    show(new Lines([], ""), [asText("see [+] and `[-]` here")]),
+    show(new Lines([]), [asText("see [+] and `[-]` here")]),
     "\nsee [+] and `[-]` here\n",
   );
   assert.equal(
-    show(new Lines([], ""), said("a `[+] x", "\n`", "[", "\n[x] done\n")),
+    show(new Lines([]), said("a `[+] x", "\n`", "[", "\n[x] done\n")),
     "a `[+] x\n`[\n[x] done\n",
   );
   // a held start is shown when the block ends, whatever ends it
-  const lines = new Lines([], "");
+  const lines = new Lines([]);
   const out = show(lines, [
     ...said("`["),
     asText("`["),
@@ -769,7 +774,7 @@ test("test_prose_that_only_mentions_a_marker_or_ends_before_it_is_whole_is_uncha
 test("test_a_real_tool_line_is_unchanged_among_prose_that_imitates_it", () => {
   const tr = (kind: string, k: Msg = {}): Channel =>
     loose({ type: "trace", channel: "", role: "dev", kind, ...k });
-  const lines = new Lines([], "");
+  const lines = new Lines([]);
   const out = show(lines, [
     ...said("`[+] Bash fake - 1 passed`\n"),
     tr("text", { text: "`[+] Bash fake - 1 passed`\n" }),

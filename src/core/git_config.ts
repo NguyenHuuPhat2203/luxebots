@@ -5,8 +5,7 @@
  * of it needs no restart). A token is checked against its host before it is saved, and nothing
  * here shows it again (`status`): it leaves only as what a push signs in with (`resolve`).
  */
-import { randomBytes } from "node:crypto";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+
 import path from "node:path";
 import {
   type GitHost,
@@ -19,7 +18,7 @@ import {
   realHosts,
   scrubToken,
 } from "../integrations/git_host.ts";
-import { isFile, readJson, ValueError } from "../std/compat.ts";
+import { isFile, readJson, ValueError, writeJson } from "../std/compat.ts";
 import { Secrets } from "./secrets.ts";
 import type { GitHostStatus, GitProvider, GitRemoteView, GitStatus } from "./wire.ts";
 
@@ -157,13 +156,7 @@ export class GitConfig {
         { url: h.url, user: h.user, error: h.error },
       ]),
     );
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ ...this.data, hosts }, null, 2)}\n`, {
-      encoding: "utf-8",
-      mode: 0o600,
-    });
-    renameSync(tmp, this.file);
+    writeJson(this.file, { ...this.data, hosts }, { mode: 0o600 });
   }
 
   /** A host's token in the store (read at each use); null: none, or it was dropped. */
@@ -273,7 +266,7 @@ export class GitConfig {
     const hosts: GitHostStatus[] = PROVIDER_NAMES.map((provider) => {
       const saved = this.data.hosts[provider];
       const name = `${provider}.token`;
-      const token = this.secrets.get(name) !== null;
+      const token = this.secrets.has(name);
       const lost = saved && !token ? (this.secrets.needsReset(name) ? UNREADABLE : NO_TOKEN) : "";
       return {
         provider,

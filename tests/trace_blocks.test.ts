@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { clipText } from "../src/brains/brain.ts";
-import { newRunTrace, traceMessage } from "../src/brains/claude.ts";
+import { newRunTrace, traceMessage } from "../src/brains/claude_trace.ts";
 import type { TraceEvent } from "../src/core/domain.ts";
 
 // What the blocks of the web UI read: hand-made SDK messages, the shapes of sdk-tools.d.ts / sdk.d.ts.
@@ -14,11 +14,10 @@ const lines = (n: number, of = (i: number) => `line ${i}`) =>
 function session() {
   let t = 0;
   const run = newRunTrace(() => (t += 1500));
-  const hidden = new Set<string>();
   const out: TraceEvent[] = [];
   const feed = (m: SDKMessage) => {
     const before = out.length;
-    traceMessage(m, (e) => out.push(e), 0, hidden, 0, run);
+    traceMessage(m, (e) => out.push(e), 0, 0, run);
     return out.slice(before);
   };
   return { feed, out, run };

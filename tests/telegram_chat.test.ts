@@ -10,9 +10,11 @@ import { FLOWS_OFF } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { sleep, spawn } from "../src/std/aio.ts";
 import { OSError } from "../src/std/compat.ts";
-import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
+import type { Out } from "../src/ui/chat_apps/outbox.ts";
 import type { BotApi } from "../src/ui/chat_apps/telegram_chat.ts";
 import type { Project } from "../src/ui/project.ts";
+import { asking } from "../src/ui/slips.ts";
 import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
 import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
@@ -89,7 +91,7 @@ function bridge(
   mkdirSync(home, { recursive: true });
   writeBotFile(home, "telegram", { token: "t0k3n", allow, owner });
   const bot = new FakeBot();
-  return [new TelegramProbe(home, hubOf(p), bot.make), bot];
+  return [new TelegramProbe(home, hubOf(p), { bot: bot.make }), bot];
 }
 
 const hubOf = (p: Project): Hub => ({
@@ -105,7 +107,7 @@ const hubOf = (p: Project): Hub => ({
 /** The same bot after a restart: a new bridge over the files the old one left in `dir`. */
 function restarted(dir: string, p: Project): [TelegramProbe, FakeBot] {
   const bot = new FakeBot();
-  return [new TelegramProbe(path.join(dir, "home"), hubOf(p), bot.make), bot];
+  return [new TelegramProbe(path.join(dir, "home"), hubOf(p), { bot: bot.make }), bot];
 }
 
 function msg(user: number, text: string): Json {
@@ -300,7 +302,7 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
     changed: () => {},
   };
   const bot = new FakeBot();
-  const tg = new TelegramProbe(dir, hub, bot.make);
+  const tg = new TelegramProbe(dir, hub, { bot: bot.make });
   assert.ok((await tg.command("")).includes("@BotFather"));
   assert.ok((await tg.command("token bad")).includes("refused"));
   const said = await tg.command("token 123:good");
@@ -470,7 +472,7 @@ test("test_a_reject_reason_denies_the_calls_that_wait_before_it_rejects", async 
   const order: [string, boolean, string, string | null][] = [];
   p.orch.decide = (async (fid: string, approved: boolean, opts?: { reason?: string }) => {
     // the calls that wait are already denied when the gate is rejected
-    order.push([fid, approved, opts?.reason ?? "", p.lobby.asking(CHAT).tool]);
+    order.push([fid, approved, opts?.reason ?? "", asking(p, CHAT).tool]);
     return "spec rejected";
   }) as typeof p.orch.decide;
   const [tg, bot] = bridge(dir, p, [ME]);

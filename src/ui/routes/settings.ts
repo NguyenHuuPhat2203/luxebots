@@ -3,11 +3,17 @@
  * connections, and the command palette: each area's POST runs one line through `Commands`.
  */
 import type { ServerResponse } from "node:http";
-import type { AccountStatus, Connections, ScorecardBody, SecretsStatus } from "../../core/wire.ts";
+import type {
+  AccountStatus,
+  AreaReply,
+  Connections,
+  ScorecardBody,
+  SecretsStatus,
+} from "../../core/wire.ts";
 import { card } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
 import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
-import { field, type Req, type Route, type RouteHandler, sendJson } from "../http.ts";
+import { adminOnly, field, type Req, type Route, type RouteHandler, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
@@ -19,7 +25,8 @@ export function settingsRoutes(
 
   /**
    * One Settings area: GET its structured status; POST `{command}` runs that one line
-   * through `Commands` (same code as the chat box) and answers `{reply, status}`. The
+   * through `Commands` (same code as the chat box) and answers `{reply, ok, status}` (`ok`: the
+   * command ran to its end, not refused or failed). The
    * reply is collected, not posted to a chat. `commands` are the first words it accepts;
    * `here` false = 404 (not on a company server); it is for the admin alone when one of
    * its commands is in `ADMIN` (403 for others).
@@ -35,18 +42,18 @@ export function settingsRoutes(
   ): Route[] {
     const admin = spec.commands.some((c) => ADMIN.includes(c)); // as `Commands` itself decides
     const refused = (req: Req, res: ServerResponse): boolean => {
-      if (admin && !req.user.admin) {
-        sendJson(res, { error: "this is for the server's admin" }, 403);
-      } else if (spec.here && !spec.here(cur(req))) {
+      if (spec.here && !spec.here(cur(req))) {
         sendJson(res, { error: "not available in this app" }, 404);
-      } else return false;
-      return true;
+        return true;
+      }
+      return false;
     };
-    const get: RouteHandler = async (req, res) => {
+    const guard = admin ? adminOnly : (handler: RouteHandler) => handler;
+    const get: RouteHandler = guard(async (req, res) => {
       if (refused(req, res)) return;
       sendJson(res, await spec.status(cur(req)));
-    };
-    const post: RouteHandler = async (req, res) => {
+    });
+    const post: RouteHandler = guard(async (req, res) => {
       if (refused(req, res)) return;
       const command = field(await req.json(), "command").trim();
       const first = command.split(/\s+/)[0];
@@ -56,15 +63,16 @@ export function settingsRoutes(
       const p = cur(req);
       const said: string[] = [];
       const collect = async (t: string) => void said.push(t);
-      await p.commands.run(command, {
+      const ok = await p.commands.run(command, {
         chat: "",
         kit: nothing,
         admin: req.user.admin,
         via: "web",
         say: collect,
       });
-      sendJson(res, { reply: said.join("\n"), status: await spec.status(p) });
-    };
+      const body: AreaReply = { reply: said.join("\n"), ok, status: await spec.status(p) };
+      sendJson(res, body);
+    });
     const pattern = new RegExp(`^\\/api\\/${name}$`);
     return [
       [["GET"], pattern, get],
@@ -72,8 +80,7 @@ export function settingsRoutes(
     ];
   }
 
-  async function connections(req: Req, res: ServerResponse): Promise<void> {
-    if (!req.user.admin) return sendJson(res, { error: "this is for the server's admin" }, 403);
+  const connections = adminOnly(async (_req, res) => {
     if (inbox === null && git === null && apps.size === 0) {
       return sendJson(res, { error: "no connections here" }, 404);
     }
@@ -81,11 +88,10 @@ export function settingsRoutes(
       [...apps].map(([name, app]) => [name, app.status()]),
     );
     sendJson(res, body);
-  }
+  });
 
   /** One chat app (admin only on a company server), by the name `/api/connections/<app>` uses. */
-  async function connect(req: Req, res: ServerResponse): Promise<void> {
-    if (!req.user.admin) return sendJson(res, { error: "this is for the server's admin" }, 403);
+  const connect = adminOnly(async (req, res) => {
     const app = apps.get(req.params.app);
     if (app === undefined) return sendJson(res, { error: "no such app" }, 404);
     const body = await req.json();
@@ -94,7 +100,7 @@ export function settingsRoutes(
     }
     const reply = await app.command(body.command);
     sendJson(res, { reply, status: app.status() });
-  }
+  });
 
   return [
     [

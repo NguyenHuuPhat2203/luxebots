@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { KEY_ENV } from "../src/brains/auth.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Users } from "../src/core/users.ts";
 import {
@@ -51,7 +50,7 @@ test("test_get_of_each_area_has_its_shape", async () => {
     assert.deepEqual(Object.keys(account), ["logged_in", "method", "email", "rate_limit"]);
     assert.equal(account.logged_in, true);
     assert.equal(account.method, "subscription");
-    auth.env[KEY_ENV] = "sk-ant-SECRETKEY";
+    auth.holdKey("sk-ant-SECRETKEY");
     const keyed = await get(server.url, "/api/account");
     assert.equal(keyed.method, "api key");
     assert.ok(!JSON.stringify(keyed).includes("SECRETKEY"));
@@ -225,7 +224,7 @@ test("test_no_body_holds_a_key_or_a_slack_url", async () => {
       ? new Response("ok")
       : real(input, init)) as typeof fetch;
   try {
-    auth.env[KEY_ENV] = "sk-ant-SECRETKEY";
+    auth.holdKey("sk-ant-SECRETKEY");
     const added = (await (
       await post(server.url, "/api/routines", { command: "/routine report daily 09:00" })
     ).json()) as Json;
@@ -374,7 +373,7 @@ test("test_the_secrets_area_lists_every_key_and_token_without_a_value_and_sets_a
     );
 
     // a key set by anyone is "api key" on the account card, and the secrets card says no subscription
-    auth.env[KEY_ENV] = "sk-ant-SECRETKEY";
+    auth.holdKey("sk-ant-SECRETKEY");
     const keyed = await get(server.url, "/api/secrets");
     assert.equal(keyed.subscription, false);
     assert.ok(!JSON.stringify(keyed).includes("SECRETKEY"));

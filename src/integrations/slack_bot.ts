@@ -3,8 +3,8 @@
  * (no public URL needed). Two secrets: the bot token (`xoxb-`, whoever holds it is the bot) and
  * the app-level token (`xapp-`, opens the socket): neither is ever in an error.
  */
-import { sleep } from "../std/aio.ts";
 import { errorText, isOSError, type Json, OSError, reason } from "../std/compat.ts";
+import { backoff, CALL_TIMEOUT_MS, jsonCall, readCapped } from "../std/web_call.ts";
 
 const API = "https://slack.com/api/";
 const FILES_ORIGIN = "https://files.slack.com"; // the only origin the bot token is sent to when downloading
@@ -30,10 +30,6 @@ const FORM = new Set([
   "conversations.replies",
 ]);
 
-/** Waits `ms`; returns early when `signal` aborts. */
-const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
-  sleep(ms, signal).catch(() => {});
-
 /** Slack said `ok: false`: `code` is its `error` (`invalid_auth`, `channel_not_found`). */
 export class SlackError extends OSError {
   readonly code: string;
@@ -41,6 +37,20 @@ export class SlackError extends OSError {
     super(message);
     this.code = code;
   }
+}
+
+/** What a chat bridge needs of the Web API client: `Web` is one, tests pass a fake. */
+export interface WebApi {
+  call(method: string, params?: Json, signal?: AbortSignal): Promise<Json>;
+  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
+  /** A private answer to a slash command through its `response_url`. */
+  respond(url: string, body: Json, signal?: AbortSignal): Promise<void>;
+}
+
+/** What a chat bridge needs of Socket Mode: `Socket` is one, tests pass a fake that feeds envelopes. */
+export interface SocketApi {
+  readonly error: string;
+  run(signal: AbortSignal): Promise<void>;
 }
 
 export class Web {
@@ -58,56 +68,45 @@ export class Web {
    */
   async call(method: string, params: Json = {}, signal?: AbortSignal): Promise<Json> {
     const form = FORM.has(method);
-    for (let attempt = 0; ; attempt++) {
-      let res: Response;
-      try {
-        res = await this.fetchFn(`${API}${method}`, {
-          method: "POST",
-          body: form
-            ? new URLSearchParams(
-                Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
-              ).toString()
-            : JSON.stringify(params),
-          headers: {
-            Authorization: `Bearer ${this.token}`,
-            "Content-Type": form
-              ? "application/x-www-form-urlencoded"
-              : "application/json; charset=utf-8",
-          },
-          signal: signal ?? AbortSignal.timeout(30_000),
-        });
-      } catch (e) {
-        throw new OSError(`Slack unreachable: ${reason(e)}`);
-      }
-      const text = await res.text().catch(() => "");
-      let json: Json = {};
-      try {
-        json = text ? JSON.parse(text) : {};
-      } catch {
-        json = {};
-      }
-      if (res.status === 429 && attempt === 0) {
-        const header = res.headers.get("Retry-After");
-        const after = header === null ? Number.NaN : Number(header);
-        await sleep((Number.isNaN(after) || after < 0 ? 1 : after) * 1000, signal);
-        continue;
-      }
-      if (!res.ok) {
-        throw new SlackError(
-          String(json.error ?? res.status),
-          `Slack answered ${res.status} ${json.error ?? ""}`.trim(),
-        );
-      }
-      if (json.ok !== true) {
-        const code = String(json.error ?? "unknown_error");
-        const more = (json.response_metadata as { messages?: string[] } | undefined)?.messages;
-        throw new SlackError(
-          code,
-          `Slack answered ${code}${more?.length ? ` (${more.join("; ")})` : ""}`,
-        );
-      }
-      return json;
+    const { res, json } = await jsonCall({
+      fetchFn: this.fetchFn,
+      url: `${API}${method}`,
+      init: {
+        method: "POST",
+        body: form
+          ? new URLSearchParams(
+              Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
+            ).toString()
+          : JSON.stringify(params),
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": form
+            ? "application/x-www-form-urlencoded"
+            : "application/json; charset=utf-8",
+        },
+      },
+      service: "Slack",
+      signal,
+      retryAfter: (r) => {
+        const after = Number(r.headers.get("Retry-After") ?? Number.NaN);
+        return Number.isNaN(after) || after < 0 ? 1 : after;
+      },
+    });
+    if (!res.ok) {
+      throw new SlackError(
+        String(json.error ?? res.status),
+        `Slack answered ${res.status} ${json.error ?? ""}`.trim(),
+      );
     }
+    if (json.ok !== true) {
+      const code = String(json.error ?? "unknown_error");
+      const more = (json.response_metadata as { messages?: string[] } | undefined)?.messages;
+      throw new SlackError(
+        code,
+        `Slack answered ${code}${more?.length ? ` (${more.join("; ")})` : ""}`,
+      );
+    }
+    return json;
   }
 
   /** The bytes of a file of Slack (`url_private_download`), which wants the bot token; reading stops past `limit` bytes. */
@@ -121,7 +120,7 @@ export class Web {
     try {
       const res = await this.fetchFn(url, {
         headers: { Authorization: `Bearer ${this.token}` },
-        signal: signal ?? AbortSignal.timeout(30_000),
+        signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(res.statusText);
       // a wrong token or a missing scope gets Slack's sign-in page, not an error code
@@ -129,27 +128,7 @@ export class Web {
         await res.body?.cancel().catch(() => {});
         throw new Error("Slack asked for a sign-in (is the files:read scope granted?)");
       }
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      const reader = res.body?.getReader();
-      if (reader) {
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > limit) {
-              await reader.cancel().catch(() => {});
-              throw new Error(`more than ${limit} bytes`);
-            }
-            parts.push(value);
-          }
-        } finally {
-          reader.releaseLock();
-        }
-      }
-      const all = Buffer.concat(parts);
-      return new Uint8Array(all.buffer, all.byteOffset, all.length);
+      return await readCapped(res, limit);
     } catch (e) {
       throw new OSError(`Slack file not downloaded: ${reason(e)}`);
     }
@@ -169,7 +148,7 @@ export class Web {
         method: "POST",
         body: JSON.stringify(body),
         headers: { "Content-Type": "application/json; charset=utf-8" },
-        signal: signal ?? AbortSignal.timeout(30_000),
+        signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (e) {
       throw new OSError(`Slack unreachable: ${reason(e)}`);
@@ -252,7 +231,7 @@ export class Socket {
           return;
         }
         this.failure = `${errorText(e)}, retrying`;
-        await pause(Math.min(this.backoff * 2 ** failures++, 30_000), signal);
+        await backoff(this.backoff, failures++, signal);
         continue;
       }
       const { code, hello, asked, why } = await this.session(url, signal);
@@ -265,7 +244,7 @@ export class Socket {
       if (hello) failures = 0;
       if (asked) continue; // Slack rotates its connections: a new url at once
       this.failure = `closed ${code}, reconnecting`; // 1006 when Slack could not be reached
-      await pause(Math.min(this.backoff * 2 ** failures++, 30_000), signal);
+      await backoff(this.backoff, failures++, signal);
     }
   }
 

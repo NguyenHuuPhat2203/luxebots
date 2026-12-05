@@ -16,9 +16,9 @@ import {
   type Spec,
   type Started,
 } from "../src/chat/autoresearch.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Trust } from "../src/repo/trust.ts";
 import { abortError } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
@@ -129,7 +129,7 @@ function rig(brain: Brain, opts: { repo?: string; trusted?: boolean } = {}) {
     brain,
     sessions,
     settings: new Settings(path.join(tmpDir(), "settings.json")),
-    approvals: new Approvals(new FakeHumans()),
+    approvals: new Approvals(new FakeChatHumans()),
     trust,
     background: new Background(),
     notify: async (_chat, text) => {

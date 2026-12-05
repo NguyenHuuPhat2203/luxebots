@@ -2,8 +2,8 @@
  * Brain = the model provider behind an agent (Strategy pattern).
  *
  * One implementation per provider: `ClaudeBrain` (claude.ts), `CodexBrain` (codex.ts),
- * `GeminiBrain` (gemini.ts) and the scripted `FakeBrain` here; `ByModel` sends each request to
- * the provider its model names. Agents depend only on `Brain`, so a provider's SDK is
+ * `AntigravityBrain` (antigravity.ts; the last two share `CliBrain` of cli.ts) and the scripted
+ * `FakeBrain` here; `ByModel` sends each request to the provider its model names. Agents depend only on `Brain`, so a provider's SDK is
  * loaded by the module that needs it, never by the tests that only script a brain.
  */
 
@@ -24,9 +24,23 @@ export class BrainError extends Error {
   override name = "BrainError";
 }
 
+/** Why a provider cannot serve a request: its CLI is missing, the role writes, the reads must stay in the repo, the repo is not trusted, or the provider is not on this server. */
+export type UnsupportedReason =
+  | "not_installed"
+  | "writes"
+  | "read_root"
+  | "untrusted"
+  | "not_served";
+
 /** A request this provider can never serve here (no CLI, a role it may not run): retrying changes nothing. */
 export class Unsupported extends Error {
   override name = "Unsupported";
+  readonly reason: UnsupportedReason;
+
+  constructor(reason: UnsupportedReason, message: string) {
+    super(message);
+    this.reason = reason;
+  }
 }
 
 export abstract class Brain {
@@ -40,20 +54,35 @@ export abstract class Brain {
 
 /**
  * A brain whose every request passes `shape` first: what a project decides for all of its
- * agents, whoever built them (a repo its human has not trusted).
+ * agents, whoever built them (a repo its human has not trusted). `explain` words a refusal
+ * for the people it is shown to (the brain only says why: `Unsupported.reason`).
  */
 export class Shaped extends Brain {
   private readonly inner: Brain;
   private readonly shape: (request: BrainRequest) => BrainRequest;
+  private readonly explain: (refusal: Unsupported) => Unsupported;
 
-  constructor(inner: Brain, shape: (request: BrainRequest) => BrainRequest) {
+  constructor(
+    inner: Brain,
+    shape: (request: BrainRequest) => BrainRequest,
+    explain: (refusal: Unsupported) => Unsupported,
+  ) {
     super();
     this.inner = inner;
     this.shape = shape;
+    this.explain = explain;
   }
 
-  override run(request: BrainRequest, trace?: Trace, signal?: AbortSignal): Promise<BrainResult> {
-    return this.inner.run(this.shape(request), trace, signal);
+  override async run(
+    request: BrainRequest,
+    trace?: Trace,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    try {
+      return await this.inner.run(this.shape(request), trace, signal);
+    } catch (e) {
+      throw e instanceof Unsupported ? this.explain(e) : e;
+    }
   }
 }
 
@@ -90,7 +119,7 @@ export class ByModel extends Brain {
     const req = sid !== "" && owner !== route ? { ...request, session_id: null } : request;
     if (route === null) return await this.main.run(req, trace, signal);
     if (route.brain === null)
-      throw new Unsupported(`${route.name} is not available on this server`);
+      throw new Unsupported("not_served", `${route.name} is not available on this server`);
     return await route.brain.run(req, trace, signal);
   }
 }

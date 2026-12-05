@@ -122,7 +122,13 @@ export class Bridge {
 }
 
 /** VS Code Ask mode lends no tools: read-only (Claude's own Read/Glob/Grep), no edits, no shell. */
-export const ASK = new Toolkit([], { Edit: [], Write: [], Bash: [] }, true);
+export const ASK = new Toolkit(
+  [],
+  { Edit: [], Write: [], Bash: [] },
+  {
+    readonly: true,
+  },
+);
 
 /**
  * Company server, nothing lent (Ask mode, the web UI, a chat this run never saw): no file or
@@ -131,11 +137,14 @@ export const ASK = new Toolkit([], { Edit: [], Write: [], Bash: [] }, true);
 export const NO_TOOLS = new Toolkit(
   [],
   Object.fromEntries(Object.keys(STANDS_IN).map((k) => [k, []])),
-  true,
-  "# Where the project is\n" +
-    "The project is on the user's machine, not on this one, and this turn has no tool to" +
-    " reach it. Answer from the conversation and what the user attached. To have files read" +
-    " or changed, the user must ask from VS Code in Agent mode: say so when it is needed.",
+  {
+    readonly: true,
+    note:
+      "# Where the project is\n" +
+      "The project is on the user's machine, not on this one, and this turn has no tool to" +
+      " reach it. Answer from the conversation and what the user attached. To have files read" +
+      " or changed, the user must ask from VS Code in Agent mode: say so when it is needed.",
+  },
 );
 
 /**

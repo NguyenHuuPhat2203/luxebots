@@ -1,12 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FeatureSummary } from "../../../src/core/wire.ts";
 import Icon from "./Icon.tsx";
-import { ROLES } from "../types.ts";
-
-/** Commands whose arguments are a choice (`/login` and `/settings` are tabs of Settings now): picking one in the palette opens this box, one
- *  list per step (↑↓, Enter, Esc back) like a CLI menu. Each path ends in one plain command. */
-export const BOXES = ["/agents", "/delete", "/approve", "/reject"] as const;
-export type Box = (typeof BOXES)[number];
+import { type Box, ROLES } from "../types.ts";
 
 /** `run` is sent when picked; `next` opens the next step (both: send, then ask more). */
 type Opt = { label: string; hint?: string; run?: string; next?: Step };

@@ -111,6 +111,17 @@ export function authed(users: Users | null, routes: readonly Route[]): Route[] {
   return routes.map(([methods, pattern, handler]) => [methods, pattern, guard(handler)]);
 }
 
+/** A route for the server's admin alone (on a personal install the owner is one): any other user gets a 403. */
+export function adminOnly(handler: RouteHandler): RouteHandler {
+  return async (req, res) => {
+    if (req.user.admin) return handler(req, res);
+    sendJson(res, { error: "this is for the server's admin" }, 403);
+  };
+}
+
+/** The header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
+export const REPO_HEADER = "x-luxebots-repo";
+
 /**
  * The first of `routes` whose path and method match runs; a path with the wrong method is
  * a 405 (with `Allow`), a path none matches a 404. A `BadRequest` anywhere is a 400; any

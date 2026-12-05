@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar.tsx";
 import { fmtDur } from "../blocks.ts";
 import { resultInput } from "../feed.ts";
+import { money } from "../fmt.ts";
 import Icon from "./Icon.tsx";
 import Markdown from "./Markdown.tsx";
 import type { Trace } from "../types.ts";
@@ -76,7 +77,7 @@ function Transcript({ m }: { m: Trace }) {
     case "result": {
       const info = resultInput(m);
       const meta = [
-        info.cost_usd != null && `$${info.cost_usd.toFixed(3)}`,
+        info.cost_usd != null && money(info.cost_usd, 3),
         info.duration_ms != null && fmtDur(info.duration_ms),
       ]
         .filter(Boolean)

@@ -6,14 +6,13 @@ import { promptFor } from "../src/agents/agents.ts";
 import { Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { ValueError } from "../src/std/compat.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 
 test("test_copy_template_makes_a_live_editable_persona", () => {
   const roster = new Roster(tmpDir());
@@ -91,11 +90,11 @@ async function routerRequest(roster: Roster) {
     newBrainResult({ session_id: "r", text: "", structured: route }),
     newBrainResult({ session_id: "d", text: "ok" }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const settings = new Settings(path.join(tmpDir(), "settings.json"));
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster, settings });
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     roster,
     settings,
     memory: null,
@@ -164,7 +163,7 @@ test("test_custom_persona_and_consultant_from_files", async () => {
     new EventStore(),
     brain,
     sessions,
-    new FakeHumans(),
+    new FakeChatHumans(),
     {},
     { ...lobbyDeps(), roster },
   );
@@ -212,7 +211,7 @@ test("test_router_picks_department_and_model_silently", async () => {
     newBrainResult({ session_id: "s-dev", text: "ok" }),
   );
   const sessions = new InMemorySessionStore();
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -221,7 +220,7 @@ test("test_router_picks_department_and_model_silently", async () => {
     {},
     { ...lobbyDeps(), roster },
   );
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     roster,
   });

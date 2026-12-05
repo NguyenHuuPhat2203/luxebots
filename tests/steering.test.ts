@@ -1,4 +1,5 @@
 /** Steering as omp does it, server side: a steer goes into the running turn, a follow-up waits for it, and the web UI hears when the developer has read a steer. */
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IT } from "../src/agents/roster.ts";
@@ -6,6 +7,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, INSTRUCTION, newBrainResult, type Steer } from "../src/core/domain.ts";
 import type { ChannelMsg } from "../src/core/wire.ts";
 import { abortable, Event } from "../src/std/aio.ts";
+import { lobbySlips } from "../src/ui/slips.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { CHAT } from "./support/writer.ts";
 
@@ -263,7 +265,7 @@ test("test_a_follow_up_leaves_the_waiting_tool_calls_up_and_a_steer_denies_them"
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ chat: CHAT, ...body }),
       });
-    const waiting = () => project.lobby.slips().filter((a) => a.kind === "tool").length;
+    const waiting = () => lobbySlips(project).filter((a) => a.kind === "tool").length;
     await say({ text: "work" });
     await brain.began.wait();
     assert.equal(waiting(), 1);
@@ -287,7 +289,7 @@ test("test_a_follow_up_leaves_the_waiting_tool_calls_up_and_a_steer_denies_them"
 test("test_a_steer_that_arrives_as_the_turn_ends_is_exactly_one_more_turn_and_is_delivered_after_it", async () => {
   const { brain, project, server, send, live, idle } = await env();
   try {
-    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.beforeEnd = () => void project.steering.tell(CHAT, "late", { id: "late" });
     brain.release.resolve();
     await send({ text: "work" });
     await idle();
@@ -305,7 +307,7 @@ test("test_stop_during_the_turn_a_late_steer_became_gives_it_back_unread", async
   const { brain, project, server, send, post, live, idle } = await env();
   try {
     brain.hangOn = "late";
-    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.beforeEnd = () => void project.steering.tell(CHAT, "late", { id: "late" });
     brain.release.resolve();
     await send({ text: "work" });
     await brain.hung.wait(); // its own turn runs, the model has not read it
@@ -328,7 +330,7 @@ test("test_stop_after_the_model_read_the_carried_steers_does_not_give_them_back"
   try {
     brain.hangOn = "late";
     brain.readInstruction = true; // the model answered the instruction: it has read the steers
-    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.beforeEnd = () => void project.steering.tell(CHAT, "late", { id: "late" });
     brain.release.resolve();
     await send({ text: "work" });
     await brain.hung.wait();
@@ -351,7 +353,7 @@ test("test_a_carried_steer_is_reported_when_the_turn_that_took_it_fails", async 
   const { brain, project, server, send, live, idle } = await env();
   try {
     brain.failOn = "late";
-    brain.beforeEnd = () => void project.lobby.tell(CHAT, "late", { id: "late" });
+    brain.beforeEnd = () => void project.steering.tell(CHAT, "late", { id: "late" });
     brain.release.resolve();
     await send({ text: "work" });
     await idle();

@@ -27,19 +27,20 @@ export interface App {
 }
 
 /**
- * `s` = the registry of projects and what they share (`compose` builds it). `editor` = the
- * endpoint VS Code talks to. `users` = a company server: every request carries a personal
- * key (null: a personal install, where every request is the owner's). `period` = seconds
- * between two rounds of the clock. `light`: nothing runs unasked (no picking up of cut-off
- * work, no clock, no chat apps): the app of a terminal chat, which only answers requests.
+ * What an app is told besides its routes. `users` = a company server: every request carries a
+ * personal key (none: a personal install, where every request is the owner's). `period` =
+ * seconds between two rounds of the clock. `light`: nothing runs unasked (no picking up of
+ * cut-off work, no clock, no chat apps): the app of a terminal chat, which only answers requests.
  */
-export function createApp(
-  s: Server,
-  editor: EditorEndpoint,
-  users: Users | null = null,
-  period = CLOCK,
-  light = false,
-): App {
+export interface AppOptions {
+  readonly users?: Users;
+  readonly period?: number;
+  readonly light?: boolean;
+}
+
+/** `s` = the registry of projects and what they share (`compose` builds it). `editor` = the endpoint VS Code talks to. */
+export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = {}): App {
+  const { users = null, period = CLOCK, light = false } = opts;
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
 

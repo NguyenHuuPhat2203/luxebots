@@ -15,7 +15,7 @@ import type {
   StatusBody,
   StopBody,
 } from "../../core/wire.ts";
-import { REPO_HEADER } from "../../core/wire.ts";
+import { REPO_HEADER } from "../http.ts";
 
 /** The controls a terminal acts on (C0 and C1) but a line break and a tab. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the controls are what it removes

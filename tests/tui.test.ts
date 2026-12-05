@@ -1,4 +1,5 @@
 /** The terminal chat on a real test server: the real `TuiChat` and `Screen` on fake terminal streams, the server's `FakeBrain` scripted. */
+
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,6 +24,7 @@ import { abortable, Event } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/compat.ts";
 import type { Project } from "../src/ui/project.ts";
 import type { Projects } from "../src/ui/projects.ts";
+import { lobbySlips } from "../src/ui/slips.ts";
 import { runChat } from "../src/ui/tui/chat.ts";
 import { Client, parseServer } from "../src/ui/tui/client.ts";
 import { Screen } from "../src/ui/tui/screen.ts";
@@ -360,7 +362,7 @@ test("test_a_tool_slip_is_a_frame_with_numbered_choices_and_a_digit_answers_it",
     assert.match(frame, /needs you: Allow Bash\? · 1-3 or y\/n/); // the status row says it too
     await t.say("1");
     await t.until("it ran", () => t.screen().includes("ran npm test"));
-    assert.equal(t.project.lobby.slips().length, 0);
+    assert.equal(lobbySlips(t.project).length, 0);
     assert.doesNotMatch(t.screen(), /needs you/);
   } finally {
     await t.finish();
@@ -416,7 +418,7 @@ test("test_a_lone_digit_that_is_no_choice_says_so_and_the_slip_waits", async () 
     await t.until("a slip", () => t.screen().includes("needs you"));
     await t.say("4");
     await t.until("the word", () => t.screen().includes("there is no choice 4: 1-3, or y/n"));
-    assert.equal(t.project.lobby.slips().length, 1); // still waiting, nothing denied
+    assert.equal(lobbySlips(t.project).length, 1); // still waiting, nothing denied
     assert.deepEqual(brain.turns, ["run it"]); // and "4" went to no one
     assert.ok(!t.screen().includes("denied"));
     await t.say("1");
@@ -435,7 +437,7 @@ test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_only_a_line_of
     await t.until("a slip", () => t.screen().includes("needs you"));
     await t.type("yes but run lint first"); // not one key: typed
     assert.equal(t.out.lines().at(-1), "> yes but run lint first");
-    assert.equal(t.project.lobby.slips().length, 1); // nothing was approved at the y
+    assert.equal(lobbySlips(t.project).length, 1); // nothing was approved at the y
     await t.kb.enter(); // a reply: the call is denied, and the text goes to the developer
     await t.until("denied with the text", () =>
       t.screen().includes("denied: the human sent a message instead: yes but run lint first"),
@@ -497,7 +499,7 @@ test("test_reject_asks_for_a_reason_at_its_own_prompt_and_sends_it_and_esc_cance
     assert.match(t.screen(), /reject: say what to change/);
     await t.kb.esc(); // never mind
     await t.until("back to the prompt", () => t.out.lines().at(-1) === ">");
-    assert.equal(project.lobby.slips().length, 1); // still waiting
+    assert.equal(lobbySlips(project).length, 1); // still waiting
     await t.say("n"); // reject again
     await t.until("the reason prompt again", () => t.out.lines().at(-1) === "reject>");
     await t.say("make it smaller");
@@ -522,7 +524,7 @@ test("test_approving_a_change_by_key_keeps_it", async () => {
     await t.until("the change slip", () => t.screen().includes("needs you: Change #1"));
     await t.say("y");
     await t.until("kept", () => t.screen().includes("change #1 approved"));
-    assert.equal(project.lobby.slips().length, 0);
+    assert.equal(lobbySlips(project).length, 0);
   } finally {
     await t.close();
     await server.close();
@@ -937,7 +939,7 @@ test("test_a_dropped_stream_comes_back_and_a_slip_that_came_up_meanwhile_is_not_
     go.resolve(); // the call comes while the terminal hears nothing
     await t.until(
       "the slip is waiting in the server",
-      () => server.project.lobby.slips().length === 1,
+      () => lobbySlips(server.project).length === 1,
     );
     await sleep(100);
     assert.doesNotMatch(t.screen(), /needs you/); // not heard
@@ -1070,7 +1072,7 @@ test("test_print_mode_exits_1_with_the_slip_when_a_tool_call_waits_for_a_human_a
     assert.match(r.stdout, /╭─ Allow Bash\?/);
     assert.match(r.stdout, /npm test/);
     assert.match(r.stderr, /a tool call waits for a human/);
-    assert.equal(r.server.project.lobby.slips().length, 0); // the turn that waited for it is stopped
+    assert.equal(lobbySlips(r.server.project).length, 0); // the turn that waited for it is stopped
     assert.equal(r.server.project.lobby.running(r.server.project.log.chats([])[0].id), false);
   } finally {
     await r.server.close();
@@ -1100,7 +1102,7 @@ test("test_print_mode_exits_1_with_the_slip_when_a_change_waits_after_the_turn",
     });
     assert.equal(code, 1);
     assert.match(stdout, /Change #1: 1 file/);
-    assert.equal(project.lobby.slips().length, 1);
+    assert.equal(lobbySlips(project).length, 1);
   } finally {
     await server.close();
   }

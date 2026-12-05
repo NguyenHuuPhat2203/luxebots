@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { chatName, exportHref, sourceLabel } from "../chats.ts";
+import { money } from "../fmt.ts";
 import Icon from "./Icon.tsx";
 import { ago, useDismiss, useMenuKeys } from "../shared.tsx";
 import type { Chat } from "../../../src/core/wire.ts";
@@ -79,7 +80,7 @@ export default function ChatHead(p: {
                 title={[
                   sourceLabel(c.source),
                   c.updated ? ago(c.updated) : "",
-                  `$${c.cost_usd.toFixed(2)}`,
+                  money(c.cost_usd, 2),
                 ]
                   .filter(Boolean)
                   .join(", ")}

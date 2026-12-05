@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { DeveloperAgent } from "../src/agents/agents.ts";
+import { DeveloperAgent } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   BugKind,
   type Finding,
@@ -16,7 +16,6 @@ import {
   type Toolkit,
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Feature, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -25,7 +24,7 @@ import { compute, render } from "../src/reports/stats.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { retroCommands } from "../src/ui/commands/retro.ts";
 import { ASK } from "../src/ui/editor/tools.ts";
-import { lobbyDeps, tmpDir, WEB } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, tmpDir, WEB } from "./support/helpers.ts";
 import { CHAT, chatEnv, node } from "./support/writer.ts";
 
 const finding = (title: string, priority: number): Finding => ({
@@ -69,12 +68,12 @@ test("test_a_report_with_too_little_to_compare_says_so_without_asking_the_model"
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumans(),
+    new FakeChatHumans(),
     {},
     lobbyDeps(),
   );
   const tmp = tmpDir();
-  const changes = new Changes(":memory:", tmp, tmp, new FakeHumans());
+  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
   const said = await new Retro(orch, brain, tmp, changes).report();
   assert.equal(
     said,
@@ -111,7 +110,7 @@ test("test_retro_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
   );
   const settings = new Settings(path.join(tmp, "settings.json"));
   settings.set("review", "opus");
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const store = new EventStore();
   for (const [fid, why] of [
@@ -124,7 +123,7 @@ test("test_retro_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
     store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
   }
   const orch = new Orchestrator(store, brain, sessions, human, {}, { ...lobbyDeps(), settings });
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     settings,
     cwd: tmp,
@@ -136,7 +135,7 @@ test("test_retro_groups_what_went_wrong_and_the_pick_goes_to_the_developer", asy
   const develop = async (chat: string, text: string, kit: Toolkit | null) => {
     await lobby.develop(text, { chat, kit }).promise;
   };
-  const changes = new Changes(":memory:", tmp, tmp, new FakeHumans());
+  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
   const retro = new Retro(orch, brain, tmp, changes);
   const cmds = new Commands([retroCommands(orch, retro, changes, null, develop)], say);
   const web = { ...WEB, chat: "web:1" };
@@ -209,11 +208,11 @@ test("test_a_skill_is_saved_only_inside_the_repos_skills_folder", async () => {
     new EventStore(),
     asked,
     sessions,
-    new FakeHumans(),
+    new FakeChatHumans(),
     {},
     lobbyDeps(),
   );
-  const lobby = new Lobby(orch, asked, sessions, new FakeHumans(), orch.background, {
+  const lobby = newLobby(orch, asked, sessions, new FakeChatHumans(), {
     ...lobbyDeps(),
     cwd: tmp,
   });

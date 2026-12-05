@@ -7,7 +7,8 @@
  */
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { DeveloperAgent, type Done } from "../agents/agents.ts";
+import type { Done } from "../agents/agents.ts";
+import { DeveloperAgent } from "../agents/lobby_agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
@@ -424,8 +425,7 @@ export class AutoResearch {
       denied: ["WebSearch", "WebFetch"], // nobody reads what a page tells it while no one watches
       maxBudgetUsd: run.spec.budget - run.spent,
       cacheTtl: settings.cacheTtl(),
-      approval: mode,
-      canUseTool: approvals.gate(run.chat, mode),
+      hooks: { approval: mode, can_use_tool: approvals.gate(run.chat, mode) },
     });
     const task = newAgentTask({
       channel: this.channel(run),

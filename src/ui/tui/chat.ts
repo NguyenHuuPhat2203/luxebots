@@ -4,52 +4,19 @@
  * the commands the terminal has of its own. It only speaks HTTP, through `Client`.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
-import { asEffort, EFFORTS } from "../../core/domain.ts";
-import type { ChannelMsg, Chat, SlipMsg } from "../../core/wire.ts";
+import type { ChannelMsg, SlipMsg } from "../../core/wire.ts";
 import { errorText } from "../../std/compat.ts";
-import { COMMANDS } from "../commands/table.ts";
-import { asFormat, FORMATS } from "../export.ts";
-import { answerOf, Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
+import { Lines, verbs } from "../lines.ts";
 import { ApiError, type Client, type Stream } from "./client.ts";
+import { SlipDock } from "./dock.ts";
+import { OwnCommands } from "./own.ts";
 import { Screen, type Terminal, type TerminalInput } from "./screen.ts";
-import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
-
-/** The commands only the terminal has; everything else typed with a `/` goes to the server. */
-const OWN = ["/quit", "/chats", "/model", "/keys", "/next", "/fork", "/export"];
+import { human, type Look, MARK, Md, paint } from "./style.ts";
 
 /** How many lines of an earlier chat are shown again when it is opened. */
 const TAIL = 20;
-
-/** The keys, as `/keys` lists them. */
-const KEYS: readonly (readonly [string, string])[] = [
-  ["Enter", "send; a turn is running: steer it"],
-  ["Alt+Enter, Ctrl+Enter", "queue a follow-up for after this turn"],
-  ["\\ then Enter", "a new line in the message (a paste too)"],
-  ["Esc", "deny the waiting tool call, else stop the turn"],
-  ["Ctrl+C", "clear the line; twice on an empty one: leave"],
-  ["Ctrl+D", "leave, on an empty line"],
-  ["Tab", "complete a / command or an @path"],
-  ["Up, Down", "the messages sent before"],
-  ["1-9, y, n", "a line of only that answers a waiting slip (Enter)"],
-  ["/next", "run the queued follow-ups again, when a turn that failed or was stopped paused them"],
-  [
-    "/fork [n]",
-    "a new chat from your n-th message back, that message in its line to edit and send",
-  ],
-];
-
-/** `3h ago`, from unix seconds. */
-function ago(at: number): string {
-  if (at <= 0) return "no date";
-  const s = Math.max(0, Math.round(Date.now() / 1000 - at));
-  if (s < 90) return "just now";
-  if (s < 5400) return `${Math.round(s / 60)}m ago`;
-  if (s < 129600) return `${Math.round(s / 3600)}h ago`;
-  return `${Math.round(s / 86400)}d ago`;
-}
 
 export interface ChatOpts {
   client: Client;
@@ -62,8 +29,8 @@ export class TuiChat {
   protected readonly client: Client;
   protected readonly screen: Screen;
   private readonly look: Look;
-  private model: string | undefined;
-  private effort: string | undefined;
+  protected readonly own: OwnCommands;
+  protected readonly dock: SlipDock;
   protected chat = "";
   protected lines: Lines;
   private md: Md;
@@ -75,11 +42,6 @@ export class TuiChat {
   private turnAt = 0;
   private doing = "";
   private ticker: NodeJS.Timeout | undefined;
-  /** The slips waiting for the human, the first one is the one the keys answer. */
-  protected slips: SlipMsg[] = [];
-  private readonly drawn = new Set<SlipMsg>();
-  /** A Reject waits for its reason: the slip it is for. */
-  private reason: SlipMsg | null = null;
   /** The lines of the message being composed, but the one in the input. */
   private draft: string[] = [];
   private queued = 0;
@@ -95,8 +57,37 @@ export class TuiChat {
     this.client = o.client;
     this.screen = o.screen;
     this.look = o.screen.look;
-    this.model = o.model;
-    this.effort = o.effort;
+    this.own = new OwnCommands(
+      {
+        client: o.client,
+        screen: o.screen,
+        chat: () => this.chat,
+        put: (lines) => {
+          this.flush();
+          this.put(lines);
+        },
+        note: (text) => this.note(text),
+        fail: (e) => this.fail(e),
+        open: (chat) => this.open(chat),
+        paste: (text) => this.paste(text),
+        quit: () => this.exit?.(0),
+      },
+      { model: o.model, effort: o.effort },
+    );
+    this.dock = new SlipDock({
+      look: this.look,
+      client: o.client,
+      showBlock: (text) => {
+        this.flush();
+        this.write(text);
+        this.blank = false;
+      },
+      note: (text) => this.note(text),
+      fail: (e) => this.fail(e),
+      sync: () => this.sync(),
+      markNow: () => this.markNow(),
+      shown: () => this.shown(),
+    });
     this.write = (text) => this.screen.print(text);
     this.md = new Md(this.look);
     this.lines = this.fresh(`tui:${randomBytes(4).toString("hex")}`);
@@ -105,7 +96,7 @@ export class TuiChat {
       altEnter: (text) => this.enter(text, "follow_up"),
       esc: () => this.esc(),
       paste: (text) => this.paste(text),
-      tab: () => void this.complete(),
+      tab: () => void this.own.complete(),
       interrupt: () => this.interrupt(),
       eof: () => this.eof(),
       end: () => this.exit?.(0),
@@ -119,7 +110,7 @@ export class TuiChat {
 
   private fresh(chat: string): Lines {
     this.chat = chat;
-    return new Lines([], chat, true, new Set(), this.client.repo);
+    return new Lines([], { chat, box: true, root: this.client.repo });
   }
 
   // ---- what the screen shows -------------------------------------------------------------
@@ -173,9 +164,8 @@ export class TuiChat {
   }
 
   private statusLine(): string {
-    if (this.reason) return "reject: say what to change · Enter sends · Esc cancels";
-    const ask = this.slips[0];
-    if (ask) return `needs you: ${this.title(ask)} · ${this.hint(ask)}`;
+    const slip = this.dock.status();
+    if (slip !== null) return slip;
     if (this.busy) {
       const s = Math.floor((Date.now() - this.turnAt) / 1000);
       const more = [
@@ -190,10 +180,11 @@ export class TuiChat {
         "Alt+Enter queues",
       ].join(" · ");
     }
-    const pick = [this.model ?? "auto", this.effort].filter(Boolean).join(" ");
     const waiting =
       this.queued > 0 && this.paused ? `${this.queued} queued, paused · /next sends` : "";
-    return [path.basename(this.client.repo), pick, waiting, "/keys"].filter(Boolean).join(" · ");
+    return [path.basename(this.client.repo), this.own.label, waiting, "/keys"]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   private sync(): void {
@@ -201,47 +192,10 @@ export class TuiChat {
   }
 
   private markNow(): void {
-    this.screen.prompt(this.reason ? "reject> " : this.draft.length > 0 ? "… " : MARK);
+    this.screen.prompt(this.dock.reason ? "reject> " : this.draft.length > 0 ? "… " : MARK);
   }
 
   // ---- slips -----------------------------------------------------------------------------
-
-  private title(ask: SlipMsg): string {
-    return (slipText(ask).split("\n")[0] ?? "").replace(/\*\*|`/g, "");
-  }
-
-  private hint(ask: SlipMsg): string {
-    const n = verbs(ask).length;
-    return ask.kind === "tool"
-      ? `1-${n} or y/n, then Enter · Esc denies at once · or type a message to deny it and say why`
-      : `1-${n} or y/n, then Enter · or type a reply`;
-  }
-
-  /** A slip as a frame: its text, the numbered choices, and the keys. */
-  private frameOf(ask: SlipMsg): string[] {
-    const md = new Md(this.look);
-    const [, ...rest] = slipText(ask).split("\n");
-    const choices = verbs(ask)
-      .map((v, i) => `${i + 1} ${labelOf(v, ask)}`)
-      .join("   ");
-    return frame(
-      this.look,
-      this.title(ask),
-      [...rest.map((l) => md.line(l)), "", choices],
-      this.hint(ask),
-    );
-  }
-
-  /** The first slip in line is put in front of the human, once. */
-  private show(): void {
-    const ask = this.slips[0];
-    if (ask === undefined || this.drawn.has(ask)) return;
-    this.drawn.add(ask);
-    this.flush();
-    this.write(`${this.frameOf(ask).join("\n")}\n`);
-    this.blank = false;
-    this.shown();
-  }
 
   /** A slip was put in front of the human. */
   protected shown(): void {}
@@ -251,66 +205,10 @@ export class TuiChat {
     return true;
   }
 
-  protected add(ask: SlipMsg): void {
-    if (this.slips.some((s) => s.channel === ask.channel && s.key === ask.key)) return;
-    this.slips.push(ask);
-    this.show();
-  }
-
-  /** The slip `key` of `channel` is answered or gone. */
-  private drop(channel: string, key: string): void {
-    const was = this.slips[0];
-    this.slips = this.slips.filter((s) => !(s.channel === channel && s.key === key));
-    if (this.reason && this.reason.channel === channel && this.reason.key === key) {
-      this.reason = null;
-      this.markNow();
-    }
-    if (this.slips[0] !== was) this.show();
-  }
-
-  private async answer(ask: SlipMsg, verb: Verb, reason = ""): Promise<void> {
-    try {
-      const done = await this.client.answer(ask.channel, ask.key, {
-        ...answerOf(verb),
-        reason,
-      });
-      this.drop(ask.channel, ask.key);
-      if (done.note) this.note(done.note);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) this.drop(ask.channel, ask.key);
-      this.fail(e);
-    }
-    this.sync();
-  }
-
-  /** What a line that is a digit, `y` or `n` and nothing else answers `ask` with; undefined for any other line. */
-  private verbOf(ask: SlipMsg, line: string): Verb | undefined {
-    const word = line.trim().toLowerCase();
-    const all = verbs(ask);
-    if (/^[1-9]$/.test(word)) return all[Number(word) - 1];
-    return word === "y" ? all[0] : word === "n" ? all.at(-1) : undefined;
-  }
-
-  private choose(ask: SlipMsg, verb: Verb): void {
-    if (verb === "reject") {
-      this.reason = ask;
-      this.markNow();
-      this.sync();
-    } else void this.answer(ask, verb);
-  }
-
   // ---- keys ------------------------------------------------------------------------------
 
   private esc(): void {
-    if (this.reason) {
-      this.reason = null;
-      this.markNow();
-      this.sync();
-      return;
-    }
-    const ask = this.slips[0];
-    if (ask?.kind === "tool") void this.answer(ask, "deny");
-    else if (this.busy) void this.stop();
+    if (!this.dock.escape() && this.busy) void this.stop();
   }
 
   /** Stop the turn; what the developer had not read comes back to the input. */
@@ -330,7 +228,7 @@ export class TuiChat {
       this.screen.setDraft([]);
       this.screen.setLine("");
       this.markNow();
-    } else if (this.reason) this.esc();
+    } else if (this.dock.reason) this.esc();
     else if (Date.now() - this.armed < 2000) this.exit?.(0);
     else {
       this.armed = Date.now();
@@ -360,23 +258,7 @@ export class TuiChat {
   }
 
   private enter(text: string, kind: "steer" | "follow_up"): void {
-    if (this.reason) {
-      const ask = this.reason;
-      this.reason = null;
-      this.markNow();
-      void this.answer(ask, "reject", text.trim());
-      return;
-    }
-    const ask = this.slips[0];
-    const verb = ask && this.draft.length === 0 ? this.verbOf(ask, text) : undefined;
-    if (ask && verb) {
-      this.choose(ask, verb);
-      return;
-    }
-    if (ask && this.draft.length === 0 && /^[1-9]$/.test(text.trim())) {
-      this.note(`there is no choice ${text.trim()}: 1-${verbs(ask).length}, or y/n`); // the slip waits
-      return;
-    }
+    if (this.dock.typed(text, this.draft.length === 0)) return;
     if (kind === "steer" && text.endsWith("\\")) {
       this.draft.push(text.slice(0, -1));
       this.screen.setDraft(this.draft);
@@ -394,7 +276,7 @@ export class TuiChat {
 
   private async submit(text: string, kind: "steer" | "follow_up"): Promise<void> {
     try {
-      if (text.startsWith("/") && (await this.own(text))) return;
+      if (text.startsWith("/") && (await this.own.run(text))) return;
       await this.client.say(this.chat, text, { id: randomUUID(), kind, ...this.picked() });
     } catch (e) {
       this.fail(e);
@@ -402,140 +284,6 @@ export class TuiChat {
     } finally {
       this.sync();
     }
-  }
-
-  // ---- the terminal's own commands ---------------------------------------------------------
-
-  /** `/quit`, `/chats`, `/model`, `/keys`, `/next`, `/fork`: done here (true), or none of them (false). */
-  private async own(text: string): Promise<boolean> {
-    const [cmd, ...args] = text.trim().split(/\s+/);
-    if (cmd === "/quit") this.exit?.(0);
-    else if (cmd === "/keys") {
-      this.flush();
-      this.put(["", ...KEYS.map(([k, what]) => `  ${k.padEnd(22)}${what}`), ""]);
-    } else if (cmd === "/chats") await this.chats(args[0]);
-    else if (cmd === "/model") this.pick(args[0], args[1]);
-    else if (cmd === "/next") await this.client.next(this.chat);
-    else if (cmd === "/fork") await this.fork(args[0]);
-    else if (cmd === "/export") await this.saved(args);
-    else return false;
-    return true;
-  }
-
-  /** `/fork [n]`: a new chat from your n-th message back (the last, by default), opened here with that message in the line. */
-  private async fork(arg: string | undefined): Promise<void> {
-    const back = arg === undefined ? 1 : Number(arg);
-    if (!Number.isInteger(back) || back < 1) {
-      this.screen.error("error: /fork [n]: n counts your messages back, from 1");
-      return;
-    }
-    const sent = (await this.client.log(this.chat)).filter((m) => m.type === "human");
-    const row = sent.at(-back)?.id;
-    if (row === undefined) {
-      this.screen.error(`error: there is no message ${back} back in this chat`);
-      return;
-    }
-    const forked = await this.client.fork(this.chat, row);
-    await this.open(forked.channel);
-    this.paste(forked.text);
-  }
-
-  /**
-   * `/export [md|html] [--raw]`: the server makes the file, and it is saved in the folder the
-   * chat works in (the web UI downloads it instead). The exit code of print mode: 0 saved, 1 not.
-   */
-  protected async saved(args: string[]): Promise<number> {
-    let format = "md";
-    let raw = false;
-    for (const arg of args) {
-      if (arg === "--raw") raw = true;
-      else if (asFormat(arg) !== null) format = arg;
-      else {
-        this.screen.error(`error: usage: /export [${FORMATS.join("|")}] [--raw]`);
-        return 1;
-      }
-    }
-    try {
-      const file = await this.client.export(this.chat, format, raw);
-      const where = path.join(this.client.repo, file.name);
-      writeFileSync(where, file.body, "utf-8");
-      this.note(
-        `saved ${where}${raw ? " (not redacted: keep it to yourself)" : " (redacted: read it before you share it)"}`,
-      );
-      return 0;
-    } catch (e) {
-      this.fail(e);
-      return 1;
-    }
-  }
-
-  private pick(name: string | undefined, effort: string | undefined): void {
-    if (effort !== undefined && asEffort(effort) === null) {
-      this.screen.error(`error: effort is one of ${EFFORTS.join(", ")}`);
-      return;
-    }
-    if (name !== undefined) this.model = name === "auto" ? undefined : name;
-    if (effort !== undefined) this.effort = effort;
-    this.note(`model ${this.model ?? "auto"}${this.effort ? `, effort ${this.effort}` : ""}`);
-  }
-
-  /** This folder's terminal chats that have a message in them, the newest first. */
-  private async earlier(): Promise<Chat[]> {
-    return (await this.client.chats()).filter((c) => c.source === "tui" && c.title !== "");
-  }
-
-  /** `/chats` lists this folder's terminal chats; `/chats <n>` opens one. */
-  private async chats(arg: string | undefined): Promise<void> {
-    const rows = (await this.earlier()).slice(0, 15);
-    if (arg !== undefined) {
-      const row = rows[Number(arg) - 1];
-      if (row === undefined) this.screen.error(`error: no chat ${arg}: /chats lists them`);
-      else await this.open(row.id);
-      return;
-    }
-    this.put([
-      "",
-      ...(rows.length === 0 ? ["  no terminal chat in this folder yet"] : []),
-      ...rows.map(
-        (c, i) =>
-          `${c.id === this.chat ? "*" : " "} ${String(i + 1).padStart(2)}  ${c.title}  · ${ago(c.updated)}${c.running ? " · running" : ""}`,
-      ),
-      "",
-    ]);
-  }
-
-  /** Tab: a `/` command, or the path after an `@`. */
-  private async complete(): Promise<void> {
-    const line = this.screen.line;
-    const at = this.screen.cursor;
-    const before = line.slice(0, at);
-    const after = line.slice(at);
-    try {
-      const mention = /@(\S*)$/.exec(before);
-      if (mention !== null) {
-        const files = await this.client.files(mention[1]);
-        if (this.screen.line !== line) return; // typed meanwhile
-        const head = before.slice(0, before.length - mention[0].length);
-        if (files.length === 1) this.fill(`${head}@${files[0]} `, after);
-        else if (files.length > 1) this.note(files.slice(0, 15).join("  "));
-        return;
-      }
-      if (!/^\/\S*$/.test(before)) return;
-      const names = [...new Set([...OWN, ...COMMANDS.map((r) => r[0])])].filter((n) =>
-        n.startsWith(before),
-      );
-      if (names.length === 1) return this.fill(`${names[0]} `, after);
-      let common = names[0] ?? "";
-      for (const n of names) while (!n.startsWith(common)) common = common.slice(0, -1);
-      if (common.length > before.length) this.fill(common, after);
-      else if (names.length > 1) this.note(names.join("  "));
-    } catch (e) {
-      this.fail(e);
-    }
-  }
-
-  private fill(head: string, after: string): void {
-    this.screen.setLine(head + after, head.length);
   }
 
   // ---- the server's messages ---------------------------------------------------------------
@@ -577,13 +325,13 @@ export class TuiChat {
       }
       return;
     }
-    if (msg.type === "decision") this.drop(msg.channel, msg.key);
+    if (msg.type === "decision") this.dock.drop(msg.channel, msg.key);
     if (msg.type === "trace" && own && msg.kind === "tool_use" && !msg.parent) {
       this.doing = `${msg.tool ?? "tool"} ${(msg.text.split("\n")[0] ?? "").slice(0, 40)}`.trim();
     }
     const text = this.lines.call(msg);
     const asks = this.lines.takeAsks();
-    if (asks.length > 0) for (const a of asks) this.add(a);
+    if (asks.length > 0) for (const a of asks) this.dock.add(a);
     else if (text) this.emit(text);
     if (msg.type === "turn" && own) this.onTurn(msg);
   }
@@ -626,11 +374,7 @@ export class TuiChat {
       this.queued = queues[this.chat]?.cards.length ?? 0;
       this.paused = (queues[this.chat]?.paused ?? null) !== null;
       const mine = this.ofChat(asks);
-      const waiting = (s: SlipMsg) => mine.some((a) => a.channel === s.channel && a.key === s.key);
-      const first = this.slips[0];
-      this.slips = this.slips.filter(waiting);
-      if (this.slips[0] !== first) this.show();
-      for (const a of mine) this.add(a);
+      this.dock.keep(mine);
       if (again) this.note("reconnected");
     } catch (e) {
       this.fail(e);
@@ -643,9 +387,7 @@ export class TuiChat {
   /** Open a chat (null: a new one): the last lines of an earlier one are shown again, and its messages are Up's. */
   async open(chat: string | null): Promise<void> {
     this.setBusy(false);
-    this.slips = [];
-    this.drawn.clear();
-    this.reason = null;
+    this.dock.reset();
     this.draft = [];
     this.queued = 0;
     this.paused = false;
@@ -690,7 +432,7 @@ export class TuiChat {
     try {
       let target: string | null = null;
       if (resume) {
-        target = (await this.earlier())[0]?.id ?? null;
+        target = (await this.own.earlier())[0]?.id ?? null;
         if (target === null) this.note("no earlier terminal chat in this folder: a new one");
       }
       await this.open(target);
@@ -711,10 +453,7 @@ export class TuiChat {
   }
 
   protected picked(): { model?: string; effort?: string } {
-    return {
-      ...(this.model === undefined ? {} : { model: this.model }),
-      ...(this.effort === undefined ? {} : { effort: this.effort }),
-    };
+    return this.own.picked();
   }
 }
 
@@ -767,7 +506,7 @@ export class PrintChat extends TuiChat {
    */
   async once(text: string): Promise<number> {
     const [cmd, ...args] = text.trim().split(/\s+/);
-    if (cmd === "/export") return await this.saved(args); // a file, not a turn: no stream to wait on
+    if (cmd === "/export") return await this.own.saved(args); // a file, not a turn: no stream to wait on
     const end = Promise.withResolvers<number>();
     this.over = end.resolve;
     this.turned = !text.startsWith("/"); // a message makes a turn; a command may, and says so
@@ -787,7 +526,7 @@ export class PrintChat extends TuiChat {
       if (!this.turned && !running) end.resolve(0);
       let code = await end.promise;
       this.flush();
-      if (this.slips[0]?.kind === "tool") {
+      if (this.dock.first && verbs(this.dock.first).includes("deny")) {
         await this.client.stop(this.chat).catch(() => undefined);
         this.screen.error(
           "a tool call waits for a human, and nobody can answer it here: the turn is stopped",
@@ -796,8 +535,8 @@ export class PrintChat extends TuiChat {
       }
       await this.watchFeatures(); // a feature started while the stream was down is the chat's too
       const waiting = this.ofChat(await this.client.slips());
-      for (const a of waiting) this.add(a);
-      if (waiting.length > 0 || this.slips.length > 0) {
+      for (const a of waiting) this.dock.add(a);
+      if (waiting.length > 0 || this.dock.slips.length > 0) {
         this.screen.error(
           "a slip waits for a human: answer it in the web UI or in `luxebots chat`",
         );

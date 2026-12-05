@@ -69,6 +69,8 @@ export const COMMANDS: readonly CommandRow[] = [
     "a side question about this chat, read-only, on a copy of its developer's session: the developer never sees it",
   ],
   ["/steer", "<text>", "tell the running turn something now, or start a turn with it"],
+  ["/repo", "[<n>]", "chat apps: the projects you can work in; <n> switches to that one"],
+  ["/stop", "", "chat apps: stop the turn running in this chat (the web UI has its Stop button)"],
   [
     "/subagent",
     "[stop <id> | steer <id> <text> | revive <id> <text>]",
