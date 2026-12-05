@@ -109,7 +109,10 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   appRow("telegram", "chat from Telegram: a bot you make with @BotFather"),
   appRow("discord", "chat from Discord DMs: a bot you make in the Discord developer portal"),
-  appRow("slack", "chat from Slack DMs: an app you make from docs/slack-app-manifest.json"),
+  appRow(
+    "slack",
+    "chat from Slack DMs and channels: an app you make from docs/slack-app-manifest.json",
+  ),
 ];
 
 export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
@@ -127,6 +130,7 @@ export const ADMIN: readonly string[] = [
   "/agents",
   "/gemini",
   "/secret",
+  "/slack",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */

@@ -173,6 +173,8 @@ test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_and_
     "owner",
     "reports",
     "requests",
+    "slips",
+    "users",
   ]);
 });
 

@@ -78,13 +78,18 @@ export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, cl
 export function useResource<T>(url: string, every = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
+  const [gone, setGone] = useState(false);
   const load = useCallback(async () => {
     const r = await call<T>(url);
     if (r.ok) {
       setData(r.body);
       setError("");
-    } else
-      setError(r.status === 403 || r.status === 404 ? "This server does not offer this." : r.error);
+      setGone(false);
+    } else {
+      const unavailable = r.status === 403 || r.status === 404;
+      setGone(unavailable);
+      setError(unavailable ? "This server does not offer this." : r.error);
+    }
   }, [url]);
   useEffect(() => {
     load();
@@ -92,7 +97,7 @@ export function useResource<T>(url: string, every = 0) {
     const t = setInterval(load, every);
     return () => clearInterval(t);
   }, [load, every]);
-  return { data, error, loading: data === null && !error, load };
+  return { data, error, gone, loading: data === null && !error, load };
 }
 
 /** What a tab says under its content: why it has no data (`error`), that it is still asking (`loading`), the `reply` to

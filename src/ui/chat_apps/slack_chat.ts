@@ -1,43 +1,50 @@
 /**
  * Slack as a chat window, like Discord's: a DM with the bot is a lobby chat (`slack:<channel
- * id>`, a DM's id starts with `D`). What its user types is a turn, a steer of the developer at
- * work or a command; the chat's turns, the features it set off and their gate slips (Approve /
- * Reject buttons) come back, the unfinished tail of a running turn in a live message with a Stop
- * button. The inbox digest and the routines' reports go to the owner's DM only.
- * What does not depend on Slack is `ChatBridge`'s.
+ * id>`, a DM's id starts with `D`), and a channel thread where the bot is mentioned is a lobby
+ * chat of its own (`slack:<channel id>:<thread ts>`). In a working channel (`/slack channel add`)
+ * only allowed users talk, as members; in other channels anyone asks, as a read-only guest with
+ * rate limits. On a company server, each Slack member is mapped to a server user (`/slack map`).
  *
- * Personal install only, DMs only (no channel, thread or mention). Everything comes over Socket
- * Mode: messages, the `/lux` slash command and the clicks on buttons. Slack keeps every message
- * that starts with `/` for its own commands, so luxebots' commands go through `/lux <command>`
- * (typed in the DM, `/lux approve f1` is `/approve f1`; `/lux` alone is `/help`).
- * `<home>/slack.json` = both tokens (the app-level `xapp-` one and the bot's `xoxb-` one, one
- * space between), on/off, allowed user ids, reports on/off. The tokens are set in the web UI
- * (Connections, or `/slack token` typed in its composer), never typed in Slack and refused on the
- * VS Code path.
+ * Everything comes over Socket Mode: messages, mentions, the `/lux` slash command and clicks on
+ * buttons/modals. Live replies stream through `chat.startStream` / `appendStream` / `stopStream`
+ * with automatic fallback to `chat.update` + Stop button. Tokens (`slack.app_token` and
+ * `slack.bot_token`) live in `<home>/secrets.json`; users, channels and open slips live in
+ * `<home>/slack.json`.
  */
 
+import type { Seat } from "../../chat/lobby.ts";
 import { asImageType, type Image } from "../../core/domain.ts";
 import { Secrets } from "../../core/secrets.ts";
-import { LIMIT, Socket, Web } from "../../integrations/slack_bot.ts";
+import { LIMIT, SlackError, Socket, Web } from "../../integrations/slack_bot.ts";
 import { sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json, OSError } from "../../std/compat.ts";
 import {
   ChatBridge,
   type Choice,
+  GUEST_IMAGES,
+  GuestLimiter,
   type Hub,
   MAX_IMAGE_BYTES,
   OWNER_ANSWERS,
   RESTART as RESTARTED,
+  type SavedSlip,
   STALE,
   verbOf,
+  WORK_ONLY,
 } from "./chat_bridge.ts";
 
-const EDIT_EVERY = 1500; // ms: the live message is edited at most this often (Slack rate limits)
+const EDIT_EVERY = 1500; // ms: the live message is edited or appended at most this often (Slack rate limits)
+const STREAM_MAX_MS = 9 * 60 * 1000; // close native streams before Slack's 10-minute cap
+const STREAM_PERMANENT = new Set(["unknown_method", "missing_scope", "not_allowed_token_type"]);
+const CHANNEL_ID = /^[CG][A-Z0-9]+$/;
+const MAX_CACHE = 500;
+const COMPANY_NO_CHANNEL =
+  "luxebots: channel chats are not available on a company server; message me in a DM.";
 
 /** What the bridge needs of the Web API client (tests pass a fake). */
 export interface WebApi {
   call(method: string, params?: Json, signal?: AbortSignal): Promise<Json>;
-  download(url: string, signal?: AbortSignal): Promise<Uint8Array>;
+  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
   /** A private answer to a slash command through its `response_url`. */
   respond(url: string, body: Json, signal?: AbortSignal): Promise<void>;
 }
@@ -63,6 +70,8 @@ type SMessage = {
   type?: string;
   channel?: string;
   channel_type?: string;
+  ts?: string;
+  thread_ts?: string;
   user?: string;
   bot_id?: string;
   subtype?: string;
@@ -75,8 +84,8 @@ type Interactive = {
   trigger_id?: string;
   user?: { id?: string };
   channel?: { id?: string };
-  container?: { channel_id?: string; message_ts?: string };
-  message?: { ts?: string; text?: string };
+  container?: { channel_id?: string; message_ts?: string; thread_ts?: string };
+  message?: { ts?: string; thread_ts?: string; text?: string };
   actions?: { action_id?: string }[];
   view?: {
     callback_id?: string;
@@ -85,11 +94,13 @@ type Interactive = {
   };
 };
 
-/** The message a running turn is shown in: its text as last sent, and when. */
+/** The message a running turn is shown in: its text as last sent, when, and whether it uses native streaming. */
 interface Live {
   ts: string;
   text: string;
   at: number;
+  stream: boolean;
+  startedAt: number;
 }
 
 /** Where a slip's message is and what it says: Approve and Reject edit it to take the buttons off. */
@@ -148,21 +159,32 @@ export class SlackChat extends ChatBridge<string> {
   /** The link to the bot (when known) and the steps: a new token's reply and the status carry them. */
   protected override get reach(): string {
     const link = this.file.link;
-    return (
+    const base =
       `${link ? `Open ${link}, or find the bot under Apps in Slack, and` : "Find the bot under Apps in Slack and"}` +
       " send it a message in its Messages tab: it waits under Connections in the web UI until you" +
       " Allow it (or /slack allow <member id>, from More in your Slack profile). Commands go through" +
-      " /lux (/lux help)."
-    );
+      " /lux (/lux help).";
+    return this.company
+      ? `${base} Map each Slack member to a server user with /slack map <member id> <user>.`
+      : `${base} In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.`;
   }
 
   private readonly makeWeb: (token: string) => WebApi;
   private readonly makeSocket: NonNullable<Parts["socket"]>;
   private token: string;
   private botId = ""; // the bot the tokens belong to (`auth.test`): its slips outlive a reconnect
+  private botUserId = ""; // the bot's own user id (`U…`), for mention detection and thread ownership
+  private teamId = ""; // workspace team id (`T…`), passed to `chat.startStream` in channels
+  private identified = false; // `auth.test` succeeded for the current bot
+  private streamSupported = true; // cleared when Slack permanently refuses `chat.startStream`
   private readonly lives = new Map<string, Live>();
   private readonly dms = new Map<string, string>(); // user -> the chat of their DM
   private readonly names = new Map<string, string>(); // user -> the name Slack gave
+  private readonly lastSpeaker = new Map<string, string>(); // chat -> last user who spoke (for stream recipient)
+  private readonly threads = new Set<string>(); // `<channel>:<thread_ts>` threads this bot owns
+  private readonly otherThreads = new Set<string>(); // `<channel>:<thread_ts>` threads this bot does not own
+  private readonly seen = new Set<string>(); // `<channel>:<ts>` deduplicates `app_mention` + `message`
+  private readonly guests = new GuestLimiter();
   protected readonly posted = new Map<string, Posted>(); // slip key -> its message, until it is decided
   /** The work an envelope started (the ack goes out first, Slack waits 3 s): tests wait for it. */
   protected readonly pending = new Set<Promise<void>>();
@@ -179,6 +201,9 @@ export class SlackChat extends ChatBridge<string> {
     this.token = this.start();
     const tokens = pair(this.token);
     this.web = tokens ? this.makeWeb(tokens.bot) : null;
+    for (const s of this.file.slips) {
+      if (s.posted) this.posted.set(s.key, { ...s.posted });
+    }
   }
 
   private api(): WebApi {
@@ -272,13 +297,124 @@ export class SlackChat extends ChatBridge<string> {
     done.then(() => this.pending.delete(done));
   }
 
-  /** A message of a DM, for an allowed user or a stranger; a bot's, a channel's and an edit are not for us. */
+  /** Keeps a bounded set of keys (`MAX_CACHE`) so long-running bots never grow unbounded. */
+  private remember(set: Set<string>, key: string): void {
+    set.add(key);
+    if (set.size > MAX_CACHE) set.delete(set.values().next().value as string);
+  }
+
+  /** Resolves and caches the bot's own ids (`botId`, `botUserId`, `teamId`) via `auth.test` once. */
+  private async identity(): Promise<void> {
+    if (this.identified) return;
+    const me = (await this.api().call("auth.test")) as {
+      bot_id?: string;
+      user_id?: string;
+      team_id?: string;
+    };
+    if (me.bot_id) this.botId = me.bot_id;
+    if (me.user_id) this.botUserId = me.user_id;
+    if (me.team_id) this.teamId = me.team_id;
+    this.identified = true;
+  }
+
+  /** Whether `thread_ts` in `channel` is a thread this bot opened or participated in (asked once after restart). */
+  private async isOurThread(channel: string, threadTs: string): Promise<boolean> {
+    const key = `${channel}:${threadTs}`;
+    if (this.threads.has(key)) return true;
+    if (this.otherThreads.has(key)) return false;
+    const res = (await this.api().call("conversations.replies", {
+      channel,
+      ts: threadTs,
+      limit: 20,
+    })) as { messages?: { user?: string; bot_id?: string }[] };
+    const ours = (res.messages ?? []).some(
+      (msg) =>
+        (this.botId !== "" && msg.bot_id === this.botId) ||
+        (this.botUserId !== "" && msg.user === this.botUserId),
+    );
+    this.remember(ours ? this.threads : this.otherThreads, key);
+    return ours;
+  }
+
+  /** Strips the bot's own `<@U…>` mention from a channel message before handing it to the lobby. */
+  private words(m: SMessage): string {
+    const raw = m.text ?? "";
+    if (!this.botUserId) return raw;
+    return raw.replaceAll(`<@${this.botUserId}>`, "").trim();
+  }
+
+  /**
+   * Where a channel message is answered (`chat`) and who asks (`seat`): in the thread of that
+   * message when the bot is mentioned, or continuing a thread the bot participates in; null when
+   * it is not for the bot. Working channels take only allowed users (`member`); other channels
+   * take anyone as a rate-limited read-only `guest`.
+   */
+  private async asked(m: SMessage): Promise<{ chat: string; seat: Seat } | null> {
+    const channel = m.channel as string;
+    const user = m.user as string;
+    const threadTs = m.thread_ts || m.ts || "";
+    if (!threadTs) return null;
+    const tkey = `${channel}:${threadTs}`;
+    const chat = this.prefix + tkey;
+    try {
+      await this.identity();
+      if (this.botUserId !== "" && user === this.botUserId) return null;
+      const called =
+        m.type === "app_mention" ||
+        (this.botUserId !== "" && (m.text ?? "").includes(`<@${this.botUserId}>`));
+      if (this.company) {
+        if (called) await this.post(chat, COMPANY_NO_CHANNEL);
+        return null;
+      }
+      const ours = m.thread_ts ? await this.isOurThread(channel, m.thread_ts) : false;
+      if (!(called || ours)) return null;
+      const work = this.file.channels.includes(channel);
+      if (work && !this.allowed(user)) {
+        if (called) await this.post(chat, WORK_ONLY);
+        return null;
+      }
+      this.remember(this.threads, tkey);
+      this.otherThreads.delete(tkey);
+      return { chat, seat: work ? "member" : "guest" };
+    } catch (e) {
+      this.fail("event", errorText(e));
+      return null;
+    }
+  }
+
+  /** A DM message, or a channel mention/thread message; bot messages and edits are ignored. */
   private async message(m: SMessage): Promise<void> {
-    if (m.type !== "message" || m.channel_type !== "im" || m.bot_id || !m.user || !m.channel)
-      return;
+    if (m.bot_id || !m.user || !m.channel) return;
+    if (this.botUserId !== "" && m.user === this.botUserId) return;
     if (m.subtype && m.subtype !== "file_share") return;
-    this.dms.set(m.user, this.prefix + m.channel); // a message in a DM is that user's DM with the bot
-    await this.hear(m.user, m.channel, m.text ?? "", m.files ?? []);
+    const isDm = m.type === "message" && m.channel_type === "im";
+    const isChannel =
+      !m.channel.startsWith("D") &&
+      (m.type === "app_mention" ||
+        (m.type === "message" && (m.channel_type === "channel" || m.channel_type === "group")));
+    if (!(isDm || isChannel)) return;
+    if (m.ts) {
+      // Slack emits both `app_mention` and `message` for the same ts when both are subscribed.
+      const dedup = `${m.channel}:${m.ts}`;
+      if (this.seen.has(dedup)) return;
+      this.remember(this.seen, dedup);
+    }
+    if (isDm) {
+      const chat = this.prefix + m.channel;
+      this.dms.set(m.user, chat); // a message in a DM is that user's DM with the bot
+      await this.hear(m.user, chat, m.text ?? "", m.files ?? []);
+      return;
+    }
+    const to = await this.asked(m);
+    if (to === null) return;
+    if (to.seat === "guest") {
+      const said = this.guests.check(m.user, to.chat, (c) => this.running(c));
+      if (said !== null) {
+        if (said) await this.post(to.chat, said);
+        return;
+      }
+    }
+    await this.hear(m.user, to.chat, this.words(m), m.files ?? [], to.seat);
   }
 
   /**
@@ -305,26 +441,40 @@ export class SlackChat extends ChatBridge<string> {
         this.fail("event", errorText(e)); // the command is not run on a DM that cannot be checked
         return;
       }
-      await this.hear(user, channel, said ? `/${said}` : "/help", []);
+      await this.hear(user, this.prefix + channel, said ? `/${said}` : "/help", []);
     });
     return undefined;
   }
 
-  private async hear(user: string, channel: string, said: string, files: SFile[]): Promise<void> {
+  private async hear(
+    user: string,
+    chat: string,
+    said: string,
+    files: SFile[],
+    seat?: Seat,
+  ): Promise<void> {
+    this.lastSpeaker.set(chat, user);
     try {
       await this.receive({
         user,
         who: await this.nameOf(user),
-        chat: this.prefix + channel,
+        chat,
         text: typed(said),
+        seat,
         images: async (): Promise<Image[]> => {
           const out: Image[] = [];
+          const most = seat === "guest" ? GUEST_IMAGES : Number.POSITIVE_INFINITY;
           for (const f of files) {
+            if (out.length >= most) break;
             const media_type = asImageType(f.mimetype);
             if (media_type === null || !f.url_private_download) continue;
             if ((f.size ?? 0) > MAX_IMAGE_BYTES)
               throw new OSError("an image of 5 MB at most, please");
-            const raw = await this.api().download(f.url_private_download);
+            const raw = await this.api().download(
+              f.url_private_download,
+              undefined,
+              MAX_IMAGE_BYTES,
+            );
             if (raw.byteLength > MAX_IMAGE_BYTES)
               throw new OSError("an image of 5 MB at most, please");
             out.push({ media_type, data: Buffer.from(raw).toString("base64") });
@@ -332,12 +482,12 @@ export class SlackChat extends ChatBridge<string> {
           return out;
         },
         reply: async (t) => {
-          await this.post(channel, t);
+          await this.post(chat, t);
         },
       });
     } catch (e) {
       await this.failed(e, async () => {
-        await this.post(channel, `failed: ${errorText(e)}`);
+        await this.post(chat, `failed: ${errorText(e)}`);
       });
     }
   }
@@ -366,8 +516,13 @@ export class SlackChat extends ChatBridge<string> {
     return undefined; // view_closed and what we never made
   }
 
-  private ephemeral(channel: string, user: string, said: string): Promise<Json> {
-    return this.api().call("chat.postEphemeral", { channel, user, text: said });
+  private ephemeral(channel: string, user: string, said: string, threadTs?: string): Promise<Json> {
+    return this.api().call("chat.postEphemeral", {
+      channel,
+      user,
+      text: said,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
+    });
   }
 
   /** The text of the message `p` came from, with the buttons off. */
@@ -397,29 +552,56 @@ export class SlackChat extends ChatBridge<string> {
   /** A button: Stop, Approve, or Reject (opens the modal that asks why). */
   private async click(p: Interactive, user: string): Promise<void> {
     const channel = p.channel?.id ?? p.container?.channel_id ?? "";
-    if (!this.allowed(user)) {
-      await this.ephemeral(channel, user, "not allowed");
-      return;
-    }
+    const threadTs = p.message?.thread_ts ?? p.container?.thread_ts;
+    const isChannel = channel !== "" && !channel.startsWith("D");
+    const chat =
+      isChannel && threadTs ? `${this.prefix}${channel}:${threadTs}` : this.prefix + channel;
     const id = p.actions?.[0]?.action_id ?? "";
     const key = id.slice(1);
     const verb = key ? verbOf(id) : null;
-    if (verb !== null && !this.owns(user)) {
-      await this.ephemeral(channel, user, OWNER_ANSWERS); // the slip stays
+    if (isChannel) {
+      if (id === "stop") {
+        if (!this.outs.get(chat)?.turn) return;
+        const work = this.file.channels.includes(channel);
+        if (!work || this.allowed(user)) this.stop(chat);
+        return;
+      }
+      if (verb !== null) await this.ephemeral(channel, user, OWNER_ANSWERS, threadTs);
+      return;
+    }
+    if (!this.allowed(user) || (this.company && this.mappedUser(user) === null)) {
+      await this.ephemeral(channel, user, "not allowed");
       return;
     }
     if (id === "stop") {
-      this.stop(this.prefix + channel);
-    } else if (verb !== null && verb !== "reject") {
+      this.stop(chat);
+      return;
+    }
+    if (verb === null) return;
+    if (!this.canAnswerSlip(user)) {
+      await this.ephemeral(channel, user, OWNER_ANSWERS); // the slip stays
+      return;
+    }
+    if (verb !== "reject") {
       if (await this.stale(p, channel, user, key)) return;
+      const peek = this.slip(key);
+      if (peek !== undefined && !this.canAnswerSlip(user, peek[0])) {
+        await this.ephemeral(channel, user, OWNER_ANSWERS);
+        return;
+      }
       await this.unslip(key); // a failed edit leaves the slip to try again
       const slip = this.takeSlip(key);
       if (slip === undefined) return; // another click decided it meanwhile
       this.markAnswered(key);
       await this.decide(slip[0], slip[1], slip[2], verb);
-    } else if (verb === "reject") {
+    } else {
       if (await this.stale(p, channel, user, key)) return;
-      const ask = this.slip(key)?.[2];
+      const peek = this.slip(key);
+      if (peek !== undefined && !this.canAnswerSlip(user, peek[0])) {
+        await this.ephemeral(channel, user, OWNER_ANSWERS);
+        return;
+      }
+      const ask = peek?.[2];
       await this.api().call("views.open", {
         trigger_id: p.trigger_id,
         view: {
@@ -458,7 +640,7 @@ export class SlackChat extends ChatBridge<string> {
     if (!id.startsWith("why")) return undefined;
     const key = id.slice(3);
     const channel = p.view?.private_metadata ?? "";
-    if (!(this.allowed(user) && this.owns(user))) {
+    if (!(this.allowed(user) && this.canAnswerSlip(user))) {
       const said = this.allowed(user) ? OWNER_ANSWERS : "not allowed";
       this.now(async () => void (await this.ephemeral(channel, user, said)));
       return undefined;
@@ -468,6 +650,11 @@ export class SlackChat extends ChatBridge<string> {
       // answered or withdrawn meanwhile: the field says so and keeps what was typed, not a silent close
       if (verdict === "answered") return { response_action: "errors", errors: { why: STALE_HERE } };
       this.now(async () => void (await this.ephemeral(channel, user, RESTART)));
+      return undefined;
+    }
+    const peek = this.slip(key);
+    if (peek !== undefined && !this.canAnswerSlip(user, peek[0])) {
+      this.now(async () => void (await this.ephemeral(channel, user, OWNER_ANSWERS)));
       return undefined;
     }
     const reason = p.view?.state?.values?.why?.why?.value ?? "";
@@ -487,14 +674,23 @@ export class SlackChat extends ChatBridge<string> {
 
   protected readonly limit = LIMIT;
 
+  /** Splits `slack:<channel>` or `slack:<channel>:<thread_ts>` into target channel and optional thread_ts. */
+  private targetOf(chat: string): { channel: string; thread_ts?: string } {
+    const rest = chat.slice(this.prefix.length);
+    const i = rest.indexOf(":");
+    return i < 0 ? { channel: rest } : { channel: rest.slice(0, i), thread_ts: rest.slice(i + 1) };
+  }
+
   /** `said` as a markdown block (and as the notification text), with `more` blocks after it. */
   private blocks(said: string, more: Json[] = []): { text: string; blocks: Json[] } {
     return { text: said, blocks: [{ type: "markdown", text: said }, ...more] };
   }
 
-  private async post(channel: string, said: string, more?: Json[]): Promise<{ ts: string }> {
+  private async post(chat: string, said: string, more?: Json[]): Promise<{ ts: string }> {
+    const { channel, thread_ts } = this.targetOf(chat);
     return (await this.api().call("chat.postMessage", {
       channel,
+      ...(thread_ts ? { thread_ts } : {}),
       ...this.blocks(said, more),
       unfurl_links: false,
       unfurl_media: false,
@@ -505,24 +701,78 @@ export class SlackChat extends ChatBridge<string> {
     return this.api().call("chat.update", { channel, ts, ...this.blocks(said, more) });
   }
 
-  private channel(chat: string): string {
-    return chat.slice(this.prefix.length);
+  /**
+   * Starts a Slack native stream (`chat.startStream`) for `chat` if supported; returns null when
+   * streaming is unavailable or rejected so the caller falls back to `chat.postMessage` + `chat.update`.
+   */
+  private async tryStartStream(chat: string, tail: string, now: number): Promise<Live | null> {
+    if (!this.streamSupported) return null;
+    const { channel, thread_ts } = this.targetOf(chat);
+    const params: Json = { channel, markdown_text: tail };
+    if (thread_ts) {
+      params.thread_ts = thread_ts;
+      const recipient = this.lastSpeaker.get(chat);
+      if (recipient) {
+        if (!this.teamId) {
+          try {
+            await this.identity();
+          } catch {
+            // proceed without team id; Slack's rejection triggers fallback cleanly
+          }
+        }
+        if (this.teamId) {
+          params.recipient_user_id = recipient;
+          params.recipient_team_id = this.teamId;
+        }
+      }
+    }
+    try {
+      const res = (await this.api().call("chat.startStream", params)) as { ts?: string };
+      if (typeof res.ts === "string" && res.ts !== "") {
+        return { ts: res.ts, text: tail, at: now, stream: true, startedAt: now };
+      }
+      return null;
+    } catch (e) {
+      if (!isOSError(e)) throw e;
+      if (e instanceof SlackError && STREAM_PERMANENT.has(e.code)) this.streamSupported = false;
+      return null;
+    }
   }
 
-  /** The text edits the live message into it (no button) and the live message is forgotten. */
+  /** Closes an active native stream, appending `rest` if any. */
+  private async stopStream(chat: string, live: Live, rest = ""): Promise<void> {
+    const { channel } = this.targetOf(chat);
+    await this.api().call("chat.stopStream", {
+      channel,
+      ts: live.ts,
+      ...(rest ? { markdown_text: rest } : {}),
+    });
+  }
+
+  /** The text finalizes the live message (closing the stream or editing without the Stop button). */
   protected async sendText(chat: string, said: string): Promise<void> {
     const live = this.lives.get(chat);
     this.lives.delete(chat);
     if (live !== undefined) {
+      const { channel } = this.targetOf(chat);
       try {
-        await this.edit(this.channel(chat), live.ts, said, []);
+        if (live.stream) {
+          if (said.startsWith(live.text)) {
+            await this.stopStream(chat, live, said.slice(live.text.length));
+            return;
+          }
+          await this.stopStream(chat, live);
+          await this.edit(channel, live.ts, said, []);
+          return;
+        }
+        await this.edit(channel, live.ts, said, []);
         return;
       } catch (e) {
         if (!isOSError(e)) throw e;
-        // the live message is gone: a new one
+        // the live message is gone: post a fresh one
       }
     }
-    await this.post(this.channel(chat), said);
+    await this.post(chat, said);
   }
 
   protected async writing(
@@ -533,20 +783,54 @@ export class SlackChat extends ChatBridge<string> {
   ): Promise<void> {
     const live = this.lives.get(chat);
     const now = this.clock();
+    const { channel } = this.targetOf(chat);
     try {
       if (running && tail !== "") {
         if (live === undefined) {
-          const m = await this.post(this.channel(chat), tail, STOP);
-          this.lives.set(chat, { ts: m.ts, text: tail, at: now });
+          const streamed = await this.tryStartStream(chat, tail, now);
+          if (streamed !== null) {
+            this.lives.set(chat, streamed);
+          } else {
+            const m = await this.post(chat, tail, STOP);
+            this.lives.set(chat, { ts: m.ts, text: tail, at: now, stream: false, startedAt: now });
+          }
+        } else if (live.stream) {
+          if (now - live.startedAt >= STREAM_MAX_MS) {
+            // close before Slack's 10-minute stream cap and continue updating the same message (no duplicate)
+            await this.stopStream(chat, live);
+            live.stream = false;
+            await this.edit(channel, live.ts, tail, STOP);
+            live.at = now;
+            live.text = tail;
+          } else if (tail !== live.text && now - live.at >= EDIT_EVERY) {
+            if (tail.startsWith(live.text)) {
+              const delta = tail.slice(live.text.length);
+              await this.api().call("chat.appendStream", {
+                channel,
+                ts: live.ts,
+                markdown_text: delta,
+              });
+              live.at = now;
+              live.text = tail;
+            } else {
+              // text shifted (e.g. a link was rewritten): close stream and switch to edit
+              await this.stopStream(chat, live);
+              live.stream = false;
+              await this.edit(channel, live.ts, tail, STOP);
+              live.at = now;
+              live.text = tail;
+            }
+          }
         } else if (tail !== live.text && now - live.at >= EDIT_EVERY) {
-          await this.edit(this.channel(chat), live.ts, tail, STOP);
+          await this.edit(channel, live.ts, tail, STOP);
           live.at = now; // after it went: a failed edit is tried again with the next flush
           live.text = tail;
         }
       } else if (live !== undefined) {
-        // nothing left to show (the turn ended, or a slip is next): the message as it stands
+        // nothing left to show (the turn ended, or a slip is next): close the live message as it stands
         this.lives.delete(chat);
-        await this.edit(this.channel(chat), live.ts, live.text, []);
+        if (live.stream) await this.stopStream(chat, live);
+        else await this.edit(channel, live.ts, live.text, []);
       }
     } catch (e) {
       // a preview: the messages themselves come later
@@ -573,11 +857,15 @@ export class SlackChat extends ChatBridge<string> {
         })),
       },
     ];
-    const channel = this.channel(chat);
+    const { channel } = this.targetOf(chat);
     const last = parts.pop() as string;
-    for (const part of parts) await this.post(channel, part);
-    const m = await this.post(channel, last, buttons);
+    for (const part of parts) await this.post(chat, part);
+    const m = await this.post(chat, last, buttons);
     this.posted.set(key, { channel, ts: m.ts, text: last });
+  }
+
+  protected override slipMeta(key: string): SavedSlip["posted"] {
+    return this.posted.get(key);
   }
 
   /** A DM is opened once, then remembered. */
@@ -595,6 +883,38 @@ export class SlackChat extends ChatBridge<string> {
 
   // -- /slack ---------------------------------------------------------------------------
 
+  /** `/slack channel add|remove <channel id>` opens a channel for work or closes it; the rest is the base's. */
+  override async command(arg: string): Promise<string> {
+    const w = arg.split(/\s+/).filter(Boolean);
+    if (
+      !this.company &&
+      w[0] === "channel" &&
+      (w[1] === "add" || w[1] === "remove") &&
+      w.length === 3
+    ) {
+      if (!CHANNEL_ID.test(w[2])) {
+        return "a Slack channel id starts with C or G (from View channel details)";
+      }
+      this.file.channel(w[2], w[1] === "add");
+      return this.opened();
+    }
+    const said = await super.command(arg);
+    if (said.startsWith("usage:")) {
+      return this.company
+        ? `${said} or /slack map <member id> <user|none>`
+        : `${said} or /slack channel add|remove <channel id>`;
+    }
+    return !this.company && w.length === 0 && this.connected ? `${said}\n${this.opened()}` : said;
+  }
+
+  /** The channels open for work, as `/slack` says them. */
+  private opened(): string {
+    const ids = this.file.channels;
+    return ids.length > 0
+      ? `work channels (allowed users have code written there): ${ids.join(", ")}`
+      : "no work channel yet (/slack channel add <channel id>): in a channel, the bot only reads";
+  }
+
   protected parseUser(said: string): string | null {
     return /^[UW][A-Z0-9]+$/.test(said) ? said : null; // a member id
   }
@@ -609,7 +929,7 @@ export class SlackChat extends ChatBridge<string> {
       throw new OSError(`missing ${need.join(" and ")}: both tokens are needed`);
     }
     const web = this.makeWeb(tokens.bot);
-    let me: { user: string; bot_id?: string; team_id?: string };
+    let me: { user: string; user_id?: string; bot_id?: string; team_id?: string };
     try {
       me = (await web.call("auth.test")) as typeof me;
     } catch (e) {
@@ -629,8 +949,14 @@ export class SlackChat extends ChatBridge<string> {
       this.forgetAnswered();
     }
     this.botId = me.bot_id ?? "";
+    this.botUserId = me.user_id ?? "";
+    this.teamId = me.team_id ?? "";
+    this.identified = true;
+    this.streamSupported = true;
     this.lives.clear();
     this.names.clear();
+    this.threads.clear();
+    this.otherThreads.clear();
     this.token = token;
     let link = ""; // the tokens are good: the steps come without the link when this fails
     try {
@@ -653,7 +979,15 @@ export class SlackChat extends ChatBridge<string> {
     this.forgetAnswered();
     this.lives.clear();
     this.names.clear();
+    this.threads.clear();
+    this.otherThreads.clear();
+    this.seen.clear();
+    this.lastSpeaker.clear();
     this.token = "";
     this.botId = "";
+    this.botUserId = "";
+    this.teamId = "";
+    this.identified = false;
+    this.streamSupported = true;
   }
 }

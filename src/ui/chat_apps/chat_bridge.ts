@@ -18,7 +18,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Seat } from "../../chat/lobby.ts";
-import type { Image } from "../../core/domain.ts";
+import type { Image, Toolkit } from "../../core/domain.ts";
 import type { Secrets } from "../../core/secrets.ts";
 import type { BotStatus, ChannelMsg, SlipMsg } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
@@ -46,6 +46,17 @@ interface Request extends Person {
 }
 
 const MAX_REQUESTS = 20;
+const MAX_SAVED_SLIPS = 100;
+
+/** A gate or change slip persisted across restarts so its buttons keep working. */
+export interface SavedSlip {
+  readonly key: string;
+  readonly repo: string;
+  readonly user: string;
+  readonly chat: string;
+  readonly ask: SlipMsg;
+  readonly posted?: { readonly channel: string; readonly ts: string; readonly text: string };
+}
 
 interface Config<Id extends string | number> {
   name: string; // the bot's username, shown by `/<app>`
@@ -56,18 +67,24 @@ interface Config<Id extends string | number> {
   requests: Request[]; // strangers waiting, 20 at most
   reports: boolean; // the inbox digest and the routines' reports go to the app too
   owner: Id | null; // the one allowed account whose DM is the owner's; null = none
-  channels: string[]; // Discord: the server channels opened for work, where an allowed user has code written
+  channels: string[]; // server channels opened for work, where an allowed user has code written
+  users: Record<string, string>; // company server: app user id -> server username
+  slips: SavedSlip[]; // gate and change slips whose buttons survive a restart
 }
 
 /** What the server lends the bridge: it owns the projects and the commands. */
 export interface Hub {
-  current: () => Project; // the project the web UI shows: a new turn runs there
+  current: (user?: string) => Project; // the project the web UI shows (per user on a company server)
   projects: () => Iterable<Project>; // every project built, whose messages to follow
-  command: (p: Project, text: string, chat: string) => Promise<void>;
-  known: () => string[]; // the repos /repo can switch to
-  switch: (ws: string) => void;
+  command: (p: Project, text: string, chat: string, opts?: { admin?: boolean }) => Promise<void>;
+  known: (user?: string) => string[]; // the repos /repo can switch to
+  switch: (ws: string, user?: string) => void;
   loggedIn: () => Promise<boolean>;
   changed: () => void; // requests, allow or names changed, or a command changed the config
+  /** Company server: looks up a registered server user; undefined on a personal install. */
+  user?: (name: string) => { name: string; admin: boolean } | null;
+  /** Company server: the readonly kit agents get when no editor lends tools (`NO_TOOLS`). */
+  nothing?: Toolkit | null;
 }
 
 /** One chat's outbox, sent once a second. */
@@ -127,6 +144,73 @@ const OWNER_COMMANDS = "commands are for the owner of this bot";
 /** An image larger than this (bytes) is not downloaded or sent to the model. */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
+/** Sent when a non-allowed user mentions the bot in a working channel. */
+export const WORK_ONLY =
+  "luxebots: in this channel I work only with the people the owner allowed; ask me in another channel.";
+
+/** Images one guest message carries. */
+export const GUEST_IMAGES = 4;
+
+const ONE_AT_A_TIME = "luxebots: one question at a time: wait for my answer in your other thread";
+const BUSY = "luxebots: busy with other questions: ask again in a minute";
+const ALL_TODAY = "luxebots: that is all for today here; the owner of this bot can do more";
+const GUEST_DAY = 20; // messages a guest may send a day
+const GUESTS_DAY = 200; // messages all guests may send a day
+const GUEST_TURNS = 3; // guest turns that run at once
+
+/**
+ * Per-guest and workspace-wide rate limits for read-only guest threads in Discord and Slack:
+ * 20 messages/day per guest, 200/day total (UTC), one running thread per guest, 3 at once.
+ */
+export class GuestLimiter {
+  // ponytail: in memory, so a restart gives the guests a new day; a file if it matters
+  private day = 0;
+  private readonly spent = new Map<string, number>();
+  private spentAll = 0;
+  private readonly told = new Set<string>();
+  private readonly active = new Map<string, string>(); // chat -> guest user id
+  private readonly now: () => number;
+
+  constructor(now: () => number = () => Date.now()) {
+    this.now = now;
+  }
+
+  /** Null when the message may go on; "" to ignore silently; a notice to post otherwise. */
+  check(user: string, chat: string, running: (chat: string) => boolean): string | null {
+    const day = Math.floor(this.now() / 86_400_000);
+    if (day !== this.day) {
+      this.day = day;
+      this.spent.clear();
+      this.spentAll = 0;
+      this.told.clear();
+    }
+    const mine = this.spent.get(user) ?? 0;
+    if (mine >= GUEST_DAY || this.spentAll >= GUESTS_DAY) {
+      if (this.told.has(user)) return "";
+      this.told.add(user);
+      return ALL_TODAY;
+    }
+    this.spent.set(user, mine + 1);
+    this.spentAll++;
+    if (running(chat)) return null;
+    let turns = 0;
+    for (const [other, who] of [...this.active]) {
+      if (!running(other)) {
+        this.active.delete(other);
+        continue;
+      }
+      turns++;
+      if (who === user) return ONE_AT_A_TIME;
+    }
+    if (turns >= GUEST_TURNS) return BUSY;
+    this.active.set(chat, user);
+    return null;
+  }
+}
+
+const UNMAPPED =
+  "luxebots: your account is not mapped to a server user yet (ask the admin to run /<app> map <id> <user>).";
+
 const WELCOME =
   "luxebots: you're in. Write what you need; what I change waits for the owner of this bot to approve it.";
 const WELCOME_OWNER =
@@ -180,7 +264,9 @@ export class BotFile<Id extends string | number> {
       link: saved.link ?? "",
       names: saved.names ?? {},
       requests: saved.requests ?? [],
-      channels: saved.channels ?? [],
+      channels: Array.isArray(saved.channels) ? saved.channels : [],
+      users: saved.users && typeof saved.users === "object" ? saved.users : {},
+      slips: Array.isArray(saved.slips) ? saved.slips : [],
     };
   }
 
@@ -207,6 +293,12 @@ export class BotFile<Id extends string | number> {
   }
   get channels(): readonly string[] {
     return this.config.channels;
+  }
+  get users(): Readonly<Record<string, string>> {
+    return this.config.users;
+  }
+  get slips(): readonly SavedSlip[] {
+    return this.config.slips;
   }
 
   /**
@@ -253,6 +345,7 @@ export class BotFile<Id extends string | number> {
     else if (verb === "deny" && c.allow.includes(id)) c.allow.splice(c.allow.indexOf(id), 1);
     if (verb === "deny") {
       delete c.names[key];
+      delete c.users[key];
       if (c.owner === id) c.owner = null;
     } else if (request) c.names[key] = request.name;
     this.save();
@@ -299,6 +392,46 @@ export class BotFile<Id extends string | number> {
   set(field: "on" | "reports", v: boolean): void {
     this.config[field] = v;
     this.save();
+  }
+
+  /** Maps `id` to a company server `user` (also allowing `id`), or removes the mapping when `user` is null. */
+  mapUser(id: Id, user: string | null): Request | undefined {
+    const key = String(id);
+    if (user === null) {
+      delete this.config.users[key];
+      this.save();
+      return undefined;
+    }
+    this.config.users[key] = user;
+    return this.answer("allow", id);
+  }
+
+  /** Persists a gate/change slip so its buttons still work after a restart (no SSE broadcast). */
+  saveSlip(entry: SavedSlip): void {
+    const list = this.config.slips.filter((s) => s.key !== entry.key);
+    list.push(entry);
+    if (list.length > MAX_SAVED_SLIPS) list.splice(0, list.length - MAX_SAVED_SLIPS);
+    this.config.slips = list;
+    this.write();
+  }
+
+  /** Looks up a persisted slip by its button key. */
+  slip(key: string): SavedSlip | undefined {
+    return this.config.slips.find((s) => s.key === key);
+  }
+
+  /** Forgets a persisted slip once it is answered, withdrawn or expired. */
+  dropSlip(key: string): void {
+    const before = this.config.slips.length;
+    this.config.slips = this.config.slips.filter((s) => s.key !== key);
+    if (this.config.slips.length !== before) this.write();
+  }
+
+  /** Forgets every persisted slip (bot disconnected or switched to another bot). */
+  clearSlips(): void {
+    if (this.config.slips.length === 0) return;
+    this.config.slips = [];
+    this.write();
   }
 
   /** The server channel `id` is opened for work (`on`) or no longer. */
@@ -355,6 +488,7 @@ export abstract class ChatBridge<Id extends string | number> {
   // ponytail: in memory, a slip from before a restart answers "use /approve"
   private readonly slips = new Map<string, [Project, string, SlipMsg]>();
   private readonly rejecting = new Map<string, [Project, SlipMsg]>(); // chat -> slip
+  private readonly chatUsers = new Map<string, Id>(); // chat -> app user id (for company-server isolation)
   protected readonly taken = new Set<string>(); // slip keys answered or gone: the last 200 (tests count them)
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
@@ -463,6 +597,31 @@ export abstract class ChatBridge<Id extends string | number> {
     return this.file.owner === id;
   }
 
+  /** True when this bridge runs on a company server (multi-user). */
+  protected get company(): boolean {
+    return this.hub.user !== undefined;
+  }
+
+  /** The company server user `id` is mapped to (and still registered), or null. */
+  protected mappedUser(id: Id): { name: string; admin: boolean } | null {
+    if (!this.hub.user) return null;
+    const name = this.file.users[String(id)];
+    return name ? this.hub.user(name) : null;
+  }
+
+  /** True when `id` may answer `slip` (owner on personal install, or mapped user of that project on company server). */
+  protected canAnswerSlip(id: Id, project?: Project): boolean {
+    if (!this.company) return this.owns(id);
+    const account = this.mappedUser(id);
+    if (account === null) return false;
+    return project === undefined || project.user === account.name;
+  }
+
+  /** True while the chat's turn runs. */
+  protected running(chat: string): boolean {
+    return this.outs.get(chat)?.turn?.done === false;
+  }
+
   // -- hooks: what a transport brings ---------------------------------------------------
 
   /** What `/<name>` answers when no token is set yet. */
@@ -509,6 +668,10 @@ export abstract class ChatBridge<Id extends string | number> {
     key: string,
     choices: Choice[],
   ): Promise<void>;
+  /** Optional transport metadata of a just-sent slip (e.g. Slack's channel/ts) to persist across restarts. */
+  protected slipMeta(_key: string): SavedSlip["posted"] {
+    return undefined;
+  }
   /** The chat that takes `user`'s digests and reports (a DM may need to be opened first). */
   protected abstract reportChat(user: Id): string | Promise<string>;
   /** `/<name> allow|deny <text>`: the user id `text` names, or null. */
@@ -558,14 +721,24 @@ export abstract class ChatBridge<Id extends string | number> {
   /** One message of an allowed user, or the first of a stranger. */
   protected async receive(m: Incoming<Id>): Promise<void> {
     if (!(m.seat === "guest" || (await this.admit(m)))) return;
-    // a DM is the owner's or a member's; a server thread keeps the seat its transport gave
-    const member = m.seat === undefined && !this.owns(m.user);
+    let account: { name: string; admin: boolean } | null = null;
+    if (this.company) {
+      account = this.mappedUser(m.user);
+      if (account === null) {
+        await m.reply(UNMAPPED.replace("<app>", this.name).replace("<id>", String(m.user)));
+        return;
+      }
+      this.chatUsers.set(m.chat, m.user);
+    }
+    // a DM is the owner's or a member's (on a company server, each mapped user owns their own DM's projects);
+    // a server thread keeps the seat its transport gave
+    const member = !this.company && m.seat === undefined && !this.owns(m.user);
     if (member) this.rejecting.delete(m.chat); // a Reject's reason can only be the owner's
     const seat: Seat | undefined = member ? "member" : m.seat;
     const chat = m.chat;
     const text = m.text.trim();
     const images = await m.images();
-    const p = this.hub.current();
+    const p = this.hub.current(account?.name);
     this.startPumps();
     const say = (t: string) => p.channels.notify(chat, t);
 
@@ -580,7 +753,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     if (text.startsWith("/")) {
       if (m.seat) await say("commands go in a DM with the bot, from its owner");
-      else await this.slash(p, chat, text, member);
+      else await this.slash(p, chat, text, member, account);
       return;
     }
     const r = this.rejecting.get(chat);
@@ -607,7 +780,8 @@ export abstract class ChatBridge<Id extends string | number> {
       await p.channels.notify(chat, "not logged in: type /login in the web UI");
       return;
     }
-    const sent = steer(p, chat, text, { images, seat });
+    const kit = this.hub.nothing ?? null;
+    const sent = steer(p, chat, text, { images, seat, ...(kit ? { kit } : {}) });
     if (!sent.told) this.out(chat, p.repo).turn = sent.turn;
   }
 
@@ -629,7 +803,13 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** A `/` command typed in a chat: a member's DM takes only `/start` and `/stop`; otherwise a pending Reject reason is dropped, then the command runs. */
-  private async slash(p: Project, chat: string, text: string, member: boolean): Promise<void> {
+  private async slash(
+    p: Project,
+    chat: string,
+    text: string,
+    member: boolean,
+    account: { name: string; admin: boolean } | null,
+  ): Promise<void> {
     const say = (t: string) => p.channels.notify(chat, t);
     const i = text.indexOf(" ");
     const [cmd, arg] = i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 1)];
@@ -646,13 +826,13 @@ export abstract class ChatBridge<Id extends string | number> {
     if (cmd === "/start" && this.hello !== null) {
       await say(this.hello);
     } else if (cmd === "/repo") {
-      await say(this.repo(arg.trim()));
+      await say(this.repo(arg.trim(), account?.name));
     } else if (cmd === "/stop") {
       await say(this.stop(chat) ? "stopping" : "nothing is running here");
     } else if (cmd === "/steer" && arg.trim() !== "") {
       await this.speak(p, chat, arg.trim(), []); // as if typed: the turn it starts is this chat's, so Stop sees it
     } else {
-      await this.hub.command(p, text, chat);
+      await this.hub.command(p, text, chat, account ? { admin: account.admin } : undefined);
     }
   }
 
@@ -664,9 +844,11 @@ export abstract class ChatBridge<Id extends string | number> {
     return true;
   }
 
-  private repo(arg: string): string {
-    const repos = this.hub.known();
-    const now = resolveReal(this.hub.current().repo);
+  private repo(arg: string, user?: string): string {
+    const repos = this.hub.known(user);
+    const cur = this.hub.current(user);
+    const now = cur.workspace || resolveReal(cur.repo);
+    if (repos.length === 0) return "no projects yet";
     if (!arg) {
       const rows = repos.map((r, i) => `${i + 1}. ${r}${r === now ? " (now)" : ""}`);
       return `projects (\`/repo <n>\` switches):\n${rows.join("\n")}`;
@@ -674,8 +856,48 @@ export abstract class ChatBridge<Id extends string | number> {
     if (!DIGITS.test(arg) || Number(arg) < 1 || Number(arg) > repos.length) {
       return `usage: /repo <1..${repos.length}>`;
     }
-    this.hub.switch(repos[Number(arg) - 1]);
+    this.hub.switch(repos[Number(arg) - 1], user);
     return `now in ${repos[Number(arg) - 1]}`;
+  }
+
+  /** The key identifying a project on disk (workspace on a company server, real repo path on a personal install). */
+  private repoKey(p: Project): string {
+    return p.workspace || resolveReal(p.repo);
+  }
+
+  /** Rebinds a persisted slip from `<home>/<app>.json` if it is still waiting in its project. */
+  private restoreSlip(key: string): "live" | "answered" | "unknown" {
+    const saved = this.file.slip(key);
+    if (saved === undefined) return "unknown";
+    if (this.company && (!saved.user || this.hub.user?.(saved.user) === null)) {
+      this.markAnswered(key);
+      return "answered";
+    }
+    let p: Project | undefined;
+    for (const candidate of this.hub.projects()) {
+      if (candidate.user === saved.user && this.repoKey(candidate) === saved.repo) {
+        p = candidate;
+        break;
+      }
+    }
+    if (p === undefined) {
+      const cur = this.hub.current(saved.user || undefined);
+      if (cur.user === saved.user && this.repoKey(cur) === saved.repo) p = cur;
+    }
+    if (p === undefined) return "unknown";
+    const live = listSlips(p).find(
+      (a) =>
+        a.channel === saved.ask.channel &&
+        a.key === saved.ask.key &&
+        a.text === saved.ask.text &&
+        chatOf(p, a.channel) === saved.chat,
+    );
+    if (live === undefined) {
+      this.markAnswered(key);
+      return "answered";
+    }
+    this.slips.set(key, [p, saved.chat, live]);
+    return "live";
   }
 
   /**
@@ -683,18 +905,22 @@ export abstract class ChatBridge<Id extends string | number> {
    * and only the modal's submit `takeSlip`s it, so a closed modal leaves the buttons working.
    */
   protected slip(key: string): [Project, string, SlipMsg] | undefined {
+    if (!this.slips.has(key)) this.restoreSlip(key);
     return this.slips.get(key);
   }
 
   /** The slip a button answers (once: it is forgotten), or undefined after a restart. */
   protected takeSlip(key: string): [Project, string, SlipMsg] | undefined {
+    if (!this.slips.has(key)) this.restoreSlip(key);
     const slip = this.slips.get(key);
     this.slips.delete(key);
+    this.file.dropSlip(key);
     return slip;
   }
 
   /** The slip `key` is answered or gone (answered elsewhere, withdrawn): remembered (the last 200) so a late press is not taken for a restart's. */
   protected markAnswered(key: string): void {
+    this.file.dropSlip(key);
     this.taken.add(key);
     if (this.taken.size > 200) this.taken.delete(this.taken.values().next().value as string);
   }
@@ -702,12 +928,14 @@ export abstract class ChatBridge<Id extends string | number> {
   /** What a press on the slip `key` finds: it waits (`live`), was answered or gone in this run (`answered`), or was never seen (`unknown`: the app restarted). */
   protected press(key: string): "live" | "answered" | "unknown" {
     if (this.slips.has(key)) return "live";
-    return this.taken.has(key) ? "answered" : "unknown";
+    if (this.taken.has(key)) return "answered";
+    return this.restoreSlip(key);
   }
 
   /** The slips are forgotten (another bot's): so are the keys of the answered ones. */
   protected forgetAnswered(): void {
     this.taken.clear();
+    this.file.clearSlips();
   }
 
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
@@ -784,8 +1012,29 @@ export abstract class ChatBridge<Id extends string | number> {
   private async pump(p: Project, signal: AbortSignal): Promise<void> {
     const q = p.channels.subscribe();
     try {
-      // what waits already: nothing pushes a slip that was there before the bridge subscribed
-      for (const ask of listSlips(p)) await this.take(p, ask);
+      // what waits already: rebind any slip already posted before a restart (no duplicate), and send the rest
+      const waiting = listSlips(p);
+      const repo = this.repoKey(p);
+      const rebound = new Set<SlipMsg>();
+      for (const saved of [...this.file.slips]) {
+        if (saved.user !== p.user || saved.repo !== repo) continue;
+        const match = waiting.find(
+          (a) =>
+            a.channel === saved.ask.channel &&
+            a.key === saved.ask.key &&
+            a.text === saved.ask.text &&
+            chatOf(p, a.channel) === saved.chat,
+        );
+        if (match !== undefined) {
+          this.slips.set(saved.key, [p, saved.chat, match]);
+          rebound.add(match);
+        } else {
+          this.markAnswered(saved.key);
+        }
+      }
+      for (const ask of waiting) {
+        if (!rebound.has(ask)) await this.take(p, ask);
+      }
       while (true) {
         const msg = await q.get(signal);
         try {
@@ -813,6 +1062,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     const chat = chatOf(p, fid);
     if (!chat.startsWith(this.prefix)) return;
+    if (this.company && !this.chatBelongsTo(chat, p.user)) return;
     const out = this.out(chat, p.repo);
     const own = msg.type === "trace" && (msg.parent ?? null) === null ? msg.kind : null;
     if (fid !== chat) {
@@ -836,6 +1086,12 @@ export abstract class ChatBridge<Id extends string | number> {
           this.markAnswered(key);
         }
       }
+      const repo = this.repoKey(p);
+      for (const saved of [...this.file.slips]) {
+        if (saved.user === p.user && saved.repo === repo && same(saved.ask)) {
+          this.markAnswered(saved.key);
+        }
+      }
       const r = this.rejecting.get(chat);
       if (r !== undefined && r[0] === p && same(r[1])) this.rejecting.delete(chat);
     }
@@ -844,6 +1100,16 @@ export abstract class ChatBridge<Id extends string | number> {
       out.slips = out.slips.filter(([, a]) => a.channel !== ask.channel || a.key !== ask.key);
       out.slips.push([p, ask]);
     }
+  }
+
+  /** On a company server, verifies `p.user` is still active and `chat` still maps to `p.user`. */
+  private chatBelongsTo(chat: string, serverUser: string): boolean {
+    if (!serverUser || this.hub.user?.(serverUser) === null) return false;
+    const ownerId = this.chatUsers.get(chat);
+    if (ownerId !== undefined) return this.mappedUser(ownerId)?.name === serverUser;
+    return Object.entries(this.file.users).some(
+      ([id, u]) => u === serverUser && this.file.allow.some((a) => String(a) === id),
+    );
   }
 
   private async report(text: string): Promise<void> {
@@ -899,6 +1165,17 @@ export abstract class ChatBridge<Id extends string | number> {
       const slip = slipText(ask);
       const cut = this.split(slip);
       await this.sendSlip(chat, cut.length > 0 ? cut : [slip], key, choices(ask, key));
+      const posted = this.slipMeta(key);
+      if (ask.kind !== "tool") {
+        this.file.saveSlip({
+          key,
+          repo: this.repoKey(p),
+          user: p.user,
+          chat,
+          ask,
+          ...(posted ? { posted } : {}),
+        });
+      }
     }
   }
 
@@ -911,8 +1188,14 @@ export abstract class ChatBridge<Id extends string | number> {
     if (w.length === 0) {
       if (!this.connected) return this.noBot;
       const who = f.allow.join(", ") || `nobody yet (/${this.name} allow <user id>)`;
-      const owner =
-        f.owner === null
+      const mapped = Object.entries(f.users)
+        .map(([id, u]) => `${id} -> ${u}`)
+        .join(", ");
+      const owner = this.company
+        ? mapped
+          ? `mapped: ${mapped}`
+          : `nobody mapped yet (/${this.name} map <user id> <server user>)`
+        : f.owner === null
           ? `no owner (/${this.name} owner <user id> gives that account the commands, the gate slips and the reports)`
           : `owner ${f.owner}`;
       const error = this.error ? `; last error: ${this.error}` : "";
@@ -950,7 +1233,23 @@ export abstract class ChatBridge<Id extends string | number> {
       const id = this.parseUser(w[1]);
       if (id !== null) return this.person(w[0], id);
     }
-    if (w[0] === "owner" && w.length === 2) {
+    if (w[0] === "map" && w.length === 3 && this.hub.user) {
+      const id = this.parseUser(w[1]);
+      if (id !== null) {
+        if (w[2] === "none") {
+          f.mapUser(id, null);
+          return `${this.label}: ${id} is no longer mapped to a server user`;
+        }
+        const account = this.hub.user(w[2]);
+        if (account === null) return `no server user ${w[2]}`;
+        await this.welcome(
+          f.mapUser(id, account.name),
+          `luxebots: you're linked to ${account.name}. Write what you need; /lux help lists commands.`,
+        );
+        return `${this.label}: ${id} is mapped to ${account.name}`;
+      }
+    }
+    if (!this.company && w[0] === "owner" && w.length === 2) {
       if (w[1] === "none") {
         f.setOwner(null);
         return `${this.label} has no owner now: no chat runs commands, answers slips or gets reports`;
@@ -965,7 +1264,12 @@ export abstract class ChatBridge<Id extends string | number> {
       f.set("on", w[0] === "on");
       return `${this.label} ${w[0]}`;
     }
-    if (w[0] === "reports" && (w[1] === "on" || w[1] === "off") && w.length === 2) {
+    if (
+      !this.company &&
+      w[0] === "reports" &&
+      (w[1] === "on" || w[1] === "off") &&
+      w.length === 2
+    ) {
       f.set("reports", w[1] === "on");
       return `inbox digest and routine reports in ${this.label}: ${w[1]}`;
     }
@@ -1006,6 +1310,7 @@ export abstract class ChatBridge<Id extends string | number> {
       owner: f.owner === null ? "" : String(f.owner),
       error: this.error,
       ...f.rows(),
+      ...(this.company ? { users: { ...f.users } } : {}),
     };
   }
 }

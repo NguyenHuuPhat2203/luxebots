@@ -5,6 +5,7 @@ import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
+import { SlackError } from "../src/integrations/slack_bot.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { type Handle, sleep, spawn } from "../src/std/aio.ts";
@@ -52,16 +53,22 @@ const result = (session_id: string, text: string, structured?: Json) =>
 class FakeWeb implements WebApi {
   calls: [string, Json][] = [];
   downloads: string[] = [];
+  limits: (number | undefined)[] = [];
   readonly ts = new Map<Json, string>(); // a posted message -> its ts
   token = "";
   n = 0;
   dmId = "D0DM9"; // the channel `conversations.open` opens
   botId = "B1"; // what `auth.test` says the tokens belong to
+  botUserId = "U0BOT"; // the bot's own user id (`U…`)
   dmOf: Record<string, string> = {}; // a user's own DM with the bot, when it is not `dmId`
+  replies = new Map<string, { user?: string; bot_id?: string }[]>(); // `<channel>:<ts>` -> thread messages
   responses: [string, Json][] = []; // what went to a command's `response_url`
   noApp = false; // `bots.info` fails
   failPosts = false; // every message call fails
   failNames = false; // `users.info` fails
+  failReplies = false; // `conversations.replies` fails
+  streaming = false; // when true, `chat.startStream` succeeds and returns a `ts`
+  failStream = ""; // when set, `chat.startStream` throws a SlackError with this code
 
   /** A client for `token`: a new object over the same record, as `new Web(token)` is. */
   make = (token: string): FakeWeb => {
@@ -81,7 +88,13 @@ class FakeWeb implements WebApi {
     this.calls.push([method, params]);
     switch (method) {
       case "auth.test":
-        return { ok: true, user: "crewbot", bot_id: this.botId, team_id: "T1" };
+        return {
+          ok: true,
+          user: "crewbot",
+          user_id: this.botUserId,
+          bot_id: this.botId,
+          team_id: "T1",
+        };
       case "apps.connections.open":
         return { ok: true, url: "wss://x" };
       case "bots.info":
@@ -92,6 +105,15 @@ class FakeWeb implements WebApi {
         return { ok: true, user: { real_name: `name of ${params.user}` } };
       case "conversations.open":
         return { ok: true, channel: { id: this.dmOf[params.users] ?? this.dmId } };
+      case "conversations.replies":
+        if (this.failReplies) throw new OSError("Slack answered channel_not_found");
+        return { ok: true, messages: this.replies.get(`${params.channel}:${params.ts}`) ?? [] };
+      case "chat.startStream":
+        if (this.failStream) {
+          throw new SlackError(this.failStream, `Slack answered ${this.failStream}`);
+        }
+        if (!this.streaming) return { ok: true };
+        return { ok: true, ts: `s${++this.n}`, channel: params.channel };
       case "chat.postMessage": {
         const ts = `t${++this.n}`;
         this.ts.set(params, ts);
@@ -102,8 +124,9 @@ class FakeWeb implements WebApi {
     }
   }
 
-  async download(url: string): Promise<Uint8Array> {
+  async download(url: string, _signal?: AbortSignal, limit?: number): Promise<Uint8Array> {
     this.downloads.push(url);
+    this.limits.push(limit);
     return new Uint8Array([1, 2, 3]);
   }
 
@@ -1385,4 +1408,443 @@ test("test_a_report_goes_to_the_owners_dm_only_and_nowhere_without_an_owner", as
   await p.channels.notify(INBOX_CHAT, "another digest");
   await settle(none);
   assert.equal(quiet.calls.length, 0);
+});
+
+// -- Channels, threads, @mention, working channels & guest limits ------------------------
+
+const CHAN = "C0CHAN1";
+const GUEST = "U0GUEST9";
+
+test("test_a_mention_in_a_channel_starts_a_guest_thread_and_follow_ups_continue_without_mention", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    result("s-r1", "", ROUTE),
+    result("s-d1", "First answer"),
+    result("s-r2", "", ROUTE),
+    result("s-d2", "Second answer"),
+    result("s-r3", "", ROUTE),
+    result("s-d3", "After restart"),
+  );
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.startPumps();
+
+  // Slack emits both `app_mention` and `message` for the same ts: handled exactly once
+  const mention = {
+    type: "app_mention",
+    channel: CHAN,
+    user: GUEST,
+    ts: "1700.1",
+    text: "<@U0BOT> how does auth work?",
+  };
+  await feed(dc, "events_api", { event: mention });
+  await feed(dc, "events_api", {
+    event: { ...mention, type: "message", channel_type: "channel" },
+  });
+  const threadChat = `slack:${CHAN}:1700.1`;
+  await dc.peek(threadChat)?.turn?.promise;
+  await settle(dc);
+
+  // Bot replied in the thread, with `<@U0BOT>` stripped and sender's name prefixed
+  const firstPost = rest.posts().find((m) => (m.text as string).includes("First answer"));
+  assert.ok(firstPost);
+  assert.equal(firstPost.channel, CHAN);
+  assert.equal(firstPost.thread_ts, "1700.1");
+  const human1 = p.log.load(threadChat).find((m) => m.type === "human");
+  assert.equal(
+    human1?.type === "human" ? human1.text : "",
+    "name of U0GUEST9: how does auth work?",
+  );
+  assert.equal(human1?.type === "human" ? human1.seat : "", "guest");
+
+  // Follow-up in the same thread needs no @mention
+  await feed(dc, "events_api", {
+    event: {
+      type: "message",
+      channel_type: "channel",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1700.2",
+      thread_ts: "1700.1",
+      text: "tell me more",
+    },
+  });
+  await dc.peek(threadChat)?.turn?.promise;
+  await settle(dc);
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("Second answer")));
+
+  // Unrelated thread (no bot message in replies) is ignored; failed lookup is also ignored safely
+  rest.replies.set(`${CHAN}:1600.1`, [{ user: GUEST }]);
+  await feed(dc, "events_api", {
+    event: {
+      type: "message",
+      channel_type: "channel",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1600.2",
+      thread_ts: "1600.1",
+      text: "not for bot",
+    },
+  });
+  assert.equal(dc.peek(`slack:${CHAN}:1600.1`), undefined);
+
+  // Thread the bot participated in before a restart is recognized via `conversations.replies`
+  rest.replies.set(`${CHAN}:1500.1`, [{ user: GUEST }, { bot_id: "B1" }]);
+  rest.failReplies = true;
+  await feed(dc, "events_api", {
+    event: {
+      type: "message",
+      channel_type: "channel",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1500.2",
+      thread_ts: "1500.1",
+      text: "during outage",
+    },
+  });
+  assert.equal(dc.peek(`slack:${CHAN}:1500.1`), undefined); // failed lookup kept nothing
+  rest.failReplies = false;
+  await feed(dc, "events_api", {
+    event: {
+      type: "message",
+      channel_type: "channel",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1500.3",
+      thread_ts: "1500.1",
+      text: "after outage",
+    },
+  });
+  await dc.peek(`slack:${CHAN}:1500.1`)?.turn?.promise;
+  await settle(dc);
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("After restart")));
+});
+
+test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_slips", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME, MEMBER]);
+  dc.startPumps();
+
+  assert.ok((await dc.command("channel add bad")).includes("starts with C or G"));
+  assert.ok((await dc.command(`channel add ${CHAN}`)).includes(CHAN));
+  assert.ok((await dc.command("")).includes(CHAN));
+
+  // Non-allowed user mentioning bot in a work channel is refused in thread
+  await feed(dc, "events_api", {
+    event: {
+      type: "app_mention",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1800.1",
+      text: "<@U0BOT> edit code",
+    },
+  });
+  assert.ok(
+    rest.posts().some((m) => (m.text as string).includes("only with the people the owner allowed")),
+  );
+  assert.equal(dc.peek(`slack:${CHAN}:1800.1`), undefined);
+
+  // Allowed member talks in the work channel with `member` seat
+  const seats = lending(p, [spawn(async () => {})]);
+  await feed(dc, "events_api", {
+    event: {
+      type: "app_mention",
+      channel: CHAN,
+      user: MEMBER,
+      ts: "1800.2",
+      text: "<@U0BOT> fix the bug",
+    },
+  });
+  assert.deepEqual(seats, ["member"]);
+
+  // Slips posted in a channel thread cannot be approved from the channel (even by owner)
+  const threadChat = `slack:${CHAN}:1800.2`;
+  const fid = await p.orch.startFeature("work channel feature", { chat: threadChat });
+  await p.orch.waitIdle();
+  await settle(dc);
+  const [approve] = slipButtons(rest);
+  await feed(dc, "interactive", {
+    type: "block_actions",
+    user: { id: ME },
+    trigger_id: "trig",
+    channel: { id: CHAN },
+    container: { channel_id: CHAN, message_ts: "t2", thread_ts: "1800.2" },
+    message: { ts: "t2", thread_ts: "1800.2", text: "slip" },
+    actions: [{ action_id: approve.action_id }],
+  });
+  assert.deepEqual(rest.ephemerals().at(-1), {
+    channel: CHAN,
+    user: ME,
+    text: OWNER_ONLY,
+    thread_ts: "1800.2",
+  });
+  assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
+
+  // Stop in a work channel works for allowed users, ignored for guests
+  let aborted = 0;
+  dc.box(threadChat).turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  await feed(dc, "interactive", {
+    type: "block_actions",
+    user: { id: GUEST },
+    channel: { id: CHAN },
+    container: { channel_id: CHAN, thread_ts: "1800.2" },
+    message: { ts: "t2", thread_ts: "1800.2" },
+    actions: [{ action_id: "stop" }],
+  });
+  assert.equal(aborted, 0);
+  await feed(dc, "interactive", {
+    type: "block_actions",
+    user: { id: MEMBER },
+    channel: { id: CHAN },
+    container: { channel_id: CHAN, thread_ts: "1800.2" },
+    message: { ts: "t2", thread_ts: "1800.2" },
+    actions: [{ action_id: "stop" }],
+  });
+  assert.equal(aborted, 1);
+
+  assert.ok((await dc.command(`channel remove ${CHAN}`)).includes("no work channel yet"));
+});
+
+test("test_guest_limits_cap_concurrent_threads_and_images_and_pass_download_limit", async (t) => {
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const long = spawn((signal) => sleep(60_000, signal));
+  t.after(() => long.abort());
+  const seenImages: number[] = [];
+  mock.method(p.lobby, "say", (_text: string, opts?: { images?: unknown[] }) => {
+    seenImages.push(opts?.images?.length ?? 0);
+    return long;
+  });
+  const [dc, rest] = bridge(dir, p, [ME]);
+  const files = Array.from({ length: 6 }, (_, i) => ({
+    mimetype: "image/png",
+    size: 100,
+    url_private_download: `https://files.slack.com/files-pri/T1-F${i}/img.png`,
+  }));
+  await feed(dc, "events_api", {
+    event: {
+      type: "app_mention",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1900.1",
+      text: "<@U0BOT> look at these",
+      files,
+    },
+  });
+  assert.deepEqual(seenImages, [4]); // guests capped at 4 images
+  assert.equal(rest.downloads.length, 4);
+  assert.ok(rest.limits.every((l) => l === 5 * 1024 * 1024));
+
+  // Second thread while the first is still running is refused with one-at-a-time notice
+  await feed(dc, "events_api", {
+    event: {
+      type: "app_mention",
+      channel: CHAN,
+      user: GUEST,
+      ts: "1900.2",
+      text: "<@U0BOT> another question",
+    },
+  });
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("one question at a time")));
+  assert.equal(dc.peek(`slack:${CHAN}:1900.2`), undefined);
+});
+
+// -- Native streaming API (`chat.startStream` / `appendStream` / `stopStream`) ------------
+
+test("test_native_streaming_uses_start_append_and_stop_stream_with_thread_recipient", async () => {
+  let now = 0;
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
+  rest.streaming = true;
+  const threadChat = `slack:${CHAN}:2000.1`;
+
+  // Record speaker via mention (with mocked lobby turn so we drive flush deterministically)
+  mock.method(p.lobby, "say", () => ({ done: false, abort: () => {} }) as unknown as Handle<void>);
+  await feed(dc, "events_api", {
+    event: {
+      type: "app_mention",
+      channel: CHAN,
+      user: GUEST,
+      ts: "2000.1",
+      text: "<@U0BOT> stream this",
+    },
+  });
+  const out = dc.box(threadChat);
+  out.live = true;
+  out.text = "Hello";
+  await dc.flush(threadChat, out);
+
+  const started = rest.to("chat.startStream");
+  assert.equal(started.length, 1);
+  assert.deepEqual(started[0], {
+    channel: CHAN,
+    thread_ts: "2000.1",
+    markdown_text: "Hello",
+    recipient_user_id: GUEST,
+    recipient_team_id: "T1",
+  });
+
+  // Before 1.5s: no append yet
+  now = 500;
+  out.text = "Hello world";
+  await dc.flush(threadChat, out);
+  assert.equal(rest.to("chat.appendStream").length, 0);
+
+  // After 1.5s: appends only the delta
+  now = 1600;
+  await dc.flush(threadChat, out);
+  assert.deepEqual(rest.to("chat.appendStream"), [
+    { channel: CHAN, ts: "s1", markdown_text: " world" },
+  ]);
+
+  // Turn ends: finalizes with `chat.stopStream` carrying the remaining delta
+  out.text = "Hello world!";
+  out.live = false;
+  out.turn = null;
+  await dc.flush(threadChat, out);
+  assert.deepEqual(rest.to("chat.stopStream"), [{ channel: CHAN, ts: "s1", markdown_text: "!" }]);
+  assert.equal(rest.posts().length, 0); // streamed cleanly without posting a second message
+});
+
+test("test_when_native_streaming_is_refused_it_falls_back_to_chat_update_with_stop_button", async () => {
+  let now = 0;
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
+  rest.failStream = "unknown_method";
+
+  const out = dc.box(CHAT);
+  out.live = true;
+  out.text = "working";
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("chat.startStream").length, 1);
+  assert.equal(rest.posts().length, 1);
+  assert.equal(rest.posts()[0].blocks[1].elements[0].action_id, "stop");
+
+  // Permanent error remembered: next turn skips `chat.startStream` completely
+  out.live = false;
+  out.text = "done";
+  await dc.flush(CHAT, out);
+  out.live = true;
+  out.text = "next turn";
+  now = 2000;
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("chat.startStream").length, 1);
+  assert.equal(rest.posts().length, 2);
+});
+
+// -- Slip persistence across restarts -----------------------------------------------------
+
+test("test_a_gate_slip_button_and_reject_modal_still_work_after_a_restart_without_reposting", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(
+    result("s-ba", "", SPEC),
+    result("s-plan", "", PLAN),
+    result("s-plan2", "", PLAN),
+  );
+  const p = repoProject(dir, brain);
+  const [first, web1] = bridge(dir, p, [ME]);
+  first.startPumps();
+  const fid = await p.orch.startFeature("persisted gate", { chat: CHAT });
+  await p.orch.waitIdle();
+  await settle(first);
+  const [approve] = slipButtons(web1);
+  const slipPost = web1.posts().at(-1) as Json;
+  const slipTs = web1.ts.get(slipPost) as string;
+
+  // Simulate restart: build a brand-new SlackProbe over the exact same `<home>` folder
+  const home = path.join(dir, "home");
+  const hub: Hub = {
+    current: () => p,
+    projects: () => [p],
+    command: async () => {},
+    known: () => [p.repo],
+    switch: () => {},
+    loggedIn: async () => true,
+    changed: () => {},
+  };
+  const web2 = new FakeWeb();
+  const sock2 = new FakeSocket();
+  const second = new SlackProbe(home, hub, { web: web2.make, socket: sock2.make });
+  second.startPumps();
+  await settle(second);
+
+  // Must NOT re-post a duplicate slip message on startup
+  assert.equal(web2.posts().length, 0);
+
+  // Clicking the pre-restart Approve button works directly AND strips buttons from the original ts
+  await feed(second, "interactive", press(approve.action_id));
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+  assert.ok(web2.updates().some((u) => u.ts === slipTs && u.blocks.length === 1));
+
+  // Now the plan gate slip is posted by `second`; restart a third bridge and reject via modal!
+  await settle(second);
+  const [, reject] = slipButtons(web2);
+  const rejectKey = (reject.action_id as string).slice(1);
+  const web3 = new FakeWeb();
+  const third = new SlackProbe(home, hub, { web: web3.make, socket: new FakeSocket().make });
+  // Note: even BEFORE `startPumps()` finishes, clicking/submitting resolves from disk!
+  await feed(third, "interactive", press(reject.action_id));
+  assert.equal(web3.to("views.open").length, 1);
+  assert.equal(await feed(third, "interactive", submit(rejectKey, "add caching")), undefined);
+  await p.orch.waitIdle();
+  assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+  assert.equal(web3.updates().length, 1); // original plan-gate message buttons removed
+});
+
+test("test_an_app_mention_in_a_dm_is_ignored_so_the_dm_message_runs_normally", async () => {
+  const dir = tmpDir();
+  const brain = new FakeBrain(result("s-r", "", ROUTE), result("s-d", "DM reply"));
+  const p = repoProject(dir, brain);
+  const [dc, rest] = bridge(dir, p, [ME]);
+  dc.startPumps();
+
+  // Slack may emit `app_mention` alongside `message.im` if the user tags the bot in a DM
+  await feed(dc, "events_api", {
+    event: { type: "app_mention", channel: CHANNEL, user: ME, ts: "3000.1", text: "<@U0BOT> hi" },
+  });
+  await feed(dc, "events_api", dm(ME, "<@U0BOT> hi", { ts: "3000.1" }));
+  await dc.peek(CHAT)?.turn?.promise;
+  await settle(dc);
+  assert.equal(dc.peek(`slack:${CHANNEL}:3000.1`), undefined); // never opened as a guest channel thread
+  assert.ok(rest.posts().some((m) => (m.text as string).includes("DM reply")));
+});
+
+test("test_a_native_stream_hitting_the_nine_minute_cap_switches_to_chat_update_without_duplicating", async () => {
+  let now = 0;
+  const dir = tmpDir();
+  const p = repoProject(dir, new FakeBrain());
+  const [dc, rest] = bridge(dir, p, [ME], { clock: () => now });
+  rest.streaming = true;
+
+  const out = dc.box(CHAT);
+  out.live = true;
+  out.text = "Part 1";
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("chat.startStream").length, 1);
+
+  // Advance past the 9-minute cap: closes stream and switches the same message to `chat.update` + Stop
+  now = 9 * 60 * 1000 + 1000;
+  out.text = "Part 1 and 2";
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("chat.stopStream").length, 1);
+  assert.equal(rest.updates().length, 1);
+  assert.equal(rest.updates()[0].ts, "s1");
+  assert.equal(rest.updates()[0].text, "Part 1 and 2");
+  assert.equal(rest.to("chat.startStream").length, 1); // no duplicate second stream
+  assert.equal(rest.posts().length, 0); // no duplicate post
+
+  // Subsequent updates continue editing `s1`, and finalization strips the Stop button cleanly
+  now += 2000;
+  out.text = "Part 1 and 2 done";
+  out.live = false;
+  await dc.flush(CHAT, out);
+  assert.equal(rest.to("chat.stopStream").length, 1); // never double-stopped
+  assert.equal(rest.updates().at(-1)?.ts, "s1");
+  assert.equal(rest.updates().at(-1)?.text, "Part 1 and 2 done");
+  assert.equal(rest.updates().at(-1)?.blocks.length, 1);
 });

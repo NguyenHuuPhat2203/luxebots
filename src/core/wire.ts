@@ -109,6 +109,8 @@ export interface BotStatus {
   allow: { id: string; name: string }[];
   /** `at`: unix s. */
   requests: { id: string; name: string; text: string; at: number }[];
+  /** Company server: app user id -> server username. Present only on a company server. */
+  users?: Record<string, string>;
 }
 export type Connections = Record<string, BotStatus>;
 

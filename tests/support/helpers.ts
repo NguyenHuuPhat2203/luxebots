@@ -236,9 +236,17 @@ export function companyApp(
   users: Users,
   brain: Brain = new FakeBrain(),
   auth: ClaudeAuth = new FakeAuth(),
+  opts: { bots?: ((hub: Hub) => ChatBridge<string | number>[]) | null; secrets?: Secrets } = {},
 ): { app: App; projects: Projects } {
   flowsOn();
-  return compose({ auth, brain, users, personal: null });
+  return compose({
+    auth,
+    brain,
+    users,
+    personal: null,
+    bots: opts.bots ?? null,
+    secrets: opts.secrets,
+  });
 }
 
 /** What a `Lobby` is given beside its brain: this home's default `Settings` and `Roster`, no memory. */

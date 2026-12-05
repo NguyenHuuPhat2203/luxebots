@@ -97,7 +97,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `lines.ts`: `Lines` (a chat window's text; its messages are `ChannelMsg` of `core/wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged).
 - `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `secrets`, `setup`, `session`, `features`, `inbox`, `git`, `retro`, `memory`, `apps`).
 - `editor/`: VS Code. `chat.ts` the endpoint, `messages.ts` how it reads an editor request's messages, `picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `tools.ts` VS Code runs the tools.
-- `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`).
+- `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app (shared `GuestLimiter`, persisted gate/change slips across restarts, company-server user mapping), and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs, channels/threads via `@mention`, native streaming with fallback, commands through `/lux`, and shared company-server mode).
 - `tui/`: the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting).
 
 Elsewhere:

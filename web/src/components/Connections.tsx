@@ -68,7 +68,7 @@ const APPS: Record<
       </>,
     ],
     reach:
-      " Find the bot under Apps in Slack and message it in its Messages tab. Commands go through /lux.",
+      " Find the bot under Apps in Slack and message it in its Messages tab (commands go through /lux). In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.",
     token: { label: "Slack app-level and bot tokens", placeholder: "xapp-… xoxb-…" },
   },
 };
@@ -166,15 +166,17 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
         />{" "}
         Bot
       </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={s.reports}
-          disabled={!!busy}
-          onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
-        />{" "}
-        Reports
-      </label>
+      {s.users === undefined && (
+        <label>
+          <input
+            type="checkbox"
+            checked={s.reports}
+            disabled={!!busy}
+            onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
+          />{" "}
+          Reports
+        </label>
+      )}
       <h4>Waiting for you</h4>
       <ul className="card-list">
         {s.requests.length === 0 && <li className="none">Nobody is waiting.</li>}
@@ -202,30 +204,56 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
       <h4>Can talk</h4>
       <ul className="card-list">
         {s.allow.length === 0 && <li className="none">Nobody yet.</li>}
-        {s.allow.map((u) => (
-          <li key={u.id}>
-            <span>{u.name || u.id}</span>
-            <small>{u.id}</small>
-            {u.id === s.owner && (
-              <small className="owner">
-                Owner: its chat has the commands, the slips and the reports
-              </small>
-            )}
-            <div>
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => run(u.id === s.owner ? "owner none" : `owner ${u.id}`)}
-              >
-                {u.id === s.owner ? "Clear owner" : "Make owner"}
-              </button>
-              <button type="button" disabled={!!busy} onClick={() => run(`deny ${u.id}`)}>
-                Remove
-              </button>
-            </div>
-          </li>
-        ))}
+        {s.allow.map((u) => {
+          const mapped = s.users?.[u.id];
+          return (
+            <li key={u.id}>
+              <span>{u.name || u.id}</span>
+              <small>{u.id}</small>
+              {s.users !== undefined ? (
+                <small>{mapped ? `server user: ${mapped}` : "not mapped to a server user"}</small>
+              ) : (
+                u.id === s.owner && (
+                  <small className="owner">
+                    Owner: its chat has the commands, the slips and the reports
+                  </small>
+                )
+              )}
+              <div>
+                {s.users !== undefined ? (
+                  mapped && (
+                    <button type="button" disabled={!!busy} onClick={() => run(`map ${u.id} none`)}>
+                      Unmap
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => run(u.id === s.owner ? "owner none" : `owner ${u.id}`)}
+                  >
+                    {u.id === s.owner ? "Clear owner" : "Make owner"}
+                  </button>
+                )}
+                <button type="button" disabled={!!busy} onClick={() => run(`deny ${u.id}`)}>
+                  Remove
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
+      {s.users !== undefined && (
+        <FieldForm
+          fields={[
+            { label: "Slack member id", placeholder: "Member id (U…)" },
+            { label: "Server user", placeholder: "Server username" },
+          ]}
+          submit={label("map", "Map user")}
+          busy={!!busy}
+          send={([id, user]) => run(`map ${id.trim()} ${user.trim()}`, "map")}
+        />
+      )}
       <TabStatus error="" loading={false} reply={reply} />
       <button
         type="button"
@@ -242,9 +270,10 @@ function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
 
 /** The inbox's mailboxes and settings (never a secret or the Slack URL) and the `/inbox …` lines the chat takes, through POST /api/inbox. */
 function InboxCard(p: { fetchInbox: () => void }) {
-  const { data, error, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
+  const { data, error, gone, loading, load } = useResource<InboxStatus>("/api/inbox", 2000);
   const { busy, reply, run, label } = useRun("/api/inbox", load);
   const [locked, lock] = useLock();
+  if (gone) return null;
   const forget = (q: string) => `${q} Its mail and sign-in are forgotten.`;
   const has = (k: MailboxKind) => !!data?.mailboxes.some((m) => m.kind === k);
   const source = !data
@@ -524,8 +553,9 @@ function GitHostForm(p: {
 
 /** GitLab / GitHub hosting credentials (never returned by GET /api/git), polling controls, and detected remote. */
 function GitCard() {
-  const { data, error, loading, load } = useResource<GitStatus>("/api/git", 2000);
+  const { data, error, gone, loading, load } = useResource<GitStatus>("/api/git", 2000);
   const { busy, reply, run, label } = useRun("/api/git", load);
+  if (gone) return null;
   const connectedNames = data
     ? data.hosts.filter((h) => h.connected).map((h) => GIT_LABELS[h.provider].name)
     : [];
@@ -654,8 +684,9 @@ function when(r: SecretRow): string {
 
 /** Every key and token luxebots keeps (Settings › Connections): names and state only, a value goes in once through POST /api/secrets and is never shown again. The ones with a flow of their own say where to set them. */
 function SecretsCard() {
-  const { data, error, loading, load } = useResource<SecretsStatus>("/api/secrets", 2000);
+  const { data, error, gone, loading, load } = useResource<SecretsStatus>("/api/secrets", 2000);
   const { busy, reply, run, label } = useRun("/api/secrets", load);
+  if (gone) return null;
   return (
     <section className="card">
       <h3>Keys &amp; tokens</h3>

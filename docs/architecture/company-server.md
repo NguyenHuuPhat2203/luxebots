@@ -28,9 +28,10 @@ The personal install `luxebots` behaves as before.
    - Copilot's `<environment_info>` block (OS, shell; guessed from the form of the path when missing),
    - "the process's folder is an empty folder on the server",
    - "read `CLAUDE.md` before editing".
-5. **Admin commands** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/status`, `/settings`, `/agents` only for a user with `--admin`. The right to each Settings area follows from it (an area with a command in `ADMIN` answers 403 to anyone else), declared once.
-6. The approve button for a gate on the web keeps the feature at the tool of the VS Code chat that opened it (the server has no built-in tool to fall back to).
-7. The barriers of the personal install (2026-12-03) here: a project is always trusted (`Trust` has no file: the repo is on the user's machine, the server reads no `CLAUDE.md` or `checks.toml`), so `/trust` changes nothing; the `Host` rule applies only to the personal install, the company server sits behind a reverse proxy with its own name and every route needs a key; the home is still sealed (`sealHome`) when `serve` starts.
+5. **Admin commands** (`commands.ADMIN`): `/login`, `/code`, `/logout`, `/status`, `/settings`, `/agents`, `/gemini`, `/secret`, `/slack` only for a user with `--admin`. The right to each Settings area follows from it (an area with a command in `ADMIN` answers 403 to anyone else), declared once.
+6. **Shared Slack bot** (2026-12-04, `cli.ts`, `ui/routes/settings.ts`, `ui/chat_apps/slack_chat.ts`): `luxebots serve` runs one Slack bot configured by an admin in Settings › Connections (or `/slack`). The admin maps each Slack member ID to a server user with `/slack map <member id> <user>` (or `none` to unmap). Mapped users DM the bot to chat in their own active project with `NO_TOOLS` (no server disk access) and coordinate gate slips for their features; channel chats are refused on a company server, and non-admins get 403 on `/api/connections`.
+7. The approve button for a gate on the web keeps the feature at the tool of the VS Code chat that opened it (the server has no built-in tool to fall back to).
+8. The barriers of the personal install (2026-12-03) here: a project is always trusted (`Trust` has no file: the repo is on the user's machine, the server reads no `CLAUDE.md` or `checks.toml`), so `/trust` changes nothing; the `Host` rule applies only to the personal install, the company server sits behind a reverse proxy with its own name and every route needs a key; the home is still sealed (`sealHome`) when `serve` starts.
 
 The `last_request.json` probe is off in server mode.
 

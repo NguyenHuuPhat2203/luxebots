@@ -805,7 +805,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 
 <section id="chat-apps">
 <h2>Telegram, Discord, Slack</h2>
-<p>Chat from your phone with direct messages to your own bot. This part exists on the personal install only. Connect in Settings › <strong>Connections</strong>: one card per app, with instructions, a token box and a <strong>Connect</strong> button.</p>
+<p>Chat from your phone with direct messages (and channels on Discord and Slack) to your bot. Telegram and Discord exist on the personal install only; Slack also runs on a company server (configured by an admin, with each Slack member mapped to a server user via <code>/slack map &lt;member id&gt; &lt;user&gt;</code>). Connect in Settings › <strong>Connections</strong>: one card per app, with instructions, a token box and a <strong>Connect</strong> button.</p>
 <div class="cols">
   <div class="box">
     <h3>Telegram</h3>
@@ -827,6 +827,8 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
       <li>Go to Your Apps › Create New App › From a manifest, paste <code>docs/slack-app-manifest.json</code>, then install it into the workspace.</li>
       <li>Get the App-Level Token with the scope <code>connections:write</code> (<code>xapp-…</code>) and the Bot User OAuth Token (<code>xoxb-…</code>).</li>
       <li>Paste both into one box, separated by a space.</li>
+      <li>In a channel, <code>@mention</code> the bot to open a read-only guest thread (follow-ups need no mention). Use <code>/slack channel add &lt;channel id&gt;</code> (<code>remove</code> to close) to open a working channel where allowed users have code written while approvals stay in the web UI.</li>
+      <li>On a company server, the admin maps each Slack member to a server user with <code>/slack map &lt;member id&gt; &lt;user&gt;</code>; mapped users DM the bot to reach their own projects.</li>
     </ol>
   </div>
 </div>
