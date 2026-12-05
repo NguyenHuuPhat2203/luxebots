@@ -52,6 +52,8 @@ import {
   newTraceEvent,
 } from "../core/domain.ts";
 import { home, memoryDir } from "../core/home.ts";
+import { type McpConfig, RESERVED } from "../core/mcp.ts";
+import { gitGuard } from "../repo/git_guard.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { abortError, Event } from "../std/aio.ts";
 import {
@@ -81,7 +83,7 @@ function inputOf(raw: unknown): Json {
 /** How Claude Code names tools from our in-process MCP server. */
 export const MCP_PREFIX = "mcp__luxebots__";
 
-const SERVER = "luxebots";
+const SERVER = RESERVED;
 
 /** `name` without the prefix Claude Code gives our MCP server's tools. */
 function unprefixed(name: string): string {
@@ -167,6 +169,7 @@ interface ClaudeBrainOptions {
   disk?: boolean;
   ledger?: string | null;
   query?: QueryFn;
+  mcp?: McpConfig;
 }
 
 /**
@@ -210,6 +213,7 @@ export class ClaudeBrain extends Brain {
   private readonly denied: readonly string[];
   private readonly ledger: Ledger;
   private readonly query: QueryFn;
+  private readonly mcp: McpConfig | null;
 
   /**
    * `sandbox: false` while testing features on native Windows (Claude Code's
@@ -219,7 +223,8 @@ export class ClaudeBrain extends Brain {
    * `disk: false` (company server): no run, whatever it asks for, gets a tool that reads,
    * writes or runs on this machine; agents work through the tools an editor lends.
    * `ledger`: file keeping what each session has cost so far (null: this process only).
-   * `query`: the SDK's `query`; a test passes its own.
+   * `query`: the SDK's `query`; a test passes its own. `mcp`: the owner's MCP servers, handed
+   * to the runs that ask for them (`BrainRequest.mcp`); never on a company server.
    */
   constructor(init: ClaudeBrainOptions = {}) {
     super();
@@ -228,6 +233,7 @@ export class ClaudeBrain extends Brain {
     this.denied = init.disk === false ? DISK : [];
     this.ledger = new Ledger(init.ledger ?? null);
     this.query = init.query ?? sdkQuery;
+    this.mcp = init.disk === false ? null : (init.mcp ?? null);
   }
 
   /** The environment of the `claude` process: the host's, then ours (blanks kept). */
@@ -246,6 +252,9 @@ export class ClaudeBrain extends Brain {
   ): Options {
     const fns = new Set(request.functions.map((f) => f.name));
     const cc = request.claude_code;
+    // the owner's MCP servers of this run: their tools execute, as `isOwnerMcp` says
+    const owned = request.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.mcp) : {};
+    const servers = Object.keys(owned);
     // What the repo itself says (CLAUDE.md, `.claude/` settings, hooks, agents, skills) counts
     // only in a repo its human trusts.
     const own = cc && request.trusted;
@@ -279,6 +288,7 @@ export class ClaudeBrain extends Brain {
     const pre: HookCallbackMatcher[] = [
       { matcher: READS, hooks: [fenced] },
       { matcher: WRITES, hooks: [writes !== null ? chain(fenced, writes) : fenced] },
+      { matcher: COMMANDS, hooks: [strict(gitBefore)] },
     ];
     // Under `yolo` nothing is asked ahead of time, yet the handler hears of each call that
     // executes: it may have a reason of its own to ask (its chat has read the web).
@@ -299,6 +309,9 @@ export class ClaudeBrain extends Brain {
       pre.push({ matcher: SHELL, hooks: [heard], timeout: ASK_S });
     }
     if (heard !== null) pre.push({ matcher: SPAWNS, hooks: [heard], timeout: ASK_S });
+    if (heard !== null && servers.length > 0) {
+      pre.push({ matcher: `^mcp__(${servers.join("|")})__`, hooks: [heard], timeout: ASK_S });
+    }
     pre.push({ matcher: WEB, hooks: [strict(webBefore(request.web))], timeout: ASK_S });
     if (request.web !== null) {
       hooks.PostToolUse = [
@@ -330,10 +343,13 @@ export class ClaudeBrain extends Brain {
         ...request.functions
           .map((f) => `${MCP_PREFIX}${f.name}`)
           .filter((t) => !lentWriters.has(t)),
+        // asked ones reach `canUseTool`; without it nothing could allow them
+        ...(ask === null ? servers.map((n) => `mcp__${n}`) : []),
       ],
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
-      mcpServers:
-        request.functions.length > 0
+      mcpServers: {
+        ...owned,
+        ...(request.functions.length > 0
           ? {
               [SERVER]: sdkServer(
                 request.functions,
@@ -342,11 +358,17 @@ export class ClaudeBrain extends Brain {
                 request.can_use_tool,
               ),
             }
-          : {},
+          : {}),
+      },
+      // env and headers stay off the command line, where other accounts could read them
+      mcpServersDelivery: servers.length > 0 ? "initialize" : undefined,
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
       canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, lentWriters),
       maxTurns: request.max_calls + Math.floor(request.max_calls / 2), // hard stop: 1.5x the budget
-      hooks: request.tools.length > 0 || request.functions.length > 0 ? hooks : undefined,
+      hooks:
+        request.tools.length > 0 || request.functions.length > 0 || servers.length > 0
+          ? hooks
+          : undefined,
       includePartialMessages: trace !== undefined,
       maxBudgetUsd: spent + request.max_budget_usd,
       outputFormat:
@@ -880,6 +902,20 @@ function webAfter(watch: WebWatch): HookCallback {
 
 const SHELL = "Bash"; // Claude Code's own shell tool
 const SPAWNS = [...EXEC_TOOLS].filter((t) => t !== SHELL).join("|"); // what else executes (`tierOf`)
+const COMMANDS = "Bash|PowerShell|Monitor"; // Claude Code's tools that run a shell command line
+
+/**
+ * PreToolUse on every tool that runs a command line: a line that would write to the repo's git
+ * (`gitGuard`) is denied, whichever role or subagent runs it. The `disallowedTools` prefix rules
+ * stay as a second layer.
+ */
+const gitBefore: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const { command } = inputOf(input.tool_input);
+  if (typeof command !== "string") return {}; // a Monitor on a socket has none
+  const why = gitGuard(command, input.tool_name === "PowerShell" ? "powershell" : "bash");
+  return why === null ? {} : deny(why);
+};
 
 /**
  * Hooks around Claude Code's Bash: `start` (PreToolUse) opens the watch of the call, `done` (a

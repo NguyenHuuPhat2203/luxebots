@@ -83,6 +83,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "GitLab/GitHub MR/PR shipping and merge polling",
   ],
   [
+    "/mcp",
+    "[add <name> <command> [args...] | add <name> --url <url> [--sse] | on|off <name> | roles <name> <role,...|all> | reads <name> on|off | drop <name>]",
+    "your own MCP servers for the agents: Claude's roles that write get them, their tools wait for your OK as /settings approval says; headers and environment go in the web UI (Keys & tokens)",
+  ],
+  [
     "/routine",
     "[add <when> [model] <what> | cleanup <when> [model] | report <when> [model] [how to write it]" +
       " | news <when> [model] <topic> | memory <when> [model] | slack <id> <webhook url>|off" +
@@ -101,6 +106,11 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
   ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],
+  [
+    "/export",
+    "[md|html] [--raw]",
+    "this chat as a Markdown or HTML file, secrets and personal data taken out; --raw (the admin's) keeps them",
+  ],
   ["/search", "<text>", "every chat and feature of this project"],
   [
     "/memory",

@@ -15,6 +15,7 @@ import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
+import type { McpConfig } from "../core/mcp.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
@@ -41,10 +42,12 @@ import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
+import { exportCommands } from "./commands/export.ts";
 import { featureCommands } from "./commands/features.ts";
 import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
+import { mcpCommands } from "./commands/mcp.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
@@ -313,6 +316,8 @@ export interface Shared {
   readonly inbox: Inbox | null;
   /** a personal install's git hosting config; null on company server or terminal light app */
   readonly git: GitConfig | null;
+  /** a personal install's MCP servers for the agents; null on a company server */
+  readonly mcp: McpConfig | null;
   /** the home's credentials (`core/secrets.ts`) */
   readonly secrets: Secrets;
   /** the chat apps by name (none on a company server) */
@@ -382,9 +387,11 @@ function commandsOf(
       secretCommands(remote ? null : shared.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
+      exportCommands(),
       featureCommands(p, p.context, reset),
       inboxCommands(shared.inbox, apps),
       gitCommands(remote ? null : shared.git, p.orch),
+      mcpCommands(remote ? null : shared.mcp, p.roster),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),

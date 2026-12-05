@@ -8,6 +8,7 @@ import { authed, OwnHostOnly, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
+import { exportRoutes } from "./routes/export.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { memoryRoutes } from "./routes/memory.ts";
 import { sessionRoutes } from "./routes/session.ts";
@@ -99,6 +100,7 @@ export function createApp(
     ...authed(users, [
       ...featureRoutes(s),
       ...slipRoutes(s),
+      ...exportRoutes(s),
       ...chatRoutes(s),
       ...changeRoutes(s),
       ...settingsRoutes(s),

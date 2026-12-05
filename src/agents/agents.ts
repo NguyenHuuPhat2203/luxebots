@@ -45,6 +45,7 @@ import {
   EFFORTS,
   type Effort,
   FILE_WRITERS,
+  mayWrite,
   modelOf,
   newBrainRequest,
   newChangeset,
@@ -266,6 +267,8 @@ export abstract class Agent<T> {
   private readonly beforeStop: BrainRequest["before_stop"];
   private readonly approval: BrainRequest["approval"];
   private readonly canUseTool: BrainRequest["can_use_tool"];
+  /** who asks is a guest: a stranger, who gets none of the owner's MCP servers */
+  private readonly guest: boolean;
   /**
    * A run with no sign of work this long (no text, no tool call, no result), or running
    * this long in all, is stopped: a stuck tool or a dropped connection would otherwise
@@ -326,6 +329,7 @@ export abstract class Agent<T> {
     this.beforeStop = opts.beforeStop ?? null;
     this.approval = opts.approval ?? "yolo";
     this.canUseTool = opts.canUseTool ?? null;
+    this.guest = opts.seat === "guest";
     this.idleS = opts.idleS ?? 20 * 60;
     this.runS = opts.runS ?? 3 * 60 * 60;
   }
@@ -374,6 +378,13 @@ export abstract class Agent<T> {
       before_stop: this.beforeStop,
       approval: this.approval,
       can_use_tool: this.canUseTool,
+      mcp:
+        this.claudeCode && !this.guest
+          ? {
+              role: this.role ?? this.name,
+              read_only: !mayWrite(this.tools, this.functions),
+            }
+          : null,
     });
     const result = await this.watched(request, trace, signal);
     if (!this.stateless) this.sessions.set(task.channel, this.session, result.session_id);
