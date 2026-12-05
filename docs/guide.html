@@ -108,6 +108,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#screen">The screen</a>
   <a href="#working">Working with the developer</a>
   <a href="#running">While the agent works</a>
+  <a href="#branching">Going back, and asking on the side</a>
   <a href="#transcript">Reading the transcript</a>
   <a href="#review">Review: the gold slip</a>
   <a href="#checks">Declarations for the repo</a>
@@ -379,6 +380,20 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>The follow-up queue lives on the server, so every tab and every browser that has the same project open sees the same queue. Each time a turn of the chat ends well, the server sends exactly one card, and no page needs to be open.</li>
   <li>The queue <strong>pauses</strong> when a turn is stopped or fails, and after the server restarts (the cards stay, waiting for you). Click <strong>Send next</strong> to send on (the button says <strong>Resume</strong> if the agent is working). A normal message you type while the agent is idle also lets the queue run again.</li>
   <li>A steer card (<kbd>Enter</kbd>) shows only in the tab that sent it and is not saved.</li>
+</ul>
+</section>
+
+<section id="branching">
+<h2>Going back, and asking on the side</h2>
+<ul>
+  <li><strong>Fork from an earlier message.</strong> Hover over one of your messages in a web or terminal chat: <strong>Fork from here</strong> opens a new chat with the conversation as it was <em>before</em> that message (the chat's lines up to it, and the developer's session as it stood there) and the message in its composer; <strong>Edit &amp; resend</strong> lets you change the words and sends them in the new chat at once. The chat you forked from is left as it was, and the Chats pane lists the new one as <code>fork: …</code>.
+    <ul>
+      <li>The files are not rewound: a fork continues the conversation, not the work tree. When the chat you forked from has a change open, the fork says so once and does not take it over.</li>
+      <li>Only messages that began a developer turn can be forked (not one typed while the developer was working, not one sent before this existed, not one of a chat app's chat or of a guest), and only while the developer runs on Claude: the buttons are absent or the fork is refused with the reason.</li>
+      <li><code>/fork [n]</code> does the same from the keyboard (the terminal opens the new chat and puts the message in its line); <code>POST /api/chats/fork {channel, message}</code> is the API.</li>
+    </ul>
+  </li>
+  <li><strong><code>/btw &lt;question&gt;</code></strong> asks something on the side. It does not wait for the developer's turn and does not block it: a read-only run (Read, Grep and Glob only; no shell, no writes, no notes; few calls and little money) on a copy of the developer's session as it stands. The answer shows in the chat set apart, with its cost; the developer's session, its next turn and what is replayed to any model never hold the question or the answer. With no session of the developer's yet, the run reads the chat's recent lines instead. In a chat app's server thread a guest may use it too.</li>
 </ul>
 </section>
 
@@ -685,6 +700,8 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><code>/clear</code></td><td></td><td class="wrap">Forget the chat's history and context (the custom department sessions and the desk used in this chat too), keep the cost.</td></tr>
     <tr><td><code>/new</code></td><td></td><td class="wrap">A new session (those sessions too).</td></tr>
     <tr><td><code>/compact</code></td><td></td><td class="wrap">Shrink the context (those sessions too).</td></tr>
+    <tr><td><code>/fork</code></td><td class="wrap"><code>[&lt;n&gt;]</code></td><td class="wrap">Web and terminal chats: a new chat from your <em>n</em>-th message back (the last, by default), with the conversation as it was before that message. The files stay as they are.</td></tr>
+    <tr><td><code>/btw</code></td><td class="wrap"><code>&lt;question&gt;</code></td><td class="wrap">A side question about this chat, answered read-only on a copy of the developer's session. The developer never sees it, and it can be asked while the developer works.</td></tr>
     <tr><td><code>/steer</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Talk to the running turn at once, or open a new turn with this message (and let a paused follow-up queue run again).</td></tr>
     <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Let the waiting tool command run; if there is none, keep the change; if there is none of those either, approve the feature gate.</td></tr>
     <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Refuse the waiting tool command; if there is none, give the change back; if there is none of those either, send the feature gate back, with what needs fixing.</td></tr>
@@ -757,7 +774,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
     <tr><td><kbd>↑</kbd> · <kbd>↓</kbd></td><td class="wrap">The messages already sent.</td></tr>
   </tbody>
 </table>
-<p>The terminal's own commands: <code>/keys</code> (the key table), <code>/chats</code> (lists this folder's terminal chats; <code>/chats 2</code> opens the second one), <code>/model [name|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. The other <code>/</code> commands run as on the web. When a turn fails or is stopped, the follow-ups waiting in the queue are held; the idle status line says <code>2 queued, paused · /next sends</code> and <code>/next</code> lets them run again (like the Send next button on the web). Reopening an old chat also shows its queue.</p>
+<p>The terminal's own commands: <code>/keys</code> (the key table), <code>/chats</code> (lists this folder's terminal chats; <code>/chats 2</code> opens the second one), <code>/fork [n]</code> (a new chat from your n-th message back, that message in the line), <code>/model [name|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. The other <code>/</code> commands run as on the web. When a turn fails or is stopped, the follow-ups waiting in the queue are held; the idle status line says <code>2 queued, paused · /next sends</code> and <code>/next</code> lets them run again (like the Send next button on the web). Reopening an old chat also shows its queue.</p>
 <h3>Slips</h3>
 <ul>
   <li>The chat also receives the gate slips of the features it started itself, even when you reopen the chat with <code>--continue</code> or <code>/chats</code>, or when the feature started while the connection was down. Come back to the chat and you see the slip waiting for you.</li>

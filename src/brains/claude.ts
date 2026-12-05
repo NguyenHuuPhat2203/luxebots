@@ -324,6 +324,9 @@ export class ClaudeBrain extends Brain {
         : request.system_prompt,
       cwd: request.cwd,
       resume: request.session_id ?? undefined,
+      ...(copies(request)
+        ? { forkSession: true, resumeSessionAt: request.fork?.at ?? undefined }
+        : {}),
       tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
       allowedTools: [
         ...request.tools.filter((t) => ask === null || !needsApproval(request.approval, t)),
@@ -393,7 +396,8 @@ export class ClaudeBrain extends Brain {
   ): Promise<BrainResult> {
     const budget = new Budget(request.max_calls);
     const crew = new Crew(request.after_edits);
-    const start = this.ledger.get(request.session_id);
+    // a copy is a session of its own: Claude Code counts its cost from nothing (unlike a resumed one)
+    const start = copies(request) ? 0 : this.ledger.get(request.session_id);
     let spent = start;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -403,6 +407,7 @@ export class ClaudeBrain extends Brain {
     const reads: Reads = { sent: new Map(), frame: null, started: false };
     let result: BrainResult | null = null;
     let context = 0; // input tokens of the latest top-level model call = the context in use
+    let tail: string | null = null; // the main conversation's last message: where a copy of the session can be taken
     const hidden = new Set<string>(); // ids of the SDK's own StructuredOutput calls
     const calls = newRunTrace(); // what the trace remembers between this run's messages
     const stream = this.query({
@@ -432,6 +437,8 @@ export class ClaudeBrain extends Brain {
         }
         if (trace) traceMessage(message, trace, context, hidden, spent, calls);
         if (message.type === "assistant") {
+          if (message.parent_tool_use_id === null && message.error === undefined)
+            tail = message.uuid;
           // The model has read these follow-ups: tell their owner, once. A frame that carries the
           // list of consumed uuids (the first of a turn) says exactly which. One without it, from
           // the main agent, counts what was yielded while an earlier API message was being
@@ -459,7 +466,7 @@ export class ClaudeBrain extends Brain {
         }
         if (message.type === "result") {
           done.set();
-          result = toResult(message, start, context);
+          result = { ...toResult(message, start, context), tail };
           spent = message.total_cost_usd;
           this.ledger.set(message.session_id, spent);
         }
@@ -475,7 +482,16 @@ export class ClaudeBrain extends Brain {
   }
 }
 
-function toResult(message: SDKResultMessage, spent: number, context: number): BrainResult {
+/** The request resumes a copy of its session (`BrainRequest.fork`): it needs a session to copy. */
+function copies(request: BrainRequest): boolean {
+  return request.fork !== null && request.session_id !== null;
+}
+
+function toResult(
+  message: SDKResultMessage,
+  spent: number,
+  context: number,
+): Omit<BrainResult, "tail"> {
   const success = message.subtype === "success" ? message : null; // only it has a text and a structured output
   const text = success?.result ?? "";
   const errors = message.subtype === "success" ? "" : message.errors.join("; ");

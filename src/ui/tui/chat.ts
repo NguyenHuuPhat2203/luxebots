@@ -16,7 +16,7 @@ import { Screen, type Terminal, type TerminalInput } from "./screen.ts";
 import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
 
 /** The commands only the terminal has; everything else typed with a `/` goes to the server. */
-const OWN = ["/quit", "/chats", "/model", "/keys", "/next"];
+const OWN = ["/quit", "/chats", "/model", "/keys", "/next", "/fork"];
 
 /** How many lines of an earlier chat are shown again when it is opened. */
 const TAIL = 20;
@@ -33,6 +33,10 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Up, Down", "the messages sent before"],
   ["1-9, y, n", "a line of only that answers a waiting slip (Enter)"],
   ["/next", "run the queued follow-ups again, when a turn that failed or was stopped paused them"],
+  [
+    "/fork [n]",
+    "a new chat from your n-th message back, that message in its line to edit and send",
+  ],
 ];
 
 /** `3h ago`, from unix seconds. */
@@ -400,7 +404,7 @@ export class TuiChat {
 
   // ---- the terminal's own commands ---------------------------------------------------------
 
-  /** `/quit`, `/chats`, `/model`, `/keys`, `/next`: done here (true), or none of them (false). */
+  /** `/quit`, `/chats`, `/model`, `/keys`, `/next`, `/fork`: done here (true), or none of them (false). */
   private async own(text: string): Promise<boolean> {
     const [cmd, ...args] = text.trim().split(/\s+/);
     if (cmd === "/quit") this.exit?.(0);
@@ -410,8 +414,27 @@ export class TuiChat {
     } else if (cmd === "/chats") await this.chats(args[0]);
     else if (cmd === "/model") this.pick(args[0], args[1]);
     else if (cmd === "/next") await this.client.next(this.chat);
+    else if (cmd === "/fork") await this.fork(args[0]);
     else return false;
     return true;
+  }
+
+  /** `/fork [n]`: a new chat from your n-th message back (the last, by default), opened here with that message in the line. */
+  private async fork(arg: string | undefined): Promise<void> {
+    const back = arg === undefined ? 1 : Number(arg);
+    if (!Number.isInteger(back) || back < 1) {
+      this.screen.error("error: /fork [n]: n counts your messages back, from 1");
+      return;
+    }
+    const sent = (await this.client.log(this.chat)).filter((m) => m.type === "human");
+    const row = sent.at(-back)?.id;
+    if (row === undefined) {
+      this.screen.error(`error: there is no message ${back} back in this chat`);
+      return;
+    }
+    const forked = await this.client.fork(this.chat, row);
+    await this.open(forked.channel);
+    this.paste(forked.text);
   }
 
   private pick(name: string | undefined, effort: string | undefined): void {

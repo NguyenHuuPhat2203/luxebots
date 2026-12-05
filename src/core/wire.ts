@@ -380,8 +380,16 @@ export type ChannelMsg =
       chat: string | null;
       id?: number;
     }
-  /** `at` (unix s): a notification, listed by the bell */
-  | { type: "notify"; channel: string; text: string; at?: number; id?: number }
+  /**
+   * `at` (unix s): a notification, listed by the bell; `aside`: the answer to a `/btw` question, which the chat's
+   * developer never saw
+   */
+  | { type: "notify"; channel: string; text: string; at?: number; aside?: true; id?: number }
+  /**
+   * the first line of a chat forked from the chat `from` (`POST /api/chats/fork`): `title` is the original's, marked;
+   * the copy of `from`'s lines before the picked message follows
+   */
+  | { type: "fork"; channel: string; from: string; title: string; at?: number; id?: number }
   /** /clear or /delete: drop that channel's transcript */
   | { type: "reset"; channel: string; id?: number }
   /** the web UI switched repo: reload */
@@ -391,7 +399,8 @@ export type ChannelMsg =
   /**
    * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
    * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s;
-   * `seat`: who typed it when it was not the owner (a chat app's member or guest)
+   * `seat`: who typed it when it was not the owner (a chat app's member or guest); `fork`: its turn keeps the
+   * point a new chat can be forked from (`POST /api/chats/fork`): absent on a line of an older build and on a steer
    */
   | {
       type: "human";
@@ -402,6 +411,7 @@ export type ChannelMsg =
       images?: number;
       client?: string;
       seat?: "member" | "guest";
+      fork?: true;
       id?: number;
     }
   /**
@@ -615,6 +625,14 @@ export interface QueuedMsg {
 /** The answer of `POST /api/lobby/withdraw`: false when the developer's stream already has the steer. */
 export interface WithdrawBody {
   removed: boolean;
+}
+
+/**
+ * The answer of `POST /api/chats/fork`: the new chat's channel, and the picked message's words, for its composer.
+ */
+export interface ForkBody {
+  channel: string;
+  text: string;
 }
 
 /**

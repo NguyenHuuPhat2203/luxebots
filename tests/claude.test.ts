@@ -682,3 +682,60 @@ test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", as
   assert.equal((await can("Bash", { command: "ls" }, extra("t3")))?.behavior, "allow");
   assert.deepEqual(calls, ["after t1 over"]); // t3 ends with its result, not here
 });
+
+/** The SDK's stream of one run: `messages`, then a finished result. */
+function streaming(messages: object[], seen?: (options: Options) => void): QueryFn {
+  return (params) => {
+    seen?.(params.options);
+    return (async function* (): AsyncGenerator<SDKMessage> {
+      for (const m of messages) yield m as SDKMessage;
+      yield* finished(params);
+    })();
+  };
+}
+
+test("test_a_fork_request_resumes_a_copy_of_its_session_up_to_the_message_it_names", async () => {
+  const asked: Options[] = [];
+  const brain = new ClaudeBrain({ query: streaming([], (o) => asked.push(o)) });
+  await brain.run({ ...ask(), session_id: "s-old", fork: { at: "m-7" } });
+  await brain.run({ ...ask(), session_id: "s-old", fork: { at: null } });
+  await brain.run({ ...ask(), session_id: "s-old" });
+  assert.deepEqual(
+    asked.map((o) => [o.resume, o.forkSession, o.resumeSessionAt]),
+    [
+      ["s-old", true, "m-7"],
+      ["s-old", true, undefined],
+      ["s-old", undefined, undefined],
+    ],
+  );
+});
+
+test("test_a_fork_request_without_a_session_has_nothing_to_copy", async () => {
+  const asked: Options[] = [];
+  const brain = new ClaudeBrain({ query: streaming([], (o) => asked.push(o)) });
+  await brain.run({ ...ask(), fork: { at: "m-7" } });
+  assert.deepEqual(
+    [asked[0]?.resume, asked[0]?.forkSession, asked[0]?.resumeSessionAt],
+    [undefined, undefined, undefined],
+  );
+});
+
+test("test_a_run_ends_at_the_last_message_of_the_main_conversation", async () => {
+  const assistant = (uuid: string, parent: string | null, extra: object = {}) => ({
+    type: "assistant",
+    uuid,
+    parent_tool_use_id: parent,
+    session_id: "s1",
+    message: { id: `api-${uuid}`, content: [], usage: { input_tokens: 0 } },
+    ...extra,
+  });
+  const messages = [
+    assistant("a1", null),
+    assistant("sub", "call-1"), // a subagent's message is not the session's end
+    assistant("a2", null),
+    assistant("err", null, { error: "rate_limit" }), // a synthetic error message is no point to continue from
+  ];
+  const done = await new ClaudeBrain({ query: streaming(messages) }).run(ask());
+  assert.equal(done.tail, "a2");
+  assert.equal((await new ClaudeBrain({ query: streaming([]) }).run(ask())).tail, null);
+});

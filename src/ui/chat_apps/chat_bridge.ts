@@ -578,6 +578,11 @@ export abstract class ChatBridge<Id extends string | number> {
       await say(refused);
       return;
     }
+    // a side question reads and writes nothing, so every seat may ask one, the guest of a server thread too
+    if (/^\/btw(\s|$)/.test(text)) {
+      p.lobby.aside(chat, text.slice("/btw".length), { seat });
+      return;
+    }
     if (text.startsWith("/")) {
       if (m.seat) await say("commands go in a DM with the bot, from its owner");
       else await this.slash(p, chat, text, member);

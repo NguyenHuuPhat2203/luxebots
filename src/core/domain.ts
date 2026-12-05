@@ -228,6 +228,15 @@ export function needsApproval(mode: Approval, tool: string, tier = tierOf(tool))
 }
 
 /**
+ * A conversation to continue as a copy: the provider session `session` as it stood at its
+ * message `at` (null: all of it). The original is left as it was.
+ */
+export interface Copy {
+  readonly session: string;
+  readonly at: string | null;
+}
+
+/**
  * What an agent asks of a brain. Written for Claude Code's engine (`claude_code`, the hooks
  * around its tools); another provider honours what it can and names the rest to the model
  * (`codex.ts`). `tools` both restricts and auto-approves the tool set.
@@ -239,6 +248,12 @@ export interface BrainRequest {
   readonly model: string;
   readonly effort: Effort;
   readonly session_id: string | null;
+  /**
+   * Continue `session_id` as a copy (a new session id comes back, `session_id` is left as it was),
+   * up to its message `at` (null: all of it). Ignored when there is no `session_id`, and by an
+   * engine that cannot copy a session (only Claude Code can).
+   */
+  readonly fork: { readonly at: string | null } | null;
   readonly tools: readonly string[];
   readonly output_schema: Record<string, unknown> | null;
   /** model calls; past them the agent is told to wrap up, stopped at 1.5x */
@@ -358,6 +373,7 @@ export function newBrainRequest(
     model: DEFAULT_MODEL,
     effort: DEFAULT_EFFORT,
     session_id: null,
+    fork: null,
     tools: [],
     output_schema: null,
     max_calls: 30,
@@ -539,6 +555,8 @@ export interface BrainResult {
   readonly error: string | null;
   /** `{}` when the provider reported no token counts */
   readonly usage: Partial<Usage>;
+  /** the session's last message after this run, where a copy can be taken (`Copy.at`); null: the engine has none */
+  readonly tail: string | null;
 }
 
 /**
@@ -577,6 +595,7 @@ export function newBrainResult(
     is_error: false,
     error: null,
     usage: {},
+    tail: null,
     ...init,
   };
 }

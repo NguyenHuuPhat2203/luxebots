@@ -46,7 +46,7 @@ Diagrams: [runtime](../diagrams/runtime.html), [channels](../diagrams/channels.h
 | ↑ ↓ | the messages already sent |
 | Ctrl+L | redraw |
 
-The terminal's own commands (the rest of a `/…` line goes to the server as on the web): `/quit`, `/keys` (the key table), `/chats` (lists up to 15 terminal chats of this folder; `/chats <n>` opens one), `/model [name|auto] [effort]`, `/next` (sends `POST /api/queue/next`: a paused follow-up queue runs again, and the first card is sent at once if no turn is running; it is in `/keys`).
+The terminal's own commands (the rest of a `/…` line goes to the server as on the web): `/quit`, `/keys` (the key table), `/chats` (lists up to 15 terminal chats of this folder; `/chats <n>` opens one), `/fork [n]` (2026-12-05: reads the chat's log, forks from your n-th message back with `POST /api/chats/fork`, opens the new chat and puts the message in the input line; see "Fork a chat, and the side question" in [lobby-and-gates.md](lobby-and-gates.md)), `/model [name|auto] [effort]`, `/next` (sends `POST /api/queue/next`: a paused follow-up queue runs again, and the first card is sent at once if no turn is running; it is in `/keys`).
 
 ## Slips
 
