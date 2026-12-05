@@ -401,12 +401,32 @@ function watching(): { calls: string[]; watch: ShellWatch } {
   };
 }
 
+test("test_a_shell_call_that_writes_to_git_is_denied_with_the_reason_whatever_the_role_runs", async () => {
+  const hooks = await hooksOf({ tools: ["Bash", "PowerShell"] });
+  const shell = pre(hooks, "Bash|PowerShell|Monitor");
+  const refused = (tool: string, input: unknown) => run(shell, preTool(tool, input)).then(denial);
+  assert.equal(
+    await refused("Bash", { command: "cd x && git -C . reset --hard" }),
+    "git reset changes the repo's history or files outside your edits: luxebots leaves that to the human",
+  );
+  assert.match((await refused("PowerShell", { command: "& git push" })) ?? "", /^git push /);
+  assert.match(
+    (await refused("Monitor", { command: "bash -c 'git push -f'" })) ?? "",
+    /^git push /,
+  );
+  // the same call from a subagent is as refused
+  const sub = { ...preTool("Bash", { command: "git commit -m x" }), agent_id: "a1" } as HookInput;
+  assert.match(denial(await run(shell, sub)) ?? "", /^git commit /);
+  assert.deepEqual(await run(shell, preTool("Bash", { command: "git log --oneline | head" })), {});
+  assert.deepEqual(await run(shell, preTool("Monitor", { ws: { url: "ws://x" } })), {});
+});
+
 test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_result_failure_or_denial", async () => {
   const { calls, watch } = watching();
   const hooks = await hooksOf({ before_write: () => null, watch_shell: watch });
   assert.deepEqual(
     hooks.PreToolUse?.map((m) => m.matcher),
-    [READS, WRITES, "Bash", WEB], // where files may be is settled before anything else
+    [READS, WRITES, "Bash|PowerShell|Monitor", "Bash", WEB], // files first, then commands
   );
   const start = pre(hooks, "Bash");
   await run(start, preTool("Bash", { command: "ls" }, "u1"));

@@ -964,6 +964,13 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
     </ul>
   </li>
 </ul>
+<h3>What an agent's shell may do with git</h3>
+<ul>
+  <li>An agent never commits, pushes or rewrites history: luxebots commits and pushes a feature itself after you approve the done gate. Every command an agent sends to a shell is read before it runs, whatever hides the git call in it (<code>git -C . reset --hard</code>, <code>cd x &amp;&amp; git push</code>, <code>bash -c "git push"</code>, <code>env GIT_DIR=. git reset</code>, a full path to <code>git.exe</code>, <code>$(git push)</code>, PowerShell's <code>&amp; git push</code>), and the agent reads a one-line refusal instead.</li>
+  <li>Allowed: reading git (<code>status</code>, <code>diff</code>, <code>log</code>, <code>show</code>, <code>blame</code>, <code>grep</code>, <code>ls-files</code>, <code>rev-parse</code>, …), listing branches, tags, remotes and worktrees, <code>fetch</code>, <code>add</code>, <code>stash list</code>, <code>config --get</code>.</li>
+  <li>Refused: <code>push</code>, <code>commit</code>, <code>reset</code>, <code>checkout</code>, <code>switch</code>, <code>restore</code>, <code>stash</code>, <code>rebase</code>, <code>merge</code>, <code>pull</code>, <code>clean</code>, <code>cherry-pick</code>, <code>revert</code>, <code>am</code>, <code>rm</code>, <code>mv</code>, <code>gc</code>, <code>update-ref</code>, <code>filter-branch</code>, creating, deleting or renaming a branch or tag, <code>worktree add|remove</code>, <code>remote add|set-url|remove</code>, <code>config</code> that writes, <code>submodule update</code>, <code>apply --index</code>, any git command not on the allowed list, and a <code>-c</code> setting that makes git run a program (<code>alias.*</code>, <code>core.hooksPath</code>, <code>core.sshCommand</code>, …). A command it cannot read that mentions git is refused too.</li>
+  <li>There is no setting for it. A program the agent writes and runs itself (a script that calls git) is not seen; that is yours to review in the change slip.</li>
+</ul>
 <h3>Queue and notifications</h3>
 <ul>
   <li>The follow-up queue lives on the server. Queue cards that were in the browser from before this version are dropped once, and not sent. After the server restarts, the queue waits for you to click <strong>Send next</strong>. A steer card shows only in the tab that sent it.</li>

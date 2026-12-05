@@ -19,6 +19,7 @@ const LAYERS: Set<string>[] = [
   new Set([
     "repo/repo",
     "repo/undo",
+    "repo/git_guard",
     "integrations/slack",
     "integrations/telegram",
     "integrations/discord",
