@@ -1,7 +1,7 @@
 /**
  * What `/settings` keeps, edited from the chat box: per-role model/effort overrides, how long
- * agents' conversations stay cached, whether the gated flow is on, and which tool calls ask a
- * human first.
+ * agents' conversations stay cached, whether the gated flow is on, which tool calls ask a
+ * human first, and whether a watchdog reviews the chat developer's turns (and on which model).
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readJson } from "../std/compat.ts";
 import {
+  ALIASES,
   type Approval,
   asApproval,
   asEffort,
@@ -17,6 +18,9 @@ import {
   modelOf,
   type Ttl,
 } from "./domain.ts";
+
+/** The model the watchdog runs on unless `/settings watchdog on <model>` names another. */
+export const WATCHDOG_MODEL = ALIASES.haiku;
 
 /** What an approval mode means, as `/settings` says it. */
 export const APPROVAL_NOTE: Record<Approval, string> = {
@@ -30,13 +34,14 @@ interface RoleModel {
   readonly effort: Effort | null;
 }
 
-/** settings.json: the roles' overrides under a key of their own, beside the three switches. */
+/** settings.json: the roles' overrides under a key of their own, beside the switches. */
 interface Data {
   /** a role's or a subagent's name -> its override */
   roles: Record<string, { model: string | null; effort: string | null }>;
   cache?: { ttl: string };
   flows?: { on: boolean };
   approval?: { mode: string };
+  watchdog?: { model: string };
 }
 
 const SWITCHES = ["cache", "flows", "approval"];
@@ -68,6 +73,10 @@ function read(held: Record<string, unknown>): Data {
   if (isObject(flows) && (flows.on === true || flows.on === "true")) data.flows = { on: true };
   if (isObject(approval) && typeof approval.mode === "string") {
     data.approval = { mode: approval.mode === "write" ? "exec" : approval.mode };
+  }
+  const { watchdog } = held;
+  if (isObject(watchdog) && typeof watchdog.model === "string") {
+    data.watchdog = { model: watchdog.model };
   }
   return data;
 }
@@ -133,6 +142,19 @@ export class Settings {
     this.save(data);
   }
 
+  /** The model the watchdog reviews the chat developer's turns on; null: it is off (the default). */
+  watchdog(): string | null {
+    return this.load().watchdog?.model ?? null;
+  }
+
+  /** `model` (an alias or a model's name) turns the watchdog on, null off. */
+  setWatchdog(model: string | null): void {
+    const data = this.load();
+    if (model === null) delete data.watchdog;
+    else data.watchdog = { model: modelOf(model) ?? model };
+    this.save(data);
+  }
+
   describe(): string {
     const data = this.load();
     const lines = Object.entries(data.roles).map(
@@ -143,6 +165,9 @@ export class Settings {
     const tail = [
       ...(mode === "yolo" ? [] : [`approval: ${mode}: ${APPROVAL_NOTE[mode]}`]),
       `flows: feature flow ${this.flowsOn() ? "on" : "off"}`,
+      ...(data.watchdog
+        ? [`watchdog: reviews the developer's turns on ${data.watchdog.model}`]
+        : []),
     ];
     if (lines.length === 0) {
       return ["no overrides: every role uses the model picked in the composer", ...tail].join("\n");

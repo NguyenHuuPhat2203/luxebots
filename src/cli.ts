@@ -29,6 +29,7 @@ import { CodexBrain, openaiRoute } from "./brains/codex.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
+import { McpConfig } from "./core/mcp.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
 import { Users } from "./core/users.ts";
@@ -75,6 +76,8 @@ export interface Personal {
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
   /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
   readonly git: GitConfig | null;
+  /** the owner's MCP servers for the agents (`<home>/mcp.json`); null: none here (tests) */
+  readonly mcp: McpConfig | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
@@ -120,11 +123,13 @@ export function compose(
   const inbox =
     personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text)) ?? null;
   const git = personal?.git ?? null;
+  const mcp = personal?.mcp ?? null;
   const apps = new Map((personal?.bots?.(hub) ?? []).map((b) => [b.name, b] as const));
   const shared: Shared = {
     auth,
     inbox,
     git,
+    mcp,
     secrets,
     apps,
     nothing,
@@ -137,7 +142,7 @@ export function compose(
   );
   if (personal) projects.for("", ""); // the default project exists from the start
   const app = createApp(
-    { projects, auth, inbox, git, secrets, apps, nothing },
+    { projects, auth, inbox, git, mcp, secrets, apps, nothing },
     editor,
     users,
     period,
@@ -174,7 +179,8 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
     const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
     return { auth, brain, users, personal: null, editorTools, secrets };
   }
-  const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger }), [
+  const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
+  const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger, mcp }), [
     openaiRoute(new CodexBrain(undefined, secrets)),
     googleRoute(new AntigravityBrain(root, secrets)),
   ]);
@@ -184,7 +190,7 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
       auth,
       brain,
       users: null,
-      personal: { repo: chatRepo, inbox: null, bots: null, git: null },
+      personal: { repo: chatRepo, inbox: null, bots: null, git: null, mcp },
       editorTools,
       secrets,
     };
@@ -202,6 +208,7 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
     inbox: (note: (text: string) => void) => new Inbox(root, brain, note, { secrets }),
     bots,
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
+    mcp,
   };
   return { auth, brain, users: null, personal, editorTools, secrets };
 }

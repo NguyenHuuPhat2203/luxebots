@@ -54,6 +54,7 @@ class Asker extends FakeBrain {
 const BASH: Call = ["Bash", { command: "npm test" }];
 const EDIT: Call = ["Edit", { file_path: "a.txt" }];
 const READ: Call = ["Read", { file_path: "a.txt" }];
+const MCP: Call = ["mcp__wiki__search", { q: "login" }];
 const AGENT: Call = ["Agent", { description: "review it", subagent_type: "review" }];
 
 /** A personal app over an `Asker`, the approval mode set to `mode`. */
@@ -263,4 +264,39 @@ test("test_settings_approval_sets_the_mode_and_the_models_tab_carries_it", async
   assert.match(await typed(project, "/settings approval yolo"), /^approval: yolo: /);
   assert.equal(project.settings.approval(), "yolo");
   assert.doesNotMatch(project.settings.describe(), /approval/);
+});
+
+test("test_an_exec_chat_asks_before_an_owners_mcp_tool_runs_and_a_grant_is_per_tool", async () => {
+  const { project, brain, turn } = env("exec");
+  let done = await turn([READ, MCP]);
+  assert.deepEqual(waiting(project), ["mcp__wiki__search q: login"]);
+  const [ask] = project.lobby.slips();
+  assert.equal(ask?.data && (ask.data as ToolData).tier, "exec");
+  const key = tools(project)[0]?.key ?? "";
+  assert.deepEqual(await answer(project, CHAT, key, { approved: true, scope: "chat" }), {
+    note: "approved mcp__wiki__search for this chat",
+  });
+  await done.promise;
+  assert.deepEqual(brain.told, [null, null]);
+
+  done = await turn([MCP, ["mcp__wiki__fetch", {}]]); // the grant is for that tool only
+  assert.deepEqual(
+    tools(project).map((t) => t.tool),
+    ["mcp__wiki__fetch"],
+  );
+  await answer(project, CHAT, tools(project)[0]?.key ?? "", { approved: false });
+  await done.promise;
+});
+
+test("test_the_harnesss_own_tools_are_not_asked_about_in_exec", async () => {
+  const { brain, turn } = env("exec");
+  await (await turn([["mcp__luxebots__recall", {}]])).promise;
+  assert.deepEqual(brain.told, [null]);
+});
+
+test("test_yolo_lets_an_owners_mcp_tool_run_unasked", async () => {
+  const { project, brain, turn } = env();
+  await (await turn([MCP])).promise;
+  assert.deepEqual(brain.told, [null]);
+  assert.deepEqual(waiting(project), []);
 });

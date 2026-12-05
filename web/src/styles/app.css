@@ -208,6 +208,14 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .chat-pick select option { font-weight: 400; background: var(--raised); }
 .chat-pick .icon { position: absolute; right: var(--s-2); pointer-events: none; color: var(--muted); }
 .chat-head .pop-panel { left: auto; right: var(--s-2); width: 220px; }
+/* the Export item of that menu: format, the opt-in to keep secrets (warned), the download link */
+.pop-list .export { display: grid; gap: var(--s-2); padding: var(--s-2) var(--s-3); font: var(--t-label)/1.4 var(--sans); }
+.pop-list .export label { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.pop-list .export .check { justify-content: flex-start; }
+.pop-list .export small { white-space: normal; }
+.pop-list .export .export-warn { margin: 0; color: var(--warning); }
+.pop-list .export a { display: block; padding: 4px var(--s-2); text-align: center; border: 1px solid var(--border2); border-radius: var(--r-sm); color: var(--fg); text-decoration: none; }
+.pop-list .export a:hover, .pop-list .export a:focus-visible { background: var(--pill-bg); }
 
 /* the Panes menu of the top bar: boxes to tick, then Reset layout */
 .panes-menu { position: relative; }

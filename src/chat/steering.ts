@@ -24,6 +24,8 @@ export interface Unread {
 /** What one developer run of a chat hears. */
 export class Heard {
   private readonly queue = new Queue<Steer>();
+  /** ids of the harness's own notes in the queue: not the human's, so never `pending`, never carried on */
+  private readonly notes = new Set<string>();
   private readonly pending: Map<string, Steer>;
   private readonly chat: string;
   private readonly carried: readonly Steer[];
@@ -48,6 +50,13 @@ export class Heard {
     this.queue.put(f);
   }
 
+  /** A note of the harness (the watchdog's) for the stream, not the human's words: no Stop gives it back and no next turn carries it. */
+  note(text: string): void {
+    const f = { id: randomUUID(), text, images: [] };
+    this.notes.add(f.id);
+    this.queue.put(f);
+  }
+
   /** Take back message `id` if the stream has not taken it yet; false: too late, or no such message. */
   withdraw(id: string): boolean {
     if (this.queue.remove((f) => f.id === id) === undefined) return false;
@@ -63,10 +72,13 @@ export class Heard {
     return back;
   }
 
-  /** What the stream left in the queue once the run is over. */
+  /** What the stream left in the queue once the run is over, but the harness's own notes: they were for this run only. */
   async drain(): Promise<Steer[]> {
     const left: Steer[] = [];
-    for (let n = this.queue.size; n > 0; n--) left.push(await this.queue.get());
+    for (let n = this.queue.size; n > 0; n--) {
+      const f = await this.queue.get();
+      if (!this.notes.has(f.id)) left.push(f);
+    }
     return left;
   }
 
@@ -142,6 +154,14 @@ export class Steering {
     const s = this.listening.get(chat);
     if (s === undefined) return false;
     s.put({ id: opts.id ?? randomUUID(), text, images: opts.images ?? [] });
+    return true;
+  }
+
+  /** `text` as a note of the harness to the chat's developer if it is at work (see `Heard.note`); false: nobody is listening. */
+  note(chat: string, text: string): boolean {
+    const s = this.listening.get(chat);
+    if (s === undefined) return false;
+    s.note(text);
     return true;
   }
 
