@@ -4,13 +4,17 @@
  * Humans answer through the adapter by emitting APPROVED/REJECTED events.
  */
 
-import type { SlipKind } from "../core/wire.ts";
+import type { SlipKind, WatchSeverity } from "../core/wire.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import type { Json } from "../std/compat.ts";
 import type { Gate } from "./state.ts";
 
 /** A slip that is not a feature's gate (`change`, `tool`). */
 export type ChatSlipKind = Exclude<SlipKind, "gate">;
+
+/** A watchdog's note as a line of the chat. */
+export const watchdogLine = (severity: WatchSeverity, note: string): string =>
+  `watchdog (${severity}): ${note}`;
 
 /**
  * The humans of a project, as the harness reaches them: it asks, notifies, puts a slip up and
@@ -31,6 +35,14 @@ export abstract class Humans {
   abstract notify(channel: string, text: string): Promise<void>;
 
   /**
+   * Say `text` in `chat` as the answer to a side question (`/btw`): the chat's developer never saw it,
+   * so a surface may set it apart. Said as a note by default.
+   */
+  async aside(chat: string, text: string): Promise<void> {
+    await this.notify(chat, text);
+  }
+
+  /**
    * A slip that is not a feature's gate waits for a human in `chat`: `key` names it in the chat
    * (`change:<id>`, `tool:<call>`); the answer arrives through the answer funnel. Nothing by
    * default.
@@ -45,6 +57,11 @@ export abstract class Humans {
 
   /** The developer read the message `id` typed in `chat` while it worked (`BrainRequest.on_delivered`); nothing by default. */
   delivered(_chat: string, _id: string): void {}
+
+  /** The watchdog's `note` on the running turn of `chat`; by default a line in the chat. A `blocker` is raised as an alert where there is one. */
+  watchdog(chat: string, severity: WatchSeverity, note: string): void {
+    void this.notify(chat, watchdogLine(severity, note));
+  }
 }
 
 export class FakeHumans extends Humans {
@@ -56,6 +73,8 @@ export class FakeHumans extends Humans {
   readonly settled: [string, string, boolean | null][] = [];
   /** `[chat, id]` of each message typed meanwhile that the developer has read */
   readonly read: [string, string][] = [];
+  /** `[chat, severity, note]` of each note the watchdog put to the human */
+  readonly watchdogs: [string, WatchSeverity, string][] = [];
 
   override async ask(
     feature_id: string,
@@ -83,5 +102,9 @@ export class FakeHumans extends Humans {
 
   override delivered(chat: string, id: string): void {
     this.read.push([chat, id]);
+  }
+
+  override watchdog(chat: string, severity: WatchSeverity, note: string): void {
+    this.watchdogs.push([chat, severity, note]);
   }
 }

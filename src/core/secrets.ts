@@ -72,12 +72,23 @@ const anthropic: SecretCheck = async (value, fetchFn) => {
   );
 };
 
-const gemini: SecretCheck = async (value, fetchFn) => {
+const google: SecretCheck = async (value, fetchFn) => {
   oneLine(value);
   await call(
     "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
     { "x-goog-api-key": value },
     "Google",
+    fetchFn,
+  );
+};
+
+const openai: SecretCheck = async (value, fetchFn) => {
+  oneLine(value);
+  if (!value.startsWith("sk-")) throw new SecretError("not an OpenAI API key (expected sk-…)");
+  await call(
+    "https://api.openai.com/v1/models",
+    { authorization: `Bearer ${value}` },
+    "OpenAI",
     fetchFn,
   );
 };
@@ -130,11 +141,22 @@ const plain: SecretCheck = async (value) => oneLine(value);
 export const KNOWN: Readonly<Record<string, KnownSecret>> = {
   "anthropic.api_key": {
     label: "Anthropic API key",
-    where: "/login api <key>",
+    where: "/login anthropic api-key <key>",
     check: anthropic,
     remote: true,
   },
-  "gemini.api_key": { label: "Gemini API key", where: null, check: gemini, remote: true },
+  "openai.api_key": {
+    label: "OpenAI API key",
+    where: "/login openai api-key <key>",
+    check: openai,
+    remote: true,
+  },
+  "google.api_key": {
+    label: "Google API key (Gemini)",
+    where: "/login google api-key <key>",
+    check: google,
+    remote: true,
+  },
   "github.token": { label: "GitHub token", where: "/git github <token> [url]", check: plain },
   "gitlab.token": { label: "GitLab token", where: "/git gitlab <token> [url]", check: plain },
   "telegram.token": { label: "Telegram bot token", where: "/telegram token <token>", check: plain },
@@ -149,8 +171,8 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
     where: "/slack token <xapp-…> <xoxb-…>",
     check: prefixed("xapp-", "a Slack app-level token"),
   },
-  "google.client_secret": {
-    label: "Google client secret (Gmail)",
+  "gmail.client_secret": {
+    label: "Gmail client secret",
     where: "/inbox gmail <client-id> <client-secret>",
     check: plain,
   },
@@ -167,6 +189,18 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
   "inbox.mcp_env": {
     label: "Environment of the inbox's MCP server",
     where: null,
+    check: stringMap,
+  },
+  "mcp.headers": {
+    label: "Headers of an MCP server",
+    where: null,
+    scoped: true,
+    check: stringMap,
+  },
+  "mcp.env": {
+    label: "Environment of an MCP server",
+    where: null,
+    scoped: true,
     check: stringMap,
   },
   "outlook.oauth": {
@@ -420,6 +454,26 @@ export class Secrets {
   needsReset(name: string): boolean {
     this.sync();
     return this.data.unreadable.has(name);
+  }
+
+  /**
+   * Moves the value kept as `from` (a name of an older luxebots) to `to`, with its dates; a
+   * value already kept as `to` wins and `from` is dropped. Whether `from` was kept.
+   */
+  rename(from: string, to: string): boolean {
+    this.known(to);
+    this.sync();
+    const e = this.data.secrets.get(from);
+    const unreadable = this.data.unreadable.get(from);
+    if (e === undefined && unreadable === undefined) return false;
+    if (e !== undefined && !this.data.secrets.has(to)) this.data.secrets.set(to, e);
+    if (unreadable !== undefined && !this.data.secrets.has(to))
+      this.data.unreadable.set(to, unreadable);
+    this.data.secrets.delete(from);
+    this.data.unreadable.delete(from);
+    this.write();
+    this.announce();
+    return true;
   }
 
   /** The names that are kept for a known `base` with a scope: `routines.slack_webhook` -> its scopes. */

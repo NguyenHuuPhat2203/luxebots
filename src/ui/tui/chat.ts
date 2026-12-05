@@ -4,19 +4,21 @@
  * the commands the terminal has of its own. It only speaks HTTP, through `Client`.
  */
 import { randomBytes, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { asEffort, EFFORTS } from "../../core/domain.ts";
 import type { ChannelMsg, Chat, SlipMsg } from "../../core/wire.ts";
 import { errorText } from "../../std/compat.ts";
 import { COMMANDS } from "../commands/table.ts";
+import { asFormat, FORMATS } from "../export.ts";
 import { answerOf, Lines, labelOf, slipText, type Verb, verbs } from "../lines.ts";
 import { ApiError, type Client, type Stream } from "./client.ts";
 import { Screen, type Terminal, type TerminalInput } from "./screen.ts";
 import { frame, human, type Look, MARK, Md, paint } from "./style.ts";
 
 /** The commands only the terminal has; everything else typed with a `/` goes to the server. */
-const OWN = ["/quit", "/chats", "/model", "/keys", "/next"];
+const OWN = ["/quit", "/chats", "/model", "/keys", "/next", "/fork", "/export"];
 
 /** How many lines of an earlier chat are shown again when it is opened. */
 const TAIL = 20;
@@ -33,6 +35,10 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Up, Down", "the messages sent before"],
   ["1-9, y, n", "a line of only that answers a waiting slip (Enter)"],
   ["/next", "run the queued follow-ups again, when a turn that failed or was stopped paused them"],
+  [
+    "/fork [n]",
+    "a new chat from your n-th message back, that message in its line to edit and send",
+  ],
 ];
 
 /** `3h ago`, from unix seconds. */
@@ -400,7 +406,7 @@ export class TuiChat {
 
   // ---- the terminal's own commands ---------------------------------------------------------
 
-  /** `/quit`, `/chats`, `/model`, `/keys`, `/next`: done here (true), or none of them (false). */
+  /** `/quit`, `/chats`, `/model`, `/keys`, `/next`, `/fork`: done here (true), or none of them (false). */
   private async own(text: string): Promise<boolean> {
     const [cmd, ...args] = text.trim().split(/\s+/);
     if (cmd === "/quit") this.exit?.(0);
@@ -410,8 +416,57 @@ export class TuiChat {
     } else if (cmd === "/chats") await this.chats(args[0]);
     else if (cmd === "/model") this.pick(args[0], args[1]);
     else if (cmd === "/next") await this.client.next(this.chat);
+    else if (cmd === "/fork") await this.fork(args[0]);
+    else if (cmd === "/export") await this.saved(args);
     else return false;
     return true;
+  }
+
+  /** `/fork [n]`: a new chat from your n-th message back (the last, by default), opened here with that message in the line. */
+  private async fork(arg: string | undefined): Promise<void> {
+    const back = arg === undefined ? 1 : Number(arg);
+    if (!Number.isInteger(back) || back < 1) {
+      this.screen.error("error: /fork [n]: n counts your messages back, from 1");
+      return;
+    }
+    const sent = (await this.client.log(this.chat)).filter((m) => m.type === "human");
+    const row = sent.at(-back)?.id;
+    if (row === undefined) {
+      this.screen.error(`error: there is no message ${back} back in this chat`);
+      return;
+    }
+    const forked = await this.client.fork(this.chat, row);
+    await this.open(forked.channel);
+    this.paste(forked.text);
+  }
+
+  /**
+   * `/export [md|html] [--raw]`: the server makes the file, and it is saved in the folder the
+   * chat works in (the web UI downloads it instead). The exit code of print mode: 0 saved, 1 not.
+   */
+  protected async saved(args: string[]): Promise<number> {
+    let format = "md";
+    let raw = false;
+    for (const arg of args) {
+      if (arg === "--raw") raw = true;
+      else if (asFormat(arg) !== null) format = arg;
+      else {
+        this.screen.error(`error: usage: /export [${FORMATS.join("|")}] [--raw]`);
+        return 1;
+      }
+    }
+    try {
+      const file = await this.client.export(this.chat, format, raw);
+      const where = path.join(this.client.repo, file.name);
+      writeFileSync(where, file.body, "utf-8");
+      this.note(
+        `saved ${where}${raw ? " (not redacted: keep it to yourself)" : " (redacted: read it before you share it)"}`,
+      );
+      return 0;
+    } catch (e) {
+      this.fail(e);
+      return 1;
+    }
   }
 
   private pick(name: string | undefined, effort: string | undefined): void {
@@ -711,6 +766,8 @@ export class PrintChat extends TuiChat {
    * call's slip also stops the turn that waits for it).
    */
   async once(text: string): Promise<number> {
+    const [cmd, ...args] = text.trim().split(/\s+/);
+    if (cmd === "/export") return await this.saved(args); // a file, not a turn: no stream to wait on
     const end = Promise.withResolvers<number>();
     this.over = end.resolve;
     this.turned = !text.startsWith("/"); // a message makes a turn; a command may, and says so

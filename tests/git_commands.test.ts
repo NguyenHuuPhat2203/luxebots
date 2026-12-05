@@ -41,8 +41,8 @@ test("test_secretRefusal_refuses_every_token_prefix_of_the_shared_list_outside_t
     "Google API keys go in the web UI (Settings)",
   );
   assert.equal(
-    secretRefusal("/gemini key abc", "app"),
-    "Google API keys go in the web UI (Settings)",
+    secretRefusal("/login google api-key abc", "app"),
+    "/login, /code and keys go in the web UI",
   );
 });
 

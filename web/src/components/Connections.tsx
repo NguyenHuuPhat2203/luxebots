@@ -1,5 +1,8 @@
 import { type ReactNode, useEffect, useState } from "react";
 import FieldForm from "./FieldForm.tsx";
+import McpCard from "./McpCard.tsx";
+import { post } from "../api.ts";
+import { HOSTS, shipsThrough, tokenPage } from "../git.ts";
 import { ago, TabStatus, useLock, useResource, useRun } from "../shared.tsx";
 import { MAILBOX_NAMES as NAMES } from "../types.ts";
 import type {
@@ -7,6 +10,7 @@ import type {
   Connections as Conns,
   GitHostStatus,
   GitProvider,
+  GitRemoteView,
   GitStatus,
   InboxStatus,
   MailboxKind,
@@ -104,6 +108,7 @@ export default function Connections(p: {
       ))}
       <InboxCard fetchInbox={p.fetchInbox} />
       <GitCard />
+      <McpCard />
       <SecretsCard />
     </div>
   );
@@ -432,7 +437,7 @@ function InboxCard(p: { fetchInbox: () => void }) {
           <FieldForm
             fields={[
               { label: "Google client id", placeholder: "Google client id" },
-              { label: "Google client secret", placeholder: "Client secret", type: "password" },
+              { label: "Gmail client secret", placeholder: "Client secret", type: "password" },
             ]}
             submit={label("gmail", has("gmail") ? "Replace Gmail" : "Add Gmail")}
             busy={!!busy}
@@ -498,178 +503,280 @@ function InboxCard(p: { fetchInbox: () => void }) {
   );
 }
 
-/** `primary`: the host whose Connect button is the card's main action. */
-const GIT_LABELS: Record<GitProvider, { name: string; tokenHint: string; primary: boolean }> = {
-  gitlab: { name: "GitLab", tokenHint: "Personal access token (api scope)", primary: true },
-  github: { name: "GitHub", tokenHint: "Personal access token (repo scope)", primary: false },
-};
-
-function GitHostForm(p: {
+/** Connect a host, or give it a new token: the page that makes one with what luxebots needs filled in, then the token
+ *  field. The token goes only into the `/git <host>` line of POST /api/git; it stays in the field when the host refused
+ *  it, and `done` runs once the host took it. `cancel` null: the panel is the card's main step and stays. */
+function GitConnect(p: {
   host: GitHostStatus;
+  remote: GitRemoteView | null;
   busy: boolean;
-  submit: ReactNode;
-  send: (token: string, url: string) => Promise<boolean>;
+  done: () => void;
+  cancel: (() => void) | null;
 }) {
-  const info = GIT_LABELS[p.host.provider];
+  const { name, server } = HOSTS[p.host.provider];
   const [token, setToken] = useState("");
   const [url, setUrl] = useState("");
+  const [sending, setSending] = useState(false);
+  const [refused, setRefused] = useState("");
+  const typed = url.trim().replace(/\/+$/, "");
+  const base = /^https:\/\/[^/\s]+/i.test(typed) ? typed : p.host.url;
+  const mine =
+    p.remote?.provider === p.host.provider && p.remote.base_url === base ? p.remote : null;
+  const owner = mine ? mine.project_path.split("/")[0] : "";
   const go = async () => {
     const t = token.trim();
-    if (!t) return;
-    if (await p.send(t, url.trim())) {
+    if (!t || sending) return;
+    setSending(true);
+    const r = await post<{ reply: string }>("/api/git", {
+      command: `/git ${p.host.provider} ${t}${typed ? ` ${typed}` : ""}`,
+    });
+    setSending(false);
+    const said = r.ok ? r.body.reply : r.error;
+    // the line `/git <host>` says once the host took the token; anything else is why it did not
+    if (said.startsWith(`${p.host.provider}: connected`)) {
       setToken("");
-      setUrl("");
-    }
+      setRefused("");
+      p.done();
+    } else setRefused(said.replace(/^\/git failed: /, ""));
   };
+  const link = (href: string, text: string) => (
+    <a href={href} target="_blank" rel="noreferrer">
+      {text}
+    </a>
+  );
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void go();
-      }}
-    >
-      <input
-        type="password"
-        autoComplete="off"
-        placeholder={info.tokenHint}
-        aria-label={`${info.name} token`}
-        value={token}
-        onChange={(e) => setToken(e.target.value)}
-      />
-      <input
-        type="text"
-        autoComplete="off"
-        placeholder={`${p.host.url} (optional)`}
-        aria-label={`${info.name} URL`}
-        value={url}
-        onChange={(e) => setUrl(e.target.value)}
-      />
-      <button className={info.primary ? "primary" : undefined} type="submit" disabled={p.busy}>
-        {p.submit}
-      </button>
-    </form>
+    <div className="git-connect">
+      <h4>{p.host.connected ? `A new token for ${name}` : `Connect ${name}`}</h4>
+      <ol>
+        {p.host.provider === "github" ? (
+          <li>
+            {link(tokenPage("github", base, owner), "Make a token on GitHub")}: its name and the
+            rights luxebots needs (contents, pull requests, issues and workflows, to write) are
+            filled in. Under Repository access choose Only select repositories and pick{" "}
+            {mine ? <code>{mine.project_path}</code> : "the repos luxebots works on"}, then Generate
+            token. A repo where you are an outside collaborator takes a{" "}
+            {link(tokenPage("github", base, "", true), "classic token")} instead.
+          </li>
+        ) : (
+          <li>
+            {link(tokenPage("gitlab", base), "Make a token on GitLab")}: its name and the api scope
+            are filled in. Pick an expiry date, then Create token.
+          </li>
+        )}
+        <li>
+          Paste it here. luxebots asks {name} whose it is, then keeps it in{" "}
+          <code>secrets.json</code> and never shows it again.
+        </li>
+      </ol>
+      <details>
+        <summary>On {server}?</summary>
+        <input
+          type="url"
+          autoComplete="off"
+          placeholder={`https://${p.host.provider}.example.com`}
+          aria-label={`${server} address`}
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+      </details>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void go();
+        }}
+      >
+        <input
+          type="password"
+          autoComplete="off"
+          placeholder={`${name} token`}
+          aria-label={`${name} token`}
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+        />
+        <button className="primary" type="submit" disabled={p.busy || sending}>
+          {sending ? "checking…" : `Connect ${name}`}
+        </button>
+        {p.cancel && (
+          <button type="button" onClick={p.cancel}>
+            Cancel
+          </button>
+        )}
+      </form>
+      {refused && (
+        <p className="tab-reply" role="alert">
+          {refused}
+        </p>
+      )}
+    </div>
   );
 }
 
-/** GitLab / GitHub hosting credentials (never returned by GET /api/git), polling controls, and detected remote. */
+/** Git hosting: this repo's remote and whether features ship there, the hosts (no token ever comes back from GET
+ *  /api/git), then, once one is connected, shipping, the repo bot and how often merges are looked for. The connect
+ *  panel of the remote's host is open while that host is not connected; `open` is the one a button opened (null:
+ *  the human closed it). */
 function GitCard() {
   const { data, error, gone, loading, load } = useResource<GitStatus>("/api/git", 2000);
   const { busy, reply, run, label } = useRun("/api/git", load);
+  const [open, setOpen] = useState<GitProvider | null | undefined>(undefined);
   if (gone) return null;
-  const connectedNames = data
-    ? data.hosts.filter((h) => h.connected).map((h) => GIT_LABELS[h.provider].name)
-    : [];
-  const summary = !data ? "" : connectedNames.length > 0 ? connectedNames.join(", ") : "not set up";
-
+  if (!data) {
+    return (
+      <section className="card">
+        <h3>Git hosting</h3>
+        <TabStatus error={error} loading={loading} reply={reply} />
+      </section>
+    );
+  }
+  const remote = data.remote;
+  const at = shipsThrough(data);
+  const connected = data.hosts.filter((h) => h.connected);
+  const remoteHost = remote ? data.hosts.find((h) => h.provider === remote.provider) : undefined;
+  const shown =
+    open !== undefined ? open : remoteHost && !remoteHost.connected ? remoteHost.provider : null;
+  const request = remote ? HOSTS[remote.provider].request : "request to merge";
+  const state = !remote ? "none" : at ? "ready" : "wait";
   return (
     <section className="card">
       <h3>
-        Git Hosting{" "}
-        {data && (
-          <small>
-            {summary}
-            {connectedNames.length > 0 && !data.on ? ", off" : ""}
-          </small>
-        )}
+        Git hosting{" "}
+        <small>
+          {connected.length > 0
+            ? connected.map((h) => `${HOSTS[h.provider].name} @${h.user}`).join(", ")
+            : "not connected"}
+        </small>
       </h3>
-      {data && (
-        <>
-          <dl className="facts">
-            <dt>Remote</dt>
-            <dd>
-              {data.remote
-                ? `${GIT_LABELS[data.remote.provider].name} · ${data.remote.project_path} (${data.remote.base_url})`
-                : "none detected"}
-            </dd>
-            <dt>Polling</dt>
-            <dd>every {data.poll_interval_s}s</dd>
-            <dt>Bot</dt>
-            <dd>{data.bot ? "on" : "off"}</dd>
-          </dl>
-          <div className="row">
-            <button
-              type="button"
-              disabled={!!busy}
-              onClick={() => run(data.on ? "/git off" : "/git on", "on")}
-            >
-              {label("on", data.on ? "Turn off" : "Turn on")}
-            </button>
-            <button
-              type="button"
-              className="primary"
-              disabled={!!busy}
-              onClick={() => run("/git poll", "poll")}
-            >
-              {label("poll", "Check now")}
-            </button>
-            <button
-              type="button"
-              disabled={!!busy}
-              onClick={() => run(data.bot ? "/git bot off" : "/git bot on", "bot")}
-            >
-              {label("bot", data.bot ? "Turn bot off" : "Turn bot on")}
-            </button>
-          </div>
-          <p className="note">
-            The bot answers <code>@luxebots</code> in this repo's issues (it starts a feature) and
-            in reviews of its own requests (it starts a fix round). It acts as the account of your
-            token, only on someone who can write to the project, and every gate stays yours.
-          </p>
-          <h4>Hosts</h4>
-          <ul className="card-list">
-            {data.hosts.map((h) => (
-              <li key={h.provider}>
-                <span>{GIT_LABELS[h.provider].name}</span>
-                <small>{h.connected ? `@${h.user} · ${h.url}` : `not connected · ${h.url}`}</small>
-                {h.error && <small>{`error: ${h.error}`}</small>}
-                <div>
-                  {h.connected && (
+      <p className="git-repo" data-state={state}>
+        {!remote ? (
+          <>
+            This repo has no remote on GitHub or GitLab, so features stay in the repo and nothing is
+            pushed.
+          </>
+        ) : (
+          <>
+            <code>{remote.project_path}</code> on {HOSTS[remote.provider].name}
+            <small>
+              {!at
+                ? `Connect ${HOSTS[remote.provider].name} to ship features here as ${request}s.`
+                : data.on
+                  ? `A feature you approve at the done gate is pushed to its own branch and opened as a ${request}, as @${at.user}.`
+                  : "Shipping is off: features stay in the repo."}
+            </small>
+          </>
+        )}
+      </p>
+      <ul className="card-list">
+        {data.hosts.map((h) => (
+          <li key={h.provider}>
+            <span>{HOSTS[h.provider].name}</span>
+            <small>
+              {h.connected ? (
+                <>
+                  as{" "}
+                  <a href={`${h.url}/${h.user}`} target="_blank" rel="noreferrer">
+                    @{h.user}
+                  </a>{" "}
+                  on {new URL(h.url).host}
+                </>
+              ) : (
+                "not connected"
+              )}
+            </small>
+            {h.error && <small className="git-error">{h.error}</small>}
+            {shown !== h.provider && (
+              <div>
+                {h.connected ? (
+                  <>
+                    <button type="button" disabled={!!busy} onClick={() => setOpen(h.provider)}>
+                      New token
+                    </button>
                     <button
                       type="button"
                       disabled={!!busy}
                       onClick={() =>
-                        confirm(`Disconnect ${GIT_LABELS[h.provider].name}?`) &&
-                        run(`/git disconnect ${h.provider}`, `disconnect ${h.provider}`)
+                        confirm(
+                          `Disconnect ${HOSTS[h.provider].name}? Its token is dropped; features stop shipping there.`,
+                        ) && run(`/git disconnect ${h.provider}`, `disconnect ${h.provider}`)
                       }
                     >
                       {label(`disconnect ${h.provider}`, "Disconnect")}
                     </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-          {data.hosts.map((h) => (
-            <GitHostForm
-              key={h.provider}
-              host={h}
-              busy={!!busy}
-              submit={label(
-                h.provider,
-                h.connected
-                  ? `Update ${GIT_LABELS[h.provider].name}`
-                  : `Connect ${GIT_LABELS[h.provider].name}`,
-              )}
-              send={(token, url) =>
-                run(`/git ${h.provider} ${token}${url ? ` ${url}` : ""}`, h.provider)
-              }
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className={remote?.provider === h.provider ? "primary" : undefined}
+                    disabled={!!busy}
+                    onClick={() => setOpen(h.provider)}
+                  >
+                    Connect
+                  </button>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {data.hosts
+        .filter((h) => h.provider === shown)
+        .map((h) => (
+          <GitConnect
+            key={h.provider}
+            host={h}
+            remote={remote}
+            busy={!!busy}
+            done={() => {
+              setOpen(null);
+              void load();
+            }}
+            cancel={open === h.provider ? () => setOpen(null) : null}
+          />
+        ))}
+      {connected.length > 0 && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={data.on}
+              disabled={!!busy}
+              onChange={() => run(data.on ? "/git off" : "/git on", "on")}
             />
-          ))}
+            Ship approved features as {request}s
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={data.bot}
+              disabled={!!busy || !data.on}
+              onChange={() => run(data.bot ? "/git bot off" : "/git bot on", "bot")}
+            />
+            Answer @luxebots in this repo's issues and reviews
+          </label>
+          <p className="note">
+            In an issue, <code>@luxebots</code> starts a feature; in a review of one of its own
+            requests, a fix round. The bot acts as your token's account, answers only people who can
+            write to the project, and every gate stays yours.
+          </p>
+          <p className="note">luxebots looks for merged requests every {data.poll_interval_s} s.</p>
           <FieldForm
             fields={[
               {
-                label: "Git poll interval (seconds)",
-                placeholder: "Poll interval (10-3600s)",
+                label: "Seconds between looks (10 to 3600)",
+                placeholder: "Seconds",
                 type: "number",
               },
             ]}
-            submit={label("interval", "Set interval")}
+            submit={label("interval", "Set")}
             busy={!!busy}
             send={([secs]) => run(`/git interval ${secs}`, "interval")}
-          />
+          >
+            <button type="button" disabled={!!busy} onClick={() => run("/git poll", "poll")}>
+              {label("poll", "Look now")}
+            </button>
+          </FieldForm>
         </>
       )}
-      <TabStatus error={error} loading={loading} reply={reply} />
+      <TabStatus error={error} loading={false} reply={reply} />
     </section>
   );
 }

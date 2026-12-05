@@ -1,7 +1,10 @@
 /**
- * Codex as a second model provider: `codex exec --json`, one process per request.
- * Read-only roles only (Codex reviews, Claude writes): it runs in Codex's read-only sandbox
- * and refuses a request that needs to write files or run commands.
+ * The `openai` provider: OpenAI's models through the Codex CLI, `codex exec --json`, one process
+ * per request. Read-only roles only (it reviews, Claude writes): it runs in Codex's read-only
+ * sandbox and refuses a request that needs to write files or run commands. Signed in one of two
+ * ways: `openai.api_key` in the home's `Secrets` (`/login openai api-key <key>`), handed to the
+ * child as `CODEX_API_KEY`; without one, the ChatGPT subscription the Codex CLI itself signed
+ * in (`~/.codex`), which luxebots never reads.
  */
 import type { ChildProcess } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,6 +22,7 @@ import {
   type Trace,
   type Usage,
 } from "../core/domain.ts";
+import type { Secrets } from "../core/secrets.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { abortable, abortError } from "../std/aio.ts";
 import { errorText, which } from "../std/compat.ts";
@@ -34,7 +38,9 @@ import {
   Unsupported,
 } from "./brain.ts";
 
-const PREFIX = "codex:";
+/** Its sessions' prefix (`openai:<thread>`) and its models' (`openai/<name>`). */
+const PREFIX = "openai:";
+const MODEL = "openai/";
 const TAIL = 800;
 const NO_USAGE: Usage = {
   input: 0,
@@ -45,9 +51,12 @@ const NO_USAGE: Usage = {
   context: 0,
 };
 
-/** `codex` = Codex's default model; `codex:<name>` picks the model `<name>`. */
-export function isCodex(model: string): boolean {
-  return model === "codex" || model.startsWith(PREFIX);
+/** The store's name for the key. */
+export const OPENAI_KEY = "openai.api_key";
+
+/** `openai` = Codex's default model; `openai/<name>` picks the model `<name>`. */
+export function isOpenAI(model: string): boolean {
+  return model === "openai" || model.startsWith(MODEL);
 }
 
 /** What a request without any special ask looks like: the baseline for "was this field set". */
@@ -95,6 +104,7 @@ const NOTES = {
   cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
   steers: (r) => named("steers", r.steers !== null),
   on_delivered: null, // named with `steers`: Codex reads no message typed meanwhile, so a steer waits for the next turn
+  on_control: null, // named with `subagents`: it has none to stop
   before_write: (r) => named("before_write", r.before_write !== null),
   read_root: null, // refused in `run`: Codex reads the whole machine, so it cannot honour it
   web: null, // Codex has no web tool here
@@ -102,12 +112,14 @@ const NOTES = {
   before_stop: (r) => named("before_stop", r.before_stop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),
   can_use_tool: null,
+  mcp: null, // the owner's MCP servers are for Claude's agents only (`/mcp` says so)
   system_prompt: null,
   instruction: null,
   cwd: null,
   model: null,
   effort: null,
   session_id: null,
+  fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
   tools: null,
   output_schema: null,
   images: null,
@@ -121,10 +133,13 @@ function unavailable(request: BrainRequest): string[] {
 
 export class CodexBrain extends Brain {
   private readonly command: string[];
+  private readonly secrets: Secrets | null;
 
-  constructor(command?: string[]) {
+  /** `secrets`: where `openai.api_key` is kept (null: always the Codex CLI's own sign-in). */
+  constructor(command?: string[], secrets: Secrets | null = null) {
     super();
     this.command = command ?? [which("codex") ?? ""];
+    this.secrets = secrets;
   }
 
   override async run(
@@ -170,7 +185,7 @@ export class CodexBrain extends Brain {
     argv.push("--json", "--skip-git-repo-check", "--ignore-user-config");
     argv.push(...(resume ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
     if (!resume) argv.push("-C", request.cwd);
-    if (request.model.startsWith(PREFIX)) argv.push("-m", request.model.slice(PREFIX.length));
+    if (request.model.startsWith(MODEL)) argv.push("-m", request.model.slice(MODEL.length));
     argv.push("-c", `model_reasoning_effort="${request.effort}"`);
     if (request.output_schema !== null) {
       const schema = path.join(tmp, "schema.json");
@@ -200,9 +215,13 @@ export class CodexBrain extends Brain {
     const saidFile = path.join(tmp, "said.txt");
     const said = openSync(saidFile, "w");
     let proc: ChildProcess;
+    // the key, when one is kept, wins over the CLI's own sign-in; without one, never a stray env key
+    const { CODEX_API_KEY: _, ...env } = process.env;
+    const key = this.secrets?.get(OPENAI_KEY) ?? null;
     try {
       proc = await launch(argv[0], argv.slice(1), {
         cwd: request.cwd,
+        env: key === null ? env : { ...env, CODEX_API_KEY: key },
         stdio: ["pipe", "pipe", said],
       });
     } catch (e) {
@@ -430,7 +449,9 @@ class Run {
         error = `codex returned no JSON: ${this.text.slice(0, SNIPPET)}`;
       }
     }
-    const cost = runCost(this.usage ?? NO_USAGE, 0.0, ms, error !== null); // a ChatGPT plan reports no price
+    // a ChatGPT plan reports no price. ponytail: an API key's run is not priced either; a price
+    // table per model (as `antigravity.ts` has) once the key is used for more than a review
+    const cost = runCost(this.usage ?? NO_USAGE, 0.0, ms, error !== null);
     let shown: string | null = null;
     if (error) shown = error;
     else if (structured !== null) shown = describe(structured);
@@ -446,10 +467,10 @@ class Run {
   }
 }
 
-/** Codex as `ByModel` routes to it: `codex[:<model>]`, its sessions `codex:<thread>`; null: not on this server. */
-export const codexRoute = (brain: Brain | null): Route => ({
-  name: "Codex",
-  owns: isCodex,
+/** OpenAI as `ByModel` routes to it: `openai[/<model>]`, its sessions `openai:<thread>`; null: not on this server. */
+export const openaiRoute = (brain: Brain | null): Route => ({
+  name: "OpenAI",
+  owns: isOpenAI,
   prefix: PREFIX,
   brain,
 });

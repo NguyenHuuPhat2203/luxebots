@@ -61,8 +61,8 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
       {data && (
         <>
           <p className="note">
-            Default means the model chosen in the composer. Codex only reads, so only roles that
-            only read can use it.
+            Default means the model chosen in the composer. OpenAI and Google only read, so only
+            roles that only read can use them.
           </p>
           <table className="grid">
             <thead>
@@ -120,6 +120,33 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
             <small>
               the chat's developer asks you before:{" "}
               {APPROVALS.find((a) => a.mode === data.approval)?.asks}
+            </small>
+          </label>
+          <label className="inline">
+            Watchdog
+            <select
+              aria-label="Watchdog"
+              value={data.watchdog ?? "off"}
+              disabled={!!busy}
+              onChange={(e) =>
+                run(
+                  e.target.value === "off"
+                    ? "/settings watchdog off"
+                    : `/settings watchdog on ${e.target.value}`,
+                  "watchdog",
+                )
+              }
+            >
+              <option value="off">off</option>
+              {withCurrent(data.models, data.watchdog ?? data.models[0]).map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <small>
+              a cheap reviewer reads the developer's turn as it runs: a note goes to you, a concern
+              to the developer too, a blocker to your bell
             </small>
           </label>
         </>

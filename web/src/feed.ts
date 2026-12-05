@@ -5,6 +5,7 @@ import type {
   Connections,
   FeatureSummary,
   TraceInput,
+  WatchSeverity,
 } from "../../src/core/wire.ts";
 import { call } from "./api.ts";
 import { oneLine, slipId, slipTitle, toolOf } from "./slips.ts";
@@ -197,12 +198,21 @@ export async function loadHistory(
   return [];
 }
 
-/** A dated line of a feed chat (inbox, routines): what the bell lists. */
-export type Note = { id: number; channel: string; text: string; at: number };
+/** A dated line the bell lists: what a feed chat (inbox, routines) posted, or a watchdog's blocker in any chat. */
+export type Note = {
+  id: number;
+  channel: string;
+  text: string;
+  at: number;
+  watchdog?: WatchSeverity;
+};
 export const isNote = (m: ChannelMsg): m is ChannelMsg & Note =>
-  m.type === "notify" && FEEDS.includes(m.channel) && !!m.at && m.id !== undefined;
+  m.type === "notify" &&
+  (FEEDS.includes(m.channel) || m.watchdog === "blocker") &&
+  !!m.at &&
+  m.id !== undefined;
 
-/** One agent run on a feature channel: consecutive traces of one (feature, role) up to its `result`. `at` = row id of the first line.
+/** One agent run on a feature channel: consecutive traces of one (feature, role, task) up to its `result`. `at` = row id of the first line.
  *  `live`: still going (see `runLive`); `done`: over with no `result` line (see `runDone`). */
 export type Run = {
   key: string;
@@ -235,7 +245,7 @@ function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] 
   const runs: Run[] = [];
   for (const m of rows) {
     if (SKIP[m.kind]) continue;
-    const k = `${m.channel}/${m.role}`;
+    const k = `${m.channel}/${m.role}${m.task ? `/${m.task}` : ""}`; // a feature's parallel tasks are runs of their own
     let r = open.get(k);
     if (!r) {
       r = {
@@ -416,6 +426,14 @@ export function bellRows(p: {
       open: { kind: "chat", chat: n.channel },
     };
   };
+  const blocker = (n: Note, fresh: boolean): BellRow => ({
+    key: `w${n.id}`,
+    head: "Watchdog: blocker",
+    sub: n.text,
+    when: n.at,
+    fresh,
+    open: { kind: "chat", chat: n.channel, ack: `w${n.id}` },
+  });
   const requests = Object.values(p.conns ?? {}).flatMap((s) =>
     s.requests.map(
       (r): BellRow => ({
@@ -429,23 +447,27 @@ export function bellRows(p: {
     ),
   );
   const halted = p.features.filter((f) => f.state === "halted");
+  const blocked = p.notes.filter((n) => n.watchdog === "blocker");
+  const feeds = p.notes.filter((n) => n.watchdog !== "blocker");
   return {
     need: [
       ...p.slips.map(slip),
       ...requests,
       ...halted.filter((f) => !p.acked.includes(f.id)).map((f) => stopped(f, true)),
+      ...blocked.filter((n) => !p.acked.includes(`w${n.id}`)).map((n) => blocker(n, true)),
     ],
-    info: p.notes
+    info: feeds
       .filter((n) => n.at > p.seen)
       .reverse()
       .map((n) => note(n, true)),
     done: [
-      ...p.notes
+      ...feeds
         .filter((n) => n.at <= p.seen)
         .slice(-BELL_SHOWN)
         .reverse()
         .map((n) => note(n, false)),
       ...halted.filter((f) => p.acked.includes(f.id)).map((f) => stopped(f, false)),
+      ...blocked.filter((n) => p.acked.includes(`w${n.id}`)).map((n) => blocker(n, false)),
       ...p.features
         .filter((f) => f.state === "deployed")
         .slice(-BELL_SHOWN)

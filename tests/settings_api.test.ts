@@ -65,18 +65,20 @@ test("test_get_of_each_area_has_its_shape", async () => {
       "cache",
       "flows",
       "approval",
+      "watchdog",
     ]);
     assert.equal(s.flows, true); // the helper turns it on: the real default is off
     assert.equal(s.approval, "yolo");
+    assert.equal(s.watchdog, null);
     assert.ok(s.roles.some((r: Json) => r.name === "tech-lead" && !r.subagent));
     assert.ok(s.roles.some((r: Json) => r.name === "review" && r.subagent));
-    // `reader` = may use Codex or Gemini (the /settings rule), not "is on one now"
+    // `reader` = may use OpenAI or Google (the /settings rule), not "is on one now"
     const may = (name: string) => s.roles.find((r: Json) => r.name === name).reader;
     assert.equal(may("tech-lead"), true);
     assert.equal(may("software-engineer"), false);
     assert.equal(may("review"), false);
     assert.deepEqual(Object.keys(s.roles[0]), ["name", "subagent", "reader", "model", "effort"]);
-    assert.ok(s.readers.includes("codex") && s.readers.includes("gemini:gemini-4-hydrogen"));
+    assert.ok(s.readers.includes("openai") && s.readers.includes("google/gemini-4-hydrogen"));
     assert.deepEqual(s.efforts, ["low", "medium", "high"]);
     assert.equal(s.cache, null);
 
@@ -141,9 +143,9 @@ test("test_post_runs_the_line_and_answers_with_reply_and_new_status", async () =
     assert.ok(body.reply.startsWith("retro:"));
 
     body = (await (
-      await post(server.url, "/api/account", { command: "/login subscription" })
+      await post(server.url, "/api/account", { command: "/login anthropic subscription" })
     ).json()) as Json;
-    assert.ok(body.reply.includes("using the subscription"));
+    assert.ok(body.reply.includes("anthropic: using the subscription"));
     assert.equal(body.status.method, "subscription");
 
     // collected, not posted: nothing reached the chat, nothing in its log
@@ -330,7 +332,7 @@ test("test_the_secrets_area_lists_every_key_and_token_without_a_value_and_sets_a
       "needs_reset",
     ]);
     const names = body.secrets.map((r: Json) => r.name);
-    for (const n of ["anthropic.api_key", "gemini.api_key", "gitlab.token", "slack.bot_token"]) {
+    for (const n of ["anthropic.api_key", "google.api_key", "gitlab.token", "slack.bot_token"]) {
       assert.ok(names.includes(n), n);
     }
     const row = (name: string) => body.secrets.find((r: Json) => r.name === name);

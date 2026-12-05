@@ -1,8 +1,8 @@
 /** /settings /agents /trust: which model each role runs on, the custom agents, and whether the repo's own files count. */
 import { CREW } from "../../agents/agents.ts";
 import type { Roster } from "../../agents/roster.ts";
-import { isCodex } from "../../brains/codex.ts";
-import { GEMINI_MODELS, isGemini } from "../../brains/gemini.ts";
+import { GOOGLE_MODELS, isGoogle } from "../../brains/antigravity.ts";
+import { isOpenAI } from "../../brains/codex.ts";
 import {
   ALIASES,
   APPROVALS,
@@ -13,7 +13,7 @@ import {
   EFFORTS,
   Role,
 } from "../../core/domain.ts";
-import { APPROVAL_NOTE, type Settings } from "../../core/settings.ts";
+import { APPROVAL_NOTE, type Settings, WATCHDOG_MODEL } from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
 import type { Trust } from "../../repo/trust.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
@@ -58,6 +58,18 @@ async function settingsCmd(
       s.setApproval(mode);
       await say(`approval: ${mode}: ${APPROVAL_NOTE[mode]}`);
     }
+  } else if (parts[0] === "watchdog") {
+    const arg = parts[1] ?? "";
+    if (arg !== "on" && arg !== "off") {
+      await say(
+        "usage: /settings watchdog on [model] | off (a cheap reviewer reads the developer's " +
+          `turn as it runs and steers it; off by default, ${WATCHDOG_MODEL} unless a model is named)`,
+      );
+    } else {
+      const named = parts[2]?.replace(/^anthropic\//, "");
+      s.setWatchdog(arg === "off" ? null : (named ?? s.watchdog() ?? WATCHDOG_MODEL));
+      await say(s.describe());
+    }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
     const crew = CREW.map((c) => c.name).join(", ");
     await say(`unknown role ${parts[0]}; roles: ${roles.join(", ")}; subagents: ${crew}`);
@@ -67,14 +79,18 @@ async function settingsCmd(
   } else if (parts.length > 2 && asEffort(parts[2]) === null) {
     await say(`effort must be one of ${EFFORTS.join(", ")}`);
   } else if (
-    (isCodex(parts[1]) || isGemini(parts[1])) &&
+    (isOpenAI(parts[1]) || isGoogle(parts[1])) &&
     (CODER_ROLES.has(parts[0] as Role) || !roles.includes(parts[0]))
   ) {
     const readers = roles.filter((r) => !CODER_ROLES.has(r as Role)).join(", ");
-    const provider = parts[1].split(":")[0];
+    const provider = parts[1].split("/")[0];
     await say(`${provider} only reads here, it never writes: one of ${readers}`);
   } else {
-    s.set(parts[0], parts[1], asEffort(parts[2]));
+    // `anthropic/<model>` is the main provider's model by its provider's name
+    const model = parts[1].startsWith("anthropic/")
+      ? parts[1].slice("anthropic/".length)
+      : parts[1];
+    s.set(parts[0], model, asEffort(parts[2]));
     await say(s.describe());
   }
 }
@@ -138,10 +154,11 @@ export function settingsStatus(s: Settings): SettingsStatus {
       ...CREW.map((c) => row(c.name, true)),
     ],
     models: Object.values(ALIASES),
-    readers: ["codex", "gemini", ...Object.keys(GEMINI_MODELS).map((m) => `gemini:${m}`)],
+    readers: ["openai", "google", ...Object.keys(GOOGLE_MODELS).map((m) => `google/${m}`)],
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),
     flows: s.flowsOn(),
     approval: s.approval(),
+    watchdog: s.watchdog(),
   };
 }

@@ -16,7 +16,7 @@ import { changeSlip } from "./changes";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatHead from "./components/ChatHead.tsx";
 import ChatsPane from "./components/ChatsPane.tsx";
-import { waitingSlips } from "./chats";
+import { forkable, waitingSlips } from "./chats";
 import Composer, { type Draft } from "./components/Composer.tsx";
 import Connections from "./components/Connections.tsx";
 import { LeadDag } from "./components/Dag.tsx";
@@ -55,7 +55,7 @@ import {
 import Queue, { useQueues } from "./components/Queue.tsx";
 import { useSlipKeys } from "./useSlipKeys";
 import Jobs from "./components/Jobs.tsx";
-import { agentsOf, jobRows } from "./jobrows";
+import { type Act, agentsOf, type JobRow, jobRows } from "./jobrows";
 import PaneArea, { usePanes } from "./components/PaneArea.tsx";
 import PreviewPane from "./components/PreviewPane.tsx";
 import type { PaneId } from "./panes";
@@ -65,6 +65,7 @@ import StatusLine from "./components/StatusLine.tsx";
 import TeamStrip from "./components/TeamStrip.tsx";
 import TodoPanel from "./components/TodoPanel.tsx";
 import type {
+  ForkBody,
   QueuedMsg,
   SlipMsg,
   StatusBody,
@@ -202,6 +203,17 @@ export default function App(p: { status: StatusBody | null }) {
     },
     [notify, selected],
   );
+  /** Stop, Steer or Revive one agent of the Agents table: null when the server took it (its note is a line in the chat), else why not. */
+  const actOn = useCallback(
+    async (row: JobRow, act: Act, text: string) => {
+      if (!row.act) return "nothing to act on";
+      const r = await post<{ note?: string }>(`/api/agents/${act}`, { ...row.act, text });
+      if (!r.ok) return r.error;
+      if (r.body.note) notify(selected, r.body.note);
+      return null;
+    },
+    [notify, selected],
+  );
   useEffect(() => {
     document.title = slips.length ? `(${slips.length}) luxebots` : "luxebots";
   }, [slips.length]);
@@ -311,6 +323,15 @@ export default function App(p: { status: StatusBody | null }) {
         if (!ok) give([m]);
       });
     } else onSend(d);
+  };
+  /** A new chat from the human's message at log row `row` of the open chat; it opens, with the message in its composer, or
+   *  (`resend`) with these words sent in it at once. A refusal (a message of an older build) is a line in the open chat. */
+  const forkFrom = async (row: number, resend: string | null) => {
+    const r = await post<ForkBody>("/api/chats/fork", { channel: selected, message: row });
+    if (!r.ok) return local(r.error);
+    setSelected(r.body.channel);
+    if (resend === null) setRefill((f) => ({ text: r.body.text, images: [], n: (f?.n ?? 0) + 1 }));
+    else void deliver(resend, [], r.body.channel);
   };
   /** A follow-up, whole, out of the server's queue (Edit, Delete, Alt+Up, Steer now): null when it left already (it was
    *  sent, or another tab took it). */
@@ -431,6 +452,7 @@ export default function App(p: { status: StatusBody | null }) {
           chats={chats}
           selected={selected}
           list={visible.has("chats")}
+          admin={p.status?.admin ?? true}
           onSelect={setSelected}
           onNew={newChat}
           onSend={send}
@@ -462,6 +484,14 @@ export default function App(p: { status: StatusBody | null }) {
           marks={marks}
           waiting={new Set(queue.of(selected).steer.map((s) => s.id))}
           shown={visible.has("chat")}
+          forking={
+            forkable(selected)
+              ? {
+                  fork: (row) => void forkFrom(row, null),
+                  resend: (row, text) => void forkFrom(row, text),
+                }
+              : null
+          }
         />
         <div className="dock">
           {!visible.has("work") && (
@@ -526,6 +556,7 @@ export default function App(p: { status: StatusBody | null }) {
         todos={progress}
         rows={rows}
         onJump={jumpTo}
+        onAct={p.status?.admin === false ? undefined : actOn}
       />
     ),
     changes: () => {

@@ -10,6 +10,9 @@ const PINNED: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines
 export const chatName = (c: Pick<Chat, "id" | "title">) =>
   PINNED[c.id] ?? (c.title || (c.id ? "Untitled" : "Web"));
 
+/** Whether the chat can be forked from one of its messages: the web's own and the terminal's (a chat app's, VS Code's and a feature's cannot). */
+export const forkable = (chat: string): boolean => chat === "" || /^(web|tui):/.test(chat);
+
 const SOURCES: Record<string, string> = {
   vscode: "VS Code",
   telegram: "Telegram",
@@ -23,6 +26,10 @@ export function sourceLabel(source: string | null): string {
   if (!source || source === "web") return "";
   return SOURCES[source] ?? source;
 }
+
+/** Where a chat's export is downloaded from (`GET /api/export`): `raw` keeps its secrets and personal data. */
+export const exportHref = (chat: string, format: "md" | "html", raw: boolean) =>
+  `/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`;
 
 /** The chats a slip waits in: a tool or change slip is in the chat it names, a gate in the chat its feature answers to. */
 export function waitingChats(

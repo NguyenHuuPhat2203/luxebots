@@ -1,4 +1,4 @@
-import Agents from "./Agents";
+import Agents, { type OnAct } from "./Agents";
 import type { FeatureSummary } from "../../../src/core/wire.ts";
 import type { WaitingSlip } from "../chats";
 import type { Todo } from "../blocks";
@@ -36,6 +36,7 @@ export default function Work(p: {
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
   onJump: (row: number) => void;
+  onAct?: OnAct; // absent: the agents' table has no buttons (not the owner's)
 }) {
   const agents = agentsOf(p.rows);
   const { prs } = p;
@@ -102,7 +103,7 @@ export default function Work(p: {
       {agents.length > 0 ? (
         <section aria-labelledby="work-agents">
           <h2 id="work-agents">Agents</h2>
-          <Agents rows={agents} onPick={p.onJump} />
+          <Agents rows={agents} onPick={p.onJump} onAct={p.onAct} />
         </section>
       ) : (
         <Quiet id="work-agents" title="Agents" text="The agents of this chat show here." />

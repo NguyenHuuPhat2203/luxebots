@@ -21,14 +21,15 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { AntigravityBrain, googleRoute } from "./brains/antigravity.ts";
 import { ClaudeAuth } from "./brains/auth.ts";
 import { type Brain, ByModel } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
-import { CodexBrain, codexRoute } from "./brains/codex.ts";
-import { GeminiBrain, geminiRoute } from "./brains/gemini.ts";
+import { CodexBrain, openaiRoute } from "./brains/codex.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
+import { McpConfig } from "./core/mcp.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
 import { Users } from "./core/users.ts";
@@ -75,6 +76,8 @@ export interface Personal {
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
   /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
   readonly git: GitConfig | null;
+  /** the owner's MCP servers for the agents (`<home>/mcp.json`); null: none here (tests) */
+  readonly mcp: McpConfig | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
@@ -142,12 +145,14 @@ export function compose(
   const inbox =
     personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text)) ?? null;
   const git = personal?.git ?? null;
+  const mcp = personal?.mcp ?? null;
   const botFactory = parts.bots ?? personal?.bots ?? null;
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
   const shared: Shared = {
     auth,
     inbox,
     git,
+    mcp,
     secrets,
     apps,
     nothing,
@@ -160,7 +165,7 @@ export function compose(
   );
   if (personal) projects.for("", ""); // the default project exists from the start
   const app = createApp(
-    { projects, auth, inbox, git, secrets, apps, nothing },
+    { projects, auth, inbox, git, mcp, secrets, apps, nothing },
     editor,
     users,
     period,
@@ -192,16 +197,16 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
   const auth = new ClaudeAuth(path.join(root, "claude"), { secrets });
   const ledger = path.join(root, "session_costs.json");
   if (serve) {
-    // No Codex and no Gemini: they would read this machine's disk.
+    // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
     const claude = new ClaudeBrain({ env: auth.env, disk: false, ledger });
-    const brain = new ByModel(claude, [codexRoute(null), geminiRoute(null)]);
+    const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
     const bots = (hub: Hub) => [new SlackChat(root, hub, { secrets })];
     return { auth, brain, users, personal: null, bots, editorTools, secrets };
   }
-  const gemini = new GeminiBrain(root, fetch, secrets);
-  const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger }), [
-    codexRoute(new CodexBrain()),
-    geminiRoute(gemini),
+  const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
+  const brain = new ByModel(new ClaudeBrain({ env: auth.env, ledger, mcp }), [
+    openaiRoute(new CodexBrain(undefined, secrets)),
+    googleRoute(new AntigravityBrain(root, secrets)),
   ]);
   if (chatRepo !== undefined) {
     // a terminal chat's app: the folder it runs in, and no mailbox or chat app
@@ -209,7 +214,7 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
       auth,
       brain,
       users: null,
-      personal: { repo: chatRepo, inbox: null, bots: null, git: null },
+      personal: { repo: chatRepo, inbox: null, bots: null, git: null, mcp },
       editorTools,
       secrets,
     };
@@ -227,6 +232,7 @@ function realParts(serve: boolean, users: Users, secrets: Secrets, chatRepo?: st
     inbox: (note: (text: string) => void) => new Inbox(root, brain, note, { secrets }),
     bots,
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
+    mcp,
   };
   return { auth, brain, users: null, personal, editorTools, secrets };
 }

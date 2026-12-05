@@ -7,10 +7,19 @@ import { test } from "node:test";
 // (`<folder>/<file>`), or one whole package: files of a package may import each other.
 const PACKAGES = new Set(["memory", "orchestrator", "ui"]);
 const LAYERS: Set<string>[] = [
-  new Set(["std/aio", "std/compat", "std/difflib", "std/seal", "core/wire", "core/secrets"]),
+  new Set([
+    "std/aio",
+    "std/compat",
+    "std/difflib",
+    "std/redact",
+    "std/seal",
+    "core/wire",
+    "core/secrets",
+  ]),
   new Set([
     "repo/repo",
     "repo/undo",
+    "repo/git_guard",
     "integrations/slack",
     "integrations/telegram",
     "integrations/discord",
@@ -48,15 +57,25 @@ const LAYERS: Set<string>[] = [
     "chat/changes",
     "chat/approvals",
     "chat/steering",
+    "chat/fleet",
     "chat/queue",
+    "chat/rewind",
     "chat/turn_checks",
     "repo/trust",
+    "core/mcp",
   ]),
-  new Set(["brains/codex", "brains/claude", "brains/gemini", "mail/source"]),
+  new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
   new Set(["agents/agents", "mail/mailboxes"]),
-  new Set(["agents/roster", "mail/inbox"]),
+  new Set(["agents/roster", "mail/inbox", "chat/watchdog"]),
   new Set(["orchestrator"]),
-  new Set(["chat/lobby", "chat/context", "reports/routines", "reports/retro", "reports/stats"]),
+  new Set([
+    "chat/lobby",
+    "chat/context",
+    "chat/autoresearch",
+    "reports/routines",
+    "reports/retro",
+    "reports/stats",
+  ]),
   new Set(["ui"]),
 ];
 const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));

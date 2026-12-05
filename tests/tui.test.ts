@@ -1,7 +1,7 @@
 /** The terminal chat on a real test server: the real `TuiChat` and `Screen` on fake terminal streams, the server's `FakeBrain` scripted. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -691,10 +691,7 @@ test("test_tab_completes_a_command_and_an_at_path", async () => {
     await t.until("the command", () => t.out.lines().at(-1) === "> /chats");
     await t.type("\x7f".repeat(8));
     await t.type("/s\t"); // several: they are listed
-    await t.until(
-      "the list",
-      () => /\/settings\s+\/steer/.test(t.screen()) || /\/search/.test(t.screen()),
-    );
+    await t.until("the list", () => /\/status\s+\/settings\s+\/secret/.test(t.screen()));
     await t.type("\x7f\x7f");
 
     execFileSync("git", ["init", "-q"], { cwd: server.repo });
@@ -745,6 +742,26 @@ test("test_keys_lists_every_key_and_model_sets_what_the_next_message_asks_for", 
   }
 });
 
+test("test_export_saves_the_chat_redacted_in_the_folder_and_says_where_and_a_bad_word_is_a_usage", async () => {
+  const t = await rig(new Dev());
+  try {
+    await t.say("write to jane@corp.io");
+    await t.idle();
+    await t.say("/export html");
+    await t.until("where it was saved", () => t.screen().includes("redacted: read it"));
+    const files = readdirSync(t.server.repo).filter((f) => f.startsWith("luxebots-"));
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^luxebots-write-to-email-1-\d{4}-\d{2}-\d{2}\.html$/);
+    const page = readFileSync(path.join(t.server.repo, files[0]), "utf-8");
+    assert.ok(page.includes("write to [email-1]"));
+    assert.ok(!page.includes("jane@corp.io"));
+    await t.say("/export pdf");
+    await t.until("the usage", () => t.screen().includes("usage: /export [md|html] [--raw]"));
+  } finally {
+    await t.finish();
+  }
+});
+
 test("test_chats_lists_the_terminal_chats_of_the_folder_and_opens_one_with_its_last_lines", async () => {
   const brain = new Dev();
   brain.acts.set("first chat", async (_r, say) => {
@@ -780,6 +797,27 @@ test("test_chats_lists_the_terminal_chats_of_the_folder_and_opens_one_with_its_l
   } finally {
     await t.close();
     await server.close();
+  }
+});
+
+test("test_fork_opens_a_chat_from_the_nth_message_back_with_that_message_in_the_line", async () => {
+  const brain = new Dev();
+  const t = await rig(brain);
+  try {
+    await t.say("first question");
+    await t.idle();
+    await t.say("second question");
+    await t.idle();
+    await t.say("/fork 9");
+    await t.until("refused", () => t.screen().includes("there is no message 9 back in this chat"));
+    await t.say("/fork 2"); // before the first message: the developer had no session yet
+    await t.until("the fork opened", () => t.screen().includes("fork: first question"));
+    await t.until("the message in the line", () => t.out.lines().at(-1) === "> first question");
+    const forks = t.project.log.chats([]).filter((c) => c.title === "fork: first question");
+    assert.equal(forks.length, 1);
+    assert.equal(forks[0]?.source, "tui");
+  } finally {
+    await t.finish();
   }
 });
 

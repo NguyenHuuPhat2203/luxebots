@@ -281,7 +281,8 @@ async function call(api: Api, pathname: string, init: RequestInit = {}): Promise
   if (!res.ok) {
     let body = "";
     try {
-      body = scrubToken((await res.text()).trim().slice(0, 300), api.token);
+      const text = (await res.text()).trim();
+      body = scrubToken(said(text).slice(0, 300), api.token);
     } catch {
       // an error body that cannot be read: the status says enough
     }
@@ -297,6 +298,15 @@ async function call(api: Api, pathname: string, init: RequestInit = {}): Promise
   }
 }
 
+/** What an error body says: the `message` both hosts answer in JSON (GitHub `Bad credentials`, GitLab `401 Unauthorized`), else the body itself. */
+function said(text: string): string {
+  try {
+    const m = (JSON.parse(text) as { message?: unknown }).message;
+    return typeof m === "string" ? m : text;
+  } catch {
+    return text;
+  }
+}
 const gitlabApi = (baseUrl: string, token: string, fetchFn: typeof fetch): Api => ({
   name: "GitLab",
   base: `${stripTrailingSlash(baseUrl)}/api/v4`,

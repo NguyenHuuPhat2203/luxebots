@@ -13,6 +13,7 @@
  */
 import path from "node:path";
 import {
+  AsideAgent,
   CREW,
   DepartmentAgent,
   DeskAgent,
@@ -20,15 +21,17 @@ import {
   newRoute,
   type Route,
   RouterAgent,
+  sessionName,
 } from "../agents/agents.ts";
 import { IT, type Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
-import type { SessionStore } from "../brains/sessions.ts";
+import { isClaudeSession, type SessionStore } from "../brains/sessions.ts";
 import {
   type AgentTask,
   ALIASES,
   type Approval,
   type BrainRequest,
+  type Copy,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   type Effort,
@@ -57,11 +60,14 @@ import { fingerprint } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { abortable, type Handle, isAbort, Lock } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText, relativeTo, resolveReal } from "../std/compat.ts";
+import { errorText, fixed, relativeTo, resolveReal } from "../std/compat.ts";
 import { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
+import { Fleet, type TaskLine } from "./fleet.ts";
+import { Rewinds } from "./rewind.ts";
 import { Steering, type Unread } from "./steering.ts";
 import { turnChecks } from "./turn_checks.ts";
+import { Watchdog } from "./watchdog.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
@@ -114,6 +120,13 @@ const GUEST = new Toolkit(
 /** A guest's turn is a stranger's: the cheapest model, and few calls and little money. */
 const GUEST_RUN = { maxCalls: 20, maxBudgetUsd: 0.5 } as const;
 
+/** What a side question runs with: a few reads, and little money. */
+const ASIDE_RUN = { maxCalls: 10, maxBudgetUsd: 0.25 } as const;
+
+/** What `/btw` with no question answers. */
+const ASIDE_USAGE =
+  "/btw <question>: ask something on the side; the chat's developer never sees it or the answer";
+
 /** What a guest hears when the router takes their words for a feature or a gate's answer. */
 const GUEST_ONLY = "read-only here: a feature or a gate's answer is for the owner of this bot";
 
@@ -149,6 +162,8 @@ export interface SayOptions {
   followUp?: boolean;
   /** not the owner speaking (a chat app's server channel); absent: the owner */
   seat?: Seat;
+  /** the id its sender gave the message (the log's `client`): the point a new chat can be forked from is kept under it */
+  id?: string;
 }
 
 /** A human's answer to a slip of a chat, as the answer funnel (`ui/slips.ts`) hands it over. */
@@ -173,6 +188,8 @@ interface Said {
   editorContext: string;
   images: readonly Image[];
   seat: Seat | null;
+  /** the sender's id of the message; `""`: none */
+  id: string;
 }
 
 /** Where a message goes; the desk carries the agent that answers it. */
@@ -215,10 +232,16 @@ interface LobbyOptions {
   desk?: Desk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   changes?: Changes | null;
+  /** The trace lines a chat's log kept, for the subagents of a chat this process has not run yet; default: none. */
+  tasks?: ((chat: string) => readonly TaskLine[]) | null;
   /** The tool calls waiting for a human; `Context` forgets a chat's grants through the same one. Default: its own. */
   approvals?: Approvals;
   /** Whether its human trusts the repo (`/trust`); null: nothing here to trust, so it is. */
   trust?: Trust | null;
+  /** Where the chats' developers stood before each message, for a fork; default: kept in memory. */
+  rewinds?: Rewinds;
+  /** What the human and the developer last said in a chat: what a side question reads when the developer has no session to copy. */
+  recent?: ((chat: string) => string) | null;
   /** A chat's turn began (`running`) or its last one ended; called only when that changes. */
   onTurn?: (chat: string, running: boolean, ended?: "done" | "stopped" | "failed") => void;
 }
@@ -232,6 +255,8 @@ export class Lobby {
   private readonly cwd: string;
   private readonly onTrace: Hear | null;
   private readonly said: ((chat: string) => string) | null;
+  private readonly recent: ((chat: string) => string) | null;
+  private readonly rewinds: Rewinds;
   private readonly settings: Settings;
   private readonly roster: Roster;
   private readonly memory: Memory | null;
@@ -245,6 +270,10 @@ export class Lobby {
   private readonly approvals: Approvals;
   /** What the human types while a chat's developer works. */
   private readonly steering: Steering;
+  /** The subagents of the chats' developers and the control of their running requests. */
+  readonly fleet: Fleet;
+  /** The cheap reviewer of a developer's running turn (`/settings watchdog`). */
+  private readonly watchdog: Watchdog;
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
   private readonly handles = new Map<string, Set<Handle<void>>>();
   /** Turns whose lock body began (not dropped while they waited). */
@@ -292,11 +321,15 @@ export class Lobby {
     this.onTrace = opts.onTrace ?? null;
     this.onTurn = opts.onTurn;
     this.said = opts.said ?? null;
+    this.recent = opts.recent ?? null;
+    this.rewinds = opts.rewinds ?? new Rewinds();
     this.settings = opts.settings;
     this.roster = opts.roster;
     this.memory = opts.memory;
     this.desk = opts.desk ?? null;
     this.steering = new Steering(human);
+    this.fleet = new Fleet(opts.tasks ?? undefined);
+    this.watchdog = new Watchdog(brain, sessions, background, opts.settings);
   }
 
   /**
@@ -316,6 +349,7 @@ export class Lobby {
       editorContext: opts.editorContext ?? "",
       images,
       seat: opts.seat ?? null,
+      id: opts.id ?? "",
     };
     if (!opts.followUp) this.denyWaiting(chat, text);
     return this.track(chat, () =>
@@ -406,7 +440,7 @@ export class Lobby {
         model: o.model || DEFAULT_MODEL,
         effort: o.effort || DEFAULT_EFFORT,
       });
-      await this.developerTurn(task, kit, signal, null);
+      await this.developerTurn(task, kit, signal, null, "");
     };
     return this.track(chat, () =>
       this.background.spawn((signal) => this.alone(chat, turn, signal)),
@@ -422,6 +456,11 @@ export class Lobby {
     if (!this.steering.tell(chat, text, opts)) return false;
     this.denyWaiting(chat, text);
     return true;
+  }
+
+  /** `text` as a note of the harness to the chat's developer if it is at work (see `Steering.note`); false: nobody is listening. */
+  note(chat: string, text: string): boolean {
+    return this.steering.note(chat, text);
   }
 
   /** Take back what `tell` put under `id`, if the model's stream has not taken it yet; see `Steering.withdraw`. */
@@ -573,7 +612,7 @@ export class Lobby {
         break;
       }
       case "developer":
-        await this.developerTurn(task, kit, signal, seat);
+        await this.developerTurn(task, kit, signal, seat, t.id);
         break;
       default: {
         const never: never = dest;
@@ -670,13 +709,16 @@ export class Lobby {
     kit: Toolkit | null,
     signal: AbortSignal,
     seat: Seat | null,
+    id: string,
   ): Promise<void> {
     const chat = task.channel;
     const holder = chatHolder(chat);
     this.changes?.begin(chat, seat !== null);
     let ended: "done" | "stopped" | "failed" = "done";
     try {
-      await this.orch.conductor.running(holder, task.cwd, () => this.work(task, kit, signal, seat));
+      await this.orch.conductor.running(holder, task.cwd, () =>
+        this.work(task, kit, signal, seat, id),
+      );
     } catch (e) {
       ended = isAbort(e) ? "stopped" : "failed";
       throw e;
@@ -706,15 +748,38 @@ export class Lobby {
     kit: Toolkit | null,
     signal: AbortSignal,
     seat: Seat | null,
+    id: string,
   ): Promise<void> {
-    const on = this.onTrace;
-    const trace = on ? (ev: TraceEvent) => on(task.channel, Role.SOFTWARE_ENGINEER, ev) : undefined;
     const chat = task.channel;
+    const on = this.onTrace;
+    const { trace, control } = this.fleet.watch(
+      chat,
+      on ? (ev: TraceEvent) => on(chat, Role.SOFTWARE_ENGINEER, ev) : undefined,
+    );
     const changes = this.changes;
     const remembered = this.remembering(task, kit, seat);
+    // Where the developer stands before this message is what a fork of the chat continues from;
+    // only the owner's own conversation is forked.
+    const who = sessionName(String(Role.SOFTWARE_ENGINEER), seat);
+    if (seat === null) this.rewinds.mark(chat, id, who, this.sessions.get(chat, who));
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = this.steering.listen(chat);
+    // Off for a guest, whose turn is read-only; a member's turn is watched like the owner's.
+    const watch =
+      seat === "guest"
+        ? null
+        : this.watchdog.watch(task, seat, {
+            say: (severity, note) => this.human.watchdog(chat, severity, note),
+            steer: (text) => this.steering.note(chat, text),
+          });
+    const traced =
+      trace || watch
+        ? (ev: TraceEvent) => {
+            trace?.(watch ? watch.billed(ev) : ev);
+            watch?.see(ev);
+          }
+        : undefined;
     try {
       const mode = this.modeOf(seat);
       const ask = this.approvals.gate(chat, mode);
@@ -733,6 +798,8 @@ export class Lobby {
         seat,
         confined: seat !== null,
         ...(seat === "guest" ? GUEST_RUN : {}),
+        copy: this.rewinds.copyOf(chat, who),
+        onSession: seat === null ? (s, tail) => this.rewinds.settle(chat, who, s, tail) : null,
         skillsIn: kit || seat !== null ? null : this.cwd,
         saved: g ? (name, about) => g.harness.skillSaved(name, about, chat) : null,
         subagents: CREW.map((s) => this.ownModel(s)),
@@ -740,6 +807,7 @@ export class Lobby {
         functions: remembered.functions,
         steers: (s) => heard.next(s),
         onDelivered: (id) => heard.delivered(id),
+        onControl: control,
         beforeStop,
         beforeWrite: (file) => {
           if (this.approvals.readWeb(chat) && this.isNote(file)) return NOTES_CLOSED;
@@ -756,14 +824,15 @@ export class Lobby {
         canUseTool: ask,
       });
       try {
-        const done = await dev.run(remembered.task, trace, signal);
-        changes?.cost(chat, done.cost);
+        const done = await dev.run(remembered.task, traced, signal);
+        changes?.cost(chat, done.cost + (watch?.cost ?? 0));
       } catch (e) {
         if (isAbort(e)) throw e;
         this.failures.add(signal);
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
     } finally {
+      watch?.end(); // a review still reading is dropped with its answer
       this.steering.leave(chat, heard, signal.aborted);
     }
     const left = await this.steering.carry(chat, heard);
@@ -781,6 +850,7 @@ export class Lobby {
         editorContext: "",
         images: left.flatMap((f) => f.images),
         seat,
+        id: "",
       };
       try {
         await this.turn(again, signal);
@@ -803,6 +873,69 @@ export class Lobby {
         if (over !== true) this.orch.conductor.wrote(chatHolder(chat));
       },
     };
+  }
+
+  /**
+   * `/btw <question>`: a side question about `chat`, answered in it as an aside. It needs neither the
+   * chat's lock nor an idle chat: its own read-only run (no shell, no writes, no notes, few calls and
+   * little money) asks a copy of the developer's session as it stands, and the copy's session id is
+   * thrown away, so the developer's session, its next turn and the log it replays never hold the
+   * question or the answer. Without a session of the developer's (none yet, or another provider's)
+   * it reads the chat's recent lines instead. A guest's runs on the cheapest model and confined to the repo.
+   * ponytail: Stop does not reach it, and it reads a session the developer may be writing; a handle in
+   * `handles` when a side question runs long enough to need a Stop.
+   */
+  aside(chat: string, question: string, opts: { seat?: Seat } = {}): Handle<void> {
+    const seat = opts.seat ?? null;
+    return this.background.spawn((signal) => this.beside(chat, question.trim(), seat, signal));
+  }
+
+  private async beside(
+    chat: string,
+    question: string,
+    seat: Seat | null,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (question === "") {
+      await this.human.notify(chat, ASIDE_USAGE);
+      return;
+    }
+    const who = sessionName(String(Role.SOFTWARE_ENGINEER), seat);
+    const own = this.sessions.get(chat, who);
+    const stands: Copy | null =
+      own === null ? this.rewinds.copyOf(chat, who) : { session: own, at: null };
+    const copy = stands !== null && isClaudeSession(stands.session) ? stands : null;
+    const recent = copy === null ? (this.recent?.(chat) ?? "") : "";
+    const guest = seat === "guest";
+    const o = this.settings.role(String(Role.SOFTWARE_ENGINEER));
+    const task = newAgentTask({
+      channel: chat,
+      instruction:
+        recent === ""
+          ? question
+          : `The chat so far:\n\n${recent}\n\nThe side question: ${question}`,
+      cwd: this.cwd,
+      model: guest ? ALIASES.haiku : o.model || DEFAULT_MODEL,
+      effort: guest ? "low" : o.effort || DEFAULT_EFFORT,
+    });
+    const agent = new AsideAgent(this.brain, this.sessions, {
+      ...ASIDE_RUN,
+      copy,
+      seat,
+      confined: seat !== null,
+      kit: guest ? GUEST : null,
+      cacheTtl: this.settings.cacheTtl(),
+    });
+    try {
+      const done = await agent.run(task, undefined, signal);
+      await this.human.aside(
+        chat,
+        `btw: ${question}\n\n${done.output}\n\n($${fixed(done.cost, 3)})`,
+      );
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      await this.human.notify(chat, `btw failed: ${errorText(e)}`);
+    }
   }
 
   /**

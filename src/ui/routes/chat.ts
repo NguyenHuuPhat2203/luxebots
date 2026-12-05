@@ -1,14 +1,23 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { ForkRefused } from "../../chat/context.ts";
 import { asEffort, asImageType, type Image } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
 import { loadOrNone } from "../../repo/checks.ts";
 import { searchFiles } from "../../repo/repo.ts";
 import { type Json, resolveReal } from "../../std/compat.ts";
-import { field, type Req, type Route, sendJson, sse } from "../http.ts";
-import { type Project, steer } from "../project.ts";
+import {
+  BadRequest,
+  field,
+  type Req,
+  type Route,
+  type RouteHandler,
+  sendJson,
+  sse,
+} from "../http.ts";
+import { fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
 /** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
@@ -104,7 +113,14 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     }
     if (text.startsWith("/")) {
       if (images.length > 0) return sendJson(res, { error: "a command takes no image" }, 400);
-      await p.commands.run(text, { chat, kit: nothing, admin: req.user.admin, via: "web" });
+      const host = req.header("host");
+      await p.commands.run(text, {
+        chat,
+        kit: nothing,
+        admin: req.user.admin,
+        via: "web",
+        origin: host === "" ? undefined : `${req.scheme}://${host}`,
+      });
       return sendJson(res, { ok: true });
     }
     if (!(await auth.loggedIn())) {
@@ -196,6 +212,46 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     sendJson(res, { ok: true });
   }
 
+  /**
+   * `POST /api/agents/stop|steer|revive` `{channel, id, text}`: one running agent, beside the chat's own
+   * Stop. `channel` is a chat (`id`: a subagent of its developer) or a feature (`id`: one of its tasks,
+   * stop only: its run is one message). The owner's: a company server's member is refused.
+   */
+  const agent =
+    (verb: "stop" | "steer" | "revive"): RouteHandler =>
+    async (req, res) => {
+      if (!req.user.admin) return sendJson(res, { error: "this is for the server's admin" }, 403);
+      const body = await req.json();
+      const [channel, id, text] = [
+        field(body, "channel"),
+        field(body, "id"),
+        field(body, "text").trim(),
+      ];
+      if (id === "") throw new BadRequest("id must be a non-empty string");
+      if (verb !== "stop" && text === "") throw new BadRequest("text must be a non-empty string");
+      const { subagents } = cur(req);
+      const chat = chatSource(channel, apps.keys()) !== null;
+      if (!chat && verb !== "stop") {
+        return sendJson(
+          res,
+          { error: "a feature's task takes no words: stop it, or reject at its gate" },
+          409,
+        );
+      }
+      const done = !chat
+        ? subagents.stopTask(channel, id)
+        : verb === "stop"
+          ? await subagents.stop(channel, id)
+          : verb === "steer"
+            ? subagents.steer(channel, id, text, nothing)
+            : subagents.revive(channel, id, text, nothing);
+      sendJson(
+        res,
+        done.ok ? { ok: true, note: done.note } : { error: done.note },
+        done.ok ? 200 : 409,
+      );
+    };
+
   /** A card, whole, out of the queue (Edit, Delete, Alt+Up, Steer now): null when it was sent or taken already. */
   async function queueTake(req: Req, res: ServerResponse): Promise<void> {
     const body = await req.json();
@@ -207,6 +263,21 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
   async function withdraw(req: Req, res: ServerResponse): Promise<void> {
     const body = await req.json();
     sendJson(res, { removed: cur(req).lobby.withdraw(chatOf(body), field(body, "id")) });
+  }
+
+  /** A new chat forked from the message at log row `message` of `channel`: its channel and the message's words. */
+  async function forkChat(req: Req, res: ServerResponse): Promise<void> {
+    const body = await req.json();
+    const row = body.message;
+    if (typeof row !== "number" || !Number.isInteger(row)) {
+      return sendJson(res, { error: "message must be a log row id" }, 400);
+    }
+    try {
+      sendJson(res, await fork(cur(req), field(body, "channel"), row));
+    } catch (e) {
+      if (!(e instanceof ForkRefused)) throw e;
+      sendJson(res, { error: e.message }, 409);
+    }
   }
 
   /** The composer's `@` list: files of the project's repo. */
@@ -225,8 +296,12 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     [["POST"], /^\/api\/queue\/next$/, queueNext],
     [["POST"], /^\/api\/queue\/take$/, queueTake],
     [["GET"], /^\/api\/chats$/, chatList],
+    [["POST"], /^\/api\/chats\/fork$/, forkChat],
     [["GET"], /^\/api\/files$/, files],
     [["GET"], /^\/api\/jobs$/, jobs],
+    [["POST"], /^\/api\/agents\/stop$/, agent("stop")],
+    [["POST"], /^\/api\/agents\/steer$/, agent("steer")],
+    [["POST"], /^\/api\/agents\/revive$/, agent("revive")],
     [["GET"], /^\/api\/search$/, search],
     [["GET"], /^\/api\/stream$/, stream],
   ];

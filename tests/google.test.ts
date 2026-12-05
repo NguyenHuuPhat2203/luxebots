@@ -32,7 +32,7 @@ function browser(opened: string[], extra = "code=x") {
 }
 
 test("test_google_auth_signs_in_with_pkce_and_the_client_secret_keeps_the_token_in_the_store_and_refreshes_it", async () => {
-  const secrets = tmpSecrets({ "google.client_secret": "secret-1" });
+  const secrets = tmpSecrets({ "gmail.client_secret": "secret-1" });
   const claims = Buffer.from(JSON.stringify({ email: "me@gmail.com" })).toString("base64url");
   const sent: [string, string][] = [];
   const answers = [

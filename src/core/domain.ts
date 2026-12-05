@@ -205,6 +205,7 @@ export const EXEC_TOOLS: ReadonlySet<string> = new Set([
   "KillBash",
   "Agent",
   "Task",
+  "SendMessage", // resumes a subagent by its id: it runs one again
 ]);
 
 /**
@@ -215,8 +216,17 @@ export const EXEC_TOOLS: ReadonlySet<string> = new Set([
  * asks before each command by its own rules.
  */
 export function tierOf(tool: string): Tier {
-  if (EXEC_TOOLS.has(tool)) return "exec";
+  if (EXEC_TOOLS.has(tool) || isOwnerMcp(tool)) return "exec";
   return BUILTIN_WRITERS.has(tool) ? "write" : "read";
+}
+
+/**
+ * A tool of an MCP server the owner added (`core/mcp.ts`), named `mcp__<server>__<tool>`: it
+ * runs somebody else's code, so it counts as executing. The harness's own server, `luxebots`,
+ * is not one (its name is never a server of the owner's).
+ */
+export function isOwnerMcp(tool: string): boolean {
+  return tool.startsWith("mcp__") && !tool.startsWith("mcp__luxebots__");
 }
 
 /**
@@ -225,6 +235,15 @@ export function tierOf(tool: string): Tier {
  */
 export function needsApproval(mode: Approval, tool: string, tier = tierOf(tool)): boolean {
   return tier === "exec" ? mode !== "yolo" : tier === "write" && mode === "always-ask";
+}
+
+/**
+ * A conversation to continue as a copy: the provider session `session` as it stood at its
+ * message `at` (null: all of it). The original is left as it was.
+ */
+export interface Copy {
+  readonly session: string;
+  readonly at: string | null;
 }
 
 /**
@@ -239,6 +258,12 @@ export interface BrainRequest {
   readonly model: string;
   readonly effort: Effort;
   readonly session_id: string | null;
+  /**
+   * Continue `session_id` as a copy (a new session id comes back, `session_id` is left as it was),
+   * up to its message `at` (null: all of it). Ignored when there is no `session_id`, and by an
+   * engine that cannot copy a session (only Claude Code can).
+   */
+  readonly fork: { readonly at: string | null } | null;
   readonly tools: readonly string[];
   readonly output_schema: Record<string, unknown> | null;
   /** model calls; past them the agent is told to wrap up, stopped at 1.5x */
@@ -283,6 +308,12 @@ export interface BrainRequest {
    * read, and never by an engine that takes no steers.
    */
   readonly on_delivered: ((id: string | typeof INSTRUCTION) => void) | null;
+  /**
+   * Called with what the caller may do to the run's subagents once the run is live, and with
+   * null when it is over: a chat's developer lends it so a human can stop one subagent. An
+   * engine with no subagents to stop never calls it.
+   */
+  readonly on_control: ((control: RunControl | null) => void) | null;
   /**
    * Called with the path a file tool is about to write, before it writes (a coder's task keeps
    * the file as it was, for an undo) -> null lets the write go on; a text refuses it and is what
@@ -329,6 +360,31 @@ export interface BrainRequest {
         tier?: Tier,
       ) => Promise<string | null>)
     | null;
+  /**
+   * Which of the owner's MCP servers (`core/mcp.ts`) the run may use, by who runs it. null: none
+   * (a guest's turn, a run with no repo settings of Claude Code). Only Claude's engine honours it.
+   */
+  readonly mcp: McpAccess | null;
+}
+
+/** Who asks for MCP servers: the role (or custom agent) name, and whether the run can change nothing (no file, no command). */
+export interface McpAccess {
+  readonly role: string;
+  readonly read_only: boolean;
+}
+
+/** Whether a run with these tools and lent functions can write a file or run a command. */
+export function mayWrite(tools: readonly string[], functions: readonly HarnessTool[]): boolean {
+  return (
+    tools.some((t) => FILE_WRITERS.has(t) || t === "Bash" || t === "PowerShell") ||
+    functions.some((f) => f.writes !== null || f.shell !== null)
+  );
+}
+
+/** What a live run lets its caller do to the subagents it started (`BrainRequest.on_control`). */
+export interface RunControl {
+  /** Stop the subagent task `id` (a `task` trace line's `task_id`): the run itself goes on. */
+  stopTask(id: string): Promise<void>;
 }
 
 /**
@@ -358,6 +414,7 @@ export function newBrainRequest(
     model: DEFAULT_MODEL,
     effort: DEFAULT_EFFORT,
     session_id: null,
+    fork: null,
     tools: [],
     output_schema: null,
     max_calls: 30,
@@ -372,6 +429,7 @@ export function newBrainRequest(
     cache_ttl: null,
     steers: null,
     on_delivered: null,
+    on_control: null,
     before_write: null,
     read_root: null,
     web: null,
@@ -379,6 +437,7 @@ export function newBrainRequest(
     before_stop: null,
     approval: "yolo",
     can_use_tool: null,
+    mcp: null,
     ...init,
   };
 }
@@ -539,6 +598,8 @@ export interface BrainResult {
   readonly error: string | null;
   /** `{}` when the provider reported no token counts */
   readonly usage: Partial<Usage>;
+  /** the session's last message after this run, where a copy can be taken (`Copy.at`); null: the engine has none */
+  readonly tail: string | null;
 }
 
 /**
@@ -577,6 +638,7 @@ export function newBrainResult(
     is_error: false,
     error: null,
     usage: {},
+    tail: null,
     ...init,
   };
 }

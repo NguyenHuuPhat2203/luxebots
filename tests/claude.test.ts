@@ -18,11 +18,15 @@ import {
   newBrainRequest,
   newHarnessTool,
   newSubagent,
+  type RunControl,
   type ShellWatch,
+  type TraceEvent,
 } from "../src/core/domain.ts";
 import { home, memoryDir } from "../src/core/home.ts";
+import { McpConfig } from "../src/core/mcp.ts";
+import { sleep } from "../src/std/aio.ts";
 import { ValueError } from "../src/std/compat.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
+import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 const ask = () => newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
 
@@ -401,12 +405,32 @@ function watching(): { calls: string[]; watch: ShellWatch } {
   };
 }
 
+test("test_a_shell_call_that_writes_to_git_is_denied_with_the_reason_whatever_the_role_runs", async () => {
+  const hooks = await hooksOf({ tools: ["Bash", "PowerShell"] });
+  const shell = pre(hooks, "Bash|PowerShell|Monitor");
+  const refused = (tool: string, input: unknown) => run(shell, preTool(tool, input)).then(denial);
+  assert.equal(
+    await refused("Bash", { command: "cd x && git -C . reset --hard" }),
+    "git reset changes the repo's history or files outside your edits: luxebots leaves that to the human",
+  );
+  assert.match((await refused("PowerShell", { command: "& git push" })) ?? "", /^git push /);
+  assert.match(
+    (await refused("Monitor", { command: "bash -c 'git push -f'" })) ?? "",
+    /^git push /,
+  );
+  // the same call from a subagent is as refused
+  const sub = { ...preTool("Bash", { command: "git commit -m x" }), agent_id: "a1" } as HookInput;
+  assert.match(denial(await run(shell, sub)) ?? "", /^git commit /);
+  assert.deepEqual(await run(shell, preTool("Bash", { command: "git log --oneline | head" })), {});
+  assert.deepEqual(await run(shell, preTool("Monitor", { ws: { url: "ws://x" } })), {});
+});
+
 test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_result_failure_or_denial", async () => {
   const { calls, watch } = watching();
   const hooks = await hooksOf({ before_write: () => null, watch_shell: watch });
   assert.deepEqual(
     hooks.PreToolUse?.map((m) => m.matcher),
-    [READS, WRITES, "Bash", WEB], // where files may be is settled before anything else
+    [READS, WRITES, "Bash|PowerShell|Monitor", "Bash", WEB], // files first, then commands
   );
   const start = pre(hooks, "Bash");
   await run(start, preTool("Bash", { command: "ls" }, "u1"));
@@ -681,4 +705,241 @@ test("test_a_denied_bash_command_ends_its_watch_and_an_allowed_one_does_not", as
   verdict = null;
   assert.equal((await can("Bash", { command: "ls" }, extra("t3")))?.behavior, "allow");
   assert.deepEqual(calls, ["after t1 over"]); // t3 ends with its result, not here
+});
+
+test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_lines_name_the_task", async () => {
+  const stopped: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const query: QueryFn = (params) => {
+    const stream = (async function* (): AsyncGenerator<SDKMessage> {
+      yield {
+        type: "system",
+        subtype: "task_started",
+        task_id: "t1",
+        tool_use_id: "c1",
+        description: "Review the export",
+        task_type: "local_agent",
+        uuid: "u1",
+        session_id: "s1",
+      } as unknown as SDKMessage;
+      await release.promise;
+      yield* finished(params);
+    })();
+    return Object.assign(stream, {
+      stopTask: async (id: string) => {
+        stopped.push(id);
+      },
+    });
+  };
+  const controls: (RunControl | null)[] = [];
+  const lines: TraceEvent[] = [];
+  const run = new ClaudeBrain({ query }).run(
+    { ...ask(), on_control: (c) => controls.push(c) },
+    (e) => lines.push(e),
+  );
+  while (lines.length === 0) await sleep(5);
+  assert.equal((lines[0].input as Record<string, unknown>).task_id, "t1"); // what a stop names the subagent by
+  await controls[0]?.stopTask("t1");
+  assert.deepEqual(stopped, ["t1"]);
+  release.resolve();
+  await run;
+  assert.equal(controls.at(-1), null); // the control goes with the request
+
+  // a query that cannot stop a task refuses, in words
+  const plain = new ClaudeBrain({ query: finished });
+  const held: { control: RunControl | null } = { control: null };
+  await plain.run({
+    ...ask(),
+    on_control: (c) => {
+      held.control ??= c;
+    },
+  });
+  await assert.rejects(async () => held.control?.stopTask("t1"), /cannot stop a task/);
+});
+
+/** The SDK's stream of one run: `messages`, then a finished result. */
+function streaming(messages: object[], seen?: (options: Options) => void): QueryFn {
+  return (params) => {
+    seen?.(params.options);
+    return (async function* (): AsyncGenerator<SDKMessage> {
+      for (const m of messages) yield m as SDKMessage;
+      yield* finished(params);
+    })();
+  };
+}
+
+test("test_a_fork_request_resumes_a_copy_of_its_session_up_to_the_message_it_names", async () => {
+  const asked: Options[] = [];
+  const brain = new ClaudeBrain({ query: streaming([], (o) => asked.push(o)) });
+  await brain.run({ ...ask(), session_id: "s-old", fork: { at: "m-7" } });
+  await brain.run({ ...ask(), session_id: "s-old", fork: { at: null } });
+  await brain.run({ ...ask(), session_id: "s-old" });
+  assert.deepEqual(
+    asked.map((o) => [o.resume, o.forkSession, o.resumeSessionAt]),
+    [
+      ["s-old", true, "m-7"],
+      ["s-old", true, undefined],
+      ["s-old", undefined, undefined],
+    ],
+  );
+});
+
+test("test_a_fork_request_without_a_session_has_nothing_to_copy", async () => {
+  const asked: Options[] = [];
+  const brain = new ClaudeBrain({ query: streaming([], (o) => asked.push(o)) });
+  await brain.run({ ...ask(), fork: { at: "m-7" } });
+  assert.deepEqual(
+    [asked[0]?.resume, asked[0]?.forkSession, asked[0]?.resumeSessionAt],
+    [undefined, undefined, undefined],
+  );
+});
+
+test("test_a_run_ends_at_the_last_message_of_the_main_conversation", async () => {
+  const assistant = (uuid: string, parent: string | null, extra: object = {}) => ({
+    type: "assistant",
+    uuid,
+    parent_tool_use_id: parent,
+    session_id: "s1",
+    message: { id: `api-${uuid}`, content: [], usage: { input_tokens: 0 } },
+    ...extra,
+  });
+  const messages = [
+    assistant("a1", null),
+    assistant("sub", "call-1"), // a subagent's message is not the session's end
+    assistant("a2", null),
+    assistant("err", null, { error: "rate_limit" }), // a synthetic error message is no point to continue from
+  ];
+  const done = await new ClaudeBrain({ query: streaming(messages) }).run(ask());
+  assert.equal(done.tail, "a2");
+  assert.equal((await new ClaudeBrain({ query: streaming([]) }).run(ask())).tail, null);
+});
+
+/** A brain whose home keeps these MCP servers: its options for a run asking as `access`. */
+async function mcpRun(
+  servers: Record<string, object>,
+  secrets: Record<string, string>,
+  request: Partial<BrainRequest>,
+  brain: { disk?: false } = {},
+): Promise<Options> {
+  const store = tmpSecrets(secrets);
+  const file = path.join(tmpDir(), "mcp.json");
+  writeFileSync(file, JSON.stringify({ servers }));
+  const mcp = new McpConfig(file, store);
+  let options: Options | undefined;
+  const query: QueryFn = (params) => {
+    options = params.options;
+    return finished(params);
+  };
+  await new ClaudeBrain({ query, mcp, ...brain }).run({ ...ask(), tools: ["Read"], ...request });
+  assert.ok(options);
+  return options;
+}
+
+const WIKI = { type: "http", url: "https://wiki.example.com/mcp" };
+const FILES = { type: "stdio", command: "npx", args: ["x"], roles: ["software-engineer"] };
+const DEV = { role: "software-engineer", read_only: false };
+
+test("test_the_owners_servers_reach_the_sdk_beside_luxebots_with_their_secret_headers", async () => {
+  const lent = [
+    newHarnessTool({ name: "t", description: "d", schema: {}, handler: async () => "" }),
+  ];
+  const options = await mcpRun(
+    { wiki: WIKI, files: FILES },
+    {
+      "mcp.headers:wiki": '{"Authorization": "Bearer HEADERVALUE"}',
+      "mcp.env:files": '{"K": "ENVVALUE"}',
+    },
+    { mcp: DEV, functions: lent },
+  );
+  const servers = options.mcpServers ?? {};
+  assert.deepEqual(Object.keys(servers).sort(), ["files", "luxebots", "wiki"]);
+  assert.deepEqual(servers.wiki, { ...WIKI, headers: { Authorization: "Bearer HEADERVALUE" } });
+  assert.deepEqual(servers.files, {
+    type: "stdio",
+    command: "npx",
+    args: ["x"],
+    env: { K: "ENVVALUE" },
+  });
+  assert.equal(options.mcpServersDelivery, "initialize"); // env and headers off the command line
+  const plain = await optionsOf({});
+  assert.deepEqual(plain.mcpServers, {}); // none asked: as before
+  assert.equal(plain.mcpServersDelivery, undefined);
+});
+
+test("test_a_run_gets_only_the_servers_its_role_and_read_only_state_allow", async () => {
+  const names = async (mcp: BrainRequest["mcp"]) =>
+    Object.keys((await mcpRun({ wiki: WIKI, files: FILES }, {}, { mcp })).mcpServers ?? {}).sort();
+  assert.deepEqual(await names(DEV), ["files", "wiki"]);
+  assert.deepEqual(await names({ role: "ui-engineer", read_only: false }), ["wiki"]); // not in `files`
+  assert.deepEqual(await names({ role: "tech-lead", read_only: true }), []); // neither says reads
+  assert.deepEqual(await names(null), []); // a guest, a run without repo settings
+  const reads = { wiki: { ...WIKI, reads: true }, files: FILES };
+  const reader = await mcpRun(reads, {}, { mcp: { role: "tech-lead", read_only: true } });
+  assert.deepEqual(Object.keys(reader.mcpServers ?? {}), ["wiki"]);
+});
+
+test("test_a_company_server_hands_no_mcp_server_to_any_run", async () => {
+  const options = await mcpRun({ wiki: WIKI }, {}, { mcp: DEV }, { disk: false });
+  assert.deepEqual(options.mcpServers, {});
+  assert.deepEqual(options.allowedTools, ["Read"]);
+});
+
+test("test_in_yolo_the_owners_tools_run_and_in_exec_they_wait_for_the_human_through_canUseTool", async () => {
+  // yolo: allowed ahead of time, no handler in the way
+  const yolo = await mcpRun({ wiki: WIKI }, {}, { mcp: DEV, approval: "yolo", can_use_tool: null });
+  assert.ok(yolo.allowedTools?.includes("mcp__wiki"));
+  assert.equal(yolo.canUseTool, undefined);
+
+  // exec and always-ask: not allowed ahead of time, so each call reaches the handler
+  for (const approval of ["exec", "always-ask"] as const) {
+    const asked: [string, string | undefined][] = [];
+    let verdict: string | null = "the human said no";
+    const options = await mcpRun(
+      { wiki: WIKI },
+      {},
+      {
+        mcp: DEV,
+        approval,
+        can_use_tool: async (tool, _input, _signal, tier) => {
+          asked.push([tool, tier]);
+          return verdict;
+        },
+      },
+    );
+    assert.ok(!options.allowedTools?.some((t) => t.startsWith("mcp__wiki")), approval);
+    const can = options.canUseTool as CanUseTool;
+    const extra = { signal, toolUseID: "t", requestId: "r" };
+    assert.equal((await can("mcp__wiki__search", { q: "x" }, extra))?.behavior, "deny", approval);
+    verdict = null;
+    assert.equal((await can("mcp__wiki__search", { q: "x" }, extra))?.behavior, "allow", approval);
+    assert.deepEqual(
+      asked,
+      [
+        ["mcp__wiki__search", undefined],
+        ["mcp__wiki__search", undefined],
+      ],
+      approval,
+    );
+  }
+});
+
+test("test_in_yolo_the_handler_still_hears_of_an_mcp_call_so_a_chat_that_read_the_web_can_ask", async () => {
+  const heard: string[] = [];
+  const options = await mcpRun(
+    { wiki: WIKI, files: FILES },
+    {},
+    {
+      mcp: DEV,
+      approval: "yolo",
+      can_use_tool: async (tool) => {
+        heard.push(tool);
+        return tool === "mcp__wiki__search" ? "no" : null;
+      },
+    },
+  );
+  const hook = options.hooks?.PreToolUse?.find((m) => m.matcher === "^mcp__(wiki|files)__")
+    ?.hooks[0];
+  assert.equal(denial(await run(hook, preTool("mcp__wiki__search", {}))), "no");
+  assert.equal(denial(await run(hook, preTool("mcp__files__read", {}))), null);
+  assert.deepEqual(heard, ["mcp__wiki__search", "mcp__files__read"]);
 });

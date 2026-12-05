@@ -141,6 +141,31 @@ export interface SecretsStatus {
   subscription: boolean;
 }
 
+/** How much a watchdog's note matters: `nit` is for the human, `concern` goes to the developer too, `blocker` is raised to the human. */
+export type WatchSeverity = "nit" | "concern" | "blocker";
+
+/** One MCP server of the owner's (`core/mcp.ts`) as GET /api/mcp shows it; never a header or an environment value. */
+export interface McpServerView {
+  name: string;
+  type: "stdio" | "http" | "sse";
+  /** the command line of a stdio server, the address of a remote one */
+  target: string;
+  on: boolean;
+  /** the roles (or custom agents) that get it; "all": every one that writes */
+  roles: string[] | "all";
+  /** the owner says it only reads, so a read-only role may have it too */
+  reads: boolean;
+  /** the name in the secrets store of its HTTP headers (remote) or environment (stdio) */
+  secret: string;
+  secret_set: boolean;
+}
+
+/** GET /api/mcp (personal install): the owner's MCP servers and how many there may be. */
+export interface McpStatus {
+  servers: McpServerView[];
+  limit: number;
+}
+
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */
 export interface RoleSetting {
   name: string;
@@ -154,7 +179,7 @@ export interface RoleSetting {
 export interface SettingsStatus {
   roles: RoleSetting[];
   models: string[];
-  /** the models only a reading role may use (Codex, Gemini) */
+  /** the models only a reading role may use (`openai`, `google`) */
   readers: string[];
   efforts: string[];
   /** The prompt cache's time to live, null = the default. */
@@ -163,6 +188,8 @@ export interface SettingsStatus {
   flows: boolean;
   /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
   approval: "yolo" | "exec" | "always-ask";
+  /** The model the watchdog reviews the developer's turns on, null = off (`/settings watchdog`). */
+  watchdog: string | null;
 }
 
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
@@ -357,6 +384,8 @@ export interface TraceInput {
   total_tokens?: number;
   requests?: number;
   model?: string;
+  /** task lines: the subagent's task id, what `POST /api/agents/*` and `SendMessage` name it by */
+  task_id?: string;
   task_type?: string;
   /** an `Agent` call's tool_use: the subagent it starts and what for (the model's own arguments) */
   subagent_type?: string;
@@ -382,8 +411,24 @@ export type ChannelMsg =
       chat: string | null;
       id?: number;
     }
-  /** `at` (unix s): a notification, listed by the bell */
-  | { type: "notify"; channel: string; text: string; at?: number; id?: number }
+  /**
+   * `at` (unix s): a notification, listed by the bell; `aside`: the answer to a `/btw` question, which the chat's
+   * developer never saw; `watchdog`: the watchdog's note on a running turn, of that severity
+   */
+  | {
+      type: "notify";
+      channel: string;
+      text: string;
+      at?: number;
+      aside?: true;
+      id?: number;
+      watchdog?: WatchSeverity;
+    }
+  /**
+   * the first line of a chat forked from the chat `from` (`POST /api/chats/fork`): `title` is the original's, marked;
+   * the copy of `from`'s lines before the picked message follows
+   */
+  | { type: "fork"; channel: string; from: string; title: string; at?: number; id?: number }
   /** /clear or /delete: drop that channel's transcript */
   | { type: "reset"; channel: string; id?: number }
   /** the web UI switched repo: reload */
@@ -393,7 +438,8 @@ export type ChannelMsg =
   /**
    * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
    * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s;
-   * `seat`: who typed it when it was not the owner (a chat app's member or guest)
+   * `seat`: who typed it when it was not the owner (a chat app's member or guest); `fork`: its turn keeps the
+   * point a new chat can be forked from (`POST /api/chats/fork`): absent on a line of an older build and on a steer
    */
   | {
       type: "human";
@@ -404,6 +450,7 @@ export type ChannelMsg =
       images?: number;
       client?: string;
       seat?: "member" | "guest";
+      fork?: true;
       id?: number;
     }
   /**
@@ -462,6 +509,8 @@ export type ChannelMsg =
       tool?: string | null;
       input?: TraceInput | null;
       call?: string | null;
+      /** the plan task a feature's run works on (a stop names it); absent: not one, or a chat's line */
+      task?: string | null;
       parent?: string | null;
       at?: number; // unix s when the channel pushed it
       id?: number;
@@ -474,6 +523,7 @@ export type ChannelMsg =
       kind: "rate_limit";
       text: string;
       tool?: string | null;
+      task?: string | null;
       input: RateLimit;
       call?: string | null;
       parent?: string | null;
@@ -617,6 +667,14 @@ export interface QueuedMsg {
 /** The answer of `POST /api/lobby/withdraw`: false when the developer's stream already has the steer. */
 export interface WithdrawBody {
   removed: boolean;
+}
+
+/**
+ * The answer of `POST /api/chats/fork`: the new chat's channel, and the picked message's words, for its composer.
+ */
+export interface ForkBody {
+  channel: string;
+  text: string;
 }
 
 /**
