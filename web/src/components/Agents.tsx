@@ -12,10 +12,11 @@ const PROMPT: Record<Exclude<Act, "stop">, string> = {
 };
 
 /** The table of agents (the Work pane has it): a row for the chat's developer, each of its subagents and each agent of its
- *  features (`agentsOf`): state, agent, kind, what it does, tools, requests, tokens, context, time. A row jumps to its card
- *  in the transcript (`onPick`). When the pane is narrow the table scrolls sideways and leaves out the secondary columns
- *  (requests, context). With `onAct` (the owner's) a row also has what the human may do to that one agent (`actsOn`):
- *  Stop, Steer (a text box opens) on a running subagent, Revive (the same) on one that ended, Stop on a feature's run. */
+ *  features (`agentsOf`): the agent with its state's dot (state and kind in its tooltip), what it does on one line, tools,
+ *  requests, tokens, context, time. A row jumps to its card in the transcript (`onPick`). When the pane is narrow the
+ *  secondary columns (requests, context) are left out. With `onAct` (the owner's) a row also has what the human may do to
+ *  that one agent (`actsOn`): Stop, Steer (a text box opens) on a running subagent, Revive (the same) on one that ended,
+ *  Stop on a feature's run. */
 export default function Agents(p: {
   rows: readonly JobRow[];
   onPick: (row: number) => void;
@@ -48,9 +49,7 @@ export default function Agents(p: {
       <table>
         <thead>
           <tr>
-            <th>State</th>
             <th>Agent</th>
-            <th>Kind</th>
             <th>Doing</th>
             <th className="num">Tools</th>
             <th className="num opt">Req</th>
@@ -73,17 +72,14 @@ export default function Agents(p: {
                   className={go === undefined ? undefined : "go"}
                   onClick={go === undefined ? undefined : () => p.onPick(go)}
                 >
-                  <td className="state">
-                    <Glyph state={r.status} /> {c.status}
-                  </td>
-                  <td className="name">
+                  <td className="name" title={`${c.status} - ${c.kind}`}>
+                    <Glyph state={r.status} />{" "}
                     {go === undefined ? (
                       c.name
                     ) : (
                       <button
                         type="button"
                         className="ghost"
-                        title="Show it in the transcript"
                         onClick={(e) => {
                           e.stopPropagation();
                           p.onPick(go);
@@ -93,8 +89,9 @@ export default function Agents(p: {
                       </button>
                     )}
                   </td>
-                  <td>{c.kind}</td>
-                  <td className="doing">{c.doing}</td>
+                  <td className="doing" title={c.doing}>
+                    {c.doing}
+                  </td>
                   <td className="num">{c.tools}</td>
                   <td className="num opt">{c.requests}</td>
                   <td className="num">{c.tokens}</td>
@@ -126,7 +123,7 @@ export default function Agents(p: {
                 </tr>
                 {(asking !== null || failed !== null) && (
                   <tr className="agent-ask">
-                    <td colSpan={10}>
+                    <td colSpan={8}>
                       {asking !== null && (
                         <form
                           onSubmit={(e) => {

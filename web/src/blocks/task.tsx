@@ -16,9 +16,9 @@ import {
 } from "../blocks.ts";
 import { colorFor } from "../office/colors";
 import Transcript, { Prose } from "../components/Transcript.tsx";
-import { ROLES, type RunState, type Trace } from "../types.ts";
+import { ROLES, type Trace } from "../types.ts";
 import BlockView from "./BlockView";
-import { Bar, Body, dash, Glyph, Lines, More, useClock, useExpand, useRel } from "./Frame";
+import { Body, dash, Frame, Glyph, Lines, lead, More, useClock, useExpand, useRel } from "./Frame";
 import ThoughtView from "./Thought";
 import { ReadGroupView } from "./read";
 
@@ -26,17 +26,6 @@ const FOLD = 4; // subagent rows before the fold
 const OUT = { fold: 3, open: 12 }; // result lines under a finished row
 const ERR_FOLD = 1; // a failed row shows its first error line until opened
 const NO_STEPS: ReadonlyMap<string, Trace[]> = new Map();
-
-/** `>>>` while something runs under the bar (the Task block's mark), else the state's own mark. */
-export function RunMark({ state }: { state: RunState }) {
-  return state === "running" ? (
-    <span className="gl sym" role="img" aria-label="running">
-      {">>>"}
-    </span>
-  ) : (
-    <Glyph state={state} />
-  );
-}
 
 /** A subagent's or a run's own lines as blocks, drawn as the transcript draws them (reads grouped, thinking folded),
  *  one level in. `live`: it still runs. */
@@ -92,9 +81,9 @@ export const AgentName = ({ name }: { name: string }) =>
 
 const LABEL: Record<TaskRow["state"], string> = {
   running: "",
-  done: " [done]",
-  failed: " [failed]",
-  stopped: " [stopped]",
+  done: "",
+  failed: " failed",
+  stopped: " stopped",
 };
 
 /** One subagent: its row, the tool it runs now (while it runs) or the first lines of its answer (once done), and under the
@@ -128,7 +117,7 @@ function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live
       </div>
       {row.tool && (
         <div className="ln blk-dim trow-sub">
-          {"'- "}
+          {lead("'- ")}
           {row.tool.name}
           {row.tool.target && `: ${rel(row.tool.target)}`}
           {row.tool.ms !== undefined && ` - ${fmtDur(row.tool.ms)}`}
@@ -166,10 +155,7 @@ function TaskView({
   useClock(state === "running");
   const fold = foldTasks(rows, open ? rows.length : FOLD);
   return (
-    <div className={`blk st-${state}`}>
-      <Bar>
-        <RunMark state={state} /> {taskTitle(rows)}
-      </Bar>
+    <Frame state={state} head={taskTitle(rows)} foot={taskFooter(rows, now)}>
       <Body>
         {fold.shown.map((r) => (
           <Row key={r.key} row={r} steps={steps.get(r.call) ?? []} live={live} />
@@ -181,8 +167,7 @@ function TaskView({
           />
         )}
       </Body>
-      <Bar dim>{taskFooter(rows, now)}</Bar>
-    </div>
+    </Frame>
   );
 }
 export default memo(TaskView, sameTasks);

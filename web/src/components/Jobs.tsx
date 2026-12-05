@@ -1,5 +1,5 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { Glyph, useClock, useRepoRoot } from "../blocks/Frame";
+import { useEffect, useState } from "react";
+import { Glyph, lead, useClock, useRepoRoot } from "../blocks/Frame";
 import JobView from "./JobView";
 import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "../jobrows";
 
@@ -14,7 +14,6 @@ export default function Jobs(p: {
   rows: readonly JobRow[];
   onJump: (row: number) => void;
   onAgents?: () => void;
-  empty?: ReactNode; // what stands in its place while there is nothing to show (the default: nothing)
 }) {
   const now = Date.now() / 1000;
   const shown = jobs(p.rows, now);
@@ -34,7 +33,7 @@ export default function Jobs(p: {
     const t = setTimeout(() => wake((n) => n + 1), (leaves - Date.now() / 1000) * 1000 + 50);
     return () => clearTimeout(t);
   }, [leaves]);
-  if (!shown.length) return p.empty ?? null;
+  if (!shown.length) return null;
   const { shown: rows, more } = cap(shown);
   return (
     <section className="jobs" aria-label="Jobs">
@@ -75,7 +74,12 @@ function Row(p: { r: JobRow; now: number; onJump: (row: number) => void }) {
         <span className="jr-head">{head}</span>
         <time>{time}</time>
       </button>
-      {step && <div className="jr-sub">'- {step}</div>}
+      {step && (
+        <div className="jr-sub">
+          {lead("'- ")}
+          {step}
+        </div>
+      )}
       {running && r.view && <JobView view={r.view} />}
     </li>
   );

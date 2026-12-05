@@ -1,11 +1,11 @@
 import { memo, useState } from "react";
 import { fmtDur, target } from "../blocks.ts";
-import { Bar, Body, dash, useClock, useRel } from "../blocks/Frame.tsx";
-import { AgentName, Nested, RunMark } from "../blocks/task.tsx";
+import { Body, dash, Frame, lead, useClock, useRel } from "../blocks/Frame.tsx";
+import { AgentName, Nested } from "../blocks/task.tsx";
 import { latestTool, type Run, resultInput } from "../feed.ts";
 
-/** One agent run on a feature channel, drawn as one subagent row in a frame: `>>> role fid` while it runs (`[+]` or `[-]`
- *  once it is done), the tool it is at, and in the foot `N tools - $0.12 - 1m04s`. A click on the name opens the run's own
+/** One agent run on a feature channel, drawn as one subagent row in a card: `role fid` with the state's dot, the tool it
+ *  is at, and in the foot `N tools - $0.12 - 1m04s`. A click on the name opens the run's own
  *  blocks. `gateTexts` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
 function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
   const [open, setOpen] = useState(false);
@@ -35,9 +35,9 @@ function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
   if (ms !== undefined) meta.push(fmtDur(ms));
   return (
     <div className="blk-wrap" data-row={run.at}>
-      <div className={`blk st-${state}`}>
-        <Bar>
-          <RunMark state={state} />{" "}
+      <Frame
+        state={state}
+        head={
           <button
             type="button"
             className="row-toggle fg"
@@ -46,11 +46,13 @@ function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
           >
             <AgentName name={run.role} /> {run.fid}
           </button>
-        </Bar>
+        }
+        foot={dash(meta)}
+      >
         {at && (
           <Body>
             <div className="ln blk-dim">
-              {"'- "}
+              {lead("'- ")}
               {at.tool}
               {what && `: ${rel(what)}`}
             </div>
@@ -64,8 +66,7 @@ function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
             />
           </Body>
         )}
-        <Bar dim>{dash(meta)}</Bar>
-      </div>
+      </Frame>
     </div>
   );
 }

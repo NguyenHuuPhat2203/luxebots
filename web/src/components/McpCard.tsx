@@ -107,23 +107,23 @@ export default function McpCard() {
   const keep = useRun("/api/secrets", load);
   const [sse, setSse] = useState(false);
   return (
-    <section className="card">
-      <h3>
-        MCP servers{" "}
-        {data && (
-          <small>
-            {data.servers.length} of {data.limit}
-          </small>
-        )}
-      </h3>
+    <details className="card">
+      <summary>
+        <h3>
+          MCP servers{" "}
+          {data && (
+            <small>
+              {data.servers.length} of {data.limit}
+            </small>
+          )}
+        </h3>
+      </summary>
       {data && (
         <>
           <p className="note">
-            Tool servers of your own for the agents: a program luxebots starts, or an address it
-            calls. Only Claude's agents get them (not a role on a Codex or Antigravity model), the
-            roles you name, and never a guest in a chat app. Their tools wait for your OK as the
-            approval mode says, and a change applies from the next run. A server that only reads may
-            also go to roles that only read.
+            Tool servers for Claude's agents in the roles you name (never a chat app's guest): a
+            program luxebots starts, or an address. Their tools follow the approval mode; a change
+            applies from the next run.
           </p>
           <ul className="card-list">
             {data.servers.length === 0 && <li className="none">No MCP servers yet.</li>}
@@ -167,6 +167,6 @@ export default function McpCard() {
         </>
       )}
       <TabStatus error={error} loading={loading} reply={reply || keep.reply} />
-    </section>
+    </details>
   );
 }

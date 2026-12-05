@@ -247,8 +247,8 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <text class="strong" x="152" y="158">software-engineer</text>
   <text x="152" y="176">I will add a CSV export button.</text>
   <rect class="wf-line" x="152" y="186" width="200" height="40" rx="4"/>
-  <text class="mono" x="160" y="203">+--- [+] Read report.tsx ---</text>
-  <text class="mono muted" x="160" y="219">|  58 lines</text>
+  <text class="mono" x="160" y="203">● Read report.tsx</text>
+  <text class="mono muted" x="160" y="219">  58 lines</text>
   <rect class="wf-human" x="238" y="240" width="168" height="24" rx="12"/>
   <text x="250" y="256">Add a PDF button too</text>
   <rect class="wf-box" x="150" y="322" width="256" height="40" rx="12"/>
@@ -288,11 +288,11 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <ol class="legend">
   <li>The top bar. From the left after the Workspace box: search, the agents' memory, Connections (only when chat apps are in use), Settings, the bell, the theme switch, and the <strong>Panes</strong> menu. On the company server, the user name and the <strong>Sign out</strong> button sit next to the luxebots name.</li>
   <li>The <strong>Workspace</strong> box: the repo being worked on. On a personal install, the last entry <strong>Open a folder…</strong> lets you type the path of another repo.</li>
-  <li>The <strong>Chats</strong> pane: every chat of the repo, in groups Needs you (chats with a waiting slip, marked with a gold dot), Running, Today, Yesterday, Earlier; Inbox and Routines at the bottom. A chat that did not start on the web has a source label (VS Code, Telegram, Discord, Slack, Terminal). The <strong>New chat</strong> button is at the top.</li>
+  <li>The <strong>Chats</strong> pane: every chat of the repo, in groups Needs you, Running, Today, Yesterday, Earlier; Inbox and Routines at the bottom. The mark on the left of a row: a gold dot when a slip waits in that chat, a pulsing dot while it runs. A chat that did not start on the web has a source label (VS Code, Telegram, Discord, Slack, Terminal). The <strong>New chat</strong> button is at the top.</li>
   <li>The <strong>Chat</strong> pane: the chat's name is the first line you typed (a chat with only images is named <code>1 image</code> or <code>N images</code>), and the ⋯ menu (New session, Compact, Clear history, Save as skill). When the Chats pane is not shown, the chat name is a chat picker and there is a New chat button.</li>
   <li>The gold slip: what is waiting for you to decide. Below it is the transcript: the agent's words, the tool blocks, your messages.</li>
   <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue.</li>
-  <li>The <strong>Work</strong> pane: <strong>Waiting for you</strong> (every slip waiting in the repo; click a row to open its chat and bring the slip up), <strong>Progress N/M</strong>, <strong>Jobs</strong> and the <strong>Agents</strong> table.</li>
+  <li>The <strong>Work</strong> pane: <strong>Waiting for you</strong> (every slip waiting in the repo, or <code>none</code>; click a row to open its chat and bring the slip up), then, only when they have something to show, <strong>Progress N/M</strong>, <strong>Jobs</strong> and the <strong>Agents</strong> table.</li>
   <li>The tab group <strong>Changes</strong>, <strong>Preview</strong>, <strong>Office</strong>: see the entries below.</li>
   <li>The status line: repo, share of context used, the chat's cost, quota, the <code>AG N</code> button (opens the Work pane) and <code>?</code> (the key table).</li>
 </ol>
@@ -415,9 +415,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <h2>Reading the transcript</h2>
 <ul>
   <li>The agent's words show as markdown, with an avatar and the role name.</li>
-  <li>Each tool call is an <strong>ASCII frame block</strong>, in the style of omp's terminal:
+  <li>Each tool call is a <strong>block</strong>: a card whose head names the tool, or a single line with a tree under it for light calls (searches, a run of reads, memory):
     <ul>
-      <li>Status marks: <code>[~]</code> running, <code>[+]</code> done, <code>[-]</code> error, <code>[!]</code> warning, <code>[#]</code> cancelled, <code>[ ]</code> waiting, <code>[i]</code> info. While a block runs, the mark spins <code>[|] [/] [-] [\]</code> (on a machine set to reduce motion it stays at <code>[~]</code>), so <code>[-]</code> is an error only once the block has stopped moving.</li>
+      <li>The dot before the name is the state: a turning ring while it runs, green done, red error, amber warning, grey cancelled, a hollow ring waiting. A card's left edge takes the same colour, so a failed call stands out in a long turn. Hover the dot for its name.</li>
       <li>A long block is cut short. The line <code>… N more lines [Ctrl+O: Expand]</code> opens that block alone; <kbd>Ctrl</kbd>+<kbd>O</kbd> opens or folds all of them.</li>
       <li>File reads in a row are merged into one Read group.</li>
     </ul>
@@ -437,7 +437,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   </li>
   <li>The <strong>Agents table</strong> is also in the Work pane; the <strong>Agents</strong> button of the Jobs table or <code>AG N</code> on the status line brings the Work pane up.
     <ul>
-      <li>Columns: State, Agent, Kind, Doing, Tools, Req, Tok, Ctx, Time. A narrow pane drops Req and Ctx.</li>
+      <li>Columns: Agent (its state's dot before the name; hover it for the state and the kind), Doing (one line; hover for all of it), Tools, Req, Tok, Ctx, Time. A narrow pane drops Req and Ctx.</li>
       <li>Click a row to jump to its place in the transcript.</li>
       <li>The last column has the buttons for that one agent, beside the chat's own Stop. On a running subagent: <strong>Stop</strong> ends it and the developer goes on; <strong>Steer</strong> opens a box and tells the developer what to pass on to it. On a subagent that ended or was stopped: <strong>Revive</strong> opens a box, and the developer resumes it with your words (a new turn starts when the developer is not working). On a feature's agent that works: <strong>Stop</strong> ends that task alone; the feature stops with <code>&lt;role&gt; failed: stopped by the human</code> and its other tasks go on. A feature's task takes no words: say what to change when you reject at its gate. A subagent is steered through the developer, so it hears you at the developer's next step, not at once.</li>
     </ul>
@@ -691,7 +691,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out.</td></tr>
     <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>).</td></tr>
-    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>MCP servers</strong> card (add, switch and drop your own tool servers; see <a href="#mcp">Your own MCP servers</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
+    <tr><td><strong>Connections</strong></td><td class="wrap">One line per card, folded; its state is beside the name (<code>not connected</code>, <code>@bot on</code>, <code>0 of 100</code>…), and a click opens it. A chat app's card opens by itself while someone waits for your Allow. The cards: Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>MCP servers</strong> card (add, switch and drop your own tool servers; see <a href="#mcp">Your own MCP servers</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Add, run, pause and delete routines; a Slack webhook for each routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">The numbers of <code>/stats</code> and the proposals of <code>/retro</code>. <strong>Refresh</strong> asks the model again and costs a little money.</td></tr>
   </tbody>

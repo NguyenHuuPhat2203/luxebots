@@ -33,7 +33,7 @@ export function WebSearch({ b }: { b: Block }) {
       : []),
   ]);
   return (
-    <Frame state={b.state} sym="web" head={head}>
+    <Frame state={b.state} head={head}>
       {b.state === "failed" ? (
         <Body>
           <Err id={b.key} text={text} />

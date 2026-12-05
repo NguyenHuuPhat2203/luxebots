@@ -128,6 +128,16 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .card form { display: flex; gap: var(--s-2); }
 .card form input { flex: 1; min-width: 0; }
 .card label { display: flex; align-items: center; gap: var(--s-2); }
+/* a folded card (Connections): its head is the summary, a chevron on the right; opened, its parts stack */
+details.card { display: block; }
+details.card > * + * { margin-top: var(--s-2); }
+details.card > summary { display: flex; align-items: center; gap: var(--s-2); list-style: none; cursor: pointer; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary h3 { flex: 1; min-width: 0; }
+details.card > summary::after { content: ""; flex: none; width: 6px; height: 6px; margin-right: 2px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform var(--m-out) var(--m-ease); }
+details.card[open] > summary::after { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { details.card > summary::after { transition: none; } }
+.card h4 small { margin-left: var(--s-1); color: var(--dim); font-weight: 400; }
 .note { margin: 0; overflow-wrap: anywhere; color: var(--muted); }
 .card-list { margin: 0; padding: 0; list-style: none; }
 .card-list li { display: grid; gap: 2px var(--s-3); padding: 4px 0; }
@@ -170,9 +180,14 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .grid th, .grid td { padding: var(--s-1) var(--s-3) var(--s-1) 0; border-bottom: 1px solid var(--border); }
 .grid td small { margin-left: var(--s-2); color: var(--muted); }
 .grid select { height: var(--btn-h); }
+.grid.models { table-layout: fixed; }
+.grid.models th:first-child { width: 36%; }
+.grid.models th:last-child { width: 24%; }
+.grid.models select { width: 100%; }
 .tab .row, .tab form.add { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
 .tab .row button, .tab .card form button { height: var(--btn-h); }
-.tab label.inline { display: flex; align-items: center; gap: var(--s-3); font-size: var(--t-label); }
+.tab label.inline { display: grid; grid-template-columns: 7.5rem 12rem minmax(0, 1fr); align-items: center; gap: var(--s-3); font-size: var(--t-label); }
+.tab label.inline select { width: 100%; }
 .tab label.inline small { color: var(--muted); }
 .card form { flex-wrap: wrap; }
 .card form select, .card form input[type=time], .card form input[type=number] { flex: 0 0 auto; width: auto; }
@@ -234,12 +249,13 @@ button.ghost { border-color: transparent; color: var(--muted); display: inline-f
 .chats-scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--s-1)); padding: 0 var(--s-1); }
 .chats-pane h2 { margin: var(--s-3) var(--s-2) var(--s-1); font: 400 var(--t-meta)/1.4 var(--sans); color: var(--muted); }
 .chats-pane ul { margin: 0; padding: 0; list-style: none; }
-.chat-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-2); width: 100%; height: auto; min-height: 30px; padding: 5px var(--s-2); border: 0; border-radius: var(--r-sm); color: var(--prose); font: 400 var(--t-label)/1.4 var(--sans); text-align: left; }
+.chat-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s-2); width: 100%; height: auto; min-height: 30px; padding: 5px var(--s-2); border: 0; border-radius: var(--r-sm); color: var(--prose); font: 400 var(--t-label)/1.4 var(--sans); text-align: left; }
 .chat-row[aria-current] { background: var(--pill-bg); color: var(--fg); }
+.cr-mark { display: inline-flex; justify-content: center; }
+.cr-mark .need-dot, .cr-mark .dot { margin: 0; }
 .cr-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cr-side { display: inline-flex; align-items: center; color: var(--dim); font: var(--t-meta) var(--mono); }
-.cr-side .dot { margin: 0 12px 0 4px; } /* the pulse ring grows past the dot: room so it never touches the time */
-.cr-source { grid-column: 1 / -1; color: var(--dim); font: var(--t-meta) var(--sans); }
+.cr-side { color: var(--dim); font: var(--t-meta) var(--mono); }
+.cr-source { grid-column: 2 / -1; color: var(--dim); font: var(--t-meta) var(--sans); }
 .need-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 4px; border-radius: 50%; background: var(--accent); }
 .chats-pinned { flex: none; margin: 0 calc(-1 * var(--s-1)); padding: var(--s-1) var(--s-1) var(--s-2); border-top: 1px solid var(--border); }
 

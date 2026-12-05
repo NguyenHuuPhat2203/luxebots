@@ -37,7 +37,7 @@ export default function Memory({ b }: { b: Block }) {
     head = `Remember: ${clipText(about || String(args.text ?? ""))}`;
   } else head = `Forget ${args.id ?? ""}`;
   return (
-    <Plain state={bad ? "failed" : b.state} sym="mem" head={head}>
+    <Plain state={bad ? "failed" : b.state} head={head}>
       {bad ? (
         <Err id={b.key} text={text} indent />
       ) : recall && foundCount(text) > 0 ? (

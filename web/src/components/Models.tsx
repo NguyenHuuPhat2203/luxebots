@@ -61,10 +61,9 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
       {data && (
         <>
           <p className="note">
-            Default means the model chosen in the composer. OpenAI and Google only read, so only
-            roles that only read can use them.
+            Default: the composer's model. OpenAI and Google: read-only roles only.
           </p>
-          <table className="grid">
+          <table className="grid models">
             <thead>
               <tr>
                 <th>Role</th>
@@ -88,7 +87,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
                 </option>
               ))}
             </select>
-            <small>how long conversations stay cached</small>
+            <small>how long a conversation stays cached</small>
           </label>
           <label className="inline">
             Feature flow
@@ -101,7 +100,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
               <option value="off">off</option>
               <option value="on">on</option>
             </select>
-            <small>spec, plan, code, review, gates; old features wait while it is off</small>
+            <small>spec, plan, code, review behind your gates; off pauses old features</small>
           </label>
           <label className="inline">
             Tool approval
@@ -117,10 +116,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
                 </option>
               ))}
             </select>
-            <small>
-              the chat's developer asks you before:{" "}
-              {APPROVALS.find((a) => a.mode === data.approval)?.asks}
-            </small>
+            <small>asks you before: {APPROVALS.find((a) => a.mode === data.approval)?.asks}</small>
           </label>
           <label className="inline">
             Watchdog
@@ -144,10 +140,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
                 </option>
               ))}
             </select>
-            <small>
-              a cheap reviewer reads the developer's turn as it runs: a note goes to you, a concern
-              to the developer too, a blocker to your bell
-            </small>
+            <small>a cheap model reviews each turn as it runs and warns you</small>
           </label>
         </>
       )}
