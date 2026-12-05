@@ -78,6 +78,16 @@ test("test_a_guests_turn_is_a_strangers_cheap_small_read_only_and_inside_the_rep
   }
 });
 
+test("test_a_guest_gets_none_of_the_owners_mcp_servers_and_the_developer_asks_as_a_writing_role", async () => {
+  const { last, project } = env();
+  await project.lobby.say("Ann: how does login work?", { chat: CHAT, seat: "guest" }).promise;
+  assert.equal(last().mcp, null);
+  await project.lobby.say("fix it", { chat: "web:1" }).promise;
+  assert.deepEqual(last().mcp, { role: "software-engineer", read_only: false });
+  await project.lobby.say("Bo: fix it", { chat: "discord:78", seat: "member" }).promise; // the owner's OK waits per call
+  assert.deepEqual(last().mcp, { role: "software-engineer", read_only: false });
+});
+
 test("test_what_a_members_turn_executes_waits_for_the_owner_and_it_reads_inside_the_repo_and_writes_no_memory", async () => {
   const { repo, brain, project, last } = env(); // `/settings approval` is yolo
   let told: (string | null)[] = [];

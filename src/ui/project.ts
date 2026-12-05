@@ -7,6 +7,7 @@ import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped } from "../brains/brain.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
+import { AutoResearch } from "../chat/autoresearch.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Lobby, type SayOptions, type Seat } from "../chat/lobby.ts";
@@ -16,13 +17,14 @@ import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
+import type { McpConfig } from "../core/mcp.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
-import type { ChannelMsg, ForkBody, JobMsg } from "../core/wire.ts";
+import type { ChannelMsg, ForkBody, JobMsg, WatchSeverity } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
-import { type ChatSlipKind, Humans } from "../orchestrator/ports.ts";
+import { type ChatSlipKind, Humans, watchdogLine } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
 import {
   type Event,
@@ -42,11 +44,14 @@ import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
+import { autoresearchCommands } from "./commands/autoresearch.ts";
+import { exportCommands } from "./commands/export.ts";
 import { featureCommands } from "./commands/features.ts";
 import { type Aside, forkCommands } from "./commands/fork.ts";
 import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
+import { mcpCommands } from "./commands/mcp.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
@@ -98,6 +103,17 @@ export class Channels extends Humans {
   /** A note that the web UI's bell lists too: `at` marks a message as a notification. */
   alert(channel: string, text: string): void {
     this.push({ type: "notify", channel, text, at: unixNow() });
+  }
+
+  /** The watchdog's note on a running turn: a line of the chat, dated, so the bell can list a `blocker`. */
+  override watchdog(chat: string, severity: WatchSeverity, note: string): void {
+    this.push({
+      type: "notify",
+      channel: chat,
+      text: watchdogLine(severity, note),
+      at: unixNow(),
+      watchdog: severity,
+    });
   }
 
   /**
@@ -296,6 +312,8 @@ export interface Project {
   readonly links: Links;
   /** Whether its human trusts the repo (`/trust`); always on for a company server's project. */
   readonly trust: Trust;
+  /** The optimise loop (`/autoresearch`); null on a company server, whose repo is not on its disk. */
+  readonly autoresearch: AutoResearch | null;
   /** The slash commands of this project, built once; each call says where it was typed. */
   readonly commands: Commands;
 }
@@ -317,6 +335,8 @@ export interface Shared {
   readonly inbox: Inbox | null;
   /** a personal install's git hosting config; null on company server or terminal light app */
   readonly git: GitConfig | null;
+  /** a personal install's MCP servers for the agents; null on a company server */
+  readonly mcp: McpConfig | null;
   /** the home's credentials (`core/secrets.ts`) */
   readonly secrets: Secrets;
   /** the chat apps by name (none on a company server) */
@@ -407,12 +427,15 @@ function commandsOf(
       secretCommands(remote ? null : shared.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
+      exportCommands(),
       featureCommands(p, p.context, reset),
       forkCommands(p.log, (chat, row) => fork(p, chat, row), aside),
       inboxCommands(shared.inbox, apps),
       gitCommands(remote ? null : shared.git, p.orch),
+      mcpCommands(remote ? null : shared.mcp, p.roster),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
+      autoresearchCommands(p.autoresearch),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
       appCommands(shared.apps),
     ],
@@ -534,6 +557,19 @@ export function buildProject(
         scope: path.basename(project),
       });
   const retro = new Retro(orch, brain, repo, changes);
+  const autoresearch = remote
+    ? null
+    : new AutoResearch({
+        repo,
+        brain,
+        sessions,
+        settings,
+        approvals,
+        trust,
+        background,
+        notify: (chat, text) => channels.notify(chat, text),
+        trace: (chat, role, ev) => channels.trace(chat, role, ev),
+      });
   const built = {
     repo,
     orch,
@@ -553,6 +589,7 @@ export function buildProject(
     roster,
     links,
     trust,
+    autoresearch,
   };
   return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
 }

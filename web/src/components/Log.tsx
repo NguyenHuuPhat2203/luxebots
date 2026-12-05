@@ -206,7 +206,7 @@ function LogBody(p: Props) {
               );
             }
             if (m.type === "notify") {
-              const bad = FAILURE.test(m.text);
+              const bad = FAILURE.test(m.text) || m.watchdog === "blocker";
               return (
                 <div
                   key={m.id ?? i}

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { Chat, FeatureSummary, SlipMsg } from "../../src/core/wire.ts";
 import {
   chatName,
+  exportHref,
   forkable,
   groupChats,
   sourceLabel,
@@ -217,4 +218,16 @@ test("test_only_the_webs_and_the_terminals_own_chats_can_be_forked", () => {
   ]) {
     assert.equal(forkable(id), false, id);
   }
+});
+
+test("test_the_export_link_names_the_chat_in_a_form_the_server_reads_and_raw_only_when_asked", () => {
+  assert.equal(
+    exportHref("web:ab12", "md", false),
+    "/api/export?channel=web%3Aab12&format=md&raw=0",
+  );
+  assert.equal(exportHref("", "html", true), "/api/export?channel=&format=html&raw=1");
+  assert.equal(
+    exportHref("telegram:1-2&x=y", "md", false),
+    "/api/export?channel=telegram%3A1-2%26x%3Dy&format=md&raw=0",
+  );
 });

@@ -109,11 +109,14 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#working">Working with the developer</a>
   <a href="#running">While the agent works</a>
   <a href="#branching">Going back, and asking on the side</a>
+  <a href="#watchdog">The watchdog</a>
   <a href="#transcript">Reading the transcript</a>
   <a href="#review">Review: the gold slip</a>
   <a href="#checks">Declarations for the repo</a>
   <a href="#feature">Feature flow</a>
   <a href="#git">Git hosting: MR/PR</a>
+  <a href="#autoresearch">Autoresearch</a>
+  <a href="#mcp">Your own MCP servers</a>
   <a href="#settings">Settings</a>
   <a href="#tools">Search, memory, retro, skills</a>
   <a href="#commands"><code>/</code> commands</a>
@@ -357,6 +360,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li><strong>Compact</strong>: shrinks the context (<code>/compact</code>), those sessions too.</li>
       <li><strong>Clear history</strong>: forgets the history, keeps the cost (<code>/clear</code>), forgets those sessions too.</li>
       <li><strong>Save as skill</strong>: saves what the chat taught as a skill (<code>/learn</code>).</li>
+      <li><strong>Export…</strong>: saves the chat as a file (<code>/export</code>): pick Markdown or an HTML page and press Download. Secrets and personal data are taken out unless you tick <strong>Keep secrets and personal data</strong> (the server's admin only; it warns you).</li>
     </ul>
   </li>
   <li>A turn is stopped if 20 minutes pass with no sign of work (the time spent waiting for your approval does not count), and it runs 3 hours at most.</li>
@@ -394,6 +398,16 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li><strong><code>/btw &lt;question&gt;</code></strong> asks something on the side. It does not wait for the developer's turn and does not block it: a read-only run (Read, Grep and Glob only; no shell, no writes, no notes; few calls and little money) on a copy of the developer's session as it stands. The answer shows in the chat set apart, with its cost; the developer's session, its next turn and what is replayed to any model never hold the question or the answer. With no session of the developer's yet, the run reads the chat's recent lines instead. In a chat app's server thread a guest may use it too.</li>
+</ul>
+</section>
+
+<section id="watchdog">
+<h2>The watchdog</h2>
+<p>A cheap second model can watch the developer while it works and speak up before you see the result. It is off by default: turn it on in Settings › Models › <strong>Watchdog</strong> (pick the model), or with <code>/settings watchdog on</code> (the default model is <code>haiku</code>) and <code>/settings watchdog off</code>.</p>
+<ul>
+  <li>It looks after the developer writes a file, or after a few tool calls, never while a look is still running, and it stops after six looks or about ten cents in one turn. It only reads what the developer did; it has no tools, so it also works on a repo you have not trusted.</li>
+  <li>Most looks end in silence. When it has something to say, the chat shows a line that starts with <code>watchdog (nit)</code>, <code>(concern)</code> or <code>(blocker)</code>. A <strong>nit</strong> is for you only. A <strong>concern</strong> is also told to the developer, labelled as the watchdog's (the developer is told it is not you). A <strong>blocker</strong> is told to the developer too and shows in the bell under <strong>Needs you</strong> (and as a desktop alert, when those are on); the turn is not stopped, press <strong>Stop</strong> yourself if you agree.</li>
+  <li>What it costs is added to the turn's cost line. A look that fails is skipped without a word. Chat apps' guests are never watched, and the coders of a feature (the multi-role flow) are not watched either: you review them at the gates.</li>
 </ul>
 </section>
 
@@ -642,14 +656,41 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 <p>It needs the feature flow on: with it off there are no features, and luxebots stops asking the host too.</p>
 </section>
 
+<section id="autoresearch">
+<h2>Autoresearch: improving a number</h2>
+<p>Give the developer a goal and a command that prints a number, and it tries changes one at a time. luxebots measures the number after each try, keeps the change when it got better and puts the files back when it did not.</p>
+<ul>
+  <li><code>/autoresearch &lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;]</code>: starts a run. <code>--lower</code> (the default) wants a smaller number, <code>--higher</code> a larger one; at most <code>N</code> tries (10); at most that many dollars of the developer's turns (5).</li>
+  <li><code>/autoresearch status</code>, <code>/autoresearch stop</code>, <code>/autoresearch discard</code> (removes the branch and the worktree, once the run has ended).</li>
+  <li>The command runs in the run's own <strong>git worktree</strong>, on the new branch <code>autoresearch/&lt;id&gt;</code> cut from the committed HEAD of the repo (what is not committed in your checkout is not in it). It must print a line <code>METRIC &lt;name&gt;=&lt;number&gt;</code>; the last such line counts. A command that crashes, or prints no such line, is a failed try, never a guessed number.</li>
+  <li>The number is measured once before the first try (the baseline). A try that improves on the best so far is committed by luxebots (<code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); a try that does not, crashes or prints no line is put back, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
+  <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>) and, at the end, a summary: the baseline and the best value, the kept commits, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
+  <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it. A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
+  <li>The repo must be a git repository and trusted (<code>/trust on</code>), since the command runs its code. The developer works with the chat's approval mode, reads only inside the worktree, and has no web. On a company server the command is for the admin and is not available (the repo is not on the server).</li>
+</ul>
+</section>
+
+<section id="mcp">
+<h2>Your own MCP servers</h2>
+<p>An MCP server gives the agents tools of yours (a database, a ticket tracker, a browser). You add up to 100, on a personal install, and they apply from the next run: no restart. They are kept in <code>mcp.json</code> in luxebots' home (readable only by you). A token never goes in that file: a remote server's HTTP headers and a local server's environment are keys of the <strong>Keys &amp; tokens</strong> store, typed on the web only.</p>
+<ul>
+  <li><strong>Add:</strong> Settings › Connections › <strong>MCP servers</strong>: <em>Add a program</em> (a name, and the command and its arguments, for example <code>npx -y @acme/files /path</code>; the arguments split at spaces) or <em>Add an address</em> (a name and an <code>https://</code> or <code>http://</code> address, with <strong>SSE</strong> ticked for a server-sent-events one). Or type <code>/mcp add &lt;name&gt; &lt;command&gt; [args...]</code> or <code>/mcp add &lt;name&gt; --url &lt;url&gt; [--sse]</code>. A name is 1 to 32 of <code>a-z</code>, <code>0-9</code>, <code>_</code> and <code>-</code>, never <code>luxebots</code>. A command, argument or address that holds a token is refused: keep the token as the server's headers or environment instead.</li>
+  <li><strong>Its secret:</strong> the card has a field for each server, for a JSON object such as <code>{"Authorization": "Bearer …"}</code> (a remote server's headers) or <code>{"API_KEY": "…"}</code> (a local server's environment). It is kept as <code>mcp.headers:&lt;name&gt;</code> or <code>mcp.env:&lt;name&gt;</code>, checked for its shape, and never shown again. Dropping the server drops it.</li>
+  <li><strong>Who gets it:</strong> by default every role that writes (the chat's developer, the feature's coders). <code>/mcp roles &lt;name&gt; software-engineer,ui-engineer</code> (or the card's Roles field) limits it to those roles or to a custom agent by its name; <code>all</code> goes back. A role that only reads (the planner, the reviewers, a custom department) gets a server only when you say it only reads: <code>/mcp reads &lt;name&gt; on</code>. Never a guest in a chat app, never the inbox's desk, and never on a company server.</li>
+  <li><strong>Only Claude's agents.</strong> A role you put on an OpenAI or Google model does not get your servers.</li>
+  <li><strong>Asking first:</strong> their tools count as running something. With <code>/settings approval exec</code> or <code>always-ask</code> each call waits for your OK as a slip (<code>Allow mcp__wiki__search?</code>); approving it for the chat covers that tool, not the whole server. With <code>yolo</code> they run, unless the chat has read the web or the repo is not <a href="#checks">trusted</a>, or a member of a chat app asked: then they wait too.</li>
+  <li><strong>Switch and remove:</strong> <code>/mcp on &lt;name&gt;</code>, <code>/mcp off &lt;name&gt;</code>, <code>/mcp drop &lt;name&gt;</code>, or the card's buttons. A bare <code>/mcp</code> lists the servers (name, kind, address, on or off, roles, whether its secret is set, never its value). How many tools a server has is known only once a run uses it.</li>
+</ul>
+</section>
+
 <section id="settings">
 <h2>Settings</h2>
 <table>
   <thead><tr><th>Tab</th><th>Used for</th></tr></thead>
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out.</td></tr>
-    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>).</td></tr>
-    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
+    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>).</td></tr>
+    <tr><td><strong>Connections</strong></td><td class="wrap">Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>MCP servers</strong> card (add, switch and drop your own tool servers; see <a href="#mcp">Your own MCP servers</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Add, run, pause and delete routines; a Slack webhook for each routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">The numbers of <code>/stats</code> and the proposals of <code>/retro</code>. <strong>Refresh</strong> asks the model again and costs a little money.</td></tr>
   </tbody>
@@ -659,7 +700,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 <h3 id="secrets">Keys and tokens</h3>
 <ul>
   <li>Everything luxebots keeps secret is in <strong>one file</strong>, <code>secrets.json</code> in its home (<code>.luxebots</code>): the Anthropic, OpenAI and Google keys, the git hosts' tokens, the bots' tokens, Gmail's client secret, Slack webhooks, the mail sign-ins. It is plain text, not encrypted: the home is closed to other accounts and to the agents' file tools. A Claude <em>subscription</em> sign-in is the one exception: Claude Code keeps it itself.</li>
-  <li>Settings › Connections › <strong>Keys &amp; tokens</strong> lists each of them with when it was set and when its provider last accepted it, never the value. A key without a flow of its own (OpenAI, Google, the inbox's MCP headers) is typed there; the others say where to set them (the bot cards, the git host form, the Inbox card, <code>/login</code>).</li>
+  <li>Settings › Connections › <strong>Keys &amp; tokens</strong> lists each of them with when it was set and when its provider last accepted it, never the value. A key without a flow of its own (OpenAI, Google, the inbox's MCP headers) is typed there (the headers and environment of your own MCP servers are typed on the MCP servers card, and listed here once set); the others say where to set them (the bot cards, the git host form, the Inbox card, <code>/login</code>).</li>
   <li>From a terminal: <code>luxebots secret list</code>, <code>luxebots secret set &lt;name&gt;</code> (the value is read from standard input, or typed hidden; <code>--no-check</code> skips the provider's check) and <code>luxebots secret drop &lt;name&gt;</code>. It works with or without the server running: the server notices the change within seconds, a bot reconnects with its new token, and a dropped one stops.</li>
   <li>An older luxebots kept these in several places. At the first start of this version they are moved into <code>secrets.json</code>, and the old files are copied first to <code>.luxebots/pre-secrets/&lt;time&gt;/</code>. To go back, stop luxebots, copy those files back and run the previous version. A value sealed for another Windows user cannot be moved: the card says it needs to be set again.</li>
 </ul>
@@ -680,6 +721,13 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <li><code>/stats</code>: numbers that need no model call, including the rate approved the first time, the number of fix rounds, the cost, the number of features rejected at the done gate (<strong>Declined</strong>, counted apart from features that stopped on an error), viewed by week.</li>
   <li><code>/learn [what]</code> (or Save as skill): the developer drafts a skill <code>.claude/skills/&lt;name&gt;/SKILL.md</code> from what the chat taught it, shows it to you, and saves it only when you agree.</li>
   <li><code>/agents</code>: custom personas. <code>/agents copy &lt;role&gt;</code> copies a built-in one for you to edit.</li>
+  <li><code>/export [md|html] [--raw]</code> (or <strong>Export…</strong> in the chat's ⋯ menu): the whole chat as one file to keep or send on. <strong>Markdown</strong> (the default) or <strong>one HTML page</strong> (styles inside it, no script, nothing loaded from outside, light or dark by your system's setting; tool outputs fold away). It starts with a header (the chat's title, the project folder, the time, the roles and models used, the cost, and what was taken out), then the messages in order: yours, the developer's replies, each tool call with its output cut to 30 lines, the diffs, the slips and your answers to them, and notes. In the web, <code>/export</code> answers with the download link; in the terminal chat the file is saved in the folder you run it from and its path is printed. The file's name is <code>luxebots-&lt;chat title&gt;-&lt;date&gt;</code>, with the title redacted too.
+    <ul>
+      <li><strong>Redacted by default.</strong> Taken out, each as a placeholder: the keys and tokens luxebots keeps (found as they are, URL-encoded, in JSON or in base64, whatever the name they are kept under), the credentials of Anthropic, OpenAI, GitHub, GitLab, Slack, Discord, Telegram, Google, AWS and Stripe, JWTs, private keys, <code>Authorization</code> headers, passwords in <code>user:pass@</code> links and the value of anything named <code>password</code>, <code>token</code>, <code>secret</code>, <code>api_key</code>… (as <code>[credential-1]</code>, or <code>[secret:github.token]</code> for one of luxebots' own); email addresses, phone numbers (international, Vietnamese, US), payment cards (that pass the card check), IBANs, public IP addresses, MAC addresses, a national id or social security number written next to its word (<code>CCCD</code>, <code>CMND</code>, <code>căn cước</code>, <code>SSN</code>…); your home folder (<code>C:\Users\you\…</code> becomes <code>~\…</code>), your OS user name, this machine's name, the account you are signed in with and the git accounts you connected (as <code>[email-1]</code>, <code>[phone-1]</code>, <code>[name-1]</code>…). The same value is the same placeholder in the whole file, so a reader can still follow who is who. Commit ids, UUIDs, versions, dates, ports, line numbers, sizes, private and local addresses, <code>example.com</code> addresses and numbers that are not cards are left alone.</li>
+      <li><strong>It lowers the risk; it is no guarantee.</strong> The name of a person that luxebots does not know, a postal address, anything said in plain words, and a secret that is neither one luxebots keeps nor shaped like a known credential are not found. The header says so. Read the file before you share it.</li>
+      <li><code>--raw</code> (the web's tick box) keeps everything: it is for the server's admin, and on a company server anyone else is refused. Keep such a file to yourself. Typed in VS Code or a chat app, <code>/export</code> only tells you to use the web or the terminal chat.</li>
+    </ul>
+  </li>
 </ul>
 </section>
 
@@ -693,7 +741,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Finish Anthropic's plan sign-in with the code from the link.</td></tr>
     <tr><td><code>/status</code></td><td></td><td class="wrap">Who is signed in with each provider, quota.</td></tr>
     <tr><td><code>/logout</code></td><td class="wrap"><code>anthropic|openai|google</code></td><td class="wrap">Sign Anthropic out the way in use; for OpenAI and Google, drop the key so the plan is used.</td></tr>
-    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask]</code></td><td class="wrap">The model and effort of each role (the subagents <code>review</code>, <code>test</code> too; <code>openai</code>, <code>openai/&lt;name&gt;</code>, <code>google</code> or <code>google/&lt;name&gt;</code> for a read-only role), the cache time, the feature flow, the tool approval mode.</td></tr>
+    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask | watchdog on [model]|off]</code></td><td class="wrap">The model and effort of each role (the subagents <code>review</code>, <code>test</code> too; <code>openai</code>, <code>openai/&lt;name&gt;</code>, <code>google</code> or <code>google/&lt;name&gt;</code> for a read-only role), the cache time, the feature flow, the tool approval mode, the watchdog (<code>watchdog on [model]</code>, <code>watchdog off</code>).</td></tr>
     <tr><td><code>/secret</code></td><td class="wrap"><code>[set &lt;name&gt; &lt;value&gt; | drop &lt;name&gt;]</code></td><td class="wrap">Keep or drop a key or token of the Keys &amp; tokens card (web UI only); with nothing after it, which are kept (names only).</td></tr>
     <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Custom personas; copy a built-in one to edit.</td></tr>
     <tr><td><code>/trust</code></td><td class="wrap"><code>[on | off]</code></td><td class="wrap">See what this repo holds (instructions, hooks, checks); <code>on</code> to use them, <code>off</code> to stop.</td></tr>
@@ -706,13 +754,16 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Let the waiting tool command run; if there is none, keep the change; if there is none of those either, approve the feature gate.</td></tr>
     <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Refuse the waiting tool command; if there is none, give the change back; if there is none of those either, send the feature gate back, with what needs fixing.</td></tr>
     <tr><td><code>/delete</code></td><td class="wrap"><code>&lt;feature&gt;</code></td><td class="wrap">Delete a feature and run it again from the start, with the cost back to 0.</td></tr>
+    <tr><td><code>/autoresearch</code></td><td class="wrap"><code>&lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;] | status | stop | discard</code></td><td class="wrap">The developer tries one change at a time on a branch <code>autoresearch/&lt;id&gt;</code>; a change that improves the command's <code>METRIC</code> line is committed, the rest is put back. See <a href="#autoresearch">Autoresearch</a>.</td></tr>
     <tr><td><code>/flow</code></td><td class="wrap"><code>[&lt;name&gt; &lt;request&gt;]</code></td><td class="wrap">The repo's flows; start a feature on a flow.</td></tr>
     <tr><td><code>/retro</code></td><td class="wrap"><code>[apply &lt;n&gt;]</code></td><td class="wrap">What keeps going wrong, with a proposed rule or check.</td></tr>
     <tr><td><code>/stats</code></td><td></td><td class="wrap">The numbers: approved the first time, fix rounds, cost, by week.</td></tr>
     <tr><td><code>/learn</code></td><td class="wrap"><code>[&lt;what&gt;]</code></td><td class="wrap">Turn what this chat taught into a skill of the repo.</td></tr>
+    <tr><td><code>/export</code></td><td class="wrap"><code>[md|html] [--raw]</code></td><td class="wrap">This chat as a Markdown file or one HTML page, secrets and personal data taken out; <code>--raw</code> (the admin's) keeps them. In the terminal chat the file is saved in the current folder.</td></tr>
     <tr><td><code>/search</code></td><td class="wrap"><code>&lt;text&gt;</code></td><td class="wrap">Search every chat and feature of the repo.</td></tr>
     <tr><td><code>/memory</code></td><td class="wrap"><code>[&lt;file|feature|topic|#id&gt; | forget &lt;id&gt; [why] | keep &lt;id&gt; | rm &lt;id|file.md&gt; | apply &lt;n&gt; | export]</code></td><td class="wrap">The facts the team recorded (with their source) and the auto-memory files; export for Obsidian.</td></tr>
     <tr><td><code>/inbox</code></td><td class="wrap"><code>[mock | outlook &lt;client-id&gt; &lt;tenant-id&gt; | gmail &lt;client-id&gt; &lt;client-secret&gt; | login [outlook|gmail] | remove &lt;outlook|gmail|mock&gt; | on | off | skip [&lt;sender&gt;] | unskip &lt;sender&gt; | keep &lt;days&gt; | slack &lt;webhook url&gt;|off]</code></td><td class="wrap">The Outlook and Gmail mailbox, the summary at 09:00 (Slack too). Gmail's client secret is entered on the web only.</td></tr>
+    <tr><td><code>/mcp</code></td><td class="wrap"><code>[add &lt;name&gt; &lt;command&gt; [args...] | add &lt;name&gt; --url &lt;url&gt; [--sse] | on|off &lt;name&gt; | roles &lt;name&gt; &lt;role,...|all&gt; | reads &lt;name&gt; on|off | drop &lt;name&gt;]</code></td><td class="wrap">Your own MCP servers for Claude's agents: list, add, switch, choose the roles, mark one that only reads, drop. Headers and environment are kept on the web only; see <a href="#mcp">Your own MCP servers</a>.</td></tr>
     <tr><td><code>/git</code></td><td class="wrap"><code>[gitlab|github &lt;token&gt; [url] | disconnect &lt;provider&gt; | on | off | interval &lt;seconds&gt; | poll | retry &lt;fid&gt; | bot on|off]</code></td><td class="wrap">Git hosting: a feature opens a Merge/Pull Request on GitLab or GitHub and waits for the merge. The token is entered on the web only; see <a href="#git">Git hosting</a>.</td></tr>
     <tr><td><code>/routine</code></td><td class="wrap"><code>[add &lt;when&gt; [model] &lt;what&gt; | cleanup &lt;when&gt; [model] | report &lt;when&gt; [model] [how to write it] | news &lt;when&gt; [model] &lt;topic&gt; | memory &lt;when&gt; [model] | slack &lt;id&gt; &lt;webhook url&gt;|off | pause &lt;id&gt; | resume &lt;id&gt; | run &lt;id&gt; | rm &lt;id&gt;]</code></td><td class="wrap">Scheduled, read-only jobs.</td></tr>
     <tr><td><code>/telegram</code><br><code>/discord</code><br><code>/slack</code></td><td class="wrap"><code>[token &lt;bot token&gt; | allow &lt;user id&gt; | deny &lt;user id&gt; | ignore &lt;user id&gt; | disconnect | on | off | reports on|off]</code></td><td class="wrap">Chat through that app; the token is entered on the web only.</td></tr>
@@ -775,6 +826,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   </tbody>
 </table>
 <p>The terminal's own commands: <code>/keys</code> (the key table), <code>/chats</code> (lists this folder's terminal chats; <code>/chats 2</code> opens the second one), <code>/fork [n]</code> (a new chat from your n-th message back, that message in the line), <code>/model [name|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. The other <code>/</code> commands run as on the web. When a turn fails or is stopped, the follow-ups waiting in the queue are held; the idle status line says <code>2 queued, paused · /next sends</code> and <code>/next</code> lets them run again (like the Send next button on the web). Reopening an old chat also shows its queue.</p>
+<p><code>/export [md|html] [--raw]</code> is the terminal's too: the file is saved in the folder you run the chat from (<code>luxebots-&lt;title&gt;-&lt;date&gt;.md</code>) and its path is printed. See <a href="#tools">Search, memory, retro, skills</a> for what it holds and what it takes out.</p>
 <h3>Slips</h3>
 <ul>
   <li>The chat also receives the gate slips of the features it started itself, even when you reopen the chat with <code>--continue</code> or <code>/chats</code>, or when the feature started while the connection was down. Come back to the chat and you see the slip waiting for you.</li>
@@ -971,6 +1023,13 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
     </ul>
   </li>
 </ul>
+<h3>What an agent's shell may do with git</h3>
+<ul>
+  <li>An agent never commits, pushes or rewrites history: luxebots commits and pushes a feature itself after you approve the done gate. Every command an agent sends to a shell is read before it runs, whatever hides the git call in it (<code>git -C . reset --hard</code>, <code>cd x &amp;&amp; git push</code>, <code>bash -c "git push"</code>, <code>env GIT_DIR=. git reset</code>, a full path to <code>git.exe</code>, <code>$(git push)</code>, PowerShell's <code>&amp; git push</code>), and the agent reads a one-line refusal instead.</li>
+  <li>Allowed: reading git (<code>status</code>, <code>diff</code>, <code>log</code>, <code>show</code>, <code>blame</code>, <code>grep</code>, <code>ls-files</code>, <code>rev-parse</code>, …), listing branches, tags, remotes and worktrees, <code>fetch</code>, <code>add</code>, <code>stash list</code>, <code>config --get</code>.</li>
+  <li>Refused: <code>push</code>, <code>commit</code>, <code>reset</code>, <code>checkout</code>, <code>switch</code>, <code>restore</code>, <code>stash</code>, <code>rebase</code>, <code>merge</code>, <code>pull</code>, <code>clean</code>, <code>cherry-pick</code>, <code>revert</code>, <code>am</code>, <code>rm</code>, <code>mv</code>, <code>gc</code>, <code>update-ref</code>, <code>filter-branch</code>, creating, deleting or renaming a branch or tag, <code>worktree add|remove</code>, <code>remote add|set-url|remove</code>, <code>config</code> that writes, <code>submodule update</code>, <code>apply --index</code>, any git command not on the allowed list, and a <code>-c</code> setting that makes git run a program (<code>alias.*</code>, <code>core.hooksPath</code>, <code>core.sshCommand</code>, …). A command it cannot read that mentions git is refused too.</li>
+  <li>There is no setting for it. A program the agent writes and runs itself (a script that calls git) is not seen; that is yours to review in the change slip.</li>
+</ul>
 <h3>Queue and notifications</h3>
 <ul>
   <li>The follow-up queue lives on the server. Queue cards that were in the browser from before this version are dropped once, and not sent. After the server restarts, the queue waits for you to click <strong>Send next</strong>. A steer card shows only in the tab that sent it.</li>
@@ -990,6 +1049,7 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
   <li>Preview cannot show an app that sends <code>X-Frame-Options</code> or <code>frame-ancestors</code> (a white frame): use <strong>Open in a tab</strong>. It only accepts an app on the machine that runs the server.</li>
   <li>A narrow screen (up to 900px) cannot drag and drop panes.</li>
   <li>Terminal: no images, cannot join the company server, and a message missed while the connection was down is not replayed (the chat says <code>connection lost, retrying</code> when the connection drops, then reads the state again when it is back).</li>
+  <li>Export: redaction lowers the risk and is no guarantee (see <a href="#tools">Search, memory, retro, skills</a>); a secret that luxebots does not keep and that is not shaped like a known credential, a person's name, a postal address and words that say something private are not found. A reply's markdown is kept in the Markdown file and shown as plain text (with its code blocks) in the HTML page.</li>
 </ul>
 <h3>Not tried for real</h3>
 <ul>

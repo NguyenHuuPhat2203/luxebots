@@ -66,6 +66,7 @@ import type { Changes } from "./changes.ts";
 import { Rewinds } from "./rewind.ts";
 import { Steering, type Unread } from "./steering.ts";
 import { turnChecks } from "./turn_checks.ts";
+import { Watchdog } from "./watchdog.ts";
 
 /** The lobby's and the slash commands' shared answer to a write asked from a read-only editor mode. */
 export const ASK_ONLY =
@@ -266,6 +267,8 @@ export class Lobby {
   private readonly approvals: Approvals;
   /** What the human types while a chat's developer works. */
   private readonly steering: Steering;
+  /** The cheap reviewer of a developer's running turn (`/settings watchdog`). */
+  private readonly watchdog: Watchdog;
   /** The handles of a chat's turns that have not settled: what `stop` aborts. */
   private readonly handles = new Map<string, Set<Handle<void>>>();
   /** Turns whose lock body began (not dropped while they waited). */
@@ -320,6 +323,7 @@ export class Lobby {
     this.memory = opts.memory;
     this.desk = opts.desk ?? null;
     this.steering = new Steering(human);
+    this.watchdog = new Watchdog(brain, sessions, background, opts.settings);
   }
 
   /**
@@ -747,6 +751,21 @@ export class Lobby {
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = this.steering.listen(chat);
+    // Off for a guest, whose turn is read-only; a member's turn is watched like the owner's.
+    const watch =
+      seat === "guest"
+        ? null
+        : this.watchdog.watch(task, seat, {
+            say: (severity, note) => this.human.watchdog(chat, severity, note),
+            steer: (text) => this.steering.note(chat, text),
+          });
+    const traced =
+      trace || watch
+        ? (ev: TraceEvent) => {
+            trace?.(watch ? watch.billed(ev) : ev);
+            watch?.see(ev);
+          }
+        : undefined;
     try {
       const mode = this.modeOf(seat);
       const ask = this.approvals.gate(chat, mode);
@@ -790,14 +809,15 @@ export class Lobby {
         canUseTool: ask,
       });
       try {
-        const done = await dev.run(remembered.task, trace, signal);
-        changes?.cost(chat, done.cost);
+        const done = await dev.run(remembered.task, traced, signal);
+        changes?.cost(chat, done.cost + (watch?.cost ?? 0));
       } catch (e) {
         if (isAbort(e)) throw e;
         this.failures.add(signal);
         await this.human.notify(chat, `developer could not finish: ${errorText(e)}`);
       }
     } finally {
+      watch?.end(); // a review still reading is dropped with its answer
       this.steering.leave(chat, heard, signal.aborted);
     }
     const left = await this.steering.carry(chat, heard);

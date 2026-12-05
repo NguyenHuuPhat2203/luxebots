@@ -398,6 +398,10 @@ test("test_only_a_dated_line_of_a_feed_chat_is_a_note", () => {
   assert.equal(isNote(note("web:a")), false);
   assert.equal(isNote(note("web:inbox", { at: undefined })), false);
   assert.equal(isNote(note("web:inbox", { id: undefined })), false);
+  // a watchdog's blocker in any chat counts; its lesser notes stay lines of that chat
+  assert.equal(isNote(note("web:a", { watchdog: "blocker" })), true);
+  assert.equal(isNote(note("web:a", { watchdog: "concern" })), false);
+  assert.equal(isNote(note("web:a", { watchdog: "blocker", id: undefined })), false);
   assert.equal(isNote({ type: "human", channel: "web:inbox", text: "x", id: 1 }), false);
 });
 
@@ -532,6 +536,31 @@ test("test_bell_rows_show_a_gate_name_with_its_task_and_nothing_when_all_is_quie
     acked: [],
   });
   assert.deepEqual(quiet, { need: [], info: [], done: [] });
+});
+
+test("test_a_watchdog_blocker_is_a_needs_you_row_until_its_chat_is_opened", () => {
+  const blocker: Note = {
+    id: 9,
+    channel: "web:c1",
+    text: "watchdog (blocker): stop deleting src/auth.ts",
+    at: 400,
+    watchdog: "blocker",
+  };
+  const all = { features: [], slips: [], notes: [note(1, 100), blocker], conns: null, seen: 0 };
+  const open = bellRows({ ...all, acked: [] });
+  assert.deepEqual(keys(open, "need"), [["w9", true]]);
+  assert.deepEqual(keys(open, "info"), [["n1", true]]); // a blocker is not also an info row
+  assert.deepEqual(
+    [open.need[0].head, open.need[0].sub, open.need[0].open],
+    [
+      "Watchdog: blocker",
+      "watchdog (blocker): stop deleting src/auth.ts",
+      { kind: "chat", chat: "web:c1", ack: "w9" },
+    ],
+  );
+  const seen = bellRows({ ...all, acked: ["w9"] });
+  assert.deepEqual(keys(seen, "need"), []);
+  assert.deepEqual(keys(seen, "done"), [["w9", false]]);
 });
 
 test("test_bell_done_tab_keeps_the_eight_newest_read_notes_and_deployed_features", () => {

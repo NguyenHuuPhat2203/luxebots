@@ -215,8 +215,17 @@ export const EXEC_TOOLS: ReadonlySet<string> = new Set([
  * asks before each command by its own rules.
  */
 export function tierOf(tool: string): Tier {
-  if (EXEC_TOOLS.has(tool)) return "exec";
+  if (EXEC_TOOLS.has(tool) || isOwnerMcp(tool)) return "exec";
   return BUILTIN_WRITERS.has(tool) ? "write" : "read";
+}
+
+/**
+ * A tool of an MCP server the owner added (`core/mcp.ts`), named `mcp__<server>__<tool>`: it
+ * runs somebody else's code, so it counts as executing. The harness's own server, `luxebots`,
+ * is not one (its name is never a server of the owner's).
+ */
+export function isOwnerMcp(tool: string): boolean {
+  return tool.startsWith("mcp__") && !tool.startsWith("mcp__luxebots__");
 }
 
 /**
@@ -344,6 +353,25 @@ export interface BrainRequest {
         tier?: Tier,
       ) => Promise<string | null>)
     | null;
+  /**
+   * Which of the owner's MCP servers (`core/mcp.ts`) the run may use, by who runs it. null: none
+   * (a guest's turn, a run with no repo settings of Claude Code). Only Claude's engine honours it.
+   */
+  readonly mcp: McpAccess | null;
+}
+
+/** Who asks for MCP servers: the role (or custom agent) name, and whether the run can change nothing (no file, no command). */
+export interface McpAccess {
+  readonly role: string;
+  readonly read_only: boolean;
+}
+
+/** Whether a run with these tools and lent functions can write a file or run a command. */
+export function mayWrite(tools: readonly string[], functions: readonly HarnessTool[]): boolean {
+  return (
+    tools.some((t) => FILE_WRITERS.has(t) || t === "Bash" || t === "PowerShell") ||
+    functions.some((f) => f.writes !== null || f.shell !== null)
+  );
 }
 
 /**
@@ -395,6 +423,7 @@ export function newBrainRequest(
     before_stop: null,
     approval: "yolo",
     can_use_tool: null,
+    mcp: null,
     ...init,
   };
 }

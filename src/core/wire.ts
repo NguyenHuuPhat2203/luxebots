@@ -139,6 +139,31 @@ export interface SecretsStatus {
   subscription: boolean;
 }
 
+/** How much a watchdog's note matters: `nit` is for the human, `concern` goes to the developer too, `blocker` is raised to the human. */
+export type WatchSeverity = "nit" | "concern" | "blocker";
+
+/** One MCP server of the owner's (`core/mcp.ts`) as GET /api/mcp shows it; never a header or an environment value. */
+export interface McpServerView {
+  name: string;
+  type: "stdio" | "http" | "sse";
+  /** the command line of a stdio server, the address of a remote one */
+  target: string;
+  on: boolean;
+  /** the roles (or custom agents) that get it; "all": every one that writes */
+  roles: string[] | "all";
+  /** the owner says it only reads, so a read-only role may have it too */
+  reads: boolean;
+  /** the name in the secrets store of its HTTP headers (remote) or environment (stdio) */
+  secret: string;
+  secret_set: boolean;
+}
+
+/** GET /api/mcp (personal install): the owner's MCP servers and how many there may be. */
+export interface McpStatus {
+  servers: McpServerView[];
+  limit: number;
+}
+
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */
 export interface RoleSetting {
   name: string;
@@ -161,6 +186,8 @@ export interface SettingsStatus {
   flows: boolean;
   /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
   approval: "yolo" | "exec" | "always-ask";
+  /** The model the watchdog reviews the developer's turns on, null = off (`/settings watchdog`). */
+  watchdog: string | null;
 }
 
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
@@ -382,9 +409,17 @@ export type ChannelMsg =
     }
   /**
    * `at` (unix s): a notification, listed by the bell; `aside`: the answer to a `/btw` question, which the chat's
-   * developer never saw
+   * developer never saw; `watchdog`: the watchdog's note on a running turn, of that severity
    */
-  | { type: "notify"; channel: string; text: string; at?: number; aside?: true; id?: number }
+  | {
+      type: "notify";
+      channel: string;
+      text: string;
+      at?: number;
+      aside?: true;
+      id?: number;
+      watchdog?: WatchSeverity;
+    }
   /**
    * the first line of a chat forked from the chat `from` (`POST /api/chats/fork`): `title` is the original's, marked;
    * the copy of `from`'s lines before the picked message follows

@@ -11,7 +11,8 @@ export type Via = "web" | "editor" | "app";
  * the command was typed in (/clear, /new, /compact act on it; /approve and /reject answer
  * its gates); `kit` = the editor's tools when it was typed in one; `admin`: may run the
  * `ADMIN` commands; `via`: where it was typed; `say`: answers somewhere other than the
- * chat; `signal`: stops a command that waits for the developer's turn (the editor's).
+ * chat; `signal`: stops a command that waits for the developer's turn (the editor's);
+ * `origin`: where the web UI was reached (`http://127.0.0.1:8765`), for an answer that is a link.
  */
 export interface Call {
   readonly chat: string;
@@ -20,6 +21,7 @@ export interface Call {
   readonly via: Via;
   readonly say?: Say;
   readonly signal?: AbortSignal;
+  readonly origin?: string;
 }
 
 /** A `Call` as a command sees it: where to answer is settled. */

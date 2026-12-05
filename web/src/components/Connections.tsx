@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 import FieldForm from "./FieldForm.tsx";
+import McpCard from "./McpCard.tsx";
 import { post } from "../api.ts";
 import { HOSTS, shipsThrough, tokenPage } from "../git.ts";
 import { ago, TabStatus, useLock, useResource, useRun } from "../shared.tsx";
@@ -107,6 +108,7 @@ export default function Connections(p: {
       ))}
       <InboxCard fetchInbox={p.fetchInbox} />
       <GitCard />
+      <McpCard />
       <SecretsCard />
     </div>
   );

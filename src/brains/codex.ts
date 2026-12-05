@@ -111,6 +111,7 @@ const NOTES = {
   before_stop: (r) => named("before_stop", r.before_stop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),
   can_use_tool: null,
+  mcp: null, // the owner's MCP servers are for Claude's agents only (`/mcp` says so)
   system_prompt: null,
   instruction: null,
   cwd: null,

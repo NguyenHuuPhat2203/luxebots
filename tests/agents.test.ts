@@ -242,3 +242,60 @@ test("test_a_plan_with_a_missing_key_is_an_invalid_plan_agent_error", async () =
     (e) => e instanceof AgentError && /invalid plan: missing role/.test(e.message),
   );
 });
+
+test("test_each_agent_asks_for_mcp_servers_as_its_own_role_and_only_a_reader_says_read_only", async () => {
+  const asked = async (
+    make: (brain: FakeBrain) => { run: (t: ReturnType<typeof newAgentTask>) => Promise<unknown> },
+  ) => {
+    const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "t", structured: {} }));
+    // the dummy output may not parse as the agent's own: the request is what is read
+    await make(brain)
+      .run(newAgentTask({ channel: "c", instruction: "go", cwd: "." }))
+      .catch(() => undefined);
+    return brain.requests[0].mcp;
+  };
+  const sessions = new InMemorySessionStore();
+  assert.deepEqual(await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER)), {
+    role: "ui-engineer",
+    read_only: false,
+  });
+  assert.deepEqual(await asked((b) => new ReviewAgent(b, sessions, Role.QUALITY_ASSURANCE)), {
+    role: "quality-assurance",
+    read_only: true,
+  });
+  assert.deepEqual(await asked((b) => new TechLeadAgent(b, sessions)), {
+    role: "tech-lead",
+    read_only: true, // it may spawn a consultant, which changes nothing
+  });
+  assert.deepEqual(
+    await asked((b) => new DepartmentAgent(b, sessions, { name: "legal", prompt: "p" })),
+    {
+      role: "legal", // a custom agent is asked for by its own name
+      read_only: true,
+    },
+  );
+  assert.equal(
+    await asked((b) => new DeveloperAgent(b, sessions, { seat: "guest", subagents: [] })),
+    null,
+  );
+  assert.equal(
+    await asked((b) => new DeskAgent(b, sessions, { name: "inbox", prompt: "p" })),
+    null,
+  ); // the inbox keeps its own MCP fallback
+  const kit = new Toolkit(
+    [
+      newHarnessTool({
+        name: "vscode_edit",
+        description: "",
+        schema: {},
+        handler: nop,
+        writes: () => "a",
+      }),
+    ],
+    { Edit: ["vscode_edit"] },
+  );
+  assert.equal(
+    (await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER, { kit })))?.read_only,
+    false, // an editor's file tool writes as Edit does
+  );
+});
