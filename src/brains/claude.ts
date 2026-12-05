@@ -52,6 +52,7 @@ import {
   newTraceEvent,
 } from "../core/domain.ts";
 import { home, memoryDir } from "../core/home.ts";
+import { gitGuard } from "../repo/git_guard.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { abortError, Event } from "../std/aio.ts";
 import {
@@ -279,6 +280,7 @@ export class ClaudeBrain extends Brain {
     const pre: HookCallbackMatcher[] = [
       { matcher: READS, hooks: [fenced] },
       { matcher: WRITES, hooks: [writes !== null ? chain(fenced, writes) : fenced] },
+      { matcher: COMMANDS, hooks: [strict(gitBefore)] },
     ];
     // Under `yolo` nothing is asked ahead of time, yet the handler hears of each call that
     // executes: it may have a reason of its own to ask (its chat has read the web).
@@ -880,6 +882,20 @@ function webAfter(watch: WebWatch): HookCallback {
 
 const SHELL = "Bash"; // Claude Code's own shell tool
 const SPAWNS = [...EXEC_TOOLS].filter((t) => t !== SHELL).join("|"); // what else executes (`tierOf`)
+const COMMANDS = "Bash|PowerShell|Monitor"; // Claude Code's tools that run a shell command line
+
+/**
+ * PreToolUse on every tool that runs a command line: a line that would write to the repo's git
+ * (`gitGuard`) is denied, whichever role or subagent runs it. The `disallowedTools` prefix rules
+ * stay as a second layer.
+ */
+const gitBefore: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const { command } = inputOf(input.tool_input);
+  if (typeof command !== "string") return {}; // a Monitor on a socket has none
+  const why = gitGuard(command, input.tool_name === "PowerShell" ? "powershell" : "bash");
+  return why === null ? {} : deny(why);
+};
 
 /**
  * Hooks around Claude Code's Bash: `start` (PreToolUse) opens the watch of the call, `done` (a
