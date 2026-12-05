@@ -24,6 +24,10 @@ export function sourceLabel(source: string | null): string {
   return SOURCES[source] ?? source;
 }
 
+/** Where a chat's export is downloaded from (`GET /api/export`): `raw` keeps its secrets and personal data. */
+export const exportHref = (chat: string, format: "md" | "html", raw: boolean) =>
+  `/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`;
+
 /** The chats a slip waits in: a tool or change slip is in the chat it names, a gate in the chat its feature answers to. */
 export function waitingChats(
   slips: readonly SlipMsg[],
