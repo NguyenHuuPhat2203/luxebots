@@ -168,6 +168,7 @@ The server pushes `{"type":"reset","channel"}` so the UI drops its transcript ca
 | `gitCommands` | `/git` | `git` (`GitConfig`; null: the app has no such part, that is the company server and the terminal chat's light app), `orch` (`features`, `pollPRs`, `retryShip`), `repo` (null: company server; to read the repo's remote and `[git] remote`) |
 | `routineCommands` | `/routine` | `routines` (null: the app has no such part) |
 | `retroCommands` | `/retro` `/stats` `/learn` | `orch`, `retro`, `changes`, `memory`, `develop` |
+| `autoresearchCommands` | `/autoresearch` | `research` (`AutoResearch`; null on the company server, whose repo is not on its disk: the command answers "not available"); `/autoresearch` is also in `ADMIN`, since it runs a command of the repo |
 | `memoryCommands` | `/search` `/memory` | `log`, `memory`, `repo` (null: company server), the app names |
 | `appCommands` | `/<app name>` | the `apps` map |
 

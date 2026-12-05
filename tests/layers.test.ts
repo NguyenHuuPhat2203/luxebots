@@ -56,7 +56,14 @@ const LAYERS: Set<string>[] = [
   new Set(["agents/agents", "mail/mailboxes"]),
   new Set(["agents/roster", "mail/inbox"]),
   new Set(["orchestrator"]),
-  new Set(["chat/lobby", "chat/context", "reports/routines", "reports/retro", "reports/stats"]),
+  new Set([
+    "chat/lobby",
+    "chat/context",
+    "chat/autoresearch",
+    "reports/routines",
+    "reports/retro",
+    "reports/stats",
+  ]),
   new Set(["ui"]),
 ];
 const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
