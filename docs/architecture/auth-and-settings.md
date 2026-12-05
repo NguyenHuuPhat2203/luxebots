@@ -68,6 +68,7 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
   | `gmail.client_secret` | Gmail's OAuth client secret (the Google client secret of before 2026-12-05) | `/inbox gmail <client-id> <client-secret>` |
   | `inbox.slack_webhook` | the inbox digest's Slack webhook | `/inbox slack <url>` |
   | `inbox.mcp_headers`, `inbox.mcp_env` | headers / environment of the inbox's MCP server, as a JSON object of strings (the server's `url` or `command` stays in `inbox.json`) | the card |
+  | `mcp.headers:<name>`, `mcp.env:<name>` | the HTTP headers of a remote MCP server of the owner's, or the environment of a local one, as a JSON object of strings; one per server (`core/mcp.ts`, "The owner's MCP servers" in [agents.md](agents.md)) | the MCP servers card (`/secret set`) |
   | `outlook.oauth`, `gmail.oauth` | the sign-in's token cache (the JSON, as a string) | `/inbox login <kind>` |
   | `routines.slack_webhook:<project>:<routine>` | a routine's Slack webhook | `/routine slack <id> <url>` |
 

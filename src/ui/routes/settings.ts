@@ -12,9 +12,9 @@ import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 export function settingsRoutes(
-  s: Pick<Server, "projects" | "auth" | "inbox" | "git" | "secrets" | "apps" | "nothing">,
+  s: Pick<Server, "projects" | "auth" | "inbox" | "git" | "mcp" | "secrets" | "apps" | "nothing">,
 ): Route[] {
-  const { projects, auth, inbox, git, secrets, apps, nothing } = s;
+  const { projects, auth, inbox, git, mcp, secrets, apps, nothing } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /**
@@ -124,6 +124,12 @@ export function settingsRoutes(
       commands: ["/git"],
       here: () => git !== null,
       status: async (p) => git?.status(await p.orch.shipping.remoteUrl(), p.orch.bot.on()) ?? null,
+    }),
+    ...area("mcp", {
+      commands: ["/mcp"],
+      here: () => mcp !== null,
+      accepts: (c) => c.split(/\s+/).length > 1, // a bare /mcp is the list: GET gives it
+      status: () => mcp?.status(),
     }),
     ...area("secrets", {
       commands: ["/secret"],
