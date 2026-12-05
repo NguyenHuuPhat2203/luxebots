@@ -104,6 +104,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "",
     "how the changes and features went in numbers: signed first time, fix rounds, cost, by week",
   ],
+  [
+    "/autoresearch",
+    '<goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] | status | stop | discard',
+    "the developer tries one change at a time in a git worktree; a change that improves the command's METRIC line is committed on autoresearch/<id>, the rest is put back",
+  ],
   ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
   ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],
   [
@@ -126,7 +131,8 @@ export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}$
 
 /**
  * On a company server these change what everyone uses (the credential, models, personas)
- * or show it (/status: the account behind the key, the server's folders).
+ * or show it (/status: the account behind the key, the server's folders), or run a command
+ * the repo declares (/autoresearch).
  */
 export const ADMIN: readonly string[] = [
   "/login",
@@ -136,6 +142,7 @@ export const ADMIN: readonly string[] = [
   "/settings",
   "/agents",
   "/secret",
+  "/autoresearch",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */

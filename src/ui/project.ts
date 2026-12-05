@@ -7,6 +7,7 @@ import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped } from "../brains/brain.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
+import { AutoResearch } from "../chat/autoresearch.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Lobby, type SayOptions, type Seat } from "../chat/lobby.ts";
@@ -42,6 +43,7 @@ import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
+import { autoresearchCommands } from "./commands/autoresearch.ts";
 import { exportCommands } from "./commands/export.ts";
 import { featureCommands } from "./commands/features.ts";
 import { gitCommands } from "./commands/git.ts";
@@ -295,6 +297,8 @@ export interface Project {
   readonly links: Links;
   /** Whether its human trusts the repo (`/trust`); always on for a company server's project. */
   readonly trust: Trust;
+  /** The optimise loop (`/autoresearch`); null on a company server, whose repo is not on its disk. */
+  readonly autoresearch: AutoResearch | null;
   /** The slash commands of this project, built once; each call says where it was typed. */
   readonly commands: Commands;
 }
@@ -394,6 +398,7 @@ function commandsOf(
       mcpCommands(remote ? null : shared.mcp, p.roster),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
+      autoresearchCommands(p.autoresearch),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
       appCommands(shared.apps),
     ],
@@ -506,6 +511,19 @@ export function buildProject(
         scope: path.basename(project),
       });
   const retro = new Retro(orch, brain, repo, changes);
+  const autoresearch = remote
+    ? null
+    : new AutoResearch({
+        repo,
+        brain,
+        sessions,
+        settings,
+        approvals,
+        trust,
+        background,
+        notify: (chat, text) => channels.notify(chat, text),
+        trace: (chat, role, ev) => channels.trace(chat, role, ev),
+      });
   const built = {
     repo,
     orch,
@@ -525,6 +543,7 @@ export function buildProject(
     roster,
     links,
     trust,
+    autoresearch,
   };
   return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
 }

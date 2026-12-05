@@ -39,7 +39,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `git_guard.ts`: what a shell command would do with git, read without running it (`gitGuard`): the refusal an agent reads for a write, a push or a program git is told to run, found under wrappers, shells and substitutions; pure; `brains/claude.ts` asks it before each shell call.
 - `trust.ts`: whether its human trusts a repo (`/trust`), kept in the project's state and never in the repo: until then its CLAUDE.md, `.claude/` and checks are left out and what executes waits for a human; the checks file is pinned by its hash.
 - `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
-- `worktree.ts`: the git worktree a feature works in, from its creation inside a sandbox folder (and its `[git] setup`, run again when it never finished) to the commit and push that ships it; the host's token travels in the environment only, and every git call turns off hooks, fsmonitor and the `ext::` transport.
+- `worktree.ts`: the git worktree a feature works in, from its creation inside a sandbox folder (and its `[git] setup`, run again when it never finished) to the commit and push that ships it (and the local worktree of an optimise run, never pushed); the host's token travels in the environment only, and every git call turns off hooks, fsmonitor and the `ext::` transport.
 
 `brains/`: the model providers.
 - `brain.ts`: `Brain` = the model provider behind an agent (Strategy); `BrainError`, `FakeBrain`, `costLine`, and `ByModel`, which sends each request to the provider its model names (one `Route` per extra provider); no SDK.
@@ -81,6 +81,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 `chat/`: a chat and its developer's turn.
 - `lobby.ts`: the one place a human types; router, then developer, gated flow, gate answer or custom department; a handle per running turn of a chat (`stop`, `running`, `onTurn`).
 - `context.ts`: context windows = Claude sessions, one per (channel, role); touches no feature state or cost.
+- `autoresearch.ts`: the optimise loop of `/autoresearch`: the developer tries one change at a time in a local git worktree on `autoresearch/<id>`, the harness measures a command's `METRIC <name>=<number>` line, commits a change that improved it and puts the files back when not; never pushed or merged, one run per project, in memory.
 - `steering.ts`: what the human types while a chat's developer works: each chat's queue, the steers not yet read, the ones carried into its next turn, `delivered` when the model has read one, and the harness's own notes (the watchdog's) that are never the human's; the lobby keeps one `Steering`.
 - `queue.ts`: the follow-ups a human queued in a chat while its developer worked, kept by the server (`<project>/queue.json`): one card is sent for each turn that ends `done`; it pauses when a turn stops or fails and after a restart.
 - `approvals.ts`: tool calls that wait for a human before they run (`/settings approval`): `tool` slips, grants for the rest of a chat, a denial the model reads; and the chats that read the web, whose commands and kept things (a fact, a skill) wait whatever the mode.
@@ -100,7 +101,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `project.ts`: `Project`, `buildProject`, `steer` (the one way a typed message reaches a chat's developer) and `Channels` (a project's channels, its one `Humans`: it logs and sends to every subscriber, which is what the web's stream, the terminal chat, the chat apps and the editor endpoint are: `human`, `state`, `trace`, `turn`, `job`, `slip`, `settle`, `delivered`; `jobs()` answers `GET /api/jobs`).
 - `slips.ts`: the slips waiting for a human, whose chat a slip is, and the one funnel every answer goes through (`GET /api/slips`, `POST /api/slips/answer`, `/approve`, `/reject`, buttons, the picker).
 - `lines.ts`: `Lines` (a chat window's text; its messages are `ChannelMsg` of `core/wire.ts`; `turn`, `job`, `delivered`, `decision` and a tool's slip are live and never logged).
-- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `secrets`, `setup`, `session`, `features`, `inbox`, `git`, `mcp`, `retro`, `memory`, `export`, `apps`).
+- `commands/`: slash commands (`table.ts` the one table with `secretRefusal` and `appBarred`, the rules about where a command is typed, `index.ts` `Commands`, `part.ts` the shape of a part, one file per area: `auth`, `secrets`, `setup`, `session`, `features`, `inbox`, `git`, `mcp`, `retro`, `autoresearch`, `memory`, `export`, `apps`).
 - `editor/`: VS Code. `chat.ts` the endpoint, `messages.ts` how it reads an editor request's messages, `picker.ts` every kind of slip (gate, change, tool) as VS Code's question picker and back, `tools.ts` VS Code runs the tools.
 - `chat_apps/`: `chat_bridge.ts` the part of a messaging app as a chat window that does not depend on the app, and on it `telegram_chat.ts` Telegram, `discord_chat.ts` Discord and `slack_chat.ts` Slack (DMs; commands go through `/lux`).
 - `tui/`: the terminal chat (`client.ts` the HTTP client with its reconnecting stream, `screen.ts` the live area and the keys, `chat.ts` `TuiChat` and `runChat`, `style.ts` the ANSI painting).
@@ -122,7 +123,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 6. `agents/agents`, `mail/mailboxes`
 7. `agents/roster`, `mail/inbox`, `chat/watchdog`
 8. `orchestrator`
-9. `chat/lobby`, `chat/context`, `reports/*`
+9. `chat/lobby`, `chat/context`, `chat/autoresearch`, `reports/*`
 10. `ui` (with `cli.ts`)
 
 A module imports only from layers before its own: never from an outer layer, and not from another module of its own layer either, though it sits in the same folder. `tests/layers.test.ts` enforces it: a new module goes into its `LAYERS`. Files of one package (`memory`, `orchestrator`, `ui`) may import each other.

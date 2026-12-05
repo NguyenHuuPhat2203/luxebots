@@ -941,8 +941,8 @@ export class DeveloperAgent extends TextAgent {
       // the web through Claude Code's own tools, never the shell; the flow's coders have neither
       tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent"],
       subagents: opts.subagents ?? CREW,
-      // both, once it changed a file (Stop hook)
-      afterEdits: CREW.map((s) => s.name),
+      // each of its subagents, once it changed a file (Stop hook)
+      afterEdits: (opts.subagents ?? CREW).map((s) => s.name),
       functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
     });
   }

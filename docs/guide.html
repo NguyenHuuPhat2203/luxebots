@@ -114,6 +114,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#checks">Declarations for the repo</a>
   <a href="#feature">Feature flow</a>
   <a href="#git">Git hosting: MR/PR</a>
+  <a href="#autoresearch">Autoresearch</a>
   <a href="#mcp">Your own MCP servers</a>
   <a href="#settings">Settings</a>
   <a href="#tools">Search, memory, retro, skills</a>
@@ -640,6 +641,20 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 <p>It needs the feature flow on: with it off there are no features, and luxebots stops asking the host too.</p>
 </section>
 
+<section id="autoresearch">
+<h2>Autoresearch: improving a number</h2>
+<p>Give the developer a goal and a command that prints a number, and it tries changes one at a time. luxebots measures the number after each try, keeps the change when it got better and puts the files back when it did not.</p>
+<ul>
+  <li><code>/autoresearch &lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;]</code>: starts a run. <code>--lower</code> (the default) wants a smaller number, <code>--higher</code> a larger one; at most <code>N</code> tries (10); at most that many dollars of the developer's turns (5).</li>
+  <li><code>/autoresearch status</code>, <code>/autoresearch stop</code>, <code>/autoresearch discard</code> (removes the branch and the worktree, once the run has ended).</li>
+  <li>The command runs in the run's own <strong>git worktree</strong>, on the new branch <code>autoresearch/&lt;id&gt;</code> cut from the committed HEAD of the repo (what is not committed in your checkout is not in it). It must print a line <code>METRIC &lt;name&gt;=&lt;number&gt;</code>; the last such line counts. A command that crashes, or prints no such line, is a failed try, never a guessed number.</li>
+  <li>The number is measured once before the first try (the baseline). A try that improves on the best so far is committed by luxebots (<code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); a try that does not, crashes or prints no line is put back, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
+  <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>) and, at the end, a summary: the baseline and the best value, the kept commits, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
+  <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it. A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
+  <li>The repo must be a git repository and trusted (<code>/trust on</code>), since the command runs its code. The developer works with the chat's approval mode, reads only inside the worktree, and has no web. On a company server the command is for the admin and is not available (the repo is not on the server).</li>
+</ul>
+</section>
+
 <section id="mcp">
 <h2>Your own MCP servers</h2>
 <p>An MCP server gives the agents tools of yours (a database, a ticket tracker, a browser). You add up to 100, on a personal install, and they apply from the next run: no restart. They are kept in <code>mcp.json</code> in luxebots' home (readable only by you). A token never goes in that file: a remote server's HTTP headers and a local server's environment are keys of the <strong>Keys &amp; tokens</strong> store, typed on the web only.</p>
@@ -722,6 +737,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><code>/approve</code></td><td class="wrap"><code>[&lt;id&gt;]</code></td><td class="wrap">Let the waiting tool command run; if there is none, keep the change; if there is none of those either, approve the feature gate.</td></tr>
     <tr><td><code>/reject</code></td><td class="wrap"><code>[&lt;id&gt;] &lt;why&gt;</code></td><td class="wrap">Refuse the waiting tool command; if there is none, give the change back; if there is none of those either, send the feature gate back, with what needs fixing.</td></tr>
     <tr><td><code>/delete</code></td><td class="wrap"><code>&lt;feature&gt;</code></td><td class="wrap">Delete a feature and run it again from the start, with the cost back to 0.</td></tr>
+    <tr><td><code>/autoresearch</code></td><td class="wrap"><code>&lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;] | status | stop | discard</code></td><td class="wrap">The developer tries one change at a time on a branch <code>autoresearch/&lt;id&gt;</code>; a change that improves the command's <code>METRIC</code> line is committed, the rest is put back. See <a href="#autoresearch">Autoresearch</a>.</td></tr>
     <tr><td><code>/flow</code></td><td class="wrap"><code>[&lt;name&gt; &lt;request&gt;]</code></td><td class="wrap">The repo's flows; start a feature on a flow.</td></tr>
     <tr><td><code>/retro</code></td><td class="wrap"><code>[apply &lt;n&gt;]</code></td><td class="wrap">What keeps going wrong, with a proposed rule or check.</td></tr>
     <tr><td><code>/stats</code></td><td></td><td class="wrap">The numbers: approved the first time, fix rounds, cost, by week.</td></tr>

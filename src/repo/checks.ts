@@ -106,7 +106,7 @@ export class StagingError extends Error {
 }
 
 /** `shlex.split(s)` (POSIX rules): spaces split, quotes and backslashes group. */
-function shlexSplit(s: string): string[] {
+export function shlexSplit(s: string): string[] {
   const out: string[] = [];
   let word: string | null = null;
   for (let i = 0; i < s.length; i++) {
@@ -345,7 +345,7 @@ export function loadOrNone(repo: string): Checks | null {
  * `name` as something to execute: a file in the repo (Windows: also .exe/.cmd/.bat),
  * else a program on PATH. A child's cwd does not move where Windows looks for it.
  */
-function program(repo: string, name: string): string | null {
+export function program(repo: string, name: string): string | null {
   if (name.includes("/") || name.includes("\\")) {
     for (const ext of ["", ".exe", ".cmd", ".bat"]) {
       const p = path.resolve(repo, name + ext);
