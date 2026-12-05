@@ -189,7 +189,7 @@ export interface PersonalApp {
 export function personalApp(
   dir: string,
   brain: Brain,
-  opts: Partial<Pick<Personal, "inbox" | "bots" | "git">> & {
+  opts: Partial<Pick<Personal, "inbox" | "bots" | "git" | "mcp">> & {
     auth?: ClaudeAuth;
     /** the store the app is built over (default: the one in the test's home) */
     secrets?: Secrets;
@@ -206,6 +206,7 @@ export function personalApp(
     inbox: opts.inbox ?? null,
     bots: opts.bots ?? null,
     git: opts.git ?? null,
+    mcp: opts.mcp ?? null,
   };
   const { app, projects } = compose(
     {

@@ -52,6 +52,8 @@ import {
   newTraceEvent,
 } from "../core/domain.ts";
 import { home, memoryDir } from "../core/home.ts";
+import { type McpConfig, RESERVED } from "../core/mcp.ts";
+import { gitGuard } from "../repo/git_guard.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { abortError, Event } from "../std/aio.ts";
 import {
@@ -81,7 +83,7 @@ function inputOf(raw: unknown): Json {
 /** How Claude Code names tools from our in-process MCP server. */
 export const MCP_PREFIX = "mcp__luxebots__";
 
-const SERVER = "luxebots";
+const SERVER = RESERVED;
 
 /** `name` without the prefix Claude Code gives our MCP server's tools. */
 function unprefixed(name: string): string {
@@ -171,6 +173,7 @@ interface ClaudeBrainOptions {
   disk?: boolean;
   ledger?: string | null;
   query?: QueryFn;
+  mcp?: McpConfig;
 }
 
 /**
@@ -214,6 +217,7 @@ export class ClaudeBrain extends Brain {
   private readonly denied: readonly string[];
   private readonly ledger: Ledger;
   private readonly query: QueryFn;
+  private readonly mcp: McpConfig | null;
 
   /**
    * `sandbox: false` while testing features on native Windows (Claude Code's
@@ -223,7 +227,8 @@ export class ClaudeBrain extends Brain {
    * `disk: false` (company server): no run, whatever it asks for, gets a tool that reads,
    * writes or runs on this machine; agents work through the tools an editor lends.
    * `ledger`: file keeping what each session has cost so far (null: this process only).
-   * `query`: the SDK's `query`; a test passes its own.
+   * `query`: the SDK's `query`; a test passes its own. `mcp`: the owner's MCP servers, handed
+   * to the runs that ask for them (`BrainRequest.mcp`); never on a company server.
    */
   constructor(init: ClaudeBrainOptions = {}) {
     super();
@@ -232,6 +237,7 @@ export class ClaudeBrain extends Brain {
     this.denied = init.disk === false ? DISK : [];
     this.ledger = new Ledger(init.ledger ?? null);
     this.query = init.query ?? sdkQuery;
+    this.mcp = init.disk === false ? null : (init.mcp ?? null);
   }
 
   /** The environment of the `claude` process: the host's, then ours (blanks kept). */
@@ -250,6 +256,9 @@ export class ClaudeBrain extends Brain {
   ): Options {
     const fns = new Set(request.functions.map((f) => f.name));
     const cc = request.claude_code;
+    // the owner's MCP servers of this run: their tools execute, as `isOwnerMcp` says
+    const owned = request.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.mcp) : {};
+    const servers = Object.keys(owned);
     // What the repo itself says (CLAUDE.md, `.claude/` settings, hooks, agents, skills) counts
     // only in a repo its human trusts.
     const own = cc && request.trusted;
@@ -283,6 +292,7 @@ export class ClaudeBrain extends Brain {
     const pre: HookCallbackMatcher[] = [
       { matcher: READS, hooks: [fenced] },
       { matcher: WRITES, hooks: [writes !== null ? chain(fenced, writes) : fenced] },
+      { matcher: COMMANDS, hooks: [strict(gitBefore)] },
     ];
     // Under `yolo` nothing is asked ahead of time, yet the handler hears of each call that
     // executes: it may have a reason of its own to ask (its chat has read the web).
@@ -303,6 +313,9 @@ export class ClaudeBrain extends Brain {
       pre.push({ matcher: SHELL, hooks: [heard], timeout: ASK_S });
     }
     if (heard !== null) pre.push({ matcher: SPAWNS, hooks: [heard], timeout: ASK_S });
+    if (heard !== null && servers.length > 0) {
+      pre.push({ matcher: `^mcp__(${servers.join("|")})__`, hooks: [heard], timeout: ASK_S });
+    }
     pre.push({ matcher: WEB, hooks: [strict(webBefore(request.web))], timeout: ASK_S });
     if (request.web !== null) {
       hooks.PostToolUse = [
@@ -328,16 +341,22 @@ export class ClaudeBrain extends Brain {
         : request.system_prompt,
       cwd: request.cwd,
       resume: request.session_id ?? undefined,
+      ...(copies(request)
+        ? { forkSession: true, resumeSessionAt: request.fork?.at ?? undefined }
+        : {}),
       tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
       allowedTools: [
         ...request.tools.filter((t) => ask === null || !needsApproval(request.approval, t)),
         ...request.functions
           .map((f) => `${MCP_PREFIX}${f.name}`)
           .filter((t) => !lentWriters.has(t)),
+        // asked ones reach `canUseTool`; without it nothing could allow them
+        ...(ask === null ? servers.map((n) => `mcp__${n}`) : []),
       ],
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
-      mcpServers:
-        request.functions.length > 0
+      mcpServers: {
+        ...owned,
+        ...(request.functions.length > 0
           ? {
               [SERVER]: sdkServer(
                 request.functions,
@@ -346,11 +365,17 @@ export class ClaudeBrain extends Brain {
                 request.can_use_tool,
               ),
             }
-          : {},
+          : {}),
+      },
+      // env and headers stay off the command line, where other accounts could read them
+      mcpServersDelivery: servers.length > 0 ? "initialize" : undefined,
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
       canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, lentWriters),
       maxTurns: request.max_calls + Math.floor(request.max_calls / 2), // hard stop: 1.5x the budget
-      hooks: request.tools.length > 0 || request.functions.length > 0 ? hooks : undefined,
+      hooks:
+        request.tools.length > 0 || request.functions.length > 0 || servers.length > 0
+          ? hooks
+          : undefined,
       includePartialMessages: trace !== undefined,
       maxBudgetUsd: spent + request.max_budget_usd,
       outputFormat:
@@ -397,7 +422,8 @@ export class ClaudeBrain extends Brain {
   ): Promise<BrainResult> {
     const budget = new Budget(request.max_calls);
     const crew = new Crew(request.after_edits);
-    const start = this.ledger.get(request.session_id);
+    // a copy is a session of its own: Claude Code counts its cost from nothing (unlike a resumed one)
+    const start = copies(request) ? 0 : this.ledger.get(request.session_id);
     let spent = start;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -407,6 +433,7 @@ export class ClaudeBrain extends Brain {
     const reads: Reads = { sent: new Map(), frame: null, started: false };
     let result: BrainResult | null = null;
     let context = 0; // input tokens of the latest top-level model call = the context in use
+    let tail: string | null = null; // the main conversation's last message: where a copy of the session can be taken
     const hidden = new Set<string>(); // ids of the SDK's own StructuredOutput calls
     const calls = newRunTrace(); // what the trace remembers between this run's messages
     const stream = this.query({
@@ -443,6 +470,8 @@ export class ClaudeBrain extends Brain {
         }
         if (trace) traceMessage(message, trace, context, hidden, spent, calls);
         if (message.type === "assistant") {
+          if (message.parent_tool_use_id === null && message.error === undefined)
+            tail = message.uuid;
           // The model has read these follow-ups: tell their owner, once. A frame that carries the
           // list of consumed uuids (the first of a turn) says exactly which. One without it, from
           // the main agent, counts what was yielded while an earlier API message was being
@@ -470,7 +499,7 @@ export class ClaudeBrain extends Brain {
         }
         if (message.type === "result") {
           done.set();
-          result = toResult(message, start, context);
+          result = { ...toResult(message, start, context), tail };
           spent = message.total_cost_usd;
           this.ledger.set(message.session_id, spent);
         }
@@ -487,7 +516,16 @@ export class ClaudeBrain extends Brain {
   }
 }
 
-function toResult(message: SDKResultMessage, spent: number, context: number): BrainResult {
+/** The request resumes a copy of its session (`BrainRequest.fork`): it needs a session to copy. */
+function copies(request: BrainRequest): boolean {
+  return request.fork !== null && request.session_id !== null;
+}
+
+function toResult(
+  message: SDKResultMessage,
+  spent: number,
+  context: number,
+): Omit<BrainResult, "tail"> {
   const success = message.subtype === "success" ? message : null; // only it has a text and a structured output
   const text = success?.result ?? "";
   const errors = message.subtype === "success" ? "" : message.errors.join("; ");
@@ -892,6 +930,20 @@ function webAfter(watch: WebWatch): HookCallback {
 
 const SHELL = "Bash"; // Claude Code's own shell tool
 const SPAWNS = [...EXEC_TOOLS].filter((t) => t !== SHELL).join("|"); // what else executes (`tierOf`)
+const COMMANDS = "Bash|PowerShell|Monitor"; // Claude Code's tools that run a shell command line
+
+/**
+ * PreToolUse on every tool that runs a command line: a line that would write to the repo's git
+ * (`gitGuard`) is denied, whichever role or subagent runs it. The `disallowedTools` prefix rules
+ * stay as a second layer.
+ */
+const gitBefore: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const { command } = inputOf(input.tool_input);
+  if (typeof command !== "string") return {}; // a Monitor on a socket has none
+  const why = gitGuard(command, input.tool_name === "PowerShell" ? "powershell" : "bash");
+  return why === null ? {} : deny(why);
+};
 
 /**
  * Hooks around Claude Code's Bash: `start` (PreToolUse) opens the watch of the call, `done` (a

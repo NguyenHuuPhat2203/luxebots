@@ -8,7 +8,7 @@
  * Review (qa, and devops for security), Lead (plans inside a feature), Developer (the lobby's
  * one writer: the IT department), Department (a custom persona the router sends a chat's
  * message to), Router (front desk: picks the department), Desk (only the tools it is handed:
- * the inbox's agent).
+ * the inbox's agent), Watchdog (reads a stretch of the developer's turn and says whether to speak).
  *
  * Three words, three things: a department is where the router sends a lobby message (IT, the
  * inbox's desk, a custom one); a consultant is a subagent the tech-lead may spawn while it
@@ -23,6 +23,7 @@ import type {
   BrainRequest,
   BrainResult,
   Changeset,
+  Copy,
   HarnessTool,
   Plan,
   Report,
@@ -45,6 +46,7 @@ import {
   EFFORTS,
   type Effort,
   FILE_WRITERS,
+  mayWrite,
   modelOf,
   newBrainRequest,
   newChangeset,
@@ -57,6 +59,7 @@ import {
   type Ttl,
   Verify,
 } from "../core/domain.ts";
+import type { WatchSeverity } from "../core/wire.ts";
 import { abortable, sleep } from "../std/aio.ts";
 import {
   byCodePoint,
@@ -183,6 +186,13 @@ export interface AgentOptions {
   approval?: BrainRequest["approval"];
   /** see `BrainRequest.can_use_tool` */
   canUseTool?: BrainRequest["can_use_tool"];
+  /**
+   * Continue this conversation as a copy while the agent has no session of its own (`BrainRequest.fork`):
+   * a forked chat's first run, a side question. A stateless agent has no session of its own.
+   */
+  copy?: Copy | null;
+  /** called with the session and its last message (`BrainResult.tail`) when a run ended well: where a chat can be forked */
+  onSession?: ((session: string, tail: string | null) => void) | null;
   /** seconds of no sign of work before a run is stopped (see `idleS`) */
   idleS?: number;
   /** seconds a run may take in all */
@@ -235,6 +245,11 @@ export interface Done<T> {
   readonly usage: Partial<Usage>;
 }
 
+/** What a conversation is called in the `SessionStore`: `base` (a role or `department:<name>`), and `.<seat>` when someone but the owner speaks. */
+export function sessionName(base: string, seat?: string | null): string {
+  return seat ? `${base}.${seat}` : base;
+}
+
 export abstract class Agent<T> {
   /** built-in tools, the editor's stand-ins swapped in when it lent a kit */
   readonly tools: readonly string[];
@@ -268,6 +283,10 @@ export abstract class Agent<T> {
   private readonly beforeStop: BrainRequest["before_stop"];
   private readonly approval: BrainRequest["approval"];
   private readonly canUseTool: BrainRequest["can_use_tool"];
+  private readonly copy: Copy | null;
+  private readonly onSession: AgentOptions["onSession"];
+  /** who asks is a guest: a stranger, who gets none of the owner's MCP servers */
+  private readonly guest: boolean;
   /**
    * A run with no sign of work this long (no text, no tool call, no result), or running
    * this long in all, is stopped: a stuck tool or a dropped connection would otherwise
@@ -301,7 +320,7 @@ export abstract class Agent<T> {
     this.sessions = sessions;
     this.role = role;
     this.name = name;
-    this.session = `${opts.session ?? role ?? name}${opts.seat ? `.${opts.seat}` : ""}`;
+    this.session = sessionName(opts.session ?? role ?? name, opts.seat);
     this.prompt = opts.prompt || (role ? promptFor(role) : "");
     this.maxCalls = opts.maxCalls ?? 30;
     this.maxBudgetUsd = opts.maxBudgetUsd ?? 5.0;
@@ -329,6 +348,9 @@ export abstract class Agent<T> {
     this.beforeStop = opts.beforeStop ?? null;
     this.approval = opts.approval ?? "yolo";
     this.canUseTool = opts.canUseTool ?? null;
+    this.copy = opts.copy ?? null;
+    this.onSession = opts.onSession ?? null;
+    this.guest = opts.seat === "guest";
     this.idleS = opts.idleS ?? 20 * 60;
     this.runS = opts.runS ?? 3 * 60 * 60;
   }
@@ -349,11 +371,14 @@ export abstract class Agent<T> {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     const note = this.note ? `\n\n${this.note}` : "";
+    const own = this.stateless ? null : this.sessions.get(task.channel, this.session);
+    const copy = own === null ? this.copy : null;
     const request = newBrainRequest({
       system_prompt: `${this.prompt}\n\n${COMMON}${this.rules}${NARRATE}${note}`,
       instruction: task.instruction,
       cwd: task.cwd,
-      session_id: this.stateless ? null : this.sessions.get(task.channel, this.session),
+      session_id: own ?? copy?.session ?? null,
+      fork: copy === null ? null : { at: copy.at },
       tools: this.tools,
       output_schema: this.outputSchema,
       max_calls: this.maxCalls,
@@ -378,10 +403,18 @@ export abstract class Agent<T> {
       before_stop: this.beforeStop,
       approval: this.approval,
       can_use_tool: this.canUseTool,
+      mcp:
+        this.claudeCode && !this.guest
+          ? {
+              role: this.role ?? this.name,
+              read_only: !mayWrite(this.tools, this.functions),
+            }
+          : null,
     });
     const result = await this.watched(request, trace, signal);
     if (!this.stateless) this.sessions.set(task.channel, this.session, result.session_id);
     if (result.is_error) throw this.failure(result.error || result.text);
+    this.onSession?.(result.session_id, result.tail);
     return result;
   }
 
@@ -934,9 +967,29 @@ export class DeveloperAgent extends TextAgent {
       // the web through Claude Code's own tools, never the shell; the flow's coders have neither
       tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent", "SendMessage"],
       subagents: opts.subagents ?? CREW,
-      // both, once it changed a file (Stop hook)
-      afterEdits: CREW.map((s) => s.name),
+      // each of its subagents, once it changed a file (Stop hook)
+      afterEdits: (opts.subagents ?? CREW).map((s) => s.name),
       functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
+    });
+  }
+}
+
+/**
+ * Answers a side question about a chat (`/btw`): it reads the repo and writes, runs and keeps
+ * nothing. It is stateless: given a `copy` of the developer's session it asks a copy of it, and the
+ * conversation it leaves is thrown away, so the developer never sees the question or the answer.
+ */
+export class AsideAgent extends TextAgent {
+  protected override readonly stateless = true;
+
+  constructor(brain: Brain, sessions: SessionStore, opts: AgentOptions = {}) {
+    super(brain, sessions, null, {
+      ...opts,
+      name: "aside",
+      prompt: loadPersona(path.join(PERSONAS, "aside")),
+      tools: READ_TOOLS,
+      subagents: [],
+      functions: [],
     });
   }
 }
@@ -1097,6 +1150,45 @@ export class RouterAgent extends Agent<Route> {
       approved: d.approved,
       reason: d.reason,
     });
+  }
+}
+
+/** What the watchdog says of a stretch of the developer's turn: `none` (the usual answer) or a `note` of some severity. */
+export interface Verdict {
+  readonly severity: "none" | WatchSeverity;
+  readonly note: string;
+}
+
+const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
+
+/**
+ * Reads what the chat's developer did since its last look and judges it: no tools, no repo
+ * settings (it works on an untrusted repo's turn too), one call, in a session of its own per
+ * chat. Its words are the watchdog's; the lobby decides who hears them.
+ */
+export class WatchdogAgent extends Agent<Verdict> {
+  protected override readonly claudeCode = false;
+  protected override readonly outputSchema = schema({
+    severity: { type: "string", enum: [...SEVERITIES] },
+    note: { type: "string" },
+  });
+
+  /** `seat`: whose turn it watches when not the owner's (its conversation is that seat's own). */
+  constructor(brain: Brain, sessions: SessionStore, opts: Pick<AgentOptions, "seat"> = {}) {
+    super(brain, sessions, null, {
+      ...opts,
+      name: "watchdog",
+      prompt: loadPersona(path.join(PERSONAS, "watchdog")),
+      maxCalls: 1,
+      maxBudgetUsd: 0.05,
+      tools: [],
+    });
+  }
+
+  parse(result: BrainResult): Verdict {
+    const d = result.structured as Partial<Record<keyof Verdict, unknown>> | null;
+    const severity = SEVERITIES.find((s) => s === d?.severity) ?? "none";
+    return { severity, note: typeof d?.note === "string" ? d.note.trim() : "" };
   }
 }
 

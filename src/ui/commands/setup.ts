@@ -13,7 +13,7 @@ import {
   EFFORTS,
   Role,
 } from "../../core/domain.ts";
-import { APPROVAL_NOTE, type Settings } from "../../core/settings.ts";
+import { APPROVAL_NOTE, type Settings, WATCHDOG_MODEL } from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
 import type { Trust } from "../../repo/trust.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
@@ -57,6 +57,18 @@ async function settingsCmd(
     } else {
       s.setApproval(mode);
       await say(`approval: ${mode}: ${APPROVAL_NOTE[mode]}`);
+    }
+  } else if (parts[0] === "watchdog") {
+    const arg = parts[1] ?? "";
+    if (arg !== "on" && arg !== "off") {
+      await say(
+        "usage: /settings watchdog on [model] | off (a cheap reviewer reads the developer's " +
+          `turn as it runs and steers it; off by default, ${WATCHDOG_MODEL} unless a model is named)`,
+      );
+    } else {
+      const named = parts[2]?.replace(/^anthropic\//, "");
+      s.setWatchdog(arg === "off" ? null : (named ?? s.watchdog() ?? WATCHDOG_MODEL));
+      await say(s.describe());
     }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
     const crew = CREW.map((c) => c.name).join(", ");
@@ -147,5 +159,6 @@ export function settingsStatus(s: Settings): SettingsStatus {
     cache: s.cacheTtl(),
     flows: s.flowsOn(),
     approval: s.approval(),
+    watchdog: s.watchdog(),
   };
 }

@@ -1,11 +1,12 @@
 /**
  * The git worktree a feature works in, from its creation inside a sandbox folder to the commit
- * and push that ships it, with the user's own git: their global and system config, their
- * credentials. The repo's own config is not trusted (`assertRepoConfigSafe`): a setting there
- * that makes git run a program or send a request elsewhere stops every git call of luxebots,
- * since anything that can write to the repo, an agent too, could have put it there. The
- * host's token travels in the environment only, never in argv or `.git/config`; every git call
- * turns off hooks, fsmonitor and the `ext::` transport, and never waits for a password.
+ * and push that ships it (and the local one of an optimise run, which is never pushed), with the
+ * user's own git: their global and system config, their credentials. The repo's own config is
+ * not trusted (`assertRepoConfigSafe`): a setting there that makes git run a program or send a
+ * request elsewhere stops every git call of luxebots, since anything that can write to the repo,
+ * an agent too, could have put it there. The host's token travels in the environment only,
+ * never in argv or `.git/config`; every git call turns off hooks, fsmonitor and the `ext::`
+ * transport, and never waits for a password.
  */
 import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,6 +18,8 @@ import { git, safeRef, safeRemote } from "./repo.ts";
 
 const MAX_BRANCH_LEN = 48;
 const MANAGED_BRANCH = /^luxebots\/[a-z0-9][a-z0-9-]*$/;
+/** An optimise run's branch (`autoresearch/<id>`): local, never pushed. */
+const RESEARCH_BRANCH = /^autoresearch\/[a-z0-9][a-z0-9-]*$/;
 const NO_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
 const SAFE_GIT_FLAGS = [
   "-c",
@@ -90,8 +93,8 @@ export function makeBranchName(featureId: string, runTag: string, title?: string
   return full.slice(0, MAX_BRANCH_LEN).replace(/-+$/, "");
 }
 
-function assertManagedBranch(branch: string): void {
-  if (!MANAGED_BRANCH.test(branch) || branch.length > MAX_BRANCH_LEN) {
+function assertManagedBranch(branch: string, kind: RegExp = MANAGED_BRANCH): void {
+  if (!kind.test(branch) || branch.length > MAX_BRANCH_LEN) {
     throw new WorktreeError(`refusing unmanaged git branch: ${branch}`);
   }
 }
@@ -325,6 +328,28 @@ async function isDirty(cwd: string): Promise<boolean> {
   return status !== null && status.toString("utf-8").trim() !== "";
 }
 
+/**
+ * Stage everything in `dir` and commit it when there is something to commit (hooks off, the
+ * user's own identity or `luxebots`'s): true when a commit was made.
+ */
+async function commitDirty(
+  dir: string,
+  message: string,
+  signal?: AbortSignal,
+  token = "",
+): Promise<boolean> {
+  await runGit(dir, ["add", "-A"], { signal, token });
+  if (!(await isDirty(dir))) return false;
+  const args: string[] = [];
+  const name = await query(["config", "user.name"], dir);
+  const email = await query(["config", "user.email"], dir);
+  if (!name || name.toString("utf-8").trim() === "") args.push("-c", "user.name=luxebots");
+  if (!email || email.toString("utf-8").trim() === "") args.push("-c", "user.email=luxebots@local");
+  args.push("commit", "--no-verify", "-m", message);
+  await runGit(dir, args, { signal, token });
+  return true;
+}
+
 /** Run `setup` inside the worktree; anything but exit 0 throws. */
 async function runSetup(
   dir: string,
@@ -435,6 +460,66 @@ export async function createWorktree(opts: {
   return { fetched, note };
 }
 
+/** True when `dir` is the top folder of a git work tree (its own repository, not a folder inside one). */
+export async function isRepoRoot(dir: string): Promise<boolean> {
+  const out = await query(["rev-parse", "--is-inside-work-tree", "--show-prefix"], dir);
+  return out !== null && out.toString("utf-8") === "true\n\n";
+}
+
+/**
+ * A worktree at `opts.dir` (strictly inside `opts.worktreesRoot`) on the new local branch
+ * `opts.branch` (`autoresearch/<id>`), started from the repo's HEAD with no remote involved, with
+ * `setup` run in it. The branch is never pushed. A failed setup throws and leaves the worktree
+ * for `removeWorktree`.
+ */
+export async function createLocalWorktree(opts: {
+  repo: string;
+  worktreesRoot: string;
+  dir: string;
+  branch: string;
+  setup?: readonly string[] | null;
+  setupTimeoutS?: number;
+  signal?: AbortSignal;
+}): Promise<void> {
+  assertConfinedWorktreeDir(opts.worktreesRoot, opts.dir, opts.repo);
+  const marker = markerOf(opts.dir);
+  assertConfinedWorktreeDir(opts.worktreesRoot, marker);
+  assertManagedBranch(opts.branch, RESEARCH_BRANCH);
+  if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
+  await assertRepoConfigSafe(opts.repo);
+  mkdirSync(opts.worktreesRoot, { recursive: true });
+  await runGit(opts.repo, ["worktree", "add", "-b", opts.branch, "--", opts.dir, "HEAD"], {
+    signal: opts.signal,
+  });
+  if (opts.setup && opts.setup.length > 0) {
+    await runSetup(opts.dir, opts.setup, opts.setupTimeoutS ?? 300, opts.signal);
+  }
+  writeFileSync(marker, "");
+}
+
+/** Commit everything in the worktree `dir` as `message`: the new commit's id, null when nothing had changed. */
+export async function commitAll(opts: {
+  worktreesRoot: string;
+  dir: string;
+  message: string;
+  signal?: AbortSignal;
+}): Promise<string | null> {
+  assertConfinedWorktreeDir(opts.worktreesRoot, opts.dir);
+  await assertRepoConfigSafe(opts.dir);
+  if (!(await commitDirty(opts.dir, opts.message, opts.signal))) return null;
+  const head = await query(["rev-parse", "HEAD"], opts.dir);
+  if (head === null) throw new WorktreeError("cannot read the commit just made");
+  return head.toString("utf-8").trim();
+}
+
+/** Put the worktree `dir` back to its last commit: changed files restored, new ones gone (ignored files stay). */
+export async function restoreWorktree(worktreesRoot: string, dir: string): Promise<void> {
+  assertConfinedWorktreeDir(worktreesRoot, dir);
+  await assertRepoConfigSafe(dir);
+  await runGit(dir, ["reset", "--hard", "HEAD"]);
+  await runGit(dir, ["clean", "-fd"]);
+}
+
 /**
  * Return true when `dir` has uncommitted changes or at least one commit ahead of `remote`/`base`.
  * Used before writing the feature record so zero-change features fail cleanly instead of opening
@@ -478,23 +563,8 @@ export async function commitAndPush(opts: {
   await assertRepoConfigSafe(opts.dir);
 
   const token = opts.auth?.token ?? "";
-  await runGit(opts.dir, ["add", "-A"], { signal: opts.signal, token });
-
-  let committed = false;
-  if (await isDirty(opts.dir)) {
-    const commitArgs: string[] = [];
-    const name = await query(["config", "user.name"], opts.dir);
-    const email = await query(["config", "user.email"], opts.dir);
-    if (!name || name.toString("utf-8").trim() === "") {
-      commitArgs.push("-c", "user.name=luxebots");
-    }
-    if (!email || email.toString("utf-8").trim() === "") {
-      commitArgs.push("-c", "user.email=luxebots@local");
-    }
-    commitArgs.push("commit", "--no-verify", "-m", opts.message);
-    await runGit(opts.dir, commitArgs, { signal: opts.signal, token });
-    committed = true;
-  } else if (!(await isAhead(opts.dir, opts.remote, opts.base))) {
+  const committed = await commitDirty(opts.dir, opts.message, opts.signal, token);
+  if (!committed && !(await isAhead(opts.dir, opts.remote, opts.base))) {
     throw new WorktreeError("no changes to ship in a merge/pull request");
   }
 
@@ -514,8 +584,8 @@ export async function commitAndPush(opts: {
 
 /**
  * Remove a feature's worktree directory and its ready marker (both strictly inside
- * `worktreesRoot`), prune git metadata, and delete its local `luxebots/*` branch. Refuses
- * paths outside `worktreesRoot` or unmanaged branches.
+ * `worktreesRoot`), prune git metadata, and delete its local `luxebots/*` (or `autoresearch/*`)
+ * branch. Refuses paths outside `worktreesRoot` or unmanaged branches.
  */
 export async function removeWorktree(
   repo: string,
@@ -526,7 +596,7 @@ export async function removeWorktree(
   assertConfinedWorktreeDir(worktreesRoot, dir, repo);
   const marker = markerOf(dir);
   assertConfinedWorktreeDir(worktreesRoot, marker);
-  if (branch) assertManagedBranch(branch);
+  if (branch && !RESEARCH_BRANCH.test(branch)) assertManagedBranch(branch);
 
   rmSync(marker, { force: true });
   if (isDir(dir)) {

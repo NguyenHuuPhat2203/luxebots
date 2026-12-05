@@ -1,6 +1,7 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { ForkRefused } from "../../chat/context.ts";
 import { asEffort, asImageType, type Image } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
@@ -16,7 +17,7 @@ import {
   sendJson,
   sse,
 } from "../http.ts";
-import { type Project, steer } from "../project.ts";
+import { fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
 /** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
@@ -112,7 +113,14 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     }
     if (text.startsWith("/")) {
       if (images.length > 0) return sendJson(res, { error: "a command takes no image" }, 400);
-      await p.commands.run(text, { chat, kit: nothing, admin: req.user.admin, via: "web" });
+      const host = req.header("host");
+      await p.commands.run(text, {
+        chat,
+        kit: nothing,
+        admin: req.user.admin,
+        via: "web",
+        origin: host === "" ? undefined : `${req.scheme}://${host}`,
+      });
       return sendJson(res, { ok: true });
     }
     if (!(await auth.loggedIn())) {
@@ -257,6 +265,21 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     sendJson(res, { removed: cur(req).lobby.withdraw(chatOf(body), field(body, "id")) });
   }
 
+  /** A new chat forked from the message at log row `message` of `channel`: its channel and the message's words. */
+  async function forkChat(req: Req, res: ServerResponse): Promise<void> {
+    const body = await req.json();
+    const row = body.message;
+    if (typeof row !== "number" || !Number.isInteger(row)) {
+      return sendJson(res, { error: "message must be a log row id" }, 400);
+    }
+    try {
+      sendJson(res, await fork(cur(req), field(body, "channel"), row));
+    } catch (e) {
+      if (!(e instanceof ForkRefused)) throw e;
+      sendJson(res, { error: e.message }, 409);
+    }
+  }
+
   /** The composer's `@` list: files of the project's repo. */
   async function files(req: Req, res: ServerResponse): Promise<void> {
     sendJson(res, await searchFiles(cur(req).repo, (req.query.get("q") ?? "").trim()));
@@ -273,6 +296,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     [["POST"], /^\/api\/queue\/next$/, queueNext],
     [["POST"], /^\/api\/queue\/take$/, queueTake],
     [["GET"], /^\/api\/chats$/, chatList],
+    [["POST"], /^\/api\/chats\/fork$/, forkChat],
     [["GET"], /^\/api\/files$/, files],
     [["GET"], /^\/api\/jobs$/, jobs],
     [["POST"], /^\/api\/agents\/stop$/, agent("stop")],

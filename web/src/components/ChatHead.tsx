@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { chatName, sourceLabel } from "../chats.ts";
+import { chatName, exportHref, sourceLabel } from "../chats.ts";
 import Icon from "./Icon.tsx";
 import { ago, useDismiss, useMenuKeys } from "../shared.tsx";
 import type { Chat } from "../../../src/core/wire.ts";
@@ -23,15 +23,22 @@ export default function ChatHead(p: {
   chats: Chat[];
   selected: string;
   list: boolean;
+  /** the server's admin: the only one who may keep an export's secrets and personal data */
+  admin: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
   onSend: (text: string) => void;
 }) {
   const [menu, setMenu] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [format, setFormat] = useState<"md" | "html">("md");
+  const [raw, setRaw] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const shut = useCallback(() => {
     setMenu(false);
+    setExporting(false);
+    setRaw(false); // keeping secrets is asked for each time
     button.current?.focus();
   }, []);
   useDismiss(menu, box, shut);
@@ -119,6 +126,59 @@ export default function ChatHead(p: {
                   </button>
                 </li>
               ))}
+              <li role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-expanded={exporting}
+                  onClick={() => setExporting(!exporting)}
+                >
+                  <span>Export…</span>
+                  <small>/export</small>
+                </button>
+              </li>
+              {exporting && (
+                <li className="export" role="none">
+                  <label>
+                    Format
+                    <select
+                      value={format}
+                      onChange={(e) => setFormat(e.target.value === "html" ? "html" : "md")}
+                    >
+                      <option value="md">Markdown</option>
+                      <option value="html">HTML page</option>
+                    </select>
+                  </label>
+                  {p.admin && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={raw}
+                        onChange={(e) => setRaw(e.target.checked)}
+                      />
+                      Keep secrets and personal data
+                    </label>
+                  )}
+                  {raw && (
+                    <p className="export-warn" role="alert">
+                      Not redacted: the file may hold keys, tokens, addresses and phone numbers.
+                      Keep it to yourself.
+                    </p>
+                  )}
+                  <a
+                    role="menuitem"
+                    href={exportHref(p.selected, format, raw)}
+                    download
+                    onClick={() => setTimeout(shut)} // after the click has started the download
+                  >
+                    Download
+                  </a>
+                  <small>
+                    Redaction lowers the risk, it is no guarantee: read the file before you share
+                    it.
+                  </small>
+                </li>
+              )}
             </ul>
           </div>
         )}

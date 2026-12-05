@@ -7,21 +7,24 @@ import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped } from "../brains/brain.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
+import { AutoResearch } from "../chat/autoresearch.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Lobby, type SayOptions, type Seat } from "../chat/lobby.ts";
 import { FollowUpQueue } from "../chat/queue.ts";
+import { Rewinds } from "../chat/rewind.ts";
 import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
+import type { McpConfig } from "../core/mcp.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
-import type { ChannelMsg, JobMsg } from "../core/wire.ts";
+import type { ChannelMsg, ForkBody, JobMsg, WatchSeverity } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
-import { type ChatSlipKind, Humans } from "../orchestrator/ports.ts";
+import { type ChatSlipKind, Humans, watchdogLine } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
 import {
   type Event,
@@ -41,10 +44,14 @@ import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
+import { autoresearchCommands } from "./commands/autoresearch.ts";
+import { exportCommands } from "./commands/export.ts";
 import { featureCommands } from "./commands/features.ts";
+import { type Aside, forkCommands } from "./commands/fork.ts";
 import { gitCommands } from "./commands/git.ts";
 import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
+import { mcpCommands } from "./commands/mcp.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
@@ -100,18 +107,37 @@ export class Channels extends Humans {
     this.push({ type: "notify", channel, text, at: unixNow() });
   }
 
+  /** The watchdog's note on a running turn: a line of the chat, dated, so the bell can list a `blocker`. */
+  override watchdog(chat: string, severity: WatchSeverity, note: string): void {
+    this.push({
+      type: "notify",
+      channel: chat,
+      text: watchdogLine(severity, note),
+      at: unixNow(),
+      watchdog: severity,
+    });
+  }
+
   /**
    * What a human typed in `chat`, as the log keeps it. `told`: the chat's developer was at work
    * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: how
    * many it carried (kept only above 0). `client`: the id its sender gave it, if any. `seat`:
-   * who typed it when it was not the owner.
+   * who typed it when it was not the owner. `fork`: its turn keeps the point a new chat can be
+   * forked from (it needs `client`).
    */
   human(
     chat: string,
     text: string,
-    opts: { told?: boolean; at?: number; images?: number; client?: string; seat?: Seat } = {},
+    opts: {
+      told?: boolean;
+      at?: number;
+      images?: number;
+      client?: string;
+      seat?: Seat;
+      fork?: boolean;
+    } = {},
   ): void {
-    const { told = false, at = unixNow(), images = 0, client = "", seat } = opts;
+    const { told = false, at = unixNow(), images = 0, client = "", seat, fork = false } = opts;
     this.push({
       type: "human",
       channel: chat,
@@ -121,6 +147,7 @@ export class Channels extends Humans {
       ...(images > 0 ? { images } : {}),
       ...(client !== "" ? { client } : {}),
       ...(seat ? { seat } : {}),
+      ...(fork && client !== "" ? { fork: true as const } : {}),
     });
   }
 
@@ -211,6 +238,10 @@ export class Channels extends Humans {
     this.push({ type: "notify", channel, text });
   }
 
+  override async aside(chat: string, text: string): Promise<void> {
+    this.push({ type: "notify", channel: chat, text, aside: true });
+  }
+
   trace(channel: string, role: string, event: TraceEvent, task?: string | null): void {
     this.push({
       type: "trace",
@@ -292,6 +323,8 @@ export interface Project {
   readonly trust: Trust;
   /** What a human does to one running agent: stop a subagent or a feature's task, steer or revive a subagent. */
   readonly subagents: Subagents;
+  /** The optimise loop (`/autoresearch`); null on a company server, whose repo is not on its disk. */
+  readonly autoresearch: AutoResearch | null;
   /** The slash commands of this project, built once; each call says where it was typed. */
   readonly commands: Commands;
 }
@@ -313,6 +346,8 @@ export interface Shared {
   readonly inbox: Inbox | null;
   /** a personal install's git hosting config; null on company server or terminal light app */
   readonly git: GitConfig | null;
+  /** a personal install's MCP servers for the agents; null on a company server */
+  readonly mcp: McpConfig | null;
   /** the home's credentials (`core/secrets.ts`) */
   readonly secrets: Secrets;
   /** the chat apps by name (none on a company server) */
@@ -337,16 +372,36 @@ export function steer(
   p: Pick<Project, "lobby" | "channels" | "queue">,
   chat: string,
   text: string,
-  opts: SayOptions & { id?: string; shown?: string } = {},
+  opts: SayOptions & { shown?: string } = {},
 ): Steered {
   const { id = randomUUID(), shown = text, ...say } = opts;
   const images = opts.images ?? [];
   const told = p.lobby.tell(chat, text, { id, images });
-  p.channels.human(chat, shown, { told, images: images.length, client: id, seat: opts.seat });
+  // the owner's own turn keeps a point to fork from; a steer is read inside a turn that began before it
+  const fork = !told && opts.seat === undefined;
+  p.channels.human(chat, shown, { told, images: images.length, client: id, seat: opts.seat, fork });
   if (told) return { told };
-  const turn = p.lobby.say(text, { ...say, chat });
+  const turn = p.lobby.say(text, { ...say, chat, id });
   p.queue.resume(chat);
   return { told, turn };
+}
+
+/** What the first line of a fork says when the chat it came from has a change open. */
+const HELD =
+  "this chat continues the conversation, not the work tree: the change open in the chat it was forked from stays there";
+
+/**
+ * A new chat forked from `chat` at its message at log row `row` (`Context.fork`; a `ForkRefused` says why
+ * it cannot be): when the chat has a change open, the new one says once that the change stays where it is.
+ */
+export async function fork(
+  p: Pick<Project, "context" | "changes" | "channels">,
+  chat: string,
+  row: number,
+): Promise<ForkBody> {
+  const forked = p.context.fork(chat, row);
+  if (p.changes.files(chat).length > 0) await p.channels.notify(forked.channel, HELD);
+  return forked;
 }
 
 /**
@@ -377,6 +432,7 @@ function commandsOf(
     const done = steer(p, chat, text, { kit });
     if (!done.told) await watch(done.turn, signal);
   };
+  const aside: Aside = (chat, question, signal) => watch(p.lobby.aside(chat, question), signal);
   return new Commands(
     [
       authCommands(shared.auth, remote ? null : shared.secrets),
@@ -384,11 +440,15 @@ function commandsOf(
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
       subagentCommands(p.subagents, watch),
+      exportCommands(),
       featureCommands(p, p.context, reset),
+      forkCommands(p.log, (chat, row) => fork(p, chat, row), aside),
       inboxCommands(shared.inbox, apps),
       gitCommands(remote ? null : shared.git, p.orch),
+      mcpCommands(remote ? null : shared.mcp, p.roster),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
+      autoresearchCommands(p.autoresearch),
       memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
       appCommands(shared.apps),
     ],
@@ -397,9 +457,10 @@ function commandsOf(
   );
 }
 /**
- * The one SQLite file of a project. Three stores keep their own tables in it and none reads
+ * The one SQLite file of a project. Four stores keep their own tables in it and none reads
  * another's: the orchestrator's feature events (`EventStore`: `events`), what humans saw
- * (`UiLog`: `log`) and the chats' changes (`Changes`). It keeps its first name, from when it
+ * (`UiLog`: `log`), the chats' changes (`Changes`) and where the chats' developers stood before
+ * each message (`Rewinds`). It keeps its first name, from when it
  * held the events alone: `Projects.current` reads its date, and an older build opens it.
  */
 const STATE_DB = "events.db";
@@ -429,6 +490,7 @@ export function buildProject(
   const brain = new Shaped(provider, (r) => (trust.on ? r : { ...r, trusted: false }));
   const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
   const log = new UiLog(db);
+  const rewinds = new Rewinds(db);
   const channels = new Channels(log);
   const background = new Background();
   const links = new Links(path.join(project, "links.json"));
@@ -463,6 +525,7 @@ export function buildProject(
     settings,
     changes,
     approvals,
+    rewinds,
     trust,
     roster,
     memory,
@@ -475,13 +538,19 @@ export function buildProject(
       if (ended !== undefined) queue.ended(chat, ended); // after the `turn` message: the card it sends is a new turn
     },
     said: (chat) => log.said(chat),
+    recent: (chat) => log.recent(chat),
   });
   const queue = new FollowUpQueue(path.join(project, "queue.json"), {
     busy: (chat) => lobby.running(chat),
     send: (chat, item) => {
-      channels.human(chat, item.text, { images: item.images.length, client: item.id });
+      channels.human(chat, item.text, {
+        images: item.images.length,
+        client: item.id,
+        fork: true,
+      });
       lobby.say(item.text, {
         chat,
+        id: item.id,
         model: item.model,
         effort: item.effort,
         kit: shared.nothing,
@@ -491,7 +560,7 @@ export function buildProject(
     },
     changed: (chat) => channels.push({ type: "queue", channel: chat, ...queue.view(chat) }),
   });
-  const context = new Context(sessions, log, brain, channels, background, repo, approvals);
+  const context = new Context(sessions, log, brain, channels, background, repo, approvals, rewinds);
   const routines = remote
     ? null
     : new Routines(path.join(project, "routines.json"), repo, brain, orch, {
@@ -505,6 +574,19 @@ export function buildProject(
   const subagents = new Subagents(lobby, orch, (chat, text, { shown, kit }) =>
     steer({ lobby, channels, queue }, chat, text, { kit, shown }),
   );
+  const autoresearch = remote
+    ? null
+    : new AutoResearch({
+        repo,
+        brain,
+        sessions,
+        settings,
+        approvals,
+        trust,
+        background,
+        notify: (chat, text) => channels.notify(chat, text),
+        trace: (chat, role, ev) => channels.trace(chat, role, ev),
+      });
   const built = {
     repo,
     orch,
@@ -525,6 +607,7 @@ export function buildProject(
     links,
     trust,
     subagents,
+    autoresearch,
   };
   return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
 }

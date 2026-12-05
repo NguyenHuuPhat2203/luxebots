@@ -3,7 +3,8 @@
  * UI log, which `/search` and the Chats pane read. Never replayed into state.
  */
 import { DatabaseSync } from "node:sqlite";
-import { type Json, pyDumps } from "../std/compat.ts";
+import { type Json, pyDumps, unixNow } from "../std/compat.ts";
+import { Role } from "./domain.ts";
 import { gateKey } from "./flow.ts";
 import type { ChannelMsg, Chat, Hit, SlipMsg } from "./wire.ts";
 
@@ -18,6 +19,9 @@ export function chatSource(channel: string, apps: Iterable<string>): string | nu
   const head = channel.slice(0, i);
   return i >= 0 && ["web", "vscode", "tui", ...apps].includes(head) ? head : null;
 }
+
+/** What a forked chat's title starts with: the original's title follows. */
+const FORK = "fork: ";
 
 /** How a /search answer (a note) starts: never a hit itself, or the next search finds it first. */
 export const SEARCH = "/search ";
@@ -75,6 +79,14 @@ export class UiLog {
     return rows.map((r) => row(r.msg, Number(r.id)));
   }
 
+  /** The message of `channel` at log row `id`, or null. */
+  at(channel: string, id: number): ChannelMsg | null {
+    const r = this.db
+      .prepare("SELECT msg FROM log WHERE feature_id = ? AND id = ?")
+      .get(channel, id) as { msg: string } | undefined;
+    return r === undefined ? null : row(r.msg, id);
+  }
+
   /** The slip `key` of the channel as it was last put to a human, or null: what a card shows. */
   lastSlip(channel: string, key: string): SlipMsg | null {
     const rows = this.db
@@ -108,8 +120,46 @@ export class UiLog {
     return texts.reverse().join("\n");
   }
 
+  /**
+   * What the human and the chat's developer last said, oldest first, `limit` lines: a side question
+   * that has no session of the developer's to ask reads it. Tool calls and notes are left out.
+   */
+  recent(channel: string, limit = 20): string {
+    const rows = this.db
+      .prepare("SELECT msg FROM log WHERE feature_id = ? ORDER BY id DESC")
+      .all(channel) as { msg: string }[];
+    const lines: string[] = [];
+    for (const { msg } of rows) {
+      const m = row(msg);
+      if (m.type === "human") lines.push(`Human: ${m.text ?? ""}`);
+      else if (m.type === "trace" && m.kind === "text" && m.role === Role.SOFTWARE_ENGINEER) {
+        if (!m.input?.thinking) lines.push(`Developer: ${m.text}`);
+      }
+      if (lines.length === limit) break;
+    }
+    return lines.reverse().join("\n\n");
+  }
+
   clear(channel: string): void {
     this.db.prepare("DELETE FROM log WHERE feature_id = ?").run(channel);
+  }
+
+  /**
+   * The chat `to` as a fork of `from` before its log row `before`: a first line that says so (its
+   * `title` is the original's, marked), then a copy of every earlier line but the slips (a card
+   * waits in the chat it was put to). Returns the copied lines. `from` is not changed.
+   * ponytail: the copied results keep their cost, so the Chats pane's cost of a fork counts what
+   * it inherited; a flag on the copy when that matters.
+   */
+  fork(from: string, to: string, before: number): ChannelMsg[] {
+    const rows = this.load(from);
+    const first = rows.find((m) => m.type === "fork" || m.type === "human");
+    const was = first?.type === "fork" ? first.title : first?.type === "human" ? first.text : "";
+    const kept = rows.filter((m) => (m.id ?? 0) < before && m.type !== "ask" && m.type !== "fork");
+    const title = was.startsWith(FORK) ? was : `${FORK}${was}`.slice(0, 120);
+    this.append(to, { type: "fork", channel: to, from, title, at: unixNow() });
+    for (const { id: _row, ...m } of kept) this.append(to, { ...m, channel: to });
+    return kept;
   }
 
   /**
@@ -141,8 +191,9 @@ export class UiLog {
         };
         out.set(chat, c);
       }
-      if ("at" in m && m.at !== undefined) c.updated = m.at;
-      if (m.type === "human") {
+      if ("at" in m && m.at !== undefined) c.updated = Math.max(c.updated, m.at); // a fork's copied lines are older than its first
+      if (m.type === "fork") c.title = m.title;
+      else if (m.type === "human") {
         c.title = c.title || (m.text ?? "").slice(0, 120);
         if (m.images && !pics.has(chat)) pics.set(chat, m.images);
       } else if (m.type === "trace" && m.kind === "result" && m.role !== "router") {

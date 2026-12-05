@@ -38,10 +38,11 @@ export const COMMANDS: readonly CommandRow[] = [
   [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
-      " approval yolo|exec|always-ask]",
+      " approval yolo|exec|always-ask | watchdog on [model]|off]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> an" +
       " alias, anthropic/<name>, or openai[/<name>] or google[/<name>] for a role that only reads);" +
-      " cache: how long conversations stay cached",
+      " cache: how long conversations stay cached; watchdog: a cheap reviewer that steers the" +
+      " developer's turn as it runs",
   ],
   [
     "/secret",
@@ -57,6 +58,16 @@ export const COMMANDS: readonly CommandRow[] = [
   ["/clear", "", "lobby: forget history and context, keep cost"],
   ["/new", "", "lobby: fresh session"],
   ["/compact", "", "lobby: shrink the context"],
+  [
+    "/fork",
+    "[<n>]",
+    "web and terminal chats: a new chat from your n-th message back (the last, by default), the conversation as it was before it; files stay as they are",
+  ],
+  [
+    "/btw",
+    "<question>",
+    "a side question about this chat, read-only, on a copy of its developer's session: the developer never sees it",
+  ],
   ["/steer", "<text>", "tell the running turn something now, or start a turn with it"],
   [
     "/subagent",
@@ -87,6 +98,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "GitLab/GitHub MR/PR shipping and merge polling",
   ],
   [
+    "/mcp",
+    "[add <name> <command> [args...] | add <name> --url <url> [--sse] | on|off <name> | roles <name> <role,...|all> | reads <name> on|off | drop <name>]",
+    "your own MCP servers for the agents: Claude's roles that write get them, their tools wait for your OK as /settings approval says; headers and environment go in the web UI (Keys & tokens)",
+  ],
+  [
     "/routine",
     "[add <when> [model] <what> | cleanup <when> [model] | report <when> [model] [how to write it]" +
       " | news <when> [model] <topic> | memory <when> [model] | slack <id> <webhook url>|off" +
@@ -103,8 +119,18 @@ export const COMMANDS: readonly CommandRow[] = [
     "",
     "how the changes and features went in numbers: signed first time, fix rounds, cost, by week",
   ],
+  [
+    "/autoresearch",
+    '<goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] | status | stop | discard',
+    "the developer tries one change at a time in a git worktree; a change that improves the command's METRIC line is committed on autoresearch/<id>, the rest is put back",
+  ],
   ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
   ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],
+  [
+    "/export",
+    "[md|html] [--raw]",
+    "this chat as a Markdown or HTML file, secrets and personal data taken out; --raw (the admin's) keeps them",
+  ],
   ["/search", "<text>", "every chat and feature of this project"],
   [
     "/memory",
@@ -120,8 +146,8 @@ export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}$
 
 /**
  * On a company server these change what everyone uses (the credential, models, personas)
- * or show it (/status: the account behind the key, the server's folders); /subagent acts on a
- * running agent, which is the owner's call.
+ * or show it (/status: the account behind the key, the server's folders), or run a command
+ * the repo declares (/autoresearch); /subagent acts on a running agent, which is the owner's call.
  */
 export const ADMIN: readonly string[] = [
   "/login",
@@ -132,6 +158,7 @@ export const ADMIN: readonly string[] = [
   "/agents",
   "/secret",
   "/subagent",
+  "/autoresearch",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */

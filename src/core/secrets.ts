@@ -191,6 +191,18 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
     where: null,
     check: stringMap,
   },
+  "mcp.headers": {
+    label: "Headers of an MCP server",
+    where: null,
+    scoped: true,
+    check: stringMap,
+  },
+  "mcp.env": {
+    label: "Environment of an MCP server",
+    where: null,
+    scoped: true,
+    check: stringMap,
+  },
   "outlook.oauth": {
     label: "Outlook sign-in (token cache)",
     where: "/inbox login outlook",
