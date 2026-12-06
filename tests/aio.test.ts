@@ -4,86 +4,107 @@ import { abortable, Event, isAbort, Lock, Queue, sleep, spawn, timeout } from ".
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
-test("test_isAbort_is_true_for_an_aborted_signals_default_reason_and_for_a_named_AbortError_false_otherwise", () => {
+test("test_waits_pass_their_value_and_end_with_an_abort_error_when_their_signal_aborts", async () => {
+  // what is an abort error
   const c = new AbortController();
   c.abort();
   assert.equal(isAbort(c.signal.reason), true);
   assert.equal(isAbort(new DOMException("x", "AbortError")), true);
   assert.equal(isAbort(Object.assign(new Error("x"), { name: "AbortError" })), true);
+  assert.equal(isAbort(Object.assign(new Error("x"), { code: "ABORT_ERR" })), true);
   assert.equal(isAbort(new Error("x")), false);
   assert.equal(isAbort(AbortSignal.timeout(1).reason), false);
-  assert.equal(isAbort(null), false);
-  assert.equal(isAbort("AbortError"), false);
-});
+  for (const not of [null, undefined, "AbortError", 0, {}, { name: "Other" }]) {
+    assert.equal(isAbort(not), false, JSON.stringify(not));
+  }
 
-test("test_isAbort_is_true_for_a_wait_aborted_with_a_custom_reason_the_error_is_still_an_AbortError", async () => {
-  const c = new AbortController();
-  const p = sleep(10_000, c.signal);
-  c.abort(new Error("custom reason"));
-  await assert.rejects(p, isAbort);
-});
-
-test("test_sleep_waits_then_resolves_and_rejects_with_an_abort_error_when_its_signal_aborts", async () => {
+  // sleep: waits, then resolves; an abort, before or during the wait, is an abort error
   await sleep(5);
-  const c = new AbortController();
-  const p = sleep(10_000, c.signal);
-  c.abort();
+  const during = new AbortController();
+  const p = sleep(10_000, during.signal);
+  during.abort();
   await assert.rejects(p, isAbort);
-  await assert.rejects(sleep(10_000, c.signal), isAbort);
-});
+  await assert.rejects(sleep(10_000, during.signal), isAbort);
+  const custom = new AbortController();
+  const q = sleep(10_000, custom.signal);
+  custom.abort(new Error("custom reason")); // still an AbortError, the reason kept as its cause
+  await assert.rejects(q, (e) => isAbort(e) && (e as Error).cause instanceof Error);
 
-test("test_abortable_passes_the_value_through_and_rejects_with_an_abort_error_once_the_signal_aborts", async () => {
+  // abortable: the value, or the abort; the promise itself keeps running
   assert.equal(await abortable(Promise.resolve(3)), 3);
   assert.equal(await abortable(Promise.resolve(4), new AbortController().signal), 4);
-  const c = new AbortController();
+  const stop = new AbortController();
   const never = new Promise<number>(() => {});
-  const p = abortable(never, c.signal);
-  c.abort();
-  await assert.rejects(p, isAbort);
-  await assert.rejects(abortable(never, c.signal), isAbort);
+  const waiting = abortable(never, stop.signal);
+  stop.abort();
+  await assert.rejects(waiting, isAbort);
+  await assert.rejects(abortable(never, stop.signal), isAbort);
   await assert.rejects(abortable(Promise.reject(new Error("boom"))), /boom/);
-});
+  await assert.rejects(
+    abortable(Promise.reject(new Error("late boom")), new AbortController().signal),
+    /late boom/,
+  );
 
-test("test_timeout_returns_the_value_in_time_and_throws_a_TimeoutError_past_the_limit", async () => {
+  // timeout: the value in time, a TimeoutError past the limit, the promise's own error
   assert.equal(await timeout(Promise.resolve("ok"), 1000), "ok");
-  await assert.rejects(timeout(new Promise(() => {}), 10), { name: "TimeoutError" });
+  await assert.rejects(timeout(new Promise(() => {}), 10), {
+    name: "TimeoutError",
+    message: "timed out after 10 ms",
+  });
   await assert.rejects(timeout(Promise.reject(new Error("boom")), 1000), /boom/);
 });
 
-test("test_a_Lock_lets_one_holder_in_at_a_time_in_arrival_order", async () => {
+test("test_a_lock_lets_one_holder_in_at_a_time_in_arrival_order_and_is_freed_by_a_throw_or_an_abort", async () => {
   const lock = new Lock();
   const order: string[] = [];
-  const run = (name: string) =>
+  const run = (name: string, signal?: AbortSignal) =>
     lock.run(async () => {
       order.push(`${name}:in`);
       await sleep(5);
       order.push(`${name}:out`);
-    });
-  const all = Promise.all([run("a"), run("b"), run("c")]);
+    }, signal);
+  const gone = new AbortController();
+  const all = Promise.all([run("a"), run("b", gone.signal), run("c")]);
   await tick();
-  await all;
-  assert.deepEqual(order, ["a:in", "a:out", "b:in", "b:out", "c:in", "c:out"]);
-});
+  gone.abort(); // b gives up waiting for the lock: it never goes in, and c is not stuck behind it
+  await assert.rejects(all, isAbort);
+  await sleep(30);
+  assert.deepEqual(order, ["a:in", "a:out", "c:in", "c:out"]);
 
-test("test_a_Lock_is_released_when_its_function_throws", async () => {
-  const lock = new Lock();
   await assert.rejects(
     lock.run(async () => {
       throw new Error("boom");
     }),
     /boom/,
   );
-  assert.equal(await lock.run(async () => 1), 1);
+  assert.equal(await lock.run(async () => 1), 1); // released by the throw
+  assert.deepEqual(await Promise.all([lock.run(async () => "x"), lock.run(async () => "y")]), [
+    "x",
+    "y",
+  ]);
 });
 
-test("test_a_Queue_hands_items_out_in_order_and_get_waits_for_a_later_put", async () => {
+test("test_a_queue_hands_items_out_in_order_and_an_event_wakes_every_waiter_and_both_can_be_aborted", async () => {
   const q = new Queue<number>();
   assert.equal(q.empty(), true);
   q.put(1);
   q.put(2);
-  assert.equal(q.size, 2);
+  q.put(3);
+  assert.equal(q.size, 3);
   assert.equal(q.empty(), false);
   assert.equal(await q.get(), 1);
+  assert.equal(
+    q.remove((x) => x === 3),
+    3,
+  ); // the first waiting item the test accepts
+  assert.equal(
+    q.remove((x) => x === 3),
+    undefined,
+  ); // none left that matches
+  assert.equal(
+    q.remove(() => false),
+    undefined,
+  );
   assert.equal(await q.get(), 2);
   const first = q.get();
   const second = q.get();
@@ -91,10 +112,8 @@ test("test_a_Queue_hands_items_out_in_order_and_get_waits_for_a_later_put", asyn
   q.put(4);
   assert.deepEqual([await first, await second], [3, 4]);
   assert.equal(q.size, 0);
-});
 
-test("test_a_Queue_get_that_is_aborted_throws_an_abort_error_and_takes_no_item", async () => {
-  const q = new Queue<number>();
+  // an aborted get takes no item, before or during the wait, and the next put is kept
   const c = new AbortController();
   const p = q.get(c.signal);
   c.abort();
@@ -103,22 +122,25 @@ test("test_a_Queue_get_that_is_aborted_throws_an_abort_error_and_takes_no_item",
   q.put(7);
   assert.equal(q.size, 1);
   assert.equal(await q.get(), 7);
-});
+  q.put(8);
+  await assert.rejects(q.get(c.signal), isAbort); // an item is there, but the signal is already aborted
+  assert.equal(q.size, 1);
 
-test("test_an_Event_wakes_every_waiter_on_set_stays_set_and_wait_can_be_aborted", async () => {
   const e = new Event();
   const a = e.wait();
   const b = e.wait();
   e.set();
   await Promise.all([a, b]);
-  await e.wait();
-  const c = new AbortController();
-  const p = new Event().wait(c.signal);
-  c.abort();
-  await assert.rejects(p, isAbort);
+  await e.wait(); // stays set
+  e.set(); // twice is the same
+  await assert.rejects(e.wait(c.signal), isAbort); // set, but the signal is already aborted
+  const d = new AbortController();
+  const waiting = new Event().wait(d.signal);
+  d.abort();
+  await assert.rejects(waiting, isAbort);
 });
 
-test("test_spawn_runs_fn_with_a_signal_abort_makes_a_fn_that_honours_it_reject_with_an_abort_error", async () => {
+test("test_spawn_runs_fn_with_a_signal_and_reports_done_with_its_value_or_its_failure", async () => {
   const h = spawn((signal) => sleep(10_000, signal));
   assert.equal(h.done, false);
   assert.equal(h.signal.aborted, false);
@@ -126,10 +148,20 @@ test("test_spawn_runs_fn_with_a_signal_abort_makes_a_fn_that_honours_it_reject_w
   assert.equal(h.signal.aborted, true);
   await assert.rejects(h.promise, isAbort);
   assert.equal(h.done, true);
-});
 
-test("test_spawn_resolves_with_fns_value_and_reports_done", async () => {
-  const h = spawn(async () => 5);
-  assert.equal(await h.promise, 5);
-  assert.equal(h.done, true);
+  const ok = spawn(async () => 5);
+  assert.equal(await ok.promise, 5);
+  assert.equal(ok.done, true);
+
+  const failing = spawn(async () => {
+    throw new Error("task failed");
+  });
+  await tick();
+  assert.equal(failing.done, true); // nobody awaited it: it did not crash the process
+  await assert.rejects(failing.promise, /task failed/);
+
+  const sync = spawn(() => {
+    throw new Error("thrown at once");
+  });
+  await assert.rejects(sync.promise, /thrown at once/);
 });

@@ -118,215 +118,174 @@ async function env() {
   return { brain, project, server, agent, send, humans, idle: () => project.orch.waitIdle() };
 }
 
-test("test_stop_reaches_the_running_request_with_the_subagents_task_id_and_tells_the_developer_who", async () => {
-  const { brain, server, agent, send, idle } = await env();
-  try {
-    await send("work");
-    await brain.began.wait();
-    const stopped = await agent("stop", "t1");
-    assert.equal(stopped.status, 200);
-    assert.equal(stopped.body.note, "stopped Review the export (t1)");
-    assert.deepEqual(brain.stopped, ["t1"]);
-    brain.reads = 1;
-    brain.release.resolve();
-    await idle();
-    assert.match(
-      brain.heard[0]?.text ?? "",
-      /^The human stopped your subagent Review the export \(t1\)\./,
-    );
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_stopping_a_subagent_that_already_finished_says_so_and_stops_nothing", async () => {
-  const { brain, server, agent, send, idle } = await env();
-  try {
-    await send("work");
-    await brain.began.wait();
-    const over = await agent("stop", "t2");
-    assert.equal(over.status, 409);
-    assert.equal(over.body.error, "Run the tests (t2) has already finished");
-    const none = await agent("stop", "nope");
-    assert.equal(none.body.error, "no subagent nope in this chat");
-    assert.deepEqual(brain.stopped, []);
-    brain.release.resolve();
-    await idle();
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_stopping_in_a_chat_with_no_running_turn_says_so", async () => {
-  const { brain, server, agent, send, idle } = await env();
-  try {
-    brain.release.resolve();
-    await send("work");
-    await idle();
-    const late = await agent("stop", "t1");
-    assert.equal(late.status, 409);
-    assert.equal(late.body.error, "no turn is running in this chat");
-    assert.deepEqual(brain.stopped, []);
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_a_steer_goes_to_the_developer_with_the_subagents_id_and_the_humans_words", async () => {
-  const { brain, server, agent, send, humans, idle } = await env();
-  try {
-    brain.reads = 1;
-    await send("work");
-    await brain.began.wait();
-    const said = await agent("steer", "t1", "use the cached build");
-    assert.equal(said.status, 200);
-    brain.release.resolve();
-    await idle();
-    const [heard] = brain.heard;
-    assert.match(heard.text, /Review the export \(t1\)/);
-    assert.match(heard.text, /use the cached build/);
-    assert.match(heard.text, /SendMessage to t1/);
-    // the transcript keeps what the human said, not what the developer was told
-    const line = (await humans()).find((m) => m.text.includes("cached"));
-    assert.equal(line?.text, "to Review the export (t1): use the cached build");
-    assert.equal(line?.told, true);
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_a_steer_of_an_unknown_or_ended_subagent_is_refused_and_tells_nobody", async () => {
-  const { brain, server, agent, send, idle } = await env();
-  try {
-    await send("work");
-    await brain.began.wait();
-    const unknown = await agent("steer", "nope", "x");
-    assert.equal(unknown.status, 409);
-    assert.equal(unknown.body.error, "no subagent nope in this chat");
-    const over = await agent("steer", "t2", "x");
-    assert.equal(
-      over.body.error,
-      "Run the tests (t2) is not running: revive it to give it more work",
-    );
-    brain.release.resolve();
-    await idle();
-    assert.deepEqual(brain.heard, []);
-    assert.deepEqual(brain.turns, ["work"]);
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_reviving_when_the_parents_turn_is_over_starts_a_turn_that_carries_the_instruction", async () => {
-  const { brain, server, agent, send, humans, idle } = await env();
-  try {
-    brain.release.resolve();
-    await send("work");
-    await idle();
-    const revived = await agent("revive", "t2", "run them again");
-    assert.equal(revived.status, 200);
-    assert.equal(revived.body.note, "started a turn to resume Run the tests (t2)");
-    await idle();
-    assert.equal(brain.turns.length, 2);
-    assert.match(brain.turns[1], /Run the tests \(t2\), which has ended/);
-    assert.match(brain.turns[1], /run them again/);
-    assert.match(brain.turns[1], /SendMessage to t2/);
-    assert.ok((await humans()).some((m) => m.text === "resume Run the tests (t2): run them again"));
-    // one the turn's end left running is a stopped one: it takes a revive too
-    assert.equal((await agent("revive", "t1", "go on")).status, 200);
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_reviving_a_subagent_that_still_runs_is_refused", async () => {
-  const { brain, server, agent, send, idle } = await env();
-  try {
-    await send("work");
-    await brain.began.wait();
-    const refused = await agent("revive", "t1", "again");
-    assert.equal(refused.status, 409);
-    assert.equal(refused.body.error, "Review the export (t1) is running: steer it instead");
-    brain.release.resolve();
-    await idle();
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_a_company_servers_member_cannot_stop_steer_or_revive", async () => {
-  const users = new Users(path.join(tmpDir(), "users.json"));
-  const key = users.add("alice"); // not an admin
-  const server = await startServer(companyApp(users).app);
-  try {
-    for (const verb of ["stop", "steer", "revive"]) {
-      const r = await fetch(`${server.url}/api/agents/${verb}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-        body: JSON.stringify({ channel: CHAT, id: "t1", text: "x" }),
-      });
-      assert.equal(r.status, 403, verb);
+test("test_a_steer_reaches_a_running_subagent_through_its_developer_and_a_finished_one_is_revived_by_a_new_turn", async () => {
+  {
+    // a steer goes to the developer with the subagents id and the humans words
+    const { brain, server, agent, send, humans, idle } = await env();
+    try {
+      brain.reads = 1;
+      await send("work");
+      await brain.began.wait();
+      const said = await agent("steer", "t1", "use the cached build");
+      assert.equal(said.status, 200);
+      brain.release.resolve();
+      await idle();
+      const [heard] = brain.heard;
+      assert.match(heard.text, /Review the export \(t1\)/);
+      assert.match(heard.text, /use the cached build/);
+      assert.match(heard.text, /SendMessage to t1/);
+      // the transcript keeps what the human said, not what the developer was told
+      const line = (await humans()).find((m) => m.text.includes("cached"));
+      assert.equal(line?.text, "to Review the export (t1): use the cached build");
+      assert.equal(line?.told, true);
+    } finally {
+      await server.close();
     }
-  } finally {
-    await server.close();
+  }
+
+  {
+    // a steer of an unknown or ended subagent is refused and tells nobody
+    const { brain, server, agent, send, idle } = await env();
+    try {
+      await send("work");
+      await brain.began.wait();
+      const unknown = await agent("steer", "nope", "x");
+      assert.equal(unknown.status, 409);
+      assert.equal(unknown.body.error, "no subagent nope in this chat");
+      const over = await agent("steer", "t2", "x");
+      assert.equal(
+        over.body.error,
+        "Run the tests (t2) is not running: revive it to give it more work",
+      );
+      brain.release.resolve();
+      await idle();
+      assert.deepEqual(brain.heard, []);
+      assert.deepEqual(brain.turns, ["work"]);
+    } finally {
+      await server.close();
+    }
+  }
+
+  {
+    // reviving when the parents turn is over starts a turn that carries the instruction
+    const { brain, server, agent, send, humans, idle } = await env();
+    try {
+      brain.release.resolve();
+      await send("work");
+      await idle();
+      const revived = await agent("revive", "t2", "run them again");
+      assert.equal(revived.status, 200);
+      assert.equal(revived.body.note, "started a turn to resume Run the tests (t2)");
+      await idle();
+      assert.equal(brain.turns.length, 2);
+      assert.match(brain.turns[1], /Run the tests \(t2\), which has ended/);
+      assert.match(brain.turns[1], /run them again/);
+      assert.match(brain.turns[1], /SendMessage to t2/);
+      assert.ok(
+        (await humans()).some((m) => m.text === "resume Run the tests (t2): run them again"),
+      );
+      // one the turn's end left running is a stopped one: it takes a revive too
+      assert.equal((await agent("revive", "t1", "go on")).status, 200);
+    } finally {
+      await server.close();
+    }
+  }
+
+  {
+    // reviving a subagent that still runs is refused
+    const { brain, server, agent, send, idle } = await env();
+    try {
+      await send("work");
+      await brain.began.wait();
+      const refused = await agent("revive", "t1", "again");
+      assert.equal(refused.status, 409);
+      assert.equal(refused.body.error, "Review the export (t1) is running: steer it instead");
+      brain.release.resolve();
+      await idle();
+    } finally {
+      await server.close();
+    }
   }
 });
 
-test("test_the_subagent_command_lists_ids_and_does_the_same_as_the_routes", async () => {
-  const brain = new Crew();
-  const { project } = personalApp(tmpDir(), brain);
-  const said: string[] = [];
-  const run = (text: string, admin = true) =>
-    project.commands.run(text, {
-      chat: CHAT,
-      kit: null,
-      admin,
-      via: "web",
-      say: async (t) => void said.push(t),
-    });
-  await run("/subagent");
-  assert.match(said.pop() ?? "", /^no subagents in this chat/);
+test("test_the_subagent_command_and_the_routes_do_the_same_and_a_member_of_a_company_server_may_not", async () => {
+  {
+    // a company servers member cannot stop steer or revive
+    const users = new Users(path.join(tmpDir(), "users.json"));
+    const key = users.add("alice"); // not an admin
+    const server = await startServer(companyApp(users).app);
+    try {
+      for (const verb of ["stop", "steer", "revive"]) {
+        const r = await fetch(`${server.url}/api/agents/${verb}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+          body: JSON.stringify({ channel: CHAT, id: "t1", text: "x" }),
+        });
+        assert.equal(r.status, 403, verb);
+      }
+    } finally {
+      await server.close();
+    }
+  }
 
-  project.lobby.say("work", { chat: CHAT });
-  await brain.began.wait();
-  await run("/subagent");
-  const listing = said.pop() ?? "";
-  assert.match(listing, /^t1 {2}running {2}Review the export$/m);
-  assert.match(listing, /^t2 {2}done {2}Run the tests$/m);
-  await run("/subagent stop t1");
-  assert.equal(said.pop(), "stopped Review the export (t1)");
-  assert.deepEqual(brain.stopped, ["t1"]);
-  await run("/subagent stop t2");
-  assert.equal(said.pop(), "Run the tests (t2) has already finished");
-  await run("/subagent steer t1");
-  assert.match(said.pop() ?? "", /^usage: \/subagent/); // words are needed
-  await run("/subagent stop t1", false);
-  assert.equal(said.pop(), "/subagent is for this server's admin");
-  brain.release.resolve();
-  await project.orch.waitIdle();
-});
+  {
+    // the subagent command lists ids and does the same as the routes
+    const brain = new Crew();
+    const { project } = personalApp(tmpDir(), brain);
+    const said: string[] = [];
+    const run = (text: string, admin = true) =>
+      project.commands.run(text, {
+        chat: CHAT,
+        kit: null,
+        admin,
+        via: "web",
+        say: async (t) => void said.push(t),
+      });
+    await run("/subagent");
+    assert.match(said.pop() ?? "", /^no subagents in this chat/);
 
-test("test_a_chat_the_process_has_not_run_knows_its_subagents_from_its_log", () => {
-  const lines = [
-    { kind: "task", text: "Review the export", input: { status: "running", task_id: "a" } },
-    { kind: "task", text: "", input: { status: "completed", task_id: "a" } },
-    { kind: "task", text: "Run the tests", input: { status: "running", task_id: "b" } },
-    {
-      kind: "task",
-      text: "dev server",
-      input: { status: "running", task_id: "c", task_type: "local_bash" },
-    },
-    { kind: "text", text: "not a task line" },
-  ];
-  const fleet = new Fleet(() => lines);
-  // a never saw its end and no request runs: it was cut off. A shell is no subagent.
-  assert.deepEqual(
-    fleet.list("web:old").map((s) => [s.id, s.standing]),
-    [
-      ["a", "done"],
-      ["b", "stopped"],
-    ],
-  );
+    project.lobby.say("work", { chat: CHAT });
+    await brain.began.wait();
+    await run("/subagent");
+    const listing = said.pop() ?? "";
+    assert.match(listing, /^t1 {2}running {2}Review the export$/m);
+    assert.match(listing, /^t2 {2}done {2}Run the tests$/m);
+    await run("/subagent stop t1");
+    assert.equal(said.pop(), "stopped Review the export (t1)");
+    assert.deepEqual(brain.stopped, ["t1"]);
+    await run("/subagent stop t2");
+    assert.equal(said.pop(), "Run the tests (t2) has already finished");
+    await run("/subagent steer t1");
+    assert.match(said.pop() ?? "", /^usage: \/subagent/); // words are needed
+    await run("/subagent stop t1", false);
+    assert.equal(said.pop(), "/subagent is for this server's admin");
+    brain.release.resolve();
+    await project.orch.waitIdle();
+  }
+
+  {
+    // a chat the process has not run knows its subagents from its log
+    const lines = [
+      { kind: "task", text: "Review the export", input: { status: "running", task_id: "a" } },
+      { kind: "task", text: "", input: { status: "completed", task_id: "a" } },
+      { kind: "task", text: "Run the tests", input: { status: "running", task_id: "b" } },
+      {
+        kind: "task",
+        text: "dev server",
+        input: { status: "running", task_id: "c", task_type: "local_bash" },
+      },
+      { kind: "text", text: "not a task line" },
+    ];
+    const fleet = new Fleet(() => lines);
+    // a never saw its end and no request runs: it was cut off. A shell is no subagent.
+    assert.deepEqual(
+      fleet.list("web:old").map((s) => [s.id, s.standing]),
+      [
+        ["a", "done"],
+        ["b", "stopped"],
+      ],
+    );
+  }
 });
 
 /** A brain for a feature: the spec and the plan come from its script; each coder runs by what it is asked. */
@@ -364,70 +323,130 @@ class Tasks extends FakeBrain {
   }
 }
 
-test("test_one_task_of_a_feature_is_stopped_alone_and_recorded_as_a_failed_agent", async () => {
-  const dir = tmpDir();
-  const spec = {
-    title: "T",
-    user_stories: ["s"],
-    acceptance_criteria: [{ text: "ac1", verify: "read" }],
-    questions: [],
-  };
-  const plan = {
-    tasks: [
-      {
-        id: "api",
-        role: "software-engineer",
-        instruction: "api",
-        depends_on: [],
-        files: ["api.py"],
-      },
-      {
-        id: "model",
-        role: "ai-engineer",
-        instruction: "model",
-        depends_on: [],
-        files: ["model.py"],
-      },
-    ],
-  };
-  const brain = new Tasks(
-    newBrainResult({ session_id: "s-ba", text: "", structured: spec }),
-    newBrainResult({ session_id: "s-plan", text: "", structured: plan }),
-  );
-  const seen: [string, string | null][] = [];
-  const human = new FakeHumans();
-  const orch = new Orchestrator(
-    new EventStore(path.join(dir, "events.db")),
-    brain,
-    new InMemorySessionStore(),
-    human,
-    { [Role.SOFTWARE_ENGINEER]: dir, [Role.AI_ENGINEER]: dir },
-    {
-      ...lobbyDeps(),
-      onTrace: (_fid, role, _ev, task_id) => seen.push([role, task_id]),
-    },
-  );
-  flowsOn();
-  const fid = await orch.startFeature("build it", { bypass: true });
-  await Promise.all([brain.apiBegan.promise, brain.modelBegan.promise]); // both run at once
-  assert.deepEqual(
-    seen.filter(([, id]) => id !== null),
-    [["software-engineer", "api"]],
-  ); // a feature's lines name their task
-  assert.equal(orch.stopRun(fid, "nope"), false);
-  assert.equal(orch.stopRun("other", "api"), false);
+test("test_a_subagent_is_stopped_through_the_running_request_and_a_stop_with_nothing_to_stop_says_so", async () => {
+  {
+    // stop reaches the running request with the subagents task id and tells the developer who
+    const { brain, server, agent, send, idle } = await env();
+    try {
+      await send("work");
+      await brain.began.wait();
+      const stopped = await agent("stop", "t1");
+      assert.equal(stopped.status, 200);
+      assert.equal(stopped.body.note, "stopped Review the export (t1)");
+      assert.deepEqual(brain.stopped, ["t1"]);
+      brain.reads = 1;
+      brain.release.resolve();
+      await idle();
+      assert.match(
+        brain.heard[0]?.text ?? "",
+        /^The human stopped your subagent Review the export \(t1\)\./,
+      );
+    } finally {
+      await server.close();
+    }
+  }
 
-  assert.equal(orch.stopRun(fid, "api"), true);
-  for (let n = 0; n < 200 && orch.feature(fid).state !== State.HALTED; n++) await sleep(10);
-  const f = orch.feature(fid);
-  assert.equal(f.state, State.HALTED); // recorded as the agent failing
-  assert.equal(f.halted, "software-engineer failed: stopped by the human");
-  assert.ok(brain.api?.aborted);
-  assert.equal(brain.model?.aborted, false); // the other task goes on
-  assert.equal(orch.stopRun(fid, "api"), false); // it is over
+  {
+    // stopping a subagent that already finished says so and stops nothing
+    const { brain, server, agent, send, idle } = await env();
+    try {
+      await send("work");
+      await brain.began.wait();
+      const over = await agent("stop", "t2");
+      assert.equal(over.status, 409);
+      assert.equal(over.body.error, "Run the tests (t2) has already finished");
+      const none = await agent("stop", "nope");
+      assert.equal(none.body.error, "no subagent nope in this chat");
+      assert.deepEqual(brain.stopped, []);
+      brain.release.resolve();
+      await idle();
+    } finally {
+      await server.close();
+    }
+  }
 
-  brain.modelRelease.resolve();
-  await orch.waitIdle();
-  assert.ok(brain.modelDone); // it was left to finish
-  assert.equal(orch.stopRun(fid, "model"), false);
+  {
+    // stopping in a chat with no running turn says so
+    const { brain, server, agent, send, idle } = await env();
+    try {
+      brain.release.resolve();
+      await send("work");
+      await idle();
+      const late = await agent("stop", "t1");
+      assert.equal(late.status, 409);
+      assert.equal(late.body.error, "no turn is running in this chat");
+      assert.deepEqual(brain.stopped, []);
+    } finally {
+      await server.close();
+    }
+  }
+
+  {
+    // one task of a feature is stopped alone and recorded as a failed agent
+    const dir = tmpDir();
+    const spec = {
+      title: "T",
+      user_stories: ["s"],
+      acceptance_criteria: [{ text: "ac1", verify: "read" }],
+      questions: [],
+    };
+    const plan = {
+      tasks: [
+        {
+          id: "api",
+          role: "software-engineer",
+          instruction: "api",
+          depends_on: [],
+          files: ["api.py"],
+        },
+        {
+          id: "model",
+          role: "ai-engineer",
+          instruction: "model",
+          depends_on: [],
+          files: ["model.py"],
+        },
+      ],
+    };
+    const brain = new Tasks(
+      newBrainResult({ session_id: "s-ba", text: "", structured: spec }),
+      newBrainResult({ session_id: "s-plan", text: "", structured: plan }),
+    );
+    const seen: [string, string | null][] = [];
+    const human = new FakeHumans();
+    const orch = new Orchestrator(
+      new EventStore(path.join(dir, "events.db")),
+      brain,
+      new InMemorySessionStore(),
+      human,
+      { [Role.SOFTWARE_ENGINEER]: dir, [Role.AI_ENGINEER]: dir },
+      {
+        ...lobbyDeps(),
+        onTrace: (_fid, role, _ev, task_id) => seen.push([role, task_id]),
+      },
+    );
+    flowsOn();
+    const fid = await orch.startFeature("build it", { bypass: true });
+    await Promise.all([brain.apiBegan.promise, brain.modelBegan.promise]); // both run at once
+    assert.deepEqual(
+      seen.filter(([, id]) => id !== null),
+      [["software-engineer", "api"]],
+    ); // a feature's lines name their task
+    assert.equal(orch.stopRun(fid, "nope"), false);
+    assert.equal(orch.stopRun("other", "api"), false);
+
+    assert.equal(orch.stopRun(fid, "api"), true);
+    for (let n = 0; n < 200 && orch.feature(fid).state !== State.HALTED; n++) await sleep(10);
+    const f = orch.feature(fid);
+    assert.equal(f.state, State.HALTED); // recorded as the agent failing
+    assert.equal(f.halted, "software-engineer failed: stopped by the human");
+    assert.ok(brain.api?.aborted);
+    assert.equal(brain.model?.aborted, false); // the other task goes on
+    assert.equal(orch.stopRun(fid, "api"), false); // it is over
+
+    brain.modelRelease.resolve();
+    await orch.waitIdle();
+    assert.ok(brain.modelDone); // it was left to finish
+    assert.equal(orch.stopRun(fid, "model"), false);
+  }
 });

@@ -55,299 +55,304 @@ function alive(pid: number): boolean {
   }
 }
 
-test("test_declared_checks_run_from_the_repo_and_report_how_they_ended", async () => {
-  const dir = tmpDir();
-  assert.equal(checks.load(dir).commands.size, 0); // nothing declared: nothing runs
-  toml(dir, "console.log(require('fs').existsSync('.luxebots')); process.exit(3)");
-  const [failed] = await checks.run(dir);
-  assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }); // cwd = the repo
-  const gone = checks.newChecks({
-    commands: new Map([["lint", [["no-such-program-xyz"], 5]]]),
-  });
-  const [missing] = await checks.run(dir, gone);
-  assert.ok(missing.ok === null && missing.output.includes("not found"));
+test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_one_is_not_run_again_on_the_same_files", async () => {
+  {
+    const dir = tmpDir();
+    assert.equal(checks.load(dir).commands.size, 0); // nothing declared: nothing runs
+    toml(dir, "console.log(require('fs').existsSync('.luxebots')); process.exit(3)");
+    const [failed] = await checks.run(dir);
+    assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }); // cwd = the repo
+    const gone = checks.newChecks({
+      commands: new Map([["lint", [["no-such-program-xyz"], 5]]]),
+    });
+    const [missing] = await checks.run(dir, gone);
+    assert.ok(missing.ok === null && missing.output.includes("not found"));
+  }
+  {
+    const root = tmpDir();
+    const runs = path.join(root, "runs.txt"); // outside the repo: counting does not change its files
+    const code = `require('fs').appendFileSync(${JSON.stringify(runs.replaceAll("\\", "/"))}, 'x')`;
+    const [repo, plain] = [path.join(root, "repo"), path.join(root, "plain")];
+    for (const d of [repo, plain]) {
+      mkdirSync(d);
+      writeFileSync(path.join(d, "a.py"), "x = 1\n", "utf-8");
+      toml(d, code);
+    }
+    execFileSync("git", ["init", "-q", repo]);
+    const run = async (where: string) => (await checks.run(where))[0];
+
+    assert.ok(!("reused" in (await run(repo))));
+    assert.equal((await run(repo)).reused, true);
+    writeFileSync(path.join(repo, "a.py"), "x = 2\n", "utf-8");
+    assert.ok(!("reused" in (await run(repo)))); // the files changed: it runs again
+    assert.equal(readFileSync(runs, "utf-8"), "xx");
+    // Outside git there is no fingerprint: it runs every time.
+    assert.ok(!("reused" in (await run(plain))) && !("reused" in (await run(plain))));
+    assert.equal(readFileSync(runs, "utf-8"), "xxxx");
+    appendFileSync(runs, "");
+  }
 });
 
 const FLOW = '[flows.docs]\nabout = "docs only"\nsteps = ["code", "plan"]\ngates = ["done"]\n';
 
-test("test_flows_are_read_from_the_repos_file_and_must_keep_the_done_gate", () => {
-  const dir = tmpDir();
-  mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, FILE);
-  writeFileSync(file, FLOW, "utf-8");
-  const flow = checks.load(dir).flows.get("docs");
-  assert.ok(flow);
-  assert.deepEqual([flow.steps, flow.gates], [["plan", "code"], ["done"]]); // in the order they run
-  for (const bad of ['steps = ["code"]', 'gates = ["plan"]', 'steps = ["plan", "code", "lint"]']) {
-    writeFileSync(file, `[flows.x]\n${bad}\n`, "utf-8");
-    assert.throws(
-      () => checks.load(dir),
-      (e) => e instanceof ValueError && /flow x/.test(e.message),
+test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git_and_a_broken_one_is_named", () => {
+  {
+    const dir = tmpDir();
+    mkdirSync(path.join(dir, ".luxebots"));
+    const file = path.join(dir, FILE);
+    writeFileSync(file, FLOW, "utf-8");
+    const flow = checks.load(dir).flows.get("docs");
+    assert.ok(flow);
+    assert.deepEqual([flow.steps, flow.gates], [["plan", "code"], ["done"]]); // in the order they run
+    for (const bad of [
+      'steps = ["code"]',
+      'gates = ["plan"]',
+      'steps = ["plan", "code", "lint"]',
+    ]) {
+      writeFileSync(file, `[flows.x]\n${bad}\n`, "utf-8");
+      assert.throws(
+        () => checks.load(dir),
+        (e) => e instanceof ValueError && /flow x/.test(e.message),
+      );
+    }
+  }
+  {
+    const dir = tmpDir();
+    mkdirSync(path.join(dir, ".luxebots"));
+    writeFileSync(path.join(dir, FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
+    assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);
+  }
+  {
+    const dir = tmpDir();
+    mkdirSync(path.join(dir, ".luxebots"));
+    const file = path.join(dir, FILE);
+    writeFileSync(
+      file,
+      `auto_approve_change = true\n[staging]\nrun = "npm run dev"\nurl = "http://127.0.0.1:5173"\nenv = { A = 1 }\n[change_gate]\npaths = ["auth/"]\nmax_files = 2\n`,
+    );
+    const c = checks.load(dir);
+    assert.equal(c.auto_approve_change, true);
+    assert.deepEqual(c.staging, {
+      argv: ["npm", "run", "dev"],
+      url: "http://127.0.0.1:5173",
+      env: { A: "1" },
+      timeout: 60,
+    });
+    assert.deepEqual(c.hold_rules.held(["auth/x.py", "a", "b"]), [
+      "touches auth/x.py (auth/)",
+      "changes 3 files (more than 2)",
+    ]);
+    for (const [bad, msg] of [
+      ["[checks.t]\ntimeout = 1\n", ".luxebots/checks.toml: checks.t: no run"],
+      ["a = \n", ".luxebots/checks.toml: "],
+      ["[checks.t]\nrun = ''\n", ".luxebots/checks.toml: empty command"],
+      ["[change_gate]\npaths = [1]\n", "change_gate.paths: a list of path patterns"],
+      [
+        "[change_gate]\nmax_files = 0\n",
+        "change_gate.max_files: a whole number of files, 1 or more",
+      ],
+      [
+        "[change_gate]\nmax_files = true\n",
+        "change_gate.max_files: a whole number of files, 1 or more",
+      ],
+    ] as const) {
+      writeFileSync(file, bad);
+      assert.throws(
+        () => checks.load(dir),
+        (e) => e instanceof ValueError && e.message.includes(msg),
+        bad,
+      );
+    }
+  }
+  {
+    const held = (file: string, pattern: string) =>
+      new HoldRules([pattern]).held([file]).length === 1;
+    assert.ok(held("a\\b\\.env.local", ".env*"));
+    assert.ok(held("auth/deep/x.py", "auth/"));
+    assert.ok(held("x.py", "**/x.py") && held("d/x.py", "**/x.py"));
+    assert.ok(!held("src/auth/x.py", "auth/"));
+    assert.equal(
+      text([
+        { name: "tests", ok: true, output: "fine" },
+        { name: "lint", ok: false, output: "a\nb" },
+        { name: "x", ok: null, output: "" },
+      ]),
+      "- tests: passed\n- lint: FAILED\n  a\n  b\n- x: not run",
+    );
+    assert.equal(
+      String(new Flow(["plan", "code"], ["done"], "docs")),
+      "plan → code; a human signs at done (docs)",
     );
   }
-});
-
-test("test_a_check_that_passed_is_not_run_again_on_the_same_files", async () => {
-  const root = tmpDir();
-  const runs = path.join(root, "runs.txt"); // outside the repo: counting does not change its files
-  const code = `require('fs').appendFileSync(${JSON.stringify(runs.replaceAll("\\", "/"))}, 'x')`;
-  const [repo, plain] = [path.join(root, "repo"), path.join(root, "plain")];
-  for (const d of [repo, plain]) {
-    mkdirSync(d);
-    writeFileSync(path.join(d, "a.py"), "x = 1\n", "utf-8");
-    toml(d, code);
-  }
-  execFileSync("git", ["init", "-q", repo]);
-  const run = async (where: string) => (await checks.run(where))[0];
-
-  assert.ok(!("reused" in (await run(repo))));
-  assert.equal((await run(repo)).reused, true);
-  writeFileSync(path.join(repo, "a.py"), "x = 2\n", "utf-8");
-  assert.ok(!("reused" in (await run(repo)))); // the files changed: it runs again
-  assert.equal(readFileSync(runs, "utf-8"), "xx");
-  // Outside git there is no fingerprint: it runs every time.
-  assert.ok(!("reused" in (await run(plain))) && !("reused" in (await run(plain))));
-  assert.equal(readFileSync(runs, "utf-8"), "xxxx");
-  appendFileSync(runs, "");
-});
-
-test("test_checks_reads_the_luxebots_file", () => {
-  const dir = tmpDir();
-  mkdirSync(path.join(dir, ".luxebots"));
-  writeFileSync(path.join(dir, FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
-  assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);
-});
-
-test("test_checks_load_reads_staging_and_the_change_gate_and_names_a_broken_file", () => {
-  const dir = tmpDir();
-  mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, FILE);
-  writeFileSync(
-    file,
-    `auto_approve_change = true\n[staging]\nrun = "npm run dev"\nurl = "http://127.0.0.1:5173"\nenv = { A = 1 }\n[change_gate]\npaths = ["auth/"]\nmax_files = 2\n`,
-  );
-  const c = checks.load(dir);
-  assert.equal(c.auto_approve_change, true);
-  assert.deepEqual(c.staging, {
-    argv: ["npm", "run", "dev"],
-    url: "http://127.0.0.1:5173",
-    env: { A: "1" },
-    timeout: 60,
-  });
-  assert.deepEqual(c.hold_rules.held(["auth/x.py", "a", "b"]), [
-    "touches auth/x.py (auth/)",
-    "changes 3 files (more than 2)",
-  ]);
-  for (const [bad, msg] of [
-    ["[checks.t]\ntimeout = 1\n", ".luxebots/checks.toml: checks.t: no run"],
-    ["a = \n", ".luxebots/checks.toml: "],
-    ["[checks.t]\nrun = ''\n", ".luxebots/checks.toml: empty command"],
-    ["[change_gate]\npaths = [1]\n", "change_gate.paths: a list of path patterns"],
-    ["[change_gate]\nmax_files = 0\n", "change_gate.max_files: a whole number of files, 1 or more"],
-    [
-      "[change_gate]\nmax_files = true\n",
-      "change_gate.max_files: a whole number of files, 1 or more",
-    ],
-  ] as const) {
-    writeFileSync(file, bad);
+  {
+    const dir = tmpDir();
+    mkdirSync(path.join(dir, ".luxebots"));
+    const file = path.join(dir, FILE);
+    const argv = (run: string) => {
+      writeFileSync(file, `[checks.t]\nrun = ${JSON.stringify(run)}\n`);
+      return checks.load(dir).commands.get("t")?.[0];
+    };
+    assert.deepEqual(argv('a "b c" \'d e\' f\\ g ""'), ["a", "b c", "d e", "f g", ""]);
     assert.throws(
-      () => checks.load(dir),
-      (e) => e instanceof ValueError && e.message.includes(msg),
-      bad,
+      () => argv('a "b'),
+      (e) => e instanceof ValueError && /No closing quotation/.test(e.message),
     );
   }
+  {
+    const dir = tmpDir();
+    mkdirSync(path.join(dir, ".luxebots"));
+    const file = path.join(dir, FILE);
+    for (const [bad, msg] of [
+      ["[checks.tests]\ntimeout = 5\n", "checks.tests: no run"],
+      ['[staging]\nurl = "http://x"\n', "staging: no run"],
+      ['[staging]\nrun = "x"\n', "staging: no url"],
+      [
+        '[checks.tests]\nrun = "x"\ntimeout = "5"\n',
+        'checks.tests.timeout: a number of seconds, not "5"',
+      ],
+      [
+        '[staging]\nrun = "x"\nurl = "http://x"\ntimeout = true\n',
+        "staging.timeout: a number of seconds, not true",
+      ],
+    ] as const) {
+      writeFileSync(file, bad);
+      assert.throws(
+        () => checks.load(dir),
+        (e) => e instanceof ValueError && e.message === `${FILE}: ${msg}`,
+        bad,
+      );
+    }
+  }
+  {
+    const dir = tmpDir();
+    mkdirSync(path.join(dir, ".luxebots"));
+    writeFileSync(path.join(dir, FILE), '[change_gate]\npaths = ["[z-a].py"]\n', "utf-8");
+    assert.throws(
+      () => checks.load(dir),
+      (e) =>
+        e instanceof ValueError && e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
+    );
+  }
+  {
+    const dir = tmpDir();
+    assert.equal(checks.load(dir).git, null);
+
+    mkdirSync(path.join(dir, ".luxebots"));
+    const file = path.join(dir, FILE);
+
+    // Full [git] section
+    writeFileSync(
+      file,
+      `[git]\nbase = "develop"\nremote = "upstream"\ndraft = true\nlabels = ["luxebots", "auto"]\nsetup = ["npm", "ci"]\nsetup_timeout = 120\n`,
+      "utf-8",
+    );
+    assert.deepEqual(checks.load(dir).git, {
+      base: "develop",
+      remote: "upstream",
+      draft: true,
+      labels: ["luxebots", "auto"],
+      setup: ["npm", "ci"],
+      setup_timeout: 120,
+    });
+
+    // Partial [git] section uses defaults
+    writeFileSync(file, `[git]\nbase = "main"\n`, "utf-8");
+    assert.deepEqual(checks.load(dir).git, {
+      base: "main",
+      remote: "origin",
+      draft: false,
+      labels: [],
+      setup: null,
+      setup_timeout: 300,
+    });
+
+    // Invalid values throw ValueError naming .luxebots/checks.toml: git.<field>
+    for (const [bad, msg] of [
+      ['[git]\ndraft = "yes"\n', ".luxebots/checks.toml: git.draft"],
+      ["[git]\nlabels = [1]\n", ".luxebots/checks.toml: git.labels"],
+      ["[git]\nsetup_timeout = 0\n", ".luxebots/checks.toml: git.setup_timeout"],
+      ['[git]\nbase = ""\n', ".luxebots/checks.toml: git.base"],
+      ['[git]\nbase = "--exec=evil"\n', ".luxebots/checks.toml: git.base"],
+      ['[git]\nbase = "a//b"\n', ".luxebots/checks.toml: git.base"],
+      ['[git]\nbase = "x.lock"\n', ".luxebots/checks.toml: git.base"],
+      ['[git]\nbase = "x/"\n', ".luxebots/checks.toml: git.base"],
+      ['[git]\nremote = ""\n', ".luxebots/checks.toml: git.remote"],
+      ['[git]\nremote = "--upload-pack=evil"\n', ".luxebots/checks.toml: git.remote"],
+    ] as const) {
+      writeFileSync(file, bad, "utf-8");
+      assert.throws(
+        () => checks.load(dir),
+        (e) => e instanceof ValueError && e.message.includes(msg),
+        bad,
+      );
+    }
+  }
 });
 
-test("test_checks_matches_and_text_and_flow_string", () => {
-  const held = (file: string, pattern: string) =>
-    new HoldRules([pattern]).held([file]).length === 1;
-  assert.ok(held("a\\b\\.env.local", ".env*"));
-  assert.ok(held("auth/deep/x.py", "auth/"));
-  assert.ok(held("x.py", "**/x.py") && held("d/x.py", "**/x.py"));
-  assert.ok(!held("src/auth/x.py", "auth/"));
-  assert.equal(
-    text([
-      { name: "tests", ok: true, output: "fine" },
-      { name: "lint", ok: false, output: "a\nb" },
-      { name: "x", ok: null, output: "" },
-    ]),
-    "- tests: passed\n- lint: FAILED\n  a\n  b\n- x: not run",
-  );
-  assert.equal(
-    String(new Flow(["plan", "code"], ["done"], "docs")),
-    "plan → code; a human signs at done (docs)",
-  );
-});
+test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abort_while_it_starts_stops_it", async () => {
+  {
+    const dir = tmpDir();
+    const port = await freePort();
+    const free = `http://127.0.0.1:${port}`;
+    const script = `require('http').createServer((q, r) => r.end('hi')).listen(${port}, '127.0.0.1')`;
+    mkdirSync(path.join(dir, ".luxebots"));
+    writeFileSync(
+      path.join(dir, FILE),
+      `[staging]\nrun = ${JSON.stringify([NODE, "-e", script])}\nurl = "${free}"\nenv = { MODE = "test" }\n`,
+    );
+    const stage = checks.load(dir).staging;
+    assert.ok(stage && stage.env.MODE === "test" && Object.keys(stage.env).length === 1);
+    assert.equal(stage.timeout, 60);
 
-test("test_checks_a_command_string_is_split_like_a_shell_without_the_shell", () => {
-  const dir = tmpDir();
-  mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, FILE);
-  const argv = (run: string) => {
-    writeFileSync(file, `[checks.t]\nrun = ${JSON.stringify(run)}\n`);
-    return checks.load(dir).commands.get("t")?.[0];
-  };
-  assert.deepEqual(argv('a "b c" \'d e\' f\\ g ""'), ["a", "b c", "d e", "f g", ""]);
-  assert.throws(
-    () => argv('a "b'),
-    (e) => e instanceof ValueError && /No closing quotation/.test(e.message),
-  );
-});
-
-test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer", async () => {
-  const dir = tmpDir();
-  const port = await freePort();
-  const free = `http://127.0.0.1:${port}`;
-  const script = `require('http').createServer((q, r) => r.end('hi')).listen(${port}, '127.0.0.1')`;
-  mkdirSync(path.join(dir, ".luxebots"));
-  writeFileSync(
-    path.join(dir, FILE),
-    `[staging]\nrun = ${JSON.stringify([NODE, "-e", script])}\nurl = "${free}"\nenv = { MODE = "test" }\n`,
-  );
-  const stage = checks.load(dir).staging;
-  assert.ok(stage && stage.env.MODE === "test" && Object.keys(stage.env).length === 1);
-  assert.equal(stage.timeout, 60);
-
-  await checks.serve(dir, stage, async () => {
-    assert.ok(await answers(free));
+    await checks.serve(dir, stage, async () => {
+      assert.ok(await answers(free));
+      await assert.rejects(
+        checks.serve(dir, stage, async () => {}),
+        (e) => e instanceof checks.StagingError && /already answers/.test(e.message),
+      );
+    });
+    assert.ok(!(await answers(free)));
+    const dies: checks.Staging = {
+      argv: [NODE, "-e", "console.log('no such module'); process.exit(3)"],
+      url: free,
+      env: {},
+      timeout: 60,
+    };
     await assert.rejects(
-      checks.serve(dir, stage, async () => {}),
-      (e) => e instanceof checks.StagingError && /already answers/.test(e.message),
-    );
-  });
-  assert.ok(!(await answers(free)));
-  const dies: checks.Staging = {
-    argv: [NODE, "-e", "console.log('no such module'); process.exit(3)"],
-    url: free,
-    env: {},
-    timeout: 60,
-  };
-  await assert.rejects(
-    checks.serve(dir, dies, async () => {}),
-    (e) => e instanceof checks.StagingError && /exited with code 3: no such module/.test(e.message),
-  );
-});
-
-test("test_serve_aborted_while_the_app_starts_rejects_before_the_boot_timeout_and_stops_the_app", async () => {
-  const dir = tmpDir();
-  const pidFile = path.join(dir, "pid");
-  // The app never listens: serve sits in its wait for the url to answer.
-  const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
-  const stage: checks.Staging = {
-    argv: [NODE, "-e", script],
-    url: `http://127.0.0.1:${await freePort()}`,
-    env: {},
-    timeout: 60,
-  };
-  const ac = new AbortController();
-  const served = checks.serve(dir, stage, async () => {}, ac.signal);
-  const verdict = served.then(
-    () => "resolved",
-    (e) => (isAbort(e) ? "aborted" : `rejected: ${e}`),
-  );
-  assert.ok(
-    await within(10_000, () => existsSync(pidFile) && readFileSync(pidFile, "utf-8") !== ""),
-  );
-  const pid = Number(readFileSync(pidFile, "utf-8"));
-  ac.abort();
-  // The boot timeout is 60 s: a serve that ignored the signal would still be waiting after 20 s.
-  const stopTimer = new AbortController();
-  const waited = await Promise.race([
-    verdict,
-    delay(20_000, "still waiting", { signal: stopTimer.signal }),
-  ]).finally(() => stopTimer.abort());
-  assert.equal(waited, "aborted");
-  assert.ok(await within(15_000, () => !alive(pid)), "the app is still running");
-});
-
-test("test_load_names_what_is_missing_and_a_number_that_is_not_one", () => {
-  const dir = tmpDir();
-  mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, FILE);
-  for (const [bad, msg] of [
-    ["[checks.tests]\ntimeout = 5\n", "checks.tests: no run"],
-    ['[staging]\nurl = "http://x"\n', "staging: no run"],
-    ['[staging]\nrun = "x"\n', "staging: no url"],
-    [
-      '[checks.tests]\nrun = "x"\ntimeout = "5"\n',
-      'checks.tests.timeout: a number of seconds, not "5"',
-    ],
-    [
-      '[staging]\nrun = "x"\nurl = "http://x"\ntimeout = true\n',
-      "staging.timeout: a number of seconds, not true",
-    ],
-  ] as const) {
-    writeFileSync(file, bad);
-    assert.throws(
-      () => checks.load(dir),
-      (e) => e instanceof ValueError && e.message === `${FILE}: ${msg}`,
-      bad,
+      checks.serve(dir, dies, async () => {}),
+      (e) =>
+        e instanceof checks.StagingError && /exited with code 3: no such module/.test(e.message),
     );
   }
-});
-
-test("test_load_refuses_a_change_gate_pattern_that_cannot_match", () => {
-  const dir = tmpDir();
-  mkdirSync(path.join(dir, ".luxebots"));
-  writeFileSync(path.join(dir, FILE), '[change_gate]\npaths = ["[z-a].py"]\n', "utf-8");
-  assert.throws(
-    () => checks.load(dir),
-    (e) =>
-      e instanceof ValueError && e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
-  );
-});
-
-test("test_checks_load_parses_optional_git_section_with_defaults_and_validation", () => {
-  const dir = tmpDir();
-  assert.equal(checks.load(dir).git, null);
-
-  mkdirSync(path.join(dir, ".luxebots"));
-  const file = path.join(dir, FILE);
-
-  // Full [git] section
-  writeFileSync(
-    file,
-    `[git]\nbase = "develop"\nremote = "upstream"\ndraft = true\nlabels = ["luxebots", "auto"]\nsetup = ["npm", "ci"]\nsetup_timeout = 120\n`,
-    "utf-8",
-  );
-  assert.deepEqual(checks.load(dir).git, {
-    base: "develop",
-    remote: "upstream",
-    draft: true,
-    labels: ["luxebots", "auto"],
-    setup: ["npm", "ci"],
-    setup_timeout: 120,
-  });
-
-  // Partial [git] section uses defaults
-  writeFileSync(file, `[git]\nbase = "main"\n`, "utf-8");
-  assert.deepEqual(checks.load(dir).git, {
-    base: "main",
-    remote: "origin",
-    draft: false,
-    labels: [],
-    setup: null,
-    setup_timeout: 300,
-  });
-
-  // Invalid values throw ValueError naming .luxebots/checks.toml: git.<field>
-  for (const [bad, msg] of [
-    ['[git]\ndraft = "yes"\n', ".luxebots/checks.toml: git.draft"],
-    ["[git]\nlabels = [1]\n", ".luxebots/checks.toml: git.labels"],
-    ["[git]\nsetup_timeout = 0\n", ".luxebots/checks.toml: git.setup_timeout"],
-    ['[git]\nbase = ""\n', ".luxebots/checks.toml: git.base"],
-    ['[git]\nbase = "--exec=evil"\n', ".luxebots/checks.toml: git.base"],
-    ['[git]\nbase = "a//b"\n', ".luxebots/checks.toml: git.base"],
-    ['[git]\nbase = "x.lock"\n', ".luxebots/checks.toml: git.base"],
-    ['[git]\nbase = "x/"\n', ".luxebots/checks.toml: git.base"],
-    ['[git]\nremote = ""\n', ".luxebots/checks.toml: git.remote"],
-    ['[git]\nremote = "--upload-pack=evil"\n', ".luxebots/checks.toml: git.remote"],
-  ] as const) {
-    writeFileSync(file, bad, "utf-8");
-    assert.throws(
-      () => checks.load(dir),
-      (e) => e instanceof ValueError && e.message.includes(msg),
-      bad,
+  {
+    const dir = tmpDir();
+    const pidFile = path.join(dir, "pid");
+    // The app never listens: serve sits in its wait for the url to answer.
+    const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    const stage: checks.Staging = {
+      argv: [NODE, "-e", script],
+      url: `http://127.0.0.1:${await freePort()}`,
+      env: {},
+      timeout: 60,
+    };
+    const ac = new AbortController();
+    const served = checks.serve(dir, stage, async () => {}, ac.signal);
+    const verdict = served.then(
+      () => "resolved",
+      (e) => (isAbort(e) ? "aborted" : `rejected: ${e}`),
     );
+    assert.ok(
+      await within(10_000, () => existsSync(pidFile) && readFileSync(pidFile, "utf-8") !== ""),
+    );
+    const pid = Number(readFileSync(pidFile, "utf-8"));
+    ac.abort();
+    // The boot timeout is 60 s: a serve that ignored the signal would still be waiting after 20 s.
+    const stopTimer = new AbortController();
+    const waited = await Promise.race([
+      verdict,
+      delay(20_000, "still waiting", { signal: stopTimer.signal }),
+    ]).finally(() => stopTimer.abort());
+    assert.equal(waited, "aborted");
+    assert.ok(await within(15_000, () => !alive(pid)), "the app is still running");
   }
 });

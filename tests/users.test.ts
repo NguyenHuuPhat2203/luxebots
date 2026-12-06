@@ -1,21 +1,63 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import os from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { Users } from "../src/core/users.ts";
+import { LOCAL, Users } from "../src/core/users.ts";
+import { tmpDir } from "./support/helpers.ts";
 
-test("test_users_save_leaves_no_tmp_file_and_reads_back", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "lx-users-"));
-  try {
-    const users = new Users(path.join(dir, "users.json"));
-    const key = users.add("ann", true);
-    assert.deepEqual(readdirSync(dir), ["users.json"]);
-    assert.deepEqual(new Users(path.join(dir, "users.json")).who(key), {
-      name: "ann",
-      admin: true,
-    });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test("test_users_are_kept_as_hashes_read_back_by_key_and_listed_removed_and_named_safely", () => {
+  const dir = tmpDir();
+  const file = path.join(dir, "users.json");
+  const users = new Users(file);
+  assert.deepEqual(users.all(), []); // no file yet
+  assert.equal(users.who("hc_nothing"), null);
+  assert.equal(users.remove("ann"), false); // nothing to remove, and no failure
+
+  const key = users.add("ann", true);
+  assert.match(key, /^hc_[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(readdirSync(dir), ["users.json"]); // a write leaves no temp file
+  assert.ok(!readFileSync(file, "utf-8").includes(key), "the key is never kept in the clear");
+  assert.deepEqual(new Users(file).who(key), { name: "ann", admin: true }); // another object, the same file
+  assert.equal(users.who("hc_nope"), null);
+  assert.equal(users.who(""), null);
+  assert.equal(users.who(`${key} `), null); // the whole key, nothing around it
+  assert.equal(users.who(key.slice(0, -1)), null);
+
+  const bobKey = users.add("bob");
+  assert.deepEqual(users.who(bobKey), { name: "bob", admin: false });
+  assert.notEqual(bobKey, key);
+  const fresh = users.add("bob", true); // an existing name gets a fresh key and the old one stops working
+  assert.equal(users.who(bobKey), null);
+  assert.deepEqual(users.who(fresh), { name: "bob", admin: true });
+
+  for (const name of ["z", "a.b", "0x", "ok"]) users.add(name);
+  assert.deepEqual(
+    users.all().map((u) => u.name),
+    ["0x", "a.b", "ann", "bob", "ok", "z"], // by code point
+  );
+  assert.deepEqual(LOCAL, { name: "", admin: true });
+
+  for (const bad of [
+    "Bad Name",
+    "",
+    "UPPER",
+    "-lead",
+    ".lead",
+    "_lead",
+    "a/b",
+    "a\\b",
+    "a".repeat(33),
+    "tiếng",
+    "a b",
+  ]) {
+    assert.throws(() => users.add(bad), /lowercase letters/, JSON.stringify(bad));
   }
+  assert.doesNotThrow(() => users.add("a".repeat(32))); // the longest name
+  assert.doesNotThrow(() => users.add("a-b_c.d9"));
+
+  assert.ok(users.remove("ann"));
+  assert.ok(!users.remove("ann"));
+  assert.equal(users.who(key), null);
+  assert.equal(users.remove("constructor"), false); // an Object.prototype name is no user
+  assert.ok(users.all().every((u) => u.name !== "ann"));
 });

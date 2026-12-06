@@ -33,72 +33,10 @@ import {
   withEnv,
   writeBotFile,
 } from "./support/helpers.ts";
+import { freshHome } from "./support/lobby_kit.ts";
 import { TelegramProbe } from "./support/probes.ts";
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
-
-test("test_secret_refusal_names_every_secret_and_lets_the_rest_through", () => {
-  const web = (what: string) => `${what} go in the web UI`;
-  for (const via of ["editor", "app"] as const) {
-    assert.equal(secretRefusal("/login api sk-ant-x", via), web("/login, /code and keys"));
-    assert.equal(secretRefusal("/login subscription", via), web("/login, /code and keys"));
-    assert.equal(secretRefusal("/code 123", via), web("/login, /code and keys"));
-    assert.equal(secretRefusal("here is my key: sk-ant-x ok", via), web("/login, /code and keys"));
-    const token = web("bot tokens").concat(" (Connections)");
-    assert.equal(secretRefusal("/telegram token 1:a", via), token);
-    assert.equal(secretRefusal("/discord  token abc", via), token);
-    const slack = web("Slack webhook URLs").concat(" (Settings)");
-    assert.equal(secretRefusal(`/inbox slack ${SLACK}`, via), slack);
-    assert.equal(secretRefusal(`note ${SLACK}`, via), slack);
-    const google = "Gmail client secrets go in the web UI (Settings › Connections)";
-    assert.equal(secretRefusal("/inbox gmail a b", via), google);
-    assert.equal(secretRefusal("/inbox  gmail", via), google);
-    assert.equal(secretRefusal("here is GOCSPX-abc ok", via), google);
-    assert.equal(secretRefusal("/inbox outlook a b", via), null); // ids are no secrets
-    assert.equal(secretRefusal("/inbox login gmail", via), null);
-    for (const fine of ["/status", "/telegram allow 7", "/discord on", "xin chào", "/logout"]) {
-      assert.equal(secretRefusal(fine, via), null, fine);
-    }
-  }
-});
-
-test("test_the_web_ui_is_the_owners_and_is_refused_nothing", () => {
-  const typed = ["/login api sk-ant-x", "/telegram token 1:a", `/inbox slack ${SLACK}`];
-  for (const said of [...typed, "/inbox gmail a b", "key GOCSPX-abc"]) {
-    assert.equal(secretRefusal(said, "web"), null, said);
-  }
-});
-
-test("test_slack_tokens_are_refused_on_every_path_but_the_web", () => {
-  const why = "Slack tokens go in the web UI (Settings)";
-  const tokens = ["xoxb-1234-5678-abcdef", "xoxp-1234-5678-abcdef", "xapp-1-A0123-4567-abcdef"];
-  for (const via of ["editor", "app"] as const) {
-    for (const token of tokens) {
-      assert.equal(secretRefusal(`here: ${token}`, via), why, token);
-      assert.equal(secretRefusal(token, via), why, token);
-    }
-    // the command form names the bot token rule first, and is refused either way
-    assert.equal(
-      secretRefusal(`/slack token ${tokens[2]} ${tokens[0]}`, via),
-      "bot tokens go in the web UI (Connections)",
-    );
-    for (const fine of ["/slack allow U123ABC", "the xoxo of it", "/slack on"]) {
-      assert.equal(secretRefusal(fine, via), null, fine);
-    }
-  }
-  for (const token of tokens) assert.equal(secretRefusal(token, "web"), null, token);
-});
-
-test("test_a_chat_app_is_barred_logout_and_the_apps_commands_when_it_names_them", () => {
-  const apps = ["telegram", "discord"];
-  for (const cmd of ["/logout", "/telegram", "/discord"]) {
-    assert.ok(appBarred(cmd, apps), cmd);
-  }
-  for (const fine of ["/status", "/search", "/logoutx", "/telegramx", "xin", "/matrix"]) {
-    assert.ok(!appBarred(fine, apps), fine);
-  }
-  assert.ok(!appBarred("/telegram", []), "no apps here, none to bar");
-});
 
 const ME = 42;
 
@@ -117,136 +55,10 @@ class FakeBot implements BotApi {
   }
 }
 
-test("test_a_key_or_slack_url_typed_in_a_chat_app_is_refused_and_never_kept", async () => {
-  const dir = tmpDir();
-  const brain = new FakeBrain();
-  const p = personalApp(dir, brain).project;
-  const home = path.join(dir, "tg");
-  writeBotFile(home, "telegram", { token: "t0k3n", allow: [ME] });
-  const ran: string[] = [];
-  const hub: Hub = {
-    current: () => p,
-    projects: () => [p],
-    command: async (_p, text) => void ran.push(text),
-    known: () => [p.repo],
-    switch: () => {},
-    loggedIn: async () => true,
-    changed: () => {},
-  };
-  const bot = new FakeBot();
-  const tg = new TelegramProbe(home, hub, { bot: () => bot });
-  const typed = ["my key sk-ant-SECRETKEY", `/inbox slack ${SLACK}`, `use ${SLACK} please`];
-  for (const text of typed) {
-    await tg.handle({ message: { chat: { id: ME, type: "private" }, from: { id: ME }, text } });
-  }
-  assert.deepEqual(ran, []); // no command ran
-  assert.equal(brain.requests.length, 0); // no agent read it
-  await sleep(50);
-  await tg.flushAll();
-  // the three refusals may share one message; each is there
-  assert.equal(bot.sent().join("\n").split("go in the web UI").length - 1, typed.length);
-  const kept = JSON.stringify(p.log.load(`telegram:${ME}`));
-  assert.ok(!kept.includes("SECRETKEY") && !kept.includes("SECRETSECRET"), kept);
-});
-
-test("test_help_is_built_from_the_table_and_the_table_is_served", async () => {
-  for (const [name, , about] of COMMANDS) {
-    assert.ok(HELP.includes(name) && about !== "", name);
-  }
-  assert.ok(COMMANDS.some(([n]) => n === "/code")); // the palette used to lack it
-  assert.ok(ADMIN.every((cmd) => COMMANDS.some(([n]) => n === cmd)));
-
-  const dir = tmpDir();
-  const brain = new FakeBrain();
-  const { app } = personalApp(dir, brain, chatsOf(brain));
-  const server = await startServer(app);
-  try {
-    assert.deepEqual(await (await fetch(`${server.url}/api/commands`)).json(), COMMANDS);
-  } finally {
-    await server.close();
-  }
-  // signed in only, like the other routes
-  const users = new Users(path.join(tmpDir(), "users.json"));
-  users.add("alice", true);
-  const company = await startServer(companyApp(users).app);
-  try {
-    assert.equal((await fetch(`${company.url}/api/commands`)).status, 401);
-  } finally {
-    await company.close();
-  }
-});
-
 /** Commands over only the parts a test names, answering into `said`. */
 function commands(said: string[], ...parts: Part[]) {
   return new Commands(parts, async (_chat, text) => void said.push(text));
 }
-
-test("test_one_message_says_a_command_is_off_in_an_app_built_without_its_part", async () => {
-  const said: string[] = [];
-  const c = commands(said, inboxCommands(null, []), routineCommands(null), appCommands(new Map()));
-  for (const cmd of ["/inbox", "/routine", "/telegram", "/discord"]) await c.run(cmd, WEB);
-  assert.deepEqual(
-    said,
-    ["/inbox", "/routine", "/telegram", "/discord"].map(
-      (cmd) => `${cmd} is not available in this app`,
-    ),
-  );
-});
-
-test("test_the_inbox_states_facts_and_commands_add_where_to_fetch", async () => {
-  const root = tmpDir();
-  const make = () => new Inbox(root, new FakeBrain(), () => {});
-  const bare = await inboxCommand(make(), "mock");
-  assert.ok(!bare.includes("Settings") && !bare.includes("VS Code") && !bare.includes("Fetch now"));
-
-  const web: string[] = [];
-  await commands(web, inboxCommands(make(), [])).run("/inbox mock", WEB);
-  assert.ok(web[0].startsWith(bare) && web[0].endsWith("Fetch now in Settings › Connections."));
-
-  const editor: string[] = [];
-  await commands(editor, inboxCommands(make(), [])).run("/inbox mock", { ...WEB, via: "editor" });
-  assert.ok(editor[0].startsWith(bare) && editor[0].endsWith("Fetch now with /inbox."));
-  assert.ok(!editor[0].includes("Settings"));
-
-  const app: string[] = []; // Telegram and Discord chats have no button either
-  const apps = ["telegram", "discord"];
-  for (const chat of ["telegram:42", "discord:7"]) {
-    await commands(app, inboxCommands(make(), apps)).run("/inbox mock", {
-      ...WEB,
-      chat,
-      via: "app",
-    });
-  }
-  assert.ok(app.every((t) => t.startsWith(bare) && t.endsWith("Fetch now with /inbox.")));
-  assert.equal(app.length, 2);
-
-  const typed: string[] = []; // the web UI types into an app's chat too: still no button there
-  await commands(typed, inboxCommands(make(), apps)).run("/inbox mock", {
-    ...WEB,
-    chat: "telegram:42",
-  });
-  assert.ok(typed[0].endsWith("Fetch now with /inbox."));
-
-  const usage: string[] = []; // a refusal to act is no success: no hint
-  await commands(usage, inboxCommands(make(), [])).run("/inbox mock extra", WEB);
-  assert.ok(usage[0].startsWith("usage:") && !usage[0].includes("Fetch now"));
-});
-
-test("test_a_login_that_signed_in_says_where_to_fetch_and_one_that_did_not_does_not", async () => {
-  const signIn = () =>
-    ({ provider: "Google", login: async () => "me@gmail.com", retire() {} }) as unknown as OAuth;
-  const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
-  await inboxCommand(inbox, "gmail client-id GOCSPX-x");
-  const said: string[] = [];
-  const run = (line: string) => commands(said, inboxCommands(inbox, [])).run(line, WEB);
-  await run("/inbox login gmail");
-  assert.ok(said[0].startsWith("inbox: signed in to Google as me@gmail.com"), said[0]);
-  assert.ok(said[0].endsWith("Fetch now in Settings › Connections."), said[0]);
-  await run("/inbox login outlook"); // no Outlook mailbox: the usage, and no hint
-  assert.ok(said[1].startsWith("usage:") && !said[1].includes("Fetch now"), said[1]);
-  await run("/inbox setup a b"); // setup is gone
-  assert.ok(said[2].startsWith("usage:") && !said[2].includes("Fetch now"), said[2]);
-});
 
 /** The names of the commands that are in `COMMANDS` and no part holds, and the other way round. */
 function drift(held: string[]): string[] {
@@ -255,21 +67,6 @@ function drift(held: string[]): string[] {
     ...held.filter((name) => !COMMANDS.some(([n]) => n === name)).map((n) => `${n}: not listed`),
   ];
 }
-
-test("test_the_commands_of_a_built_project_are_the_commands_of_the_table_and_no_other", () => {
-  const brain = new FakeBrain();
-  const personal = personalApp(tmpDir(), brain, chatsOf(brain)).project;
-  assert.deepEqual(drift(personal.commands.names()), []);
-  const users = new Users(path.join(tmpDir(), "users.json"));
-  users.add("alice");
-  const company = companyApp(users).projects.for("alice", "/work/app");
-  assert.deepEqual(drift(company.commands.names()), []); // the apps' rows answer "not available"
-});
-
-test("test_a_command_is_in_one_part_only", () => {
-  const twice = [authCommands(new FakeAuth()), authCommands(new FakeAuth())];
-  assert.throws(() => new Commands(twice, async () => {}), /\/login is in two parts/);
-});
 
 /** A chat app that keeps what it was told. */
 function telegram(ran: string[]): ReadonlyMap<string, AppCommand> {
@@ -289,65 +86,6 @@ class SignedOut extends FakeAuth {
   }
 }
 
-test("test_a_chat_app_bridge_is_refused_logout_and_its_apps_commands_where_the_web_and_editor_run_them", async () => {
-  const said: string[] = [];
-  const ran: string[] = [];
-  const apps = telegram(ran);
-  const c = new Commands(
-    [authCommands(new SignedOut()), appCommands(apps)],
-    async (_chat, text) => void said.push(text),
-    apps,
-  );
-  const typed = { ...WEB, chat: "telegram:42" };
-  await c.run("/logout anthropic", { ...typed, via: "app" });
-  await c.run("/telegram allow 7", { ...typed, via: "app" });
-  assert.deepEqual(said, [
-    "/logout: type it in the web UI (keys stay off Telegram)",
-    "/telegram: type it in the web UI (keys stay off Telegram)", // names the command, not its arguments
-  ]);
-  assert.deepEqual(ran, []);
-
-  said.length = 0;
-  for (const via of ["web", "editor"] as const) {
-    await c.run("/logout anthropic", { ...typed, via }); // the web UI types into an app's chat too
-    await c.run("/telegram on", { ...typed, via });
-  }
-  await c.run("/logout anthropic", { ...WEB, chat: "web:1", via: "app" }); // not an app's chat: nothing to keep off
-  assert.deepEqual(said, [
-    "anthropic: signed out",
-    "telegram: on",
-    "anthropic: signed out",
-    "telegram: on",
-    "anthropic: signed out",
-  ]);
-  assert.deepEqual(ran, ["on", "on"]);
-});
-
-test("test_commands_keep_the_admin_rule_the_help_and_the_failed_line_in_one_place", async () => {
-  const said: string[] = [];
-  class Broken extends FakeAuth {
-    override async status(): Promise<Record<string, unknown>> {
-      throw new Error("boom");
-    }
-  }
-  const c = new Commands([authCommands(new Broken())], async (_chat, text) => void said.push(text));
-  await c.run("/status", { ...WEB, admin: false });
-  await c.run("/nope", WEB);
-  await c.run("/status", WEB);
-  assert.deepEqual(said, ["/status is for this server's admin", HELP, "/status failed: boom"]);
-});
-
-test("test_a_call_may_answer_somewhere_other_than_the_chat", async () => {
-  const chat: string[] = [];
-  const elsewhere: string[] = [];
-  const c = new Commands(
-    [authCommands(new SignedOut())],
-    async (_chat, text) => void chat.push(text),
-  );
-  await c.run("/logout anthropic", { ...WEB, say: async (t) => void elsewhere.push(t) });
-  assert.deepEqual([chat, elsewhere], [[], ["anthropic: signed out"]]);
-});
-
 /** What one command line says when typed in the web composer. */
 async function typed(p: Project, text: string): Promise<string> {
   const out: string[] = [];
@@ -365,72 +103,374 @@ const ROUTE = {
   reason: "",
 };
 
-test("test_settings_refuses_an_unknown_role_a_bad_effort_and_openai_on_a_writer", async () => {
-  const p = personalApp(tmpDir(), new FakeBrain()).project;
-  const readers = Object.values(Role)
-    .filter((r) => !CODER_ROLES.has(r))
-    .join(", ");
-  const crew = CREW.map((c) => c.name).join(", ");
-  assert.equal(
-    await typed(p, "/settings nobody opus"),
-    `unknown role nobody; roles: ${Object.values(Role).join(", ")}; subagents: ${crew}`,
-  );
-  assert.equal(
-    await typed(p, "/settings tech-lead opus turbo"),
-    `effort must be one of ${EFFORTS.join(", ")}`,
-  );
-  assert.equal(
-    await typed(p, "/settings cache soon"),
-    "usage: /settings cache 1h | 5m | default (Claude Code's own choice)",
-  );
-  // openai and google read and never write: not on a coder role, not on a subagent (which may edit)
-  const before = JSON.stringify(p.settings.describe());
-  for (const name of [...CODER_ROLES, CREW[0].name]) {
-    for (const model of ["openai", "google/gemini-4-neon"]) {
+test("test_secrets_and_apps_commands_are_refused_where_they_are_not_the_owners", async () => {
+  {
+    // secret refusal names every secret and lets the rest through
+    freshHome();
+    const web = (what: string) => `${what} go in the web UI`;
+    for (const via of ["editor", "app"] as const) {
+      assert.equal(secretRefusal("/login api sk-ant-x", via), web("/login, /code and keys"));
+      assert.equal(secretRefusal("/login subscription", via), web("/login, /code and keys"));
+      assert.equal(secretRefusal("/code 123", via), web("/login, /code and keys"));
       assert.equal(
-        await typed(p, `/settings ${name} ${model}`),
-        `${model.split("/")[0]} only reads here, it never writes: one of ${readers}`,
-        name,
+        secretRefusal("here is my key: sk-ant-x ok", via),
+        web("/login, /code and keys"),
       );
+      const token = web("bot tokens").concat(" (Connections)");
+      assert.equal(secretRefusal("/telegram token 1:a", via), token);
+      assert.equal(secretRefusal("/discord  token abc", via), token);
+      const slack = web("Slack webhook URLs").concat(" (Settings)");
+      assert.equal(secretRefusal(`/inbox slack ${SLACK}`, via), slack);
+      assert.equal(secretRefusal(`note ${SLACK}`, via), slack);
+      const google = "Gmail client secrets go in the web UI (Settings › Connections)";
+      assert.equal(secretRefusal("/inbox gmail a b", via), google);
+      assert.equal(secretRefusal("/inbox  gmail", via), google);
+      assert.equal(secretRefusal("here is GOCSPX-abc ok", via), google);
+      assert.equal(secretRefusal("/inbox outlook a b", via), null); // ids are no secrets
+      assert.equal(secretRefusal("/inbox login gmail", via), null);
+      for (const fine of ["/status", "/telegram allow 7", "/discord on", "xin chào", "/logout"]) {
+        assert.equal(secretRefusal(fine, via), null, fine);
+      }
     }
   }
-  assert.equal(JSON.stringify(p.settings.describe()), before); // none of the refusals set anything
+  {
+    // the web ui is the owners and is refused nothing
+    freshHome();
+    const typed = ["/login api sk-ant-x", "/telegram token 1:a", `/inbox slack ${SLACK}`];
+    for (const said of [...typed, "/inbox gmail a b", "key GOCSPX-abc"]) {
+      assert.equal(secretRefusal(said, "web"), null, said);
+    }
+  }
+  {
+    // slack tokens are refused on every path but the web
+    freshHome();
+    const why = "Slack tokens go in the web UI (Settings)";
+    const tokens = ["xoxb-1234-5678-abcdef", "xoxp-1234-5678-abcdef", "xapp-1-A0123-4567-abcdef"];
+    for (const via of ["editor", "app"] as const) {
+      for (const token of tokens) {
+        assert.equal(secretRefusal(`here: ${token}`, via), why, token);
+        assert.equal(secretRefusal(token, via), why, token);
+      }
+      // the command form names the bot token rule first, and is refused either way
+      assert.equal(
+        secretRefusal(`/slack token ${tokens[2]} ${tokens[0]}`, via),
+        "bot tokens go in the web UI (Connections)",
+      );
+      for (const fine of ["/slack allow U123ABC", "the xoxo of it", "/slack on"]) {
+        assert.equal(secretRefusal(fine, via), null, fine);
+      }
+    }
+    for (const token of tokens) assert.equal(secretRefusal(token, "web"), null, token);
+  }
+  {
+    // a chat app is barred logout and the apps commands when it names them
+    freshHome();
+    const apps = ["telegram", "discord"];
+    for (const cmd of ["/logout", "/telegram", "/discord"]) {
+      assert.ok(appBarred(cmd, apps), cmd);
+    }
+    for (const fine of ["/status", "/search", "/logoutx", "/telegramx", "xin", "/matrix"]) {
+      assert.ok(!appBarred(fine, apps), fine);
+    }
+    assert.ok(!appBarred("/telegram", []), "no apps here, none to bar");
+  }
+  {
+    // a key or slack url typed in a chat app is refused and never kept
+    freshHome();
+    const dir = tmpDir();
+    const brain = new FakeBrain();
+    const p = personalApp(dir, brain).project;
+    const home = path.join(dir, "tg");
+    writeBotFile(home, "telegram", { token: "t0k3n", allow: [ME] });
+    const ran: string[] = [];
+    const hub: Hub = {
+      current: () => p,
+      projects: () => [p],
+      command: async (_p, text) => void ran.push(text),
+      known: () => [p.repo],
+      switch: () => {},
+      loggedIn: async () => true,
+      changed: () => {},
+    };
+    const bot = new FakeBot();
+    const tg = new TelegramProbe(home, hub, { bot: () => bot });
+    const typed = ["my key sk-ant-SECRETKEY", `/inbox slack ${SLACK}`, `use ${SLACK} please`];
+    for (const text of typed) {
+      await tg.handle({ message: { chat: { id: ME, type: "private" }, from: { id: ME }, text } });
+    }
+    assert.deepEqual(ran, []); // no command ran
+    assert.equal(brain.requests.length, 0); // no agent read it
+    await sleep(50);
+    await tg.flushAll();
+    // the three refusals may share one message; each is there
+    assert.equal(bot.sent().join("\n").split("go in the web UI").length - 1, typed.length);
+    const kept = JSON.stringify(p.log.load(`telegram:${ME}`));
+    assert.ok(!kept.includes("SECRETKEY") && !kept.includes("SECRETSECRET"), kept);
+  }
+  {
+    // a chat app bridge is refused logout and its apps commands where the web and editor run them
+    freshHome();
+    const said: string[] = [];
+    const ran: string[] = [];
+    const apps = telegram(ran);
+    const c = new Commands(
+      [authCommands(new SignedOut()), appCommands(apps)],
+      async (_chat, text) => void said.push(text),
+      apps,
+    );
+    const typed = { ...WEB, chat: "telegram:42" };
+    await c.run("/logout anthropic", { ...typed, via: "app" });
+    await c.run("/telegram allow 7", { ...typed, via: "app" });
+    assert.deepEqual(said, [
+      "/logout: type it in the web UI (keys stay off Telegram)",
+      "/telegram: type it in the web UI (keys stay off Telegram)", // names the command, not its arguments
+    ]);
+    assert.deepEqual(ran, []);
 
-  assert.match(await typed(p, "/settings tech-lead openai high"), /tech-lead/);
-  assert.deepEqual(p.settings.role("tech-lead"), { model: "openai", effort: "high" });
-  await typed(p, "/settings tech-lead anthropic/claude-opus-5-5");
-  assert.deepEqual(p.settings.role("tech-lead"), { model: "claude-opus-5-5", effort: null });
-  assert.equal(
-    await typed(p, "/settings tech-lead default"),
-    "tech-lead: back to the composer's model",
-  );
-  assert.deepEqual(p.settings.role("tech-lead"), { model: null, effort: null });
+    said.length = 0;
+    for (const via of ["web", "editor"] as const) {
+      await c.run("/logout anthropic", { ...typed, via }); // the web UI types into an app's chat too
+      await c.run("/telegram on", { ...typed, via });
+    }
+    await c.run("/logout anthropic", { ...WEB, chat: "web:1", via: "app" }); // not an app's chat: nothing to keep off
+    assert.deepEqual(said, [
+      "anthropic: signed out",
+      "telegram: on",
+      "anthropic: signed out",
+      "telegram: on",
+      "anthropic: signed out",
+    ]);
+    assert.deepEqual(ran, ["on", "on"]);
+  }
 });
 
-test("test_new_and_compact_act_on_the_open_sessions_and_delete_wipes_a_feature", async () => {
-  const brain = new FakeBrain(
-    newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
-    newBrainResult({ session_id: "s-dev", text: "sure" }),
-    newBrainResult({ session_id: "s-dev", text: "compacted" }),
-  );
-  const p = personalApp(tmpDir(), brain).project;
-  assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)");
-  assert.equal(await typed(p, "/compact"), "no open session");
+test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", async () => {
+  {
+    // help is built from the table and the table is served
+    freshHome();
+    for (const [name, , about] of COMMANDS) {
+      assert.ok(HELP.includes(name) && about !== "", name);
+    }
+    assert.ok(COMMANDS.some(([n]) => n === "/code")); // the palette used to lack it
+    assert.ok(ADMIN.every((cmd) => COMMANDS.some(([n]) => n === cmd)));
 
-  await p.lobby.say("hi", { chat: "" }).promise;
-  await p.orch.waitIdle();
-  assert.match(await typed(p, "/compact"), /^compacting .+…$/);
-  await p.orch.waitIdle();
-  const fresh = await typed(p, "/new");
-  assert.match(fresh, /^fresh session for .+/);
-  assert.ok(!fresh.includes("nobody"), fresh);
-  assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)"); // nothing is left open
-
-  assert.equal(await typed(p, "/delete"), "usage: /delete <feature id>");
-  assert.equal(await typed(p, "/delete abc123"), "abc123: wiped");
+    const dir = tmpDir();
+    const brain = new FakeBrain();
+    const { app } = personalApp(dir, brain, chatsOf(brain));
+    const server = await startServer(app);
+    try {
+      assert.deepEqual(await (await fetch(`${server.url}/api/commands`)).json(), COMMANDS);
+    } finally {
+      await server.close();
+    }
+    // signed in only, like the other routes
+    const users = new Users(path.join(tmpDir(), "users.json"));
+    users.add("alice", true);
+    const company = await startServer(companyApp(users).app);
+    try {
+      assert.equal((await fetch(`${company.url}/api/commands`)).status, 401);
+    } finally {
+      await company.close();
+    }
+  }
+  {
+    // one message says a command is off in an app built without its part
+    freshHome();
+    const said: string[] = [];
+    const c = commands(
+      said,
+      inboxCommands(null, []),
+      routineCommands(null),
+      appCommands(new Map()),
+    );
+    for (const cmd of ["/inbox", "/routine", "/telegram", "/discord"]) await c.run(cmd, WEB);
+    assert.deepEqual(
+      said,
+      ["/inbox", "/routine", "/telegram", "/discord"].map(
+        (cmd) => `${cmd} is not available in this app`,
+      ),
+    );
+  }
+  {
+    // the commands of a built project are the commands of the table and no other
+    freshHome();
+    const brain = new FakeBrain();
+    const personal = personalApp(tmpDir(), brain, chatsOf(brain)).project;
+    assert.deepEqual(drift(personal.commands.names()), []);
+    const users = new Users(path.join(tmpDir(), "users.json"));
+    users.add("alice");
+    const company = companyApp(users).projects.for("alice", "/work/app");
+    assert.deepEqual(drift(company.commands.names()), []); // the apps' rows answer "not available"
+  }
+  {
+    // a command is in one part only
+    freshHome();
+    const twice = [authCommands(new FakeAuth()), authCommands(new FakeAuth())];
+    assert.throws(() => new Commands(twice, async () => {}), /\/login is in two parts/);
+  }
+  {
+    // commands keep the admin rule the help and the failed line in one place
+    freshHome();
+    const said: string[] = [];
+    class Broken extends FakeAuth {
+      override async status(): Promise<Record<string, unknown>> {
+        throw new Error("boom");
+      }
+    }
+    const c = new Commands(
+      [authCommands(new Broken())],
+      async (_chat, text) => void said.push(text),
+    );
+    await c.run("/status", { ...WEB, admin: false });
+    await c.run("/nope", WEB);
+    await c.run("/status", WEB);
+    assert.deepEqual(said, ["/status is for this server's admin", HELP, "/status failed: boom"]);
+  }
 });
 
-test("test_agents_copy_a_template_once_and_names_the_templates_it_has", async () => {
+test("test_the_inbox_and_login_say_where_to_fetch", async () => {
+  {
+    // the inbox states facts and commands add where to fetch
+    freshHome();
+    const root = tmpDir();
+    const make = () => new Inbox(root, new FakeBrain(), () => {});
+    const bare = await inboxCommand(make(), "mock");
+    assert.ok(
+      !bare.includes("Settings") && !bare.includes("VS Code") && !bare.includes("Fetch now"),
+    );
+
+    const web: string[] = [];
+    await commands(web, inboxCommands(make(), [])).run("/inbox mock", WEB);
+    assert.ok(web[0].startsWith(bare) && web[0].endsWith("Fetch now in Settings › Connections."));
+
+    const editor: string[] = [];
+    await commands(editor, inboxCommands(make(), [])).run("/inbox mock", { ...WEB, via: "editor" });
+    assert.ok(editor[0].startsWith(bare) && editor[0].endsWith("Fetch now with /inbox."));
+    assert.ok(!editor[0].includes("Settings"));
+
+    const app: string[] = []; // Telegram and Discord chats have no button either
+    const apps = ["telegram", "discord"];
+    for (const chat of ["telegram:42", "discord:7"]) {
+      await commands(app, inboxCommands(make(), apps)).run("/inbox mock", {
+        ...WEB,
+        chat,
+        via: "app",
+      });
+    }
+    assert.ok(app.every((t) => t.startsWith(bare) && t.endsWith("Fetch now with /inbox.")));
+    assert.equal(app.length, 2);
+
+    const typed: string[] = []; // the web UI types into an app's chat too: still no button there
+    await commands(typed, inboxCommands(make(), apps)).run("/inbox mock", {
+      ...WEB,
+      chat: "telegram:42",
+    });
+    assert.ok(typed[0].endsWith("Fetch now with /inbox."));
+
+    const usage: string[] = []; // a refusal to act is no success: no hint
+    await commands(usage, inboxCommands(make(), [])).run("/inbox mock extra", WEB);
+    assert.ok(usage[0].startsWith("usage:") && !usage[0].includes("Fetch now"));
+  }
+  {
+    // a login that signed in says where to fetch and one that did not does not
+    freshHome();
+    const signIn = () =>
+      ({ provider: "Google", login: async () => "me@gmail.com", retire() {} }) as unknown as OAuth;
+    const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
+    await inboxCommand(inbox, "gmail client-id GOCSPX-x");
+    const said: string[] = [];
+    const run = (line: string) => commands(said, inboxCommands(inbox, [])).run(line, WEB);
+    await run("/inbox login gmail");
+    assert.ok(said[0].startsWith("inbox: signed in to Google as me@gmail.com"), said[0]);
+    assert.ok(said[0].endsWith("Fetch now in Settings › Connections."), said[0]);
+    await run("/inbox login outlook"); // no Outlook mailbox: the usage, and no hint
+    assert.ok(said[1].startsWith("usage:") && !said[1].includes("Fetch now"), said[1]);
+    await run("/inbox setup a b"); // setup is gone
+    assert.ok(said[2].startsWith("usage:") && !said[2].includes("Fetch now"), said[2]);
+  }
+});
+
+test("test_commands_answer_elsewhere_refuse_what_is_unknown_and_act_on_sessions_agents_and_memory", async () => {
+  {
+    // a call may answer somewhere other than the chat
+    freshHome();
+    const chat: string[] = [];
+    const elsewhere: string[] = [];
+    const c = new Commands(
+      [authCommands(new SignedOut())],
+      async (_chat, text) => void chat.push(text),
+    );
+    await c.run("/logout anthropic", { ...WEB, say: async (t) => void elsewhere.push(t) });
+    assert.deepEqual([chat, elsewhere], [[], ["anthropic: signed out"]]);
+  }
+  {
+    // settings refuses an unknown role a bad effort and openai on a writer
+    freshHome();
+    const p = personalApp(tmpDir(), new FakeBrain()).project;
+    const readers = Object.values(Role)
+      .filter((r) => !CODER_ROLES.has(r))
+      .join(", ");
+    const crew = CREW.map((c) => c.name).join(", ");
+    assert.equal(
+      await typed(p, "/settings nobody opus"),
+      `unknown role nobody; roles: ${Object.values(Role).join(", ")}; subagents: ${crew}`,
+    );
+    assert.equal(
+      await typed(p, "/settings tech-lead opus turbo"),
+      `effort must be one of ${EFFORTS.join(", ")}`,
+    );
+    assert.equal(
+      await typed(p, "/settings cache soon"),
+      "usage: /settings cache 1h | 5m | default (Claude Code's own choice)",
+    );
+    // openai and google read and never write: not on a coder role, not on a subagent (which may edit)
+    const before = JSON.stringify(p.settings.describe());
+    for (const name of [...CODER_ROLES, CREW[0].name]) {
+      for (const model of ["openai", "google/gemini-4-neon"]) {
+        assert.equal(
+          await typed(p, `/settings ${name} ${model}`),
+          `${model.split("/")[0]} only reads here, it never writes: one of ${readers}`,
+          name,
+        );
+      }
+    }
+    assert.equal(JSON.stringify(p.settings.describe()), before); // none of the refusals set anything
+
+    assert.match(await typed(p, "/settings tech-lead openai high"), /tech-lead/);
+    assert.deepEqual(p.settings.role("tech-lead"), { model: "openai", effort: "high" });
+    await typed(p, "/settings tech-lead anthropic/claude-opus-5-5");
+    assert.deepEqual(p.settings.role("tech-lead"), { model: "claude-opus-5-5", effort: null });
+    assert.equal(
+      await typed(p, "/settings tech-lead default"),
+      "tech-lead: back to the composer's model",
+    );
+    assert.deepEqual(p.settings.role("tech-lead"), { model: null, effort: null });
+  }
+  {
+    // new and compact act on the open sessions and delete wipes a feature
+    freshHome();
+    const brain = new FakeBrain(
+      newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
+      newBrainResult({ session_id: "s-dev", text: "sure" }),
+      newBrainResult({ session_id: "s-dev", text: "compacted" }),
+    );
+    const p = personalApp(tmpDir(), brain).project;
+    assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)");
+    assert.equal(await typed(p, "/compact"), "no open session");
+
+    await p.lobby.say("hi", { chat: "" }).promise;
+    await p.orch.waitIdle();
+    assert.match(await typed(p, "/compact"), /^compacting .+…$/);
+    await p.orch.waitIdle();
+    const fresh = await typed(p, "/new");
+    assert.match(fresh, /^fresh session for .+/);
+    assert.ok(!fresh.includes("nobody"), fresh);
+    assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)"); // nothing is left open
+
+    assert.equal(await typed(p, "/delete"), "usage: /delete <feature id>");
+    assert.equal(await typed(p, "/delete abc123"), "abc123: wiped");
+  }
+  // agents copy a template once and names the templates it has
   await withEnv({ LUXEBOTS_HOME: tmpDir() }, async () => {
     const p = personalApp(tmpDir(), new FakeBrain()).project;
     assert.match(
@@ -448,60 +488,61 @@ test("test_agents_copy_a_template_once_and_names_the_templates_it_has", async ()
     );
     assert.match(await typed(p, "/agents"), /^templates: \/agents copy </);
   });
-});
+  {
+    // memory answers by what it holds a graph a repo both or neither
+    freshHome();
+    const log = new UiLog();
+    const repo = path.join(tmpDir(), "repo");
+    const graph = new Memory(path.join(tmpDir(), "memory.db"), null);
+    const ask = async (g: Memory | null, where: string | null, arg: string): Promise<string> => {
+      const out: string[] = [];
+      const run = memoryCommands(log, g, where, [])["/memory"];
+      await run(arg, { ...WEB, say: async (t) => void out.push(t) });
+      return out.join("\n");
+    };
+    const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";
+    const NOT_HERE = "memory is not available here";
+    const NO_FILE = (name: string) => `no memory file '${name}' (/memory lists them)`;
+    const NO_FILES = "no memory yet: the agents write it as they learn about this project and you";
 
-test("test_memory_answers_by_what_it_holds_a_graph_a_repo_both_or_neither", async () => {
-  const log = new UiLog();
-  const repo = path.join(tmpDir(), "repo");
-  const graph = new Memory(path.join(tmpDir(), "memory.db"), null);
-  const ask = async (g: Memory | null, where: string | null, arg: string): Promise<string> => {
-    const out: string[] = [];
-    const run = memoryCommands(log, g, where, [])["/memory"];
-    await run(arg, { ...WEB, say: async (t) => void out.push(t) });
-    return out.join("\n");
-  };
-  const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";
-  const NOT_HERE = "memory is not available here";
-  const NO_FILE = (name: string) => `no memory file '${name}' (/memory lists them)`;
-  const NO_FILES = "no memory yet: the agents write it as they learn about this project and you";
+    // a graph and a repo
+    assert.equal(await ask(graph, repo, "rm nofile.md"), NO_FILE("nofile.md"));
+    assert.equal(await ask(graph, repo, "rm"), NO_FILE(""));
+    assert.equal(await ask(graph, repo, "forget"), "usage: /memory forget <id> [why]");
+    assert.equal(await ask(graph, repo, "keep"), "usage: /memory keep <id>");
+    assert.equal(await ask(graph, repo, "apply x"), "usage: /memory apply <n>");
+    assert.match(await ask(graph, repo, "export"), /^wrote \d+ pages to /);
+    assert.equal(await ask(graph, repo, "anything"), graph.human.show("anything"));
+    assert.equal(await ask(graph, repo, ""), graph.human.overview()); // no files yet
+    mkdirSync(memoryDir(repo), { recursive: true });
+    writeFileSync(path.join(memoryDir(repo), "MEMORY.md"), "# index\n");
+    const withFiles = await ask(graph, repo, "");
+    assert.ok(withFiles.startsWith(graph.human.overview()), withFiles);
+    assert.match(
+      withFiles,
+      /\nthe auto memory's files \(open one to edit it, or \/memory rm it\):\n- \[MEMORY\.md\]\(file:/,
+    );
 
-  // a graph and a repo
-  assert.equal(await ask(graph, repo, "rm nofile.md"), NO_FILE("nofile.md"));
-  assert.equal(await ask(graph, repo, "rm"), NO_FILE(""));
-  assert.equal(await ask(graph, repo, "forget"), "usage: /memory forget <id> [why]");
-  assert.equal(await ask(graph, repo, "keep"), "usage: /memory keep <id>");
-  assert.equal(await ask(graph, repo, "apply x"), "usage: /memory apply <n>");
-  assert.match(await ask(graph, repo, "export"), /^wrote \d+ pages to /);
-  assert.equal(await ask(graph, repo, "anything"), graph.human.show("anything"));
-  assert.equal(await ask(graph, repo, ""), graph.human.overview()); // no files yet
-  mkdirSync(memoryDir(repo), { recursive: true });
-  writeFileSync(path.join(memoryDir(repo), "MEMORY.md"), "# index\n");
-  const withFiles = await ask(graph, repo, "");
-  assert.ok(withFiles.startsWith(graph.human.overview()), withFiles);
-  assert.match(
-    withFiles,
-    /\nthe auto memory's files \(open one to edit it, or \/memory rm it\):\n- \[MEMORY\.md\]\(file:/,
-  );
+    // a graph and no repo here (a company server)
+    assert.equal(await ask(graph, null, "rm file.md"), ON_SERVER);
+    assert.equal(await ask(graph, null, "export"), "the vault is not written on a company server");
+    assert.equal(await ask(graph, null, ""), graph.human.overview());
+    assert.equal(await ask(graph, null, "anything"), graph.human.show("anything"));
 
-  // a graph and no repo here (a company server)
-  assert.equal(await ask(graph, null, "rm file.md"), ON_SERVER);
-  assert.equal(await ask(graph, null, "export"), "the vault is not written on a company server");
-  assert.equal(await ask(graph, null, ""), graph.human.overview());
-  assert.equal(await ask(graph, null, "anything"), graph.human.show("anything"));
+    // a repo and no graph
+    assert.equal(await ask(null, repo, "anything"), NOT_HERE);
+    assert.equal(await ask(null, repo, "rm 3"), NOT_HERE);
+    assert.equal(await ask(null, repo, "rm nofile.md"), NO_FILE("nofile.md"));
+    assert.match(
+      await ask(null, repo, ""),
+      /^the agents' memory of this project:\n- \[MEMORY\.md\]\(file:.*\)\nopen one to edit it, or \/memory rm it$/,
+    );
+    assert.equal(await ask(null, repo, "rm MEMORY.md"), "deleted MEMORY.md");
+    assert.equal(await ask(null, repo, ""), NO_FILES);
 
-  // a repo and no graph
-  assert.equal(await ask(null, repo, "anything"), NOT_HERE);
-  assert.equal(await ask(null, repo, "rm 3"), NOT_HERE);
-  assert.equal(await ask(null, repo, "rm nofile.md"), NO_FILE("nofile.md"));
-  assert.match(
-    await ask(null, repo, ""),
-    /^the agents' memory of this project:\n- \[MEMORY\.md\]\(file:.*\)\nopen one to edit it, or \/memory rm it$/,
-  );
-  assert.equal(await ask(null, repo, "rm MEMORY.md"), "deleted MEMORY.md");
-  assert.equal(await ask(null, repo, ""), NO_FILES);
-
-  // neither
-  assert.equal(await ask(null, null, ""), ON_SERVER);
-  assert.equal(await ask(null, null, "rm a.md"), ON_SERVER);
-  assert.equal(await ask(null, null, "anything"), NOT_HERE);
+    // neither
+    assert.equal(await ask(null, null, ""), ON_SERVER);
+    assert.equal(await ask(null, null, "rm a.md"), ON_SERVER);
+    assert.equal(await ask(null, null, "anything"), NOT_HERE);
+  }
 });

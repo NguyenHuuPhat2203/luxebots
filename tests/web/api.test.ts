@@ -1,44 +1,55 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { call, post } from "../../web/src/api.ts";
+import { call, jsonInit, Latest, lobbyBody, post } from "../../web/src/api.ts";
 
 const answer = (body: string, status: number) => async () => new Response(body, { status });
+const dead = async () => {
+  throw new TypeError("fetch failed");
+};
 
-test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason", async () => {
-  // the server's own reason, with its status (Login reads 401, a tab reads 403 and 404)
-  assert.deepEqual(await call("/x", undefined, answer('{"error":"unknown key"}', 401)), {
-    ok: false,
-    error: "unknown key",
-    status: 401,
-  });
-  // a plain-text 500 has no reason of its own
-  assert.deepEqual(await call("/x", undefined, answer("boom", 500)), {
-    ok: false,
-    error: "error 500",
-    status: 500,
-  });
-  // a 200 that is not JSON is no answer either
-  assert.deepEqual(await call("/x", undefined, answer("<html>", 200)), {
-    ok: false,
-    error: "error 200",
-    status: 200,
-  });
-  // a dead server: status 0
-  const dead = async () => {
-    throw new TypeError("fetch failed");
-  };
-  assert.deepEqual(await call("/x", undefined, dead), {
-    ok: false,
-    error: "The server did not answer.",
-    status: 0,
-  });
-  assert.deepEqual(await call("/x", undefined, answer('{"a":1}', 200)), {
-    ok: true,
-    body: { a: 1 },
-  });
+test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_never_throws", async () => {
+  const CASES: [string, () => Promise<Response>, unknown][] = [
+    // the server's own reason, with its status (Login reads 401, a tab reads 403 and 404)
+    [
+      "reason",
+      answer('{"error":"unknown key"}', 401),
+      { ok: false, error: "unknown key", status: 401 },
+    ],
+    // Vietnamese diacritics and a very long reason come back whole
+    [
+      "unicode",
+      answer('{"error":"Khóa không đúng"}', 403),
+      { ok: false, error: "Khóa không đúng", status: 403 },
+    ],
+    [
+      "long",
+      answer(JSON.stringify({ error: "x".repeat(10_000) }), 400),
+      { ok: false, error: "x".repeat(10_000), status: 400 },
+    ],
+    // a non-string reason is read as text
+    ["numeric reason", answer('{"error":7}', 400), { ok: false, error: "7", status: 400 }],
+    // a failure with a JSON body that has no reason, an array, a plain-text 500, an empty body
+    ["no reason", answer("{}", 404), { ok: false, error: "error 404", status: 404 }],
+    ["array", answer("[]", 500), { ok: false, error: "error 500", status: 500 }],
+    ["plain 500", answer("boom", 500), { ok: false, error: "error 500", status: 500 }],
+    ["empty 502", answer("", 502), { ok: false, error: "error 502", status: 502 }],
+    // a 200 that is not JSON (or has no body) is no answer either
+    ["html 200", answer("<html>", 200), { ok: false, error: "error 200", status: 200 }],
+    ["empty 200", answer("", 200), { ok: false, error: "error 200", status: 200 }],
+    // a dead server: status 0
+    ["dead", dead, { ok: false, error: "The server did not answer.", status: 0 }],
+    // a success: any JSON body, `null` and `false` included
+    ["object", answer('{"a":1}', 200), { ok: true, body: { a: 1 } }],
+    ["null body", answer("null", 200), { ok: true, body: null }],
+    ["false body", answer("false", 200), { ok: true, body: false }],
+    ["list body", answer("[1,2]", 200), { ok: true, body: [1, 2] }],
+  ];
+  for (const [name, get, want] of CASES)
+    assert.deepEqual(await call("/x", undefined, get), want, name);
 });
 
-test("test_post_sends_the_body_as_json", async () => {
+test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has", async () => {
+  // call passes its url and init to the fetch it is given
   const seen: { url: string; init?: RequestInit }[] = [];
   const get: typeof fetch = async (url, init) => {
     seen.push({ url: String(url), init });
@@ -46,14 +57,59 @@ test("test_post_sends_the_body_as_json", async () => {
   };
   await call("/api/session", { method: "POST", body: "{}" }, get);
   assert.equal(seen[0].url, "/api/session");
+  assert.equal(seen[0].init?.body, "{}");
+  // post sends the body as JSON through the page's own fetch
   const real = globalThis.fetch;
   globalThis.fetch = get;
   try {
     await post("/api/session", { key: "k" });
+    await post("/api/unicode", { text: "Tiếng Việt ✓" });
   } finally {
     globalThis.fetch = real;
   }
   assert.equal(seen[1].init?.method, "POST");
   assert.equal(seen[1].init?.body, '{"key":"k"}');
   assert.deepEqual(seen[1].init?.headers, { "Content-Type": "application/json" });
+  assert.equal(JSON.parse(String(seen[2].init?.body)).text, "Tiếng Việt ✓");
+  assert.deepEqual(jsonInit("PUT", [1]), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: "[1]",
+  });
+
+  // a line to the lobby: its images lose their names, and a plain line carries neither kind nor id
+  const pick = { model: "auto", effort: "high" };
+  assert.deepEqual(lobbyBody("hi", "web:1", pick), {
+    text: "hi",
+    chat: "web:1",
+    model: "auto",
+    effort: "high",
+  });
+  assert.equal("images" in lobbyBody("hi", "c", pick, []), false);
+  const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
+  assert.deepEqual(lobbyBody("hi", "", pick, [img]).images, [
+    { media_type: "image/png", data: "AAAA" },
+  ]);
+  assert.deepEqual(lobbyBody("hi", "c", pick, [], { kind: "steer", id: "s1" }), {
+    text: "hi",
+    chat: "c",
+    model: "auto",
+    effort: "high",
+    kind: "steer",
+    id: "s1",
+  });
+  assert.equal(lobbyBody("hi", "c", pick, [], { kind: "follow_up", id: "f" }).kind, "follow_up");
+  assert.equal("kind" in lobbyBody("hi", "c", pick), false);
+  assert.equal("id" in lobbyBody("hi", "c", pick, [], { kind: "steer" }), false);
+  assert.equal("kind" in lobbyBody("hi", "c", pick, [], { id: "x" }), false);
+});
+
+test("test_only_the_newest_ask_of_a_latest_is_live", () => {
+  const latest = new Latest();
+  const first = latest.start();
+  assert.equal(first(), true);
+  const second = latest.start();
+  const third = latest.start();
+  assert.deepEqual([first(), second(), third()], [false, false, true]);
+  assert.equal(first(), false); // asking again changes nothing for a dropped one
 });

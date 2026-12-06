@@ -20,18 +20,27 @@ function gitSync(cwd: string, args: string[]): string {
   }).trim();
 }
 
-test("test_secretRefusal_blocks_a_git_token_outside_the_web", () => {
+test("test_secretRefusal_blocks_a_git_token_outside_the_web_and_lets_the_git_commands_without_one_through", () => {
   for (const via of ["editor", "app"] as const) {
-    assert.ok(secretRefusal("/git gitlab glpat-123", via) !== null);
-    assert.ok(secretRefusal("/git github ghp_abc", via) !== null);
-    assert.ok(secretRefusal("here is glpat-xyz", via) !== null);
-    assert.ok(secretRefusal("token github_pat_123", via) !== null);
-    assert.ok(secretRefusal("oauth gho_123456", via) !== null);
-    assert.ok(secretRefusal("deploy gldt-abcdef", via) !== null);
+    for (const text of [
+      "/git gitlab glpat-123",
+      "/git github ghp_abc",
+      "here is glpat-xyz",
+      "token github_pat_123",
+      "oauth gho_123456",
+      "deploy gldt-abcdef",
+    ]) {
+      assert.ok(secretRefusal(text, via) !== null, `${via}: ${text}`);
+    }
+    for (const text of ["/git", "/git poll", "/git retry abcd"]) {
+      assert.equal(secretRefusal(text, via), null, `${via}: ${text}`);
+    }
   }
-});
-
-test("test_secretRefusal_refuses_every_token_prefix_of_the_shared_list_outside_the_web", () => {
+  // in the web a token goes through
+  for (const text of ["/git gitlab glpat-123", "/git github ghp_abc", "token github_pat_123"]) {
+    assert.equal(secretRefusal(text, "web"), null, text);
+  }
+  // every prefix of the shared list is refused outside the web and not in it
   for (const prefix of Object.values(TOKEN_PREFIXES).flat()) {
     assert.ok(secretRefusal(`here is ${prefix}abc123`, "app") !== null, prefix);
     assert.equal(secretRefusal(`here is ${prefix}abc123`, "web"), null, prefix);
@@ -44,220 +53,136 @@ test("test_secretRefusal_refuses_every_token_prefix_of_the_shared_list_outside_t
     secretRefusal("/login google api-key abc", "app"),
     "/login, /code and keys go in the web UI",
   );
-});
-
-test("test_secretRefusal_lets_the_git_commands_without_a_token_through_everywhere", () => {
-  for (const via of ["editor", "app"] as const) {
-    assert.equal(secretRefusal("/git", via), null);
-    assert.equal(secretRefusal("/git poll", via), null);
-    assert.equal(secretRefusal("/git retry abcd", via), null);
-  }
-});
-
-test("test_secretRefusal_lets_a_git_token_through_in_the_web", () => {
-  assert.equal(secretRefusal("/git gitlab glpat-123", "web"), null);
-  assert.equal(secretRefusal("/git github ghp_abc", "web"), null);
-  assert.equal(secretRefusal("token github_pat_123", "web"), null);
+  assert.equal(secretRefusal("", "app"), null);
 });
 
 const TOKEN = "glpat-super-secret-xyz";
 
-/** A personal app over a repo whose origin is a self-hosted GitLab, and `/git` typed in its web chat. */
-function commandsEnv() {
+/** A personal app over a repo whose origin is a self-hosted GitLab, with its HTTP server up: `/git` typed in its web chat (`run`) or posted to its API (`post`). */
+async function gitApp() {
   const dir = tmpDir();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   gitSync(repo, ["init", "-b", "main"]);
   gitSync(repo, ["remote", "add", "origin", "git@git.corp.local:team/sub/app.git"]);
-  const fakeHost = new FakeGitHost("gitlab", {
+  const fake = new FakeGitHost("gitlab", {
     baseUrl: "https://git.corp.local",
     projectPath: "team/sub/app",
     user: "alice",
   });
-  const git = new GitConfig(path.join(dir, "git.json"), {
-    hosts: fakeHost.hosts(),
-  });
-  const { project } = personalApp(dir, new FakeBrain(), { repo, git });
+  const git = new GitConfig(path.join(dir, "git.json"), { hosts: fake.hosts() });
+  const { app, project } = personalApp(dir, new FakeBrain(), { repo, git });
+  const srv = await startServer(app);
   const run = async (cmd: string): Promise<string> => {
     const out: string[] = [];
     await project.commands.run(cmd, { ...WEB, say: async (t) => void out.push(t) });
     return out.join("\n");
   };
-  return { git, run, connect: () => run(`/git gitlab ${TOKEN} https://git.corp.local`) };
-}
-
-test("test_git_connect_says_whose_the_token_is", async () => {
-  const { connect } = commandsEnv();
-  assert.ok((await connect()).includes("connected as @alice"));
-});
-
-test("test_git_connect_never_says_the_token_back", async () => {
-  const { connect } = commandsEnv();
-  assert.ok(!(await connect()).includes(TOKEN));
-});
-
-test("test_git_status_says_hosting_is_on_and_names_the_repos_project", async () => {
-  const { run, connect } = commandsEnv();
-  await connect();
-  const status = await run("/git");
-  assert.ok(status.includes("git hosting: on"));
-  assert.ok(status.includes("team/sub/app"));
-});
-
-test("test_git_status_never_shows_the_token", async () => {
-  const { run, connect } = commandsEnv();
-  await connect();
-  assert.ok(!(await run("/git")).includes(TOKEN));
-});
-
-test("test_git_interval_sets_the_poll_interval", async () => {
-  const { git, run } = commandsEnv();
-  assert.ok((await run("/git interval 45")).includes("45s"));
-  assert.equal(git.pollIntervalS(), 45);
-});
-
-test("test_git_off_turns_hosting_off_and_git_on_turns_it_back_on", async () => {
-  const { git, run } = commandsEnv();
-  assert.ok((await run("/git off")).includes("off"));
-  assert.equal(git.hostingOn(), false);
-  assert.ok((await run("/git on")).includes("on"));
-  assert.equal(git.hostingOn(), true);
-});
-
-test("test_git_bot_on_and_off_is_kept_and_shown_in_the_status", async () => {
-  const { run, connect } = commandsEnv();
-  await connect();
-  assert.ok((await run("/git")).includes("bot off"));
-  assert.ok((await run("/git bot on")).includes("git bot: on"));
-  assert.ok((await run("/git")).includes("bot on"));
-  assert.ok((await run("/git bot off")).includes("git bot: off"));
-  assert.ok((await run("/git")).includes("bot off"));
-  assert.ok((await run("/git bot")).startsWith("usage: /git bot on|off"));
-});
-
-test("test_git_poll_says_how_many_requests_it_updated", async () => {
-  const { run, connect } = commandsEnv();
-  await connect();
-  assert.ok((await run("/git poll")).includes("0 update(s)"));
-});
-
-test("test_git_retry_of_a_feature_that_does_not_exist_says_so", async () => {
-  const { run } = commandsEnv();
-  assert.ok((await run("/git retry deadbeef")).includes("no feature deadbeef"));
-});
-
-test("test_git_disconnect_forgets_the_host", async () => {
-  const { git, run, connect } = commandsEnv();
-  await connect();
-  assert.ok((await run("/git disconnect gitlab")).includes("disconnected"));
-  assert.equal(git.status().hosts[0].connected, false);
-  assert.equal(await git.resolve("git@git.corp.local:team/sub/app.git"), null);
-});
-
-const API_TOKEN = "glpat-api-secret-999";
-
-/** A personal app over a repo on gitlab.com with its HTTP server up: `post` runs a `/git` command through the API. */
-async function personalApi() {
-  const dir = tmpDir();
-  const repo = path.join(dir, "repo");
-  mkdirSync(repo, { recursive: true });
-  gitSync(repo, ["init", "-b", "main"]);
-  gitSync(repo, ["remote", "add", "origin", "https://gitlab.com/acme/web.git"]);
-  const fake = new FakeGitHost("gitlab", { user: "alice" });
-  const git = new GitConfig(path.join(dir, "git.json"), { hosts: fake.hosts() });
-  const { app } = personalApp(dir, new FakeBrain(), { repo, git });
-  const srv = await startServer(app);
-  const post = (command: string) =>
-    fetch(`${srv.url}/api/git`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ command }),
-    });
-  return { srv, post, fake };
-}
-
-test("test_the_git_api_connects_a_host_and_answers_with_its_status_and_no_token", async () => {
-  const { srv, post } = await personalApi();
-  try {
-    const res = await post(`/git gitlab ${API_TOKEN}`);
+  const post = async (command: string) =>
+    (await (
+      await fetch(`${srv.url}/api/git`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ command }),
+      })
+    ).json()) as AreaReply & { status: GitStatus };
+  const status = async () => {
+    const res = await fetch(`${srv.url}/api/git`);
     assert.equal(res.status, 200);
-    const body = (await res.json()) as { reply: string; status: GitStatus };
-    assert.ok(body.reply.includes("connected as @alice"));
-    assert.ok(!JSON.stringify(body).includes(API_TOKEN));
-    assert.equal(body.status.hosts[0].connected, true);
-    assert.equal(body.status.remote?.project_path, "acme/web");
-  } finally {
-    await srv.close();
-  }
-});
+    return (await res.json()) as GitStatus;
+  };
+  return { git, fake, srv, run, post, status };
+}
 
-test("test_the_git_api_answers_not_ok_when_a_connected_host_refuses_a_new_token", async () => {
-  const { srv, post, fake } = await personalApi();
+test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_chat_or_api", async () => {
+  const { git, fake, srv, run, post, status } = await gitApp();
   try {
-    await post(`/git gitlab ${API_TOKEN}`);
-    fake.failNext(new GitHostError("GitLab HTTP 401", 401));
-    const body = (await (await post("/git gitlab glpat-refused-000")).json()) as {
-      ok: boolean;
-      status: GitStatus;
-    };
-    assert.equal(body.ok, false);
-    assert.equal(body.status.hosts[0].connected, true); // still the old token: status alone cannot tell
-  } finally {
-    await srv.close();
-  }
-});
+    // hosting and the poll interval
+    assert.ok((await run("/git off")).includes("off"));
+    assert.equal(git.hostingOn(), false);
+    assert.ok((await run("/git on")).includes("on"));
+    assert.equal(git.hostingOn(), true);
+    assert.ok((await run("/git interval 45")).includes("45s"));
+    assert.equal(git.pollIntervalS(), 45);
+    assert.equal(await run("/git interval"), "usage: /git interval <seconds>");
+    assert.equal(await run("/git interval soon"), "usage: /git interval <seconds>");
+    assert.equal(await run("/git interval 4.5"), "usage: /git interval <seconds>");
+    assert.equal(git.pollIntervalS(), 45);
 
-test("test_the_git_api_answers_not_ok_to_a_usage_reply", async () => {
-  const { srv, post } = await personalApi();
-  try {
-    const body = (await (await post("/git gitlab")).json()) as AreaReply;
-    assert.equal(body.ok, false);
-    assert.equal(body.reply, "usage: /git gitlab <token> [url]");
-    const said = (await (await post("/git on")).json()) as AreaReply;
-    assert.equal(said.ok, true);
-  } finally {
-    await srv.close();
-  }
-});
+    // not connected yet
+    const before = await run("/git");
+    assert.ok(before.includes("not connected"), before);
+    assert.ok(before.includes("remote: none detected"), before);
 
-test("test_the_git_api_shows_hosting_on_and_no_token_once_a_host_is_connected", async () => {
-  const { srv, post } = await personalApi();
-  try {
-    await post(`/git gitlab ${API_TOKEN}`);
-    const get = await fetch(`${srv.url}/api/git`);
-    assert.equal(get.status, 200);
-    const st = (await get.json()) as GitStatus;
-    assert.ok(!JSON.stringify(st).includes(API_TOKEN));
-    assert.equal(st.on, true);
-    assert.equal(st.bot, false);
+    // connect: whose the token is, and never the token said back
+    const said = await run(`/git gitlab ${TOKEN} https://git.corp.local`);
+    assert.ok(said.includes("connected as @alice"));
+    assert.ok(!said.includes(TOKEN));
+    const text = await run("/git");
+    assert.ok(text.includes("git hosting: on"));
+    assert.ok(text.includes("poll every 45s"));
+    assert.ok(text.includes("team/sub/app"));
+    assert.ok(!text.includes(TOKEN));
+
+    // the bot switch is kept and shown
+    assert.ok(text.includes("bot off"));
+    assert.ok((await run("/git bot on")).includes("git bot: on"));
+    assert.ok((await run("/git")).includes("bot on"));
+    assert.ok((await run("/git bot off")).includes("git bot: off"));
+    assert.ok((await run("/git")).includes("bot off"));
+    assert.ok((await run("/git bot")).startsWith("usage: /git bot on|off"));
+
+    // poll, retry and the usage lines
+    assert.ok((await run("/git poll")).includes("0 update(s)"));
+    assert.ok((await run("/git retry deadbeef")).includes("no feature deadbeef"));
+    assert.equal(await run("/git retry"), "usage: /git retry <feature id>");
+    assert.equal(await run("/git disconnect"), "usage: /git disconnect <gitlab|github>");
+    assert.equal(await run("/git disconnect nowhere"), "usage: /git disconnect <gitlab|github>");
+    assert.ok((await run("/git frobnicate")).startsWith("usage: /git [gitlab|github <token>"));
+
+    // the API: a usage reply is not ok, the status shows hosting on and no token
+    const usage = await post("/git gitlab");
+    assert.equal(usage.ok, false);
+    assert.equal(usage.reply, "usage: /git gitlab <token> [url]");
+    assert.equal((await post("/git on")).ok, true);
+    const st = await status();
+    assert.ok(!JSON.stringify(st).includes(TOKEN));
+    assert.deepEqual([st.on, st.bot, st.hosts[0].connected], [true, false, true]);
+    assert.equal(st.remote?.project_path, "team/sub/app");
     await post("/git bot on");
-    assert.equal(((await (await fetch(`${srv.url}/api/git`)).json()) as GitStatus).bot, true);
+    assert.equal((await status()).bot, true);
+
+    // a connected host that refuses a new token: not ok, the old token stays
+    fake.failNext(new GitHostError("GitLab HTTP 401", 401));
+    const refused = await post("/git gitlab glpat-refused-000");
+    assert.equal(refused.ok, false);
+    assert.equal(refused.status.hosts[0].connected, true); // status alone cannot tell
+    assert.ok(!JSON.stringify(refused).includes("glpat-refused-000"));
+
+    // a token with no url goes to the public host, and no token comes back in the reply
+    const api = await post("/git gitlab glpat-api-secret-999");
+    assert.ok(api.reply.includes("connected as @alice (https://gitlab.com)"), api.reply);
+    assert.ok(!JSON.stringify(api).includes("glpat-api-secret-999"));
+    assert.equal(api.status.hosts[0].connected, true);
+
+    // disconnect forgets the host
+    assert.ok((await run("/git disconnect gitlab")).includes("disconnected"));
+    assert.equal(git.status().hosts[0].connected, false);
+    assert.equal(await git.resolve("git@git.corp.local:team/sub/app.git"), null);
+    assert.equal(await run("/git disconnect gitlab"), "gitlab: not connected");
   } finally {
     await srv.close();
   }
 });
 
-/** A company server with one admin: it has no git hosts. */
-async function companyGit() {
+test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_command", async () => {
   const users = new Users(path.join(tmpDir(), "users.json"));
   const key = users.add("admin", true);
   const comp = companyApp(users, new FakeBrain());
-  return { comp, key, srv: await startServer(comp.app) };
-}
-
-test("test_the_git_api_is_404_on_a_company_server", async () => {
-  const { key, srv } = await companyGit();
+  const srv = await startServer(comp.app);
   try {
     const res = await fetch(`${srv.url}/api/git`, { headers: { authorization: `Bearer ${key}` } });
     assert.equal(res.status, 404);
-  } finally {
-    await srv.close();
-  }
-});
-
-test("test_git_says_it_is_not_available_on_a_company_server", async () => {
-  const { comp, srv } = await companyGit();
-  try {
     const out: string[] = [];
     await comp.projects.current("admin").commands.run("/git", {
       ...WEB,
@@ -336,12 +261,18 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     await project.orch.decide(fid, true);
     await project.orch.waitIdle();
 
-    const retryOut: string[] = [];
-    await project.commands.run(`/git retry ${fid}`, {
-      ...WEB,
-      say: async (t) => void retryOut.push(t),
-    });
-    assert.ok(retryOut.join("\n").includes(`retrying MR/PR for ${fid}`));
+    // the status names the feature that waits for a human
+    const say = async (cmd: string): Promise<string> => {
+      const out: string[] = [];
+      await project.commands.run(cmd, { ...WEB, say: async (t) => void out.push(t) });
+      return out.join("\n");
+    };
+    const failed = await say("/git");
+    assert.ok(failed.includes("active MR/PR features:"), failed);
+    assert.ok(failed.includes(`- ${fid} (ship_failed): GitLab HTTP 401`), failed);
+
+    const retryOut = await say(`/git retry ${fid}`);
+    assert.ok(retryOut.includes(`retrying MR/PR for ${fid}`));
     await project.orch.waitIdle();
 
     const res = await fetch(`${srv.url}/api/features`);
@@ -354,6 +285,10 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     assert.equal(item.pr?.number, 1);
     assert.equal(item.pr?.provider, "gitlab");
     assert.equal(item.pr?.state, "open");
+
+    // the status lists it with its request
+    const open = await say("/git");
+    assert.ok(open.includes(`- ${fid} (waiting_merge): !1 `), open);
   } finally {
     await srv.close();
   }

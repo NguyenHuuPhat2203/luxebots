@@ -35,7 +35,8 @@ function rows(db: DatabaseSync, sql: string, ...p: (string | number)[]): unknown
     .map((row) => Object.values(row));
 }
 
-test("test_remember_and_forget_answer_with_the_fact_and_whether_it_was_done", () => {
+test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", async () => {
+  // remember and forget answer with the fact and whether it was done
   const g = graph(tmpDir());
   const first = g.agents.remember(DEV, {
     text: "LIMIT is 10",
@@ -67,68 +68,68 @@ test("test_remember_and_forget_answer_with_the_fact_and_whether_it_was_done", ()
   });
   g.human.keep(1); // the human declines the retirement request
   assert.deepEqual(g.agents.forget(DEV, 1, "moved"), { id: 1, done: true, text: "forgot #1" });
-});
-
-test("test_a_human_forget_confirms_the_replacement_and_an_agents_does_not", () => {
-  const tmp = tmpDir();
-  const confirmed = (fact: number): unknown =>
-    query(tmp, "SELECT confirmed FROM fact WHERE id = ?", fact)[0][0];
-  const g = graph(tmp);
-  g.agents.remember(DEV, {
-    text: "LIMIT is 10",
-    kind: "project",
-    about: ["src/api.py:1"],
-    source: "read",
-  }); // #1
-  g.agents.remember(DEV, {
-    text: "LIMIT is 20",
-    kind: "project",
-    about: ["src/api.py:1"],
-    source: "inferred",
-  }); // #2, not confirmed
-  g.agents.forget(DEV, 1, "moved", 2); // an agent retires #1 for #2
-  assert.equal(confirmed(2), 0);
-  g.agents.remember(DEV, {
-    text: "LIMIT is 30",
-    kind: "project",
-    about: ["src/api.py:1"],
-    source: "inferred",
-  }); // #3
-  g.agents.remember(DEV, {
-    text: "LIMIT is 40",
-    kind: "project",
-    about: ["src/api.py:1"],
-    source: "inferred",
-  }); // #4
-  const asker = new Who("software-engineer", { feature: A, task: "t1", gated: true });
-  g.agents.forget(asker, 3, "moved", 4);
-  g.harness.settle(A, "t1", { approved: true, human: true }); // the human approves: #3 retires, #4 is confirmed
-  assert.equal(confirmed(4), 1);
-});
-
-test("test_the_remember_tool_tells_the_chat_what_was_kept_and_not_what_failed", async () => {
-  const g = graph(tmpDir());
-  const told: string[] = [];
-  const who = new Who("developer", { chat: "web:1" });
-  const say = async (line: string): Promise<void> => void told.push(line);
-  const tools = new Map(memoryTools(g.agents, who, true, say).map((t) => [t.name, t]));
-  const remember = tools.get("remember");
-  const forget = tools.get("forget");
-  const bad = await remember?.handler({ text: "x", kind: "user", about: ["a"], source: "read" });
-  assert.ok(bad?.startsWith("error: kind"));
-  assert.deepEqual(told, []);
-  await remember?.handler({
-    text: "uses a queue",
-    kind: "project",
-    about: ["pdf"],
-    source: "inferred",
-  });
-  assert.equal(await forget?.handler({ id: 7, why: "no" }), "error: no fact #7");
-  assert.equal(
-    await forget?.handler({ id: "x", why: "no" }),
-    "error: invalid literal for int() with base 10: 'x'",
-  );
-  assert.deepEqual(told, ["remembered #1: uses a queue"]);
+  // a human forget confirms the replacement and an agents does not
+  {
+    const tmp = tmpDir();
+    const confirmed = (fact: number): unknown =>
+      query(tmp, "SELECT confirmed FROM fact WHERE id = ?", fact)[0][0];
+    const g = graph(tmp);
+    g.agents.remember(DEV, {
+      text: "LIMIT is 10",
+      kind: "project",
+      about: ["src/api.py:1"],
+      source: "read",
+    }); // #1
+    g.agents.remember(DEV, {
+      text: "LIMIT is 20",
+      kind: "project",
+      about: ["src/api.py:1"],
+      source: "inferred",
+    }); // #2, not confirmed
+    g.agents.forget(DEV, 1, "moved", 2); // an agent retires #1 for #2
+    assert.equal(confirmed(2), 0);
+    g.agents.remember(DEV, {
+      text: "LIMIT is 30",
+      kind: "project",
+      about: ["src/api.py:1"],
+      source: "inferred",
+    }); // #3
+    g.agents.remember(DEV, {
+      text: "LIMIT is 40",
+      kind: "project",
+      about: ["src/api.py:1"],
+      source: "inferred",
+    }); // #4
+    const asker = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+    g.agents.forget(asker, 3, "moved", 4);
+    g.harness.settle(A, "t1", { approved: true, human: true }); // the human approves: #3 retires, #4 is confirmed
+    assert.equal(confirmed(4), 1);
+  }
+  // the remember tool tells the chat what was kept and not what failed
+  {
+    const g = graph(tmpDir());
+    const told: string[] = [];
+    const who = new Who("developer", { chat: "web:1" });
+    const say = async (line: string): Promise<void> => void told.push(line);
+    const tools = new Map(memoryTools(g.agents, who, true, say).map((t) => [t.name, t]));
+    const remember = tools.get("remember");
+    const forget = tools.get("forget");
+    const bad = await remember?.handler({ text: "x", kind: "user", about: ["a"], source: "read" });
+    assert.ok(bad?.startsWith("error: kind"));
+    assert.deepEqual(told, []);
+    await remember?.handler({
+      text: "uses a queue",
+      kind: "project",
+      about: ["pdf"],
+      source: "inferred",
+    });
+    assert.equal(await forget?.handler({ id: 7, why: "no" }), "error: no fact #7");
+    assert.equal(
+      await forget?.handler({ id: "x", why: "no" }),
+      "error: invalid literal for int() with base 10: 'x'",
+    );
+    assert.deepEqual(told, ["remembered #1: uses a queue"]);
+  }
 });
 
 /** The tools of `who` by name. */
@@ -340,7 +341,8 @@ const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
   ],
 ];
 
-test("test_a_tool_called_with_bad_arguments_answers_the_exact_error_text", async () => {
+test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_errors", async () => {
+  // a tool called with bad arguments answers the exact error text
   const tmp = tmpDir();
   const g = graph(tmp);
   g.agents.remember(DEV, {
@@ -360,92 +362,96 @@ test("test_a_tool_called_with_bad_arguments_answers_the_exact_error_text", async
   assert.deepEqual(rows(db, "SELECT id, state FROM fact"), [[1, "kept"]]);
   assert.deepEqual(rows(db, "SELECT id FROM entity WHERE kind = 'topic'"), []);
   db.close();
-});
-
-test("test_the_replaces_of_a_tool_is_read_as_python_reads_numbers", async () => {
-  const g = graph(tmpDir());
-  const tools = toolsOf(g, DEV);
-  const remember = (replaces: unknown) =>
-    tools.get("remember")?.handler({
-      text: `LIMIT ${String(replaces)}`,
+  // the replaces of a tool is read as python reads numbers
+  {
+    const g = graph(tmpDir());
+    const tools = toolsOf(g, DEV);
+    const remember = (replaces: unknown) =>
+      tools.get("remember")?.handler({
+        text: `LIMIT ${String(replaces)}`,
+        kind: "project",
+        about: ["src/api.py"],
+        source: "inferred",
+        replaces,
+      });
+    assert.equal(await remember([]), "remembered #1");
+    assert.equal(await remember(["1"]), "remembered #2"); // a numeric string
+    assert.equal(await remember([" 2 "]), "remembered #3"); // blanks around it are fine
+    assert.equal(await remember([3.9]), "remembered #4"); // a float is cut, as int() does
+    assert.equal(await remember([true]), "error: #1 is already retired"); // int(True) is 1, the fact retired above
+  }
+  // the recall tool reads its arguments and answers as recall does
+  {
+    const g = graph(tmpDir());
+    g.agents.remember(DEV, {
+      text: "LIMIT is 10",
+      kind: "project",
+      about: ["src/api.py:1"],
+      source: "read",
+    });
+    g.agents.remember(DEV, {
+      text: "x is a topic",
+      kind: "project",
+      about: ["x"],
+      source: "inferred",
+    });
+    g.agents.forget(DEV, 2, "gone");
+    const recall = toolsOf(g, DEV).get("recall");
+    assert.ok(recall);
+    assert.equal(recall.read_only, true);
+    assert.equal(await recall.handler({}), "error: give about or query");
+    assert.equal(await recall.handler({ query: "limit" }), g.agents.recall(DEV, "limit"));
+    assert.equal(
+      await recall.handler({ about: ["src/api.py"], retired: true }),
+      g.agents.recall(DEV, "", ["src/api.py"], { retired: true }),
+    );
+    // a string is walked letter by letter, as Python walks it: "xy" names x and y
+    assert.equal(await recall.handler({ about: "xy" }), NOTHING);
+    assert.equal(
+      await recall.handler({ about: "xy", retired: true }),
+      g.agents.recall(DEV, "", ["x"], { retired: true }),
+    );
+    await assert.rejects(
+      recall.handler({ about: 5 }),
+      new TypeError("'int' object is not iterable"),
+    );
+    await assert.rejects(
+      recall.handler({ about: {} }),
+      new TypeError("'dict' object is not iterable"),
+    );
+    await assert.rejects(
+      recall.handler({ about: true }),
+      new TypeError("'bool' object is not iterable"),
+    );
+    await assert.rejects(
+      recall.handler({ about: 1.5 }),
+      new TypeError("'float' object is not iterable"),
+    );
+  }
+  // a forget tool with a replacement closes the fact and keeps the history
+  {
+    const g = graph(tmpDir());
+    g.agents.remember(DEV, {
+      text: "LIMIT is 10",
+      kind: "project",
+      about: ["src/api.py"],
+      source: "read",
+    });
+    g.agents.remember(DEV, {
+      text: "LIMIT is 20",
       kind: "project",
       about: ["src/api.py"],
       source: "inferred",
-      replaces,
     });
-  assert.equal(await remember([]), "remembered #1");
-  assert.equal(await remember(["1"]), "remembered #2"); // a numeric string
-  assert.equal(await remember([" 2 "]), "remembered #3"); // blanks around it are fine
-  assert.equal(await remember([3.9]), "remembered #4"); // a float is cut, as int() does
-  assert.equal(await remember([true]), "error: #1 is already retired"); // int(True) is 1, the fact retired above
-});
-
-test("test_the_recall_tool_reads_its_arguments_and_answers_as_recall_does", async () => {
-  const g = graph(tmpDir());
-  g.agents.remember(DEV, {
-    text: "LIMIT is 10",
-    kind: "project",
-    about: ["src/api.py:1"],
-    source: "read",
-  });
-  g.agents.remember(DEV, {
-    text: "x is a topic",
-    kind: "project",
-    about: ["x"],
-    source: "inferred",
-  });
-  g.agents.forget(DEV, 2, "gone");
-  const recall = toolsOf(g, DEV).get("recall");
-  assert.ok(recall);
-  assert.equal(recall.read_only, true);
-  assert.equal(await recall.handler({}), "error: give about or query");
-  assert.equal(await recall.handler({ query: "limit" }), g.agents.recall(DEV, "limit"));
-  assert.equal(
-    await recall.handler({ about: ["src/api.py"], retired: true }),
-    g.agents.recall(DEV, "", ["src/api.py"], { retired: true }),
-  );
-  // a string is walked letter by letter, as Python walks it: "xy" names x and y
-  assert.equal(await recall.handler({ about: "xy" }), NOTHING);
-  assert.equal(
-    await recall.handler({ about: "xy", retired: true }),
-    g.agents.recall(DEV, "", ["x"], { retired: true }),
-  );
-  await assert.rejects(recall.handler({ about: 5 }), new TypeError("'int' object is not iterable"));
-  await assert.rejects(
-    recall.handler({ about: {} }),
-    new TypeError("'dict' object is not iterable"),
-  );
-  await assert.rejects(
-    recall.handler({ about: true }),
-    new TypeError("'bool' object is not iterable"),
-  );
-  await assert.rejects(
-    recall.handler({ about: 1.5 }),
-    new TypeError("'float' object is not iterable"),
-  );
-});
-
-test("test_a_forget_tool_with_a_replacement_closes_the_fact_and_keeps_the_history", async () => {
-  const g = graph(tmpDir());
-  g.agents.remember(DEV, {
-    text: "LIMIT is 10",
-    kind: "project",
-    about: ["src/api.py"],
-    source: "read",
-  });
-  g.agents.remember(DEV, {
-    text: "LIMIT is 20",
-    kind: "project",
-    about: ["src/api.py"],
-    source: "inferred",
-  });
-  const forget = toolsOf(g, DEV).get("forget");
-  assert.equal(await forget?.handler({ id: "1", why: "moved", replaced_by: "2" }), "forgot #1");
-  assert.ok(g.human.show("#1").includes("retired"));
-  assert.ok(g.human.show("#1").includes(", replaced by #2"));
+    const forget = toolsOf(g, DEV).get("forget");
+    assert.equal(await forget?.handler({ id: "1", why: "moved", replaced_by: "2" }), "forgot #1");
+    assert.ok(g.human.show("#1").includes("retired"));
+    assert.ok(g.human.show("#1").includes(", replaced by #2"));
+  }
 });
 
 test("test_the_tools_say_what_they_always_said", () => {
+  // the tools say what they always said
   const g = graph(tmpDir());
   // what the model is told: not the handler, nor the file a call writes or the shell command it
   // runs (none of these do), nor that a call keeps something (the two that write do)

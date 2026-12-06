@@ -30,15 +30,9 @@ import {
   CREW as WEB_CREW,
 } from "../../web/src/types.ts";
 
-test("test_an_admin_loses_no_tab_the_status_body_decides", () => {
+test("test_the_tabs_a_user_may_not_see_follow_from_admin_and_routines", () => {
   assert.deepEqual(hiddenTabs(true, true), []);
-});
-
-test("test_a_non_admin_has_no_account_or_models_tab", () => {
   assert.deepEqual(hiddenTabs(false, true), ["account", "models"]);
-});
-
-test("test_a_server_without_routines_hides_the_routines_tab", () => {
   assert.deepEqual(hiddenTabs(true, false), ["routines"]);
   assert.deepEqual(hiddenTabs(false, false), ["account", "models", "routines"]);
 });
@@ -80,34 +74,78 @@ const GOLD = [35, 56]; // the human's colour (the tech-lead keeps it, until the 
 const VIOLET = [250, 310];
 const within = (h: number, [from, to]: number[]) => h >= from && h < to;
 
-test("test_no_agent_role_but_the_tech_lead_wears_gold_and_none_wears_violet", () => {
-  for (const [role, color] of Object.entries(ROLE_COLOR)) {
-    const h = hue(color);
-    assert.equal(within(h, VIOLET), false, `${role} is violet`);
-    assert.equal(within(h, GOLD), role === "tech-lead", `${role} hue ${h}`);
+test("test_no_agent_role_or_custom_agent_wears_gold_violet_or_a_status_hue", () => {
+  // no agent role but the tech lead wears gold and none wears violet
+  {
+    for (const [role, color] of Object.entries(ROLE_COLOR)) {
+      const h = hue(color);
+      assert.equal(within(h, VIOLET), false, `${role} is violet`);
+      assert.equal(within(h, GOLD), role === "tech-lead", `${role} hue ${h}`);
+    }
+    // and the roles tell apart: no two within 20 degrees
+    const hues = Object.entries(ROLE_COLOR)
+      .map(([role, c]) => [role, hue(c)] as const)
+      .sort((a, b) => a[1] - b[1]);
+    for (let i = 1; i < hues.length; i++)
+      assert.ok(hues[i][1] - hues[i - 1][1] >= 20, `${hues[i - 1][0]} and ${hues[i][0]}`);
   }
-  // and the roles tell apart: no two within 20 degrees
-  const hues = Object.entries(ROLE_COLOR)
-    .map(([role, c]) => [role, hue(c)] as const)
-    .sort((a, b) => a[1] - b[1]);
-  for (let i = 1; i < hues.length; i++)
-    assert.ok(hues[i][1] - hues[i - 1][1] >= 20, `${hues[i - 1][0]} and ${hues[i][0]}`);
+  // a custom agent never gets a gold violet or status hue
+  {
+    // gold and violet, and the bands of the status marks: red `[-]`, green `[+]`
+    const BANDS = [GOLD, VIOLET, [0, 20], [90, 160], [340, 360]];
+    for (let i = 0; i < 3000; i++) {
+      const h = hue(colorFor(`agent-${i}`));
+      assert.equal(
+        BANDS.some((b) => within(h, b)),
+        false,
+        `agent-${i} hue ${h}`,
+      );
+    }
+  }
 });
 
-test("test_a_custom_agent_never_gets_a_gold_violet_or_status_hue", () => {
-  // gold and violet, and the bands of the status marks: red `[-]`, green `[+]`
-  const BANDS = [GOLD, VIOLET, [0, 20], [90, 160], [340, 360]];
-  for (let i = 0; i < 3000; i++) {
-    const h = hue(colorFor(`agent-${i}`));
-    assert.equal(
-      BANDS.some((b) => within(h, b)),
-      false,
-      `agent-${i} hue ${h}`,
-    );
-  }
-});
-
-test("test_steer_is_a_command_that_is_sent_and_never_opens_the_scorecard_while_retro_does", () => {
+test("test_the_bare_slash_commands_open_their_ui_and_a_steer_never_does", () => {
   assert.equal(Object.hasOwn(OPENS, "/steer"), false); // `/steer <text>` steers the running turn
   assert.equal(OPENS["/retro"], "scorecard");
+  assert.deepEqual(
+    [
+      "/status",
+      "/login",
+      "/settings",
+      "/telegram",
+      "/discord",
+      "/inbox",
+      "/routine",
+      "/stats",
+      "/retro",
+      "/search",
+      "/memory",
+    ].map((c) => OPENS[c]),
+    [
+      "account",
+      "account",
+      "models",
+      "connections",
+      "connections",
+      "connections",
+      "routines",
+      "scorecard",
+      "scorecard",
+      "search",
+      "memory",
+    ],
+  );
+  for (const c of [
+    "/logout",
+    "/clear",
+    "/new",
+    "/compact",
+    "/learn",
+    "/flow",
+    "/approve",
+    "/reject",
+    "/delete",
+    "/agents",
+  ])
+    assert.equal(Object.hasOwn(OPENS, c), false);
 });

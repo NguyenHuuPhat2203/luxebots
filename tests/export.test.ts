@@ -87,7 +87,8 @@ function counted(md: string): Record<string, number> {
   );
 }
 
-test("test_a_markdown_export_has_its_header_the_lines_in_order_and_nothing_secret", () => {
+test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secret", () => {
+  // a markdown export has its header the lines in order and nothing secret
   const { name, type, body } = redacted();
   assert.equal(name, "luxebots-Mail-email-1-call-phone-1-2026-12-05.md");
   assert.match(type, /^text\/markdown/);
@@ -134,17 +135,54 @@ test("test_a_markdown_export_has_its_header_the_lines_in_order_and_nothing_secre
   for (const secret of ["jane", "JANE", "hunter2", "phat", "+84", "k9k9", "bob@"]) {
     assert.ok(!body.includes(secret), `${secret} is not in the file`);
   }
+  // the same value is the same placeholder in every line of the export
+  {
+    const { body } = redacted();
+    // the title, the first message, an output and the last message: one address, written three ways
+    assert.equal(body.match(/\[email-1\]/g)?.length, 4);
+    assert.equal(body.match(/\[email-2\]/g)?.length, 1); // bob's, in a note
+    assert.equal(body.match(/\[phone-1\]/g)?.length, 2);
+  }
+  // a raw export keeps everything and says so
+  {
+    const { name, body } = exportLog(LOG, {
+      format: "md",
+      channel: CHAT,
+      repo: REPO,
+      now: NOW,
+      redactor: null,
+    });
+    assert.ok(body.includes("jane@corp.io"));
+    assert.ok(body.includes("password=hunter2"));
+    assert.ok(body.includes("- Redacted: off"));
+    assert.ok(body.includes("is not redacted"));
+    assert.ok(body.includes(String.raw`C:\Users\phat\proj`));
+    assert.equal(name, "luxebots-Mail-jane-corp-io-call-84-912-345-678-2026-12-05.md");
+  }
+  // the file name comes from the redacted title and falls back to the channel
+  const only = (text: string, channel = CHAT) =>
+    exportLog([{ type: "human", channel, text }], {
+      format: "md",
+      channel,
+      repo: "r",
+      now: NOW,
+      redactor: new Redactor(),
+    }).name;
+  assert.equal(only("Chào bạn, đây là Đức"), "luxebots-Chao-ban-day-la-Duc-2026-12-05.md");
+  assert.equal(only("a".repeat(100)).length, "luxebots-".length + 40 + "-2026-12-05.md".length);
+  assert.equal(only("???"), "luxebots-chat-2026-12-05.md");
+  const none = exportLog([{ type: "notify", channel: "ab12cd34", text: "x" }], {
+    format: "html",
+    channel: "ab12cd34",
+    repo: "r",
+    now: NOW,
+    redactor: null,
+  });
+  assert.equal(none.name, "luxebots-ab12cd34-2026-12-05.html");
 });
 
-test("test_the_same_value_is_the_same_placeholder_in_every_line_of_the_export", () => {
-  const { body } = redacted();
-  // the title, the first message, an output and the last message: one address, written three ways
-  assert.equal(body.match(/\[email-1\]/g)?.length, 4);
-  assert.equal(body.match(/\[email-2\]/g)?.length, 1); // bob's, in a note
-  assert.equal(body.match(/\[phone-1\]/g)?.length, 2);
-});
-
-test("test_an_html_export_is_one_page_with_no_script_no_address_to_load_and_every_string_escaped", () => {
+test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () => {
+  // an html export is one page with no script no address to load and every string escaped
   const { name, type, body } = exportLog(LOG, {
     format: "html",
     channel: CHAT,
@@ -183,65 +221,123 @@ test("test_an_html_export_is_one_page_with_no_script_no_address_to_load_and_ever
   for (const secret of ["jane", "hunter2", "phat", "+84"]) {
     assert.ok(!body.includes(secret), `${secret} is not in the page`);
   }
-});
-
-test("test_a_raw_export_keeps_everything_and_says_so", () => {
-  const { name, body } = exportLog(LOG, {
-    format: "md",
-    channel: CHAT,
-    repo: REPO,
-    now: NOW,
-    redactor: null,
-  });
-  assert.ok(body.includes("jane@corp.io"));
-  assert.ok(body.includes("password=hunter2"));
-  assert.ok(body.includes("- Redacted: off"));
-  assert.ok(body.includes("is not redacted"));
-  assert.ok(body.includes(String.raw`C:\Users\phat\proj`));
-  assert.equal(name, "luxebots-Mail-jane-corp-io-call-84-912-345-678-2026-12-05.md");
-});
-
-test("test_the_file_name_comes_from_the_redacted_title_and_falls_back_to_the_channel", () => {
-  const only = (text: string, channel = CHAT) =>
-    exportLog([{ type: "human", channel, text }], {
-      format: "md",
-      channel,
+  // an unclosed fence in a reply does not swallow the page and a role cannot inject
+  {
+    const msgs: ChannelMsg[] = [
+      trace("text", "start\n```\nnever closed </pre><b>x</b>", {
+        role: "<img src=x onerror=alert(1)>",
+      }),
+      trace("tool_use", "</code><script>x()</script>", { tool: "<b>Tool</b>" }),
+    ];
+    const { body } = exportLog(msgs, {
+      format: "html",
+      channel: CHAT,
       repo: "r",
       now: NOW,
-      redactor: new Redactor(),
-    }).name;
-  assert.equal(only("Chào bạn, đây là Đức"), "luxebots-Chao-ban-day-la-Duc-2026-12-05.md");
-  assert.equal(only("a".repeat(100)).length, "luxebots-".length + 40 + "-2026-12-05.md".length);
-  assert.equal(only("???"), "luxebots-chat-2026-12-05.md");
-  const none = exportLog([{ type: "notify", channel: "ab12cd34", text: "x" }], {
-    format: "html",
-    channel: "ab12cd34",
-    repo: "r",
-    now: NOW,
-    redactor: null,
-  });
-  assert.equal(none.name, "luxebots-ab12cd34-2026-12-05.html");
-});
-
-test("test_an_unclosed_fence_in_a_reply_does_not_swallow_the_page_and_a_role_cannot_inject", () => {
-  const msgs: ChannelMsg[] = [
-    trace("text", "start\n```\nnever closed </pre><b>x</b>", {
-      role: "<img src=x onerror=alert(1)>",
-    }),
-    trace("tool_use", "</code><script>x()</script>", { tool: "<b>Tool</b>" }),
-  ];
-  const { body } = exportLog(msgs, {
-    format: "html",
-    channel: CHAT,
-    repo: "r",
-    now: NOW,
-    redactor: null,
-  });
-  assert.ok(!/<script|<img/i.test(body));
-  assert.ok(!body.includes("<b>Tool</b>") && body.includes("&lt;b&gt;Tool&lt;/b&gt;"));
-  assert.ok(body.includes("&lt;img src=x onerror=alert(1)&gt;"));
-  assert.ok(body.includes("<pre>never closed &lt;/pre&gt;&lt;b&gt;x&lt;/b&gt;</pre>"));
-  assert.equal(body.match(/<pre/g)?.length, body.match(/<\/pre>/g)?.length);
+      redactor: null,
+    });
+    assert.ok(!/<script|<img/i.test(body));
+    assert.ok(!body.includes("<b>Tool</b>") && body.includes("&lt;b&gt;Tool&lt;/b&gt;"));
+    assert.ok(body.includes("&lt;img src=x onerror=alert(1)&gt;"));
+    assert.ok(body.includes("<pre>never closed &lt;/pre&gt;&lt;b&gt;x&lt;/b&gt;</pre>"));
+    assert.equal(body.match(/<pre/g)?.length, body.match(/<\/pre>/g)?.length);
+  }
+  // backticks in a tool summary and an output cannot break the markdown
+  {
+    const msgs: ChannelMsg[] = [
+      trace("tool_use", "echo `date`", { tool: "Bash", call: "c" }),
+      trace("tool_result", "a\n`````\nb", { call: "c" }),
+    ];
+    const { body } = exportLog(msgs, {
+      format: "md",
+      channel: CHAT,
+      repo: "r",
+      now: NOW,
+      redactor: null,
+    });
+    assert.ok(body.includes("**Bash** `` echo `date` ``"));
+    assert.ok(body.includes("``````text\na\n`````\nb\n``````"), "six ticks around five");
+  }
+  // the kinds a log rarely holds: a result with no call, a failed one, a slip with its gate, a note
+  // with a time, a seat and images, a rate limit (left out) and a subagent's reply
+  {
+    const at = Math.floor(NOW.getTime() / 1000);
+    const msgs: ChannelMsg[] = [
+      trace("rate_limit", "slow down"),
+      {
+        type: "ask",
+        kind: "change",
+        key: "k",
+        channel: CHAT,
+        gate: null,
+        text: "ok?",
+        task_id: null,
+      },
+      {
+        type: "decision",
+        kind: "change",
+        key: "k",
+        channel: CHAT,
+        gate: null,
+        task_id: null,
+        approved: false,
+      },
+      {
+        type: "decision",
+        kind: "change",
+        key: "k",
+        channel: CHAT,
+        gate: null,
+        task_id: null,
+        approved: true,
+        withdrawn: true,
+      },
+      {
+        type: "decision",
+        kind: "change",
+        key: "k",
+        channel: CHAT,
+        gate: null,
+        task_id: null,
+        approved: true,
+      },
+      { type: "notify", channel: CHAT, text: "timed", at },
+      { type: "human", channel: CHAT, text: "look", seat: "guest", images: 2, at },
+      trace("tool_result", "orphan out", { tool: "Read" }),
+      trace("tool_result", "", { call: "gone", input: { is_error: true } }),
+      trace("text", "   "),
+      trace("text", "sub reply", { parent: "p1" }),
+    ];
+    const opts = { channel: CHAT, repo: "/r", now: NOW, redactor: null };
+    const md = exportLog(msgs, { ...opts, format: "md" }).body;
+    for (const want of [
+      "# look\n",
+      "### Slip (change)\n\nok?",
+      "**Answer:** change slip rejected",
+      "**Answer:** change slip approved",
+      "**Answer:** change slip withdrawn",
+      "> 2026-12-05 10:30 timed",
+      "### You (2026-12-05 10:30, guest, 2 image(s))\n\nlook",
+      "**Read** ``\n\n```text\norphan out\n```",
+      "**tool** ``\n\n_no output_",
+      "### developer (subagent)\n\nsub reply",
+    ]) {
+      assert.ok(md.includes(want), want);
+    }
+    assert.ok(!md.includes("slow down"), "a rate limit is not part of the chat");
+    assert.equal(md.match(/### developer/g)?.length, 1, "a blank reply is not a block");
+    const page = exportLog(msgs, { ...opts, format: "html" }).body;
+    for (const want of [
+      '<section class="slip"><h3>Slip <small>change</small></h3>',
+      '<p class="note"><small>2026-12-05 10:30</small> timed</p>',
+      "<small>2026-12-05 10:30, guest, 2 image(s)</small>",
+      '<p class="tool"><b>Read</b> <code></code></p><details><summary>output (1 lines)</summary>',
+      '<details class="error"><summary>error output (0 lines)</summary>',
+      '<section class="reply"><h3>developer <small>subagent</small></h3>',
+    ]) {
+      assert.ok(page.includes(want), want);
+    }
+  }
 });
 
 // ---- the route and the command -----------------------------------------------------------
@@ -265,7 +361,8 @@ async function served(lines: string[]) {
 const get = (url: string, route: string, headers: Record<string, string> = {}) =>
   fetch(`${url}/api/export?${route}`, { headers });
 
-test("test_the_export_route_downloads_the_chat_redacted_with_the_stores_secrets_and_the_account_taken_out", async () => {
+test("test_the_export_route_downloads_the_chat_redacted_and_refuses_what_it_cannot_serve", async () => {
+  // the export route downloads the chat redacted with the stores secrets and the account taken out
   const s = await served([
     "hi zed quill, jane@corp.io",
     `token ${TOKEN}`,
@@ -290,24 +387,25 @@ test("test_the_export_route_downloads_the_chat_redacted_with_the_stores_secrets_
   } finally {
     await s.server.close();
   }
-});
-
-test("test_the_export_route_refuses_what_it_cannot_serve_and_raw_keeps_the_owners_data", async () => {
-  const s = await served([`mail jane@corp.io`]);
-  try {
-    const ask = (q: string) => get(s.server.url, q);
-    assert.equal((await ask(`channel=${encodeURIComponent(CHAT)}&format=pdf`)).status, 400);
-    assert.equal((await ask(`channel=${encodeURIComponent(CHAT)}&raw=yes`)).status, 400);
-    assert.equal((await ask(`channel=web%3Aunknown`)).status, 404);
-    const raw = await ask(`channel=${encodeURIComponent(CHAT)}&raw=1`);
-    assert.equal(raw.status, 200);
-    assert.ok((await raw.text()).includes("jane@corp.io"));
-  } finally {
-    await s.server.close();
+  // the export route refuses what it cannot serve and raw keeps the owners data
+  {
+    const s = await served([`mail jane@corp.io`]);
+    try {
+      const ask = (q: string) => get(s.server.url, q);
+      assert.equal((await ask(`channel=${encodeURIComponent(CHAT)}&format=pdf`)).status, 400);
+      assert.equal((await ask(`channel=${encodeURIComponent(CHAT)}&raw=yes`)).status, 400);
+      assert.equal((await ask(`channel=web%3Aunknown`)).status, 404);
+      const raw = await ask(`channel=${encodeURIComponent(CHAT)}&raw=1`);
+      assert.equal(raw.status, 200);
+      assert.ok((await raw.text()).includes("jane@corp.io"));
+    } finally {
+      await s.server.close();
+    }
   }
 });
 
-test("test_on_a_company_server_raw_is_the_admins_and_each_user_exports_only_their_own_chats", async () => {
+test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async () => {
+  // on a company server raw is the admins and each user exports only their own chats
   const users = new Users(path.join(tmpDir(), "users.json"));
   const alice = users.add("alice", true);
   const bob = users.add("bob");
@@ -335,9 +433,7 @@ test("test_on_a_company_server_raw_is_the_admins_and_each_user_exports_only_thei
   } finally {
     await server.close();
   }
-});
-
-test("test_the_export_command_answers_with_a_link_and_keeps_raw_for_the_admin_and_the_web", async () => {
+  // the export command answers with a link and keeps raw for the admin and the web
   const s = await served([]);
   try {
     const said: string[] = [];
@@ -369,20 +465,4 @@ test("test_the_export_command_answers_with_a_link_and_keeps_raw_for_the_admin_an
   } finally {
     await s.server.close();
   }
-});
-
-test("test_backticks_in_a_tool_summary_and_an_output_cannot_break_the_markdown", () => {
-  const msgs: ChannelMsg[] = [
-    trace("tool_use", "echo `date`", { tool: "Bash", call: "c" }),
-    trace("tool_result", "a\n`````\nb", { call: "c" }),
-  ];
-  const { body } = exportLog(msgs, {
-    format: "md",
-    channel: CHAT,
-    repo: "r",
-    now: NOW,
-    redactor: null,
-  });
-  assert.ok(body.includes("**Bash** `` echo `date` ``"));
-  assert.ok(body.includes("``````text\na\n`````\nb\n``````"), "six ticks around five");
 });

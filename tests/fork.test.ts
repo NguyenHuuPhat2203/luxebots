@@ -101,311 +101,342 @@ const rowOf = (p: Project, chat: string, n: number): number => {
 };
 const said = (p: Project, chat: string) => humans(p, chat).map((m) => m.type === "human" && m.text);
 
-test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_message", async () => {
-  const { project: p, brain } = setup();
-  for (const text of ["first", "second", "third"]) await type(p, CHAT, text);
-  assert.deepEqual(
-    brain.dev.map((r) => r.session_id),
-    [null, "s-dev", "s-dev"],
-  );
-  const before = p.log.load(CHAT);
+test("test_a_message_that_has_no_kept_point_or_ran_on_another_provider_or_is_a_guests_cannot_be_forked", async () => {
+  {
+    // a message with no kept point cannot be forked
+    const { project: p, brain } = setup();
+    p.channels.human(CHAT, "old"); // a line of a build before points were kept: no client id, no flag
+    await type(p, CHAT, "first");
+    brain.hold = Promise.withResolvers<void>().promise; // settles never: only a stop ends the run
+    const running = steer(p, CHAT, "second");
+    await until(() => brain.dev.length === 2);
+    const told = steer(p, CHAT, "told meanwhile");
+    assert.equal(told.told, true); // read inside the turn that was running: it begins nothing
+    p.lobby.stop(CHAT);
+    await (running.told ? undefined : running.turn.promise.catch(() => undefined));
+    brain.hold = null;
+    const refused = (row: number) => assert.rejects(fork(p, CHAT, row), ForkRefused);
+    await refused(rowOf(p, CHAT, 0)); // "old"
+    await refused(rowOf(p, CHAT, 3)); // "told meanwhile"
+    await refused(999); // no such row
+    const note = p.log.load(CHAT).find((m) => m.type === "notify");
+    await refused(note?.id ?? -1); // not a message of the human's
+    assert.ok((await fork(p, CHAT, rowOf(p, CHAT, 2))).channel); // "second" began a run, which a stop cut off
+  }
 
-  const forked = await fork(p, CHAT, rowOf(p, CHAT, 1)); // from "second"
-  assert.match(forked.channel, /^web:[0-9a-f]{8}$/);
-  assert.equal(forked.text, "second");
-  // the new chat's log: a first line that says it is a fork, then the lines before "second"
-  const log = p.log.load(forked.channel);
-  assert.equal(log[0]?.type, "fork");
-  assert.deepEqual(said(p, forked.channel), ["first"]);
-  const spoken = log.map((m) => ("text" in m ? m.text : ""));
-  assert.ok(spoken.includes("reply 1") && !spoken.includes("reply 2"));
-  assert.ok(log.every((m) => m.channel === forked.channel));
-  assert.deepEqual(p.log.load(CHAT), before); // the original is untouched
+  {
+    // a stopped turn leaves the next message unforkable until a turn finishes
+    const { project: p, brain } = setup();
+    await type(p, CHAT, "one");
+    brain.hold = Promise.withResolvers<void>().promise; // settles never: only a stop ends the run
+    const cut = steer(p, CHAT, "two");
+    await until(() => brain.dev.length === 2);
+    p.lobby.stop(CHAT);
+    if (!cut.told) await cut.turn.promise.catch(() => undefined);
+    brain.hold = null;
+    await type(p, CHAT, "three"); // where the stopped session stood is unknown
+    await type(p, CHAT, "four");
+    await assert.rejects(fork(p, CHAT, rowOf(p, CHAT, 2)), /cannot be forked/);
+    assert.ok((await fork(p, CHAT, rowOf(p, CHAT, 3))).channel);
+  }
 
-  // its developer's first run continues a copy of the session at the end of the first turn
-  await type(p, forked.channel, "second, edited");
-  const first = brain.dev.at(-1);
-  assert.equal(first?.session_id, "s-dev");
-  assert.deepEqual(first?.fork, { at: "t1" });
-  // and goes on in the copy's own session; the original goes on in its own
-  await type(p, forked.channel, "after it");
-  assert.equal(brain.dev.at(-1)?.session_id, `fork-${brain.dev.length - 1}`);
-  assert.equal(brain.dev.at(-1)?.fork, null);
-  await type(p, CHAT, "fourth");
-  assert.equal(brain.dev.at(-1)?.session_id, "s-dev");
-  assert.equal(brain.dev.at(-1)?.fork, null);
-});
+  {
+    // a chat whose developer ran on another provider cannot be forked
+    const { project: p, brain } = setup();
+    brain.session = "openai:thread-1";
+    brain.tails = false;
+    await type(p, CHAT, "first");
+    await type(p, CHAT, "second");
+    await assert.rejects(fork(p, CHAT, rowOf(p, CHAT, 1)), /another provider/);
+    assert.ok((await fork(p, CHAT, rowOf(p, CHAT, 0))).channel); // before any session: fresh, on any provider
+  }
 
-test("test_a_fork_at_the_first_message_has_an_empty_copy_and_a_fresh_session", async () => {
-  const { project: p, brain } = setup();
-  await type(p, CHAT, "first");
-  await type(p, CHAT, "second");
-  const forked = await fork(p, CHAT, rowOf(p, CHAT, 0));
-  assert.deepEqual(
-    p.log.load(forked.channel).map((m) => m.type),
-    ["fork"],
-  );
-  await type(p, forked.channel, "first, edited");
-  assert.equal(brain.dev.at(-1)?.session_id, null);
-  assert.equal(brain.dev.at(-1)?.fork, null);
-});
-
-test("test_a_fork_of_a_fork_keeps_one_mark_in_its_title_and_can_fork_a_copied_message_again", async () => {
-  const { project: p, brain } = setup();
-  for (const text of ["first", "second"]) await type(p, CHAT, text);
-  const one = await fork(p, CHAT, rowOf(p, CHAT, 1));
-  await type(p, one.channel, "two");
-  await type(p, one.channel, "three");
-  const two = await fork(p, one.channel, rowOf(p, one.channel, 1)); // "two", which this chat typed itself
-  const titles = new Map(p.log.chats([]).map((c) => [c.id, c.title]));
-  assert.equal(titles.get(one.channel), "fork: first");
-  assert.equal(titles.get(two.channel), "fork: first");
-  // "first" was copied into `one`: a fork at it from there is the same point as in the original
-  const again = await fork(p, one.channel, rowOf(p, one.channel, 0));
-  assert.deepEqual(
-    p.log.load(again.channel).map((m) => m.type),
-    ["fork"],
-  );
-  await type(p, two.channel, "two, edited");
-  assert.deepEqual(brain.dev.at(-1)?.fork, { at: "t1" }); // the point before "two" in `one`: the copy it began from
-});
-
-test("test_a_message_with_no_kept_point_cannot_be_forked", async () => {
-  const { project: p, brain } = setup();
-  p.channels.human(CHAT, "old"); // a line of a build before points were kept: no client id, no flag
-  await type(p, CHAT, "first");
-  brain.hold = Promise.withResolvers<void>().promise; // settles never: only a stop ends the run
-  const running = steer(p, CHAT, "second");
-  await until(() => brain.dev.length === 2);
-  const told = steer(p, CHAT, "told meanwhile");
-  assert.equal(told.told, true); // read inside the turn that was running: it begins nothing
-  p.lobby.stop(CHAT);
-  await (running.told ? undefined : running.turn.promise.catch(() => undefined));
-  brain.hold = null;
-  const refused = (row: number) => assert.rejects(fork(p, CHAT, row), ForkRefused);
-  await refused(rowOf(p, CHAT, 0)); // "old"
-  await refused(rowOf(p, CHAT, 3)); // "told meanwhile"
-  await refused(999); // no such row
-  const note = p.log.load(CHAT).find((m) => m.type === "notify");
-  await refused(note?.id ?? -1); // not a message of the human's
-  assert.ok((await fork(p, CHAT, rowOf(p, CHAT, 2))).channel); // "second" began a run, which a stop cut off
-});
-
-test("test_a_stopped_turn_leaves_the_next_message_unforkable_until_a_turn_finishes", async () => {
-  const { project: p, brain } = setup();
-  await type(p, CHAT, "one");
-  brain.hold = Promise.withResolvers<void>().promise; // settles never: only a stop ends the run
-  const cut = steer(p, CHAT, "two");
-  await until(() => brain.dev.length === 2);
-  p.lobby.stop(CHAT);
-  if (!cut.told) await cut.turn.promise.catch(() => undefined);
-  brain.hold = null;
-  await type(p, CHAT, "three"); // where the stopped session stood is unknown
-  await type(p, CHAT, "four");
-  await assert.rejects(fork(p, CHAT, rowOf(p, CHAT, 2)), /cannot be forked/);
-  assert.ok((await fork(p, CHAT, rowOf(p, CHAT, 3))).channel);
-});
-
-test("test_a_chat_whose_developer_ran_on_another_provider_cannot_be_forked", async () => {
-  const { project: p, brain } = setup();
-  brain.session = "openai:thread-1";
-  brain.tails = false;
-  await type(p, CHAT, "first");
-  await type(p, CHAT, "second");
-  await assert.rejects(fork(p, CHAT, rowOf(p, CHAT, 1)), /another provider/);
-  assert.ok((await fork(p, CHAT, rowOf(p, CHAT, 0))).channel); // before any session: fresh, on any provider
-});
-
-test("test_only_web_and_terminal_chats_and_never_a_guests_message_can_be_forked", async () => {
-  const { project: p } = setup();
-  await type(p, "telegram:7", "hello");
-  await assert.rejects(fork(p, "telegram:7", rowOf(p, "telegram:7", 0)), /web or terminal/);
-  await type(p, "tui:aaaaaaaa", "hello");
-  assert.ok(
-    (await fork(p, "tui:aaaaaaaa", rowOf(p, "tui:aaaaaaaa", 0))).channel.startsWith("tui:"),
-  );
-  await type(p, "web:bbbbbbbb", "hello", "guest");
-  await assert.rejects(fork(p, "web:bbbbbbbb", rowOf(p, "web:bbbbbbbb", 0)), /cannot be forked/);
-});
-
-test("test_a_fork_says_once_that_the_open_change_of_its_chat_stays_behind", async () => {
-  const { project: p, brain } = setup();
-  brain.writes = { "a.txt": "x\n" };
-  await type(p, CHAT, "write it");
-  brain.writes = {};
-  await type(p, CHAT, "and now?");
-  assert.ok(p.changes.files(CHAT).length > 0);
-  const forked = await fork(p, CHAT, rowOf(p, CHAT, 1));
-  const notes = p.log
-    .load(forked.channel)
-    .filter((m) => m.type === "notify")
-    .map((m) => m.type === "notify" && m.text);
-  assert.equal(notes.length, 1);
-  assert.match(String(notes[0]), /not the work tree/);
-  assert.equal(p.changes.files(forked.channel).length, 0); // the change is not taken over
-  const first = await fork(p, CHAT, rowOf(p, CHAT, 0)); // a fork before the change: it is still open in the original
-  assert.equal(p.log.load(first.channel).filter((m) => m.type === "notify").length, 1);
-});
-
-test("test_new_in_a_fork_drops_the_copy_it_had_not_started_from", async () => {
-  const { project: p, brain } = setup();
-  for (const text of ["first", "second"]) await type(p, CHAT, text);
-  const forked = await fork(p, CHAT, rowOf(p, CHAT, 1));
-  p.context.new(forked.channel);
-  await type(p, forked.channel, "fresh");
-  assert.equal(brain.dev.at(-1)?.session_id, null);
-  assert.equal(brain.dev.at(-1)?.fork, null);
-});
-
-test("test_clear_forgets_what_a_chat_could_be_forked_from", async () => {
-  const { project: p } = setup();
-  for (const text of ["first", "second"]) await type(p, CHAT, text);
-  const row = rowOf(p, CHAT, 1);
-  p.context.clear(CHAT);
-  await assert.rejects(fork(p, CHAT, row), ForkRefused);
-});
-
-test("test_the_fork_command_forks_from_the_nth_message_back_and_the_route_refuses_what_cannot", async () => {
-  const { project: p, brain } = setup();
-  const server = await startServer(personalApp(tmpDir(), brain).app);
-  try {
-    // the command, typed in the web chat
-    for (const text of ["first", "second", "third"]) await type(p, CHAT, text);
-    const out: string[] = [];
-    const run = (text: string) =>
-      p.commands.run(text, { ...WEB, chat: CHAT, say: async (t) => void out.push(t) });
-    await run("/fork 2");
-    await run("/fork 9");
-    await run("/fork zero");
-    assert.match(
-      out[0] ?? "",
-      /^forked into web:[0-9a-f]{8}: the conversation as it was before "second"/,
+  {
+    // only web and terminal chats and never a guests message can be forked
+    const { project: p } = setup();
+    await type(p, "telegram:7", "hello");
+    await assert.rejects(fork(p, "telegram:7", rowOf(p, "telegram:7", 0)), /web or terminal/);
+    await type(p, "tui:aaaaaaaa", "hello");
+    assert.ok(
+      (await fork(p, "tui:aaaaaaaa", rowOf(p, "tui:aaaaaaaa", 0))).channel.startsWith("tui:"),
     );
-    assert.match(out[1] ?? "", /no message 9 back/);
-    assert.match(out[2] ?? "", /^\/fork \[<n>\]/);
-    assert.equal(p.log.chats([]).filter((c) => c.title === "fork: first").length, 1);
-  } finally {
-    await server.close();
+    await type(p, "web:bbbbbbbb", "hello", "guest");
+    await assert.rejects(fork(p, "web:bbbbbbbb", rowOf(p, "web:bbbbbbbb", 0)), /cannot be forked/);
   }
 });
 
-test("test_the_fork_route_answers_the_new_channel_and_refuses_a_message_it_cannot_fork", async () => {
-  const dir = realpathSync.native(tmpDir());
-  const brain = new Dev();
-  const { app, project: p } = personalApp(dir, brain);
-  const server = await startServer(app);
-  try {
+test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_message", async () => {
+  {
+    // a fork continues a copy of the session as it stood before the picked message
+    const { project: p, brain } = setup();
+    for (const text of ["first", "second", "third"]) await type(p, CHAT, text);
+    assert.deepEqual(
+      brain.dev.map((r) => r.session_id),
+      [null, "s-dev", "s-dev"],
+    );
+    const before = p.log.load(CHAT);
+
+    const forked = await fork(p, CHAT, rowOf(p, CHAT, 1)); // from "second"
+    assert.match(forked.channel, /^web:[0-9a-f]{8}$/);
+    assert.equal(forked.text, "second");
+    // the new chat's log: a first line that says it is a fork, then the lines before "second"
+    const log = p.log.load(forked.channel);
+    assert.equal(log[0]?.type, "fork");
+    assert.deepEqual(said(p, forked.channel), ["first"]);
+    const spoken = log.map((m) => ("text" in m ? m.text : ""));
+    assert.ok(spoken.includes("reply 1") && !spoken.includes("reply 2"));
+    assert.ok(log.every((m) => m.channel === forked.channel));
+    assert.deepEqual(p.log.load(CHAT), before); // the original is untouched
+
+    // its developer's first run continues a copy of the session at the end of the first turn
+    await type(p, forked.channel, "second, edited");
+    const first = brain.dev.at(-1);
+    assert.equal(first?.session_id, "s-dev");
+    assert.deepEqual(first?.fork, { at: "t1" });
+    // and goes on in the copy's own session; the original goes on in its own
+    await type(p, forked.channel, "after it");
+    assert.equal(brain.dev.at(-1)?.session_id, `fork-${brain.dev.length - 1}`);
+    assert.equal(brain.dev.at(-1)?.fork, null);
+    await type(p, CHAT, "fourth");
+    assert.equal(brain.dev.at(-1)?.session_id, "s-dev");
+    assert.equal(brain.dev.at(-1)?.fork, null);
+  }
+
+  {
+    // a fork at the first message has an empty copy and a fresh session
+    const { project: p, brain } = setup();
+    await type(p, CHAT, "first");
+    await type(p, CHAT, "second");
+    const forked = await fork(p, CHAT, rowOf(p, CHAT, 0));
+    assert.deepEqual(
+      p.log.load(forked.channel).map((m) => m.type),
+      ["fork"],
+    );
+    await type(p, forked.channel, "first, edited");
+    assert.equal(brain.dev.at(-1)?.session_id, null);
+    assert.equal(brain.dev.at(-1)?.fork, null);
+  }
+
+  {
+    // a fork of a fork keeps one mark in its title and can fork a copied message again
+    const { project: p, brain } = setup();
     for (const text of ["first", "second"]) await type(p, CHAT, text);
-    const ask = (message: unknown) =>
-      fetch(`${server.url}/api/chats/fork`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ channel: CHAT, message }),
-      });
-    const ok = await ask(rowOf(p, CHAT, 1));
-    assert.equal(ok.status, 200);
-    const body = await json(ok);
-    assert.equal(body.text, "second");
-    assert.match(body.channel, /^web:[0-9a-f]{8}$/);
-    const noPoint = await ask(999);
-    assert.equal(noPoint.status, 409);
-    assert.match((await json(noPoint)).error, /not a message of yours/);
-    assert.equal((await ask("one")).status, 400);
-  } finally {
-    await server.close();
+    const one = await fork(p, CHAT, rowOf(p, CHAT, 1));
+    await type(p, one.channel, "two");
+    await type(p, one.channel, "three");
+    const two = await fork(p, one.channel, rowOf(p, one.channel, 1)); // "two", which this chat typed itself
+    const titles = new Map(p.log.chats([]).map((c) => [c.id, c.title]));
+    assert.equal(titles.get(one.channel), "fork: first");
+    assert.equal(titles.get(two.channel), "fork: first");
+    // "first" was copied into `one`: a fork at it from there is the same point as in the original
+    const again = await fork(p, one.channel, rowOf(p, one.channel, 0));
+    assert.deepEqual(
+      p.log.load(again.channel).map((m) => m.type),
+      ["fork"],
+    );
+    await type(p, two.channel, "two, edited");
+    assert.deepEqual(brain.dev.at(-1)?.fork, { at: "t1" }); // the point before "two" in `one`: the copy it began from
+  }
+
+  {
+    // a fork says once that the open change of its chat stays behind
+    const { project: p, brain } = setup();
+    brain.writes = { "a.txt": "x\n" };
+    await type(p, CHAT, "write it");
+    brain.writes = {};
+    await type(p, CHAT, "and now?");
+    assert.ok(p.changes.files(CHAT).length > 0);
+    const forked = await fork(p, CHAT, rowOf(p, CHAT, 1));
+    const notes = p.log
+      .load(forked.channel)
+      .filter((m) => m.type === "notify")
+      .map((m) => m.type === "notify" && m.text);
+    assert.equal(notes.length, 1);
+    assert.match(String(notes[0]), /not the work tree/);
+    assert.equal(p.changes.files(forked.channel).length, 0); // the change is not taken over
+    const first = await fork(p, CHAT, rowOf(p, CHAT, 0)); // a fork before the change: it is still open in the original
+    assert.equal(p.log.load(first.channel).filter((m) => m.type === "notify").length, 1);
+  }
+
+  {
+    // new in a fork drops the copy it had not started from
+    const { project: p, brain } = setup();
+    for (const text of ["first", "second"]) await type(p, CHAT, text);
+    const forked = await fork(p, CHAT, rowOf(p, CHAT, 1));
+    p.context.new(forked.channel);
+    await type(p, forked.channel, "fresh");
+    assert.equal(brain.dev.at(-1)?.session_id, null);
+    assert.equal(brain.dev.at(-1)?.fork, null);
+  }
+
+  {
+    // clear forgets what a chat could be forked from
+    const { project: p } = setup();
+    for (const text of ["first", "second"]) await type(p, CHAT, text);
+    const row = rowOf(p, CHAT, 1);
+    p.context.clear(CHAT);
+    await assert.rejects(fork(p, CHAT, row), ForkRefused);
+  }
+});
+
+test("test_the_fork_command_and_route_fork_from_a_message_and_refuse_what_cannot_be_forked", async () => {
+  {
+    // the fork command forks from the nth message back and the route refuses what cannot
+    const { project: p, brain } = setup();
+    const server = await startServer(personalApp(tmpDir(), brain).app);
+    try {
+      // the command, typed in the web chat
+      for (const text of ["first", "second", "third"]) await type(p, CHAT, text);
+      const out: string[] = [];
+      const run = (text: string) =>
+        p.commands.run(text, { ...WEB, chat: CHAT, say: async (t) => void out.push(t) });
+      await run("/fork 2");
+      await run("/fork 9");
+      await run("/fork zero");
+      assert.match(
+        out[0] ?? "",
+        /^forked into web:[0-9a-f]{8}: the conversation as it was before "second"/,
+      );
+      assert.match(out[1] ?? "", /no message 9 back/);
+      assert.match(out[2] ?? "", /^\/fork \[<n>\]/);
+      assert.equal(p.log.chats([]).filter((c) => c.title === "fork: first").length, 1);
+    } finally {
+      await server.close();
+    }
+  }
+
+  {
+    // the fork route answers the new channel and refuses a message it cannot fork
+    const dir = realpathSync.native(tmpDir());
+    const brain = new Dev();
+    const { app, project: p } = personalApp(dir, brain);
+    const server = await startServer(app);
+    try {
+      for (const text of ["first", "second"]) await type(p, CHAT, text);
+      const ask = (message: unknown) =>
+        fetch(`${server.url}/api/chats/fork`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ channel: CHAT, message }),
+        });
+      const ok = await ask(rowOf(p, CHAT, 1));
+      assert.equal(ok.status, 200);
+      const body = await json(ok);
+      assert.equal(body.text, "second");
+      assert.match(body.channel, /^web:[0-9a-f]{8}$/);
+      const noPoint = await ask(999);
+      assert.equal(noPoint.status, 409);
+      assert.match((await json(noPoint)).error, /not a message of yours/);
+      assert.equal((await ask("one")).status, 400);
+    } finally {
+      await server.close();
+    }
   }
 });
 
 // --- /btw ---------------------------------------------------------------------------------------
 
-test("test_a_side_question_does_not_wait_for_the_running_turn_and_leaves_the_session_alone", async () => {
-  const { project: p, brain, repo } = setup();
-  await type(p, CHAT, "one");
-  const held = Promise.withResolvers<void>();
-  brain.hold = held.promise;
-  const turn = steer(p, CHAT, "two");
-  await until(() => brain.dev.length === 2);
+test("test_the_btw_command_asks_on_the_side_and_without_a_question_says_how", async () => {
+  {
+    // btw without a question says how to use it and asks nothing
+    const { project: p, brain } = setup();
+    await p.commands.run("/btw", { ...WEB, chat: CHAT });
+    await p.background.waitIdle();
+    const note = p.log.load(CHAT).find((m) => m.type === "notify");
+    assert.ok(note?.type === "notify");
+    assert.match(note.text, /^\/btw <question>/);
+    assert.equal(brain.side.length, 0);
+  }
 
-  await p.lobby.aside(CHAT, "what does two do?").promise; // answered while the turn is still running
-  assert.ok(p.lobby.running(CHAT));
-  const [side] = brain.side;
-  assert.ok(side);
-  assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
-  assert.equal(side.session_id, "s-dev"); // a copy of the developer's session as it stands
-  assert.deepEqual(side.fork, { at: null });
-  assert.deepEqual([side.functions, side.subagents, side.after_edits], [[], [], []]);
-  assert.equal(side.before_write, null);
-  assert.equal(side.watch_shell, null);
-  assert.equal(side.can_use_tool, null);
-  assert.equal(side.steers, null);
-  assert.ok(side.max_calls <= 10 && side.max_budget_usd <= 0.25);
-  assert.equal(side.cwd, repo);
-
-  const aside = p.log.load(CHAT).find((m) => m.type === "notify" && m.aside);
-  assert.ok(aside?.type === "notify");
-  assert.match(aside.text, /^btw: what does two do\?\n\nside answer\n\n\(\$0\.010\)$/);
-
-  held.resolve();
-  if (!turn.told) await turn.turn.promise;
-  brain.hold = null;
-  await type(p, CHAT, "three");
-  // the developer's session is the one its own runs made; nothing it is sent mentions the question
-  assert.equal(brain.dev.at(-1)?.session_id, "s-dev");
-  assert.equal(brain.dev.at(-1)?.fork, null);
-  assert.ok(brain.dev.every((r) => !r.instruction.includes("what does two do")));
-  assert.ok(!p.log.said(CHAT).includes("what does two do"));
+  {
+    // the btw command asks on the side and answers as an aside
+    const { project: p, brain } = setup();
+    await type(p, CHAT, "one");
+    await p.commands.run("/btw is it done?", { ...WEB, chat: CHAT });
+    await p.background.waitIdle();
+    assert.equal(brain.side.length, 1);
+    assert.match(brain.side[0]?.instruction ?? "", /^is it done\?$/);
+    const asides = p.log.load(CHAT).filter((m) => m.type === "notify" && m.aside);
+    assert.equal(asides.length, 1);
+  }
 });
 
-test("test_a_side_question_with_no_session_reads_the_chats_recent_lines", async () => {
-  const { project: p, brain } = setup();
-  await type(p, CHAT, "one");
-  p.context.new(CHAT); // history stays, the session does not
-  await p.lobby.aside(CHAT, "what did I ask?").promise;
-  const [side] = brain.side;
-  assert.equal(side?.session_id, null);
-  assert.equal(side?.fork, null);
-  assert.match(side?.instruction ?? "", /Human: one\n\nDeveloper: reply 1[\s\S]*what did I ask\?$/);
-});
+test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and_never_waits_for_the_turn", async () => {
+  {
+    // a side question does not wait for the running turn and leaves the session alone
+    const { project: p, brain, repo } = setup();
+    await type(p, CHAT, "one");
+    const held = Promise.withResolvers<void>();
+    brain.hold = held.promise;
+    const turn = steer(p, CHAT, "two");
+    await until(() => brain.dev.length === 2);
 
-test("test_a_side_question_of_a_session_of_another_provider_reads_the_recent_lines_too", async () => {
-  const { project: p, brain } = setup();
-  brain.session = "openai:thread-1";
-  brain.tails = false;
-  await type(p, CHAT, "one");
-  await p.lobby.aside(CHAT, "q").promise;
-  assert.equal(brain.side[0]?.session_id, null);
-  assert.match(brain.side[0]?.instruction ?? "", /Human: one/);
-});
+    await p.lobby.aside(CHAT, "what does two do?").promise; // answered while the turn is still running
+    assert.ok(p.lobby.running(CHAT));
+    const [side] = brain.side;
+    assert.ok(side);
+    assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
+    assert.equal(side.session_id, "s-dev"); // a copy of the developer's session as it stands
+    assert.deepEqual(side.fork, { at: null });
+    assert.deepEqual([side.functions, side.subagents, side.after_edits], [[], [], []]);
+    assert.equal(side.before_write, null);
+    assert.equal(side.watch_shell, null);
+    assert.equal(side.can_use_tool, null);
+    assert.equal(side.steers, null);
+    assert.ok(side.max_calls <= 10 && side.max_budget_usd <= 0.25);
+    assert.equal(side.cwd, repo);
 
-test("test_btw_without_a_question_says_how_to_use_it_and_asks_nothing", async () => {
-  const { project: p, brain } = setup();
-  await p.commands.run("/btw", { ...WEB, chat: CHAT });
-  await p.background.waitIdle();
-  const note = p.log.load(CHAT).find((m) => m.type === "notify");
-  assert.ok(note?.type === "notify");
-  assert.match(note.text, /^\/btw <question>/);
-  assert.equal(brain.side.length, 0);
-});
+    const aside = p.log.load(CHAT).find((m) => m.type === "notify" && m.aside);
+    assert.ok(aside?.type === "notify");
+    assert.match(aside.text, /^btw: what does two do\?\n\nside answer\n\n\(\$0\.010\)$/);
 
-test("test_the_btw_command_asks_on_the_side_and_answers_as_an_aside", async () => {
-  const { project: p, brain } = setup();
-  await type(p, CHAT, "one");
-  await p.commands.run("/btw is it done?", { ...WEB, chat: CHAT });
-  await p.background.waitIdle();
-  assert.equal(brain.side.length, 1);
-  assert.match(brain.side[0]?.instruction ?? "", /^is it done\?$/);
-  const asides = p.log.load(CHAT).filter((m) => m.type === "notify" && m.aside);
-  assert.equal(asides.length, 1);
-});
+    held.resolve();
+    if (!turn.told) await turn.turn.promise;
+    brain.hold = null;
+    await type(p, CHAT, "three");
+    // the developer's session is the one its own runs made; nothing it is sent mentions the question
+    assert.equal(brain.dev.at(-1)?.session_id, "s-dev");
+    assert.equal(brain.dev.at(-1)?.fork, null);
+    assert.ok(brain.dev.every((r) => !r.instruction.includes("what does two do")));
+    assert.ok(!p.log.said(CHAT).includes("what does two do"));
+  }
 
-test("test_a_guest_may_ask_a_side_question_that_runs_cheap_and_confined_to_the_repo", async () => {
-  const { project: p, brain, repo } = setup();
-  await type(p, CHAT, "owner's turn");
-  await p.lobby.aside(CHAT, "q", { seat: "guest" }).promise;
-  const [side] = brain.side;
-  assert.ok(side);
-  assert.equal(side.model, ALIASES.haiku);
-  assert.equal(side.read_root, repo);
-  assert.equal(side.session_id, null); // the guest's own conversation has none: never the owner's
-  assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
+  {
+    // a side question with no session reads the chats recent lines
+    const { project: p, brain } = setup();
+    await type(p, CHAT, "one");
+    p.context.new(CHAT); // history stays, the session does not
+    await p.lobby.aside(CHAT, "what did I ask?").promise;
+    const [side] = brain.side;
+    assert.equal(side?.session_id, null);
+    assert.equal(side?.fork, null);
+    assert.match(
+      side?.instruction ?? "",
+      /Human: one\n\nDeveloper: reply 1[\s\S]*what did I ask\?$/,
+    );
+  }
+
+  {
+    // a side question of a session of another provider reads the recent lines too
+    const { project: p, brain } = setup();
+    brain.session = "openai:thread-1";
+    brain.tails = false;
+    await type(p, CHAT, "one");
+    await p.lobby.aside(CHAT, "q").promise;
+    assert.equal(brain.side[0]?.session_id, null);
+    assert.match(brain.side[0]?.instruction ?? "", /Human: one/);
+  }
+
+  {
+    // a guest may ask a side question that runs cheap and confined to the repo
+    const { project: p, brain, repo } = setup();
+    await type(p, CHAT, "owner's turn");
+    await p.lobby.aside(CHAT, "q", { seat: "guest" }).promise;
+    const [side] = brain.side;
+    assert.ok(side);
+    assert.equal(side.model, ALIASES.haiku);
+    assert.equal(side.read_root, repo);
+    assert.equal(side.session_id, null); // the guest's own conversation has none: never the owner's
+    assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
+  }
 });

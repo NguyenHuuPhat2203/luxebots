@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { AntigravityBrain, GOOGLE_KEY, googleRoute, isGoogle } from "../src/brains/antigravity.ts";
-import { BrainError, FakeBrain, Unsupported } from "../src/brains/brain.ts";
 import {
-  type BrainRequest,
-  newBrainRequest,
-  newHarnessTool,
-  type TraceEvent,
-} from "../src/core/domain.ts";
-import { isAbort } from "../src/std/aio.ts";
+  AntigravityBrain,
+  GOOGLE_KEY,
+  GOOGLE_MODELS,
+  googleRoute,
+  isGoogle,
+} from "../src/brains/antigravity.ts";
+import { FakeBrain } from "../src/brains/brain.ts";
+import { type BrainRequest, newBrainRequest, type TraceEvent } from "../src/core/domain.ts";
 import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
+
+// What every CLI engine does the same (refusals, notes, key, abort, stdin) is in cli.test.ts.
 
 type Ev = Record<string, unknown>;
 type Log = {
@@ -33,7 +35,6 @@ for (const line of fs.readFileSync(process.env.FAKE_EVENTS, "utf8").split("\\n")
 process.exit(Number(process.env.FAKE_EXIT ?? "0"));
 `;
 
-const ev = (...events: Ev[]) => events.map((e) => JSON.stringify(e)).join("\n");
 const step = (kw: Ev): Ev => ({
   event: "step_update",
   step_update: { conversation_id: "C", ...kw },
@@ -58,17 +59,16 @@ interface Played {
   dir: string;
 }
 
-/** Runs `fn` with a fake agy printing `events` (and exiting `exit`); `key` is the stored Google key, if any. */
+/** Runs `fn` with a fake agy printing `events`; `key` is the stored Google key, if any. */
 async function played<T>(
   events: Ev[],
   key: string | null,
   fn: (p: Played) => Promise<T>,
-  env: Record<string, string> = {},
 ): Promise<T> {
   const dir = tmpDir();
   const script = path.join(dir, "fake_agy.js");
   writeFileSync(script, FAKE, "utf8");
-  writeFileSync(path.join(dir, "events.jsonl"), ev(...events), "utf8");
+  writeFileSync(path.join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));
   const secrets = tmpSecrets(key === null ? {} : { [GOOGLE_KEY]: key });
   const brain = new AntigravityBrain(path.join(dir, "home"), secrets, [process.execPath, script]);
   const logFile = path.join(dir, "log.json");
@@ -77,7 +77,6 @@ async function played<T>(
       FAKE_LOG: logFile,
       FAKE_EVENTS: path.join(dir, "events.jsonl"),
       GEMINI_API_KEY: "ambient-key",
-      ...env,
     },
     () =>
       fn({
@@ -105,25 +104,34 @@ const inp = (e: TraceEvent | undefined) => (e?.input ?? {}) as Record<string, un
 const settingsOf = (argv: string[]) => JSON.parse(arg(argv, "--settings") ?? "{}");
 
 test("test_is_google_and_its_route", () => {
-  assert.ok(isGoogle("google") && isGoogle("google/gemini-4-neon") && !isGoogle("codex"));
-  assert.ok(!isGoogle("googleish") && !isGoogle("opus"));
+  for (const [model, want] of [
+    ["google", true],
+    ["google/gemini-4-neon", true],
+    ["google/", true],
+    ["codex", false],
+    ["googleish", false],
+    ["google:C", false],
+    ["opus", false],
+    ["", false],
+  ] as const) {
+    assert.equal(isGoogle(model), want, model);
+  }
   const route = googleRoute(new FakeBrain());
   assert.equal(route.prefix, "google:");
-  assert.ok(route.owns("google/x"));
+  assert.ok(route.owns("google/x") && !route.owns("openai"));
 });
 
-test("test_argv_carries_model_effort_the_conversation_and_the_schema", async () => {
+test("test_the_command_line_and_per_run_settings_of_agy", async () => {
   await played(
     [INIT, RESULT({ response: '{"a":1}', structured_output: { a: 1 } })],
     null,
-    async ({ brain, log, dir }) => {
-      const schema = { type: "object" };
+    async ({ brain, log, dir, home }) => {
       await brain.run(
         req(dir, {
           model: "google/gemini-4-neon",
           effort: "low",
           session_id: "google:C0",
-          output_schema: schema,
+          output_schema: { type: "object" },
         }),
       );
       const { argv } = log();
@@ -134,77 +142,45 @@ test("test_argv_carries_model_effort_the_conversation_and_the_schema", async () 
       for (const f of ["--input-format", "--output-format"])
         assert.equal(arg(argv, f), "stream-json");
       assert.ok(argv.includes("--disable-slash-commands"));
+      // every write, command, URL and MCP tool is denied, and so is luxebots' own home
+      const settings = settingsOf(argv);
+      assert.deepEqual(settings.permissions.deny, [
+        "write_file(*)",
+        "command(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "download_url(*)",
+        "mcp(*)",
+        `read_file(${home.replaceAll("\\", "/")})`,
+      ]);
+      assert.equal(settings.toolPermission, "request-review");
+      // the prompt is one JSON line on stdin
+      const { stdin } = log();
+      assert.ok(stdin.endsWith("\n") && stdin.indexOf("\n") === stdin.length - 1);
+      assert.deepEqual(JSON.parse(stdin), { event: "user", message: { content: "INS" } }); // resumed: no system prompt
+      // no key: agy signs in itself, and settings name no provider
+      assert.ok(!("modelProvider" in settings));
     },
   );
   await played(OK, null, async ({ brain, log, dir }) => {
     await brain.run(req(dir));
     const { argv } = log();
     assert.equal(arg(argv, "--model"), "gemini-4-hydrogen");
+    assert.deepEqual(JSON.parse(log().stdin), {
+      event: "user",
+      message: { content: "SYS\n\nINS" },
+    }); // a new conversation: the system prompt goes in once
     assert.ok(!argv.includes("--conversation") && !argv.includes("--json-schema"));
+    // an unknown name after `google/` is passed on as it is
+    await brain.run(req(dir, { model: "google/gemini-9" }));
+    assert.equal(arg(log().argv, "--model"), "gemini-9");
   });
-});
-
-test("test_settings_deny_every_write_command_url_mcp_and_the_luxebots_home", async () => {
-  await played(OK, null, async ({ brain, log, dir, home }) => {
-    await brain.run(req(dir));
-    const settings = settingsOf(log().argv);
-    assert.deepEqual(settings.permissions.deny, [
-      "write_file(*)",
-      "command(*)",
-      "read_url(*)",
-      "execute_url(*)",
-      "download_url(*)",
-      "mcp(*)",
-      `read_file(${home.replaceAll("\\", "/")})`,
-    ]);
-    assert.equal(settings.toolPermission, "request-review");
-  });
-});
-
-test("test_the_system_prompt_is_sent_once_and_the_prompt_is_one_json_line_on_stdin", async () => {
-  await played(OK, null, async ({ brain, log, dir }) => {
-    await brain.run(req(dir));
-    const { stdin } = log();
-    assert.ok(stdin.endsWith("\n") && stdin.indexOf("\n") === stdin.length - 1);
-    assert.deepEqual(JSON.parse(stdin), { event: "user", message: { content: "SYS\n\nINS" } });
-    await brain.run(req(dir, { session_id: "google:C" }));
-    assert.equal(JSON.parse(log().stdin).message.content, "INS");
-  });
-});
-
-test("test_a_request_asking_what_agy_cannot_do_names_it_in_the_unavailable_note", async () => {
-  await played(OK, null, async ({ brain, log, dir }) => {
-    const fn = newHarnessTool({
-      name: "recall",
-      description: "d",
-      schema: {},
-      handler: async () => "",
-    });
-    await brain.run(
-      req(dir, { functions: [fn], max_calls: 12, steers: async () => null as never }),
-    );
-    assert.equal(
-      JSON.parse(log().stdin).message.content,
-      "SYS\n\nINS\n\n(Unavailable on this engine: tools recall; max_calls; steers.)",
-    );
-  });
-});
-
-test("test_an_api_key_goes_to_agy_in_its_environment_and_its_settings", async () => {
+  // a kept key: handed over in the environment, and the settings name the provider
   await played(OK, "k-123", async ({ brain, log, dir }) => {
     await brain.run(req(dir));
     const l = log();
     assert.equal(l.key, "k-123");
     assert.equal(settingsOf(l.argv).modelProvider, "gemini");
-  });
-});
-
-test("test_without_a_key_agy_signs_in_itself_and_an_ambient_key_is_not_passed", async () => {
-  await played(OK, null, async ({ brain, log, dir }) => {
-    await brain.run(req(dir));
-    const l = log();
-    assert.equal(l.key, null);
-    assert.ok(!("modelProvider" in settingsOf(l.argv)));
   });
 });
 
@@ -218,6 +194,13 @@ test("test_events_become_trace_usage_and_a_priced_cost_with_a_key", async () => 
       step_type: "tool",
       tool_name: "read_file",
       tool_info: { name: "read_file", parameters: { Path: "a.txt" } },
+    }),
+    step({
+      step_index: 2,
+      state: "ACTIVE", // the same step again: one tool_use
+      step_type: "tool",
+      tool_name: "read_file",
+      tool_info: { parameters: { Path: "a.txt" } },
     }),
     step({
       step_index: 2,
@@ -235,28 +218,41 @@ test("test_events_become_trace_usage_and_a_priced_cost_with_a_key", async () => 
       duration_seconds: 0.5,
       tool_info: { error: { type: "TOOL_ERROR", message: "permission check failed" } },
     }),
+    step({
+      step_index: 5,
+      state: "DONE",
+      step_type: "tool",
+      tool_name: "list_dir",
+      tool_info: { output: { entries: ["a", "b"] } }, // an output that is no text, and no time
+    }),
+    step({ step_index: 6, state: "ACTIVE", step_type: "tool", tool_name: "grep" }), // no parameters
     step({ step_index: 4, state: "ACTIVE", step_type: "agent_response", text_delta: "The " }),
     step({ step_index: 4, state: "DONE", step_type: "agent_response", text_delta: "end\n" }),
+    step({ step_index: 7, state: "DONE", step_type: "agent_response", text_delta: " \n" }), // blank
     RESULT({ usage: { input_tokens: 1_000_000, output_tokens: 100_000, cache_read_tokens: 500 } }),
   ];
-  const run = async (key: string | null) => {
+  const run = async (key: string | null, model = "google") => {
     const seen: TraceEvent[] = [];
     const result = await played(events, key, ({ brain, dir }) =>
-      brain.run(req(dir), (e) => seen.push(e)),
+      brain.run(req(dir, { model }), (e) => seen.push(e)),
     );
     return { seen, result };
   };
   const { seen, result } = await run("k");
-  const [use, ok, bad, text, done] = seen;
+  const [use, ok, bad, listed, grep, text, done] = seen;
   assert.equal(use?.kind, "tool_use");
   assert.deepEqual([use?.tool, use?.call, use?.input], ["read_file", "2", { Path: "a.txt" }]);
   assert.equal(use?.text, '{"Path":"a.txt"}');
   assert.deepEqual([ok?.kind, ok?.text, ok?.call], ["tool_result", "1 lines, 3 bytes", "2"]);
   assert.equal(inp(ok).duration_ms, 750);
   assert.deepEqual([bad?.text, inp(bad).is_error], ["permission check failed", true]);
+  assert.equal(inp(bad).duration_ms, 500);
+  assert.equal(listed?.text, '{"entries":["a","b"]}');
+  assert.ok(!("duration_ms" in inp(listed)));
+  assert.deepEqual([grep?.kind, grep?.text, grep?.input], ["tool_use", "{}", {}]);
   assert.deepEqual([text?.kind, text?.text], ["text", "The end\n"]);
   assert.equal(done?.kind, "result");
-  assert.equal(seen.length, 5);
+  assert.equal(seen.length, 7);
   assert.equal(result.session_id, "google:C");
   assert.deepEqual(result.usage, {
     input: 1_000_000,
@@ -267,107 +263,59 @@ test("test_events_become_trace_usage_and_a_priced_cost_with_a_key", async () => 
     context: 0,
   });
   assert.ok(Math.abs(result.cost_usd - (1.5 * 1.0005 + 7.5 * 0.1)) < 1e-9);
+  // each model has its price; a model not on the list is not priced
+  const [inRate, outRate] = GOOGLE_MODELS["gemini-4-neon"];
+  const neon = (await run("k", "google/gemini-4-neon")).result;
+  assert.ok(Math.abs(neon.cost_usd - (inRate * 1.0005 + outRate * 0.1)) < 1e-9);
+  assert.equal((await run("k", "google/gemini-9")).result.cost_usd, 0);
   assert.equal((await run(null)).result.cost_usd, 0); // a plan reports no price
 });
 
-test("test_a_failed_result_is_an_error_result_with_its_text", async () => {
-  await played(
-    [INIT, RESULT({ status: "ERROR", error: "quota used up, key k-secret" })],
-    "k-secret",
-    async ({ brain, dir }) => {
-      const r = await brain.run(req(dir));
-      assert.ok(r.is_error);
-      assert.equal(r.error, "quota used up, key [key]");
-    },
-    { FAKE_EXIT: "1" },
-  );
-});
-
-test("test_an_exit_without_a_result_reports_the_stderr_tail_and_without_a_conversation_it_raises", async () => {
-  await played(
-    [INIT],
-    null,
-    async ({ brain, dir }) => {
-      const r = await brain.run(req(dir));
-      assert.ok(r.is_error);
-      assert.equal(r.error, "boom");
-    },
-    { FAKE_EXIT: "3", FAKE_STDERR: "boom" },
-  );
-  await played(
-    [],
-    "k-secret",
-    async ({ brain, dir }) => {
-      await assert.rejects(
-        brain.run(req(dir)),
-        (e) => e instanceof BrainError && e.message === "google failed to start (exit 3): no [key]",
-      );
-    },
-    { FAKE_EXIT: "3", FAKE_STDERR: "no k-secret" },
-  );
-});
-
-test("test_structured_output_comes_from_the_result_or_its_response_and_is_not_traced_as_text", async () => {
-  const text = step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "x" });
+test("test_a_result_says_how_it_ended_its_structure_and_its_usage", async () => {
   const schema = { type: "object" };
-  await played(
-    [INIT, text, RESULT({ response: "{}", structured_output: { a: 1 } })],
-    null,
-    async ({ brain, dir }) => {
-      const seen: TraceEvent[] = [];
-      const r = await brain.run(req(dir, { output_schema: schema }), (e) => seen.push(e));
-      assert.deepEqual(r.structured, { a: 1 });
-      assert.deepEqual(
-        seen.map((e) => e.kind),
-        ["result"],
-      );
-    },
+  const text = step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "x" });
+  const run = (events: Ev[], kw: Partial<BrainRequest> = {}) =>
+    played(events, null, ({ brain, dir }) => brain.run(req(dir, kw)));
+  // a structured_output wins over the response's own text
+  assert.deepEqual(
+    (
+      await run([INIT, text, RESULT({ response: "{}", structured_output: { a: 1 } })], {
+        output_schema: schema,
+      })
+    ).structured,
+    { a: 1 },
   );
-  await played([INIT, RESULT({ response: '{"b":2}' })], null, async ({ brain, dir }) => {
-    assert.deepEqual((await brain.run(req(dir, { output_schema: schema }))).structured, { b: 2 });
+  assert.deepEqual(
+    (await run([INIT, RESULT({ response: '{"b":2}' })], { output_schema: schema })).structured,
+    { b: 2 },
+  );
+  // a failed result: its error as text or as JSON, else the status
+  const failed = await run([INIT, RESULT({ status: "ERROR", error: "quota used up" })]);
+  assert.deepEqual([failed.is_error, failed.error], [true, "quota used up"]);
+  const object = await run([INIT, RESULT({ status: "ERROR", error: { code: 429 } })]);
+  assert.equal(object.error, '{"code":429}');
+  const bare = await run([INIT, RESULT({ status: "CANCELLED" })]);
+  assert.deepEqual([bare.is_error, bare.error], [true, "CANCELLED"]);
+  // a failed result is never parsed for its structure
+  const noParse = await run([INIT, RESULT({ status: "ERROR", response: "x", error: "e" })], {
+    output_schema: schema,
   });
-  await played([INIT, RESULT({ response: "prose" })], null, async ({ brain, dir }) => {
-    const r = await brain.run(req(dir, { output_schema: schema }));
-    assert.ok(r.is_error);
-    assert.match(r.error ?? "", /^google returned no JSON: prose/);
+  assert.deepEqual([noParse.error, noParse.structured], ["e", null]);
+  // no usage in the result: zeros; a missing field: zero
+  const none = await run([INIT, RESULT({ usage: undefined })]);
+  assert.deepEqual(none.usage, {
+    input: 0,
+    cache_read: 0,
+    cache_write: 0,
+    cache_write_1h: 0,
+    output: 0,
+    context: 0,
   });
-});
-
-test("test_a_request_agy_cannot_serve_is_refused_not_retried", async () => {
-  await played(OK, null, async ({ brain, dir, log }) => {
-    for (const tools of [["Edit"], ["Bash"], ["PowerShell"], ["Read", "Write"]]) {
-      await assert.rejects(brain.run(req(dir, { tools })), (e) => e instanceof Unsupported);
-    }
-    await assert.rejects(
-      brain.run(req(dir, { read_root: dir })),
-      (e) => e instanceof Unsupported && /inside the repo/.test(e.message),
-    );
-    await assert.rejects(
-      brain.run(req(dir, { trusted: false })),
-      (e) => e instanceof Unsupported && e.reason === "untrusted",
-    );
-    assert.throws(() => log()); // agy never ran
-  });
-  await assert.rejects(
-    new AntigravityBrain("h", tmpSecrets(), [""]).run(req(tmpDir())),
-    (e) => e instanceof Unsupported && /agy\) is not installed/.test(e.message),
-  );
-});
-
-test("test_an_abort_signal_kills_the_agy_process_and_the_run_rejects_with_an_abort_error", async () => {
-  const dir = tmpDir();
-  const script = path.join(dir, "slow.js");
-  writeFileSync(
-    script,
-    `console.log(JSON.stringify({event:"init",conversation_id:"C"}));setInterval(()=>{},1000);`,
-    "utf8",
-  );
-  const ac = new AbortController();
-  const run = new AntigravityBrain(dir, tmpSecrets(), [process.execPath, script]).run(
-    req(dir),
-    undefined,
-    ac.signal,
-  );
-  setTimeout(() => ac.abort(), 300);
-  await assert.rejects(run, (e) => isAbort(e));
+  assert.equal((await run([INIT, RESULT({ usage: { output_tokens: 5 } })])).usage?.output, 5);
+  // the conversation may first show in a step or only in the result
+  const late = await run([
+    { event: "result", result: { conversation_id: "L", status: "SUCCESS" } },
+  ]);
+  assert.deepEqual([late.session_id, late.text], ["google:L", ""]);
+  assert.equal((await run([step({ step_index: 1 }), RESULT()])).session_id, "google:C");
 });

@@ -22,90 +22,10 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Event } from "../src/std/aio.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
+import { freshHome } from "./support/lobby_kit.ts";
 
 const route = (department: string, flow = "none") =>
   newRoute({ department, flow, model: "sonnet", effort: "low" });
-
-test("test_classify_says_where_a_message_goes_without_a_brain", () => {
-  const on = { readonly: false, remote: false, flows: true };
-  assert.equal(classify(route(IT), null, on), "developer");
-  assert.equal(classify(route(IT, "start"), null, on), "start");
-  assert.equal(classify(route(IT, "decide"), null, on), "decide");
-  assert.equal(classify(route("legal"), null, on), "department");
-  const desk = "the inbox's agent"; // classify only passes it on: no mailbox is needed
-  assert.deepEqual(classify(route(DESK), desk, on), { desk });
-  assert.equal(classify(route(DESK), null, on), "department"); // no inbox chosen
-  // a flow named by a custom department is ignored; only a decision survives it
-  assert.equal(classify(route("legal", "start"), null, on), "department");
-  assert.equal(classify(route("legal", "decide"), null, on), "decide");
-});
-
-test("test_a_guest_in_a_discord_server_starts_no_feature", async () => {
-  const routed = newBrainResult({ session_id: "s-r", text: "", structured: route(IT, "start") });
-  const brain = new FakeBrain(routed);
-  const human = new FakeChatHumans();
-  const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
-  await lobby.say("u2: build a login page", { chat: "discord:2", seat: "guest" }).promise;
-  assert.deepEqual(human.notices, [
-    ["discord:2", "read-only here: a feature or a gate's answer is for the owner of this bot"],
-  ]);
-  assert.deepEqual(orch.featureIds(), []);
-});
-
-test("test_classify_sends_start_and_decide_to_the_developer_while_the_flow_is_off", () => {
-  const off = { readonly: false, remote: false, flows: false };
-  assert.equal(classify(route(IT, "start"), null, off), "developer");
-  assert.equal(classify(route(IT, "decide"), null, off), "developer");
-  assert.equal(classify(route("legal", "decide"), null, off), "department");
-  const askOff = { readonly: true, remote: true, flows: false };
-  assert.equal(classify(route(IT, "start"), null, askOff), "developer"); // not even ask-only
-});
-
-test("test_classify_keeps_ask_mode_from_starting_or_deciding", () => {
-  const ask = (remote: boolean) => ({ readonly: true, remote, flows: true });
-  assert.equal(classify(route(IT, "start"), null, ask(true)), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, ask(false)), "ask_only");
-  assert.equal(classify(route(IT, "decide"), null, ask(true)), "decide"); // a company server's feature keeps its own chat's tools
-  assert.equal(classify(route(IT), null, ask(false)), "developer"); // a question is still answered
-});
-
-test("test_an_agent_that_cannot_be_built_ends_in_a_could_not_answer_notice", async () => {
-  const brain = new FakeBrain(
-    newBrainResult({
-      session_id: "r",
-      text: "",
-      structured: {
-        department: "legal",
-        model: "sonnet",
-        effort: "low",
-        flow: "none",
-        feature_id: "",
-        approved: false,
-        reason: "",
-      },
-    }),
-  );
-  const human = new FakeChatHumans();
-  const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const broken = {
-    name: "legal",
-    get prompt(): string {
-      throw new Error("persona unreadable");
-    },
-  };
-  const roster = new Roster();
-  roster.department = () => broken as never;
-  roster.departments = () => new Map([["legal", "law"]]);
-  const lobby = newLobby(orch, brain, sessions, human, {
-    ...lobbyDeps(),
-    roster,
-  });
-  await lobby.say("hi", { chat: "web:1" }).promise; // resolves: the turn does not reject
-  assert.deepEqual(human.notices, [["web:1", "legal could not answer: persona unreadable"]]);
-});
 
 const ROUTE = {
   department: IT,
@@ -154,54 +74,6 @@ const declared = (repo: string, toml: string) => {
   writeFileSync(path.join(repo, FILE), toml, "utf-8");
 };
 
-test("test_a_developer_that_cannot_start_stops_listening_to_its_chat", async () => {
-  const deps = lobbyDeps();
-  deps.settings.cacheTtl = () => {
-    throw new Error("no ttl");
-  };
-  const { lobby, steering } = lobbyIn(tmpDir(), new Developer(), deps);
-  await assert.rejects(lobby.say("fix it", { chat: "web:1" }).promise, /no ttl/);
-  assert.equal(steering.tell("web:1", "anyone there?"), false); // said, not queued for nobody
-});
-
-test("test_a_broken_checks_file_runs_nothing_and_the_chat_is_told_why", async () => {
-  const repo = tmpDir();
-  declared(repo, "[checks.tests\nrun = 1");
-  const brain = new Developer();
-  const { lobby, human, orch } = lobbyIn(repo, brain);
-  await lobby.say("fix it", { chat: "web:1" }).promise;
-  await orch.waitIdle();
-  assert.equal(brain.said, null); // the hook lets it stop: the file is the human's to fix
-  assert.equal(human.notices.length, 1);
-  const [[chat, text]] = human.notices;
-  assert.equal(chat, "web:1");
-  assert.match(text, /^checks not run: \.luxebots\/checks\.toml: /);
-});
-
-test("test_a_checks_file_broken_during_the_turn_is_told_not_fixed_in_passing", async () => {
-  const repo = tmpDir();
-  const ok = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
-  declared(repo, `[checks.tests]\nrun = ${ok}\n`);
-  const brain = new Developer();
-  brain.atStop = () => declared(repo, "[checks.tests\nrun = 1");
-  const { lobby, human, orch } = lobbyIn(repo, brain);
-  await lobby.say("fix it", { chat: "web:1" }).promise;
-  await orch.waitIdle();
-  assert.equal(brain.said, null); // the hook let it stop, with nothing to fix
-  assert.equal(human.notices.length, 1);
-  assert.match(human.notices[0][1], /^checks not run: \.luxebots\/checks\.toml: /);
-});
-
-test("test_a_repo_without_a_checks_file_gives_the_developer_no_hook", async () => {
-  const repo = tmpDir();
-  const brain = new Developer();
-  const { lobby, human, orch } = lobbyIn(repo, brain);
-  await lobby.say("fix it", { chat: "web:1" }).promise;
-  await orch.waitIdle();
-  assert.equal(brain.stop, null);
-  assert.deepEqual(human.notices, []);
-});
-
 const CANCEL_ROUTE = {
   department: "it-department",
   model: "sonnet",
@@ -211,6 +83,153 @@ const CANCEL_ROUTE = {
   approved: false,
   reason: "",
 };
+
+test("test_classify_says_where_a_message_goes_without_a_brain", () => {
+  {
+    // classify says where a message goes without a brain
+    freshHome();
+    const on = { readonly: false, remote: false, flows: true };
+    assert.equal(classify(route(IT), null, on), "developer");
+    assert.equal(classify(route(IT, "start"), null, on), "start");
+    assert.equal(classify(route(IT, "decide"), null, on), "decide");
+    assert.equal(classify(route("legal"), null, on), "department");
+    const desk = "the inbox's agent"; // classify only passes it on: no mailbox is needed
+    assert.deepEqual(classify(route(DESK), desk, on), { desk });
+    assert.equal(classify(route(DESK), null, on), "department"); // no inbox chosen
+    // a flow named by a custom department is ignored; only a decision survives it
+    assert.equal(classify(route("legal", "start"), null, on), "department");
+    assert.equal(classify(route("legal", "decide"), null, on), "decide");
+  }
+  {
+    // classify sends start and decide to the developer while the flow is off
+    freshHome();
+    const off = { readonly: false, remote: false, flows: false };
+    assert.equal(classify(route(IT, "start"), null, off), "developer");
+    assert.equal(classify(route(IT, "decide"), null, off), "developer");
+    assert.equal(classify(route("legal", "decide"), null, off), "department");
+    const askOff = { readonly: true, remote: true, flows: false };
+    assert.equal(classify(route(IT, "start"), null, askOff), "developer"); // not even ask-only
+  }
+  {
+    // classify keeps ask mode from starting or deciding
+    freshHome();
+    const ask = (remote: boolean) => ({ readonly: true, remote, flows: true });
+    assert.equal(classify(route(IT, "start"), null, ask(true)), "ask_only");
+    assert.equal(classify(route(IT, "decide"), null, ask(false)), "ask_only");
+    assert.equal(classify(route(IT, "decide"), null, ask(true)), "decide"); // a company server's feature keeps its own chat's tools
+    assert.equal(classify(route(IT), null, ask(false)), "developer"); // a question is still answered
+  }
+});
+
+test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () => {
+  {
+    // a guest in a discord server starts no feature
+    freshHome();
+    const routed = newBrainResult({ session_id: "s-r", text: "", structured: route(IT, "start") });
+    const brain = new FakeBrain(routed);
+    const human = new FakeChatHumans();
+    const sessions = new InMemorySessionStore();
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+    const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
+    await lobby.say("u2: build a login page", { chat: "discord:2", seat: "guest" }).promise;
+    assert.deepEqual(human.notices, [
+      ["discord:2", "read-only here: a feature or a gate's answer is for the owner of this bot"],
+    ]);
+    assert.deepEqual(orch.featureIds(), []);
+  }
+  {
+    // an agent that cannot be built ends in a could not answer notice
+    freshHome();
+    const brain = new FakeBrain(
+      newBrainResult({
+        session_id: "r",
+        text: "",
+        structured: {
+          department: "legal",
+          model: "sonnet",
+          effort: "low",
+          flow: "none",
+          feature_id: "",
+          approved: false,
+          reason: "",
+        },
+      }),
+    );
+    const human = new FakeChatHumans();
+    const sessions = new InMemorySessionStore();
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+    const broken = {
+      name: "legal",
+      get prompt(): string {
+        throw new Error("persona unreadable");
+      },
+    };
+    const roster = new Roster();
+    roster.department = () => broken as never;
+    roster.departments = () => new Map([["legal", "law"]]);
+    const lobby = newLobby(orch, brain, sessions, human, {
+      ...lobbyDeps(),
+      roster,
+    });
+    await lobby.say("hi", { chat: "web:1" }).promise; // resolves: the turn does not reject
+    assert.deepEqual(human.notices, [["web:1", "legal could not answer: persona unreadable"]]);
+  }
+  {
+    // a developer that cannot start stops listening to its chat
+    freshHome();
+    const deps = lobbyDeps();
+    deps.settings.cacheTtl = () => {
+      throw new Error("no ttl");
+    };
+    const { lobby, steering } = lobbyIn(tmpDir(), new Developer(), deps);
+    await assert.rejects(lobby.say("fix it", { chat: "web:1" }).promise, /no ttl/);
+    assert.equal(steering.tell("web:1", "anyone there?"), false); // said, not queued for nobody
+  }
+});
+
+test("test_a_checks_file_that_is_missing_or_broken_runs_nothing_and_says_why", async () => {
+  {
+    // a broken checks file runs nothing and the chat is told why
+    freshHome();
+    const repo = tmpDir();
+    declared(repo, "[checks.tests\nrun = 1");
+    const brain = new Developer();
+    const { lobby, human, orch } = lobbyIn(repo, brain);
+    await lobby.say("fix it", { chat: "web:1" }).promise;
+    await orch.waitIdle();
+    assert.equal(brain.said, null); // the hook lets it stop: the file is the human's to fix
+    assert.equal(human.notices.length, 1);
+    const [[chat, text]] = human.notices;
+    assert.equal(chat, "web:1");
+    assert.match(text, /^checks not run: \.luxebots\/checks\.toml: /);
+  }
+  {
+    // a checks file broken during the turn is told not fixed in passing
+    freshHome();
+    const repo = tmpDir();
+    const ok = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
+    declared(repo, `[checks.tests]\nrun = ${ok}\n`);
+    const brain = new Developer();
+    brain.atStop = () => declared(repo, "[checks.tests\nrun = 1");
+    const { lobby, human, orch } = lobbyIn(repo, brain);
+    await lobby.say("fix it", { chat: "web:1" }).promise;
+    await orch.waitIdle();
+    assert.equal(brain.said, null); // the hook let it stop, with nothing to fix
+    assert.equal(human.notices.length, 1);
+    assert.match(human.notices[0][1], /^checks not run: \.luxebots\/checks\.toml: /);
+  }
+  {
+    // a repo without a checks file gives the developer no hook
+    freshHome();
+    const repo = tmpDir();
+    const brain = new Developer();
+    const { lobby, human, orch } = lobbyIn(repo, brain);
+    await lobby.say("fix it", { chat: "web:1" }).promise;
+    await orch.waitIdle();
+    assert.equal(brain.stop, null);
+    assert.deepEqual(human.notices, []);
+  }
+});
 
 test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still_runs", async () => {
   // Stop: the developer is aborted, its chat hears `stopped`, and the chat's lock is let

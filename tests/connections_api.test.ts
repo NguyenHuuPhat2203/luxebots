@@ -32,8 +32,8 @@ async function personal() {
   return { project, server };
 }
 
-test("test_get_connections_lists_both_apps_without_a_token", async () => {
-  const { server } = await personal();
+test("test_the_personal_card_lists_both_apps_refuses_a_token_in_the_editor_runs_a_command_and_refuses_what_is_unknown", async () => {
+  const { project, server } = await personal();
   try {
     const r = await fetch(`${server.url}/api/connections`);
     assert.equal(r.status, 200);
@@ -43,57 +43,73 @@ test("test_get_connections_lists_both_apps_without_a_token", async () => {
       assert.equal(s.app, app);
       assert.ok(!("token" in s));
     }
-  } finally {
-    await server.close();
-  }
-});
 
-test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_message", async () => {
-  const { project, server } = await personal();
-  const q = project.channels.subscribe();
-  try {
-    let r = await post(server.url, "/api/connections/telegram", { command: "allow 7" });
-    assert.equal(r.status, 200);
-    let body = (await r.json()) as Json;
-    assert.ok(body.reply.length > 0);
-    assert.deepEqual(
-      body.status.allow.map((p: Json) => p.id),
-      ["7"],
-    );
-    // `changed` pushed one message, live: no row id, nothing in the UI log
-    const msg = await q.get();
-    assert.deepEqual(msg, { type: "connections", channel: "" });
-    assert.deepEqual(project.log.load(""), []);
-
-    r = await post(server.url, "/api/connections/telegram", { command: "token 123:abc" });
-    body = (await r.json()) as Json;
-    assert.equal(body.status.connected, true);
-    assert.equal(body.status.name, "crewbot");
-    assert.ok(!JSON.stringify(body).includes("123:abc"));
-
-    // never a line in a VS Code / Telegram / Discord transcript
-    for (const chat of ["", "telegram:7", "vscode:x"]) {
-      assert.equal(
-        new Lines(new Set(), { chat, box: true }).call({ type: "connections", channel: "" }),
-        null,
+    // the editor refuses a bot token and runs nothing; the other subcommands still run from it
+    for (const said of ["/telegram token 123:abc", "/discord  token abc.def"]) {
+      const bad = await post(server.url, "/v1/chat/completions", {
+        stream: false,
+        messages: [{ role: "user", content: said }],
+      });
+      assert.equal(bad.status, 400);
+      const error = ((await bad.json()) as Json).error as string;
+      assert.ok(
+        error.startsWith("luxebots: bot tokens go in the web UI (Connections), not the editor."),
       );
+      assert.ok(error.endsWith("to title the chat: replace it."));
     }
-  } finally {
-    project.channels.unsubscribe(q);
-    await server.close();
-  }
-});
+    const after = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    assert.ok(Object.values<Json>(after).every((s) => !s.connected));
+    const ok = await post(server.url, "/v1/chat/completions", {
+      stream: false,
+      messages: [{ role: "user", content: "/telegram" }],
+    });
+    assert.equal(ok.status, 200);
 
-test("test_unknown_app_and_a_bad_body_are_refused", async () => {
-  const { server } = await personal();
-  try {
+    // an unknown app and a bad body are refused
     assert.equal((await post(server.url, "/api/connections/slack", { command: "on" })).status, 404);
     assert.equal(
       (await post(server.url, "/api/connections/toString", { command: "on" })).status,
       404,
     );
     for (const body of [{}, { command: 5 }, { command: null }]) {
-      assert.equal((await post(server.url, "/api/connections/discord", body)).status, 400);
+      assert.equal(
+        (await post(server.url, "/api/connections/discord", body)).status,
+        400,
+        JSON.stringify(body),
+      );
+    }
+
+    // a command answers with the new status and a live message
+    const q = project.channels.subscribe();
+    try {
+      let reply = await post(server.url, "/api/connections/telegram", { command: "allow 7" });
+      assert.equal(reply.status, 200);
+      let body = (await reply.json()) as Json;
+      assert.ok(body.reply.length > 0);
+      assert.deepEqual(
+        body.status.allow.map((p: Json) => p.id),
+        ["7"],
+      );
+      // `changed` pushed one message, live: no row id, nothing in the UI log
+      const msg = await q.get();
+      assert.deepEqual(msg, { type: "connections", channel: "" });
+      assert.deepEqual(project.log.load(""), []);
+
+      reply = await post(server.url, "/api/connections/telegram", { command: "token 123:abc" });
+      body = (await reply.json()) as Json;
+      assert.equal(body.status.connected, true);
+      assert.equal(body.status.name, "crewbot");
+      assert.ok(!JSON.stringify(body).includes("123:abc"));
+
+      // never a line in a VS Code / Telegram / Discord transcript
+      for (const chat of ["", "telegram:7", "vscode:x"]) {
+        assert.equal(
+          new Lines(new Set(), { chat, box: true }).call({ type: "connections", channel: "" }),
+          null,
+        );
+      }
+    } finally {
+      project.channels.unsubscribe(q);
     }
   } finally {
     await server.close();
@@ -114,34 +130,6 @@ test("test_a_company_server_has_no_connections", async () => {
     });
     assert.equal(r.status, 404);
     assert.equal((await fetch(`${server.url}/api/connections`)).status, 401); // authed
-  } finally {
-    await server.close();
-  }
-});
-
-test("test_vscode_refuses_a_bot_token_and_runs_nothing", async () => {
-  const { server } = await personal();
-  try {
-    for (const said of ["/telegram token 123:abc", "/discord  token abc.def"]) {
-      const r = await post(server.url, "/v1/chat/completions", {
-        stream: false,
-        messages: [{ role: "user", content: said }],
-      });
-      assert.equal(r.status, 400);
-      const error = ((await r.json()) as Json).error as string;
-      assert.ok(
-        error.startsWith("luxebots: bot tokens go in the web UI (Connections), not the editor."),
-      );
-      assert.ok(error.endsWith("to title the chat: replace it."));
-    }
-    const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
-    assert.ok(Object.values<Json>(got).every((s) => !s.connected));
-    // the other subcommands still run from the editor
-    const ok = await post(server.url, "/v1/chat/completions", {
-      stream: false,
-      messages: [{ role: "user", content: "/telegram" }],
-    });
-    assert.equal(ok.status, 200);
   } finally {
     await server.close();
   }
@@ -344,241 +332,195 @@ async function aliceGate(c: Company) {
   return { p, fid, approve, reject, key: (reject.action_id as string).slice(1) };
 }
 
-test("test_a_non_admin_is_refused_the_connections_card_and_its_commands", async () => {
+test("test_the_connections_card_and_its_commands_are_the_admins_alone_and_map_links_a_member_to_a_server_user", async () => {
   await inCompany(async (c) => {
+    // a non-admin is refused the card and its commands
     assert.equal((await fetch(`${c.server.url}/api/connections`, { headers: c.bobH })).status, 403);
     assert.equal((await c.connections(c.bobH, "on")).status, 403);
-  });
-});
 
-test("test_the_admin_sees_slack_connected_with_no_mapped_users_yet", async () => {
-  await inCompany(async (c) => {
+    // the admin sees Slack connected with no mapped users yet
     const get = await fetch(`${c.server.url}/api/connections`, { headers: c.adminH });
     assert.equal(get.status, 200);
     const body = (await get.json()) as Json;
     assert.equal(body.slack.connected, true);
     assert.deepEqual(body.slack.users, {});
-  });
-});
 
-test("test_map_refuses_a_server_user_that_does_not_exist", async () => {
-  await inCompany(async (c) => {
-    assert.ok(
-      ((await c.admin("map U0ALICE ghost")).reply as string).includes("no server user ghost"),
-    );
-  });
-});
-
-test("test_map_links_a_slack_member_to_a_server_user", async () => {
-  await inCompany(async (c) => {
-    const mapped = await c.admin("map U0ALICE alice");
-    assert.deepEqual(mapped.status.users, { U0ALICE: "alice" });
-  });
-});
-
-test("test_an_allowed_member_who_is_not_mapped_is_told_to_ask_the_admin", async () => {
-  await inCompany(async (c) => {
-    await c.admin("allow U0BOB");
-    await dm(c.slack, "U0BOB", "D0BOB", "hi");
-    assert.ok(c.web.posted.some((m) => (m.text as string).includes("not mapped to a server user")));
-  });
-});
-
-test("test_allowing_a_member_who_is_not_mapped_says_an_admin_still_has_to_map_them", async () => {
-  await inCompany(async (c) => {
-    await dm(c.slack, "U0BOB", "D0BOB", "hi"); // a stranger: kept as a request
-    await c.admin("allow U0BOB");
-    const welcome = String(
-      c.web.posted.find((m) => m.channel === "D0BOB" && /allowed/.test(m.text))?.text,
-    );
-    assert.ok(welcome.includes("an admin still has to map you"));
-    assert.ok(!welcome.includes("you're in"));
-  });
-});
-
-test("test_mapping_a_waiting_member_greets_them_as_linked", async () => {
-  await inCompany(async (c) => {
-    await dm(c.slack, "U0BOB", "D0BOB", "hi");
-    await c.admin("map U0BOB bob");
-    assert.ok(c.web.posted.some((m) => (m.text as string).includes("you're linked to bob")));
-  });
-});
-
-test("test_a_channel_mention_on_a_company_server_is_refused", async () => {
-  await inCompany(async (c) => {
-    c.slack.event("events_api", {
-      event: {
-        type: "app_mention",
-        channel: "C0TEAM",
-        user: "U0ALICE",
-        ts: "1.1",
-        text: "<@U0BOT> hi",
-      },
-    });
-    await c.slack.settled();
-    assert.ok(
-      c.web.posted.some((m) => (m.text as string).includes("not available on a company server")),
-    );
-  });
-});
-
-test("test_a_mapped_member_chats_in_their_own_project_and_their_developer_has_no_disk_tools", async () => {
-  await inCompany(async (c) => {
-    await c.admin("map U0ALICE alice");
-    await dm(c.slack, "U0ALICE", "D0ALICE", "hello from slack");
-    await c.slack.peek(ALICE_CHAT)?.turn?.promise;
-    await c.slack.flushAll();
-    assert.ok(
-      c.projects
-        .current("alice")
-        .log.load(ALICE_CHAT)
-        .some((m) => m.type === "human"),
-    );
-    assert.equal(c.projects.for("bob", "").log.load(ALICE_CHAT).length, 0);
-    const disk = new Set(["Read", "Edit", "Write", "Bash", "Glob", "Grep"]);
-    assert.ok(c.brain.requests.length >= 2);
-    assert.ok(c.brain.requests.every((req) => req.tools.every((t) => !disk.has(t))));
-  });
-});
-
-test("test_owner_and_reports_are_refused_on_a_company_server", async () => {
-  await inCompany(async (c) => {
+    // owner and reports are refused on a company server
     assert.ok(((await c.admin("owner U0ALICE")).reply as string).startsWith("usage:"));
     assert.ok(((await c.admin("reports on")).reply as string).startsWith("usage:"));
-  });
-});
 
-test("test_a_non_admins_project_gets_no_connections_broadcast", async () => {
-  await inCompany(async (c) => {
+    // a non-admin's project gets no connections broadcast
     const bobProject = c.projects.for("bob", "");
     const queue = bobProject.channels.subscribe();
     await c.admin("allow U0BOB");
     assert.equal(queue.size, 0);
     bobProject.channels.unsubscribe(queue);
+
+    // map refuses a server user that does not exist, and links a Slack member to one that does
+    assert.ok(
+      ((await c.admin("map U0ALICE ghost")).reply as string).includes("no server user ghost"),
+    );
+    const mapped = await c.admin("map U0ALICE alice");
+    assert.deepEqual(mapped.status.users, { U0ALICE: "alice" });
   });
 });
 
-test("test_removing_a_server_user_stops_output_to_their_dm_at_once", async () => {
-  await inCompany(async (c) => {
-    await c.admin("map U0ALICE alice");
-    await dm(c.slack, "U0ALICE", "D0ALICE", "/repo");
-    c.slack.startPumps();
-    await settle(c.slack); // what the command said is out
-    const aliceProject = c.projects.current("alice");
-    c.users.remove("alice");
-    const before = c.web.posted.length;
-    await aliceProject.channels.notify(ALICE_CHAT, "secret output after revocation");
-    await settle(c.slack);
-    assert.equal(c.web.posted.length, before);
-  });
+test("test_a_member_dm_on_a_company_server_needs_a_mapping_runs_in_their_own_project_and_stops_with_their_server_user", async () => {
+  await inCompany(
+    async (c) => {
+      // an allowed member who is not mapped is told to ask the admin
+      await c.admin("allow U0BOB");
+      await dm(c.slack, "U0BOB", "D0BOB", "hi");
+      assert.ok(
+        c.web.posted.some((m) => (m.text as string).includes("not mapped to a server user")),
+      );
+
+      // allowing a member who is not mapped says an admin still has to map them
+      await dm(c.slack, "U0EVE", "D0EVE", "hi"); // a stranger: kept as a request
+      await c.admin("allow U0EVE");
+      const welcome = String(
+        c.web.posted.find((m) => m.channel === "D0EVE" && /allowed/.test(m.text))?.text,
+      );
+      assert.ok(welcome.includes("an admin still has to map you"));
+      assert.ok(!welcome.includes("you're in"));
+
+      // mapping a waiting member greets them as linked
+      await dm(c.slack, "U0FAY", "D0FAY", "hi");
+      await c.admin("map U0FAY bob");
+      assert.ok(c.web.posted.some((m) => (m.text as string).includes("you're linked to bob")));
+
+      // a channel mention is refused
+      c.slack.event("events_api", {
+        event: {
+          type: "app_mention",
+          channel: "C0TEAM",
+          user: "U0ALICE",
+          ts: "1.1",
+          text: "<@U0BOT> hi",
+        },
+      });
+      await c.slack.settled();
+      assert.ok(
+        c.web.posted.some((m) => (m.text as string).includes("not available on a company server")),
+      );
+
+      // a mapped member chats in their own project and their developer has no disk tools
+      await c.admin("map U0ALICE alice");
+      await dm(c.slack, "U0ALICE", "D0ALICE", "hello from slack");
+      await c.slack.peek(ALICE_CHAT)?.turn?.promise;
+      await c.slack.flushAll();
+      assert.ok(
+        c.projects
+          .current("alice")
+          .log.load(ALICE_CHAT)
+          .some((m) => m.type === "human"),
+      );
+      assert.equal(c.projects.for("bob", "").log.load(ALICE_CHAT).length, 0);
+      const disk = new Set(["Read", "Edit", "Write", "Bash", "Glob", "Grep"]);
+      assert.ok(c.brain.requests.length >= 2);
+      assert.ok(c.brain.requests.every((req) => req.tools.every((t) => !disk.has(t))));
+
+      // a mapped member's DM still gets output after a restart
+      const web2 = slackWeb();
+      const restarted = slackOver(c.dir, c.hub, c.secrets, web2);
+      restarted.startPumps();
+      await c.projects.current("alice").channels.notify(ALICE_CHAT, "after the restart");
+      await settle(restarted);
+      assert.ok(
+        web2.posted.some((m) => m.channel === "D0ALICE" && /after the restart/.test(m.text)),
+      );
+
+      // removing a server user stops output to their DM at once, and the member is told they are not mapped
+      c.slack.startPumps();
+      await settle(c.slack); // what was said so far is out
+      const aliceProject = c.projects.current("alice");
+      c.users.remove("alice");
+      const before = c.web.posted.length;
+      await aliceProject.channels.notify(ALICE_CHAT, "secret output after revocation");
+      await settle(c.slack);
+      assert.equal(c.web.posted.length, before);
+      await dm(c.slack, "U0ALICE", "D0ALICE", "still there?");
+      assert.ok(
+        c.web.posted
+          .slice(before)
+          .some((m) => (m.text as string).includes("not mapped to a server user")),
+      );
+    },
+    new FakeBrain(result("r1", "", ROUTE), result("d1", "Hello"), result("r2", "", ROUTE)),
+  );
 });
 
-test("test_a_member_whose_server_user_was_removed_is_told_they_are_not_mapped", async () => {
-  await inCompany(async (c) => {
-    await c.admin("map U0ALICE alice");
-    c.users.remove("alice");
-    await dm(c.slack, "U0ALICE", "D0ALICE", "still there?");
-    assert.ok(c.web.posted.some((m) => (m.text as string).includes("not mapped to a server user")));
-  });
+test("test_a_server_user_cannot_make_the_bot_post_into_a_slack_channel_thread_or_another_users_dm_from_the_web", async () => {
+  await inCompany(
+    async (c) => {
+      await c.admin("map U0ALICE alice");
+      await c.admin("map U0BOB bob");
+      c.projects.current("bob"); // built before the bridge looks for projects to follow
+      c.slack.startPumps();
+      let turns = 0;
+      for (const chat of [GENERAL_THREAD, ALICE_CHAT]) {
+        const sent = await fetch(`${c.server.url}/api/lobby`, {
+          method: "POST",
+          headers: c.bobH,
+          body: JSON.stringify({ text: "hello", chat }),
+        });
+        assert.equal(sent.status, 200);
+        turns += 2;
+        await until(() => c.brain.requests.length >= turns);
+        await settle(c.slack);
+      }
+      assert.ok(!c.web.posted.some((m) => m.channel === "C0GENERAL"));
+      assert.ok(!c.web.posted.some((m) => m.channel === "D0ALICE"));
+    },
+    new FakeBrain(
+      result("r1", "", ROUTE),
+      result("d1", "Hello"),
+      result("r2", "", ROUTE),
+      result("d2", "Hello"),
+    ),
+  );
 });
 
-// -- one user cannot reach another's chats ------------------------------------------------
-
-/** Bob's web turn into `chat`, and what the bot posted to Slack once it ended. */
-async function webTurnPosts(c: Company, chat: string): Promise<void> {
-  await c.admin("map U0ALICE alice");
-  await c.admin("map U0BOB bob");
-  c.projects.current("bob"); // built before the bridge looks for projects to follow
-  c.slack.startPumps();
-  const sent = await fetch(`${c.server.url}/api/lobby`, {
-    method: "POST",
-    headers: c.bobH,
-    body: JSON.stringify({ text: "hello", chat }),
-  });
-  assert.equal(sent.status, 200);
-  await until(() => c.brain.requests.length >= 2);
-  await settle(c.slack);
-}
-
-test("test_a_server_user_cannot_make_the_bot_post_into_a_slack_channel_thread_from_the_web", async () => {
+test("test_a_slip_belongs_to_its_server_user_alone_before_and_after_a_restart_and_goes_with_a_removed_user", async () => {
   await inCompany(async (c) => {
-    await webTurnPosts(c, GENERAL_THREAD);
-    assert.ok(!c.web.posted.some((m) => m.channel === "C0GENERAL"));
-  });
-});
+    const { p, fid, approve, reject, key } = await aliceGate(c);
 
-test("test_a_server_user_cannot_make_the_bot_post_into_another_users_dm_from_the_web", async () => {
-  await inCompany(async (c) => {
-    await webTurnPosts(c, ALICE_CHAT);
-    assert.ok(!c.web.posted.some((m) => m.channel === "D0ALICE"));
-  });
-});
-
-test("test_a_mapped_members_dm_still_gets_output_after_a_restart", async () => {
-  await inCompany(async (c) => {
-    await c.admin("map U0ALICE alice");
-    await dm(c.slack, "U0ALICE", "D0ALICE", "/repo");
-    const web2 = slackWeb();
-    const restarted = slackOver(c.dir, c.hub, c.secrets, web2);
-    restarted.startPumps();
-    await c.projects.current("alice").channels.notify(ALICE_CHAT, "after the restart");
-    await settle(restarted);
-    assert.ok(web2.posted.some((m) => m.channel === "D0ALICE" && /after the restart/.test(m.text)));
-  });
-});
-
-test("test_a_mapped_member_cannot_press_another_users_slip", async () => {
-  await inCompany(async (c) => {
-    const { p, fid, approve } = await aliceGate(c);
+    // a mapped member cannot press another user's slip, nor submit their reject modal
     await click(c.slack, "U0BOB", "D0ALICE", approve.action_id);
     assert.equal(c.web.ephemerals.at(-1)?.text, OWNER_ANSWERS);
     assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
-  }, gated());
-});
-
-test("test_a_mapped_member_cannot_submit_another_users_reject_modal", async () => {
-  await inCompany(async (c) => {
-    const { p, fid, key } = await aliceGate(c);
     await submit(c.slack, "U0BOB", "D0ALICE", key);
     assert.equal(c.web.ephemerals.at(-1)?.text, OWNER_ANSWERS);
+    assert.equal(c.web.ephemerals.length, 2);
     assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
-  }, gated());
-});
+    assert.ok(reject.action_id.endsWith(key));
 
-test("test_the_user_a_slip_belongs_to_answers_it_after_a_restart_without_a_repost", async () => {
-  await inCompany(async (c) => {
-    const { p, fid, approve } = await aliceGate(c);
-    const web2 = slackWeb();
-    const restarted = slackOver(c.dir, c.hub, c.secrets, web2);
-    restarted.startPumps();
-    await settle(restarted);
-    assert.equal(web2.posted.length, 0); // the waiting slip is not posted again
-    await click(restarted, "U0ALICE", "D0ALICE", approve.action_id);
-    await p.orch.waitIdle();
-    assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
-  }, gated());
-});
-
-test("test_a_slip_restored_after_a_restart_still_refuses_another_user", async () => {
-  await inCompany(async (c) => {
-    const { p, fid, approve } = await aliceGate(c);
-    const web2 = slackWeb();
-    const restarted = slackOver(c.dir, c.hub, c.secrets, web2);
-    await click(restarted, "U0BOB", "D0ALICE", approve.action_id); // before any pump: restored from the file
-    assert.equal(web2.ephemerals.at(-1)?.text, OWNER_ANSWERS);
-    assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
-  }, gated());
-});
-
-test("test_a_slip_of_a_server_user_removed_before_a_restart_is_dropped_not_restored", async () => {
-  await inCompany(async (c) => {
-    const { p, fid, approve } = await aliceGate(c);
-    c.users.remove("alice");
+    // a slip restored after a restart (before any pump, from the file) still refuses another user
     const web2 = slackWeb();
     const restarted = slackOver(c.dir, c.hub, c.secrets, web2);
     await click(restarted, "U0BOB", "D0ALICE", approve.action_id);
-    assert.equal(web2.ephemerals.length, 0); // gone, not a refusal and not a restart's notice
+    assert.equal(web2.ephemerals.at(-1)?.text, OWNER_ANSWERS);
     assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
+
+    // the user a slip belongs to answers it after a restart, without a repost
+    const web3 = slackWeb();
+    const again = slackOver(c.dir, c.hub, c.secrets, web3);
+    again.startPumps();
+    await settle(again);
+    assert.equal(web3.posted.length, 0); // the waiting slip is not posted again
+    await click(again, "U0ALICE", "D0ALICE", approve.action_id);
+    await p.orch.waitIdle();
+    assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
+
+    // a slip of a server user removed before a restart is dropped, not restored
+    await settle(again); // the plan gate's slip is posted by `again`
+    const [planApprove] = buttons(web3.posted);
+    c.users.remove("alice");
+    const web4 = slackWeb();
+    const last = slackOver(c.dir, c.hub, c.secrets, web4);
+    await click(last, "U0BOB", "D0ALICE", planApprove.action_id);
+    assert.equal(web4.ephemerals.length, 0); // gone, not a refusal and not a restart's notice
+    assert.equal(p.orch.feature(fid).state, State.PLAN_GATE);
     assert.deepEqual(JSON.parse(readFileSync(path.join(c.dir, "slack.json"), "utf-8")).slips, []);
   }, gated());
 });

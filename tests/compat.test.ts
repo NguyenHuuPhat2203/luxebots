@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -26,17 +27,24 @@ import {
   isoSeconds,
   KeyError,
   OSError,
+  pieces,
+  pyDumps,
   pyG,
   pyInt,
   pyRepr,
+  pyReprJson,
+  pyStr,
+  pyType,
   readJson,
   readText,
+  reason,
   relativeTo,
   resolveReal,
   sha256Hex,
   splitLines,
   ValueError,
   which,
+  writeJson,
 } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
 
@@ -49,7 +57,7 @@ function thrown(fn: () => unknown): unknown {
   throw new Error("did not throw");
 }
 
-test("test_is_os_error_is_false_for_abort_and_url_errors", async () => {
+test("test_errors_know_a_system_error_from_an_abort_or_a_url_error_and_carry_their_name_and_text", async () => {
   const ac = new AbortController();
   const pending = delay(1000, undefined, { signal: ac.signal });
   ac.abort();
@@ -59,38 +67,252 @@ test("test_is_os_error_is_false_for_abort_and_url_errors", async () => {
   const url = thrown(() => new URL("x"));
   assert.equal((url as { code?: string }).code, "ERR_INVALID_URL");
   assert.equal(isOSError(url), false);
+
+  const enoent = thrown(() => statSync(path.join(tmpDir(), "x")));
+  assert.equal((enoent as { code?: string }).code, "ENOENT");
+  assert.equal(isOSError(enoent), true);
+  assert.equal(isOSError(new OSError("x")), true);
+  assert.equal(isOSError(new Error("x")), false);
+  assert.equal(isOSError("ENOENT"), false);
+  assert.equal(isOSError(null), false);
+  assert.equal(isOSError(undefined), false);
+
+  const v = new ValueError("bad");
+  assert.ok(v instanceof Error);
+  assert.equal(v.name, "ValueError");
+  assert.equal(v.message, "bad");
+  assert.equal(new KeyError("k").name, "KeyError");
+  assert.ok(new OSError("x") instanceof Error);
+
+  assert.equal(errorText(new Error("boom")), "boom");
+  assert.equal(errorText(new ValueError("")), "");
+  assert.equal(errorText("plain"), "plain");
+  assert.equal(errorText(7), "7");
+  assert.equal(errorText(null), "null");
+  assert.equal(errorText(undefined), "undefined");
+
+  // a network error's reason is the cause's text and never the URL; no cause: the error's own
+  assert.equal(
+    reason({ message: "fetch failed", cause: { message: "ECONNREFUSED" } }),
+    "ECONNREFUSED",
+  );
+  assert.equal(reason(new Error("plain")), "plain");
+  assert.equal(reason({ message: "m", cause: {} }), "m");
 });
 
-test("test_is_os_error_is_true_for_system_errors_and_os_error", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "compat-"));
-  try {
-    const enoent = thrown(() => statSync(path.join(dir, "x")));
-    assert.equal((enoent as { code?: string }).code, "ENOENT");
-    assert.equal(isOSError(enoent), true);
-    assert.equal(isOSError(new OSError("x")), true);
-    assert.equal(isOSError(new Error("x")), false);
-    assert.equal(isOSError("ENOENT"), false);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", () => {
+  const LINES: [string, string[]][] = [
+    ["a\r\nb\rc\u2028d\ne\n", ["a", "b", "c", "d", "e"]],
+    ["a\n\n", ["a", ""]],
+    ["", []],
+    ["a\x85b\x1cc\fd\ve", ["a", "b", "c", "d", "e"]],
+    ["\n", [""]],
+    ["a", ["a"]],
+    ["a\r\n\r\nb", ["a", "", "b"]],
+    ["a\r\r\nb", ["a", "", "b"]],
+    ["a\u2029b\x1dc\x1ed", ["a", "b", "c", "d"]],
+    ["dòng một\r\ndòng hai", ["dòng một", "dòng hai"]],
+  ];
+  for (const [text, want] of LINES) assert.deepEqual(splitLines(text), want, JSON.stringify(text));
+
+  const REPR: [string, string][] = [
+    ["abc", "'abc'"],
+    ["it's", `"it's"`],
+    [`say "hi"`, `'say "hi"'`],
+    [`it's "x"`, `'it\\'s "x"'`],
+    ["a\nb\\c", "'a\\nb\\\\c'"],
+    ["", "''"],
+    ["a\tb\rc", "'a\\tb\\rc'"],
+    ["tiếng Việt", "'tiếng Việt'"],
+    ["😀", "'😀'"],
+  ];
+  for (const [s, want] of REPR) assert.equal(pyRepr(s), want, JSON.stringify(s));
+
+  const JSONS: [unknown, string][] = [
+    [null, "None"],
+    [undefined, "None"],
+    [true, "True"],
+    [false, "False"],
+    ["it's", `"it's"`],
+    [3, "3"],
+    [1.5, "1.5"],
+    [[1, "a", null, [true]], "[1, 'a', None, [True]]"],
+    [{ a: [], b: { c: "d" } }, "{'a': [], 'b': {'c': 'd'}}"],
+    [[], "[]"],
+    [{}, "{}"],
+  ];
+  for (const [v, want] of JSONS) assert.equal(pyReprJson(v), want, JSON.stringify(v));
+  assert.equal(pyStr("as is 'quoted'"), "as is 'quoted'");
+  assert.equal(pyStr(null), "None");
+  assert.equal(pyStr(["a"]), "['a']");
+  const TYPES: [unknown, string][] = [
+    [null, "NoneType"],
+    [undefined, "NoneType"],
+    [[], "list"],
+    [{}, "dict"],
+    [true, "bool"],
+    [3, "int"],
+    [3.5, "float"],
+    ["x", "str"],
+  ];
+  for (const [v, want] of TYPES) assert.equal(pyType(v), want, JSON.stringify(v));
+
+  const INTS: [unknown, number][] = [
+    [" 12 ", 12],
+    [3.9, 3],
+    [-3.9, -3],
+    [true, 1],
+    [false, 0],
+    ["+7", 7],
+    ["-0", -0],
+    ["\n42\t", 42],
+    ["007", 7],
+    [0, 0],
+  ];
+  for (const [v, want] of INTS) assert.equal(pyInt(v), want, JSON.stringify(v));
+  for (const bad of ["1.5", "", " ", "1e3", "0x10", "1 2", "abc", "٣"]) {
+    assert.ok(thrown(() => pyInt(bad)) instanceof ValueError, JSON.stringify(bad));
   }
+  assert.match(
+    (thrown(() => pyInt("x")) as Error).message,
+    /invalid literal for int\(\) with base 10: 'x'/,
+  );
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.ok(thrown(() => pyInt(bad)) instanceof ValueError, String(bad));
+  }
+  for (const bad of [null, undefined, [], {}]) {
+    assert.ok(thrown(() => pyInt(bad)) instanceof TypeError, JSON.stringify(bad));
+  }
+  assert.match((thrown(() => pyInt(null)) as Error).message, /not 'NoneType'/);
+
+  assert.deepEqual(["b", "B", "a"].sort(byCodePoint), ["B", "a", "b"]);
+  assert.deepEqual(["é", "e", "z", "Z"].sort(byCodePoint), ["Z", "e", "z", "é"]);
+  assert.ok(byCodePoint("\uFF5E", "😀") < 0); // U+FF5E < U+1F600, though UTF-16 units say otherwise
+  assert.ok(byCodePoint("😀", "\uFF5E") > 0);
+  assert.ok(byCodePoint("a", "b") < 0);
+  assert.ok(byCodePoint("a", "ab") < 0); // a prefix sorts first
+  assert.equal(byCodePoint("same", "same"), 0);
+  assert.equal(byCodePoint("", ""), 0);
+
+  const abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  assert.equal(sha256Hex("abc"), abc);
+  assert.equal(sha256Hex(new TextEncoder().encode("abc")), abc);
+  assert.equal(sha256Hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  assert.notEqual(sha256Hex("é"), sha256Hex("e\u0301")); // bytes, not looks
+
+  const names = ["b", "A", "a2", "C", "_x"];
+  const want =
+    process.platform === "win32" ? ["_x", "A", "a2", "b", "C"] : ["A", "C", "_x", "a2", "b"];
+  assert.deepEqual([...names].sort(comparePaths), want);
+  assert.equal(comparePaths("a", "a"), 0);
+  assert.notEqual(comparePaths("A", "a"), 0); // a tie of the lower-cased falls back to the strings
 });
 
-test("test_split_lines_follows_python_splitlines", () => {
-  assert.deepEqual(splitLines("a\r\nb\rc\u2028d\ne\n"), ["a", "b", "c", "d", "e"]);
-  assert.deepEqual(splitLines("a\n\n"), ["a", ""]);
-  assert.deepEqual(splitLines(""), []);
-  assert.deepEqual(splitLines("a\x85b\x1cc\fd\ve"), ["a", "b", "c", "d", "e"]);
+test("test_fixed_and_pyG_round_like_python_an_exact_binary_tie_to_the_even_digit", () => {
+  const FIXED: [number, number, string][] = [
+    [2.5, 0, "2"],
+    [3.5, 0, "4"],
+    [0.5, 0, "0"],
+    [1.5, 0, "2"],
+    [-1.5, 0, "-2"],
+    [2.4, 0, "2"],
+    [2.6, 0, "3"],
+    [0.125, 2, "0.12"],
+    [0.375, 2, "0.38"],
+    [2.675, 2, "2.67"], // not a tie in binary: below
+    [0.165, 2, "0.17"],
+    [1.2345, 3, "1.234"],
+    [0.0625, 3, "0.062"],
+    [-0.0625, 3, "-0.062"],
+    [-0.0001, 2, "-0.00"], // the sign of a negative that rounds to zero stays
+    [-0, 1, "-0.0"],
+    [0, 2, "0.00"],
+    [1234.5678, 2, "1234.57"],
+    [-2.5, 0, "-2"],
+    [5, 3, "5.000"],
+    [1e-7, 3, "0.000"],
+    [123456789.125, 2, "123456789.12"],
+    [0.1, 25, "0.1000000000000000055511151"], // past 22 digits: the binary value as it is
+  ];
+  for (const [x, n, want] of FIXED) assert.equal(fixed(x, n), want, `fixed(${x}, ${n})`);
+  assert.equal(fixed(Number.POSITIVE_INFINITY, 2), "Infinity");
+  assert.equal(fixed(Number.NaN, 2), "NaN");
+  assert.equal(fixed(2 ** 53, 1), "9007199254740992.0");
+
+  const G: [number, string][] = [
+    [2.5, "2.5"],
+    [150, "150"],
+    [1234567, "1.23457e+06"],
+    [0.00001, "1e-05"],
+    [-187.3125, "-187.312"], // an exact tie in plain notation goes to even
+    [187.3125, "187.312"],
+    [0, "0"],
+    [100000, "100000"],
+    [999999.5, "1e+06"],
+    [0.0001, "0.0001"],
+    [123456, "123456"],
+    [1.5e-10, "1.5e-10"],
+    [1e100, "1e+100"],
+    [-0.5, "-0.5"],
+  ];
+  for (const [x, want] of G) assert.equal(pyG(x), want, `pyG(${x})`);
 });
 
-test("test_py_repr_quotes_like_python", () => {
-  assert.equal(pyRepr("abc"), "'abc'");
-  assert.equal(pyRepr("it's"), `"it's"`);
-  assert.equal(pyRepr(`say "hi"`), `'say "hi"'`);
-  assert.equal(pyRepr(`it's "x"`), `'it\\'s "x"'`);
-  assert.equal(pyRepr("a\nb\\c"), "'a\\nb\\\\c'");
+test("test_date_helpers_format_a_fixed_moment_in_local_time", () => {
+  const d = new Date(2026, 0, 5, 7, 3, 9); // local time: 5 Jan 2026 07:03:09
+  assert.equal(isoDate(d), "2026-01-05");
+  assert.equal(hourMinute(d), "07:03");
+  assert.equal(dayMonthTime(d), "05/01 07:03");
+  const late = new Date(2026, 11, 31, 23, 59, 59, 999);
+  assert.equal(isoDate(late), "2026-12-31");
+  assert.equal(hourMinute(late), "23:59");
+  assert.equal(dayMonthTime(late), "31/12 23:59");
+  assert.equal(isoSeconds(new Date(2026, 10, 20, 11, 55, 47)), "2026-11-20T11:55:47");
+  assert.equal(isoSeconds(new Date(2026, 0, 2, 3, 4, 5, 999)), "2026-01-02T03:04:05");
+  assert.equal(isoSeconds(new Date(2026, 0, 1, 0, 0, 0)), "2026-01-01T00:00:00"); // midnight
+  assert.match(isoSeconds(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
 });
 
-test("test_resolve_real_keeps_missing_tail", () => {
+test("test_json_dumps_and_pieces_write_what_python_and_the_chat_apps_expect", () => {
+  assert.equal(
+    pyDumps({ a: 1, b: [1, 2], c: { d: null } }),
+    '{"a": 1, "b": [1, 2], "c": {"d": null}}',
+  );
+  assert.equal(pyDumps([]), "[]");
+  assert.equal(pyDumps({}), "{}");
+  assert.equal(pyDumps("tiếng Việt é"), '"tiếng Việt é"'); // not ASCII-escaped
+  assert.equal(pyDumps({ a: undefined, b: 1 }), '{"b": 1}'); // undefined is left out
+  assert.equal(pyDumps(undefined), "null");
+  assert.equal(
+    pyDumps({ a: [1, { b: 2 }], c: [] }, 2),
+    '{\n  "a": [\n    1,\n    {\n      "b": 2\n    }\n  ],\n  "c": []\n}',
+  );
+  // a Map keeps its insertion order even when the keys look like numbers
+  assert.equal(
+    pyDumps(
+      new Map<unknown, unknown>([
+        ["2", 1],
+        ["1", 2],
+      ]),
+    ),
+    '{"2": 1, "1": 2}',
+  );
+  assert.equal(pyDumps(new Map()), "{}");
+
+  assert.deepEqual(pieces("short", 10), ["short"]);
+  assert.deepEqual(pieces("", 10), []);
+  assert.deepEqual(pieces("   ", 5), []); // only blanks: nothing to send
+  assert.deepEqual(pieces("   \n  ", 3), ["   "]); // blanks cut off a longer text are kept, the blank tail is not
+  assert.deepEqual(pieces("abcdefghij", 5), ["abcde", "fghij"]);
+  assert.deepEqual(pieces("abcde", 5), ["abcde"]); // exactly the limit: one piece
+  assert.deepEqual(pieces("abcdef", 5), ["abcde", "f"]);
+  assert.deepEqual(pieces("aaaa\nbbbb\ncccc", 10), ["aaaa\nbbbb\n", "cccc"]); // cut at a line end
+  assert.deepEqual(pieces("a\nbbbbbbbbbbbb", 8), ["a\nbbbbbb", "bbbbbb"]); // the line end is too early: cut at the limit
+  assert.deepEqual(pieces("ab😀cd", 3), ["ab", "😀c", "d"]); // never inside a surrogate pair
+  assert.equal(pieces("x".repeat(25), 10).join(""), "x".repeat(25));
+});
+
+test("test_file_helpers_resolve_classify_read_and_write_paths_as_python_does", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "compat-"));
   try {
     const real = resolveReal(dir);
@@ -99,6 +321,7 @@ test("test_resolve_real_keeps_missing_tail", () => {
       resolveReal(path.join(dir, "d", "no", "such")),
       path.join(real, "d", "no", "such"),
     );
+    assert.equal(resolveReal(path.join(dir, "d", "..", "d")), path.join(real, "d")); // dots folded
     let linked = true;
     try {
       symlinkSync(path.join(dir, "d"), path.join(dir, "ln"), "junction");
@@ -106,167 +329,59 @@ test("test_resolve_real_keeps_missing_tail", () => {
       linked = false;
     }
     if (linked) assert.equal(resolveReal(path.join(dir, "ln", "x")), path.join(real, "d", "x"));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
 
-test("test_is_file_and_is_dir_tell_a_file_from_a_folder", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "compat-"));
-  try {
     const file = path.join(dir, "f.txt");
     writeFileSync(file, "x");
     assert.deepEqual([isFile(file), isDir(file)], [true, false]);
     assert.deepEqual([isFile(dir), isDir(dir)], [false, true]);
     assert.deepEqual([isFile(path.join(dir, "no")), isDir(path.join(dir, "no"))], [false, false]);
+    assert.deepEqual([isFile(path.join(file, "x")), isDir(path.join(file, "x"))], [false, false]); // under a file
+
+    const md = path.join(dir, "a.md");
+    writeFileSync(md, "a\r\nb\rc\n\r\nd");
+    assert.equal(readText(md), "a\nb\nc\n\nd");
+    writeFileSync(md, "");
+    assert.equal(readText(md), "");
+
+    // JSON: a fallback for no file, the file's name in the error of a broken one
+    const json = path.join(dir, "inbox.json");
+    assert.deepEqual(readJson(json, { a: 1 }), { a: 1 });
+    writeFileSync(json, '{"a": 1,}');
+    assert.throws(
+      () => readJson(json, {}),
+      (e) => e instanceof ValueError && e.message.startsWith(`${json}: `),
+    );
+    writeFileSync(json, "");
+    assert.throws(() => readJson(json, {}), ValueError); // an empty file is broken, not absent
+    writeFileSync(json, '{"a": 2}');
+    assert.deepEqual(readJson(json, {}), { a: 2 });
+    assert.throws(() => readJson(dir, {}), /EISDIR|EPERM|EACCES/); // another failure is not the fallback
+
+    // writeJson: folders made, two-space indent and a final newline, no temp file left behind
+    const out = path.join(dir, "n", "m", "out.json");
+    writeJson(out, { a: [1], tiếng: "Việt" });
+    assert.equal(readFileSync(out, "utf-8"), '{\n  "a": [\n    1\n  ],\n  "tiếng": "Việt"\n}\n');
+    writeJson(out, { b: 2 });
+    assert.deepEqual(readJson(out, null), { b: 2 });
+    assert.deepEqual(readdirSync(path.dirname(out)), ["out.json"]);
+    if (process.platform !== "win32") {
+      writeJson(out, {}, { mode: 0o600 });
+      assert.equal(statSync(out).mode & 0o777, 0o600);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
 
-test("test_error_text_is_message_or_string", () => {
-  assert.equal(errorText(new Error("boom")), "boom");
-  assert.equal(errorText("plain"), "plain");
-  assert.equal(errorText(7), "7");
-});
-
-test("test_date_helpers_format_a_fixed_moment", () => {
-  const d = new Date(2026, 0, 5, 7, 3, 9); // local time: 5 Jan 2026 07:03:09
-  assert.equal(isoDate(d), "2026-01-05");
-  assert.equal(hourMinute(d), "07:03");
-  assert.equal(dayMonthTime(d), "05/01 07:03");
-});
-
-test("test_py_int_reads_integers_as_python_does_and_refuses_the_rest", () => {
-  assert.equal(pyInt(" 12 "), 12);
-  assert.equal(pyInt(3.9), 3);
-  assert.equal(pyInt(true), 1);
-  assert.ok(thrown(() => pyInt("1.5")) instanceof ValueError);
-  assert.ok(thrown(() => pyInt("")) instanceof ValueError);
-  assert.ok(thrown(() => pyInt(null)) instanceof TypeError);
-});
-
-test("test_by_code_point_orders_by_code_point_not_locale", () => {
-  assert.deepEqual(["b", "B", "a"].sort(byCodePoint), ["B", "a", "b"]);
-});
-
-test("test_by_code_point_puts_an_astral_character_after_one_in_the_top_of_the_bmp", () => {
-  assert.ok(byCodePoint("\uFF5E", "😀") < 0); // U+FF5E < U+1F600, though UTF-16 units say otherwise
-  assert.ok(byCodePoint("😀", "\uFF5E") > 0);
-  assert.ok(byCodePoint("a", "b") < 0);
-  assert.equal(byCodePoint("same", "same"), 0);
-});
-
-test("test_read_text_turns_crlf_and_lone_cr_into_lf", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "luxebots-"));
-  try {
-    const file = path.join(dir, "a.md");
-    writeFileSync(file, "a\r\nb\rc\n");
-    assert.equal(readText(file), "a\nb\nc\n");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("test_isoSeconds_formats_local_time_as_YYYY_MM_DDTHH_MM_SS_with_no_zone", () => {
-  assert.equal(isoSeconds(new Date(2026, 10, 20, 11, 55, 47)), "2026-11-20T11:55:47");
-  assert.equal(isoSeconds(new Date(2026, 0, 2, 3, 4, 5, 999)), "2026-01-02T03:04:05");
-  assert.match(isoSeconds(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
-});
-
-test("test_sha256Hex_hashes_strings_UTF_8_and_bytes", () => {
-  const abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-  assert.equal(sha256Hex("abc"), abc);
-  assert.equal(sha256Hex(new TextEncoder().encode("abc")), abc);
-});
-
-test("test_which_finds_node_on_PATH_and_returns_null_for_a_missing_command", () => {
-  const found = which("node");
-  assert.notEqual(found, null);
-  assert.equal(which("no-such-command-luxebots"), null);
-});
-
-test("test_fixed_rounds_half_to_even_like_Pythons_round_on_the_exact_binary_value", () => {
-  assert.equal(fixed(2.5, 0), "2");
-  assert.equal(fixed(3.5, 0), "4");
-  assert.equal(fixed(0.5, 0), "0");
-  assert.equal(fixed(1.5, 0), "2");
-  assert.equal(fixed(-1.5, 0), "-2");
-  assert.equal(fixed(2.4, 0), "2");
-  assert.equal(fixed(2.6, 0), "3");
-  assert.equal(fixed(0.125, 2), "0.12");
-  assert.equal(fixed(0.375, 2), "0.38");
-  assert.equal(fixed(2.675, 2), "2.67");
-  assert.equal(fixed(0.165, 2), "0.17");
-  assert.equal(fixed(1.2345, 3), "1.234");
-  assert.equal(fixed(0.0625, 3), "0.062");
-});
-
-test("test_ValueError_and_KeyError_are_Errors_that_carry_their_own_name", () => {
-  const v = new ValueError("bad");
-  assert.ok(v instanceof Error);
-  assert.equal(v.name, "ValueError");
-  assert.equal(v.message, "bad");
-  assert.equal(new KeyError("k").name, "KeyError");
-});
-
-test("test_isOSError_is_true_for_OSError_and_Node_system_errors_false_for_a_plain_Error", () => {
-  assert.equal(isOSError(new OSError("x")), true);
-  let fsError: unknown;
-  try {
-    readFileSync("D:/no/such/file/here");
-  } catch (e) {
-    fsError = e;
-  }
-  assert.equal(isOSError(fsError), true);
-  assert.equal(isOSError(new Error("x")), false);
-  assert.equal(isOSError("ENOENT"), false);
-});
-
-test("test_comparePaths_orders_like_sorted_paths_on_windows", () => {
-  const names = ["b", "A", "a2", "C", "_x"];
-  const want =
-    process.platform === "win32" ? ["_x", "A", "a2", "b", "C"] : ["A", "C", "_x", "a2", "b"];
-  assert.deepEqual([...names].sort(comparePaths), want);
-});
-
-test("test_fixed_is_Pythons_f_string_an_exact_binary_tie_goes_to_the_even_digit", () => {
-  assert.equal(fixed(0.0625, 3), "0.062");
-  assert.equal(fixed(0.125, 2), "0.12");
-  assert.equal(fixed(2.5, 0), "2");
-  assert.equal(fixed(-0.0625, 3), "-0.062");
-  assert.equal(fixed(1.5, 0), "2");
-});
-
-test("test_pyG_is_Pythons_g_format_exponent_included", () => {
-  assert.equal(pyG(2.5), "2.5");
-  assert.equal(pyG(150), "150");
-  assert.equal(pyG(1234567), "1.23457e+06");
-  assert.equal(pyG(0.00001), "1e-05");
-});
-
-test("test_readJson_gives_the_fallback_for_no_file_and_names_the_file_when_it_is_broken", () => {
-  const dir = tmpDir();
-  assert.deepEqual(readJson(path.join(dir, "none.json"), { a: 1 }), { a: 1 });
-  const file = path.join(dir, "inbox.json");
-  writeFileSync(file, '{"a": 1,}');
-  assert.throws(
-    () => readJson(file, {}),
-    (e) => e instanceof ValueError && e.message.startsWith(`${file}: `),
-  );
-  writeFileSync(file, '{"a": 2}');
-  assert.deepEqual(readJson(file, {}), { a: 2 });
-});
-
-test("test_relativeTo_is_the_posix_path_inside_the_root_dot_for_the_root_null_outside", () => {
   const root = path.resolve("a", "repo");
   assert.equal(relativeTo(root, path.join(root, "x", "y.ts")), "x/y.ts");
   assert.equal(relativeTo(root, root), ".");
   assert.equal(relativeTo(root, path.resolve("a", "other")), null);
-});
+  assert.equal(relativeTo(root, path.resolve("a", "repo-sibling", "x")), null); // a prefix is not inside
+  assert.equal(relativeTo(root, path.resolve("a")), null); // the parent
+  assert.equal(relativeTo(root, path.join(root, "..", "repo", "z")), "z");
 
-test("test_fixed_keeps_the_sign_of_a_negative_that_rounds_to_zero_pyG_rounds_an_exact_tie_to_even", () => {
-  assert.equal(fixed(-0.0001, 2), "-0.00");
-  assert.equal(pyG(-187.3125), "-187.312");
-  assert.equal(pyG(187.3125), "187.312");
+  assert.notEqual(which("node"), null);
+  assert.equal(which("no-such-command-luxebots"), null);
+  assert.equal(which(path.join(tmpDir(), "no-such-file")), null); // a path: looked at as it is
+  assert.equal(which(process.execPath), process.execPath); // a path to a real file
 });

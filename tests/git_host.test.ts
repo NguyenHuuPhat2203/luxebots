@@ -15,81 +15,99 @@ import {
   scrubToken,
 } from "../src/integrations/git_host.ts";
 
-test("test_parseRemote_reads_a_gitlab_project_with_subgroups", () => {
-  assert.deepEqual(parseRemote("git@gitlab.com:team/sub/api.git"), {
-    provider: "gitlab",
-    baseUrl: "https://gitlab.com",
-    projectPath: "team/sub/api",
-  });
+const GL = (baseUrl: string, projectPath: string) => ({ provider: "gitlab", baseUrl, projectPath });
+const GH = (projectPath: string) => ({
+  provider: "github",
+  baseUrl: "https://github.com",
+  projectPath,
 });
 
-test("test_parseRemote_reads_a_github_https_remote", () => {
-  assert.deepEqual(parseRemote("https://github.com/acme/web.git"), {
-    provider: "github",
-    baseUrl: "https://github.com",
-    projectPath: "acme/web",
-  });
-});
+test("test_parseRemote_reads_a_remote_of_each_host_by_its_name_or_by_the_address_it_was_told_of", () => {
+  const CASES: [string, Record<string, string> | undefined, unknown][] = [
+    ["git@gitlab.com:team/sub/api.git", undefined, GL("https://gitlab.com", "team/sub/api")],
+    ["https://github.com/acme/web.git", undefined, GH("acme/web")],
+    // self-hosted GitLab by its name alone, ssh and https with a port
+    ["git@gitlab.corp.local:team/api.git", undefined, GL("https://gitlab.corp.local", "team/api")],
+    [
+      "https://gitlab.corp.local:8443/team/api.git",
+      undefined,
+      GL("https://gitlab.corp.local:8443", "team/api"),
+    ],
+    // a configured host whose name says nothing, ssh with a custom port, and https on its port
+    [
+      "ssh://git@code.corp.local:2222/platform/core/svc.git",
+      { gitlab: "https://code.corp.local" },
+      GL("https://code.corp.local", "platform/core/svc"),
+    ],
+    [
+      "https://code.corp.local:8443/platform/core/svc.git",
+      { gitlab: "https://code.corp.local:8443" },
+      GL("https://code.corp.local:8443", "platform/core/svc"),
+    ],
+    [
+      "git@ghe.corp.local:team/app.git",
+      { github: "https://ghe.corp.local" },
+      { provider: "github", baseUrl: "https://ghe.corp.local", projectPath: "team/app" },
+    ],
+    // spellings of one project
+    ["https://github.com/acme/web", undefined, GH("acme/web")],
+    ["https://github.com/acme/web/", undefined, GH("acme/web")],
+    ["git@github.com:acme/web.git", undefined, GH("acme/web")],
+    ["ssh://git@github.com/acme/web.git", undefined, GH("acme/web")],
+    ["https://user:pw@github.com/acme/web.git", undefined, GH("acme/web")],
+    ["https://GitHub.com/acme/web.git", undefined, GH("acme/web")],
+    ["https://github.com/acme/web.git?x=1", undefined, GH("acme/web")],
+    ["https://gitlab.com/a/b/c/d.git", undefined, GL("https://gitlab.com", "a/b/c/d")],
+    ["https://github.com/acme/ü.git", undefined, GH("acme/%C3%BC")], // unicode: percent-encoded
+    // no host it was not told of, nothing that climbs out of its project, nothing that is no project
+    ["https://unknown.example/foo/bar.git", undefined, null],
+    ["https://gitlab.com/team/../secret.git", undefined, null],
+    ["git@gitlab.com:team/./x.git", undefined, null],
+    ["https://gitlab.com//x.git", undefined, null],
+    // a token never crosses to another origin of the same name
+    [
+      "https://code.corp.local:9999/team/repo.git",
+      { gitlab: "https://code.corp.local:8443" },
+      null,
+    ],
+    // a configured host of another name does not take a public host's remote
+    ["https://github.com/acme/web.git", { gitlab: "https://code.corp.local" }, GH("acme/web")],
+    // a configured address that is no url is skipped
+    ["https://code.corp.local/team/repo.git", { gitlab: "not a url" }, null],
+    // an ssh remote has no port to compare: the configured address keeps its own
+    [
+      "git@code.corp.local:team/repo.git",
+      { gitlab: "https://code.corp.local:8443" },
+      GL("https://code.corp.local:8443", "team/repo"),
+    ],
+    // two providers at one address: the first of the list answers
+    [
+      "https://code.corp.local/team/repo.git",
+      { gitlab: "https://code.corp.local", github: "https://code.corp.local" },
+      GL("https://code.corp.local", "team/repo"),
+    ],
+    [
+      "https://code.corp.local/team/repo.git",
+      { github: "https://code.corp.local/" },
+      { provider: "github", baseUrl: "https://code.corp.local", projectPath: "team/repo" },
+    ],
+    ["", undefined, null],
+    ["not a url", undefined, null],
+    ["https://github.com/acme", undefined, null],
+    ["file:///tmp/x.git", undefined, null],
+    ["/tmp/x.git", undefined, null],
+  ];
+  for (const [remote, configured, want] of CASES) {
+    assert.deepEqual(parseRemote(remote, configured), want, JSON.stringify([remote, configured]));
+  }
 
-test("test_parseRemote_reads_a_self_hosted_gitlab_by_its_name_alone", () => {
-  assert.deepEqual(parseRemote("git@gitlab.corp.local:team/api.git"), {
-    provider: "gitlab",
-    baseUrl: "https://gitlab.corp.local",
-    projectPath: "team/api",
-  });
-  assert.deepEqual(parseRemote("https://gitlab.corp.local:8443/team/api.git"), {
-    provider: "gitlab",
-    baseUrl: "https://gitlab.corp.local:8443",
-    projectPath: "team/api",
-  });
-});
-
-test("test_parseRemote_reads_a_ssh_remote_of_a_configured_host_whose_name_says_nothing", () => {
-  // Self-hosted GitLab whose domain does not contain "gitlab", with custom port
-  assert.deepEqual(
-    parseRemote("ssh://git@code.corp.local:2222/platform/core/svc.git", {
-      gitlab: "https://code.corp.local",
-    }),
-    {
-      provider: "gitlab",
-      baseUrl: "https://code.corp.local",
-      projectPath: "platform/core/svc",
-    },
-  );
-});
-
-test("test_parseRemote_reads_an_https_remote_of_a_configured_host_on_its_port", () => {
-  assert.deepEqual(
-    parseRemote("https://code.corp.local:8443/platform/core/svc.git", {
-      gitlab: "https://code.corp.local:8443",
-    }),
-    {
-      provider: "gitlab",
-      baseUrl: "https://code.corp.local:8443",
-      projectPath: "platform/core/svc",
-    },
-  );
-});
-
-test("test_parseRemote_reads_a_configured_github_enterprise_by_its_address", () => {
-  assert.deepEqual(
-    parseRemote("git@ghe.corp.local:team/app.git", { github: "https://ghe.corp.local" }),
-    { provider: "github", baseUrl: "https://ghe.corp.local", projectPath: "team/app" },
-  );
-});
-
-test("test_parseRemote_knows_no_host_it_was_not_told_of", () => {
-  assert.equal(parseRemote("https://unknown.example/foo/bar.git"), null);
-});
-
-test("test_prRef_writes_a_number_the_way_each_host_does", () => {
+  // a number is written the way each host does
   assert.equal(prRef("gitlab", 12), "!12");
   assert.equal(prRef("github", 12), "#12");
-});
-
-test("test_prLabel_adds_what_each_host_calls_its_request", () => {
   assert.equal(prLabel("gitlab", 12), "MR !12");
   assert.equal(prLabel("github", 12), "PR #12");
+  assert.equal(prRef("gitlab", 0), "!0");
+  assert.equal(prLabel("github", 0), "PR #0");
 });
 
 /** A GitLab that answers like the real one for project `team/sub/api` of `code.corp.local`. */
@@ -142,30 +160,15 @@ function gitlab(token: string) {
 
 const GITLAB_TOKEN = "glpat-super-secret-12345";
 
-test("test_the_account_behind_a_gitlab_token_is_the_user_its_api_names", async () => {
-  const { fetchFn, calls } = gitlab(GITLAB_TOKEN);
+test("test_a_gitlab_host_names_the_account_finds_creates_and_reads_merge_requests_and_never_holds_the_token_in_an_error", async () => {
+  const { host, calls, fetchFn } = gitlab(GITLAB_TOKEN);
   const user = await realHosts(fetchFn).account("gitlab", "https://code.corp.local", GITLAB_TOKEN);
   assert.equal(user, "alice");
   assert.equal(calls[0].url, "https://code.corp.local/api/v4/user");
   assert.equal(calls[0].headers["private-token"], GITLAB_TOKEN);
-});
 
-test("test_a_refused_token_is_named_by_the_hosts_own_message_not_its_json", async () => {
-  const fetchFn: typeof fetch = async () =>
-    new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), { status: 401 });
-  await assert.rejects(
-    realHosts(fetchFn).account("github", "https://github.com", "ghp_wrong"),
-    (e: Error) => e.message === "GitHub HTTP 401: Bad credentials",
-  );
-});
-
-test("test_gitlab_host_finds_no_open_mr_for_a_branch_without_one", async () => {
-  const { host } = gitlab(GITLAB_TOKEN);
   assert.equal(await host.findOpenPR("luxebots/abcd1234-a1b2", "main"), null);
-});
 
-test("test_gitlab_host_creates_an_open_mr_with_a_draft_title_and_its_labels", async () => {
-  const { host, calls } = gitlab(GITLAB_TOKEN);
   const pr = await host.createPR({
     branch: "luxebots/abcd1234-a1b2",
     base: "main",
@@ -183,27 +186,22 @@ test("test_gitlab_host_creates_an_open_mr_with_a_draft_title_and_its_labels", as
   assert.equal(posted.title, "Draft: Add 2FA");
   assert.equal(posted.labels, "luxebots,feature");
   assert.equal(posted.remove_source_branch, true);
-});
-
-test("test_gitlab_host_encodes_the_subgroup_path_and_signs_with_the_private_token", async () => {
-  const { host, calls } = gitlab(GITLAB_TOKEN);
-  await host.createPR({ branch: "luxebots/abcd1234-a1b2", base: "main", title: "T", body: "B" });
-  const post = calls.find((c) => c.method === "POST");
-  assert.ok(post);
+  // the subgroup path is encoded and the call is signed with the private token
   assert.ok(post.url.includes("/projects/team%2Fsub%2Fapi/merge_requests"));
   assert.equal(post.headers["private-token"], GITLAB_TOKEN);
-});
 
-test("test_gitlab_host_reads_who_merged_an_mr_and_the_merge_commit", async () => {
-  const { host } = gitlab(GITLAB_TOKEN);
+  // not a draft, no labels: the title stays and no labels are sent
+  await host.createPR({ branch: "luxebots/abcd1234-a1b2", base: "main", title: "T", body: "B" });
+  const plain = JSON.parse(calls.filter((c) => c.method === "POST").at(-1)?.body as string);
+  assert.equal(plain.title, "T");
+  assert.ok(!plain.labels);
+
   const merged = await host.getPR(17);
   assert.equal(merged.state, "merged");
   assert.equal(merged.merged_by, "owner");
   assert.equal(merged.merge_commit, "deadbeef1234");
-});
 
-test("test_a_refused_gitlab_call_is_a_permanent_error_that_holds_no_token", async () => {
-  const { host } = gitlab(GITLAB_TOKEN);
+  // a refused call is a permanent error that holds no token
   await assert.rejects(
     () => host.getPR(999),
     (e: unknown) => {
@@ -214,10 +212,14 @@ test("test_a_refused_gitlab_call_is_a_permanent_error_that_holds_no_token", asyn
       return true;
     },
   );
-});
 
-test("test_scrubToken_removes_the_token_from_a_text", () => {
   assert.ok(!scrubToken(`err ${GITLAB_TOKEN} ok`, GITLAB_TOKEN).includes(GITLAB_TOKEN));
+  assert.equal(scrubToken("", GITLAB_TOKEN), "");
+  assert.equal(
+    scrubToken(`${GITLAB_TOKEN} and ${GITLAB_TOKEN}`, GITLAB_TOKEN),
+    "[redacted] and [redacted]",
+  );
+  assert.equal(scrubToken("abc", ""), "abc");
 });
 
 /** A GitHub that answers like the real one for `acme/web`: PR 42 was closed without a merge. */
@@ -265,13 +267,33 @@ function github() {
   return { host, calls, fetchFn };
 }
 
-test("test_the_account_behind_a_github_token_is_the_login_its_api_names", async () => {
-  const { fetchFn } = github();
-  assert.equal(await realHosts(fetchFn).account("github", "https://github.com", "ghp_s"), "bob");
-});
+/** A GitHub that opens PR 9 with a `javascript:` page and refuses everything else (its labels too). */
+const withHostileUrl = () => {
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/pulls")) {
+      return new Response(
+        JSON.stringify({
+          number: 9,
+          html_url: "javascript:alert(1)",
+          state: "open",
+          merged: false,
+          head: { ref: "luxebots/f1-aaaa" },
+          base: { ref: "main" },
+        }),
+        { status: 201 },
+      );
+    }
+    return new Response("forbidden", { status: 403 });
+  };
+  return new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
+};
 
-test("test_github_host_creates_a_pr_and_puts_its_labels_on_it", async () => {
-  const { host, calls } = github();
+test("test_a_github_host_names_the_account_labels_a_new_pr_tells_closed_from_merged_and_survives_a_hostile_page_or_a_label_error", async () => {
+  const { host, calls, fetchFn } = github();
+  assert.equal(await realHosts(fetchFn).account("github", "https://github.com", "ghp_s"), "bob");
+
   const pr = await host.createPR({
     branch: "luxebots/f1-aaaa",
     base: "main",
@@ -284,35 +306,42 @@ test("test_github_host_creates_a_pr_and_puts_its_labels_on_it", async () => {
   assert.ok(
     calls.some((c) => c.startsWith("POST https://api.github.com/repos/acme/web/issues/42/labels")),
   );
-});
 
-test("test_github_host_tells_a_pr_closed_without_a_merge_from_a_merged_one", async () => {
-  const { host } = github();
   const closed = await host.getPR(42);
   assert.equal(closed.state, "closed");
   assert.equal(closed.merged_by, null);
-});
 
-test("test_a_github_5xx_is_a_transient_error", async () => {
-  const { host } = github();
+  // a 5xx is a transient error
   await assert.rejects(
     () => host.getPR(500),
     (e: unknown) => e instanceof GitHostError && e.status === 502 && e.transient === true,
   );
+
+  // a refused token is named by the host's own message, not its json
+  const refused: typeof fetch = async () =>
+    new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), { status: 401 });
+  await assert.rejects(
+    realHosts(refused).account("github", "https://github.com", "ghp_wrong"),
+    (e: Error) => e.message === "GitHub HTTP 401: Bad credentials",
+  );
+
+  // a page that is not http is dropped to an empty url, and a label error does not fail the creation
+  const HOSTILE = { branch: "luxebots/f1-aaaa", base: "main", title: "Safe URL", body: "Body" };
+  const hostile = await withHostileUrl().createPR({ ...HOSTILE, labels: ["luxebots"] });
+  assert.equal(hostile.url, "");
+  assert.equal(hostile.number, 9);
+  assert.equal((await withHostileUrl().createPR({ ...HOSTILE, labels: ["a", "b"] })).number, 9);
 });
 
-test("test_a_host_that_gives_no_answer_is_a_transient_error", async () => {
+test("test_a_host_that_gives_no_answer_is_a_transient_error_and_a_redirect_is_not_followed", async () => {
   const down: typeof fetch = async () => {
     throw new Error("connect ECONNREFUSED");
   };
-  const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", down);
   await assert.rejects(
-    () => host.getPR(1),
+    () => new GitHubHost("https://github.com", "acme/web", "ghp_tok", down).getPR(1),
     (e: unknown) => e instanceof HostDown && e.transient === true,
   );
-});
 
-test("test_a_redirect_from_the_api_is_not_followed_and_is_no_transient_error", async () => {
   let seen = 0;
   const srv = createServer((_req, res) => {
     seen++;
@@ -337,80 +366,30 @@ test("test_a_redirect_from_the_api_is_not_followed_and_is_no_transient_error", a
   }
 });
 
-test("test_fake_git_host_finds_an_open_request_by_its_branch", async () => {
+test("test_the_fake_git_host_finds_an_open_request_by_its_branch_and_no_longer_once_it_is_merged_or_closed", async () => {
   const fake = new FakeGitHost("gitlab");
+  assert.equal(await fake.hosts().account("gitlab", "https://x", "t"), "tester");
+  const own = new FakeGitHost("github", {
+    baseUrl: "https://ghe.corp.local/",
+    projectPath: "acme/web",
+    user: "bob",
+  });
+  assert.equal(await own.hosts().account("github", "https://x", "t"), "bob");
+  const ghe = await own.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
+  assert.equal(ghe.url, "https://ghe.corp.local/acme/web/pull/1"); // its address without the trailing slash
+  assert.equal(ghe.ref, "#1");
   const pr = await fake.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
   assert.equal((await fake.findOpenPR("b1", "main"))?.number, pr.number);
-});
+  assert.equal(await fake.findOpenPR("other", "main"), null);
 
-test("test_fake_git_host_no_longer_finds_a_merged_request_open", async () => {
-  const fake = new FakeGitHost("gitlab");
-  const pr = await fake.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
   fake.markMerged(pr.number, "owner", "abc123");
   assert.equal((await fake.getPR(pr.number)).state, "merged");
   assert.equal(await fake.findOpenPR("b1", "main"), null);
-});
 
-test("test_fake_git_host_no_longer_finds_a_closed_request_open", async () => {
-  const fake = new FakeGitHost("gitlab");
-  const pr = await fake.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
-  fake.markClosed(pr.number);
-  assert.equal((await fake.getPR(pr.number)).state, "closed");
-  assert.equal(await fake.findOpenPR("b1", "main"), null);
-});
-
-test("test_parseRemote_rejects_a_path_that_climbs_out_of_its_project", () => {
-  assert.equal(parseRemote("https://gitlab.com/team/../secret.git"), null);
-});
-
-test("test_parseRemote_does_not_match_a_configured_host_on_another_port", () => {
-  // A token never crosses to another origin of the same name.
-  assert.equal(
-    parseRemote("https://code.corp.local:9999/team/repo.git", {
-      gitlab: "https://code.corp.local:8443",
-    }),
-    null,
-  );
-});
-
-/** A GitHub that opens PR 9 with a `javascript:` page and refuses everything else (its labels too). */
-const withHostileUrl = () => {
-  const fetchFn: typeof fetch = async (input, init) => {
-    const url = String(input);
-    const method = init?.method ?? "GET";
-    if (method === "POST" && url.endsWith("/pulls")) {
-      return new Response(
-        JSON.stringify({
-          number: 9,
-          html_url: "javascript:alert(1)",
-          state: "open",
-          merged: false,
-          head: { ref: "luxebots/f1-aaaa" },
-          base: { ref: "main" },
-        }),
-        { status: 201 },
-      );
-    }
-    return new Response("forbidden", { status: 403 });
-  };
-  return new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
-};
-const SAFE_URL = {
-  branch: "luxebots/f1-aaaa",
-  base: "main",
-  title: "Safe URL",
-  body: "Body",
-  labels: ["luxebots"],
-};
-
-test("test_a_pr_page_that_is_not_http_is_dropped_to_an_empty_url", async () => {
-  const pr = await withHostileUrl().createPR(SAFE_URL);
-  assert.equal(pr.url, "");
-});
-
-test("test_a_github_label_error_does_not_fail_the_creation_of_the_pr", async () => {
-  const pr = await withHostileUrl().createPR(SAFE_URL);
-  assert.equal(pr.number, 9);
+  const second = await fake.createPR({ branch: "b2", base: "main", title: "T", body: "B" });
+  fake.markClosed(second.number);
+  assert.equal((await fake.getPR(second.number)).state, "closed");
+  assert.equal(await fake.findOpenPR("b2", "main"), null);
 });
 
 // --- The repo bot's reading and writing ---------------------------------------
@@ -435,7 +414,20 @@ function routed(routes: [RegExp, number, unknown][]) {
 const SINCE = "2026-12-04T10:00:00Z";
 const alice = { login: "alice", id: 1 };
 
-test("test_github_comments_reads_issue_comments_review_comments_and_reviews_oldest_first", async () => {
+const commentBy = (author: string, association: string | null) => ({
+  id: "ic:1",
+  number: 5,
+  on: "issue" as const,
+  author,
+  author_id: 1,
+  association,
+  body: "@luxebots",
+  created_at: SINCE,
+  review: null,
+  url: "",
+});
+
+test("test_github_reads_comments_oldest_first_checks_who_may_write_and_reads_an_issue_and_replies_on_the_issues_conversation_for_a_pr_too", async () => {
   const { fetchFn, calls } = routed([
     [
       /issues\/comments\?/,
@@ -499,6 +491,12 @@ test("test_github_comments_reads_issue_comments_review_comments_and_reviews_olde
         },
       ],
     ],
+    [
+      /\/issues\/7$/,
+      200,
+      { title: "Add login", body: null, html_url: "https://github.com/acme/web/issues/7" },
+    ],
+    [/\/issues\/\d+\/comments$/, 201, {}],
   ]);
   const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
   const found = await host.comments(SINCE, [5]);
@@ -524,22 +522,26 @@ test("test_github_comments_reads_issue_comments_review_comments_and_reviews_olde
       "https://api.github.com/repos/acme/web/pulls/5/reviews?per_page=100",
     ],
   );
+
+  // an issue is read, and a reply goes to the issues' conversation for a PR too
+  calls.length = 0;
+  assert.deepEqual(await host.issue(7), {
+    title: "Add login",
+    body: "",
+    url: "https://github.com/acme/web/issues/7",
+  });
+  await host.comment(7, "issue", "hello");
+  await host.comment(5, "pr", "on the pr");
+  assert.deepEqual(
+    calls.slice(1).map((c) => [c.method, c.url, c.body]),
+    [
+      ["POST", "https://api.github.com/repos/acme/web/issues/7/comments", '{"body":"hello"}'],
+      ["POST", "https://api.github.com/repos/acme/web/issues/5/comments", '{"body":"on the pr"}'],
+    ],
+  );
 });
 
-const commentBy = (author: string, association: string | null) => ({
-  id: "ic:1",
-  number: 5,
-  on: "issue" as const,
-  author,
-  author_id: 1,
-  association,
-  body: "@luxebots",
-  created_at: SINCE,
-  review: null,
-  url: "",
-});
-
-test("test_github_canWrite_needs_a_member_association_and_a_write_permission", async () => {
+test("test_github_canWrite_needs_a_member_association_and_a_write_permission_and_passes_on_an_error_that_is_not_a_missing_user", async () => {
   const perms: Record<string, unknown> = {
     writer: { permission: "write" },
     maintainer: { permission: "read", role_name: "maintain" },
@@ -566,47 +568,17 @@ test("test_github_canWrite_needs_a_member_association_and_a_write_permission", a
   assert.equal(await host.canWrite(commentBy("writer", null)), false);
   assert.equal(calls.length, 4); // the association alone refused those: no call
   assert.ok(calls[0].endsWith("/repos/acme/web/collaborators/writer/permission"));
-});
 
-test("test_github_canWrite_passes_on_an_error_that_is_not_a_missing_user", async () => {
-  const host = new GitHubHost(
+  const broken = new GitHubHost(
     "https://github.com",
     "acme/web",
     "ghp_tok",
     async () => new Response("boom", { status: 502 }),
   );
-  await assert.rejects(host.canWrite(commentBy("writer", "OWNER")), GitHostError);
+  await assert.rejects(broken.canWrite(commentBy("writer", "OWNER")), GitHostError);
 });
 
-test("test_github_reads_an_issue_and_replies_on_the_issues_conversation_for_a_pr_too", async () => {
-  const { fetchFn, calls } = routed([
-    [
-      /\/issues\/7$/,
-      200,
-      { title: "Add login", body: null, html_url: "https://github.com/acme/web/issues/7" },
-    ],
-    [/\/issues\/\d+\/comments$/, 201, {}],
-  ]);
-  const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
-
-  assert.deepEqual(await host.issue(7), {
-    title: "Add login",
-    body: "",
-    url: "https://github.com/acme/web/issues/7",
-  });
-  await host.comment(7, "issue", "hello");
-  await host.comment(5, "pr", "on the pr");
-
-  assert.deepEqual(
-    calls.slice(1).map((c) => [c.method, c.url, c.body]),
-    [
-      ["POST", "https://api.github.com/repos/acme/web/issues/7/comments", '{"body":"hello"}'],
-      ["POST", "https://api.github.com/repos/acme/web/issues/5/comments", '{"body":"on the pr"}'],
-    ],
-  );
-});
-
-test("test_gitlab_comments_reads_the_notes_of_issues_and_merge_requests_since_the_day_before", async () => {
+test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_and_reads_and_posts_on_issues_and_merge_requests", async () => {
   const note = (id: number, type: string, iid: number, at: string, extra: object = {}) => ({
     action_name: "commented on",
     note: {
@@ -631,6 +603,16 @@ test("test_gitlab_comments_reads_the_notes_of_issues_and_merge_requests_since_th
         note(5, "Commit", 0, "2026-12-04T10:08:00.000Z"),
       ],
     ],
+    [
+      /\/issues\/4$/,
+      200,
+      {
+        title: "Fix it",
+        description: "Details",
+        web_url: "https://code.corp.local/team/api/-/issues/4",
+      },
+    ],
+    [/\/notes$/, 201, {}],
   ]);
   const host = new GitLabHost("https://code.corp.local", "team/sub/api", "glpat", fetchFn);
   const found = await host.comments(SINCE, []);
@@ -647,48 +629,17 @@ test("test_gitlab_comments_reads_the_notes_of_issues_and_merge_requests_since_th
     calls[0].url,
     "https://code.corp.local/api/v4/projects/team%2Fsub%2Fapi/events?action=commented&after=2026-12-03&sort=asc&per_page=100",
   );
-});
 
-test("test_gitlab_canWrite_needs_developer_access_and_a_missing_member_is_no_writer", async () => {
-  const levels: Record<string, number> = { "7": 30, "8": 20 };
-  const fetchFn: typeof fetch = async (input) => {
-    const id = /members\/all\/(\d+)$/.exec(String(input))?.[1] ?? "";
-    return id in levels
-      ? new Response(JSON.stringify({ access_level: levels[id] }), { status: 200 })
-      : new Response("{}", { status: 404 });
-  };
-  const host = new GitLabHost("https://code.corp.local", "team/api", "glpat", fetchFn);
-  const by = (author_id: number | null) => ({ ...commentBy("carol", null), author_id });
-
-  assert.equal(await host.canWrite(by(7)), true);
-  assert.equal(await host.canWrite(by(8)), false);
-  assert.equal(await host.canWrite(by(9)), false);
-  assert.equal(await host.canWrite(by(null)), false);
-});
-
-test("test_gitlab_reads_an_issue_description_and_posts_notes_on_issues_and_merge_requests", async () => {
-  const { fetchFn, calls } = routed([
-    [
-      /\/issues\/4$/,
-      200,
-      {
-        title: "Fix it",
-        description: "Details",
-        web_url: "https://code.corp.local/team/api/-/issues/4",
-      },
-    ],
-    [/\/notes$/, 201, {}],
-  ]);
-  const host = new GitLabHost("https://code.corp.local", "team/api", "glpat", fetchFn);
-
-  assert.deepEqual(await host.issue(4), {
+  // an issue description is read and notes are posted on issues and on merge requests
+  const own = new GitLabHost("https://code.corp.local", "team/api", "glpat", fetchFn);
+  calls.length = 0;
+  assert.deepEqual(await own.issue(4), {
     title: "Fix it",
     body: "Details",
     url: "https://code.corp.local/team/api/-/issues/4",
   });
-  await host.comment(4, "issue", "on the issue");
-  await host.comment(9, "pr", "on the mr");
-
+  await own.comment(4, "issue", "on the issue");
+  await own.comment(9, "pr", "on the mr");
   assert.deepEqual(
     calls.slice(1).map((c) => [c.method, c.url]),
     [
@@ -696,4 +647,20 @@ test("test_gitlab_reads_an_issue_description_and_posts_notes_on_issues_and_merge
       ["POST", "https://code.corp.local/api/v4/projects/team%2Fapi/merge_requests/9/notes"],
     ],
   );
+
+  // only developer access (30 and up) may write; a missing member is no writer
+  const levels: Record<string, number> = { "7": 30, "8": 20, "10": 50 };
+  const access: typeof fetch = async (input) => {
+    const id = /members\/all\/(\d+)$/.exec(String(input))?.[1] ?? "";
+    return id in levels
+      ? new Response(JSON.stringify({ access_level: levels[id] }), { status: 200 })
+      : new Response("{}", { status: 404 });
+  };
+  const members = new GitLabHost("https://code.corp.local", "team/api", "glpat", access);
+  const by = (author_id: number | null) => ({ ...commentBy("carol", null), author_id });
+  assert.equal(await members.canWrite(by(7)), true);
+  assert.equal(await members.canWrite(by(10)), true);
+  assert.equal(await members.canWrite(by(8)), false);
+  assert.equal(await members.canWrite(by(9)), false);
+  assert.equal(await members.canWrite(by(null)), false);
 });

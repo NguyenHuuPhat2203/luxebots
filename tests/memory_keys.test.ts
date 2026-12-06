@@ -17,7 +17,8 @@ function graph(): Memory {
   return new Memory(path.join(tmp, "memory.db"), repo);
 }
 
-test("test_recall_finds_an_identifier_by_the_words_it_is_made_of", () => {
+test("test_recall_finds_an_identifier_or_a_file_by_the_words_it_is_made_of", () => {
+  // recall finds an identifier by the words it is made of
   const g = graph();
   const text = "`dropWorktree` must run after the push, never before";
   g.agents.remember(DEV, { text, kind: "project", about: ["src/ship.ts"], source: "read" });
@@ -25,15 +26,15 @@ test("test_recall_finds_an_identifier_by_the_words_it_is_made_of", () => {
   assert.ok(found.includes(text), found); // the fact's own text is as it was written
   assert.equal(g.agents.recall(DEV, "shipment worker"), NOTHING);
   assert.ok(g.agents.recall(DEV, "dropWorktree").includes(text)); // and the whole word still works
-});
-
-test("test_recall_finds_a_fact_by_the_words_of_its_files_name", () => {
-  const g = graph();
-  g.agents.remember(DEV, {
-    text: "retries stop after three",
-    kind: "project",
-    about: ["src/webCall.ts"],
-    source: "read",
-  });
-  assert.ok(g.agents.recall(DEV, "web call").includes("retries stop after three"));
+  // recall finds a fact by the words of its files name
+  {
+    const g = graph();
+    g.agents.remember(DEV, {
+      text: "retries stop after three",
+      kind: "project",
+      about: ["src/webCall.ts"],
+      source: "read",
+    });
+    assert.ok(g.agents.recall(DEV, "web call").includes("retries stop after three"));
+  }
 });

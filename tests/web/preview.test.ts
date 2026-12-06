@@ -13,24 +13,35 @@ const why = (input: string, own = "") => {
   return a.ok ? "" : a.why;
 };
 
-test("test_an_address_on_this_machine_loads_with_its_port_and_path", () => {
+test("test_an_address_loads_only_on_this_machine_and_a_scheme_left_out_is_added", () => {
   assert.equal(url("http://localhost:5173"), "http://localhost:5173/");
   assert.equal(url("http://127.0.0.1:3000/app?x=1#top"), "http://127.0.0.1:3000/app?x=1#top");
   assert.equal(url("http://[::1]:8080/a/b"), "http://[::1]:8080/a/b");
   assert.equal(url("https://localhost:5443/"), "https://localhost:5443/");
   assert.equal(url("http://LOCALHOST"), "http://localhost/"); // the host is case-blind
   assert.equal(url("  http://localhost:5173  "), "http://localhost:5173/"); // the field's spaces are not part of it
-});
-
-test("test_a_scheme_left_out_is_added_so_localhost_5173_is_an_address", () => {
   assert.equal(url("localhost:5173"), "http://localhost:5173/");
   assert.equal(url("localhost:5173/docs"), "http://localhost:5173/docs");
   assert.equal(url("127.0.0.1:8000"), "http://127.0.0.1:8000/");
   assert.equal(url("[::1]:8000"), "http://[::1]:8000/");
   assert.equal(url("localhost"), "http://localhost/");
+  // edges: the browser's own readings of an address are what loads: another way to write loopback, a upper-case scheme,
+  // a Vietnamese path, a query with no path, a very long path, a protocol-relative address
+  assert.equal(url("HTTP://LOCALHOST:5173/Đường"), "http://localhost:5173/%C4%90%C6%B0%E1%BB%9Dng");
+  assert.equal(url("http://[0:0:0:0:0:0:0:1]:80"), "http://[::1]/");
+  assert.equal(url("http://127.1"), "http://127.0.0.1/");
+  assert.equal(url("http://2130706433"), "http://127.0.0.1/");
+  assert.equal(url("http://localhost:08080"), "http://localhost:8080/");
+  assert.equal(url("localhost:5173?x=1"), "http://localhost:5173/?x=1");
+  assert.equal(url("localhost/#x"), "http://localhost/#x");
+  assert.equal(url("//localhost:3000"), "http://localhost:3000/");
+  assert.equal(
+    url(`http://localhost:3000/${"a".repeat(5000)}`).length,
+    "http://localhost:3000/".length + 5000,
+  );
 });
 
-test("test_an_address_anywhere_else_is_refused_with_a_reason", () => {
+test("test_an_address_anywhere_else_or_not_an_address_is_refused_with_a_reason", () => {
   for (const other of [
     "https://example.com",
     "example.com:80",
@@ -48,9 +59,6 @@ test("test_an_address_anywhere_else_is_refused_with_a_reason", () => {
   ]) {
     assert.match(why(other), /Only an app on this machine loads here/, other);
   }
-});
-
-test("test_only_http_and_https_load_and_what_is_not_an_address_is_refused", () => {
   for (const other of [
     "file:///etc/passwd",
     "ftp://localhost/x",
@@ -66,15 +74,17 @@ test("test_only_http_and_https_load_and_what_is_not_an_address_is_refused", () =
   assert.match(why("http://"), /not an address/);
   assert.match(why(""), /Type the address/);
   assert.match(why("   "), /Type the address/);
+  // edges: a trailing dot is another name, a port out of range, a scheme with no slashes, a port that is no number
+  for (const input of ["localhost.", "http://localhost.:3000"])
+    assert.match(why(input), /Only an app on this machine/, input);
+  for (const input of ["http://localhost:65536", "ws:localhost", "localhost:abc", "http://[::1"])
+    assert.match(why(input), /not an address/, input);
 });
 
-test("test_the_page_itself_is_not_framed", () => {
+test("test_the_page_itself_is_not_framed_and_the_first_address_and_the_key_belong_to_the_repo", () => {
   assert.match(why("localhost:8765", "http://localhost:8765"), /this page itself/);
   assert.equal(url("localhost:8766", "http://localhost:8765"), "http://localhost:8766/"); // another port is another app
   assert.equal(url("localhost:8765", ""), "http://localhost:8765/");
-});
-
-test("test_the_first_address_is_the_repos_own_until_one_is_remembered", () => {
   assert.equal(startAddress(null, "http://localhost:5173"), "http://localhost:5173/");
   assert.equal(startAddress("localhost:3000", "http://localhost:5173"), "http://localhost:3000/");
   // a remembered or declared address that this build would refuse is not loaded: the next one is tried
@@ -85,9 +95,17 @@ test("test_the_first_address_is_the_repos_own_until_one_is_remembered", () => {
   assert.equal(startAddress(null, "https://example.com"), "");
   assert.equal(startAddress("", null), "");
   assert.equal(startAddress(null, null), "");
-});
-
-test("test_each_repo_remembers_its_own_address", () => {
   assert.notEqual(storeKey("D:/work/a"), storeKey("D:/work/b"));
   assert.equal(storeKey("D:/work/a"), storeKey("D:/work/a"));
+  // edges: the page's own address written another way is still the page, and each repo keeps its key apart
+  assert.match(why("http://LOCALHOST:8765/x", "http://localhost:8765"), /this page itself/);
+  assert.match(why("127.0.0.1:8765", "http://127.0.0.1:8765"), /this page itself/);
+  assert.equal(url("127.0.0.1:8765", "http://localhost:8765"), "http://127.0.0.1:8765/"); // another name is another origin
+  assert.equal(
+    startAddress("localhost:8765", "http://localhost:5173", "http://localhost:8765"),
+    "http://localhost:5173/",
+  );
+  assert.notEqual(storeKey(""), storeKey("D:/a"));
+  assert.notEqual(storeKey("D:\\a"), storeKey("D:/a")); // the key is the path as given
+  assert.notEqual(storeKey("Đường"), storeKey("Duong"));
 });
