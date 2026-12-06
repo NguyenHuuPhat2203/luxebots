@@ -18,7 +18,8 @@ function graph(tmp: string): Memory {
   return new Memory(path.join(tmp, "memory.db"), repo);
 }
 
-test("test_the_vault_is_written_from_the_graphs_reading_api", () => {
+test("test_the_vault_is_written_from_the_graphs_reading_api_and_copies_the_notes", () => {
+  // the vault is written from the graphs reading api
   const tmp = tmpDir();
   const g = graph(tmp);
   g.harness.feature(A, "Export PDF", "export the report");
@@ -41,6 +42,17 @@ test("test_the_vault_is_written_from_the_graphs_reading_api", () => {
   const page = readFileSync(path.join(vault, "files", "src", "api.py.md"), "utf-8");
   assert.ok(page.includes("- [project] LIMIT is 10 (#1, read, "));
   assert.ok(page.includes("- <- touches [aaaaaaaa/api](../../tasks/aaaaaaaa/api.md)"));
+  // the vault copies the auto memory notes as they are
+  {
+    const tmp = tmpDir();
+    const g = new Memory(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
+    mkdirSync(path.join(tmp, "notes"));
+    const body = "---\ndescription: answer in Vietnamese\n---\nThe human wants Vietnamese.\n";
+    writeFileSync(path.join(tmp, "notes", "lang.md"), body, "utf-8");
+    const vault = path.join(tmp, "vault");
+    assert.equal(exportVault(g.human, vault), 1);
+    assert.equal(readFileSync(path.join(vault, "notes", "lang.md"), "utf-8"), body);
+  }
 });
 
 /** Rows of a query as arrays, from a second connection to the same file. */
@@ -51,7 +63,8 @@ function rows(db: DatabaseSync, sql: string, ...p: (string | number)[]): unknown
     .map((row) => Object.values(row));
 }
 
-test("test_a_brief_longer_than_its_cap_ends_in_a_more_line_and_counts_only_what_it_shows", () => {
+test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_deletes_for_good", () => {
+  // a brief longer than its cap ends in a more line and counts only what it shows
   const tmp = tmpDir();
   const g = graph(tmp);
   for (let i = 0; i < 40; i++) {
@@ -71,63 +84,52 @@ test("test_a_brief_longer_than_its_cap_ends_in_a_more_line_and_counts_only_what_
   const db = new DatabaseSync(path.join(tmp, "memory.db"));
   assert.deepEqual(rows(db, "SELECT COUNT(*) FROM fact WHERE used = 1"), [[29]]);
   db.close();
-});
-
-test("test_a_request_brief_counts_the_reads_of_the_decisions_and_facts_it_shows", () => {
-  const tmp = tmpDir();
-  const g = graph(tmp);
-  rejected(g);
-  g.agents.remember(DEV, {
-    text: "the monthly report is slow",
-    kind: "project",
-    about: ["reports"],
-    source: "inferred",
-  });
-  const out = g.agents.briefRequest(
-    new Who("business-analyst", { feature: B }),
-    "monthly report PDF",
-  );
-  assert.deepEqual(out.replace(/\d{4}-\d\d-\d\d/g, "DATE").split("\n"), [
-    BRIEF_HEAD,
-    `- feature ${A} "Export PDF": change gate (task api): rejected: do not call the API in the loop`,
-    "- #2 project: the monthly report is slow · about reports · developer in chat, DATE · inferred",
-  ]);
-  const db = new DatabaseSync(path.join(tmp, "memory.db"));
-  assert.deepEqual(rows(db, "SELECT id, used FROM fact ORDER BY id"), [
-    [1, 1],
-    [2, 1],
-  ]);
-  db.close();
-});
-
-test("test_a_human_forgetting_a_pending_fact_deletes_it_for_good", () => {
-  const tmp = tmpDir();
-  const g = graph(tmp);
-  const writer = new Who("software-engineer", { feature: A, task: "api", gated: true });
-  g.agents.remember(writer, {
-    text: "the client retries twice",
-    kind: "project",
-    about: ["src/api.py"],
-    source: "inferred",
-  });
-  assert.equal(g.human.forget(1, "no").text, "forgot #1");
-  const db = new DatabaseSync(path.join(tmp, "memory.db"));
-  assert.deepEqual(rows(db, "SELECT COUNT(*) FROM fact"), [[0]]);
-  assert.deepEqual(rows(db, "SELECT COUNT(*) FROM about"), [[0]]);
-  assert.deepEqual(rows(db, "SELECT COUNT(*) FROM search WHERE ref = 'fact:1'"), [[0]]);
-  db.close();
-  assert.equal(g.agents.recall(writer, "retries"), NOTHING);
-});
-
-test("test_the_vault_copies_the_auto_memory_notes_as_they_are", () => {
-  const tmp = tmpDir();
-  const g = new Memory(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
-  mkdirSync(path.join(tmp, "notes"));
-  const body = "---\ndescription: answer in Vietnamese\n---\nThe human wants Vietnamese.\n";
-  writeFileSync(path.join(tmp, "notes", "lang.md"), body, "utf-8");
-  const vault = path.join(tmp, "vault");
-  assert.equal(exportVault(g.human, vault), 1);
-  assert.equal(readFileSync(path.join(vault, "notes", "lang.md"), "utf-8"), body);
+  // a request brief counts the reads of the decisions and facts it shows
+  {
+    const tmp = tmpDir();
+    const g = graph(tmp);
+    rejected(g);
+    g.agents.remember(DEV, {
+      text: "the monthly report is slow",
+      kind: "project",
+      about: ["reports"],
+      source: "inferred",
+    });
+    const out = g.agents.briefRequest(
+      new Who("business-analyst", { feature: B }),
+      "monthly report PDF",
+    );
+    assert.deepEqual(out.replace(/\d{4}-\d\d-\d\d/g, "DATE").split("\n"), [
+      BRIEF_HEAD,
+      `- feature ${A} "Export PDF": change gate (task api): rejected: do not call the API in the loop`,
+      "- #2 project: the monthly report is slow · about reports · developer in chat, DATE · inferred",
+    ]);
+    const db = new DatabaseSync(path.join(tmp, "memory.db"));
+    assert.deepEqual(rows(db, "SELECT id, used FROM fact ORDER BY id"), [
+      [1, 1],
+      [2, 1],
+    ]);
+    db.close();
+  }
+  // a human forgetting a pending fact deletes it for good
+  {
+    const tmp = tmpDir();
+    const g = graph(tmp);
+    const writer = new Who("software-engineer", { feature: A, task: "api", gated: true });
+    g.agents.remember(writer, {
+      text: "the client retries twice",
+      kind: "project",
+      about: ["src/api.py"],
+      source: "inferred",
+    });
+    assert.equal(g.human.forget(1, "no").text, "forgot #1");
+    const db = new DatabaseSync(path.join(tmp, "memory.db"));
+    assert.deepEqual(rows(db, "SELECT COUNT(*) FROM fact"), [[0]]);
+    assert.deepEqual(rows(db, "SELECT COUNT(*) FROM about"), [[0]]);
+    assert.deepEqual(rows(db, "SELECT COUNT(*) FROM search WHERE ref = 'fact:1'"), [[0]]);
+    db.close();
+    assert.equal(g.agents.recall(writer, "retries"), NOTHING);
+  }
 });
 
 function rejected(g: Memory, fid = A): void {
@@ -342,6 +344,7 @@ async function transcript(tmp: string): Promise<string> {
 }
 
 test("test_the_memory_tells_agents_and_humans_what_it_always_told_and_stores_what_it_always_stored", async () => {
+  // the memory tells agents and humans what it always told and stores what it always stored
   const text = await transcript(tmpDir());
   const file = path.join(import.meta.dirname, "support", "fixtures", "memory_transcript.txt");
   assert.equal(text, readFileSync(file, "utf-8"));

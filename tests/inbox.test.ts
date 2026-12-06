@@ -57,7 +57,8 @@ const OFFER = mail(
 const CHASE = mail("z", "q", "RE: Quote", "Minh <m@x>", "2026-11-16T03:00:00Z", "can you confirm?");
 const NOTICE = mail("n", "hr", "Holiday", "HR <hr@x>", "2026-11-15T04:00:00Z", "office closed");
 
-test("test_a_fetch_sums_up_new_mail_and_links_a_reply_to_its_conversation", async () => {
+test("test_a_fetch_sums_up_mail_retries_a_failed_summary_and_the_digest_comes_once_a_day", async () => {
+  // a fetch sums up new mail and links a reply to its conversation
   const box = new Box();
   const notes: string[] = [];
   box.inbox = [OFFER, NOTICE];
@@ -96,50 +97,53 @@ test("test_a_fetch_sums_up_new_mail_and_links_a_reply_to_its_conversation", asyn
   const last = notes.at(-1) as string;
   assert.ok(last.includes("2 earlier in this conversation"));
   assert.ok(last.includes("Minh: Minh offers 3% off") && last.includes("Minh: Quote"));
+  // a failed summary is retried and the digest comes once a day
+  {
+    const box = new Box();
+    const notes: string[] = [];
+    let clock = new Date(2026, 10, 16, 8, 0);
+    box.inbox = [NOTICE];
+    const brain = new FakeBrain();
+    const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+      sources: { mock: box },
+      now: () => clock,
+    });
+
+    await assert.rejects(inbox.tick(), BrainError);
+    assert.equal(notes.length, 0);
+    brain.queue(summed(["Office closed", false, ""]));
+    await inbox.tick(); // 08:00: the mail, no digest yet
+    assert.equal(notes.length, 1);
+    assert.ok(notes[0]?.startsWith("inbox, new: 1 mail"));
+    clock = new Date(2026, 10, 16, 9, 2);
+    await inbox.tick();
+    await inbox.tick();
+    assert.equal(notes.length, 2);
+    assert.ok(notes[1]?.startsWith("daily digest · inbox since the start: 1 mail"));
+    clock = new Date(2026, 10, 17, 8, 0);
+    box.inbox = [OFFER];
+    brain.queue(summed(["Minh offers 3% off", true, ""]));
+    await inbox.tick();
+    clock = new Date(2026, 10, 17, 9, 0);
+    await inbox.tick();
+    assert.ok(
+      (notes.at(-1) as string).startsWith("daily digest · inbox since 16/11 09:02: 1 mail"),
+    );
+    assert.ok(
+      (notes.at(-1) as string).includes("3% off") &&
+        !(notes.at(-1) as string).includes("Office closed"),
+    );
+    clock = new Date(2026, 10, 18, 9, 0);
+    box.inbox = [CHASE];
+    brain.queue(summed(["Minh asks to confirm", true, ""]));
+    await inbox.tick();
+    assert.equal(notes.length, 5);
+    assert.ok((notes.at(-1) as string).startsWith("inbox, new: 1 mail")); // no twin digest
+  }
 });
 
-test("test_a_failed_summary_is_retried_and_the_digest_comes_once_a_day", async () => {
-  const box = new Box();
-  const notes: string[] = [];
-  let clock = new Date(2026, 10, 16, 8, 0);
-  box.inbox = [NOTICE];
-  const brain = new FakeBrain();
-  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
-    sources: { mock: box },
-    now: () => clock,
-  });
-
-  await assert.rejects(inbox.tick(), BrainError);
-  assert.equal(notes.length, 0);
-  brain.queue(summed(["Office closed", false, ""]));
-  await inbox.tick(); // 08:00: the mail, no digest yet
-  assert.equal(notes.length, 1);
-  assert.ok(notes[0]?.startsWith("inbox, new: 1 mail"));
-  clock = new Date(2026, 10, 16, 9, 2);
-  await inbox.tick();
-  await inbox.tick();
-  assert.equal(notes.length, 2);
-  assert.ok(notes[1]?.startsWith("daily digest · inbox since the start: 1 mail"));
-  clock = new Date(2026, 10, 17, 8, 0);
-  box.inbox = [OFFER];
-  brain.queue(summed(["Minh offers 3% off", true, ""]));
-  await inbox.tick();
-  clock = new Date(2026, 10, 17, 9, 0);
-  await inbox.tick();
-  assert.ok((notes.at(-1) as string).startsWith("daily digest · inbox since 16/11 09:02: 1 mail"));
-  assert.ok(
-    (notes.at(-1) as string).includes("3% off") &&
-      !(notes.at(-1) as string).includes("Office closed"),
-  );
-  clock = new Date(2026, 10, 18, 9, 0);
-  box.inbox = [CHASE];
-  brain.queue(summed(["Minh asks to confirm", true, ""]));
-  await inbox.tick();
-  assert.equal(notes.length, 5);
-  assert.ok((notes.at(-1) as string).startsWith("inbox, new: 1 mail")); // no twin digest
-});
-
-test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", async () => {
+test("test_the_digest_goes_to_slack_and_a_skipped_sender_is_never_kept", async () => {
+  // the digest goes to slack too once and a post that fails is a note
   const [live, gone] = ["live", "gone"].map(
     (x) => `https://hooks.slack.com/services/T0/B0/${x}`,
   ) as [string, string];
@@ -192,9 +196,39 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
   );
   assert.equal(notes.filter((n) => n.startsWith("daily digest")).length, 2); // no twin after a failure
   assert.equal(Secrets.in(root).get("inbox.slack_webhook"), gone); // a failed post leaves the saved webhook alone
+  // a skipped sender is never kept and a mail is forgotten after its days
+  {
+    const box = new Box();
+    const notes: string[] = [];
+    let clock = new Date(2026, 10, 16, 8);
+    box.inbox = [OFFER, NOTICE];
+    box.history = { q: [QUOTE, OFFER] };
+    const brain = new FakeBrain(summed(["Minh offers 3% off", true, ""]));
+    const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+      sources: { mock: box },
+      now: () => clock,
+    });
+
+    await inboxCommand(inbox, "skip HR <hr@");
+    assert.equal(await inbox.sync(), 1);
+    assert.ok(!brain.requests[0]?.instruction.includes("office closed"));
+    assert.ok(!(notes.at(-1) as string).includes("Holiday"));
+    assert.ok((await inboxCommand(inbox, "skip m@x")).includes("2 mail forgotten")); // the offer, its history
+    assert.ok(inbox.digest().endsWith("no mail"));
+    assert.ok((await inboxCommand(inbox, "unskip m@x")).endsWith(": hr <hr@"));
+    box.inbox = [CHASE];
+    brain.queue(summed(["Minh asks to confirm", true, ""]));
+    await inboxCommand(inbox, "keep 7");
+    assert.equal(await inbox.sync(), 1);
+    assert.ok(inbox.digest().includes("Minh asks to confirm"));
+    clock = new Date(2026, 10, 24, 8);
+    assert.equal(await inbox.sync(), 0);
+    assert.ok(inbox.digest().endsWith("no mail"));
+  }
 });
 
-test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
+test("test_the_mock_stands_in_and_graph_pages_through_the_delta_and_the_meetings", async () => {
+  // the mock mailbox stands in until outlook is connected
   const notes: string[] = [];
   const brain = new FakeBrain(
     summed(
@@ -231,9 +265,7 @@ test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
     [saved.mailboxes.outlook.client_id, saved.mailboxes.mock, saved.on],
     ["client-1", undefined, false],
   );
-});
-
-test("test_graph_source_pages_through_the_delta_and_keeps_its_cursor", async () => {
+  // graph source pages through the delta and keeps its cursor
   const msg = (i: string) => ({
     id: i,
     conversationId: "AAQ=",
@@ -278,38 +310,43 @@ test("test_graph_source_pages_through_the_delta_and_keeps_its_cursor", async () 
     ["1"],
   );
   assert.ok(calls[3]?.includes("/me/messages?$filter=conversationId%20eq%20%27AAQ%3D%27"));
+  // graph source reads the meetings of a day
+  {
+    const calls: string[] = [];
+    const at = {
+      start: { dateTime: "2026-11-16T02:30:00.0000000", timeZone: "UTC" },
+      end: { dateTime: "2026-11-16T03:00:00.0000000", timeZone: "UTC" },
+    };
+    const get = async (url: string) => {
+      calls.push(url);
+      return {
+        value: [
+          { subject: "Standup", location: { displayName: "Teams" }, isAllDay: false, ...at },
+          { subject: "Dropped", isCancelled: true, ...at },
+        ],
+      };
+    };
+    const day = new Date(Date.UTC(2026, 10, 16));
+    const meetings = await new OutlookSource(get).events(day, new Date(day.getTime() + 86_400_000));
+    assert.deepEqual(meetings, [
+      {
+        start: "2026-11-16T02:30:00Z",
+        end: "2026-11-16T03:00:00Z",
+        subject: "Standup",
+        where: "Teams",
+        all_day: false,
+      },
+    ]);
+    assert.ok(
+      calls[0]?.includes(
+        "/me/calendarView?startDateTime=2026-11-16T00%3A00%3A00Z&endDateTime=2026-11-17",
+      ),
+    );
+  }
 });
 
-test("test_a_skipped_sender_is_never_kept_and_a_mail_is_forgotten_after_its_days", async () => {
-  const box = new Box();
-  const notes: string[] = [];
-  let clock = new Date(2026, 10, 16, 8);
-  box.inbox = [OFFER, NOTICE];
-  box.history = { q: [QUOTE, OFFER] };
-  const brain = new FakeBrain(summed(["Minh offers 3% off", true, ""]));
-  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
-    sources: { mock: box },
-    now: () => clock,
-  });
-
-  await inboxCommand(inbox, "skip HR <hr@");
-  assert.equal(await inbox.sync(), 1);
-  assert.ok(!brain.requests[0]?.instruction.includes("office closed"));
-  assert.ok(!(notes.at(-1) as string).includes("Holiday"));
-  assert.ok((await inboxCommand(inbox, "skip m@x")).includes("2 mail forgotten")); // the offer, its history
-  assert.ok(inbox.digest().endsWith("no mail"));
-  assert.ok((await inboxCommand(inbox, "unskip m@x")).endsWith(": hr <hr@"));
-  box.inbox = [CHASE];
-  brain.queue(summed(["Minh asks to confirm", true, ""]));
-  await inboxCommand(inbox, "keep 7");
-  assert.equal(await inbox.sync(), 1);
-  assert.ok(inbox.digest().includes("Minh asks to confirm"));
-  clock = new Date(2026, 10, 24, 8);
-  assert.equal(await inbox.sync(), 0);
-  assert.ok(inbox.digest().endsWith("no mail"));
-});
-
-test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fails", async () => {
+test("test_the_inbox_tools_read_through_an_mcp_server_and_the_digest_opens_with_the_meetings", async () => {
+  // the inbox tools read through an mcp server and without it when it fails
   const tmp = tmpDir();
   const notes: string[] = [];
   const brain = new FakeBrain(
@@ -374,99 +411,67 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_without_it_when_it_fai
   assert.ok((await fns.inbox_read?.({ n: 4 }))?.includes("file trắng"));
   assert.ok((await fns.inbox_calendar?.({}))?.includes("09:30-10:00 · Họp đầu ngày"));
   assert.equal(notes.filter((n) => n.includes("the MCP server did not answer")).length, 1);
-});
+  // the digest opens with the days meetings
+  {
+    class Calendar extends Box {
+      broken = false;
 
-test("test_the_digest_opens_with_the_days_meetings", async () => {
-  class Calendar extends Box {
-    broken = false;
-
-    override async events(start: Date, end: Date): Promise<Meeting[]> {
-      if (this.broken) throw new InboxError("HTTP 403");
-      assert.equal(end.getTime() - start.getTime(), 86_400_000);
-      assert.equal(start.getHours(), 0);
-      return [
-        {
-          start: "2026-11-16T02:30:00Z",
-          end: "2026-11-16T03:00:00Z",
-          subject: "Standup",
-          where: "Teams",
-          all_day: false,
-        },
-        {
-          start: "2026-11-16T00:00:00Z",
-          end: "2026-11-17T00:00:00Z",
-          subject: "Company day",
-          where: "",
-          all_day: true,
-        },
-      ];
+      override async events(start: Date, end: Date): Promise<Meeting[]> {
+        if (this.broken) throw new InboxError("HTTP 403");
+        assert.equal(end.getTime() - start.getTime(), 86_400_000);
+        assert.equal(start.getHours(), 0);
+        return [
+          {
+            start: "2026-11-16T02:30:00Z",
+            end: "2026-11-16T03:00:00Z",
+            subject: "Standup",
+            where: "Teams",
+            all_day: false,
+          },
+          {
+            start: "2026-11-16T00:00:00Z",
+            end: "2026-11-17T00:00:00Z",
+            subject: "Company day",
+            where: "",
+            all_day: true,
+          },
+        ];
+      }
     }
-  }
-  const hm = (at: string) => {
-    const d = new Date(at);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  };
-  const box = new Calendar();
-  const notes: string[] = [];
-  let clock = new Date(2026, 10, 16, 9, 5);
-  const brain = new FakeBrain(summed(["Office closed", false, ""]));
-  const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
-    sources: { mock: box },
-    now: () => clock,
-  });
-
-  await inbox.tick();
-  const standup = `${hm("2026-11-16T02:30:00Z")}-${hm("2026-11-16T03:00:00Z")} · Standup · Teams`;
-  assert.deepEqual(notes, [
-    `daily digest · today's calendar: 2 meetings\n• ${standup}\n• all day · Company day`,
-  ]);
-  clock = new Date(2026, 10, 17, 8);
-  box.inbox = [NOTICE];
-  box.broken = true;
-  await inbox.tick();
-  clock = new Date(2026, 10, 17, 9, 5);
-  await inbox.tick();
-  assert.ok(
-    (notes.at(-1) as string).startsWith(
-      "daily digest · today's calendar: not available (HTTP 403)\ninbox since 16/11 09:05: 1 mail",
-    ),
-  );
-});
-
-test("test_graph_source_reads_the_meetings_of_a_day", async () => {
-  const calls: string[] = [];
-  const at = {
-    start: { dateTime: "2026-11-16T02:30:00.0000000", timeZone: "UTC" },
-    end: { dateTime: "2026-11-16T03:00:00.0000000", timeZone: "UTC" },
-  };
-  const get = async (url: string) => {
-    calls.push(url);
-    return {
-      value: [
-        { subject: "Standup", location: { displayName: "Teams" }, isAllDay: false, ...at },
-        { subject: "Dropped", isCancelled: true, ...at },
-      ],
+    const hm = (at: string) => {
+      const d = new Date(at);
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     };
-  };
-  const day = new Date(Date.UTC(2026, 10, 16));
-  const meetings = await new OutlookSource(get).events(day, new Date(day.getTime() + 86_400_000));
-  assert.deepEqual(meetings, [
-    {
-      start: "2026-11-16T02:30:00Z",
-      end: "2026-11-16T03:00:00Z",
-      subject: "Standup",
-      where: "Teams",
-      all_day: false,
-    },
-  ]);
-  assert.ok(
-    calls[0]?.includes(
-      "/me/calendarView?startDateTime=2026-11-16T00%3A00%3A00Z&endDateTime=2026-11-17",
-    ),
-  );
+    const box = new Calendar();
+    const notes: string[] = [];
+    let clock = new Date(2026, 10, 16, 9, 5);
+    const brain = new FakeBrain(summed(["Office closed", false, ""]));
+    const inbox = new Inbox(homeWith(["mock"]), brain, (t) => notes.push(t), {
+      sources: { mock: box },
+      now: () => clock,
+    });
+
+    await inbox.tick();
+    const standup = `${hm("2026-11-16T02:30:00Z")}-${hm("2026-11-16T03:00:00Z")} · Standup · Teams`;
+    assert.deepEqual(notes, [
+      `daily digest · today's calendar: 2 meetings\n• ${standup}\n• all day · Company day`,
+    ]);
+    clock = new Date(2026, 10, 17, 8);
+    box.inbox = [NOTICE];
+    box.broken = true;
+    await inbox.tick();
+    clock = new Date(2026, 10, 17, 9, 5);
+    await inbox.tick();
+    assert.ok(
+      (notes.at(-1) as string).startsWith(
+        "daily digest · today's calendar: not available (HTTP 403)\ninbox since 16/11 09:05: 1 mail",
+      ),
+    );
+  }
 });
 
-test("test_graph_auth_signs_in_in_the_browser_with_pkce_keeps_the_token_in_the_store_and_refreshes_it", async () => {
+test("test_graph_auth_signs_in_with_pkce_refreshes_and_ends_with_the_mailbox_changed", async () => {
+  // graph auth signs in in the browser with pkce keeps the token in the store and refreshes it
   const secrets = tmpSecrets();
   const claims = Buffer.from(JSON.stringify({ preferred_username: "me@x" })).toString("base64url");
   const sent: [string, string][] = [];
@@ -512,21 +517,47 @@ test("test_graph_auth_signs_in_in_the_browser_with_pkce_keeps_the_token_in_the_s
     new URLSearchParams(sent[1]?.[1]).get("scope"),
     "openid profile offline_access Mail.Read",
   );
-});
-
-test("test_graph_auth_says_when_microsoft_answers_with_something_that_is_not_json", async () => {
-  const http = (async () =>
-    new Response("<html>bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
-  const open = async (url: string) => {
-    const q = new URL(url).searchParams;
-    const port = new URL(q.get("redirect_uri") as string).port;
-    setTimeout(
-      () => fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {}),
-      10,
-    );
-  };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
-  await assert.rejects(auth.login(), /Microsoft sign-in answered HTTP 502/);
+  // graph auth says when microsoft answers with something that is not json
+  {
+    const http = (async () =>
+      new Response("<html>bad gateway</html>", { status: 502 })) as unknown as typeof fetch;
+    const open = async (url: string) => {
+      const q = new URL(url).searchParams;
+      const port = new URL(q.get("redirect_uri") as string).port;
+      setTimeout(
+        () => fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {}),
+        10,
+      );
+    };
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
+    await assert.rejects(auth.login(), /Microsoft sign-in answered HTTP 502/);
+  }
+  // a new microsoft app does not use the old apps token
+  const ms = microsoft();
+  const root = tmpDir();
+  const inbox = new Inbox(root, new FakeBrain(summedWithCost()), () => {}, { signIn: ms.signIn });
+  await inboxCommand(inbox, "outlook a t");
+  const login = inboxCommand(inbox, "login");
+  await ms.opened;
+  ms.arrive();
+  assert.match(await login, /signed in to Microsoft as me@x/);
+  assert.equal(await ms.auths.at(-1)?.token(), "at");
+  await inboxCommand(inbox, "outlook b c");
+  await assert.rejects(ms.auths.at(-1)?.token() as Promise<string>, /not signed in/);
+  // a sign in that ends after the mailbox changed saves nothing
+  {
+    const ms = microsoft();
+    const root = tmpDir();
+    const inbox = new Inbox(root, new FakeBrain(summedWithCost()), () => {}, { signIn: ms.signIn });
+    await inboxCommand(inbox, "outlook a t");
+    const login = inboxCommand(inbox, "login");
+    await ms.opened;
+    await inboxCommand(inbox, "mock");
+    ms.arrive();
+    assert.match(await login, /changed during the sign-in/);
+    assert.deepEqual(inbox.status().mailboxes, [{ kind: "mock", owner: MOCK_OWNER, error: "" }]);
+    assert.equal(Secrets.in(root).get("outlook.oauth"), null);
+  }
 });
 
 const MAIL: Mail = {
@@ -564,7 +595,8 @@ function scheduled(
   return { inbox, notes, after, root };
 }
 
-test("test_round_runs_once_per_interval_of_the_injected_clock", async () => {
+test("test_round_runs_once_per_interval_waits_and_says_a_failure_once", async () => {
+  // round runs once per interval of the injected clock
   const box = new Box();
   const { inbox, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
   await inbox.round();
@@ -577,44 +609,43 @@ test("test_round_runs_once_per_interval_of_the_injected_clock", async () => {
   assert.equal(box.fetches, 2); // 60 s after the first round
   await inbox.round();
   assert.equal(box.fetches, 2); // and the next one counts from that round
-});
-
-test("test_round_waits_for_a_mailbox_and_for_on", async () => {
+  // round waits for a mailbox and for on
   const none = new Box();
   await scheduled({ interval_s: 60 }, none, undefined, null).inbox.round();
   assert.equal(none.fetches, 0); // no mailbox chosen
   const off = new Box();
   await scheduled({ on: false }, off).inbox.round();
   assert.equal(off.fetches, 0); // the schedule is off
+  // round says a failure once until a round works
+  {
+    const box = new Box();
+    box.fails = "Microsoft is down";
+    const { inbox, notes, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
+    await inbox.round();
+    assert.deepEqual(notes, ["inbox: could not fetch mock: Microsoft is down"]);
+    after(60);
+    await inbox.round();
+    assert.equal(box.fetches, 2);
+    assert.equal(notes.length, 1); // the same failure is not said again
+    box.fails = "the token expired";
+    after(60);
+    await inbox.round();
+    assert.equal(notes.length, 2); // another reason is
+    assert.equal(notes[1], "inbox: could not fetch mock: the token expired");
+    box.fails = "";
+    box.inbox = [MAIL];
+    after(60);
+    await inbox.round();
+    assert.equal(notes.length, 3); // the note of the mail that came in
+    box.fails = "the token expired";
+    after(60);
+    await inbox.round();
+    assert.equal(notes.length, 4); // a failure after a good round is news again
+  }
 });
 
-test("test_round_says_a_failure_once_until_a_round_works", async () => {
-  const box = new Box();
-  box.fails = "Microsoft is down";
-  const { inbox, notes, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
-  await inbox.round();
-  assert.deepEqual(notes, ["inbox: could not fetch mock: Microsoft is down"]);
-  after(60);
-  await inbox.round();
-  assert.equal(box.fetches, 2);
-  assert.equal(notes.length, 1); // the same failure is not said again
-  box.fails = "the token expired";
-  after(60);
-  await inbox.round();
-  assert.equal(notes.length, 2); // another reason is
-  assert.equal(notes[1], "inbox: could not fetch mock: the token expired");
-  box.fails = "";
-  box.inbox = [MAIL];
-  after(60);
-  await inbox.round();
-  assert.equal(notes.length, 3); // the note of the mail that came in
-  box.fails = "the token expired";
-  after(60);
-  await inbox.round();
-  assert.equal(notes.length, 4); // a failure after a good round is news again
-});
-
-test("test_ready_once_a_mailbox_is_chosen_and_after_a_restart", async () => {
+test("test_ready_the_cost_line_and_switching_mailboxes", async () => {
+  // ready once a mailbox is chosen and after a restart
   const root = tmpDir();
   const make = () =>
     new Inbox(root, new FakeBrain(), () => {}, { now: () => new Date(2026, 10, 16) });
@@ -623,15 +654,30 @@ test("test_ready_once_a_mailbox_is_chosen_and_after_a_restart", async () => {
   await inboxCommand(inbox, "mock");
   assert.equal(inbox.ready(), true);
   assert.equal(make().ready(), true);
-});
-
-test("test_the_cost_line_rounds_half_to_even", async () => {
-  const box = new Box();
-  box.inbox = [MAIL];
-  const { inbox } = scheduled({}, box, new FakeBrain(summedWithCost(0.0625)));
-  const reply = await inboxCommand(inbox, "");
-  assert.ok(reply.endsWith("(model cost of the inbox so far: $0.062)"), reply); // not 0.063
-  assert.equal(inbox.status().cost_usd, 0.0625);
+  // the cost line rounds half to even
+  {
+    const box = new Box();
+    box.inbox = [MAIL];
+    const { inbox } = scheduled({}, box, new FakeBrain(summedWithCost(0.0625)));
+    const reply = await inboxCommand(inbox, "");
+    assert.ok(reply.endsWith("(model cost of the inbox so far: $0.062)"), reply); // not 0.063
+    assert.equal(inbox.status().cost_usd, 0.0625);
+  }
+  // switching mailboxes waits for the fetch in flight
+  {
+    const box = new Slow();
+    box.inbox = [MAIL];
+    const { inbox } = scheduled({}, box, undefined, "outlook");
+    const fetching = inbox.sync();
+    await box.entered.promise; // the fetch holds the mailbox
+    const switching = inboxCommand(inbox, "outlook c t");
+    box.release.resolve();
+    await fetching;
+    await switching;
+    assert.ok(inbox.digest().endsWith("no mail"), inbox.digest()); // none of the old mailbox's mail
+    await inbox.sync();
+    assert.equal(box.cursors.at(-1), null); // nor its cursor
+  }
 });
 
 /** A mailbox whose fetch stays in flight until the test lets it finish. */
@@ -645,21 +691,6 @@ class Slow extends Box {
     return super.changes(cursor);
   }
 }
-
-test("test_switching_mailboxes_waits_for_the_fetch_in_flight", async () => {
-  const box = new Slow();
-  box.inbox = [MAIL];
-  const { inbox } = scheduled({}, box, undefined, "outlook");
-  const fetching = inbox.sync();
-  await box.entered.promise; // the fetch holds the mailbox
-  const switching = inboxCommand(inbox, "outlook c t");
-  box.release.resolve();
-  await fetching;
-  await switching;
-  assert.ok(inbox.digest().endsWith("no mail"), inbox.digest()); // none of the old mailbox's mail
-  await inbox.sync();
-  assert.equal(box.cursors.at(-1), null); // nor its cursor
-});
 
 /** The Microsoft sign-in without a browser: the redirect arrives when the test says so. */
 function microsoft() {
@@ -689,31 +720,3 @@ function microsoft() {
   };
   return { signIn, opened: opened.promise, arrive: arrive.resolve, auths };
 }
-
-test("test_a_new_microsoft_app_does_not_use_the_old_apps_token", async () => {
-  const ms = microsoft();
-  const root = tmpDir();
-  const inbox = new Inbox(root, new FakeBrain(summedWithCost()), () => {}, { signIn: ms.signIn });
-  await inboxCommand(inbox, "outlook a t");
-  const login = inboxCommand(inbox, "login");
-  await ms.opened;
-  ms.arrive();
-  assert.match(await login, /signed in to Microsoft as me@x/);
-  assert.equal(await ms.auths.at(-1)?.token(), "at");
-  await inboxCommand(inbox, "outlook b c");
-  await assert.rejects(ms.auths.at(-1)?.token() as Promise<string>, /not signed in/);
-});
-
-test("test_a_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", async () => {
-  const ms = microsoft();
-  const root = tmpDir();
-  const inbox = new Inbox(root, new FakeBrain(summedWithCost()), () => {}, { signIn: ms.signIn });
-  await inboxCommand(inbox, "outlook a t");
-  const login = inboxCommand(inbox, "login");
-  await ms.opened;
-  await inboxCommand(inbox, "mock");
-  ms.arrive();
-  assert.match(await login, /changed during the sign-in/);
-  assert.deepEqual(inbox.status().mailboxes, [{ kind: "mock", owner: MOCK_OWNER, error: "" }]);
-  assert.equal(Secrets.in(root).get("outlook.oauth"), null);
-});

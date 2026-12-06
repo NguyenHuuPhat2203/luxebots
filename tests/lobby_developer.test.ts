@@ -23,6 +23,7 @@ import type { Project } from "../src/ui/project.ts";
 import { answer, lobbySlips } from "../src/ui/slips.ts";
 import { BASH, checksAllowed, handApp, waiting } from "./support/hand.ts";
 import { lobbyDeps, newLobby, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { freshHome } from "./support/lobby_kit.ts";
 import { TelegramProbe } from "./support/probes.ts";
 import { AUTO, CHAT, GREEN } from "./support/writer.ts";
 
@@ -119,112 +120,6 @@ function refusing(toml = AUTO) {
   return { repo, brain, project, denied };
 }
 
-test("test_a_write_the_human_denies_opens_no_change_and_puts_up_no_slip", async () => {
-  const { repo, brain, project, denied } = refusing();
-  brain.refuse = "a.txt";
-  await denied();
-  assert.equal(brain.told, "no");
-  assert.ok(!existsSync(path.join(repo, "a.txt"))); // it was kept for an undo, never written
-  assert.deepEqual(project.changes.all(), []);
-  assert.deepEqual(changesOf(project), []);
-});
-
-test("test_a_denied_write_does_not_make_a_green_round_stale_so_the_change_still_passes_on_its_own", async () => {
-  const { brain, project, denied } = refusing();
-  brain.writes = { "a.txt": "x\n" }; // written, then the checks ran green, then b.txt was refused
-  brain.refuse = "b.txt";
-  await denied();
-  const [c] = project.changes.all();
-  assert.equal(c.state, "auto");
-  assert.deepEqual(
-    c.files.map((f) => f.file),
-    ["a.txt"], // the refused file is no part of it
-  );
-  assert.deepEqual(changesOf(project), []);
-});
-
-test("test_ask_mode_answers_the_chats_own_tool_slip_with_approve_and_reject", async () => {
-  const { project, brain } = handApp("always-ask");
-  brain.plan = [["Agent", { description: "review it", subagent_type: "review" }]];
-  brain.reached = Promise.withResolvers<void>();
-  const handle = project.lobby.say("go", { chat: CHAT, kit: ASK });
-  await brain.reached.promise;
-  assert.equal(waiting(project, "tool").length, 1);
-  assert.match(await typed(project, "/approve", CHAT, ASK), /approved Agent/);
-  await handle.promise;
-  assert.deepEqual(brain.told, [null]);
-
-  brain.plan = [BASH];
-  brain.reached = Promise.withResolvers<void>();
-  const second = project.lobby.say("again", { chat: CHAT, kit: ASK });
-  await brain.reached.promise;
-  assert.match(await typed(project, "/reject not now", CHAT, ASK), /denied Bash/);
-  await second.promise;
-  assert.deepEqual(brain.told.slice(-1), ["not now"]);
-});
-
-test("test_ask_mode_still_refuses_to_answer_a_feature_gate", async () => {
-  const { project } = handApp();
-  assert.match(await typed(project, "/approve f1", CHAT, ASK), /Ask mode is read-only/);
-});
-
-test("test_a_change_left_open_survives_the_flow_switch_and_is_still_answered_by_approve", async () => {
-  const { project, brain, turn } = handApp();
-  brain.writes = { "a.txt": "x\n" };
-  await (await turn(CHAT)).promise;
-  assert.equal(changesOf(project).length, 1);
-  assert.match(await typed(project, "/settings flows off"), /flows: feature flow off/);
-  assert.equal(changesOf(project).length, 1);
-  assert.match(await typed(project, "/settings flows on"), /flows: feature flow on/);
-  assert.equal(changesOf(project).length, 1);
-  assert.match(await typed(project, "/approve"), /change #\d+ approved/);
-  assert.deepEqual(changesOf(project), []);
-  assert.deepEqual(
-    project.changes.all().map((c) => c.state),
-    ["approved"],
-  );
-});
-
-test("test_two_chats_keep_separate_changes_in_one_repo", async () => {
-  const { project, repo, brain, turn } = handApp();
-  brain.writes = { "a.txt": "one\n" };
-  await (await turn("web:1")).promise;
-  brain.writes = { "b.txt": "two\n" };
-  await (await turn("web:2")).promise;
-  const [one, two] = project.changes.all();
-  assert.deepEqual(
-    one.files.map((f) => f.file),
-    ["a.txt"],
-  );
-  assert.deepEqual(
-    two.files.map((f) => f.file),
-    ["b.txt"],
-  );
-  assert.deepEqual(
-    changesOf(project)
-      .map((a) => a.channel)
-      .sort(),
-    ["web:1", "web:2"],
-  );
-
-  // a Reject in one chat puts back its own file only; the other chat's change stays up
-  assert.match(await typed(project, "/reject again", "web:2"), /change #\d+ rejected/);
-  assert.ok(!existsSync(path.join(repo, "b.txt")));
-  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "one\n");
-  assert.deepEqual(
-    changesOf(project).map((a) => a.channel),
-    ["web:1"],
-  );
-  assert.match(await typed(project, "/approve", "web:1"), /change #\d+ approved/);
-  assert.deepEqual(
-    project.changes.all().map((c) => [c.chat, c.state]),
-    [
-      ["web:1", "approved"],
-      ["web:2", "rejected"],
-    ],
-  );
-});
-
 /** Routes to IT; the developer says what it was asked, as a result line the response carries. */
 class Working extends FakeBrain {
   readonly began = new Event();
@@ -247,110 +142,239 @@ class Working extends FakeBrain {
   }
 }
 
-test("test_steer_from_the_editor_keeps_its_response_open_until_the_turn_it_started_is_done", async () => {
-  const dir = realpathSync.native(tmpDir());
-  const brain = new Working();
-  const { app } = personalApp(dir, brain, { repo: dir });
-  const server = await startServer(app);
-  try {
-    const r = await fetch(`${server.url}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        stream: true,
-        tools: [{ type: "function", function: { name: "read_file", parameters: {} } }],
-        messages: [{ role: "user", content: "<userRequest>/steer fix the bug</userRequest>" }],
-      }),
-    });
-    const text = (await r.text())
-      .split(/\r?\n/)
-      .filter((ln) => ln.startsWith("data: {"))
-      .map((ln) => JSON.parse(ln.slice(6)) as Json)
-      .flatMap((c) => c.choices.map((x: Json) => x.delta?.content ?? ""))
-      .join("");
-    assert.ok(text.includes("worked on: fix the bug"), text);
-  } finally {
-    await server.close();
+test("test_a_write_the_human_denies_is_no_part_of_a_change_and_never_makes_a_green_round_stale", async () => {
+  {
+    // a write the human denies opens no change and puts up no slip
+    freshHome();
+    const { repo, brain, project, denied } = refusing();
+    brain.refuse = "a.txt";
+    await denied();
+    assert.equal(brain.told, "no");
+    assert.ok(!existsSync(path.join(repo, "a.txt"))); // it was kept for an undo, never written
+    assert.deepEqual(project.changes.all(), []);
+    assert.deepEqual(changesOf(project), []);
+  }
+  {
+    // a denied write does not make a green round stale so the change still passes on its own
+    freshHome();
+    const { brain, project, denied } = refusing();
+    brain.writes = { "a.txt": "x\n" }; // written, then the checks ran green, then b.txt was refused
+    brain.refuse = "b.txt";
+    await denied();
+    const [c] = project.changes.all();
+    assert.equal(c.state, "auto");
+    assert.deepEqual(
+      c.files.map((f) => f.file),
+      ["a.txt"], // the refused file is no part of it
+    );
+    assert.deepEqual(changesOf(project), []);
+  }
+  {
+    // a denied write of a file that exists does not make a green round stale
+    freshHome();
+    const { project, repo, brain, denied } = refusing();
+    writeFileSync(path.join(repo, "b.txt"), "old\n");
+    brain.writes = { "a.txt": "x\n" };
+    brain.refuse = "b.txt"; // after the green checks: refused
+    await denied();
+    assert.equal(readFileSync(path.join(repo, "b.txt"), "utf-8"), "old\n");
+    assert.deepEqual(
+      project.changes.all().map((c) => [c.state, c.files.map((f) => f.file)]),
+      [["auto", ["a.txt"]]],
+    );
+  }
+  {
+    // a turn whose only write was denied is no turn of the change
+    freshHome();
+    const { project, brain, denied } = refusing(GREEN);
+    brain.writes = { "a.txt": "x\n" };
+    await project.lobby.say("go", { chat: CHAT }).promise; // a real turn: the change opens, its slip goes up
+    brain.writes = {};
+    brain.refuse = "a.txt"; // a file the change already holds, refused by the human
+    await denied();
+    const [c] = project.changes.all();
+    assert.equal(c.turns, 1);
+    assert.match(changesOf(project)[0].text, /^Change #\d+: 1 file \(\+1 -0\), 1 turn\n/);
+    const logged = project.log.load(CHAT).filter((m) => m.type === "ask" && m.kind === "change");
+    assert.equal(logged.length, 1); // the same slip, not logged again
   }
 });
 
-test("test_stop_of_a_chat_app_reaches_the_turn_its_steer_started", async () => {
-  const dir = tmpDir();
-  const brain = new Working();
-  brain.hang = true;
-  const p = personalApp(dir, brain).project;
-  const home = path.join(dir, "home");
-  mkdirSync(home, { recursive: true });
-  const ME = 42;
-  writeFileSync(
-    path.join(home, "telegram.json"),
-    JSON.stringify({ token: "t0k3n", allow: [ME], owner: ME }),
-  );
-  const hub: Hub = {
-    current: () => p,
-    projects: () => [p],
-    command: async (p_, text, chat) => {
-      await p_.commands.run(text, { chat, kit: null, admin: true, via: "app" }); // as `compose` builds it
-    },
-    known: () => [p.repo],
-    switch: () => {},
-    loggedIn: async () => true,
-    changed: () => {},
-  };
-  const bot = {
-    call: async (method: string) => (method === "getMe" ? { username: "b" } : []),
-    download: async () => new Uint8Array(),
-  };
-  const tg = new TelegramProbe(home, hub, { bot: () => bot });
-  const message = (text: string) => ({
-    message: { chat: { id: ME, type: "private" }, from: { id: ME }, text },
-  });
-  await tg.handle(message("/steer work on it"));
-  await brain.began.wait(AbortSignal.timeout(3000)); // a steer that never became a turn fails here, not by hanging
-  const out = tg.peek(`telegram:${ME}`);
-  assert.ok(out?.turn && !out.turn.done); // the bridge holds the turn the steer started
-  await tg.handle(message("/stop"));
-  await out?.turn?.promise.catch(() => {});
-  assert.ok(brain.aborted);
+test("test_ask_mode_answers_the_chats_tool_slip_and_refuses_gates_and_rejects", async () => {
+  {
+    // ask mode answers the chats own tool slip with approve and reject
+    freshHome();
+    const { project, brain } = handApp("always-ask");
+    brain.plan = [["Agent", { description: "review it", subagent_type: "review" }]];
+    brain.reached = Promise.withResolvers<void>();
+    const handle = project.lobby.say("go", { chat: CHAT, kit: ASK });
+    await brain.reached.promise;
+    assert.equal(waiting(project, "tool").length, 1);
+    assert.match(await typed(project, "/approve", CHAT, ASK), /approved Agent/);
+    await handle.promise;
+    assert.deepEqual(brain.told, [null]);
+
+    brain.plan = [BASH];
+    brain.reached = Promise.withResolvers<void>();
+    const second = project.lobby.say("again", { chat: CHAT, kit: ASK });
+    await brain.reached.promise;
+    assert.match(await typed(project, "/reject not now", CHAT, ASK), /denied Bash/);
+    await second.promise;
+    assert.deepEqual(brain.told.slice(-1), ["not now"]);
+  }
+  {
+    // ask mode still refuses to answer a feature gate
+    freshHome();
+    const { project } = handApp();
+    assert.match(await typed(project, "/approve f1", CHAT, ASK), /Ask mode is read-only/);
+  }
+  {
+    // ask mode refuses to reject a change and leaves its files and starts no turn
+    freshHome();
+    const { project, repo, brain, turn } = handApp();
+    brain.writes = { "a.txt": "x\n" };
+    await (await turn(CHAT)).promise;
+    const asked = brain.asked.length;
+    assert.match(await typed(project, "/reject do it smaller", CHAT, ASK), /Ask mode is read-only/);
+    assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "x\n"); // not put back
+    assert.equal(changesOf(project).length, 1); // still waiting
+    assert.equal(brain.asked.length, asked); // no turn to do it again
+    assert.match(await typed(project, "/approve", CHAT, ASK), /change #\d+ approved/); // Approve stays
+  }
 });
 
-test("test_ask_mode_refuses_to_reject_a_change_and_leaves_its_files_and_starts_no_turn", async () => {
-  const { project, repo, brain, turn } = handApp();
-  brain.writes = { "a.txt": "x\n" };
-  await (await turn(CHAT)).promise;
-  const asked = brain.asked.length;
-  assert.match(await typed(project, "/reject do it smaller", CHAT, ASK), /Ask mode is read-only/);
-  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "x\n"); // not put back
-  assert.equal(changesOf(project).length, 1); // still waiting
-  assert.equal(brain.asked.length, asked); // no turn to do it again
-  assert.match(await typed(project, "/approve", CHAT, ASK), /change #\d+ approved/); // Approve stays
+test("test_a_change_survives_the_flow_switch_and_two_chats_keep_separate_changes", async () => {
+  {
+    // a change left open survives the flow switch and is still answered by approve
+    freshHome();
+    const { project, brain, turn } = handApp();
+    brain.writes = { "a.txt": "x\n" };
+    await (await turn(CHAT)).promise;
+    assert.equal(changesOf(project).length, 1);
+    assert.match(await typed(project, "/settings flows off"), /flows: feature flow off/);
+    assert.equal(changesOf(project).length, 1);
+    assert.match(await typed(project, "/settings flows on"), /flows: feature flow on/);
+    assert.equal(changesOf(project).length, 1);
+    assert.match(await typed(project, "/approve"), /change #\d+ approved/);
+    assert.deepEqual(changesOf(project), []);
+    assert.deepEqual(
+      project.changes.all().map((c) => c.state),
+      ["approved"],
+    );
+  }
+  {
+    // two chats keep separate changes in one repo
+    freshHome();
+    const { project, repo, brain, turn } = handApp();
+    brain.writes = { "a.txt": "one\n" };
+    await (await turn("web:1")).promise;
+    brain.writes = { "b.txt": "two\n" };
+    await (await turn("web:2")).promise;
+    const [one, two] = project.changes.all();
+    assert.deepEqual(
+      one.files.map((f) => f.file),
+      ["a.txt"],
+    );
+    assert.deepEqual(
+      two.files.map((f) => f.file),
+      ["b.txt"],
+    );
+    assert.deepEqual(
+      changesOf(project)
+        .map((a) => a.channel)
+        .sort(),
+      ["web:1", "web:2"],
+    );
+
+    // a Reject in one chat puts back its own file only; the other chat's change stays up
+    assert.match(await typed(project, "/reject again", "web:2"), /change #\d+ rejected/);
+    assert.ok(!existsSync(path.join(repo, "b.txt")));
+    assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "one\n");
+    assert.deepEqual(
+      changesOf(project).map((a) => a.channel),
+      ["web:1"],
+    );
+    assert.match(await typed(project, "/approve", "web:1"), /change #\d+ approved/);
+    assert.deepEqual(
+      project.changes.all().map((c) => [c.chat, c.state]),
+      [
+        ["web:1", "approved"],
+        ["web:2", "rejected"],
+      ],
+    );
+  }
 });
 
-test("test_a_turn_whose_only_write_was_denied_is_no_turn_of_the_change", async () => {
-  const { project, brain, denied } = refusing(GREEN);
-  brain.writes = { "a.txt": "x\n" };
-  await project.lobby.say("go", { chat: CHAT }).promise; // a real turn: the change opens, its slip goes up
-  brain.writes = {};
-  brain.refuse = "a.txt"; // a file the change already holds, refused by the human
-  await denied();
-  const [c] = project.changes.all();
-  assert.equal(c.turns, 1);
-  assert.match(changesOf(project)[0].text, /^Change #\d+: 1 file \(\+1 -0\), 1 turn\n/);
-  const logged = project.log.load(CHAT).filter((m) => m.type === "ask" && m.kind === "change");
-  assert.equal(logged.length, 1); // the same slip, not logged again
-});
-
-test("test_a_denied_write_of_a_file_that_exists_does_not_make_a_green_round_stale", async () => {
-  const { project, repo, brain, denied } = refusing();
-  writeFileSync(path.join(repo, "b.txt"), "old\n");
-  brain.writes = { "a.txt": "x\n" };
-  brain.refuse = "b.txt"; // after the green checks: refused
-  await denied();
-  assert.equal(readFileSync(path.join(repo, "b.txt"), "utf-8"), "old\n");
-  assert.deepEqual(
-    project.changes.all().map((c) => [c.state, c.files.map((f) => f.file)]),
-    [["auto", ["a.txt"]]],
-  );
+test("test_steer_from_the_editor_and_stop_from_a_chat_app_reach_the_turn_they_started", async () => {
+  {
+    // steer from the editor keeps its response open until the turn it started is done
+    freshHome();
+    const dir = realpathSync.native(tmpDir());
+    const brain = new Working();
+    const { app } = personalApp(dir, brain, { repo: dir });
+    const server = await startServer(app);
+    try {
+      const r = await fetch(`${server.url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          stream: true,
+          tools: [{ type: "function", function: { name: "read_file", parameters: {} } }],
+          messages: [{ role: "user", content: "<userRequest>/steer fix the bug</userRequest>" }],
+        }),
+      });
+      const text = (await r.text())
+        .split(/\r?\n/)
+        .filter((ln) => ln.startsWith("data: {"))
+        .map((ln) => JSON.parse(ln.slice(6)) as Json)
+        .flatMap((c) => c.choices.map((x: Json) => x.delta?.content ?? ""))
+        .join("");
+      assert.ok(text.includes("worked on: fix the bug"), text);
+    } finally {
+      await server.close();
+    }
+  }
+  {
+    // stop of a chat app reaches the turn its steer started
+    freshHome();
+    const dir = tmpDir();
+    const brain = new Working();
+    brain.hang = true;
+    const p = personalApp(dir, brain).project;
+    const home = path.join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    const ME = 42;
+    writeFileSync(
+      path.join(home, "telegram.json"),
+      JSON.stringify({ token: "t0k3n", allow: [ME], owner: ME }),
+    );
+    const hub: Hub = {
+      current: () => p,
+      projects: () => [p],
+      command: async (p_, text, chat) => {
+        await p_.commands.run(text, { chat, kit: null, admin: true, via: "app" }); // as `compose` builds it
+      },
+      known: () => [p.repo],
+      switch: () => {},
+      loggedIn: async () => true,
+      changed: () => {},
+    };
+    const bot = {
+      call: async (method: string) => (method === "getMe" ? { username: "b" } : []),
+      download: async () => new Uint8Array(),
+    };
+    const tg = new TelegramProbe(home, hub, { bot: () => bot });
+    const message = (text: string) => ({
+      message: { chat: { id: ME, type: "private" }, from: { id: ME }, text },
+    });
+    await tg.handle(message("/steer work on it"));
+    await brain.began.wait(AbortSignal.timeout(3000)); // a steer that never became a turn fails here, not by hanging
+    const out = tg.peek(`telegram:${ME}`);
+    assert.ok(out?.turn && !out.turn.done); // the bridge holds the turn the steer started
+    await tg.handle(message("/stop"));
+    await out?.turn?.promise.catch(() => {});
+    assert.ok(brain.aborted);
+  }
 });
 
 test("test_an_owners_developer_turn_journals_the_notes_by_its_chat_and_a_members_does_not", async () => {

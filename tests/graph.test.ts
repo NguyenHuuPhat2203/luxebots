@@ -15,7 +15,7 @@ async function withFetch(stub: typeof fetch, fn: () => Promise<void>): Promise<v
   }
 }
 
-test("test_graph_get_says_a_network_error_a_refused_sign_in_and_a_server_error", async () => {
+test("test_graph_get_sends_the_token_and_says_what_went_wrong", async () => {
   await withFetch(
     (async () => {
       throw new Error("ECONNRESET");
@@ -34,9 +34,7 @@ test("test_graph_get_says_a_network_error_a_refused_sign_in_and_a_server_error",
       new GraphError("Microsoft Graph answered HTTP 500"),
     ),
   );
-});
-
-test("test_graph_get_sends_the_token_and_reads_the_json", async () => {
+  // graph get sends the token and reads the json
   let auth = "";
   await withFetch(
     (async (_url: string, init: RequestInit) => {
@@ -50,15 +48,34 @@ test("test_graph_get_sends_the_token_and_reads_the_json", async () => {
   assert.equal(auth, "Bearer tok");
 });
 
-test("test_graph_auth_with_nothing_kept_says_to_sign_in", async () => {
+test("test_graph_auth_with_nothing_kept_or_retired_hands_out_no_token", async () => {
+  // graph auth with nothing kept says to sign in
   const auth = new GraphAuth(tmpSecrets(), "c", "t");
   await assert.rejects(
     auth.token(),
     new GraphError("not signed in to Microsoft: sign in with /inbox login outlook"),
   );
+  // graph auth retired hands out no token even one it holds
+  {
+    const http = (async () =>
+      new Response(
+        JSON.stringify({ access_token: "at", refresh_token: "rt", expires_in: 3600 }),
+      )) as unknown as typeof fetch;
+    const open = async (url: string) => {
+      const q = new URL(url).searchParams;
+      const port = new URL(q.get("redirect_uri") as string).port;
+      await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
+    };
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: http, open });
+    await auth.login();
+    assert.equal(await auth.token(), "at");
+    auth.retire();
+    await assert.rejects(auth.token(), /not signed in to Microsoft/);
+  }
 });
 
-test("test_graph_auth_login_without_a_code_says_why_microsoft_refused", async () => {
+test("test_graph_auth_login_says_why_it_ended_without_a_code", async () => {
+  // graph auth login without a code says why microsoft refused
   const strays: number[] = [];
   const open = async (url: string) => {
     const q = new URL(url).searchParams;
@@ -71,56 +88,39 @@ test("test_graph_auth_login_without_a_code_says_why_microsoft_refused", async ()
   const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: fetch, open });
   await assert.rejects(auth.login(), new GraphError("not signed in to Microsoft: no"));
   assert.deepEqual(strays, [404]);
-});
-
-test("test_graph_auth_login_that_gets_no_answer_in_time_says_so_not_to_sign_in", async () => {
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", {
-    http: fetch,
-    open: async () => {},
-    waitMs: 20,
-  });
-  await assert.rejects(
-    auth.login(),
-    new GraphError("not signed in to Microsoft: no answer from the browser in time"),
-  );
-});
-
-test("test_graph_auth_says_a_network_error_at_the_token_endpoint", async () => {
-  const http = (async () => {
-    throw new Error("ECONNREFUSED");
-  }) as unknown as typeof fetch;
-  const open = async (url: string) => {
-    const q = new URL(url).searchParams;
-    const port = new URL(q.get("redirect_uri") as string).port;
-    await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
-  };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: http, open });
-  await assert.rejects(auth.login(), OSError);
-});
-
-test("test_graph_auth_retired_hands_out_no_token_even_one_it_holds", async () => {
-  const http = (async () =>
-    new Response(
-      JSON.stringify({ access_token: "at", refresh_token: "rt", expires_in: 3600 }),
-    )) as unknown as typeof fetch;
-  const open = async (url: string) => {
-    const q = new URL(url).searchParams;
-    const port = new URL(q.get("redirect_uri") as string).port;
-    await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
-  };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: http, open });
-  await auth.login();
-  assert.equal(await auth.token(), "at");
-  auth.retire();
-  await assert.rejects(auth.token(), /not signed in to Microsoft/);
-});
-
-test("test_graph_auth_says_the_error_of_a_redirect_that_has_no_description", async () => {
-  const open = async (url: string) => {
-    const q = new URL(url).searchParams;
-    const port = new URL(q.get("redirect_uri") as string).port;
-    await fetch(`http://127.0.0.1:${port}/?state=${q.get("state")}&error=access_denied`);
-  };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: fetch, open });
-  await assert.rejects(auth.login(), new GraphError("not signed in to Microsoft: access_denied"));
+  // graph auth login that gets no answer in time says so not to sign in
+  {
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", {
+      http: fetch,
+      open: async () => {},
+      waitMs: 20,
+    });
+    await assert.rejects(
+      auth.login(),
+      new GraphError("not signed in to Microsoft: no answer from the browser in time"),
+    );
+  }
+  // graph auth says a network error at the token endpoint
+  {
+    const http = (async () => {
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+    const open = async (url: string) => {
+      const q = new URL(url).searchParams;
+      const port = new URL(q.get("redirect_uri") as string).port;
+      await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
+    };
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: http, open });
+    await assert.rejects(auth.login(), OSError);
+  }
+  // graph auth says the error of a redirect that has no description
+  {
+    const open = async (url: string) => {
+      const q = new URL(url).searchParams;
+      const port = new URL(q.get("redirect_uri") as string).port;
+      await fetch(`http://127.0.0.1:${port}/?state=${q.get("state")}&error=access_denied`);
+    };
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: fetch, open });
+    await assert.rejects(auth.login(), new GraphError("not signed in to Microsoft: access_denied"));
+  }
 });

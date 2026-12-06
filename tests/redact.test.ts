@@ -16,7 +16,7 @@ function table(rows: readonly Row[], ctx = {}): void {
   for (const [what, text, want] of rows) assert.equal(same(text, ctx), want, what);
 }
 
-test("test_a_credential_of_every_vendor_is_replaced_and_the_words_around_it_stay", () => {
+test("test_credentials_keys_and_headers_are_replaced_and_the_words_around_them_stay", () => {
   table([
     ["anthropic", `key sk-ant-api03-${A(30, "Ab1")} end`, "key [credential-1] end"],
     ["openai project key", `sk-proj-${A(30, "x9")}`, "[credential-1]"],
@@ -59,9 +59,7 @@ test("test_a_credential_of_every_vendor_is_replaced_and_the_words_around_it_stay
     ],
     ["luxebots personal key", `hc_${A(43, "k9")}`, "[credential-1]"],
   ]);
-});
-
-test("test_a_private_key_block_goes_whole_over_many_lines_and_a_cut_one_goes_to_the_end", () => {
+  // a private key block goes whole over many lines and a cut one goes to the end
   const pem =
     "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nxyz/+abc==\n-----END RSA PRIVATE KEY-----";
   assert.equal(same(`before\n${pem}\nafter`), "before\n[credential-1]\nafter");
@@ -70,9 +68,6 @@ test("test_a_private_key_block_goes_whole_over_many_lines_and_a_cut_one_goes_to_
     same("-----BEGIN PUBLIC KEY-----\nMIIE\n-----END PUBLIC KEY-----").includes("MIIE"),
     true,
   );
-});
-
-test("test_a_bearer_or_basic_credential_of_an_authorization_header_goes_and_the_word_basic_in_prose_stays", () => {
   table([
     ["bearer", "Authorization: Bearer abcdefgh12345678", "Authorization: Bearer [credential-1]"],
     [
@@ -93,7 +88,7 @@ test("test_a_bearer_or_basic_credential_of_an_authorization_header_goes_and_the_
   ]);
 });
 
-test("test_a_value_whose_key_names_a_secret_goes_in_every_syntax_and_the_key_stays", () => {
+test("test_a_value_whose_key_names_a_secret_goes_and_one_that_only_looks_like_it_stays", () => {
   table([
     ["env", "GITHUB_TOKEN=abcd1234efgh", "GITHUB_TOKEN=[credential-1]"],
     ["shell with quotes", `export DB_PASSWORD="hunter2 x"`, `export DB_PASSWORD="[credential-1]"`],
@@ -119,9 +114,6 @@ test("test_a_value_whose_key_names_a_secret_goes_in_every_syntax_and_the_key_sta
     ],
     ["private key name", "private_key: abcdef", "private_key: [credential-1]"],
   ]);
-});
-
-test("test_a_key_that_only_looks_like_a_secret_keeps_its_value", () => {
   for (const text of [
     "author: Jane",
     "max_tokens: 4096",
@@ -142,7 +134,7 @@ test("test_a_key_that_only_looks_like_a_secret_keeps_its_value", () => {
   }
 });
 
-test("test_the_userinfo_of_a_url_goes_and_a_git_user_does_not", () => {
+test("test_urls_and_emails_are_cleaned", () => {
   table([
     [
       "user and password",
@@ -162,16 +154,11 @@ test("test_the_userinfo_of_a_url_goes_and_a_git_user_does_not", () => {
     ["ssh git user", "ssh://git@github.com/org/repo.git", "ssh://git@github.com/org/repo.git"],
     ["scp style remote", "git@github.com:org/repo.git", "git@github.com:org/repo.git"],
   ]);
-});
-
-test("test_an_email_inside_a_url_with_userinfo_gives_one_clean_result", () => {
+  // an email inside a url with userinfo gives one clean result
   const r = redact("clone https://user:pw@host.com/x?e=a@b.co ok");
   assert.equal(r.text, "clone https://[credential-1]@host.com/x?e=[email-1] ok");
   assert.deepEqual(r.counts, { credential: 1, email: 1 });
   assert.equal(same("password=jane@corp.io"), "password=[credential-1]");
-});
-
-test("test_email_addresses_are_replaced_and_example_addresses_file_names_and_packages_are_not", () => {
   table([
     ["plain", "mail jane.doe+x@gmail.com.", "mail [email-1]."],
     ["upper case", "JANE@Corp.IO", "[email-1]"],
@@ -191,7 +178,7 @@ test("test_email_addresses_are_replaced_and_example_addresses_file_names_and_pac
   }
 });
 
-test("test_phone_numbers_in_the_forms_people_write_them_are_replaced", () => {
+test("test_phone_numbers_go_and_other_numbers_stay", () => {
   table([
     ["e164 with spaces", "call +84 912 345 678 now", "call [phone-1] now"],
     ["e164 compact", "+84912345678", "[phone-1]"],
@@ -205,9 +192,6 @@ test("test_phone_numbers_in_the_forms_people_write_them_are_replaced", () => {
     ["us, dashes", "415-555-2671", "[phone-1]"],
   ]);
   assert.equal(same("+84 912 345 678 then +84912345678"), "[phone-1] then [phone-1]");
-});
-
-test("test_numbers_that_are_no_phone_numbers_stay", () => {
   for (const keep of [
     "0412345678", // 04 is no mobile prefix
     "1733400000000",
@@ -225,7 +209,8 @@ test("test_numbers_that_are_no_phone_numbers_stay", () => {
   }
 });
 
-test("test_a_card_number_goes_only_when_it_passes_luhn", () => {
+test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
+  // a card number goes only when it passes luhn
   table([
     ["visa with spaces", "card 4111 1111 1111 1111 ok", "card [card-1] ok"],
     ["visa with dashes", "4111-1111-1111-1111", "[card-1]"],
@@ -246,9 +231,6 @@ test("test_a_card_number_goes_only_when_it_passes_luhn", () => {
   assert.equal(luhn(digits), true);
   assert.equal(same(digits), digits);
   assert.equal(same("1234 5678 9012 3452"), "[card-1]"); // grouped like a card and valid
-});
-
-test("test_an_iban_goes_only_when_its_check_digits_are_right", () => {
   table([
     ["gb with spaces", "pay GB82 WEST 1234 5698 7654 32 today", "pay [iban-1] today"],
     ["gb compact", "GB82WEST12345698765432", "[iban-1]"],
@@ -260,15 +242,26 @@ test("test_an_iban_goes_only_when_its_check_digits_are_right", () => {
   ]);
   assert.equal(ibanValid("GB82WEST12345698765432"), true);
   assert.equal(ibanValid("GB82WEST12345698765433"), false);
+  for (const bad of [
+    "",
+    "GB82",
+    "gb82west12345698765432",
+    "GB82WEST1234569876543",
+    `GB82${"W".repeat(31)}`,
+  ]) {
+    assert.equal(ibanValid(bad), false, bad); // empty, short, lowercase, 21 characters of it, one too long
+  }
 });
 
-test("test_public_ip_addresses_go_and_private_loopback_and_unspecified_ones_stay", () => {
+test("test_ip_mac_and_national_ids_go_only_in_their_forms", () => {
   table([
     ["public v4", "from 8.8.8.8 and 203.0.113.7", "from [ip-1] and [ip-2]"],
     ["with a port", "http://8.8.8.8:8080/x", "http://[ip-1]:8080/x"],
     ["172.32 is public", "172.32.0.1 172.15.0.1", "[ip-1] [ip-2]"],
     ["public v6", "2001:db8::1 and 2606:4700:4700::1111", "[ip-1] and [ip-2]"],
     ["full v6", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "[ip-1]"],
+    ["eight groups, no ::", "2001:1:2:3:4:5:6:7", "[ip-1]"],
+    ["last of 2000::/3", "3fff::1", "[ip-1]"],
   ]);
   for (const keep of [
     "127.0.0.1",
@@ -283,6 +276,11 @@ test("test_public_ip_addresses_go_and_private_loopback_and_unspecified_ones_stay
     "::1",
     "fe80::1",
     "fd00::1",
+    "2001:db8:::1", // three colons
+    "2001:zz::1", // not hex
+    "2001:1:2:3:4:5:6:7::8", // :: for nothing
+    "2001:1:2:3:4:5:6", // seven groups, no ::
+    "4001::1", // outside 2000::/3
     "12:30:45",
     "std::vector",
     "a::b",
@@ -291,9 +289,6 @@ test("test_public_ip_addresses_go_and_private_loopback_and_unspecified_ones_stay
   ]) {
     assert.equal(same(keep), keep, keep);
   }
-});
-
-test("test_a_mac_address_goes_and_a_longer_fingerprint_does_not", () => {
   table([
     ["colons", "eth 00:1A:2B:3C:4D:5E up", "eth [mac-1] up"],
     ["dashes", "00-1a-2b-3c-4d-5e", "[mac-1]"],
@@ -302,9 +297,6 @@ test("test_a_mac_address_goes_and_a_longer_fingerprint_does_not", () => {
   for (const keep of ["00:1a:2b:3c:4d", "aa:bb:cc:dd:ee:ff:00:11", "00:1a-2b:3c-4d:5e"]) {
     assert.equal(same(keep), keep, keep);
   }
-});
-
-test("test_a_national_id_goes_only_next_to_its_word", () => {
   table([
     ["cccd", "CCCD: 079123456789", "CCCD: [id-1]"],
     ["cmnd", "CMND 123456789", "CMND [id-1]"],
@@ -326,7 +318,7 @@ test("test_a_national_id_goes_only_next_to_its_word", () => {
   }
 });
 
-test("test_home_folders_become_a_tilde_and_shared_ones_stay", () => {
+test("test_home_folders_and_the_machines_identities_go", () => {
   table([
     ["windows", String.raw`C:\Users\phat\proj\a.ts`, String.raw`~\proj\a.ts`],
     ["windows json-escaped", String.raw`C:\\Users\\phat\\x`, String.raw`~\\x`],
@@ -337,9 +329,7 @@ test("test_home_folders_become_a_tilde_and_shared_ones_stay", () => {
     ["shared windows folder", String.raw`C:\Users\Public\Docs`, String.raw`C:\Users\Public\Docs`],
     ["a path of the project", "src/home/page.ts", "src/home/page.ts"],
   ]);
-});
-
-test("test_identities_the_machine_knows_go_in_any_case_and_only_as_whole_words", () => {
+  // identities the machine knows go in any case and only as whole words
   const ctx = {
     identities: ["Phat Nguyen", "phatng", "me@corp.io", "ab", "  "],
     host: "WORKSTATION-7",
@@ -359,7 +349,8 @@ test("test_identities_the_machine_knows_go_in_any_case_and_only_as_whole_words",
   assert.equal(same("it runs on localhost", { host: "localhost" }), "it runs on localhost");
 });
 
-test("test_a_secret_of_the_store_is_found_raw_url_encoded_json_escaped_and_in_base64", () => {
+test("test_the_secrets_of_the_store_are_found_in_every_encoding_and_a_value_is_one_placeholder", () => {
+  // a secret of the store is found raw url encoded json escaped and in base64
   const value = 'p@ss/w0rd+1234"x';
   const b64 = Buffer.from(value).toString("base64");
   const ctx = {
@@ -398,9 +389,7 @@ test("test_a_secret_of_the_store_is_found_raw_url_encoded_json_escaped_and_in_ba
     ctx,
   );
   assert.equal(shifted, "Authorization: Basic [credential-1]");
-});
-
-test("test_a_value_is_one_placeholder_across_a_whole_export_and_two_values_are_two", () => {
+  // a value is one placeholder across a whole export and two values are two
   const r = new Redactor({ identities: ["Jane Roe"] });
   assert.equal(r.redact("a@x.io and b@x.io"), "[email-1] and [email-2]");
   assert.equal(
@@ -412,7 +401,7 @@ test("test_a_value_is_one_placeholder_across_a_whole_export_and_two_values_are_t
   assert.equal(r.redact("nothing here"), "nothing here");
 });
 
-test("test_what_is_not_secret_or_personal_stays_untouched", () => {
+test("test_what_is_not_secret_stays_and_redacting_is_idempotent_and_linear", () => {
   for (const keep of [
     "3f786850e387550fdab836ed7e6dc881de23001b",
     "3f78685",
@@ -432,15 +421,11 @@ test("test_what_is_not_secret_or_personal_stays_untouched", () => {
   ]) {
     assert.equal(same(keep), keep, keep);
   }
-});
-
-test("test_vietnamese_text_around_a_match_is_left_as_it_was", () => {
+  // vietnamese text around a match is left as it was
   const r = redact("Liên hệ: Nguyễn Văn A, email an@x.vn, sđt 0912 345 678 — cảm ơn ạ! ✓");
   assert.equal(r.text, "Liên hệ: Nguyễn Văn A, email [email-1], sđt [phone-1] — cảm ơn ạ! ✓");
   assert.deepEqual(r.counts, { email: 1, phone: 1 });
-});
-
-test("test_redacting_a_redacted_text_changes_nothing_and_a_clean_text_is_the_same_string", () => {
+  // redacting a redacted text changes nothing and a clean text is the same string
   const text =
     "mail a@x.io, call +84 912 345 678, card 4111 1111 1111 1111, password=hunter2, /home/phat/x";
   const once = same(text);
@@ -448,9 +433,7 @@ test("test_redacting_a_redacted_text_changes_nothing_and_a_clean_text_is_the_sam
   const clean = "nothing to see";
   assert.equal(redact(clean).text, clean);
   assert.equal(redact("").text, "");
-});
-
-test("test_long_hostile_text_is_scanned_in_linear_time", () => {
+  // long hostile text is scanned in linear time
   const started = performance.now();
   for (const text of [
     "1 ".repeat(40_000),

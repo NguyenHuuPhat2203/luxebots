@@ -91,7 +91,8 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 - [rule] `node:test`, with `FakeBrain`, never the network. A temporary git repo and a bare remote on disk are fine.
 - [tool] `tests/support/setup.ts` isolates `LUXEBOTS_HOME`; a test never writes into the real home.
 - [rule] A file is named after what it tests; the server's tests are at the root of `tests/`, the web's pure modules' in `tests/web/`, shared helpers in `tests/support/`.
-- [habit] One test, one behaviour that a user of the module can see. No test of wiring, of source text, of an incidental default, or of "does not throw".
+- [habit] Few tests, each deep (2026-12-06; the suite went from 2126 tests to about 590 with no line or branch of `src/` and `web/src/` left uncovered). A test is one behaviour a user of the module can see, walked as a scenario: one setup (a repo, a server, a fake transport, a feature) and every step of it asserted, with a comment line per step. A pure function gets one test with a table of cases, each assertion naming its case; the table holds the edges (empty, one, the limit and one past it, CRLF, Vietnamese and emoji, duplicates, ties, the error path). A behaviour two modules share (the chat apps' bridge, the CLI brains) is tested once, looped over them. No subtests; no test of wiring, of source text, of an incidental default, or of "does not throw".
+- [habit] A merge or a cut of tests keeps coverage: every line covered before is covered after, and no line gains an uncovered branch (`lcov` of `node --test --experimental-test-coverage`, before and after).
 - [habit] A behaviour the feature's spec names has a test at that layer; the error path and the restart path count too.
 - [habit] When what a function returns changes, the tests of its callers are run.
 

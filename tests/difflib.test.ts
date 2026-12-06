@@ -17,6 +17,32 @@ const CASES: Record<string, [string[], string[]]> = {
   empty: [[], words("x y")],
   junk: [junkA, junkB],
   far: [farA, farB],
+  both_empty: [[], []],
+  same: [
+    ["a", "b", "c"],
+    ["a", "b", "c"],
+  ],
+  replace: [
+    ["a", "b", "c"],
+    ["a", "x", "c"],
+  ],
+  different: [
+    ["a", "b"],
+    ["x", "y"],
+  ],
+  gone: [["x", "y"], []],
+  unicode: [
+    ["tiếng", "Việt", "dòng"],
+    ["tiếng", "Nam", "dòng"],
+  ],
+  moved: [
+    ["a", "b", "c", "d"],
+    ["c", "d", "a", "b"],
+  ],
+  dup: [
+    ["x", "x", "x", "x", "x"],
+    ["x", "x", "x"],
+  ],
 };
 const EXPECTED: Record<string, { ops: unknown; nj: unknown }> = {
   repeat: {
@@ -85,6 +111,56 @@ const EXPECTED: Record<string, { ops: unknown; nj: unknown }> = {
       ["insert", 60, 60, 60, 250],
     ],
   },
+  both_empty: { ops: [], nj: [] },
+  same: { ops: [["equal", 0, 3, 0, 3]], nj: [["equal", 0, 3, 0, 3]] },
+  replace: {
+    ops: [
+      ["equal", 0, 1, 0, 1],
+      ["replace", 1, 2, 1, 2],
+      ["equal", 2, 3, 2, 3],
+    ],
+    nj: [
+      ["equal", 0, 1, 0, 1],
+      ["replace", 1, 2, 1, 2],
+      ["equal", 2, 3, 2, 3],
+    ],
+  },
+  different: { ops: [["replace", 0, 2, 0, 2]], nj: [["replace", 0, 2, 0, 2]] },
+  gone: { ops: [["delete", 0, 2, 0, 0]], nj: [["delete", 0, 2, 0, 0]] },
+  unicode: {
+    ops: [
+      ["equal", 0, 1, 0, 1],
+      ["replace", 1, 2, 1, 2],
+      ["equal", 2, 3, 2, 3],
+    ],
+    nj: [
+      ["equal", 0, 1, 0, 1],
+      ["replace", 1, 2, 1, 2],
+      ["equal", 2, 3, 2, 3],
+    ],
+  },
+  moved: {
+    ops: [
+      ["insert", 0, 0, 0, 2],
+      ["equal", 0, 2, 2, 4],
+      ["delete", 2, 4, 4, 4],
+    ],
+    nj: [
+      ["insert", 0, 0, 0, 2],
+      ["equal", 0, 2, 2, 4],
+      ["delete", 2, 4, 4, 4],
+    ],
+  },
+  dup: {
+    ops: [
+      ["equal", 0, 3, 0, 3],
+      ["delete", 3, 5, 3, 3],
+    ],
+    nj: [
+      ["equal", 0, 3, 0, 3],
+      ["delete", 3, 5, 3, 3],
+    ],
+  },
   far: {
     ops: [
       ["equal", 0, 10, 0, 10],
@@ -103,11 +179,14 @@ const EXPECTED: Record<string, { ops: unknown; nj: unknown }> = {
   },
 };
 
-for (const [name, [a, b]] of Object.entries(CASES)) {
-  test(`test_difflib_matches_Python[${name}]`, () => {
+test("test_difflib_matches_Python_with_and_without_autojunk", () => {
+  for (const [name, [a, b]] of Object.entries(CASES)) {
     const want = EXPECTED[name];
-    const sm = new SequenceMatcher(a, b);
-    assert.deepEqual(sm.getOpcodes(), want.ops);
-    assert.deepEqual(new SequenceMatcher(a, b, false).getOpcodes(), want.nj);
-  });
-}
+    assert.deepEqual(new SequenceMatcher(a, b).getOpcodes(), want.ops, name);
+    assert.deepEqual(
+      new SequenceMatcher(a, b, false).getOpcodes(),
+      want.nj,
+      `${name} without autojunk`,
+    );
+  }
+});

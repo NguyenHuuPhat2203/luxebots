@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import { test } from "node:test";
-import { Role, type Spec } from "../src/core/domain.ts";
+import {
+  type BrainResult,
+  BugKind,
+  type Finding,
+  newBrainResult,
+  Role,
+  type Spec,
+} from "../src/core/domain.ts";
 import {
   type Action,
   AskHuman,
@@ -12,19 +18,20 @@ import {
   Gate,
   newEvent,
   newLimits,
+  payloadOf,
+  planOf,
   RunAgent,
   State,
   step,
+  taskOf,
 } from "../src/orchestrator/state.ts";
-import { Links } from "../src/orchestrator/store.ts";
-import { tmpDir } from "./support/helpers.ts";
 
-const SPEC: Spec = {
+const SPEC = {
   title: "T",
   user_stories: ["s"],
   acceptance_criteria: [{ text: "ac1", verify: "read" }],
   questions: [],
-};
+} satisfies Spec;
 const PLAN = {
   tasks: [
     { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
@@ -38,6 +45,7 @@ const PLAN = {
     },
   ],
 };
+const API = PLAN.tasks[0];
 const CHANGE = { status: "changed", summary: "done", branch: "feat" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 const FINDING = {
@@ -50,6 +58,7 @@ const FINDING = {
   owner: "software-engineer",
 };
 const SERVICE_BUG = { findings: [FINDING], unverified: [], summary: "broken" };
+const _RUN = { text: "ac2", verify: "run" };
 
 function finished(
   fid: string,
@@ -72,6 +81,19 @@ function approved(
 }
 
 const tasks = (xs: Action[]) => xs.map((a) => (a as RunAgent).task_id);
+
+const _result = (structured: unknown): BrainResult =>
+  newBrainResult({ session_id: "s", text: "", structured });
+
+const _BUG: Finding = {
+  title: "500",
+  body: "x",
+  priority: 1,
+  confidence: 0.9,
+  location: "api.py:3",
+  kind: BugKind.SERVICE,
+  owner: Role.SOFTWARE_ENGINEER,
+};
 
 test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
   const f = new Feature("F1");
@@ -135,67 +157,63 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
   assert.equal(f.state, State.DEPLOYED);
 });
 
-test("test_integration_finding_replans_and_used_up_rounds_reach_the_done_gate", () => {
-  const f = new Feature("F2", { bypass: true, state: State.QA, spec: SPEC });
+test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_together_only_on_disjoint_files", () => {
+  // an integration finding replans, and used up rounds reach the done gate
+  const f2 = new Feature("F2", { bypass: true, state: State.QA, spec: SPEC });
   const integration = { ...SERVICE_BUG, findings: [{ ...FINDING, kind: "integration" }] };
-  step(f, finished("F2", Role.QUALITY_ASSURANCE, integration));
-  assert.equal((step(f, approved("F2", Gate.BUGS))[0] as RunAgent).role, Role.TECH_LEAD);
-  assert.equal(f.state, State.PLANNING);
-
+  step(f2, finished("F2", Role.QUALITY_ASSURANCE, integration));
+  assert.equal((step(f2, approved("F2", Gate.BUGS))[0] as RunAgent).role, Role.TECH_LEAD);
+  assert.equal(f2.state, State.PLANNING);
   // Rounds used up: no halt and no new round; security, then the human decides.
-  f.state = State.QA;
+  f2.state = State.QA;
   const other = { ...SERVICE_BUG, findings: [{ ...FINDING, title: "still 500 on empty body" }] };
   const limits = newLimits({ max_fix_rounds: 1 });
-  const out = step(f, finished("F2", Role.QUALITY_ASSURANCE, other), limits);
-  assert.ok((out.at(-1) as RunAgent).role === Role.DEVOPS_ENGINEER && f.fix_round === 1);
-  const [done] = step(f, finished("F2", Role.DEVOPS_ENGINEER, PASS), limits) as AskHuman[];
-  assert.ok(done.gate === Gate.DONE && done.text.includes("still 500 on empty body"));
-});
+  const out = step(f2, finished("F2", Role.QUALITY_ASSURANCE, other), limits);
+  assert.ok((out.at(-1) as RunAgent).role === Role.DEVOPS_ENGINEER && f2.fix_round === 1);
+  const [done2] = step(f2, finished("F2", Role.DEVOPS_ENGINEER, PASS), limits) as AskHuman[];
+  assert.ok(done2.gate === Gate.DONE && done2.text.includes("still 500 on empty body"));
 
-test("test_a_fix_round_that_changes_none_of_the_findings_moves_on", () => {
-  // After a fix the reviewer re-checks only its own findings and the fix; the same
-  // findings again mean the loop is stuck: the flow moves on instead of another round.
-  const f = new Feature("F9", { state: State.QA, spec: SPEC });
-  step(f, finished("F9", Role.QUALITY_ASSURANCE, SERVICE_BUG));
-  step(f, approved("F9", Gate.BUGS));
-  step(f, finished("F9", Role.SOFTWARE_ENGINEER, CHANGE, "fix1-software-engineer"));
-  step(f, approved("F9", Gate.CHANGE, "fix1-software-engineer"));
-  const [again] = step(f, newEvent("F9", EventKind.STAGING_READY)) as RunAgent[];
+  // a fix round that changes none of the findings moves on: the reviewer re-checks only its own
+  // findings and the fix, and the same findings again mean the loop is stuck
+  const f9 = new Feature("F9", { state: State.QA, spec: SPEC });
+  step(f9, finished("F9", Role.QUALITY_ASSURANCE, SERVICE_BUG));
+  step(f9, approved("F9", Gate.BUGS));
+  step(f9, finished("F9", Role.SOFTWARE_ENGINEER, CHANGE, "fix1-software-engineer"));
+  step(f9, approved("F9", Gate.CHANGE, "fix1-software-engineer"));
+  const [again] = step(f9, newEvent("F9", EventKind.STAGING_READY)) as RunAgent[];
   assert.ok(
     again.instruction.includes('"500"') && again.instruction.includes("fix1-software-engineer"),
   );
   assert.ok(!again.instruction.includes("ac1")); // scoped: not the whole spec again
-  step(f, finished("F9", Role.QUALITY_ASSURANCE, SERVICE_BUG));
-  assert.ok(f.state === State.SECURITY && f.fix_round === 1);
-  const [done] = step(f, finished("F9", Role.DEVOPS_ENGINEER, PASS)) as AskHuman[];
-  assert.ok(done.gate === Gate.DONE && done.text.includes("500"));
-});
+  step(f9, finished("F9", Role.QUALITY_ASSURANCE, SERVICE_BUG));
+  assert.ok(f9.state === State.SECURITY && f9.fix_round === 1);
+  const [done9] = step(f9, finished("F9", Role.DEVOPS_ENGINEER, PASS)) as AskHuman[];
+  assert.ok(done9.gate === Gate.DONE && done9.text.includes("500"));
 
-test("test_findings_below_the_bar_do_not_block_and_reach_the_done_gate", () => {
+  // findings below the bar do not block and reach the done gate
   const human = { text: "fits a phone screen", verify: "human" as const };
   const spec = { ...SPEC, acceptance_criteria: [...SPEC.acceptance_criteria, human] };
-  const f = new Feature("F10", { state: State.QA, spec });
+  const f10 = new Feature("F10", { state: State.QA, spec });
   const nit = { ...FINDING, title: "rename handler", priority: 2 };
   const unsure = { ...FINDING, title: "maybe a 500", confidence: 0.5 };
   const report = { findings: [nit, unsure], unverified: ["pytest stays green"], summary: "" };
   assert.equal(
-    (step(f, finished("F10", Role.QUALITY_ASSURANCE, report))[0] as RunAgent).role,
+    (step(f10, finished("F10", Role.QUALITY_ASSURANCE, report))[0] as RunAgent).role,
     Role.DEVOPS_ENGINEER,
   );
-  const [done] = step(f, finished("F10", Role.DEVOPS_ENGINEER, PASS)) as AskHuman[];
-  assert.equal(done.gate, Gate.DONE);
+  const [done10] = step(f10, finished("F10", Role.DEVOPS_ENGINEER, PASS)) as AskHuman[];
+  assert.equal(done10.gate, Gate.DONE);
   for (const seen of [
     "rename handler",
     "maybe a 500",
     "pytest stays green",
     "fits a phone screen",
   ]) {
-    assert.ok(done.text.includes(seen));
+    assert.ok(done10.text.includes(seen));
   }
-});
 
-test("test_coders_run_together_only_on_disjoint_files_and_different_roles", () => {
-  const f = new Feature("F11", { bypass: true, state: State.PLANNING });
+  // coders run together only on disjoint files and different roles
+  const f11 = new Feature("F11", { bypass: true, state: State.PLANNING });
   const plan = {
     tasks: [
       { id: "a", role: "software-engineer", instruction: "a", depends_on: [], files: ["app.py"] },
@@ -206,46 +224,82 @@ test("test_coders_run_together_only_on_disjoint_files_and_different_roles", () =
       { id: "d", role: "software-engineer", instruction: "d", depends_on: [], files: ["d.py"] },
     ],
   };
-  assert.deepEqual(tasks(step(f, finished("F11", Role.TECH_LEAD, plan))), ["a"]);
-  step(f, finished("F11", Role.SOFTWARE_ENGINEER, CHANGE, "a"));
-  assert.deepEqual(tasks(step(f, approved("F11", Gate.CHANGE, "a"))), ["b", "d"]);
-  step(f, finished("F11", Role.AI_ENGINEER, CHANGE, "b"));
-  assert.deepEqual(step(f, approved("F11", Gate.CHANGE, "b")), []); // c lists no files: waits for d
-  step(f, finished("F11", Role.SOFTWARE_ENGINEER, CHANGE, "d"));
-  assert.deepEqual(tasks(step(f, approved("F11", Gate.CHANGE, "d"))), ["c"]); // alone
+  assert.deepEqual(tasks(step(f11, finished("F11", Role.TECH_LEAD, plan))), ["a"]);
+  step(f11, finished("F11", Role.SOFTWARE_ENGINEER, CHANGE, "a"));
+  assert.deepEqual(tasks(step(f11, approved("F11", Gate.CHANGE, "a"))), ["b", "d"]);
+  step(f11, finished("F11", Role.AI_ENGINEER, CHANGE, "b"));
+  assert.deepEqual(step(f11, approved("F11", Gate.CHANGE, "b")), []); // c lists no files: waits for d
+  step(f11, finished("F11", Role.SOFTWARE_ENGINEER, CHANGE, "d"));
+  assert.deepEqual(tasks(step(f11, approved("F11", Gate.CHANGE, "d"))), ["c"]); // alone
 });
 
-test("test_cost_limit_halts_and_unknown_event_is_ignored", () => {
+test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuses_what_names_no_plan_task_or_change", () => {
+  // a halt for cost shows cost and limit the same way
   const f = new Feature("F3", { state: State.SPEC_DRAFTING });
-  const out = step(
+  const [halt] = step(
     f,
     finished("F3", Role.BUSINESS_ANALYST, SPEC, null, 99),
     newLimits({ max_cost_usd: 10 }),
   );
-  assert.ok((out[0] as { text: string }).text.startsWith("HALTED"));
+  assert.equal((halt as { text: string }).text, "HALTED: cost 99.00 USD over limit 10.00");
   const ignored = step(new Feature("F4"), newEvent("F4", EventKind.DEPLOYED));
   assert.ok((ignored[0] as { text: string }).text.startsWith("ignored"));
-});
 
-test("test_a_no_at_the_done_gate_declines_the_feature_and_is_no_halt", () => {
-  const f = new Feature("F7", { state: State.DONE_GATE });
-  const [said] = step(f, newEvent("F7", EventKind.REJECTED, { gate: "done", reason: "not today" }));
-  assert.equal(f.state, State.DECLINED);
-  assert.equal(f.halted, "not today");
+  // a plan of a feature that does not bypass its gates waits at the plan gate
+  const gated = new Feature("F12", { state: State.PLANNING });
+  assert.ok(step(gated, finished("F12", Role.TECH_LEAD, PLAN))[0] instanceof AskHuman);
+  assert.equal(gated.state, State.PLAN_GATE);
+
+  // a no at the done gate declines the feature and is no halt
+  const g = new Feature("F7", { state: State.DONE_GATE });
+  const [said] = step(g, newEvent("F7", EventKind.REJECTED, { gate: "done", reason: "not today" }));
+  assert.equal(g.state, State.DECLINED);
+  assert.equal(g.halted, "not today");
   assert.ok(said.kind === "notify" && said.text.includes("not today"));
-});
 
-test("test_which_chat_a_feature_answers_to_survives_a_restart", () => {
-  // Links live on disk: after a restart a chat's "ok" still means its own features'
-  // gates, and a feature started in an editor still borrows that editor's tools.
-  const file = path.join(tmpDir(), "links.json");
-  const links = new Links(file);
-  links.touch("vscode:1", "aaaa0000", true);
-  links.touch("web:1", "bbbb0000", false);
-  links.touch("vscode:1", "cccc0000", true);
-  links.web("cccc0000"); // decided on the web card: built-ins next
-  const again = new Links(file);
-  assert.deepEqual(again.features("vscode:1"), ["cccc0000", "aaaa0000"]);
-  assert.deepEqual([again.editor("aaaa0000"), again.editor("cccc0000")], ["vscode:1", null]);
-  assert.ok(again.chat("cccc0000") === "vscode:1" && again.features("web:2").length === 0);
+  // a handler that needs a plan says which feature has none
+  const noPlan = new Feature("F7");
+  assert.throws(() => planOf(noPlan), /feature F7 has no plan yet/);
+  assert.throws(() => taskOf(noPlan, "api"), /feature F7 has no plan yet/);
+  noPlan.state = State.EXECUTING;
+  assert.throws(
+    () => step(noPlan, newEvent("F7", EventKind.APPROVED, { gate: "change", task_id: "api" })),
+    /feature F7 has no plan yet/,
+  );
+
+  // rejecting a task the plan lacks names the task
+  const p = new Feature("F8", { bypass: true, state: State.PLANNING });
+  step(
+    p,
+    newEvent("F8", EventKind.AGENT_FINISHED, { role: "tech-lead", output: { tasks: [API] } }),
+  );
+  assert.equal(p.state, State.EXECUTING);
+  assert.equal(taskOf(p, "api").role, Role.SOFTWARE_ENGINEER);
+  assert.throws(
+    () => step(p, newEvent("F8", EventKind.REJECTED, { gate: "change", task_id: "zz" })),
+    /feature F8: its plan has no task zz/,
+  );
+  // approving a change the task never made throws instead of shipping nothing
+  assert.throws(
+    () => step(p, newEvent("F8", EventKind.APPROVED, { gate: "change", task_id: "api" })),
+    /feature F8: task api has no change to approve/,
+  );
+  assert.equal(p.shipped.size, 0);
+  assert.equal(p.done_tasks.size, 0);
+  // a task event that names no task throws
+  assert.throws(
+    () => step(p, newEvent("F8", EventKind.APPROVED, { gate: "change" })),
+    /feature F8: the event names no task/,
+  );
+  assert.equal(p.state, State.EXECUTING);
+
+  // an event of a kind with no payload carries an empty one, and one read as another kind throws
+  assert.deepEqual(newEvent("F", EventKind.DEPLOYED).payload, {});
+  assert.deepEqual(newEvent("F", EventKind.STAGING_READY).payload, {});
+  const e = newEvent("F", EventKind.AGENT_FINISHED, { role: Role.BUSINESS_ANALYST, output: {} });
+  assert.equal(payloadOf(e, EventKind.AGENT_FINISHED).role, Role.BUSINESS_ANALYST);
+  assert.throws(
+    () => payloadOf(e, EventKind.APPROVED),
+    /feature F: agent_finished event read as approved/,
+  );
 });

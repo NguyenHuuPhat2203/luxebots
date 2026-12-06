@@ -252,21 +252,38 @@ const ALLOWED: [string, Shell][] = [
   ["cmd /c dir", "powershell"],
 ];
 
-for (const [command, shell] of REFUSED) {
-  test(`test_the_guard_refuses_${shell}_${JSON.stringify(command)}`, () => {
+/** Edge shapes of the same rule: line endings, spacing, case, a very long text. */
+const EDGE_REFUSED: [string, Shell][] = [
+  ["git status\r\ngit push", "bash"],
+  ["git  \t push", "bash"],
+  ["git push --force-with-lease origin HEAD", "bash"],
+  ["GIT push", "bash"],
+  [`echo ${"x".repeat(100_000)} && git push`, "bash"],
+  ["échô git-ça && git commit", "bash"],
+];
+const EDGE_ALLOWED: [string, Shell][] = [
+  ["", "bash"],
+  ["   ", "bash"],
+  ["", "powershell"],
+  ["git status\r\ngit log", "bash"],
+];
+
+test("test_the_guard_refuses_every_form_of_a_git_command_that_changes_history_or_escapes", () => {
+  for (const [command, shell] of [...REFUSED, ...EDGE_REFUSED]) {
     const why = gitGuard(command, shell);
-    assert.ok(why !== null, `${shell}: ${command}`);
-    assert.ok(!why.includes("\n"), "one line");
-  });
-}
+    const named = `${shell}: ${command.slice(0, 80)}`;
+    assert.ok(why !== null, named);
+    assert.ok(!why.includes("\n"), `one line: ${named}`);
+  }
+});
 
-for (const [command, shell] of ALLOWED) {
-  test(`test_the_guard_lets_through_${shell}_${JSON.stringify(command)}`, () => {
+test("test_the_guard_lets_through_reads_text_that_only_mentions_git_and_other_programs", () => {
+  for (const [command, shell] of [...ALLOWED, ...EDGE_ALLOWED]) {
     assert.equal(gitGuard(command, shell), null, `${shell}: ${command}`);
-  });
-}
+  }
+});
 
-test("test_a_refusal_names_the_subcommand_in_the_house_style", () => {
+test("test_a_refusal_names_the_subcommand_and_a_command_that_cannot_be_read_is_refused_only_when_it_mentions_git", () => {
   assert.equal(
     gitGuard("cd x && git -C . reset --hard", "bash"),
     "git reset changes the repo's history or files outside your edits: luxebots leaves that to the human",
@@ -278,14 +295,11 @@ test("test_a_refusal_names_the_subcommand_in_the_house_style", () => {
   );
   assert.match(gitGuard("git -c alias.p=push p", "bash") ?? "", /alias\.p/);
   assert.match(gitGuard("git branch -D x", "bash") ?? "", /^git branch in that form/);
-});
 
-test("test_a_command_that_cannot_be_read_is_refused_only_when_it_mentions_git", () => {
   assert.match(gitGuard("echo 'git status", "bash") ?? "", /could not read this command/);
   assert.equal(gitGuard("echo 'hello", "bash"), null);
-});
 
-test("test_an_encoded_powershell_command_is_decoded_before_it_is_judged", () => {
+  // an encoded PowerShell command is decoded before it is judged
   const encode = (s: string) => Buffer.from(s, "utf16le").toString("base64");
   assert.ok(gitGuard(`pwsh -EncodedCommand ${encode("git push")}`, "powershell"));
   assert.equal(gitGuard(`pwsh -EncodedCommand ${encode("git status")}`, "powershell"), null);

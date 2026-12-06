@@ -68,6 +68,7 @@ function linted(tmp: string): Memory {
 }
 
 test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async () => {
+  // retro apply records the fact even when develop does nothing
   const tmp = tmpDir();
   const g = graph(tmp);
   const store = new EventStore();
@@ -140,7 +141,8 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Memory) {
 const done = (structured: unknown): BrainResult =>
   newBrainResult({ session_id: "s", text: "", structured, cost_usd: 0.01 });
 
-test("test_the_memory_routine_proposes_and_apply_carries_one_out", async () => {
+test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memory", async () => {
+  // the memory routine proposes and apply carries one out
   const dir = tmpDir();
   const g = linted(dir);
   const out = {
@@ -166,35 +168,37 @@ test("test_the_memory_routine_proposes_and_apply_carries_one_out", async () => {
   );
   assert.ok(request.tools.length > 0 && !request.tools.includes("Bash"));
   assert.ok((said.at(-1) as string).startsWith("applied 1"));
-});
+  // the memory routine asks nothing of a clean memory
+  {
+    const tmp = tmpDir();
+    const brain = new FakeBrain();
+    const { rs, notes } = memoryRoutine(tmp, brain, graph(tmp));
 
-test("test_the_memory_routine_asks_nothing_of_a_clean_memory", async () => {
-  const tmp = tmpDir();
-  const brain = new FakeBrain();
-  const { rs, notes } = memoryRoutine(tmp, brain, graph(tmp));
+    await routineCommand(rs, "memory daily 08:00 haiku");
+    assert.ok((await routineCommand(rs, `run ${rs.status()[0].id}`)).includes("nothing new"));
 
-  await routineCommand(rs, "memory daily 08:00 haiku");
-  assert.ok((await routineCommand(rs, `run ${rs.status()[0].id}`)).includes("nothing new"));
+    assert.deepEqual(brain.requests, []);
+    assert.deepEqual(notes, []);
+  }
+  // the memory routine shows the model the facts of close topics
+  {
+    const tmp = tmpDir();
+    const g = graph(tmp);
+    const h = new Who("human", { chat: "web:1" });
+    const say = (text: string, topic: string) =>
+      g.agents.remember(h, { text, kind: "project", about: [topic], source: "inferred" });
+    say("PDF is built in a queue", "PDF export");
+    say("PDF fonts are embedded", "pdf exports");
+    const brain = new FakeBrain(done({ new: false, report: "", proposals: [] }));
+    const { rs } = memoryRoutine(tmp, brain, g);
 
-  assert.deepEqual(brain.requests, []);
-  assert.deepEqual(notes, []);
-});
+    await routineCommand(rs, "memory daily 08:00");
+    await routineCommand(rs, `run ${rs.status()[0].id}`);
 
-test("test_the_memory_routine_shows_the_model_the_facts_of_close_topics", async () => {
-  const tmp = tmpDir();
-  const g = graph(tmp);
-  const h = new Who("human", { chat: "web:1" });
-  const say = (text: string, topic: string) =>
-    g.agents.remember(h, { text, kind: "project", about: [topic], source: "inferred" });
-  say("PDF is built in a queue", "PDF export");
-  say("PDF fonts are embedded", "pdf exports");
-  const brain = new FakeBrain(done({ new: false, report: "", proposals: [] }));
-  const { rs } = memoryRoutine(tmp, brain, g);
-
-  await routineCommand(rs, "memory daily 08:00");
-  await routineCommand(rs, `run ${rs.status()[0].id}`);
-
-  const asked = brain.requests[0].instruction;
-  assert.ok(asked.includes("close topics PDF export | pdf exports"));
-  assert.ok(asked.includes("#1 project: PDF is built") && asked.includes("#2 project: PDF fonts"));
+    const asked = brain.requests[0].instruction;
+    assert.ok(asked.includes("close topics PDF export | pdf exports"));
+    assert.ok(
+      asked.includes("#1 project: PDF is built") && asked.includes("#2 project: PDF fonts"),
+    );
+  }
 });

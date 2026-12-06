@@ -12,19 +12,58 @@ const fileWith = (content: string): string => {
   return file;
 };
 
-test("test_a_broken_settings_file_is_an_error_that_names_the_file", () => {
-  const file = fileWith("{not json");
-  assert.throws(
-    () => new Settings(file).role("coder"),
-    (e) => e instanceof ValueError && e.message.startsWith(file),
-  );
+test("test_a_settings_file_that_is_broken_names_itself_and_a_hand_edited_cache_ttl_is_read_or_dropped", () => {
+  for (const broken of ["{not json", "", "[1, 2"]) {
+    const file = fileWith(broken);
+    assert.throws(
+      () => new Settings(file).role("coder"),
+      (e) => e instanceof ValueError && e.message.startsWith(file),
+      JSON.stringify(broken),
+    );
+  }
+  const CASES: [string, "5m" | "1h" | null][] = [
+    ['{"cache": {"ttl": "5m"}}', "5m"],
+    ['{"cache": {"ttl": "1h"}}', "1h"],
+    ['{"cache": {"ttl": "2h"}}', null], // an unknown one falls back to the default
+    ['{"cache": {"ttl": "5M"}}', null], // case counts
+    ['{"cache": {"ttl": 5}}', null], // not a string
+    ['{"cache": {"ttl": null}}', null],
+    ['{"cache": {}}', null],
+    ['{"cache": "5m"}', null], // the wrong shape
+    ["{}", null],
+  ];
+  for (const [text, want] of CASES) {
+    assert.equal(new Settings(fileWith(text)).cacheTtl(), want, text);
+  }
 });
 
-test("test_a_hand_edited_unknown_cache_ttl_falls_back_to_the_default", () => {
-  const s = new Settings(fileWith('{"cache": {"ttl": "2h"}}'));
+test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () => {
+  const s = new Settings(path.join(tmpDir(), "settings.json")); // no file yet
+  assert.deepEqual(s.role("coder"), { model: null, effort: null });
+  assert.equal(s.watchdog(), null);
+  assert.match(s.describe(), /^no overrides: every role uses the model picked in the composer\n/);
+
+  s.set("coder", "sonnet", "high"); // an alias is stored as the model it stands for
+  s.set("qa", "my-own-model"); // a name that is no alias is kept as typed
+  assert.deepEqual(s.role("coder"), { model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(s.role("qa"), { model: "my-own-model", effort: null });
+  s.set("coder", null, "low"); // an effort alone is an override too
+  assert.deepEqual(s.role("coder"), { model: null, effort: "low" });
+  s.set("coder", null, null); // nothing left to override: the role is dropped
+  assert.deepEqual(s.role("coder"), { model: null, effort: null });
+
+  s.setWatchdog("haiku");
+  assert.equal(s.watchdog(), "claude-haiku-5-5");
+  s.setCacheTtl("1h");
+  const text = s.describe();
+  assert.match(text, /^qa: my-own-model \/ -\n/);
+  assert.match(text, /cache: conversations stay cached for 1h/);
+  assert.match(text, /watchdog: reviews the developer's turns on claude-haiku-5-5/);
+  s.setWatchdog("some-model");
+  assert.equal(s.watchdog(), "some-model");
+  s.setWatchdog(null);
+  s.setCacheTtl(null);
+  assert.equal(s.watchdog(), null);
   assert.equal(s.cacheTtl(), null);
-});
-
-test("test_a_known_cache_ttl_is_kept", () => {
-  assert.equal(new Settings(fileWith('{"cache": {"ttl": "5m"}}')).cacheTtl(), "5m");
+  assert.doesNotMatch(s.describe(), /watchdog|cache:/);
 });

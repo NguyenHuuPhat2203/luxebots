@@ -16,7 +16,8 @@ function setup() {
   return { notes, file, journal, note: (name: string) => path.join(notes, name) };
 }
 
-test("test_sync_records_a_change_once_and_nothing_when_nothing_changed", () => {
+test("test_sync_records_and_restore_puts_back", () => {
+  // sync records a change once and nothing when nothing changed
   const { journal, note } = setup();
   writeFileSync(note("a.md"), "one");
   journal.sync("developer · chat x");
@@ -32,41 +33,52 @@ test("test_sync_records_a_change_once_and_nothing_when_nothing_changed", () => {
       [1, "developer · chat x", null, "one"],
     ],
   );
+  // sync records a deleted note and a new run of the journal remembers it
+  {
+    const { notes, file, journal, note } = setup();
+    writeFileSync(note("a.md"), "one");
+    journal.sync("run");
+    rmSync(note("a.md"));
+    journal.sync("hand");
+    const again = new NotesJournal(notes, file);
+    again.sync("restart"); // nothing differs from what the file knew
+    assert.deepEqual(
+      again.history("a.md").map((v) => [v.by, v.before, v.after]),
+      [
+        ["hand", "one", null],
+        ["run", null, "one"],
+      ],
+    );
+  }
+  // restore puts the text before a version back and deletes a note that was new
+  {
+    const { journal, note } = setup();
+    writeFileSync(note("a.md"), "one");
+    journal.sync("run");
+    writeFileSync(note("a.md"), "one and a wrong claim");
+    journal.sync("run");
+    assert.equal(journal.restore("a.md", 2), true);
+    assert.equal(readFileSync(note("a.md"), "utf-8"), "one");
+    const [latest] = journal.history("a.md");
+    assert.deepEqual([latest.n, latest.by, latest.after], [3, "you", "one"]);
+    assert.equal(journal.restore("a.md", 1), true); // version 1 made it
+    assert.equal(existsSync(note("a.md")), false);
+    assert.equal(journal.restore("a.md", 9), false);
+  }
+  // a notes folder that is not there yet is no note at all; one that is a file is an error the caller hears
+  {
+    const root = tmpDir();
+    const missing = new NotesJournal(path.join(root, "none"), path.join(root, "j.ndjson"));
+    missing.sync("developer · chat x");
+    assert.deepEqual(missing.history("a.md"), []);
+    writeFileSync(path.join(root, "file"), "not a folder");
+    const broken = new NotesJournal(path.join(root, "file"), path.join(root, "k.ndjson"));
+    assert.throws(() => broken.sync("developer · chat x"), { code: "ENOTDIR" });
+  }
 });
 
-test("test_sync_records_a_deleted_note_and_a_new_run_of_the_journal_remembers_it", () => {
-  const { notes, file, journal, note } = setup();
-  writeFileSync(note("a.md"), "one");
-  journal.sync("run");
-  rmSync(note("a.md"));
-  journal.sync("hand");
-  const again = new NotesJournal(notes, file);
-  again.sync("restart"); // nothing differs from what the file knew
-  assert.deepEqual(
-    again.history("a.md").map((v) => [v.by, v.before, v.after]),
-    [
-      ["hand", "one", null],
-      ["run", null, "one"],
-    ],
-  );
-});
-
-test("test_restore_puts_the_text_before_a_version_back_and_deletes_a_note_that_was_new", () => {
-  const { journal, note } = setup();
-  writeFileSync(note("a.md"), "one");
-  journal.sync("run");
-  writeFileSync(note("a.md"), "one and a wrong claim");
-  journal.sync("run");
-  assert.equal(journal.restore("a.md", 2), true);
-  assert.equal(readFileSync(note("a.md"), "utf-8"), "one");
-  const [latest] = journal.history("a.md");
-  assert.deepEqual([latest.n, latest.by, latest.after], [3, "you", "one"]);
-  assert.equal(journal.restore("a.md", 1), true); // version 1 made it
-  assert.equal(existsSync(note("a.md")), false);
-  assert.equal(journal.restore("a.md", 9), false);
-});
-
-test("test_a_write_over_a_note_changed_since_it_was_opened_is_stale_and_leaves_it", () => {
+test("test_stale_writes_removes_and_the_fifty_version_cap", () => {
+  // a write over a note changed since it was opened is stale and leaves it
   const { journal, note } = setup();
   assert.equal(journal.write("a.md", "mine", "not-a-hash"), "stale"); // it was not there
   assert.equal(journal.write("a.md", "first", null), "ok");
@@ -84,27 +96,27 @@ test("test_a_write_over_a_note_changed_since_it_was_opened_is_stale_and_leaves_i
       ["you", "first"],
     ],
   );
-});
-
-test("test_remove_needs_the_hash_the_human_saw_and_says_missing_for_no_note", () => {
-  const { journal, note } = setup();
-  assert.equal(journal.remove("a.md", "x"), "missing");
-  writeFileSync(note("a.md"), "one");
-  assert.equal(journal.remove("a.md", hash("older")), "stale");
-  assert.equal(existsSync(note("a.md")), true);
-  assert.equal(journal.remove("a.md", hash("one")), "ok");
-  assert.equal(existsSync(note("a.md")), false);
-});
-
-test("test_the_journal_keeps_fifty_versions_of_a_note_and_numbers_on", () => {
-  const { notes, file, journal, note } = setup();
-  for (let i = 0; i < 55; i++) {
-    writeFileSync(note("a.md"), `text ${"x".repeat(i)}`); // the size changes, so each is seen
-    journal.sync("run");
+  // remove needs the hash the human saw and says missing for no note
+  {
+    const { journal, note } = setup();
+    assert.equal(journal.remove("a.md", "x"), "missing");
+    writeFileSync(note("a.md"), "one");
+    assert.equal(journal.remove("a.md", hash("older")), "stale");
+    assert.equal(existsSync(note("a.md")), true);
+    assert.equal(journal.remove("a.md", hash("one")), "ok");
+    assert.equal(existsSync(note("a.md")), false);
   }
-  const versions = journal.history("a.md");
-  assert.equal(versions.length, 50);
-  assert.deepEqual([versions[0].n, versions[49].n], [55, 6]);
-  assert.equal(readFileSync(file, "utf-8").trim().split("\n").length, 50);
-  assert.equal(new NotesJournal(notes, file).history("a.md").length, 50);
+  // the journal keeps fifty versions of a note and numbers on
+  {
+    const { notes, file, journal, note } = setup();
+    for (let i = 0; i < 55; i++) {
+      writeFileSync(note("a.md"), `text ${"x".repeat(i)}`); // the size changes, so each is seen
+      journal.sync("run");
+    }
+    const versions = journal.history("a.md");
+    assert.equal(versions.length, 50);
+    assert.deepEqual([versions[0].n, versions[49].n], [55, 6]);
+    assert.equal(readFileSync(file, "utf-8").trim().split("\n").length, 50);
+    assert.equal(new NotesJournal(notes, file).history("a.md").length, 50);
+  }
 });

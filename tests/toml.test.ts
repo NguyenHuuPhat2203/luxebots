@@ -48,7 +48,7 @@ max_files = 10
   });
 });
 
-test("test_toml_strings", () => {
+test("test_toml_reads_strings_numbers_booleans_dotted_keys_and_array_tables", () => {
   const d = parseToml(
     [
       String.raw`a = "q\"b\\n\t\u00e9\U0001F600"`,
@@ -60,6 +60,10 @@ test("test_toml_strings", () => {
       "d = '''",
       String.raw`raw\n''' `,
       'e = """a""""',
+      'f = "tiếng Việt \\u1EC7"',
+      'g = "a\\nb\\r"',
+      "h = ''",
+      'i = """"""',
     ].join("\r\n"),
   );
   assert.equal(d.a, 'q"b\\n\té😀');
@@ -67,13 +71,15 @@ test("test_toml_strings", () => {
   assert.equal(d.c, "one\ntwo three");
   assert.equal(d.d, "raw\\n");
   assert.equal(d.e, 'a"');
-});
+  assert.equal(d.f, "tiếng Việt ệ");
+  assert.equal(d.g, "a\nb\r");
+  assert.equal(d.h, "");
+  assert.equal(d.i, "");
 
-test("test_toml_numbers_booleans_dotted_keys_and_array_tables", () => {
-  const d = parseToml(
+  const n = parseToml(
     `i = 1_000\nn = -5\nh = 0xFF\nf = 1.5e2\nz = +inf\nok = false\na.b.c = 1\n"q k" = 2\n[[step]]\nname = "x"\n[[step]]\nname = "y"\n[t.u]\nv = 1\n[t]\nw = 2\n`,
   );
-  assert.deepEqual(d, {
+  assert.deepEqual(n, {
     i: 1000,
     n: -5,
     h: 255,
@@ -85,12 +91,26 @@ test("test_toml_numbers_booleans_dotted_keys_and_array_tables", () => {
     step: [{ name: "x" }, { name: "y" }],
     t: { u: { v: 1 }, w: 2 },
   });
-});
 
-test("test_toml_a_key_named_proto_is_data_not_a_prototype", () => {
-  const d = parseToml("[__proto__]\nx = 1\n");
-  assert.equal(Object.getPrototypeOf(d), Object.prototype);
-  assert.deepEqual(Object.keys(d), ["__proto__"]);
+  // empty text and only comments make an empty table; the last line needs no newline
+  assert.deepEqual(parseToml(""), {});
+  assert.deepEqual(parseToml("# only a comment\n\n  \n"), {});
+  assert.deepEqual(parseToml("a = 1"), { a: 1 });
+  assert.deepEqual(parseToml("a = 1\r\nb = 2\r\n"), { a: 1, b: 2 });
+  assert.deepEqual(parseToml('t = { x = 1, y = "two", z = [3] }\n'), {
+    t: { x: 1, y: "two", z: [3] },
+  });
+  assert.deepEqual(parseToml("a = { }\nb = []\nc = [ [1, 2], [] ]\n"), {
+    a: {},
+    b: [],
+    c: [[1, 2], []],
+  });
+  assert.deepEqual(parseToml("a = [\n 1,\n 2, # two\n]\n"), { a: [1, 2] });
+  assert.deepEqual(parseToml("[a]\nx = 1\n[a.b]\ny = 2\n"), { a: { x: 1, b: { y: 2 } } });
+
+  const proto = parseToml("[__proto__]\nx = 1\n");
+  assert.equal(Object.getPrototypeOf(proto), Object.prototype); // a key named __proto__ is data
+  assert.deepEqual(Object.keys(proto), ["__proto__"]);
 });
 
 test("test_toml_a_syntax_error_is_a_value_error_with_its_line", () => {

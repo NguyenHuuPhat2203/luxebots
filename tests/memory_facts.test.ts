@@ -44,7 +44,8 @@ function rows(db: DatabaseSync, sql: string, ...p: (string | number)[]): unknown
     .map((row) => Object.values(row));
 }
 
-test("test_dropping_a_feature_clears_retirements_that_pointed_at_its_pending_fact", () => {
+test("test_retirements_are_cleared_or_handed_to_the_human", () => {
+  // dropping a feature clears retirements that pointed at its pending fact
   const tmp = tmpDir();
   const g = graph(tmp);
   g.harness.feature(A, "Export PDF");
@@ -68,184 +69,7 @@ test("test_dropping_a_feature_clears_retirements_that_pointed_at_its_pending_fac
   g.harness.dropFeature(A); // A is discarded: #2 is gone, so nothing may wait for it
   assert.deepEqual(retiring(tmp), []);
   assert.deepEqual(g.human.unownedRequests(), []);
-});
-
-/** The core of a graph, built without it: the store, the entities of a repo and the facts. */
-function core(tmp: string) {
-  const repo = path.join(tmp, "repo");
-  mkdirSync(path.join(repo, "src"), { recursive: true });
-  writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  const store = new Store(path.join(tmp, "memory.db"));
-  const entities = new Entities(store, repo);
-  return { store, entities, facts: new Facts(store, entities) };
-}
-
-test("test_store_one_answers_the_row_and_fails_loudly_when_there_is_none", () => {
-  const { store } = core(tmpDir());
-  store.run("INSERT INTO entity(id, kind, name) VALUES ('topic:a', 'topic', 'a')");
-  const row = store.one<{ name: string }>("SELECT name FROM entity WHERE id = ?", "topic:a");
-  assert.equal(row.name, "a");
-  assert.throws(
-    () => store.one("SELECT name FROM entity WHERE id = ?", "topic:b"),
-    /no row: SELECT name FROM entity WHERE id = \? \[topic:b\]/,
-  );
-});
-
-test("test_a_transaction_inside_another_commits_or_rolls_back_with_the_outer_one", () => {
-  const { store } = core(tmpDir());
-  const count = () => store.one<{ n: number }>("SELECT COUNT(*) AS n FROM edge").n;
-  store.tx(() => {
-    store.tx(() => store.run("INSERT INTO edge VALUES ('a', 'r', 'b')"));
-  });
-  assert.equal(count(), 1);
-  assert.throws(() => {
-    store.tx(() => {
-      store.tx(() => store.run("INSERT INTO edge VALUES ('c', 'r', 'd')"));
-      throw new Error("boom");
-    });
-  }, /boom/);
-  assert.equal(count(), 1);
-});
-
-test("test_entities_find_never_makes_what_resolve_makes", () => {
-  const { entities } = core(tmpDir());
-  assert.equal(entities.find("rate limits"), null);
-  assert.equal(entities.find("src/api.py"), null); // a file is an entity once something is about it
-  assert.deepEqual(entities.resolve("src/api.py:7"), ["file:src/api.py", 7]);
-  assert.deepEqual(entities.find("src/api.py"), ["file:src/api.py", null]);
-  assert.deepEqual(entities.resolve("Rate  Limits"), ["topic:rate limits", null]);
-  assert.deepEqual(entities.find("rate-limits"), ["topic:rate limits", null]);
-  assert.equal(entities.find("../outside.py"), null); // not this repo's file: no entity
-  assert.throws(() => entities.resolve("../outside.py"), /is outside the repo/);
-});
-
-test("test_facts_add_hashes_the_files_of_what_was_read_or_inferred_and_nothing_else", () => {
-  const { store, entities, facts } = core(tmpDir());
-  const about = new Map<string, number | null>([
-    [entities.resolve("src/api.py:3")[0], 3],
-    [entities.resolve("billing")[0], 9],
-  ]);
-  const rec = {
-    text: "t",
-    kind: "project" as const,
-    role: "r",
-    at: 1,
-    state: "kept" as const,
-    confirmed: false,
-  };
-  const hashed = (id: number) =>
-    store.all<{ entity: string; line: number | null; sha: string | null }>(
-      "SELECT entity, line, sha FROM about WHERE fact = ? ORDER BY rowid",
-      id,
-    );
-  const read = hashed(facts.add({ ...rec, source: "read" }, about));
-  assert.deepEqual(
-    read.map((a) => [a.entity, a.line, a.sha !== null]),
-    [
-      ["file:src/api.py", 3, true],
-      ["topic:billing", null, false], // a line belongs to a file only
-    ],
-  );
-  const inferred = hashed(facts.add({ ...rec, source: "inferred" }, about))[0].sha;
-  assert.equal(inferred, read[0].sha);
-  for (const source of ["said", "decided"] as const) {
-    assert.equal(hashed(facts.add({ ...rec, source }, about))[0].sha, null);
-  }
-  const found = store.all<{ ref: string }>("SELECT ref FROM search WHERE search MATCH 'billing'");
-  assert.ok(found.length >= 5); // the topic and every fact about it are searchable
-});
-
-test("test_facts_add_with_a_key_writes_it_once", () => {
-  const { store, entities, facts } = core(tmpDir());
-  const about = new Map<string, number | null>([[entities.resolve("billing")[0], null]]);
-  const rec = {
-    key: "decision:x:0",
-    text: "t",
-    kind: "decision" as const,
-    source: "decided" as const,
-    role: "human",
-    at: 1,
-    state: "kept" as const,
-    confirmed: true,
-  };
-  assert.equal(facts.add(rec, about), 1);
-  assert.equal(facts.add(rec, about), null);
-  assert.equal(store.one<{ n: number }>("SELECT COUNT(*) AS n FROM fact").n, 1);
-  assert.equal(store.one<{ n: number }>("SELECT COUNT(*) AS n FROM about").n, 1);
-});
-
-test("test_a_skill_saved_again_retires_the_older_fact_and_not_the_new_one", () => {
-  const g = graph(tmpDir());
-  g.harness.skillSaved("deploy-app", "first", "web:1");
-  g.harness.skillSaved("deploy-app", "second", "web:1");
-  g.harness.skillSaved("deploy-app", "third", "web:1");
-  const shown = g.human.show("skill:deploy-app");
-  assert.ok(shown.includes("- #3 reference: skill deploy-app: third"));
-  assert.ok(shown.includes("#1 reference: skill deploy-app: first"));
-  assert.ok(shown.includes("skill saved again, replaced by #2"));
-  assert.ok(shown.includes("skill saved again, replaced by #3"));
-});
-
-test("test_context_holds_the_facts_of_a_crowded_task", () => {
-  const g = graph(tmpDir());
-  g.harness.feature(A, "Export PDF");
-  g.harness.planned(A, [["api", "software-engineer", []]]);
-  for (let i = 0; i < 16; i++) {
-    g.agents.remember(DEV, {
-      text: `item${i} ${"xyz".repeat(i)}`,
-      kind: "project",
-      about: [`task:${A}/api`],
-      source: "inferred",
-    });
-  }
-  const context = g.cleanup.context(g.cleanup.lint());
-  assert.equal(context.split("\n").length, 16);
-  assert.ok(context.startsWith("#1 project: item0 "));
-});
-
-test("test_context_holds_the_fact_of_a_topic_whose_name_has_a_bar", () => {
-  const g = graph(tmpDir());
-  g.agents.remember(DEV, {
-    text: "burst is five",
-    kind: "project",
-    about: ["rate | limit"],
-    source: "inferred",
-  });
-  g.agents.remember(DEV, {
-    text: "window is a minute",
-    kind: "project",
-    about: ["rate limits"],
-    source: "inferred",
-  });
-  const context = g.cleanup.context(g.cleanup.lint());
-  assert.ok(context.includes("burst is five"));
-  assert.ok(context.includes("window is a minute"));
-});
-
-test("test_lint_findings_keep_the_ids_of_what_each_line_is_about", () => {
-  const g = graph(tmpDir());
-  g.agents.remember(DEV, {
-    text: "burst is five",
-    kind: "project",
-    about: ["rate | limit"],
-    source: "inferred",
-  });
-  g.agents.remember(DEV, {
-    text: "window is a minute",
-    kind: "project",
-    about: ["rate limits"],
-    source: "inferred",
-  });
-  assert.deepEqual(g.cleanup.lint(), [
-    {
-      line: "close topics rate | limit | rate limits",
-      facts: [],
-      entities: ["topic:rate limit", "topic:rate limits"],
-    },
-  ]);
-});
-
-test("test_facts_hand_a_retirement_to_the_human_clear_it_or_keep_the_fact", () => {
+  // facts hand a retirement to the human clear it or keep the fact
   const { store, entities, facts } = core(tmpDir());
   const about = new Map<string, number | null>([[entities.resolve("billing")[0], null]]);
   const rec = {
@@ -283,22 +107,196 @@ test("test_facts_hand_a_retirement_to_the_human_clear_it_or_keep_the_fact", () =
   assert.equal(requested(), null);
 });
 
-test("test_a_saved_skill_is_a_fact_linked_to_its_chat", async () => {
-  const tmp = tmpDir();
-  const g = graph(tmp);
-  const got: [string, string][] = [];
+/** The core of a graph, built without it: the store, the entities of a repo and the facts. */
+function core(tmp: string) {
+  const repo = path.join(tmp, "repo");
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
+  const store = new Store(path.join(tmp, "memory.db"));
+  const entities = new Entities(store, repo);
+  return { store, entities, facts: new Facts(store, entities) };
+}
 
-  const saved = (name: string, about: string): void => {
-    got.push([name, about]);
-    g.harness.skillSaved(name, about, "web:1");
+test("test_store_transactions_and_entity_lookups_fail_loudly_or_never_create", () => {
+  // store one answers the row and fails loudly when there is none
+  const { store } = core(tmpDir());
+  store.run("INSERT INTO entity(id, kind, name) VALUES ('topic:a', 'topic', 'a')");
+  const row = store.one<{ name: string }>("SELECT name FROM entity WHERE id = ?", "topic:a");
+  assert.equal(row.name, "a");
+  assert.throws(
+    () => store.one("SELECT name FROM entity WHERE id = ?", "topic:b"),
+    /no row: SELECT name FROM entity WHERE id = \? \[topic:b\]/,
+  );
+  // a transaction inside another commits or rolls back with the outer one
+  {
+    const { store } = core(tmpDir());
+    const count = () => store.one<{ n: number }>("SELECT COUNT(*) AS n FROM edge").n;
+    store.tx(() => {
+      store.tx(() => store.run("INSERT INTO edge VALUES ('a', 'r', 'b')"));
+    });
+    assert.equal(count(), 1);
+    assert.throws(() => {
+      store.tx(() => {
+        store.tx(() => store.run("INSERT INTO edge VALUES ('c', 'r', 'd')"));
+        throw new Error("boom");
+      });
+    }, /boom/);
+    assert.equal(count(), 1);
+  }
+  // entities find never makes what resolve makes
+  const { entities } = core(tmpDir());
+  assert.equal(entities.find("rate limits"), null);
+  assert.equal(entities.find("src/api.py"), null); // a file is an entity once something is about it
+  assert.deepEqual(entities.resolve("src/api.py:7"), ["file:src/api.py", 7]);
+  assert.deepEqual(entities.find("src/api.py"), ["file:src/api.py", null]);
+  assert.deepEqual(entities.resolve("Rate  Limits"), ["topic:rate limits", null]);
+  assert.deepEqual(entities.find("rate-limits"), ["topic:rate limits", null]);
+  assert.equal(entities.find("../outside.py"), null); // not this repo's file: no entity
+  assert.throws(() => entities.resolve("../outside.py"), /is outside the repo/);
+});
+
+test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact", async () => {
+  // facts add hashes the files of what was read or inferred and nothing else
+  const { store, entities, facts } = core(tmpDir());
+  const about = new Map<string, number | null>([
+    [entities.resolve("src/api.py:3")[0], 3],
+    [entities.resolve("billing")[0], 9],
+  ]);
+  const rec = {
+    text: "t",
+    kind: "project" as const,
+    role: "r",
+    at: 1,
+    state: "kept" as const,
+    confirmed: false,
   };
+  const hashed = (id: number) =>
+    store.all<{ entity: string; line: number | null; sha: string | null }>(
+      "SELECT entity, line, sha FROM about WHERE fact = ? ORDER BY rowid",
+      id,
+    );
+  const read = hashed(facts.add({ ...rec, source: "read" }, about));
+  assert.deepEqual(
+    read.map((a) => [a.entity, a.line, a.sha !== null]),
+    [
+      ["file:src/api.py", 3, true],
+      ["topic:billing", null, false], // a line belongs to a file only
+    ],
+  );
+  const inferred = hashed(facts.add({ ...rec, source: "inferred" }, about))[0].sha;
+  assert.equal(inferred, read[0].sha);
+  for (const source of ["said", "decided"] as const) {
+    assert.equal(hashed(facts.add({ ...rec, source }, about))[0].sha, null);
+  }
+  const found = store.all<{ ref: string }>("SELECT ref FROM search WHERE search MATCH 'billing'");
+  assert.ok(found.length >= 5); // the topic and every fact about it are searchable
+  // facts add with a key writes it once
+  {
+    const { store, entities, facts } = core(tmpDir());
+    const about = new Map<string, number | null>([[entities.resolve("billing")[0], null]]);
+    const rec = {
+      key: "decision:x:0",
+      text: "t",
+      kind: "decision" as const,
+      source: "decided" as const,
+      role: "human",
+      at: 1,
+      state: "kept" as const,
+      confirmed: true,
+    };
+    assert.equal(facts.add(rec, about), 1);
+    assert.equal(facts.add(rec, about), null);
+    assert.equal(store.one<{ n: number }>("SELECT COUNT(*) AS n FROM fact").n, 1);
+    assert.equal(store.one<{ n: number }>("SELECT COUNT(*) AS n FROM about").n, 1);
+  }
+  // a skill saved again retires the older fact and not the new one
+  const g = graph(tmpDir());
+  g.harness.skillSaved("deploy-app", "first", "web:1");
+  g.harness.skillSaved("deploy-app", "second", "web:1");
+  g.harness.skillSaved("deploy-app", "third", "web:1");
+  const shown = g.human.show("skill:deploy-app");
+  assert.ok(shown.includes("- #3 reference: skill deploy-app: third"));
+  assert.ok(shown.includes("#1 reference: skill deploy-app: first"));
+  assert.ok(shown.includes("skill saved again, replaced by #2"));
+  assert.ok(shown.includes("skill saved again, replaced by #3"));
+  // a saved skill is a fact linked to its chat
+  {
+    const tmp = tmpDir();
+    const g = graph(tmp);
+    const got: [string, string][] = [];
 
-  const save = skillWriter(tmp, saved).handler;
-  const args = { name: "release-notes", description: "when releasing", body: "do it" };
-  assert.equal(await save(args), "saved .claude/skills/release-notes/SKILL.md");
-  assert.ok(statSync(path.join(tmp, ".claude/skills/release-notes/SKILL.md")).isFile());
-  assert.deepEqual(got, [["release-notes", "when releasing"]]);
-  const shown = g.human.show("skill:release-notes");
-  assert.ok(shown.includes("skill release-notes: when releasing"));
-  assert.ok(shown.includes("learned_from -> web:1"));
+    const saved = (name: string, about: string): void => {
+      got.push([name, about]);
+      g.harness.skillSaved(name, about, "web:1");
+    };
+
+    const save = skillWriter(tmp, saved).handler;
+    const args = { name: "release-notes", description: "when releasing", body: "do it" };
+    assert.equal(await save(args), "saved .claude/skills/release-notes/SKILL.md");
+    assert.ok(statSync(path.join(tmp, ".claude/skills/release-notes/SKILL.md")).isFile());
+    assert.deepEqual(got, [["release-notes", "when releasing"]]);
+    const shown = g.human.show("skill:release-notes");
+    assert.ok(shown.includes("skill release-notes: when releasing"));
+    assert.ok(shown.includes("learned_from -> web:1"));
+  }
+});
+
+test("test_context_and_lint_hold_the_ids_of_what_each_line_is_about", () => {
+  // context holds the facts of a crowded task
+  const g = graph(tmpDir());
+  g.harness.feature(A, "Export PDF");
+  g.harness.planned(A, [["api", "software-engineer", []]]);
+  for (let i = 0; i < 16; i++) {
+    g.agents.remember(DEV, {
+      text: `item${i} ${"xyz".repeat(i)}`,
+      kind: "project",
+      about: [`task:${A}/api`],
+      source: "inferred",
+    });
+  }
+  const context = g.cleanup.context(g.cleanup.lint());
+  assert.equal(context.split("\n").length, 16);
+  assert.ok(context.startsWith("#1 project: item0 "));
+  // context holds the fact of a topic whose name has a bar
+  {
+    const g = graph(tmpDir());
+    g.agents.remember(DEV, {
+      text: "burst is five",
+      kind: "project",
+      about: ["rate | limit"],
+      source: "inferred",
+    });
+    g.agents.remember(DEV, {
+      text: "window is a minute",
+      kind: "project",
+      about: ["rate limits"],
+      source: "inferred",
+    });
+    const context = g.cleanup.context(g.cleanup.lint());
+    assert.ok(context.includes("burst is five"));
+    assert.ok(context.includes("window is a minute"));
+  }
+  // lint findings keep the ids of what each line is about
+  {
+    const g = graph(tmpDir());
+    g.agents.remember(DEV, {
+      text: "burst is five",
+      kind: "project",
+      about: ["rate | limit"],
+      source: "inferred",
+    });
+    g.agents.remember(DEV, {
+      text: "window is a minute",
+      kind: "project",
+      about: ["rate limits"],
+      source: "inferred",
+    });
+    assert.deepEqual(g.cleanup.lint(), [
+      {
+        line: "close topics rate | limit | rate limits",
+        facts: [],
+        entities: ["topic:rate limit", "topic:rate limits"],
+      },
+    ]);
+  }
 });

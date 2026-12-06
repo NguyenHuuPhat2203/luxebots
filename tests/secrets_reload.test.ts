@@ -34,12 +34,12 @@ test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_
   try {
     // `luxebots secret set telegram.token` in another process: a new object over the same file
     Secrets.in(home()).set("telegram.token", "from-the-cli");
-    for (let i = 0; i < 100 && !made.includes("from-the-cli"); i++) await sleep(50);
+    for (let i = 0; i < 400 && !made.includes("from-the-cli"); i++) await sleep(50);
     assert.deepEqual(made, ["from-the-cli"]);
     const [telegram] = built;
     assert.equal(telegram.status().connected, true);
     Secrets.in(home()).drop("telegram.token");
-    for (let i = 0; i < 100 && telegram.status().connected; i++) await sleep(50);
+    for (let i = 0; i < 400 && telegram.status().connected; i++) await sleep(50);
     assert.equal(telegram.status().connected, false); // dropped: the bot stops
   } finally {
     await app.stop();

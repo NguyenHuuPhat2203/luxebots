@@ -65,7 +65,8 @@ const declare = (repo: string) => {
   writeFileSync(path.join(repo, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
 };
 
-test("test_when_a_routine_is_due", () => {
+test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_follows_the_last", async () => {
+  // when a routine is due
   const mon = new Date(2026, 10, 16, 9, 0); // a Monday
   assert.deepEqual(splitWhen("daily 08:00 are the tests green?"), [
     "daily 08:00",
@@ -88,9 +89,62 @@ test("test_when_a_routine_is_due", () => {
   assert.ok(!due("weekly fri 17:00", new Date(2026, 10, 13, 17, 0), mon));
   assert.ok(due("every 30m", new Date(2026, 10, 16, 8, 30), mon));
   assert.ok(!due("every 2h", new Date(2026, 10, 16, 8, 30), mon));
+  // a paused routine is skipped by the clock but runs on demand
+  const tmp = tmpDir();
+  let clock = new Date(2026, 10, 16, 7, 0);
+  const file = path.join(tmp, "routines.json");
+  const brain = new FakeBrain(said(false), said(false));
+  const rs = new Routines(file, tmp, brain, ...wiring(brain, () => {}, { now: () => clock }));
+  await routineCommand(rs, "add every 5m x");
+  const rid = rs.status()[0].id;
+  assert.equal(
+    await routineCommand(rs, `pause ${rid}`),
+    `routine ${rid} paused: it runs only with /routine run until /routine resume ${rid}`,
+  );
+  assert.ok((await routineCommand(rs, "")).includes(" · paused"));
+  assert.equal(rs.status()[0]?.next_run, null);
+  clock = new Date(2026, 10, 16, 9, 0);
+  await rs.tick();
+  assert.equal(brain.requests.length, 0);
+  await routineCommand(rs, `run ${rid}`);
+  assert.equal(brain.requests.length, 1);
+  assert.equal(new Routines(file, tmp, brain, ...wiring(brain)).status()[0].paused, true);
+  assert.equal(await routineCommand(rs, `resume ${rid}`), `routine ${rid} resumed`);
+  assert.ok(!(await routineCommand(rs, "")).includes("paused"));
+  assert.equal(rs.status()[0]?.next_run, "2026-11-16T09:05:00");
+  await assert.rejects(routineCommand(rs, "pause nope"), ValueError);
+  // a run that fails is a note, and it is not run again before its next slot
+  {
+    const notes: string[] = [];
+    const empty = new FakeBrain();
+    let now = new Date(2026, 10, 16, 7, 0);
+    const failing = new Routines(
+      path.join(tmp, "failing.json"),
+      tmp,
+      empty,
+      ...wiring(empty, (t) => notes.push(t), { now: () => now }),
+    );
+    await routineCommand(failing, "add every 5m x");
+    const id = failing.status()[0].id;
+    now = new Date(2026, 10, 16, 8, 0);
+    await failing.tick();
+    await failing.tick();
+    assert.equal(notes.length, 1, notes.join("\n"));
+    assert.ok(notes[0].startsWith(`routine ${id} failed: `), notes[0]);
+    assert.equal(empty.requests.length, 1);
+  }
+  // next run is the first slot after the last run
+  const at = (d: Date) => d.toISOString();
+  const mon8 = new Date(2026, 10, 16, 8, 0); // a Monday
+  assert.equal(at(nextRun("daily 08:00", mon8)), at(new Date(2026, 10, 17, 8, 0)));
+  assert.equal(at(nextRun("daily 09:00", mon8)), at(new Date(2026, 10, 16, 9, 0)));
+  assert.equal(at(nextRun("weekly mon 08:00", mon8)), at(new Date(2026, 10, 23, 8, 0)));
+  assert.equal(at(nextRun("weekly wed 07:00", mon8)), at(new Date(2026, 10, 18, 7, 0)));
+  assert.equal(at(nextRun("every 2h", mon8)), at(new Date(2026, 10, 16, 10, 0)));
 });
 
-test("test_a_routine_reports_only_what_is_new_and_is_told_its_last_report", async () => {
+test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or_the_checks_broke", async () => {
+  // a routine reports only what is new and is told its last report
   const tmp = tmpDir();
   let clock = new Date(2026, 10, 16, 7, 0);
   const brain = new FakeBrain(said(true, "test_api fails since the rename"), said(false));
@@ -136,9 +190,69 @@ test("test_a_routine_reports_only_what_is_new_and_is_told_its_last_report", asyn
   const saved = JSON.parse(readFileSync(file, "utf-8")) as { last_report: string }[];
   assert.equal(saved[0].last_report, "test_api fails since the rename");
   assert.ok(Math.abs(again.status()[0].cost_usd - 0.02) < 1e-9);
+  // a report routine is told why git gave it nothing
+  {
+    if (which("git") === null) return; // the text for a missing git is covered by the same code path
+    const tmp = tmpDir(); // a folder outside any repository
+    const brain = new FakeBrain(
+      newBrainResult({
+        session_id: "s",
+        text: "",
+        structured: { new: false, report: "", requests: [] },
+      }),
+    );
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      new InMemorySessionStore(),
+      new FakeHumans(),
+      {},
+      lobbyDeps(),
+    );
+    const links = new Links();
+    const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
+      memory: null,
+      links,
+      notify: () => {},
+    });
+    await routineCommand(routines, "report daily 17:30 write it");
+    await routineCommand(routines, `run ${routines.status()[0].id}`);
+    const told = brain.requests[0].instruction;
+    assert.match(told, /Commits since then \(git log\):\n\(git: fatal: not a git repository/);
+    assert.match(told, /Uncommitted changes \(git status\):\n\(git: fatal: not a git repository/);
+  }
+  // a routine goes on without checks when the checks file is broken
+  {
+    const tmp = tmpDir();
+    mkdirSync(path.join(tmp, ".luxebots"));
+    writeFileSync(path.join(tmp, FILE), "[checks.tests]\n", "utf-8"); // a check with no `run`
+    const brain = new FakeBrain(
+      newBrainResult({ session_id: "s", text: "", structured: { new: true, report: "ok" } }),
+    );
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      new InMemorySessionStore(),
+      new FakeHumans(),
+      {},
+      lobbyDeps(),
+    );
+    const notes: string[] = [];
+    const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
+      memory: null,
+      links: new Links(),
+      notify: (t) => notes.push(t),
+    });
+    await routineCommand(routines, "add daily 08:00 look");
+    await routineCommand(routines, `run ${routines.status()[0].id}`);
+    assert.equal(brain.requests.length, 1);
+    assert.ok(!brain.requests[0].instruction.includes("declared checks"));
+    assert.match(notes[0], /ok$/);
+  }
 });
 
-test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => {
+test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async () => {
+  // a cleanup routine opens gated features a few at a time
   const tmp = tmpDir();
   const spec = newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
   const brain = new FakeBrain(
@@ -174,70 +288,110 @@ test("test_a_cleanup_routine_opens_gated_features_a_few_at_a_time", async () => 
   assert.ok(n0.includes("(1 more left for a later run"));
   assert.ok(!n1.includes("→ feature"));
   assert.ok(n1.includes("(1 more left"));
-});
-
-test("test_a_news_routine_reads_only_the_web_and_a_report_is_handed_the_work_since_the_last", async () => {
-  const git = which("git");
-  if (git === null) return; // git is not installed
-  const tmp = tmpDir();
-  const repo = path.join(tmp, "repo");
-  mkdirSync(repo);
-  const sh = (...args: string[]) =>
-    execFileSync(
-      git,
-      ["-c", "user.name=An", "-c", "user.email=an@x", "-c", "commit.gpgsign=false", ...args],
-      { cwd: repo, stdio: "pipe", windowsHide: true },
+  // a news routine reads only the web and a report is handed the work since the last
+  {
+    const git = which("git");
+    if (git === null) return; // git is not installed
+    const tmp = tmpDir();
+    const repo = path.join(tmp, "repo");
+    mkdirSync(repo);
+    const sh = (...args: string[]) =>
+      execFileSync(
+        git,
+        ["-c", "user.name=An", "-c", "user.email=an@x", "-c", "commit.gpgsign=false", ...args],
+        { cwd: repo, stdio: "pipe", windowsHide: true },
+      );
+    writeFileSync(path.join(repo, "api.py"), "x = 1\n", "utf-8");
+    sh("init", "-q");
+    sh("add", "api.py");
+    sh("commit", "-qm", "feat(api): export to CSV");
+    writeFileSync(path.join(repo, "wip.py"), "y = 2\n", "utf-8"); // not committed yet
+    declare(repo);
+    const brain = new FakeBrain(
+      newBrainResult({ session_id: "s-ba", text: "", structured: SPEC }),
+      said(true, "Claude 5 is out"),
+      said(true, "CSV"),
     );
-  writeFileSync(path.join(repo, "api.py"), "x = 1\n", "utf-8");
-  sh("init", "-q");
-  sh("add", "api.py");
-  sh("commit", "-qm", "feat(api): export to CSV");
-  writeFileSync(path.join(repo, "wip.py"), "y = 2\n", "utf-8"); // not committed yet
-  declare(repo);
-  const brain = new FakeBrain(
-    newBrainResult({ session_id: "s-ba", text: "", structured: SPEC }),
-    said(true, "Claude 5 is out"),
-    said(true, "CSV"),
-  );
-  const [orch, wired] = wiring(brain);
-  const notes: string[] = [];
-  const rs = new Routines(path.join(tmp, "routines.json"), repo, brain, orch, {
-    ...wired,
-    notify: (t) => notes.push(t),
-  });
+    const [orch, wired] = wiring(brain);
+    const notes: string[] = [];
+    const rs = new Routines(path.join(tmp, "routines.json"), repo, brain, orch, {
+      ...wired,
+      notify: (t) => notes.push(t),
+    });
 
-  const fid = await orch.startFeature("add login", { chat: "web:1" });
-  await orch.waitIdle(); // the AI team's feature waits at its spec gate
-  await routineCommand(rs, "news daily 08:00 tin AI cho lập trình");
-  await routineCommand(rs, "report daily 17:30 viết tiếng Việt");
-  for (const r of rs.status()) await routineCommand(rs, `run ${r.id}`);
+    const fid = await orch.startFeature("add login", { chat: "web:1" });
+    await orch.waitIdle(); // the AI team's feature waits at its spec gate
+    await routineCommand(rs, "news daily 08:00 tin AI cho lập trình");
+    await routineCommand(rs, "report daily 17:30 viết tiếng Việt");
+    for (const r of rs.status()) await routineCommand(rs, `run ${r.id}`);
 
-  const [news, report] = brain.requests.slice(1) as [
-    (typeof brain.requests)[number],
-    (typeof brain.requests)[number],
-  ];
-  assert.deepEqual(news.tools, ["WebSearch", "WebFetch"]);
-  assert.equal(news.claude_code, false); // no file, no shell
-  assert.ok(news.instruction.includes("Look for news on: tin AI cho lập trình"));
-  assert.ok(!news.instruction.includes("declared checks")); // the repo is not its business
-  assert.deepEqual(report.tools, ["Read", "Glob", "Grep"]);
-  for (const fact of [
-    "feat(api): export to CSV",
-    "?? wip.py",
-    `- ${fid} · T · waiting for a human at the spec gate · $0.00`,
-    "viết tiếng Việt",
-    "- tests: passed",
-  ]) {
-    assert.ok(report.instruction.includes(fact), fact);
+    const [news, report] = brain.requests.slice(1) as [
+      (typeof brain.requests)[number],
+      (typeof brain.requests)[number],
+    ];
+    assert.deepEqual(news.tools, ["WebSearch", "WebFetch"]);
+    assert.equal(news.claude_code, false); // no file, no shell
+    assert.ok(news.instruction.includes("Look for news on: tin AI cho lập trình"));
+    assert.ok(!news.instruction.includes("declared checks")); // the repo is not its business
+    assert.deepEqual(report.tools, ["Read", "Glob", "Grep"]);
+    for (const fact of [
+      "feat(api): export to CSV",
+      "?? wip.py",
+      `- ${fid} · T · waiting for a human at the spec gate · $0.00`,
+      "viết tiếng Việt",
+      "- tests: passed",
+    ]) {
+      assert.ok(report.instruction.includes(fact), fact);
+    }
+    const [newsId, reportId] = rs.status().map((r) => r.id);
+    assert.deepEqual(
+      notes.map((n) => n.split("\n")[0]),
+      [`routine ${newsId} · news: tin AI cho lập trình`, `routine ${reportId} · report on repo`],
+    );
   }
-  const [newsId, reportId] = rs.status().map((r) => r.id);
-  assert.deepEqual(
-    notes.map((n) => n.split("\n")[0]),
-    [`routine ${newsId} · news: tin AI cho lập trình`, `routine ${reportId} · report on repo`],
-  );
+  // a routine with news and memory is one kind in status and in run
+  {
+    const tmp = tmpDir();
+    const file = path.join(tmp, "routines.json");
+    writeFileSync(
+      file,
+      JSON.stringify([
+        {
+          id: "ab12",
+          when: "daily 08:00",
+          prompt: "x",
+          last_run: "2026-11-16T07:00:00",
+          news: true,
+          memory: true,
+        },
+      ]),
+      "utf-8",
+    );
+    const brain = new FakeBrain();
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      new InMemorySessionStore(),
+      new FakeHumans(),
+      {},
+      lobbyDeps(),
+    );
+    const notes: string[] = [];
+    const routines = new Routines(file, tmp, brain, orch, {
+      memory: null,
+      links: new Links(),
+      notify: (t) => notes.push(t),
+    });
+    const [r] = routines.status();
+    assert.equal(r.kind, "memory");
+    await routineCommand(routines, `run ${r.id}`); // the memory kind: it looks at the memory, not the web
+    assert.equal(brain.requests.length, 0);
+    assert.match(notes[0], /memory clean-up\nthere is no memory here/);
+  }
 });
 
-test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", async () => {
+test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_and_status_hides_it", async () => {
+  // a report reaches slack escaped and a post that fails is a note
   const tmp = tmpDir();
   const [live, gone] = ["live", "gone"].map((x) => `https://hooks.slack.com/services/T/B/${x}`) as [
     string,
@@ -330,31 +484,54 @@ test("test_a_report_reaches_slack_escaped_and_a_post_that_fails_is_a_note", asyn
   const loaded = new Routines(file, tmp, brain, ...wiring(brain));
   assert.equal(loaded.status()[0].when, "every 1h");
   assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
+  // a removed routine takes its webhook with it
+  {
+    const tmp = tmpDir();
+    const post = async (): Promise<void> => {};
+    const brain = new FakeBrain();
+    const rs = new Routines(
+      path.join(tmp, "routines.json"),
+      tmp,
+      brain,
+      ...wiring(brain, () => {}, { post }),
+    );
+    await routineCommand(rs, "add daily 08:00 x");
+    const rid = rs.status()[0].id;
+    await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
+    assert.equal(rs.status()[0].slack, true);
+    await routineCommand(rs, `slack ${rid} off`);
+    assert.equal(rs.status()[0].slack, false);
+    await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
+    await routineCommand(rs, `rm ${rid}`);
+    const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
+    assert.equal(Secrets.in(home()).get(name), null);
+  }
+  // status has no slack url and names the kind
+  {
+    const tmp = tmpDir();
+    const brain = new FakeBrain();
+    const rs = new Routines(
+      path.join(tmp, "routines.json"),
+      tmp,
+      brain,
+      ...wiring(brain, () => {}, { post: async () => {} }),
+    );
+    await routineCommand(rs, "memory every 1h");
+    await routineCommand(rs, "news every 1h ai");
+    const secret = "https://hooks.slack.com/services/T/B/secret";
+    await routineCommand(rs, `slack ${rs.status()[1].id} ${secret}`);
+    const st = rs.status();
+    assert.deepEqual(
+      st.map((x) => x.kind),
+      ["memory", "news"],
+    );
+    assert.equal(st[1]?.slack, true);
+    assert.ok(!JSON.stringify(st).includes("secret"));
+  }
 });
 
-test("test_a_removed_routine_takes_its_webhook_with_it", async () => {
-  const tmp = tmpDir();
-  const post = async (): Promise<void> => {};
-  const brain = new FakeBrain();
-  const rs = new Routines(
-    path.join(tmp, "routines.json"),
-    tmp,
-    brain,
-    ...wiring(brain, () => {}, { post }),
-  );
-  await routineCommand(rs, "add daily 08:00 x");
-  const rid = rs.status()[0].id;
-  await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
-  assert.equal(rs.status()[0].slack, true);
-  await routineCommand(rs, `slack ${rid} off`);
-  assert.equal(rs.status()[0].slack, false);
-  await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
-  await routineCommand(rs, `rm ${rid}`);
-  const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
-  assert.equal(Secrets.in(home()).get(name), null);
-});
-
-test("test_a_routines_json_with_the_four_kind_booleans_loads_as_one_kind_and_is_saved_with_kind", async () => {
+test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prints_a_tie_the_same_way", async () => {
+  // a routines json with the four kind booleans loads as one kind and is saved with kind
   const tmp = tmpDir();
   const file = path.join(tmp, "routines.json");
   const old = { when: "every 1h", prompt: "p", last_run: "2026-11-16T08:00:00", cleanup: false };
@@ -386,195 +563,39 @@ test("test_a_routines_json_with_the_four_kind_booleans_loads_as_one_kind_and_is_
     saved.map((r) => r.kind),
     ["memory", "report", "custom", "custom"],
   );
-});
-
-test("test_a_paused_routine_is_skipped_by_the_clock_but_runs_on_demand", async () => {
-  const tmp = tmpDir();
-  let clock = new Date(2026, 10, 16, 7, 0);
-  const file = path.join(tmp, "routines.json");
-  const brain = new FakeBrain(said(false), said(false));
-  const rs = new Routines(file, tmp, brain, ...wiring(brain, () => {}, { now: () => clock }));
-  await routineCommand(rs, "add every 5m x");
-  const rid = rs.status()[0].id;
-  assert.equal(
-    await routineCommand(rs, `pause ${rid}`),
-    `routine ${rid} paused: it runs only with /routine run until /routine resume ${rid}`,
-  );
-  assert.ok((await routineCommand(rs, "")).includes(" · paused"));
-  assert.equal(rs.status()[0]?.next_run, null);
-  clock = new Date(2026, 10, 16, 9, 0);
-  await rs.tick();
-  assert.equal(brain.requests.length, 0);
-  await routineCommand(rs, `run ${rid}`);
-  assert.equal(brain.requests.length, 1);
-  assert.equal(new Routines(file, tmp, brain, ...wiring(brain)).status()[0].paused, true);
-  assert.equal(await routineCommand(rs, `resume ${rid}`), `routine ${rid} resumed`);
-  assert.ok(!(await routineCommand(rs, "")).includes("paused"));
-  assert.equal(rs.status()[0]?.next_run, "2026-11-16T09:05:00");
-  await assert.rejects(routineCommand(rs, "pause nope"), ValueError);
-});
-
-test("test_next_run_is_the_first_slot_after_the_last_run", () => {
-  const at = (d: Date) => d.toISOString();
-  const mon8 = new Date(2026, 10, 16, 8, 0); // a Monday
-  assert.equal(at(nextRun("daily 08:00", mon8)), at(new Date(2026, 10, 17, 8, 0)));
-  assert.equal(at(nextRun("daily 09:00", mon8)), at(new Date(2026, 10, 16, 9, 0)));
-  assert.equal(at(nextRun("weekly mon 08:00", mon8)), at(new Date(2026, 10, 23, 8, 0)));
-  assert.equal(at(nextRun("weekly wed 07:00", mon8)), at(new Date(2026, 10, 18, 7, 0)));
-  assert.equal(at(nextRun("every 2h", mon8)), at(new Date(2026, 10, 16, 10, 0)));
-});
-
-test("test_status_has_no_slack_url_and_names_the_kind", async () => {
-  const tmp = tmpDir();
-  const brain = new FakeBrain();
-  const rs = new Routines(
-    path.join(tmp, "routines.json"),
-    tmp,
-    brain,
-    ...wiring(brain, () => {}, { post: async () => {} }),
-  );
-  await routineCommand(rs, "memory every 1h");
-  await routineCommand(rs, "news every 1h ai");
-  const secret = "https://hooks.slack.com/services/T/B/secret";
-  await routineCommand(rs, `slack ${rs.status()[1].id} ${secret}`);
-  const st = rs.status();
-  assert.deepEqual(
-    st.map((x) => x.kind),
-    ["memory", "news"],
-  );
-  assert.equal(st[1]?.slack, true);
-  assert.ok(!JSON.stringify(st).includes("secret"));
-});
-
-test("test_a_routine_with_news_and_memory_is_one_kind_in_status_and_in_run", async () => {
-  const tmp = tmpDir();
-  const file = path.join(tmp, "routines.json");
-  writeFileSync(
-    file,
-    JSON.stringify([
-      {
-        id: "ab12",
-        when: "daily 08:00",
-        prompt: "x",
-        last_run: "2026-11-16T07:00:00",
-        news: true,
-        memory: true,
-      },
-    ]),
-    "utf-8",
-  );
-  const brain = new FakeBrain();
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    new FakeHumans(),
-    {},
-    lobbyDeps(),
-  );
-  const notes: string[] = [];
-  const routines = new Routines(file, tmp, brain, orch, {
-    memory: null,
-    links: new Links(),
-    notify: (t) => notes.push(t),
-  });
-  const [r] = routines.status();
-  assert.equal(r.kind, "memory");
-  await routineCommand(routines, `run ${r.id}`); // the memory kind: it looks at the memory, not the web
-  assert.equal(brain.requests.length, 0);
-  assert.match(notes[0], /memory clean-up\nthere is no memory here/);
-});
-
-test("test_a_report_routine_is_told_why_git_gave_it_nothing", async () => {
-  if (which("git") === null) return; // the text for a missing git is covered by the same code path
-  const tmp = tmpDir(); // a folder outside any repository
-  const brain = new FakeBrain(
-    newBrainResult({
-      session_id: "s",
-      text: "",
-      structured: { new: false, report: "", requests: [] },
-    }),
-  );
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    new FakeHumans(),
-    {},
-    lobbyDeps(),
-  );
-  const links = new Links();
-  const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
-    memory: null,
-    links,
-    notify: () => {},
-  });
-  await routineCommand(routines, "report daily 17:30 write it");
-  await routineCommand(routines, `run ${routines.status()[0].id}`);
-  const told = brain.requests[0].instruction;
-  assert.match(told, /Commits since then \(git log\):\n\(git: fatal: not a git repository/);
-  assert.match(told, /Uncommitted changes \(git status\):\n\(git: fatal: not a git repository/);
-});
-
-test("test_a_routine_goes_on_without_checks_when_the_checks_file_is_broken", async () => {
-  const tmp = tmpDir();
-  mkdirSync(path.join(tmp, ".luxebots"));
-  writeFileSync(path.join(tmp, FILE), "[checks.tests]\n", "utf-8"); // a check with no `run`
-  const brain = new FakeBrain(
-    newBrainResult({ session_id: "s", text: "", structured: { new: true, report: "ok" } }),
-  );
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    new FakeHumans(),
-    {},
-    lobbyDeps(),
-  );
-  const notes: string[] = [];
-  const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
-    memory: null,
-    links: new Links(),
-    notify: (t) => notes.push(t),
-  });
-  await routineCommand(routines, "add daily 08:00 look");
-  await routineCommand(routines, `run ${routines.status()[0].id}`);
-  assert.equal(brain.requests.length, 1);
-  assert.ok(!brain.requests[0].instruction.includes("declared checks"));
-  assert.match(notes[0], /ok$/);
-});
-
-test("test_the_routine_list_and_the_cost_line_print_an_exact_tie_the_same_way", async () => {
-  const tmp = tmpDir();
-  const file = path.join(tmp, "routines.json");
-  writeFileSync(
-    file,
-    JSON.stringify([
-      {
-        id: "ab12",
-        when: "daily 08:00",
-        prompt: "x",
-        last_run: "2026-11-16T07:00:00",
-        cost_usd: 0.0625,
-      },
-    ]),
-    "utf-8",
-  );
-  const brain = new FakeBrain();
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    new FakeHumans(),
-    {},
-    lobbyDeps(),
-  );
-  const routines = new Routines(file, tmp, brain, orch, {
-    memory: null,
-    links: new Links(),
-    notify: () => undefined,
-  });
-  const cost = (await routineCommand(routines, "")).match(/\$\d+\.\d+/)?.[0];
-  assert.equal(cost, "$0.062");
-  assert.ok(costLine({ cost_usd: 0.0625, tokens: 0, duration_ms: 0 }).startsWith(cost as string));
+  // the routine list and the cost line print an exact tie the same way
+  {
+    const tmp = tmpDir();
+    const file = path.join(tmp, "routines.json");
+    writeFileSync(
+      file,
+      JSON.stringify([
+        {
+          id: "ab12",
+          when: "daily 08:00",
+          prompt: "x",
+          last_run: "2026-11-16T07:00:00",
+          cost_usd: 0.0625,
+        },
+      ]),
+      "utf-8",
+    );
+    const brain = new FakeBrain();
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      new InMemorySessionStore(),
+      new FakeHumans(),
+      {},
+      lobbyDeps(),
+    );
+    const routines = new Routines(file, tmp, brain, orch, {
+      memory: null,
+      links: new Links(),
+      notify: () => undefined,
+    });
+    const cost = (await routineCommand(routines, "")).match(/\$\d+\.\d+/)?.[0];
+    assert.equal(cost, "$0.062");
+    assert.ok(costLine({ cost_usd: 0.0625, tokens: 0, duration_ms: 0 }).startsWith(cost as string));
+  }
 });

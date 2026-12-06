@@ -3,16 +3,43 @@ import { test } from "node:test";
 import { Bot, html, LIMIT } from "../src/integrations/telegram.ts";
 import { OSError, pieces } from "../src/std/compat.ts";
 
-test("test_pieces_never_split_an_emoji_at_telegrams_cut", () => {
-  const text = `${"a".repeat(LIMIT - 1)}\u{1F600}tail`;
-  const parts = pieces(text, LIMIT);
-  assert.equal(parts.join(""), text);
-  assert.ok(parts.every((x) => x.length <= LIMIT && !/[\ud800-\udbff]$/.test(x)));
-});
-
 const TOKEN = "123:SECRET-TOKEN";
 
-test("test_bot_calls_return_result_and_errors_name_telegrams_words_without_the_token", async () => {
+test("test_pieces_never_split_an_emoji_and_html_tags_only_whole_pairs", () => {
+  const emoji = `${"a".repeat(LIMIT - 1)}\u{1F600}tail`;
+  const parts = pieces(emoji, LIMIT);
+  assert.equal(parts.join(""), emoji);
+  assert.ok(parts.every((x) => x.length <= LIMIT && !/[\ud800-\udbff]$/.test(x)));
+
+  // the edges of the cut: empty, exactly the limit, one over, no line end to cut at, CRLF, diacritics
+  assert.deepEqual(pieces("", LIMIT), []);
+  assert.equal(pieces("a".repeat(LIMIT), LIMIT).length, 1);
+  assert.deepEqual(
+    pieces("a".repeat(LIMIT + 1), LIMIT).map((x) => x.length),
+    [LIMIT, 1],
+  );
+  assert.deepEqual(
+    pieces("x".repeat(25), 10).map((x) => x.length),
+    [10, 10, 5],
+  );
+  assert.deepEqual(pieces("ab\ncd", 4), ["ab\n", "cd"]);
+  assert.deepEqual(pieces("a\r\nb\r\n", 3), ["a\r\n", "b\r\n"]);
+  assert.deepEqual(pieces("é".repeat(5), 2), ["éé", "éé", "é"]);
+
+  assert.equal(html("**b** *i* `x<y` a_b_c"), "<b>b</b> <i>i</i> <code>x&lt;y</code> a_b_c");
+  assert.equal(html("see src/__init__.py, _done_"), "see src/__init__.py, <i>done</i>");
+  assert.equal(html("```py\nif a < b: **x**\n```"), "<pre>if a &lt; b: **x**\n</pre>");
+  assert.equal(html("half **open and `code"), "half **open and `code"); // a draft cut mid-way
+  assert.equal(html("**Chào** _bạn_ `mã`"), "<b>Chào</b> <i>bạn</i> <code>mã</code>");
+  assert.equal(html("a < b & c > d"), "a &lt; b &amp; c &gt; d");
+  assert.equal(html("**a *b* c**"), "<b>a <i>b</i> c</b>");
+  assert.equal(html(""), "");
+  const text = "line\n".repeat(1000);
+  const lines = pieces(text, 300);
+  assert.ok(lines.join("") === text && lines.every((x) => x.length <= 300 && x.endsWith("\n")));
+});
+
+test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token_and_download_asks_for_the_path_first", async () => {
   const calls: { url: string; body: unknown }[] = [];
   const answers = [
     new Response(JSON.stringify({ ok: true, result: { id: 1 } })),
@@ -42,17 +69,16 @@ test("test_bot_calls_return_result_and_errors_name_telegrams_words_without_the_t
     assert.ok(!e.message.includes(TOKEN));
     return true;
   });
-});
 
-test("test_bot_download_asks_for_the_path_then_fetches_the_file", async () => {
+  // download: the path first, then the file
   const urls: string[] = [];
-  const fake = (async (url: string) => {
+  const files = (async (url: string) => {
     urls.push(url);
     return url.includes("/getFile")
       ? new Response(JSON.stringify({ ok: true, result: { file_path: "photos/a.jpg" } }))
       : new Response(new Uint8Array([1, 2, 3]));
   }) as unknown as typeof fetch;
-  const bytes = await new Bot(TOKEN, fake).download("F1");
+  const bytes = await new Bot(TOKEN, files).download("F1");
   assert.deepEqual([...bytes], [1, 2, 3]);
   assert.equal(urls[1], `https://api.telegram.org/file/bot${TOKEN}/photos/a.jpg`);
 
@@ -65,14 +91,4 @@ test("test_bot_download_asks_for_the_path_then_fetches_the_file", async () => {
     assert.ok(!e.message.includes(TOKEN));
     return true;
   });
-});
-
-test("test_html_tags_only_whole_pairs_and_pieces_cut_at_line_ends", () => {
-  assert.equal(html("**b** *i* `x<y` a_b_c"), "<b>b</b> <i>i</i> <code>x&lt;y</code> a_b_c");
-  assert.equal(html("see src/__init__.py, _done_"), "see src/__init__.py, <i>done</i>");
-  assert.equal(html("```py\nif a < b: **x**\n```"), "<pre>if a &lt; b: **x**\n</pre>");
-  assert.equal(html("half **open and `code"), "half **open and `code"); // a draft cut mid-way
-  const text = "line\n".repeat(1000);
-  const parts = pieces(text, 300);
-  assert.ok(parts.join("") === text && parts.every((x) => x.length <= 300 && x.endsWith("\n")));
 });

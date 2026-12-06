@@ -1,11 +1,29 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { Browser, BrowserError } from "../src/repo/browser.ts";
 import { tmpDir } from "./support/helpers.ts";
+
+/** `folder` served on a free port of this machine: its origin, and a way to stop it. */
+async function site(folder: string): Promise<{ origin: string; close: () => Promise<void> }> {
+  const server = http.createServer((_q, r) => {
+    r.setHeader("content-type", "text/html; charset=utf-8");
+    r.end(readFileSync(path.join(folder, "index.html")));
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise<void>((ok) => server.close(() => ok()));
+    },
+  };
+}
 
 test("test_a_failure_after_launch_closes_the_browser_and_raises_browser_error", async () => {
   const launch = chromium.launch;
@@ -30,33 +48,68 @@ test("test_a_failure_after_launch_closes_the_browser_and_raises_browser_error", 
   assert.equal(closed, 1);
 });
 
-test("test_the_page_diff_keeps_content_lines_that_look_like_markers", async (t) => {
-  const server = createServer((_q, r) => {
-    r.setHeader("content-type", "text/html; charset=utf-8");
-    r.end(
-      "<button onclick=\"p.textContent='++ x'\">Flip</button><p id=p>-- x</p>" +
-        "<p>a</p><p>b</p><p>c</p><p>d</p><p>e</p><p>f</p>",
-    );
-  });
-  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  let browser: Browser | undefined;
+test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", async (t) => {
+  const dir = tmpDir();
+  const other = path.join(dir, "other");
+  const app = path.join(dir, "app");
+  mkdirSync(other);
+  mkdirSync(app);
+  writeFileSync(path.join(other, "index.html"), "<h1>luxebots</h1><button>Approve</button>");
+  const elsewhere = await site(other);
+  const origin = await site(app);
   try {
+    writeFileSync(
+      path.join(app, "index.html"),
+      `<button id=b onclick="this.textContent='Saved'">Save</button>` +
+        `<a href='${elsewhere.origin}/'>out</a><p id=p>idle</p>` +
+        `<button onclick="fetch('${elsewhere.origin}/').then(() => p.textContent = 'leaked',` +
+        ` () => p.textContent = 'stopped')">Call</button>`,
+    );
+    let browser: Browser;
     try {
-      browser = await Browser.open(url, path.join(tmpDir(), "shots"), 5);
+      browser = await Browser.open(origin.origin, path.join(dir, "shots"), 5);
     } catch (e) {
       if (e instanceof BrowserError) return t.skip(e.message);
       throw e;
     }
-    const use = Object.fromEntries(browser.tools().map((f) => [f.name, f.handler]));
-    const page = await use.browser_open({ path: "/" });
-    const ref = page.split('button "Flip" [ref=')[1].split("]")[0];
-    const lines = (await use.browser_click({ ref })).split("\n");
-    assert.ok(lines.some((l) => l.startsWith("-") && l.endsWith(`"-- x"`)));
-    assert.ok(lines.some((l) => l.startsWith("+") && l.endsWith("++ x")));
+    try {
+      const use = Object.fromEntries(browser.tools().map((f) => [f.name, f.handler]));
+      const ref = (label: string, tree: string) => tree.split(`"${label}" [ref=`)[1].split("]")[0];
+      const page = await use.browser_open({ path: "/" });
+      assert.ok(page.includes("data from the app under test") && page.includes('button "Save"'));
+      assert.ok((await use.browser_open({ path: elsewhere.origin })).startsWith("error: a path"));
+
+      let said = await use.browser_click({ ref: ref("Save", page) });
+      assert.ok(
+        said.replaceAll("  ", "").includes('+- button "Saved"') && !said.includes("Approve"),
+      );
+      assert.ok((await use.browser_click({ ref: "e999" })).includes("no element 'e999'"));
+
+      const back = await use.browser_click({ ref: ref("out", page) });
+      assert.ok(back.startsWith("refused: that leads outside the app under test"));
+      assert.ok(!back.includes('button "Saved"') && back.includes('button "Save"')); // the app, reloaded
+      // A reloaded page has new refs: one from the old tree is refused at once.
+      assert.ok((await use.browser_click({ ref: ref("Call", page) })).includes("no element"));
+
+      said = await use.browser_click({ ref: ref("Call", back) });
+      assert.ok(said.includes("stopped") && !said.includes("leaked"));
+      assert.ok(!(await use.browser_wait({ text: "stopped" })).startsWith("error"));
+
+      assert.equal(
+        await use.browser_shot({ name: "../x" }),
+        "error: name is lowercase-kebab-case, like bell-open",
+      );
+      assert.equal(await use.browser_shot({ name: "after-save" }), "saved after-save.png");
+      assert.deepEqual(browser.shots, ["after-save.png"]);
+      assert.ok(statSync(path.join(dir, "shots", "after-save.png")).size > 0);
+      assert.ok(
+        (await use.browser_press({ key: "Tab" })).startsWith("error: no browser actions left"),
+      );
+    } finally {
+      await browser.stop();
+    }
   } finally {
-    await browser?.stop().catch(() => {});
-    server.closeAllConnections();
-    await new Promise((ok) => server.close(ok));
+    await elsewhere.close();
+    await origin.close();
   }
 });

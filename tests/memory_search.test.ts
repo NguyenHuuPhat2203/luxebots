@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UiLog } from "../src/core/uilog.ts";
 
-test("test_search_ignores_case_and_script_newest_first", () => {
+test("test_search_ignores_case_script_and_thinking_and_cuts_a_snippet_around_the_match", () => {
+  // search ignores case and script newest first
   const log = new UiLog();
   log.append("", { type: "human", text: "Đăng nhập lần một" });
   log.append("abc123", { type: "trace", kind: "rate_limit", text: "đăng nhập" });
@@ -18,35 +19,40 @@ test("test_search_ignores_case_and_script_newest_first", () => {
   assert.ok(hits[0].id > hits[1].id);
   assert.equal(log.search("đăng nhập", 1).length, 1);
   assert.deepEqual(log.search(""), []);
-});
-
-test("test_search_snippet_is_cut_around_the_match", () => {
-  const log = new UiLog();
-  log.append("", { type: "human", text: `${"a".repeat(300)}NEEDLE${"b".repeat(300)}` });
-  const hits = log.search("needle");
-  assert.equal(hits.length, 1);
-  const [hit] = hits;
-  assert.ok(hit.text.includes("NEEDLE") && hit.text.startsWith("…") && hit.text.endsWith("…"));
-  assert.ok(hit.text.length <= 162);
-});
-
-test("test_search_skips_the_models_thinking", () => {
-  const log = new UiLog();
-  log.append("web:1", {
-    type: "trace",
-    kind: "text",
-    role: "ba",
-    text: "secret plan",
-    input: { thinking: true },
-  });
-  log.append("web:1", { type: "trace", kind: "text", role: "ba", text: "the plan is ready" });
-  assert.deepEqual(
-    log.search("plan").map((h) => h.text),
-    ["the plan is ready"],
-  );
+  // a line an older log wrote without a type is found, with no type, role or kind
+  log.append("old", { text: "đăng nhập cũ" });
+  const [old] = log.search("đăng nhập cũ");
+  assert.deepEqual([old.channel, old.type, old.role, old.kind], ["old", null, null, null]);
+  // search snippet is cut around the match
+  {
+    const log = new UiLog();
+    log.append("", { type: "human", text: `${"a".repeat(300)}NEEDLE${"b".repeat(300)}` });
+    const hits = log.search("needle");
+    assert.equal(hits.length, 1);
+    const [hit] = hits;
+    assert.ok(hit.text.includes("NEEDLE") && hit.text.startsWith("…") && hit.text.endsWith("…"));
+    assert.ok(hit.text.length <= 162);
+  }
+  // search skips the models thinking
+  {
+    const log = new UiLog();
+    log.append("web:1", {
+      type: "trace",
+      kind: "text",
+      role: "ba",
+      text: "secret plan",
+      input: { thinking: true },
+    });
+    log.append("web:1", { type: "trace", kind: "text", role: "ba", text: "the plan is ready" });
+    assert.deepEqual(
+      log.search("plan").map((h) => h.text),
+      ["the plan is ready"],
+    );
+  }
 });
 
 test("test_ui_log_said_returns_the_owners_words_only", () => {
+  // ui log said returns the owners words only
   const log = new UiLog(":memory:");
   log.append("web:1", { type: "human", text: "first" });
   log.append("web:1", { type: "notify", text: "a note" });

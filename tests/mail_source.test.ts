@@ -12,7 +12,8 @@ const AT = "2026-11-16T03:00:00Z";
 const answering = (...pages: object[]) =>
   new OutlookSource(async () => pages.shift() as Record<string, unknown>);
 
-test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks", async () => {
+test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks_and_a_fetch_without_a_link_is_an_error", async () => {
+  // a mail missing what graph may leave out is read with plain fallbacks
   const [mails, cursor] = await answering({
     value: [
       { id: "1", receivedDateTime: AT, from: { emailAddress: { address: "o@x" } } },
@@ -50,13 +51,11 @@ test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks"
       to: "cc: c@x, ",
     },
   ]);
-});
-
-test("test_a_fetch_that_ends_with_neither_a_delta_link_nor_a_next_page_is_an_error", async () => {
   await assert.rejects(answering({ value: [] }).changes(null), KeyError);
 });
 
-test("test_a_conversation_and_a_meeting_missing_their_optional_fields_still_read", async () => {
+test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_optional_fields", async () => {
+  // a conversation and a meeting missing their optional fields still read
   assert.deepEqual(await answering({}).thread("t"), []); // no `value` at all
   const at = { start: { dateTime: "2026-11-16T02:30:00.0000000" }, end: { dateTime: "x" } };
   const [meeting] = await answering({
@@ -69,9 +68,7 @@ test("test_a_conversation_and_a_meeting_missing_their_optional_fields_still_read
     where: "",
     all_day: true,
   });
-});
-
-test("test_the_mock_mailbox_reads_a_mail_without_recipients_and_a_day_without_a_calendar", async () => {
+  // the mock mailbox reads a mail without recipients and a day without a calendar
   const folder = tmpDir();
   const mail = { thread: "t", subject: "S", sender: "A <a@x>", received: AT, body: "b" };
   writeFileSync(path.join(folder, "a.json"), JSON.stringify(mail), "utf-8");

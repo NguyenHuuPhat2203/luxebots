@@ -69,7 +69,8 @@ const results = (...outputs: unknown[]) =>
     newBrainResult({ session_id: `s${i}`, text: "", structured: o, cost_usd: 0.1 }),
   );
 
-test("test_a_coder_hears_why_a_change_to_its_file_was_rejected_before", async () => {
+test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
+  // a coder hears why a change to its file was rejected before
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, PASS, PASS));
   const { orch, memory: g } = flow(tmpDir(), brain);
   g.harness.feature(A, "Old");
@@ -100,9 +101,50 @@ test("test_a_coder_hears_why_a_change_to_its_file_was_rejected_before", async ()
     se.functions.map((f) => f.name),
     ["recall", "remember", "forget"],
   );
+  // a bypass feature links a rejected change to its planned file
+  {
+    const tmp = tmpDir();
+    writeFileSync(path.join(tmp, "api.py"), "LIMIT = 10\n", "utf-8");
+    const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, CHANGE));
+    const { orch, memory } = flow(tmp, brain);
+
+    await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
+    await orch.waitIdle();
+    await orch.decide("F7", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
+    await orch.waitIdle();
+
+    assert.ok(memory.agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
+  }
+  // the gate slip lists what the run asks to remember
+  {
+    const tmp = tmpDir();
+    const changed = { ...CHANGE, files: ["api.py"] };
+    const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, PASS, PASS));
+    const { orch, memory, human } = flow(tmp, brain);
+    writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
+    memory.agents.remember(
+      new Who("software-engineer", { feature: "F7", task: "api", gated: true }),
+      {
+        text: "the client retries twice",
+        kind: "project",
+        about: ["api.py"],
+        source: "inferred",
+      },
+    );
+
+    await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
+    await orch.waitIdle();
+    const last = human.texts.at(-1) as string;
+    assert.ok(last.includes(PENDING_HEAD) && last.includes("+ #"));
+    await orch.decide("F7", true, { at: [Gate.CHANGE, "api"] });
+    await orch.waitIdle();
+
+    assert.deepEqual(q(tmp, "SELECT state, confirmed FROM fact"), [["kept", 1]]);
+  }
 });
 
-test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them", async () => {
+test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old_gates_or_deleted_decisions", async () => {
+  // gate answers reach the memory and a restart rebuilds them
   const tmp = tmpDir();
   const changed = { ...CHANGE, files: ["api.py"] };
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, changed));
@@ -125,101 +167,63 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them", async () 
   await second.orch.restart("F6");
   assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
   await second.orch.waitIdle();
-});
+  // a restart does not settle old gates again
+  {
+    const tmp = tmpDir();
+    const changed = { ...CHANGE, files: ["api.py"] };
+    const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed));
+    const { orch, memory: g } = flow(tmp, brain);
 
-test("test_a_bypass_feature_links_a_rejected_change_to_its_planned_file", async () => {
-  const tmp = tmpDir();
-  writeFileSync(path.join(tmp, "api.py"), "LIMIT = 10\n", "utf-8");
-  const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, CHANGE));
-  const { orch, memory } = flow(tmp, brain);
+    await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r", bypass: true }));
+    await orch.waitIdle();
+    await orch.decide("F8", false, { reason: "no", at: [Gate.CHANGE, "api"] });
+    await orch.waitIdle();
 
-  await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
-  await orch.waitIdle();
-  await orch.decide("F7", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
-  await orch.waitIdle();
+    writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
+    const who = new Who("software-engineer", { feature: "F8", task: "api", gated: true });
+    assert.equal(
+      g.agents
+        .remember(who, {
+          text: "the client retries twice",
+          kind: "project",
+          about: ["api.py"],
+          source: "inferred",
+        })
+        .text.slice(0, 2),
+      "re",
+    );
+    assert.ok(g.fresh); // a replay into this graph, as on its first open
+    orch.rememberAll();
+    assert.deepEqual(q(tmp, "SELECT state FROM fact WHERE text LIKE 'the client%'"), [["pending"]]);
+  }
+  // a decision the human deleted stays gone after a restart
+  {
+    const tmp = tmpDir();
+    const changed = { ...CHANGE, files: ["api.py"] };
+    const store = new EventStore(path.join(tmp, "events.db"));
+    const { orch, memory } = flow(
+      tmp,
+      new FakeBrain(...results(SPEC, ONE_TASK, changed)),
+      "memory.db",
+      store,
+    );
+    assert.ok(memory.fresh);
 
-  assert.ok(memory.agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
-});
+    await orch.handle(newEvent("F9", EventKind.REQUESTED, { request: "r", bypass: true }));
+    await orch.waitIdle();
+    await orch.decide("F9", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
+    await orch.waitIdle();
 
-test("test_the_gate_slip_lists_what_the_run_asks_to_remember", async () => {
-  const tmp = tmpDir();
-  const changed = { ...CHANGE, files: ["api.py"] };
-  const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, PASS, PASS));
-  const { orch, memory, human } = flow(tmp, brain);
-  writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
-  memory.agents.remember(
-    new Who("software-engineer", { feature: "F7", task: "api", gated: true }),
-    {
-      text: "the client retries twice",
-      kind: "project",
-      about: ["api.py"],
-      source: "inferred",
-    },
-  );
-
-  await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
-  await orch.waitIdle();
-  const last = human.texts.at(-1) as string;
-  assert.ok(last.includes(PENDING_HEAD) && last.includes("+ #"));
-  await orch.decide("F7", true, { at: [Gate.CHANGE, "api"] });
-  await orch.waitIdle();
-
-  assert.deepEqual(q(tmp, "SELECT state, confirmed FROM fact"), [["kept", 1]]);
-});
-
-test("test_a_restart_does_not_settle_old_gates_again", async () => {
-  const tmp = tmpDir();
-  const changed = { ...CHANGE, files: ["api.py"] };
-  const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed));
-  const { orch, memory: g } = flow(tmp, brain);
-
-  await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r", bypass: true }));
-  await orch.waitIdle();
-  await orch.decide("F8", false, { reason: "no", at: [Gate.CHANGE, "api"] });
-  await orch.waitIdle();
-
-  writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
-  const who = new Who("software-engineer", { feature: "F8", task: "api", gated: true });
-  assert.equal(
-    g.agents
-      .remember(who, {
-        text: "the client retries twice",
-        kind: "project",
-        about: ["api.py"],
-        source: "inferred",
-      })
-      .text.slice(0, 2),
-    "re",
-  );
-  assert.ok(g.fresh); // a replay into this graph, as on its first open
-  orch.rememberAll();
-  assert.deepEqual(q(tmp, "SELECT state FROM fact WHERE text LIKE 'the client%'"), [["pending"]]);
-});
-
-test("test_a_decision_the_human_deleted_stays_gone_after_a_restart", async () => {
-  const tmp = tmpDir();
-  const changed = { ...CHANGE, files: ["api.py"] };
-  const store = new EventStore(path.join(tmp, "events.db"));
-  const { orch, memory } = flow(
-    tmp,
-    new FakeBrain(...results(SPEC, ONE_TASK, changed)),
-    "memory.db",
-    store,
-  );
-  assert.ok(memory.fresh);
-
-  await orch.handle(newEvent("F9", EventKind.REQUESTED, { request: "r", bypass: true }));
-  await orch.waitIdle();
-  await orch.decide("F9", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
-  await orch.waitIdle();
-
-  const g = memory;
-  const [fact] = q(tmp, "SELECT id FROM fact WHERE text LIKE '%wrong endpoint%'").map((r) => r[0]);
-  assert.equal(g.human.rm(fact as number).text, `deleted #${fact}`);
-  const again = flow(tmp, new FakeBrain(), "memory.db", store);
-  assert.ok(!again.memory.fresh);
-  again.orch.rememberAll();
-  assert.equal(again.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
+    const g = memory;
+    const [fact] = q(tmp, "SELECT id FROM fact WHERE text LIKE '%wrong endpoint%'").map(
+      (r) => r[0],
+    );
+    assert.equal(g.human.rm(fact as number).text, `deleted #${fact}`);
+    const again = flow(tmp, new FakeBrain(), "memory.db", store);
+    assert.ok(!again.memory.fresh);
+    again.orch.rememberAll();
+    assert.equal(again.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
+  }
 });
 
 const ROUTE = {
@@ -233,6 +237,7 @@ const ROUTE = {
 };
 
 test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async () => {
+  // the lobby developer can remember and is told what is known
   const brain = new FakeBrain(
     newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
     newBrainResult({ session_id: "s-dev", text: "done" }),

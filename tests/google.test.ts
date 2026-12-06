@@ -31,7 +31,8 @@ function browser(opened: string[], extra = "code=x") {
   };
 }
 
-test("test_google_auth_signs_in_with_pkce_and_the_client_secret_keeps_the_token_in_the_store_and_refreshes_it", async () => {
+test("test_google_auth_signs_in_with_pkce_and_google_get_sends_the_token", async () => {
+  // google auth signs in with pkce and the client secret keeps the token in the store and refreshes it
   const secrets = tmpSecrets({ "gmail.client_secret": "secret-1" });
   const claims = Buffer.from(JSON.stringify({ email: "me@gmail.com" })).toString("base64url");
   const sent: [string, string][] = [];
@@ -87,9 +88,24 @@ test("test_google_auth_signs_in_with_pkce_and_the_client_secret_keeps_the_token_
   // Google sent no new refresh token: the next refresh still uses the first
   assert.equal(await later.token(), "at3");
   assert.equal(new URLSearchParams(sent[2]?.[1]).get("refresh_token"), "rt1");
+  // google get sends the token and reads the json
+  {
+    let auth = "";
+    await withFetch(
+      (async (_url: string, init: RequestInit) => {
+        auth = String((init.headers as Record<string, string>).Authorization);
+        return new Response(JSON.stringify({ messages: [1] }));
+      }) as unknown as typeof fetch,
+      async () => {
+        assert.deepEqual(await googleGet("https://google.example/x", "tok"), { messages: [1] });
+      },
+    );
+    assert.equal(auth, "Bearer tok");
+  }
 });
 
-test("test_google_auth_without_the_gmail_permission_is_refused_and_writes_no_token", async () => {
+test("test_google_auth_refuses_a_missing_permission_a_redirect_error_and_a_refused_token_call", async () => {
+  // google auth without the gmail permission is refused and writes no token
   const secrets = tmpSecrets();
   const http = (async () =>
     new Response(
@@ -108,30 +124,31 @@ test("test_google_auth_without_the_gmail_permission_is_refused_and_writes_no_tok
     ),
   );
   assert.equal(secrets.get("gmail.oauth"), null);
+  // google auth with a refused redirect says the error
+  {
+    const auth = new GoogleAuth(tmpSecrets(), "c", {
+      http: fetch,
+      open: browser([], "error=access_denied"),
+    });
+    await assert.rejects(auth.login(), new GoogleError("not signed in to Google: access_denied"));
+  }
+  // google auth says the error description of a refused token call before the error
+  {
+    const http = (async () =>
+      new Response(
+        JSON.stringify({ error: "invalid_grant", error_description: "Bad Request" }),
+      )) as unknown as typeof fetch;
+    const auth = new GoogleAuth(tmpSecrets(), "c", { http: http, open: browser([]) });
+    await assert.rejects(auth.login(), new GoogleError("not signed in to Google: Bad Request"));
+    const bare = (async () =>
+      new Response(JSON.stringify({ error: "invalid_client" }))) as unknown as typeof fetch;
+    const auth2 = new GoogleAuth(tmpSecrets(), "c", { http: bare, open: browser([]) });
+    await assert.rejects(auth2.login(), new GoogleError("not signed in to Google: invalid_client"));
+  }
 });
 
-test("test_google_auth_with_a_refused_redirect_says_the_error", async () => {
-  const auth = new GoogleAuth(tmpSecrets(), "c", {
-    http: fetch,
-    open: browser([], "error=access_denied"),
-  });
-  await assert.rejects(auth.login(), new GoogleError("not signed in to Google: access_denied"));
-});
-
-test("test_google_auth_says_the_error_description_of_a_refused_token_call_before_the_error", async () => {
-  const http = (async () =>
-    new Response(
-      JSON.stringify({ error: "invalid_grant", error_description: "Bad Request" }),
-    )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(tmpSecrets(), "c", { http: http, open: browser([]) });
-  await assert.rejects(auth.login(), new GoogleError("not signed in to Google: Bad Request"));
-  const bare = (async () =>
-    new Response(JSON.stringify({ error: "invalid_client" }))) as unknown as typeof fetch;
-  const auth2 = new GoogleAuth(tmpSecrets(), "c", { http: bare, open: browser([]) });
-  await assert.rejects(auth2.login(), new GoogleError("not signed in to Google: invalid_client"));
-});
-
-test("test_google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_no_token", async () => {
+test("test_google_auth_with_nothing_kept_and_a_google_get_that_fails_say_what_happened", async () => {
+  // google auth with nothing kept says to sign in and retired hands out no token
   const none = new GoogleAuth(tmpSecrets(), "c");
   await assert.rejects(
     none.token(),
@@ -151,23 +168,7 @@ test("test_google_auth_with_nothing_kept_says_to_sign_in_and_retired_hands_out_n
   assert.equal(await auth.token(), "at");
   auth.retire();
   await assert.rejects(auth.token(), /not signed in to Google/);
-});
-
-test("test_google_get_sends_the_token_and_reads_the_json", async () => {
-  let auth = "";
-  await withFetch(
-    (async (_url: string, init: RequestInit) => {
-      auth = String((init.headers as Record<string, string>).Authorization);
-      return new Response(JSON.stringify({ messages: [1] }));
-    }) as unknown as typeof fetch,
-    async () => {
-      assert.deepEqual(await googleGet("https://google.example/x", "tok"), { messages: [1] });
-    },
-  );
-  assert.equal(auth, "Bearer tok");
-});
-
-test("test_google_get_says_a_network_error_a_refused_sign_in_and_what_google_answered", async () => {
+  // google get says a network error a refused sign in and what google answered
   const stub = (res: () => Response) => (async () => res()) as unknown as typeof fetch;
   await withFetch(
     (async () => {

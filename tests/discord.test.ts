@@ -79,126 +79,125 @@ function rig(
   return { gw, sockets, ac, done };
 }
 
-test("test_gateway_identifies_heartbeats_resumes_and_stops", async () => {
-  const seen: string[] = [];
-  const { gw, sockets, ac, done } = rig((t) => {
-    seen.push(t);
-    throw new Error("handler failed"); // must not drop the connection
-  });
-  const a = sockets[0];
-  a.recv({ op: 10, d: { heartbeat_interval: 10 } });
-  assert.deepEqual(a.sent[0].d, {
-    token: TOKEN,
-    intents: 4096,
-    properties: { os: process.platform, browser: "luxebots", device: "luxebots" },
-  });
-  assert.equal(a.sent[0].op, 2);
-  a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
-  a.recv({ op: 0, s: 2, t: "MESSAGE_CREATE", d: {} });
-  await until(() => beats(a).length >= 3, "three heartbeats"); // each one is acknowledged
-  assert.ok(beats(a).every((m) => m.d === 2)); // carrying the last sequence number
-  await until(() => seen.length === 2, "both events");
-  assert.deepEqual(seen, ["READY", "MESSAGE_CREATE"]);
-  assert.ok(!a.closed);
+test("test_gateway_identifies_heartbeats_resumes_shows_a_drop_and_stops", async () => {
+  {
+    const seen: string[] = [];
+    const { gw, sockets, ac, done } = rig((t) => {
+      seen.push(t);
+      throw new Error("handler failed"); // must not drop the connection
+    });
+    const a = sockets[0];
+    a.recv({ op: 10, d: { heartbeat_interval: 10 } });
+    assert.deepEqual(a.sent[0].d, {
+      token: TOKEN,
+      intents: 4096,
+      properties: { os: process.platform, browser: "luxebots", device: "luxebots" },
+    });
+    assert.equal(a.sent[0].op, 2);
+    a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
+    a.recv({ op: 0, s: 2, t: "MESSAGE_CREATE", d: {} });
+    await until(() => beats(a).length >= 3, "three heartbeats"); // each one is acknowledged
+    assert.ok(beats(a).every((m) => m.d === 2)); // carrying the last sequence number
+    await until(() => seen.length === 2, "both events");
+    assert.deepEqual(seen, ["READY", "MESSAGE_CREATE"]);
+    assert.ok(!a.closed);
 
-  a.emit("close", { code: 1006 }); // dropped: resume
-  await until(() => sockets.length >= 2, "a second socket");
-  const b = sockets[1];
-  assert.equal(b.url, "wss://r/?v=10&encoding=json");
-  b.recv({ op: 10, d: { heartbeat_interval: 10 } });
-  assert.deepEqual(b.sent[0], { op: 6, d: { token: TOKEN, session_id: "S", seq: 2 } });
+    a.emit("close", { code: 1006 }); // dropped: resume
+    await until(() => sockets.length >= 2, "a second socket");
+    const b = sockets[1];
+    assert.equal(b.url, "wss://r/?v=10&encoding=json");
+    b.recv({ op: 10, d: { heartbeat_interval: 10 } });
+    assert.deepEqual(b.sent[0], { op: 6, d: { token: TOKEN, session_id: "S", seq: 2 } });
 
-  b.recv({ op: 9, d: false }); // cannot resume: identify again
-  await until(() => sockets.length >= 3, "a third socket");
-  const c = sockets[2];
-  c.recv({ op: 10, d: { heartbeat_interval: 10 } });
-  assert.equal(c.sent[0].op, 2);
+    b.recv({ op: 9, d: false }); // cannot resume: identify again
+    await until(() => sockets.length >= 3, "a third socket");
+    const c = sockets[2];
+    c.recv({ op: 10, d: { heartbeat_interval: 10 } });
+    assert.equal(c.sent[0].op, 2);
 
-  c.emit("close", { code: 4004 });
-  await done;
-  assert.match(gw.error, /4004/);
-  assert.ok(!gw.error.includes(TOKEN));
-  assert.equal(sockets.length, 3);
-  ac.abort();
+    c.emit("close", { code: 4004 });
+    await done;
+    assert.match(gw.error, /4004/);
+    assert.ok(!gw.error.includes(TOKEN));
+    assert.equal(sockets.length, 3);
+    ac.abort();
+  }
+  {
+    const { gw, sockets, ac, done } = rig();
+    const a = sockets[0];
+    a.recv({ op: 10, d: { heartbeat_interval: 10 } });
+    a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
+    assert.equal(gw.error, "");
+    a.emit("close", { code: 1006 });
+    await until(() => sockets.length >= 2, "a second socket");
+    assert.equal(gw.error, "closed 1006, reconnecting");
+    const b = sockets[1];
+    b.recv({ op: 10, d: { heartbeat_interval: 10 } });
+    b.recv({ op: 0, s: 2, t: "RESUMED", d: {} });
+    assert.equal(gw.error, ""); // connected again
+    ac.abort();
+    await done;
+  }
 });
 
-test("test_gateway_reconnects_without_ack_and_abort_closes", async () => {
-  const { sockets, ac, done } = rig(undefined, false);
-  sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-  await until(() => sockets.length > 1, "a reconnect after two beats without ACK");
-  assert.ok(sockets[0].closed);
-  assert.equal(beats(sockets[0]).length, 1); // the second beat found no ACK and closed
-  ac.abort();
-  await done;
-  assert.ok(sockets.at(-1)?.closed);
-});
-
-test("test_rest_headers_retry_after_429_and_errors_without_token", async () => {
-  const calls: { url: string; init: RequestInit }[] = [];
-  const answers = [
-    new Response(JSON.stringify({ retry_after: 0.01 }), { status: 429 }),
-    new Response(JSON.stringify({ id: "1" })),
-    new Response(JSON.stringify({ message: "Missing Access" }), { status: 403 }),
-  ];
-  const fake = (async (url: string, init: RequestInit) => {
-    calls.push({ url, init });
-    return answers.shift();
-  }) as unknown as typeof fetch;
-  const rest = new Rest(TOKEN, fake);
-  const out = await rest.call("POST", "/channels/1/messages", { content: "hi" });
-  assert.deepEqual(out, { id: "1" });
-  assert.equal(calls.length, 2);
-  assert.equal(calls[0].url, "https://discord.com/api/v10/channels/1/messages");
-  const headers = calls[0].init.headers as Record<string, string>;
-  assert.equal(headers.Authorization, `Bot ${TOKEN}`);
-  assert.equal(headers["User-Agent"], "DiscordBot (luxebots, 1.0)");
-  assert.equal(calls[0].init.body, '{"content":"hi"}');
-
-  await assert.rejects(rest.call("GET", "/x"), (e: Error) => {
-    assert.ok(e instanceof OSError);
-    assert.equal(e.message, "Discord answered 403 Missing Access");
-    return true;
-  });
-
-  const down = new Rest(TOKEN, (async () => {
-    throw new Error(`connect to ${TOKEN} failed`.replace(TOKEN, "host"));
-  }) as unknown as typeof fetch);
-  await assert.rejects(down.call("GET", "/x"), (e: Error) => {
-    assert.ok(e instanceof OSError && e.message.startsWith("Discord unreachable"));
-    assert.ok(!e.message.includes(TOKEN));
-    return true;
-  });
-});
-
-test("test_pieces_cut_at_line_ends_within_2000", () => {
-  const text = "line\n".repeat(1000);
-  const parts = pieces(text, LIMIT);
-  assert.ok(parts.length > 1);
-  assert.ok(parts.join("") === text && parts.every((x) => x.length <= 2000 && x.endsWith("\n")));
-  assert.deepEqual(pieces("short", LIMIT), ["short"]);
+test("test_gateway_reconnects_without_ack_or_on_a_garbage_frame_and_abort_closes", async () => {
+  {
+    const { sockets, ac, done } = rig(undefined, false);
+    sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
+    await until(() => sockets.length > 1, "a reconnect after two beats without ACK");
+    assert.ok(sockets[0].closed);
+    assert.equal(beats(sockets[0]).length, 1); // the second beat found no ACK and closed
+    ac.abort();
+    await done;
+    assert.ok(sockets.at(-1)?.closed);
+  }
+  {
+    const { sockets, ac, done } = rig();
+    sockets[0].emit("message", { data: "not json{" });
+    assert.ok(sockets[0].closed);
+    await until(() => sockets.length === 2, "a reconnect");
+    ac.abort();
+    await done;
+  }
+  {
+    // the server asks for a heartbeat at once (op 1) and to reconnect (op 7): the socket closes and a new one opens
+    const { sockets, ac, done } = rig();
+    const a = sockets[0];
+    a.recv({ op: 10, d: { heartbeat_interval: 10_000 } });
+    a.recv({ op: 0, s: 3, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
+    a.recv({ op: 1 });
+    assert.deepEqual(a.sent.at(-1), { op: 1, d: 3 });
+    a.recv({ op: 7 });
+    assert.ok(a.closed);
+    await until(() => sockets.length === 2, "a reconnect");
+    ac.abort();
+    await done;
+  }
 });
 
 test("test_gateway_events_run_in_order_one_at_a_time", async () => {
-  const log: string[] = [];
-  let release = () => {};
-  const { sockets, ac, done } = rig(async (t) => {
-    log.push(`start ${t}`);
-    if (t === "A") await new Promise<void>((r) => (release = r));
-    log.push(`end ${t}`);
-  });
-  sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-  sockets[0].recv({ op: 0, s: 1, t: "A", d: {} });
-  sockets[0].recv({ op: 0, s: 2, t: "B", d: {} });
-  await until(() => log.length > 0, "the first handler");
-  await until(() => beats(sockets[0]).length >= 2, "heartbeats while it is busy");
-  await flush();
-  assert.deepEqual(log, ["start A"]); // B waits: A's deferred is ours to resolve
-  assert.ok(!sockets[0].closed);
-  release();
-  await until(() => log.length === 4, "both handlers");
-  assert.deepEqual(log, ["start A", "end A", "start B", "end B"]);
-  ac.abort();
-  await done;
+  {
+    const log: string[] = [];
+    let release = () => {};
+    const { sockets, ac, done } = rig(async (t) => {
+      log.push(`start ${t}`);
+      if (t === "A") await new Promise<void>((r) => (release = r));
+      log.push(`end ${t}`);
+    });
+    sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
+    sockets[0].recv({ op: 0, s: 1, t: "A", d: {} });
+    sockets[0].recv({ op: 0, s: 2, t: "B", d: {} });
+    await until(() => log.length > 0, "the first handler");
+    await until(() => beats(sockets[0]).length >= 2, "heartbeats while it is busy");
+    await flush();
+    assert.deepEqual(log, ["start A"]); // B waits: A's deferred is ours to resolve
+    assert.ok(!sockets[0].closed);
+    release();
+    await until(() => log.length === 4, "both handlers");
+    assert.deepEqual(log, ["start A", "end A", "start B", "end B"]);
+    ac.abort();
+    await done;
+  }
 });
 
 test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async () => {
@@ -248,73 +247,94 @@ test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async (
   }
 });
 
-test("test_gateway_garbage_frame_closes_for_resume", async () => {
-  const { sockets, ac, done } = rig();
-  sockets[0].emit("message", { data: "not json{" });
-  assert.ok(sockets[0].closed);
-  await until(() => sockets.length === 2, "a reconnect");
-  ac.abort();
-  await done;
-});
+test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stops_past_its_limit", async () => {
+  {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const answers = [
+      new Response(JSON.stringify({ retry_after: 0.01 }), { status: 429 }),
+      new Response(JSON.stringify({ id: "1" })),
+      new Response(JSON.stringify({ message: "Missing Access" }), { status: 403 }),
+    ];
+    const fake = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return answers.shift();
+    }) as unknown as typeof fetch;
+    const rest = new Rest(TOKEN, fake);
+    const out = await rest.call("POST", "/channels/1/messages", { content: "hi" });
+    assert.deepEqual(out, { id: "1" });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, "https://discord.com/api/v10/channels/1/messages");
+    const headers = calls[0].init.headers as Record<string, string>;
+    assert.equal(headers.Authorization, `Bot ${TOKEN}`);
+    assert.equal(headers["User-Agent"], "DiscordBot (luxebots, 1.0)");
+    assert.equal(calls[0].init.body, '{"content":"hi"}');
 
-test("test_pieces_never_split_a_surrogate_pair", () => {
-  const text = `${"a".repeat(1999)}\u{1F600}tail`;
-  const parts = pieces(text, LIMIT);
-  assert.equal(parts.join(""), text);
-  assert.ok(parts.every((x) => x.length <= 2000 && !/[\ud800-\udbff]$/.test(x)));
-});
+    await assert.rejects(rest.call("GET", "/x"), (e: Error) => {
+      assert.ok(e instanceof OSError);
+      assert.equal(e.message, "Discord answered 403 Missing Access");
+      return true;
+    });
 
-test("test_gateway_shows_a_drop_it_retries_and_clears_it_when_connected_again", async () => {
-  const { gw, sockets, ac, done } = rig();
-  const a = sockets[0];
-  a.recv({ op: 10, d: { heartbeat_interval: 10 } });
-  a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
-  assert.equal(gw.error, "");
-  a.emit("close", { code: 1006 });
-  await until(() => sockets.length >= 2, "a second socket");
-  assert.equal(gw.error, "closed 1006, reconnecting");
-  const b = sockets[1];
-  b.recv({ op: 10, d: { heartbeat_interval: 10 } });
-  b.recv({ op: 0, s: 2, t: "RESUMED", d: {} });
-  assert.equal(gw.error, ""); // connected again
-  ac.abort();
-  await done;
-});
-
-test("test_a_download_stops_reading_past_its_limit_and_returns_what_fits", async () => {
-  const sized = (n: number) =>
-    new Rest(
-      TOKEN,
-      (async () => new Response(new Uint8Array(n).fill(7))) as unknown as typeof fetch,
+    const down = new Rest(TOKEN, (async () => {
+      throw new Error(`connect to ${TOKEN} failed`.replace(TOKEN, "host"));
+    }) as unknown as typeof fetch);
+    await assert.rejects(down.call("GET", "/x"), (e: Error) => {
+      assert.ok(e instanceof OSError && e.message.startsWith("Discord unreachable"));
+      assert.ok(!e.message.includes(TOKEN));
+      return true;
+    });
+  }
+  {
+    const sized = (n: number) =>
+      new Rest(
+        TOKEN,
+        (async () => new Response(new Uint8Array(n).fill(7))) as unknown as typeof fetch,
+      );
+    assert.deepEqual(
+      await sized(10).download("https://cdn/a.png", undefined, 10),
+      new Uint8Array(10).fill(7),
     );
-  assert.deepEqual(
-    await sized(10).download("https://cdn/a.png", undefined, 10),
-    new Uint8Array(10).fill(7),
-  );
-  assert.deepEqual(await sized(10).download("https://cdn/a.png"), new Uint8Array(10).fill(7));
-  await assert.rejects(sized(10).download("https://cdn/a.png", undefined, 9), (e: Error) => {
-    assert.ok(e instanceof OSError);
-    assert.equal(e.message, "Discord file not downloaded: more than 9 bytes");
-    return true;
-  });
+    assert.deepEqual(await sized(10).download("https://cdn/a.png"), new Uint8Array(10).fill(7));
+    await assert.rejects(sized(10).download("https://cdn/a.png", undefined, 9), (e: Error) => {
+      assert.ok(e instanceof OSError);
+      assert.equal(e.message, "Discord file not downloaded: more than 9 bytes");
+      return true;
+    });
 
-  // an endless body is cut off after the first chunk past the limit, not read to its end
-  let pulled = 0;
-  const endless = new Rest(
-    TOKEN,
-    (async () =>
-      new Response(
-        new ReadableStream(
-          {
-            pull(c) {
-              pulled++;
-              c.enqueue(new Uint8Array(4));
+    // an endless body is cut off after the first chunk past the limit, not read to its end
+    let pulled = 0;
+    const endless = new Rest(
+      TOKEN,
+      (async () =>
+        new Response(
+          new ReadableStream(
+            {
+              pull(c) {
+                pulled++;
+                c.enqueue(new Uint8Array(4));
+              },
             },
-          },
-          { highWaterMark: 0 },
-        ),
-      )) as unknown as typeof fetch,
-  );
-  await assert.rejects(endless.download("https://cdn/big", undefined, 6), OSError);
-  assert.ok(pulled <= 3, `pulled ${pulled} chunks`);
+            { highWaterMark: 0 },
+          ),
+        )) as unknown as typeof fetch,
+    );
+    await assert.rejects(endless.download("https://cdn/big", undefined, 6), OSError);
+    assert.ok(pulled <= 3, `pulled ${pulled} chunks`);
+  }
+});
+
+test("test_pieces_cut_at_line_ends_within_2000_and_never_split_a_surrogate_pair", () => {
+  {
+    const text = "line\n".repeat(1000);
+    const parts = pieces(text, LIMIT);
+    assert.ok(parts.length > 1);
+    assert.ok(parts.join("") === text && parts.every((x) => x.length <= 2000 && x.endsWith("\n")));
+    assert.deepEqual(pieces("short", LIMIT), ["short"]);
+  }
+  {
+    const text = `${"a".repeat(1999)}\u{1F600}tail`;
+    const parts = pieces(text, LIMIT);
+    assert.equal(parts.join(""), text);
+    assert.ok(parts.every((x) => x.length <= 2000 && !/[\ud800-\udbff]$/.test(x)));
+  }
 });
