@@ -1,5 +1,5 @@
 /** /settings /agents /trust: which model each role runs on, the custom agents, and whether the repo's own files count. */
-import { CREW } from "../../agents/agents.ts";
+import { CREW } from "../../agents/lobby_agents.ts";
 import type { Roster } from "../../agents/roster.ts";
 import { GOOGLE_MODELS, isGoogle } from "../../brains/antigravity.ts";
 import { isOpenAI } from "../../brains/codex.ts";

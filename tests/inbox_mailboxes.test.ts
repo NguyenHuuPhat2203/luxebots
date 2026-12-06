@@ -12,6 +12,7 @@ import type { MailboxConfig } from "../src/mail/mailboxes.ts";
 import type { OAuth } from "../src/mail/oauth.ts";
 import { InboxError, type Mail, type Meeting, utc } from "../src/mail/source.ts";
 import { type Json, readJson } from "../src/std/compat.ts";
+import { inboxCommand } from "../src/ui/commands/inbox.ts";
 import { Box, homeWith, tmpDir } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean][]): BrainResult {
@@ -236,7 +237,7 @@ test("test_a_mailbox_that_fails_does_not_stop_the_other_nor_the_digest", async (
   const line = `(could not fetch Gmail: ${why})`;
   const listed = await inbox.desk.tools()[0]?.handler({});
   assert.ok(listed?.includes(line), listed);
-  assert.ok((await inbox.command("")).includes(`\n${line}\n(model cost`));
+  assert.ok((await inboxCommand(inbox, "")).includes(`\n${line}\n(model cost`));
 
   // the digest comes on time, with the mail since the start and the line
   clock = new Date(2026, 10, 16, 9, 5);
@@ -310,11 +311,11 @@ test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alon
   const file = () => saved(root);
 
   assert.equal(
-    await inbox.command("outlook cid tid"),
+    await inboxCommand(inbox, "outlook cid tid"),
     "inbox: Microsoft app saved. Now /inbox login outlook (opens your browser).",
   );
   assert.equal(
-    await inbox.command("gmail gid GOCSPX-s3"),
+    await inboxCommand(inbox, "gmail gid GOCSPX-s3"),
     "inbox: Google client saved. Now /inbox login gmail (opens your browser).",
   );
   assert.deepEqual(kinds(), ["outlook", "gmail"]);
@@ -326,7 +327,7 @@ test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alon
   assert.equal(rows(root, "SELECT id FROM mail").length, 2);
 
   // replacing one mailbox forgets its mail and cursor, and nothing of the other's
-  await inbox.command("outlook cid2 tid2");
+  await inboxCommand(inbox, "outlook cid2 tid2");
   assert.deepEqual(retired, ["outlook"]);
   assert.deepEqual(rows(root, "SELECT id, box FROM mail"), [["g1", "gmail"]]);
   assert.deepEqual(rows(root, "SELECT key FROM state WHERE key LIKE 'cursor%'"), [
@@ -337,25 +338,25 @@ test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alon
   assert.equal(new Inbox(root, new FakeBrain(), () => {}, { signIn }).status().mailboxes.length, 2);
 
   // mock takes the others away; a real mailbox takes the mock away
-  assert.ok((await inbox.command("mock")).startsWith("inbox: using the mock mailbox"));
+  assert.ok((await inboxCommand(inbox, "mock")).startsWith("inbox: using the mock mailbox"));
   assert.deepEqual(kinds(), ["mock"]);
   assert.deepEqual(retired, ["outlook", "outlook", "gmail"]);
   assert.deepEqual(rows(root, "SELECT id FROM mail"), []);
-  await inbox.command("gmail gid GOCSPX-s3");
+  await inboxCommand(inbox, "gmail gid GOCSPX-s3");
   assert.deepEqual(kinds(), ["gmail"]);
   assert.equal("mock" in file().mailboxes, false);
 
   // remove
-  await inbox.command("outlook cid tid");
+  await inboxCommand(inbox, "outlook cid tid");
   assert.equal(
-    await inbox.command("remove gmail"),
+    await inboxCommand(inbox, "remove gmail"),
     "inbox: Gmail removed; its mail and sign-in are forgotten.",
   );
   assert.deepEqual(kinds(), ["outlook"]);
   assert.equal(retired.at(-1), "gmail");
-  assert.equal(await inbox.command("remove gmail"), "inbox: no Gmail mailbox");
-  assert.equal(await inbox.command("remove mock"), "inbox: no mock mailbox");
-  assert.ok((await inbox.command("remove outlook")).startsWith("inbox: Outlook removed"));
+  assert.equal(await inboxCommand(inbox, "remove gmail"), "inbox: no Gmail mailbox");
+  assert.equal(await inboxCommand(inbox, "remove mock"), "inbox: no mock mailbox");
+  assert.ok((await inboxCommand(inbox, "remove outlook")).startsWith("inbox: Outlook removed"));
   assert.equal(inbox.ready(), false);
   for (const wrong of [
     "remove",
@@ -365,7 +366,7 @@ test("test_outlook_and_gmail_are_added_replaced_and_removed_and_mock_stands_alon
     "outlook a",
     "gmail a",
   ]) {
-    assert.ok((await inbox.command(wrong)).startsWith("usage:"), wrong);
+    assert.ok((await inboxCommand(inbox, wrong)).startsWith("usage:"), wrong);
   }
 });
 
@@ -373,21 +374,21 @@ test("test_login_signs_in_to_the_named_mailbox_or_to_the_only_real_one", async (
   const { signIn } = pretend("me@x");
   const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
   const owners = () => inbox.status().mailboxes.map((m) => m.owner);
-  assert.ok((await inbox.command("login")).startsWith("usage:")); // no mailbox
-  await inbox.command("outlook cid tid");
-  assert.equal(await inbox.command("login"), "inbox: signed in to Microsoft as me@x.");
+  assert.ok((await inboxCommand(inbox, "login")).startsWith("usage:")); // no mailbox
+  await inboxCommand(inbox, "outlook cid tid");
+  assert.equal(await inboxCommand(inbox, "login"), "inbox: signed in to Microsoft as me@x.");
   assert.deepEqual(owners(), ["me@x"]);
-  await inbox.command("gmail gid GOCSPX-s3");
+  await inboxCommand(inbox, "gmail gid GOCSPX-s3");
   assert.deepEqual(owners(), ["me@x", ""]);
-  assert.equal(await inbox.command("login gmail"), "inbox: signed in to Google as me@x.");
+  assert.equal(await inboxCommand(inbox, "login gmail"), "inbox: signed in to Google as me@x.");
   assert.deepEqual(owners(), ["me@x", "me@x"]);
-  assert.ok((await inbox.command("login")).startsWith("usage:")); // two: which one?
-  assert.ok((await inbox.command("login mock")).startsWith("usage:"));
-  await inbox.command("remove outlook");
-  assert.ok((await inbox.command("login outlook")).startsWith("usage:")); // not set up
-  assert.equal(await inbox.command("login"), "inbox: signed in to Google as me@x.");
-  await inbox.command("mock");
-  assert.ok((await inbox.command("login")).startsWith("usage:")); // the mock has no sign-in
+  assert.ok((await inboxCommand(inbox, "login")).startsWith("usage:")); // two: which one?
+  assert.ok((await inboxCommand(inbox, "login mock")).startsWith("usage:"));
+  await inboxCommand(inbox, "remove outlook");
+  assert.ok((await inboxCommand(inbox, "login outlook")).startsWith("usage:")); // not set up
+  assert.equal(await inboxCommand(inbox, "login"), "inbox: signed in to Google as me@x.");
+  await inboxCommand(inbox, "mock");
+  assert.ok((await inboxCommand(inbox, "login")).startsWith("usage:")); // the mock has no sign-in
 });
 
 test("test_a_google_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", async () => {
@@ -409,13 +410,13 @@ test("test_a_google_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", 
     );
   };
   const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig) =>
-    new GoogleAuth(secrets, box.client_id, http, open);
+    new GoogleAuth(secrets, box.client_id, { http, open });
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
-  await inbox.command("gmail a GOCSPX-a");
-  const login = inbox.command("login gmail");
+  await inboxCommand(inbox, "gmail a GOCSPX-a");
+  const login = inboxCommand(inbox, "login gmail");
   await opened.promise;
-  await inbox.command("gmail b GOCSPX-b"); // another client while the owner is in the browser
+  await inboxCommand(inbox, "gmail b GOCSPX-b"); // another client while the owner is in the browser
   arrive.resolve();
   assert.equal(await login, "inbox: the mailbox changed during the sign-in; not saved.");
   assert.deepEqual(inbox.status().mailboxes, [{ kind: "gmail", owner: "", error: "" }]);
@@ -442,7 +443,7 @@ test("test_a_mailbox_change_waits_for_the_fetch_in_flight_and_keeps_the_others_m
   const inbox = new Inbox(root, brain, () => {}, { sources: { outlook, gmail }, now: NOW });
   const fetching = inbox.sync();
   await outlook.entered.promise;
-  const removing = inbox.command("remove outlook");
+  const removing = inboxCommand(inbox, "remove outlook");
   outlook.release.resolve();
   assert.equal(await fetching, 2);
   await removing;
@@ -605,7 +606,7 @@ test("test_a_sign_in_that_worked_clears_the_mailboxs_stored_fetch_error", async 
   });
   await inbox.sync();
   assert.equal(inbox.status().mailboxes[0]?.error, gmail.fails);
-  assert.ok((await inbox.command("login gmail")).startsWith("inbox: signed in to Google"));
+  assert.ok((await inboxCommand(inbox, "login gmail")).startsWith("inbox: signed in to Google"));
   assert.deepEqual(inbox.status().mailboxes, [
     { kind: "gmail", owner: "me@gmail.example", error: "" },
   ]);
@@ -650,13 +651,13 @@ test("test_the_google_client_secret_goes_with_the_gmail_mailbox_and_its_sign_in"
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
   const secrets = Secrets.in(root);
-  await inbox.command("gmail gid GOCSPX-one");
+  await inboxCommand(inbox, "gmail gid GOCSPX-one");
   assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-one");
-  await inbox.command("gmail gid2 GOCSPX-two"); // replaced, not kept beside the new one
+  await inboxCommand(inbox, "gmail gid2 GOCSPX-two"); // replaced, not kept beside the new one
   assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-two");
-  await inbox.command("remove gmail");
+  await inboxCommand(inbox, "remove gmail");
   assert.equal(secrets.get("gmail.client_secret"), null);
-  await inbox.command("gmail gid3 GOCSPX-three");
-  await inbox.command("mock"); // the mock takes the real mailboxes away
+  await inboxCommand(inbox, "gmail gid3 GOCSPX-three");
+  await inboxCommand(inbox, "mock"); // the mock takes the real mailboxes away
   assert.equal(secrets.get("gmail.client_secret"), null);
 });

@@ -1,12 +1,19 @@
 /** /approve /reject /flow /delete: the slips waiting for a human, a feature's flows and its start and end. */
 import type { Context } from "../../chat/context.ts";
-import { ASK_ONLY } from "../../chat/lobby.ts";
+import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
 import { FILE, Flow, gateKey } from "../../core/flow.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { waitingGate } from "../../orchestrator/state.ts";
-import { type Answering, type AnswerResult, answer, type SlipAnswer } from "../slips.ts";
-import { type Part, partition, type Say } from "./part.ts";
+import {
+  type Answering,
+  type AnswerResult,
+  answer,
+  asking,
+  kindOf,
+  type SlipAnswer,
+} from "../slips.ts";
+import { type Asked, type Part, partition, type Say } from "./part.ts";
 
 /** What the funnel says of an answer, as the words of the reply. */
 async function said(done: AnswerResult, say: Say, fid = ""): Promise<void> {
@@ -21,15 +28,14 @@ async function said(done: AnswerResult, say: Say, fid = ""): Promise<void> {
  */
 async function gate(
   host: Answering,
-  approved: boolean,
+  verb: "approve" | "reject",
   arg: string,
-  chat: string,
-  kit: Toolkit | null,
-  say: Say,
+  { chat, kit, say }: Pick<Asked, "chat" | "kit" | "say">,
 ): Promise<void> {
-  const { orch, lobby } = host;
+  const { orch } = host;
+  const approved = verb === "approve";
   const [first, rest] = partition(arg);
-  const mine = lobby.asking(chat);
+  const mine = asking(host, chat);
   const slip = mine.tool ?? mine.change;
   const waiting = (orch.flowsOn ? orch.chatFeatures(chat) : [])
     .filter((f) => waitingGate(f))
@@ -40,16 +46,16 @@ async function gate(
   const named =
     first !== "" &&
     (approved ||
-      lobby.kindOf(chat, first) !== null ||
+      kindOf(host, chat, first) !== null ||
       orch.featureIds().includes(first) ||
       (slip === null && waiting.length !== 1));
   const reason = (named ? rest : arg).trim();
-  const reply: SlipAnswer = { approved, reason, chat, kit };
+  const reply: SlipAnswer = { approved, reason, chat, ...(kit ? { kit } : {}) };
 
   // A Reject of a change sends the developer to do it again, and Ask mode lends nothing that writes.
   const redo = (key: string): boolean =>
-    !approved && kit?.readonly === true && !orch.remote && lobby.kindOf(chat, key) === "change";
-  if (named && lobby.kindOf(chat, first) !== null) {
+    !approved && kit?.readonly === true && !orch.remote && kindOf(host, chat, key) === "change";
+  if (named && kindOf(host, chat, first) !== null) {
     if (redo(first)) return say(ASK_ONLY);
     return said(await answer(host, chat, first, reply), say);
   }
@@ -113,8 +119,8 @@ export function featureCommands(
   reset: (channel: string) => void,
 ): Part {
   return {
-    "/approve": (arg, { chat, kit, say }) => gate(host, true, arg, chat, kit, say),
-    "/reject": (arg, { chat, kit, say }) => gate(host, false, arg, chat, kit, say),
+    "/approve": (arg, call) => gate(host, "approve", arg, call),
+    "/reject": (arg, call) => gate(host, "reject", arg, call),
     "/flow": (arg, { chat, kit, say }) => flow(host, arg, chat, kit, say),
     "/delete": async (arg, { say }) => {
       if (!host.orch.flowsOn) return say(FLOWS_OFF);

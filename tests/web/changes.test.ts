@@ -5,12 +5,12 @@ import type { ChangeData, ChannelMsg, SlipKind, SlipMsg } from "../../src/core/w
 import {
   type Change,
   changeSlip,
-  checkText,
   fileNotes,
   Loader,
   totals,
   touches,
 } from "../../web/src/changes.ts";
+import { checkText } from "../../web/src/fmt.ts";
 
 const trace = (
   kind: "diff" | "tool_result" | "tool_use" | "text" | "delta",
@@ -72,7 +72,7 @@ test("test_totals_and_check_lines_read_off_the_change", () => {
   );
   assert.equal(checkText({ name: "tests", ok: true }), "tests passed");
   assert.equal(checkText({ name: "lint", ok: false }), "lint failed");
-  assert.equal(checkText({ name: "build", ok: null }), "build did not run");
+  assert.equal(checkText({ name: "build", ok: null }), "build not run");
 });
 
 const file = (over: Partial<Change["files"][number]> = {}): Change["files"][number] => ({

@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { call, post } from "../api";
 import Icon from "./Icon";
-import type { PanesApi } from "./PaneArea";
+import type { PanesApi } from "../usePanes";
 import { IDS, PANES } from "../panes";
 import { useDismiss, useMenuKeys } from "../shared";
 import ThemeToggle from "./ThemeToggle";

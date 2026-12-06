@@ -8,6 +8,7 @@ import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { Users } from "../src/core/users.ts";
 import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/core/wire.ts";
+import { asking } from "../src/ui/slips.ts";
 import { diffLines } from "../web/src/blocks.ts";
 import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { CHAT, GREEN, node, Writer } from "./support/writer.ts";
@@ -110,7 +111,7 @@ test("test_a_chat_with_no_open_change_gets_null_and_an_approved_change_is_gone",
     const open = (await s.change()).body.change;
     assert.ok(open);
     assert.deepEqual((await s.change("web:other")).body, { change: null }); // another chat's, not this one's
-    const key = s.project.lobby.asking(CHAT).change;
+    const key = asking(s.project, CHAT).change;
     assert.ok(key);
     await fetch(`${s.server.url}/api/slips/answer`, {
       method: "POST",
@@ -229,7 +230,7 @@ test("test_the_diff_shown_is_what_a_reject_puts_back", async () => {
       "made/new.txt": "",
     });
 
-    const key = s.project.lobby.asking(CHAT).change;
+    const key = asking(s.project, CHAT).change;
     const rejected = await fetch(`${s.server.url}/api/slips/answer`, {
       method: "POST",
       body: JSON.stringify({ channel: CHAT, key, approved: false, reason: "no" }),
@@ -288,7 +289,7 @@ test("test_a_file_the_human_edited_after_the_turn_is_marked_and_a_reject_leaves_
     writeFileSync(path.join(s.repo, "a.txt"), "the human's\n");
     assert.deepEqual(await edited(), ["a.txt"]);
     assert.equal((await s.diff("a.txt")).body.diff.includes("+the human's"), true); // the diff is the file as it is now
-    const key = s.project.lobby.asking(CHAT).change;
+    const key = asking(s.project, CHAT).change;
     await fetch(`${s.server.url}/api/slips/answer`, {
       method: "POST",
       body: JSON.stringify({ channel: CHAT, key, approved: false, reason: "no" }),

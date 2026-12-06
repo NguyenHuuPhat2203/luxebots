@@ -45,9 +45,10 @@ export class Commands {
   /**
    * Where the command was typed decides what it may do: from a chat app's bridge `/logout`
    * and the apps' commands are refused; `ADMIN` ones are for the admin; a word that is no
-   * command shows `HELP`; a command that fails says so in the chat.
+   * command shows `HELP`; a command that fails says so in the chat. True when the command
+   * ran to its end, so a caller can tell a refusal from a reply without reading its words.
    */
-  async run(text: string, call: Call): Promise<void> {
+  async run(text: string, call: Call): Promise<boolean> {
     const [cmd, arg] = partition(text.trim());
     const say: Say = call.say ?? ((t) => this.notify(call.chat, t));
 
@@ -62,7 +63,7 @@ export class Commands {
       } else if (ADMIN.includes(cmd) && !call.admin) {
         await say(`${cmd} is for this server's admin`);
       } else if (run) {
-        await run(arg.trim(), { ...call, say });
+        return (await run(arg.trim(), { ...call, say })) !== false;
       } else {
         await say(HELP);
       }
@@ -71,5 +72,6 @@ export class Commands {
       // surface CLI/auth problems to the human
       await say(`${cmd} failed: ${errorText(e)}`);
     }
+    return false;
   }
 }

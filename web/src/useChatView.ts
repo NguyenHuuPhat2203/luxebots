@@ -1,0 +1,39 @@
+import { useEffect, useMemo } from "react";
+import { latestTodos, sentLines, showProgress } from "./dock";
+import { chatView, ownedFeatures } from "./feed";
+import type { Feed } from "./useFeed";
+import { agentsOf, jobRows } from "./jobrows";
+
+/** What the open chat shows, made from the feed: its transcript as `chatView` reads it, what runs now (`rows`), the
+ *  agent's checklist (`progress`: null when the panel is not shown) and the lines sent (Up and Down in the composer).
+ *  It also loads the chat's history, asks the slips again when the chat changes (the stream may have missed one), and
+ *  loads the features the chat owns once: their agent traces become cards among the chat lines. */
+export function useChatView(feed: Feed, selected: string) {
+  const { features, msgs, turns, checkJobs, load, refreshSlips } = feed;
+  useEffect(() => load(selected), [selected, load]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect runs when the chat changes, whatever it reads
+  useEffect(() => void refreshSlips(), [selected, refreshSlips]);
+  const fids = useMemo(() => ownedFeatures(features, selected), [features, selected]);
+  useEffect(() => fids.forEach(load), [fids, load]);
+  const view = useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
+  const turnRuns = turns.running.has(selected);
+  const { items, steps, tasks, results, turnResult } = view;
+  const rows = useMemo(
+    () =>
+      jobRows({
+        view: { items, steps, tasks, results, turnResult },
+        features,
+        checks: checkJobs,
+        chat: selected,
+        turnRuns,
+      }),
+    [items, steps, tasks, results, turnResult, features, checkJobs, selected, turnRuns],
+  );
+  const agentCount = useMemo(() => agentsOf(rows).filter((r) => r.kind !== "lead").length, [rows]);
+  const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
+  const history = useMemo(() => sentLines(msgs, selected), [msgs, selected]);
+  const progress = todos && showProgress(todos, turnRuns) ? todos : null;
+  return { ...view, fids, turnRuns, rows, agentCount, history, progress };
+}
+
+export type ChatView = ReturnType<typeof useChatView>;

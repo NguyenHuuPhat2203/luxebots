@@ -344,7 +344,7 @@ test("test_a_request_agy_cannot_serve_is_refused_not_retried", async () => {
     );
     await assert.rejects(
       brain.run(req(dir, { trusted: false })),
-      (e) => e instanceof Unsupported && /\/trust this folder first/.test(e.message),
+      (e) => e instanceof Unsupported && e.reason === "untrusted",
     );
     assert.throws(() => log()); // agy never ran
   });

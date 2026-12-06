@@ -3,11 +3,18 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { Brain, Unsupported } from "../src/brains/brain.ts";
+import {
+  type BrainRequest,
+  type BrainResult,
+  newBrainRequest,
+  newBrainResult,
+} from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import * as checks from "../src/repo/checks.ts";
 import { NOT_TRUSTED, Trust } from "../src/repo/trust.ts";
 import { ValueError } from "../src/std/compat.ts";
-import type { Project } from "../src/ui/project.ts";
+import { type Project, shapedBy } from "../src/ui/project.ts";
 import { answer } from "../src/ui/slips.ts";
 import { BASH, handApp, until, waiting } from "./support/hand.ts";
 import { tmpDir, WEB } from "./support/helpers.ts";
@@ -101,6 +108,30 @@ test("test_another_checkout_of_a_trusted_repo_declares_only_a_checks_file_its_hu
   trust.set(true); // trust taken back forgot what was approved elsewhere
   writeFileSync(path.join(other, FILE), GREEN);
   assert.equal(checks.loadOrNone(other), null);
+});
+
+/** A brain that refuses a request a repo's own files shape (`trusted` false), as the roles that only read do. */
+class Refusing extends Brain {
+  override async run(request: BrainRequest): Promise<BrainResult> {
+    if (request.trusted === false) throw new Unsupported("untrusted", "google reads the repo");
+    return newBrainResult({ session_id: "s", text: "ok" });
+  }
+}
+
+test("test_a_role_refused_for_an_untrusted_repo_is_told_to_trust_the_folder_or_use_a_claude_model", async () => {
+  const { repo, trust } = repoWith();
+  const brain = shapedBy(new Refusing(), trust);
+  const request = newBrainRequest({ system_prompt: "S", instruction: "I", cwd: repo });
+  await assert.rejects(
+    brain.run(request),
+    (e) =>
+      e instanceof Unsupported &&
+      e.reason === "untrusted" &&
+      e.message ===
+        "google reads the repo: /trust this folder first, or put the role on a Claude model",
+  );
+  trust.set(true);
+  assert.equal((await brain.run(request)).text, "ok"); // trusted: nothing refuses it
 });
 
 test("test_a_project_with_no_repo_on_this_disk_has_nothing_to_trust", () => {

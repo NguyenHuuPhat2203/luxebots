@@ -1,4 +1,5 @@
-import { type Context, contextPct, contextTip, money, tokens } from "../dock.ts";
+import { type Context, contextPct, contextTip } from "../dock.ts";
+import { money, tokens } from "../fmt.ts";
 import Icon from "./Icon.tsx";
 import { quotaText } from "../shared.tsx";
 import Shortcuts from "./Shortcuts.tsx";

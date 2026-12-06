@@ -56,7 +56,7 @@ function fixture(
         fn(
           (...events) => {
             writeFileSync(path.join(dir, "events.jsonl"), ev(...events), "utf8");
-            return new CodexBrain([process.execPath, script]);
+            return new CodexBrain(tmpSecrets(), [process.execPath, script]);
           },
           () => JSON.parse(readFileSync(path.join(dir, "log.json"), "utf8")),
           dir,
@@ -293,10 +293,13 @@ test(
   }),
 );
 
-for (const tool of ["Edit", "Write", "Bash"]) {
+for (const tool of ["Edit", "Write", "Bash", "PowerShell"]) {
   test(`test_refuses_writer_tools[${tool}]`, async () => {
     await assert.rejects(
-      () => new CodexBrain([process.execPath]).run(req(tmpDir(), { tools: ["Read", tool] })),
+      () =>
+        new CodexBrain(tmpSecrets(), [process.execPath]).run(
+          req(tmpDir(), { tools: ["Read", tool] }),
+        ),
       (e) => e instanceof Unsupported && /read-only/.test(e.message),
     );
   });
@@ -305,14 +308,14 @@ for (const tool of ["Edit", "Write", "Bash"]) {
 test("test_refuses_a_run_whose_reads_must_stay_in_its_repo", async () => {
   const dir = tmpDir();
   await assert.rejects(
-    () => new CodexBrain([process.execPath]).run(req(dir, { read_root: dir })),
+    () => new CodexBrain(tmpSecrets(), [process.execPath]).run(req(dir, { read_root: dir })),
     (e) => e instanceof Unsupported && /inside the repo/.test(e.message),
   );
 });
 
 test("test_missing_binary", async () => {
   await assert.rejects(
-    () => new CodexBrain([""]).run(req(tmpDir())),
+    () => new CodexBrain(tmpSecrets(), [""]).run(req(tmpDir())),
     (e) => e instanceof Unsupported && /not installed/.test(e.message),
   );
 });
@@ -355,12 +358,24 @@ test(
     await withEnv({ CODEX_API_KEY: "sk-ambient" }, async () => {
       play(...done); // writes the events; the brains below run the same script
       const script = path.join(dir, "fake_codex.js");
-      await new CodexBrain([process.execPath, script], tmpSecrets()).run(req(dir));
+      await new CodexBrain(tmpSecrets(), [process.execPath, script]).run(req(dir));
       assert.equal(log().key, null); // the subscription: never a key from the environment
       const kept = tmpSecrets({ "openai.api_key": "sk-kept" });
-      await new CodexBrain([process.execPath, script], kept).run(req(dir));
+      await new CodexBrain(kept, [process.execPath, script]).run(req(dir));
       assert.equal(log().key, "sk-kept");
     });
+  }),
+);
+
+test(
+  "test_a_failed_turn_never_shows_the_kept_openai_key",
+  fixture(async (play, _log, dir) => {
+    play(THREAD, { type: "turn.failed", error: { message: "bad key sk-kept-secret" } });
+    const script = path.join(dir, "fake_codex.js");
+    const kept = tmpSecrets({ "openai.api_key": "sk-kept-secret" });
+    const r = await new CodexBrain(kept, [process.execPath, script]).run(req(dir));
+    assert.ok(r.is_error);
+    assert.equal(r.error, "bad key [key]");
   }),
 );
 
@@ -373,7 +388,11 @@ test("test_an_abort_signal_kills_the_codex_process_and_the_run_rejects_with_an_a
     "utf8",
   );
   const ac = new AbortController();
-  const run = new CodexBrain([process.execPath, script]).run(req(dir), undefined, ac.signal);
+  const run = new CodexBrain(tmpSecrets(), [process.execPath, script]).run(
+    req(dir),
+    undefined,
+    ac.signal,
+  );
   setTimeout(() => ac.abort(), 300);
   await assert.rejects(run, (e) => isAbort(e));
 });
@@ -442,7 +461,7 @@ async function sent(kw: Partial<BrainRequest>): Promise<{ argv: string[]; stdin:
     ...kw,
   });
   await withEnv({ FAKE_LOG: logFile }, () =>
-    new CodexBrain([process.execPath, script]).run(request),
+    new CodexBrain(tmpSecrets(), [process.execPath, script]).run(request),
   );
   return JSON.parse(readFileSync(logFile, "utf8"));
 }
@@ -500,8 +519,8 @@ test("test_only_a_real_effort_parses_so_none_reaches_codex_config_as_text", () =
 test("test_an_unservable_request_is_not_a_retryable_brain_error", async () => {
   const request = newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
   const attempts = [
-    new CodexBrain([""]).run(request),
-    new CodexBrain([process.execPath]).run({ ...request, tools: ["Edit"] }),
+    new CodexBrain(tmpSecrets(), [""]).run(request),
+    new CodexBrain(tmpSecrets(), [process.execPath]).run({ ...request, tools: ["Edit"] }),
     new ByModel(new FakeBrain(), [openaiRoute(null)]).run({ ...request, model: "openai" }),
   ];
   for (const attempt of attempts) {

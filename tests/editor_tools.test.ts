@@ -5,10 +5,10 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { sdkServer } from "../src/brains/claude.ts";
+import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { sleep } from "../src/std/aio.ts";
 import { Bridge, type EditorTools, toolkit } from "../src/ui/editor/tools.ts";
 import { personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
@@ -206,7 +206,7 @@ test("test_a_file_the_editor_writes_for_the_developer_is_in_its_change_and_a_rej
     path.join(dir, "events.db"),
     path.join(dir, "state"),
     repo,
-    new FakeHumans(),
+    new FakeChatHumans(),
   );
   const bridge = new Bridge();
   const kit = toolkit(bridge, OFFERED.map(fn), "wrap");

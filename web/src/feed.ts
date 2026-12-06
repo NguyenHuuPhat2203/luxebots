@@ -8,6 +8,7 @@ import type {
   WatchSeverity,
 } from "../../src/core/wire.ts";
 import { call } from "./api.ts";
+import { money } from "./fmt.ts";
 import { oneLine, slipId, slipTitle, toolOf } from "./slips.ts";
 import {
   type AgentInput,
@@ -476,7 +477,7 @@ export function bellRows(p: {
           (f): BellRow => ({
             key: f.id,
             head: `Deployed: ${f.title}`,
-            sub: `feature ${f.id} · $${f.cost_usd.toFixed(2)}`,
+            sub: `feature ${f.id} · ${money(f.cost_usd, 2)}`,
             when: "done",
             fresh: false,
             open: { kind: "chat", chat: f.chat },

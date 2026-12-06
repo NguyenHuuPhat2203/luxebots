@@ -27,8 +27,15 @@ export interface Call {
 /** A `Call` as a command sees it: where to answer is settled. */
 export type Asked = Call & { readonly say: Say };
 
+/**
+ * What a command ends with: nothing, or `false` when it worded a refusal itself (a usage line),
+ * so `Commands.run` answers false.
+ */
+// biome-ignore lint/suspicious/noConfusingVoidType: a handler that ends by `return say(...)` returns void
+type Ended = void | false;
+
 /** The commands of one area by name (`"/login"`), each given its argument, trimmed. */
-export type Part = Readonly<Record<string, (arg: string, call: Asked) => Promise<void>>>;
+export type Part = Readonly<Record<string, (arg: string, call: Asked) => Promise<Ended>>>;
 
 /** What `Commands` needs of a chat app: its `/<name>` and what a user reads of it. */
 export interface AppCommand {

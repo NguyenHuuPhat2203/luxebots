@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   type BrainRequest,
   BugKind,
@@ -19,7 +20,6 @@ import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { BOT_MARKER, BOT_SIGN } from "../src/orchestrator/bot.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { commitText } from "../src/orchestrator/ship.ts";
@@ -462,7 +462,7 @@ function makeGitEnv(opts: { writeInCoder?: boolean; git?: string } = {}) {
 
   const store = new EventStore(path.join(root, "events.db"));
   const sessions = new InMemorySessionStore();
-  const humans = new FakeHumans();
+  const humans = new FakeChatHumans();
   const settings = flowsOn(new Settings(path.join(root, "settings.json")));
   const agentsRoster = new Roster(path.join(root, "agents"));
   const repos: Partial<Record<Role, string>> = Object.fromEntries(

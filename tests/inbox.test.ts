@@ -20,6 +20,7 @@ import {
   OutlookSource,
 } from "../src/mail/source.ts";
 import { OSError, ValueError } from "../src/std/compat.ts";
+import { inboxCommand } from "../src/ui/commands/inbox.ts";
 import { Box, homeWith, tmpDir, tmpSecrets } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
@@ -161,12 +162,12 @@ test("test_the_digest_goes_to_slack_too_once_and_a_post_that_fails_is_a_note", a
     post,
   });
 
-  await assert.rejects(inbox.command("slack https://example.com/hook"), (e) => {
+  await assert.rejects(inboxCommand(inbox, "slack https://example.com/hook"), (e) => {
     assert.ok(e instanceof ValueError);
     assert.match(e.message, /not a Slack incoming webhook/); // mail summaries: Slack only
     return true;
   });
-  assert.ok((await inbox.command(`slack ${live}`)).includes("a test message is there now"));
+  assert.ok((await inboxCommand(inbox, `slack ${live}`)).includes("a test message is there now"));
   assert.equal(secrets.get("inbox.slack_webhook"), live); // kept in the store, not in inbox.json
   assert.ok(!readFileSync(file, "utf-8").includes("hooks.slack.com"));
   assert.deepEqual(posted, [[live, "luxebots: the inbox's daily digest (09:00) comes here."]]);
@@ -206,9 +207,9 @@ test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
   const now = () => new Date(2026, 10, 16, 8);
   const root = tmpDir();
   const inbox = new Inbox(root, brain, (t) => notes.push(t), { now });
-  await assert.rejects(inbox.command(""), InboxError); // no mailbox yet
-  assert.ok((await inbox.command("mock")).includes("mock mailbox"));
-  assert.ok((await inbox.command("")).startsWith("inbox since the start: 4 mail in 3 conv"));
+  await assert.rejects(inboxCommand(inbox, ""), InboxError); // no mailbox yet
+  assert.ok((await inboxCommand(inbox, "mock")).includes("mock mailbox"));
+  assert.ok((await inboxCommand(inbox, "")).startsWith("inbox since the start: 4 mail in 3 conv"));
   const again = new Inbox(root, brain, (t) => notes.push(t), { now }); // a restart
   const reply = {
     thread: "quote",
@@ -219,12 +220,12 @@ test("test_the_mock_mailbox_stands_in_until_outlook_is_connected", async () => {
   };
   writeFileSync(path.join(root, "inbox-mock", "005.json"), JSON.stringify(reply), "utf-8");
   brain.queue(summed(["Minh giảm 3%", true, "Trả lời đề nghị giảm 5%"]));
-  await again.command("");
+  await inboxCommand(again, "");
   const last = notes.at(-1) as string;
   assert.ok(last.includes("2 earlier in this conversation") && last.includes("Hà xin giảm 5%"));
-  assert.ok((await again.command("outlook client-1 tenant-1")).includes("saved"));
+  assert.ok((await inboxCommand(again, "outlook client-1 tenant-1")).includes("saved"));
   assert.ok(again.digest().endsWith("no mail"));
-  assert.ok((await again.command("off")).includes("off"));
+  assert.ok((await inboxCommand(again, "off")).includes("off"));
   const saved = JSON.parse(readFileSync(path.join(root, "inbox.json"), "utf-8"));
   assert.deepEqual(
     [saved.mailboxes.outlook.client_id, saved.mailboxes.mock, saved.on],
@@ -291,16 +292,16 @@ test("test_a_skipped_sender_is_never_kept_and_a_mail_is_forgotten_after_its_days
     now: () => clock,
   });
 
-  await inbox.command("skip HR <hr@");
+  await inboxCommand(inbox, "skip HR <hr@");
   assert.equal(await inbox.sync(), 1);
   assert.ok(!brain.requests[0]?.instruction.includes("office closed"));
   assert.ok(!(notes.at(-1) as string).includes("Holiday"));
-  assert.ok((await inbox.command("skip m@x")).includes("2 mail forgotten")); // the offer, its history
+  assert.ok((await inboxCommand(inbox, "skip m@x")).includes("2 mail forgotten")); // the offer, its history
   assert.ok(inbox.digest().endsWith("no mail"));
-  assert.ok((await inbox.command("unskip m@x")).endsWith(": hr <hr@"));
+  assert.ok((await inboxCommand(inbox, "unskip m@x")).endsWith(": hr <hr@"));
   box.inbox = [CHASE];
   brain.queue(summed(["Minh asks to confirm", true, ""]));
-  await inbox.command("keep 7");
+  await inboxCommand(inbox, "keep 7");
   assert.equal(await inbox.sync(), 1);
   assert.ok(inbox.digest().includes("Minh asks to confirm"));
   clock = new Date(2026, 10, 24, 8);
@@ -486,7 +487,7 @@ test("test_graph_auth_signs_in_in_the_browser_with_pkce_keeps_the_token_in_the_s
       fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`).catch(() => {});
     }, 10);
   };
-  const auth = new GraphAuth(secrets, "client-1", "tenant-1", http, open);
+  const auth = new GraphAuth(secrets, "client-1", "tenant-1", { http, open });
   assert.equal(await auth.login(), "me@x");
   const q = new URL(opened).searchParams;
   assert.ok(opened.startsWith("https://login.microsoftonline.com/tenant-1/oauth2/v2.0/authorize?"));
@@ -504,7 +505,7 @@ test("test_graph_auth_signs_in_in_the_browser_with_pkce_keeps_the_token_in_the_s
   assert.equal(createHash("sha256").update(verifier).digest("base64url"), q.get("code_challenge"));
   assert.equal(body.get("scope"), "openid profile offline_access Mail.Read");
   assert.equal(JSON.parse(secrets.get("outlook.oauth") as string).refresh_token, "rt1");
-  const later = new GraphAuth(secrets, "client-1", "tenant-1", http, open);
+  const later = new GraphAuth(secrets, "client-1", "tenant-1", { http, open });
   assert.equal(await later.token(), "at2"); // expired: refreshed with the kept refresh token
   assert.ok(sent[1]?.[1].includes("refresh_token=rt1"));
   assert.equal(
@@ -524,7 +525,7 @@ test("test_graph_auth_says_when_microsoft_answers_with_something_that_is_not_jso
       10,
     );
   };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", http, open);
+  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
   await assert.rejects(auth.login(), /Microsoft sign-in answered HTTP 502/);
 });
 
@@ -619,7 +620,7 @@ test("test_ready_once_a_mailbox_is_chosen_and_after_a_restart", async () => {
     new Inbox(root, new FakeBrain(), () => {}, { now: () => new Date(2026, 10, 16) });
   const inbox = make();
   assert.equal(inbox.ready(), false);
-  await inbox.command("mock");
+  await inboxCommand(inbox, "mock");
   assert.equal(inbox.ready(), true);
   assert.equal(make().ready(), true);
 });
@@ -628,7 +629,7 @@ test("test_the_cost_line_rounds_half_to_even", async () => {
   const box = new Box();
   box.inbox = [MAIL];
   const { inbox } = scheduled({}, box, new FakeBrain(summedWithCost(0.0625)));
-  const reply = await inbox.command("");
+  const reply = await inboxCommand(inbox, "");
   assert.ok(reply.endsWith("(model cost of the inbox so far: $0.062)"), reply); // not 0.063
   assert.equal(inbox.status().cost_usd, 0.0625);
 });
@@ -651,7 +652,7 @@ test("test_switching_mailboxes_waits_for_the_fetch_in_flight", async () => {
   const { inbox } = scheduled({}, box, undefined, "outlook");
   const fetching = inbox.sync();
   await box.entered.promise; // the fetch holds the mailbox
-  const switching = inbox.command("outlook c t");
+  const switching = inboxCommand(inbox, "outlook c t");
   box.release.resolve();
   await fetching;
   await switching;
@@ -682,7 +683,7 @@ function microsoft() {
   };
   const auths: GraphAuth[] = [];
   const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig) => {
-    const auth = new GraphAuth(secrets, box.client_id, box.tenant_id, http, open);
+    const auth = new GraphAuth(secrets, box.client_id, box.tenant_id, { http, open });
     auths.push(auth);
     return auth;
   };
@@ -693,13 +694,13 @@ test("test_a_new_microsoft_app_does_not_use_the_old_apps_token", async () => {
   const ms = microsoft();
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(summedWithCost()), () => {}, { signIn: ms.signIn });
-  await inbox.command("outlook a t");
-  const login = inbox.command("login");
+  await inboxCommand(inbox, "outlook a t");
+  const login = inboxCommand(inbox, "login");
   await ms.opened;
   ms.arrive();
   assert.match(await login, /signed in to Microsoft as me@x/);
   assert.equal(await ms.auths.at(-1)?.token(), "at");
-  await inbox.command("outlook b c");
+  await inboxCommand(inbox, "outlook b c");
   await assert.rejects(ms.auths.at(-1)?.token() as Promise<string>, /not signed in/);
 });
 
@@ -707,10 +708,10 @@ test("test_a_sign_in_that_ends_after_the_mailbox_changed_saves_nothing", async (
   const ms = microsoft();
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(summedWithCost()), () => {}, { signIn: ms.signIn });
-  await inbox.command("outlook a t");
-  const login = inbox.command("login");
+  await inboxCommand(inbox, "outlook a t");
+  const login = inboxCommand(inbox, "login");
   await ms.opened;
-  await inbox.command("mock");
+  await inboxCommand(inbox, "mock");
   ms.arrive();
   assert.match(await login, /changed during the sign-in/);
   assert.deepEqual(inbox.status().mailboxes, [{ kind: "mock", owner: MOCK_OWNER, error: "" }]);

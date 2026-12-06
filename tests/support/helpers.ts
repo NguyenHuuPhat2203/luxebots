@@ -7,7 +7,15 @@ import { Roster } from "../../src/agents/roster.ts";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
 import { type Brain, FakeBrain } from "../../src/brains/brain.ts";
 import { InMemorySessionStore } from "../../src/brains/sessions.ts";
+import { Approvals } from "../../src/chat/approvals.ts";
+import { Changes } from "../../src/chat/changes.ts";
 import { Context } from "../../src/chat/context.ts";
+import { Fleet } from "../../src/chat/fleet.ts";
+import type { ChatHumans } from "../../src/chat/humans.ts";
+import { Lobby, type LobbyOptions } from "../../src/chat/lobby.ts";
+import { Rewinds } from "../../src/chat/rewind.ts";
+import { Steering } from "../../src/chat/steering.ts";
+import { Watchdog } from "../../src/chat/watchdog.ts";
 import { compose, type Personal } from "../../src/cli.ts";
 import { home } from "../../src/core/home.ts";
 import { Secrets } from "../../src/core/secrets.ts";
@@ -21,14 +29,16 @@ import type { Humans } from "../../src/orchestrator/ports.ts";
 import type { Orchestrator } from "../../src/orchestrator/service.ts";
 import { Links } from "../../src/orchestrator/store.ts";
 import { abortable, sleep } from "../../src/std/aio.ts";
-import { ChatBridge, type Hub } from "../../src/ui/chat_apps/chat_bridge.ts";
+import { ChatBridge } from "../../src/ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/ui/chat_apps/discord_chat.ts";
+import type { Hub } from "../../src/ui/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../../src/ui/chat_apps/telegram_chat.ts";
 import type { Call } from "../../src/ui/commands/part.ts";
 import type { EditorTools } from "../../src/ui/editor/tools.ts";
 import type { Project } from "../../src/ui/project.ts";
 import type { Projects } from "../../src/ui/projects.ts";
 import type { App } from "../../src/ui/server.ts";
+import type { Answering } from "../../src/ui/slips.ts";
 
 const made: string[] = [];
 
@@ -139,7 +149,20 @@ export class FakeAuth extends ClaudeAuth {
   ok = true;
 
   constructor() {
-    super("unused", { secrets: Secrets.in(tmpDir()) }); // never the store of the folder the tests run in
+    // never the store or config dir of the folder the tests run in, and never the real `claude`
+    // (a key set in the store makes the real auth sign the subscription out with it)
+    const dir = tmpDir();
+    super(path.join(dir, "claude"), {
+      secrets: Secrets.in(dir),
+      bin: () => {
+        throw new Error("FakeAuth runs no claude");
+      },
+    });
+  }
+
+  /** Keeps an API key in this auth's store, as `setApiKey` would (no provider check). */
+  holdKey(key: string): void {
+    this.secrets.set("anthropic.api_key", key);
   }
 
   override async status(): Promise<Record<string, unknown>> {
@@ -169,7 +192,10 @@ export function chatsOf(brain: Brain): {
 } {
   return {
     inbox: (note) => new Inbox(home(), brain, note),
-    bots: (hub) => [new TelegramChat(home(), hub, () => FAKE_BOT), new DiscordChat(home(), hub)],
+    bots: (hub) => [
+      new TelegramChat(home(), hub, { bot: () => FAKE_BOT }),
+      new DiscordChat(home(), hub),
+    ],
   };
 }
 
@@ -217,7 +243,7 @@ export function personalApp(
       editorTools: opts.editorTools,
       secrets: opts.secrets,
     },
-    opts.period,
+    { period: opts.period },
   );
   const project = projects.for("", "");
   project.trust.set(true);
@@ -271,6 +297,44 @@ export function lobbyDeps(): LobbyDeps {
     roster: new Roster(),
     memory: null,
   };
+}
+
+/** What the answer funnel needs, for a lobby built by hand: its own `Changes` and `Approvals`. */
+export function answeringOf(orch: Orchestrator, lobby: Lobby, human: ChatHumans): Answering {
+  return {
+    orch,
+    lobby,
+    changes: new Changes(":memory:", tmpDir(), tmpDir(), human),
+    approvals: new Approvals(human),
+  };
+}
+
+/**
+ * A `Lobby` as the composition root builds one, with a `Steering` and a `Watchdog` of its own
+ * and the orchestrator's conductor unless `opts` bring theirs (`lobbyDeps()` or a literal).
+ */
+export function newLobby(
+  orch: Orchestrator,
+  brain: Brain,
+  sessions: InMemorySessionStore,
+  human: ChatHumans,
+  opts: Omit<
+    LobbyOptions,
+    "settings" | "conductor" | "steering" | "watchdog" | "approvals" | "fleet" | "rewinds"
+  > & { settings: Settings } & Partial<
+      Pick<LobbyOptions, "conductor" | "steering" | "watchdog" | "approvals" | "fleet" | "rewinds">
+    >,
+): Lobby {
+  const approvals = opts.approvals ?? new Approvals(human);
+  return new Lobby(orch, brain, sessions, human, orch.background, {
+    conductor: orch.conductor,
+    approvals,
+    fleet: new Fleet(),
+    rewinds: new Rewinds(),
+    steering: new Steering(human, approvals),
+    watchdog: new Watchdog(brain, sessions, orch.background, opts.settings),
+    ...opts,
+  });
 }
 
 /** What a project built by hand shares between its `Orchestrator`, `Lobby` and `Project`: `lobbyDeps` and a `Links`. */

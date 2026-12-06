@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import {
-  AgentError,
-  agent,
-  CoderAgent,
-  DepartmentAgent,
-  DeskAgent,
-  DeveloperAgent,
-  ReviewAgent,
-  TechLeadAgent,
-} from "../src/agents/agents.ts";
+import { AgentError, agent, CoderAgent, ReviewAgent, TechLeadAgent } from "../src/agents/agents.ts";
+import { DepartmentAgent, DeskAgent, DeveloperAgent } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
@@ -297,5 +289,25 @@ test("test_each_agent_asks_for_mcp_servers_as_its_own_role_and_only_a_reader_say
   assert.equal(
     (await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER, { kit })))?.read_only,
     false, // an editor's file tool writes as Edit does
+  );
+});
+
+test("test_the_idle_limit_is_read_against_the_clock_the_agent_is_given", async () => {
+  class Hanging extends FakeBrain {
+    override async run(_r: BrainRequest, _t?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+      await new Promise((_, reject) =>
+        signal?.addEventListener("abort", () => reject(signal.reason)),
+      );
+      throw new Error("unreachable");
+    }
+  }
+  let t = 0;
+  const lead = new TechLeadAgent(new Hanging(), new InMemorySessionStore(), {
+    idleS: 0.2, // a poll every 0.1 s of real time
+    now: () => (t += 3600), // an hour of the agent's time passes at every reading
+  });
+  await assert.rejects(
+    lead.run(newAgentTask({ channel: "F", instruction: "plan", cwd: "." })),
+    (e) => e instanceof AgentError && /no sign of work for 0\.2 s: stopped/.test(e.message),
   );
 });

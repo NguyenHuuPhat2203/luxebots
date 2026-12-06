@@ -9,6 +9,7 @@ import { loadOrNone } from "../../repo/checks.ts";
 import { searchFiles } from "../../repo/repo.ts";
 import { type Json, resolveReal } from "../../std/compat.ts";
 import {
+  adminOnly,
   BadRequest,
   field,
   type Req,
@@ -17,6 +18,7 @@ import {
   sendJson,
   sse,
 } from "../http.ts";
+import { MAX_IMAGE_BYTES, MAX_IMAGES } from "../images.ts";
 import { fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
@@ -24,9 +26,6 @@ import { folderRefusal, type Server } from "../projects.ts";
 function auto(pick: unknown): string | null {
   return typeof pick === "string" && pick !== "auto" && pick !== "" ? pick : null;
 }
-
-const MAX_IMAGES = 4;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** `images` of a message: the list, an error text (400), or null when one is over 5 MB (413). */
 function attached(raw: unknown): Image[] | string | null {
@@ -191,9 +190,9 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
    * the follow-ups still queued (drained first: the `stopped` end must find the queue empty).
    */
   async function stop(req: Req, res: ServerResponse): Promise<void> {
-    const { lobby, queue } = cur(req);
+    const { lobby, queue, steering } = cur(req);
     const chat = chatOf(await req.json());
-    const back = lobby.unread(chat); // before the abort, which would lose them
+    const back = steering.unread(chat); // before the abort, which would lose them
     const follow_ups: QueuedMsg[] = queue
       .drain(chat)
       .map(({ id, text, images }) => ({ id, text, images }));
@@ -217,10 +216,8 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
    * Stop. `channel` is a chat (`id`: a subagent of its developer) or a feature (`id`: one of its tasks,
    * stop only: its run is one message). The owner's: a company server's member is refused.
    */
-  const agent =
-    (verb: "stop" | "steer" | "revive"): RouteHandler =>
-    async (req, res) => {
-      if (!req.user.admin) return sendJson(res, { error: "this is for the server's admin" }, 403);
+  const agent = (verb: "stop" | "steer" | "revive"): RouteHandler =>
+    adminOnly(async (req, res) => {
       const body = await req.json();
       const [channel, id, text] = [
         field(body, "channel"),
@@ -250,7 +247,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
         done.ok ? { ok: true, note: done.note } : { error: done.note },
         done.ok ? 200 : 409,
       );
-    };
+    });
 
   /** A card, whole, out of the queue (Edit, Delete, Alt+Up, Steer now): null when it was sent or taken already. */
   async function queueTake(req: Req, res: ServerResponse): Promise<void> {
@@ -262,7 +259,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
   /** Take a steer back before it reached the developer: `removed` is false when it already has. */
   async function withdraw(req: Req, res: ServerResponse): Promise<void> {
     const body = await req.json();
-    sendJson(res, { removed: cur(req).lobby.withdraw(chatOf(body), field(body, "id")) });
+    sendJson(res, { removed: cur(req).steering.withdraw(chatOf(body), field(body, "id")) });
   }
 
   /** A new chat forked from the message at log row `message` of `channel`: its channel and the message's words. */

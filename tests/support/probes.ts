@@ -1,5 +1,6 @@
-import type { ChatBridge, Out } from "../../src/ui/chat_apps/chat_bridge.ts";
+import type { ChatBridge } from "../../src/ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/ui/chat_apps/discord_chat.ts";
+import type { Out } from "../../src/ui/chat_apps/outbox.ts";
 import { SlackChat } from "../../src/ui/chat_apps/slack_chat.ts";
 import { TelegramChat } from "../../src/ui/chat_apps/telegram_chat.ts";
 
@@ -10,18 +11,18 @@ type Bridge = abstract new (...args: any[]) => ChatBridge<string | number>;
 function probing<B extends Bridge>(Base: B) {
   abstract class Probe extends Base {
     peek(chat: string): Out | undefined {
-      return this.outs.get(chat);
+      return this.outbox.get(chat);
     }
     /** The chat's outbox, made when it has none. */
     box(chat: string): Out {
       return this.out(chat);
     }
     async flushAll(): Promise<void> {
-      for (const [chat, out] of [...this.outs]) await this.flush(chat, out);
+      for (const [chat, out] of this.outbox.all()) await this.flush(chat, out);
     }
     /** A sent slip was answered, withdrawn or answered elsewhere. */
-    override markAnswered(key: string): void {
-      super.markAnswered(key);
+    markAnswered(key: string): void {
+      this.book.markAnswered(key);
     }
     /** `startPumps` and `flush` are the bridge's own: a test reaches them here. */
     override startPumps(): void {
@@ -38,7 +39,7 @@ export class TelegramProbe extends probing(TelegramChat) {}
 export class DiscordProbe extends probing(DiscordChat) {
   /** How many answered keys the bridge remembers. */
   remembered(): number {
-    return this.taken.size;
+    return this.book.answered;
   }
 }
 export class SlackProbe extends probing(SlackChat) {
@@ -48,6 +49,6 @@ export class SlackProbe extends probing(SlackChat) {
   }
   /** How many slips' messages and answered keys the bridge holds. */
   held(): [number, number] {
-    return [this.posted.size, this.taken.size];
+    return [this.posted.size, this.book.answered];
   }
 }

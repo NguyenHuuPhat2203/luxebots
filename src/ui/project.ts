@@ -4,15 +4,20 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
-import { type Brain, Shaped } from "../brains/brain.ts";
+import { type Brain, Shaped, Unsupported } from "../brains/brain.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
-import { Lobby, type SayOptions, type Seat } from "../chat/lobby.ts";
+import { Fleet } from "../chat/fleet.ts";
+import { type ChatSlipKind, watchdogLine } from "../chat/humans.ts";
+import { Lobby, type SayOptions } from "../chat/lobby.ts";
 import { FollowUpQueue } from "../chat/queue.ts";
 import { Rewinds } from "../chat/rewind.ts";
+import type { Seat } from "../chat/seats.ts";
+import { Steering } from "../chat/steering.ts";
+import { Watchdog } from "../chat/watchdog.ts";
 import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
@@ -24,7 +29,7 @@ import { UiLog } from "../core/uilog.ts";
 import type { ChannelMsg, ForkBody, JobMsg, WatchSeverity } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
-import { type ChatSlipKind, Humans, watchdogLine } from "../orchestrator/ports.ts";
+import { Humans } from "../orchestrator/ports.ts";
 import { Orchestrator } from "../orchestrator/service.ts";
 import {
   type Event,
@@ -42,7 +47,7 @@ import { abortable, type Handle, isAbort, Queue } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
-import { appCommands } from "./commands/apps.ts";
+import { appChatCommands, appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
 import { autoresearchCommands } from "./commands/autoresearch.ts";
 import { exportCommands } from "./commands/export.ts";
@@ -58,7 +63,7 @@ import { secretCommands } from "./commands/secrets.ts";
 import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { subagentCommands } from "./commands/subagent.ts";
-import { LIVE } from "./lines.ts";
+import { LIVE, SLIP } from "./lines.ts";
 import { Subagents } from "./subagents.ts";
 
 /** How long a job that ended stays in the list of jobs. */
@@ -87,7 +92,7 @@ export class Channels extends Humans {
     const live =
       LIVE.includes(msg.type) ||
       (msg.type === "trace" && msg.kind === "delta") ||
-      (msg.type === "ask" && msg.kind === "tool"); // a tool call waits only in this run
+      (msg.type === "ask" && !SLIP[msg.kind].kept); // a tool call waits only in this run
     if (this.log && keep && !live) msg.id = this.log.append(msg.channel, msg);
     for (const q of this.subs) q.put(msg);
   }
@@ -108,7 +113,7 @@ export class Channels extends Humans {
   }
 
   /** The watchdog's note on a running turn: a line of the chat, dated, so the bell can list a `blocker`. */
-  override watchdog(chat: string, severity: WatchSeverity, note: string): void {
+  watchdog(chat: string, severity: WatchSeverity, note: string): void {
     this.push({
       type: "notify",
       channel: chat,
@@ -199,17 +204,11 @@ export class Channels extends Humans {
   }
 
   /** A change or a tool call waits in `chat` (the editor's picker, a card, a slip in a chat app). */
-  override slip(
-    chat: string,
-    kind: ChatSlipKind,
-    key: string,
-    text: string,
-    data: Json | null,
-  ): void {
+  slip(chat: string, kind: ChatSlipKind, key: string, text: string, data: Json | null): void {
     // The log keeps one copy of a slip's content: the same slip put up again (a turn that left
     // the change as it was, a restart) reaches the live surfaces, which replace it by `key`, but
     // is not logged twice. ponytail: `lastAsk` scans the chat's log; index asks if logs get big.
-    const last = kind === "tool" ? null : (this.log?.lastSlip(chat, key) ?? null);
+    const last = SLIP[kind].kept ? (this.log?.lastSlip(chat, key) ?? null) : null;
     const again =
       last !== null &&
       last.text === text &&
@@ -221,10 +220,10 @@ export class Channels extends Humans {
   }
 
   /** The slip `key` of `chat` (a change or a tool call) is over; null: it went away unanswered. */
-  override settle(chat: string, key: string, approved: boolean | null): void {
+  settle(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
     this.push({
       type: "decision",
-      kind: key.startsWith("tool:") ? "tool" : "change",
+      kind,
       key,
       channel: chat,
       gate: null,
@@ -238,11 +237,11 @@ export class Channels extends Humans {
     this.push({ type: "notify", channel, text });
   }
 
-  override async aside(chat: string, text: string): Promise<void> {
+  async aside(chat: string, text: string): Promise<void> {
     this.push({ type: "notify", channel: chat, text, aside: true });
   }
 
-  trace(channel: string, role: string, event: TraceEvent, task?: string | null): void {
+  trace(channel: string, role: string, event: TraceEvent, task: string | null = null): void {
     this.push({
       type: "trace",
       channel,
@@ -264,7 +263,7 @@ export class Channels extends Humans {
   }
 
   /** The chat's developer read the message `id` it was told; live, so no log keeps it. */
-  override delivered(chat: string, id: string): void {
+  delivered(chat: string, id: string): void {
     this.push({ type: "delivered", channel: chat, client: id });
   }
 
@@ -300,6 +299,10 @@ export interface Project {
   /** The tasks of its agents (turns, runs, compactions): stopping the app aborts them (`Projects.stop`). */
   readonly background: Background;
   readonly lobby: Lobby;
+  /** What a human types while a chat's developer works: told to its run, taken back, given back on a Stop. */
+  readonly steering: Steering;
+  /** The tool calls waiting for a human, and what each chat approved for itself. */
+  readonly approvals: Approvals;
   readonly context: Context;
   readonly log: UiLog;
   /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
@@ -366,20 +369,29 @@ export type Steered = { told: true } | { told: false; turn: Handle<void> };
  * (it reads them at its next step, and the channels say `delivered` with `id` then), else a
  * turn of their own (`opts` as `Lobby.say` takes them), which sets a paused follow-up queue
  * going again. `shown`: what the log keeps when the model reads more than the human typed (a
- * word for one subagent, wrapped in what the developer needs to pass it on).
+ * word for one subagent, wrapped in what the developer needs to pass it on). `at`: when it was
+ * typed (default now). A told steer carries the `editorContext` too, which a turn reads with its words.
  */
 export function steer(
-  p: Pick<Project, "lobby" | "channels" | "queue">,
+  p: Pick<Project, "lobby" | "steering" | "channels" | "queue">,
   chat: string,
   text: string,
-  opts: SayOptions & { shown?: string } = {},
+  opts: SayOptions & { shown?: string; at?: number } = {},
 ): Steered {
-  const { id = randomUUID(), shown = text, ...say } = opts;
+  const { id = randomUUID(), shown = text, at, ...say } = opts;
   const images = opts.images ?? [];
-  const told = p.lobby.tell(chat, text, { id, images });
+  const read = opts.editorContext ? `${text}\n\n${opts.editorContext}` : text;
+  const told = p.steering.tell(chat, read, { id, images });
   // the owner's own turn keeps a point to fork from; a steer is read inside a turn that began before it
   const fork = !told && opts.seat === undefined;
-  p.channels.human(chat, shown, { told, images: images.length, client: id, seat: opts.seat, fork });
+  p.channels.human(chat, shown, {
+    told,
+    images: images.length,
+    client: id,
+    seat: opts.seat,
+    fork,
+    at,
+  });
   if (told) return { told };
   const turn = p.lobby.say(text, { ...say, chat, id });
   p.queue.resume(chat);
@@ -404,14 +416,11 @@ export async function fork(
   return forked;
 }
 
-/**
- * The slash commands of a built project: each area gets only what it touches. `remote`: a
- * company server's project, whose memory is on the server's disk, not a repo here.
- */
+/** The slash commands of a built project: each area gets only what it touches (`place`: what its repo's disk lends). */
 function commandsOf(
   p: Omit<Project, "commands">,
   shared: Shared,
-  remote: boolean,
+  place: Place,
   onFlowsOn: () => Promise<void>,
 ): Commands {
   const apps = [...shared.apps.keys()];
@@ -435,8 +444,8 @@ function commandsOf(
   const aside: Aside = (chat, question, signal) => watch(p.lobby.aside(chat, question), signal);
   return new Commands(
     [
-      authCommands(shared.auth, remote ? null : shared.secrets),
-      secretCommands(remote ? null : shared.secrets),
+      authCommands(shared.auth, place.secrets),
+      secretCommands(place.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),
       subagentCommands(p.subagents, watch),
@@ -444,18 +453,72 @@ function commandsOf(
       featureCommands(p, p.context, reset),
       forkCommands(p.log, (chat, row) => fork(p, chat, row), aside),
       inboxCommands(shared.inbox, apps),
-      gitCommands(remote ? null : shared.git, p.orch),
-      mcpCommands(remote ? null : shared.mcp, p.roster),
+      gitCommands(place.git, p.orch),
+      mcpCommands(place.mcp, p.roster),
       routineCommands(p.routines),
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
       autoresearchCommands(p.autoresearch),
-      memoryCommands(p.log, p.memory, remote ? null : p.repo, apps),
+      memoryCommands(p.log, p.memory, place.memoryRepo, apps),
       appCommands(shared.apps),
+      appChatCommands(),
     ],
     (chat, text) => p.channels.notify(chat, text),
     shared.apps,
   );
 }
+/**
+ * What a project takes from the disk it is on. A personal install's repo is here, so it has
+ * a trust file, a memory of the repo, shots, git hosting, MCP servers and the credentials; a
+ * company server's project is one user's, its repo on the user's machine, and has none of them.
+ */
+interface Place {
+  readonly remote: boolean;
+  /** where its state goes */
+  readonly dir: string;
+  /** what its `repo.txt` says: the folder, as this project's own humans name it */
+  readonly marker: string;
+  readonly user: string;
+  readonly workspace: string;
+  readonly trustFile: string | null;
+  readonly memoryRepo: string | null;
+  readonly shots: string | null;
+  readonly git: GitConfig | null;
+  readonly mcp: McpConfig | null;
+  readonly secrets: Secrets | null;
+}
+
+function placeOf(repo: string, owner: UserWorkspace | null, shared: Shared): Place {
+  if (owner !== null) {
+    return {
+      remote: true,
+      dir: owner.dir,
+      marker: owner.workspace,
+      user: owner.user,
+      workspace: owner.workspace,
+      trustFile: null,
+      memoryRepo: null,
+      shots: null,
+      git: null,
+      mcp: null,
+      secrets: null,
+    };
+  }
+  const dir = projectDir(repo);
+  return {
+    remote: false,
+    dir,
+    marker: resolveReal(repo),
+    user: "",
+    workspace: "",
+    trustFile: path.join(dir, "trust.json"),
+    memoryRepo: repo,
+    shots: path.join(dir, "shots"),
+    git: shared.git,
+    mcp: shared.mcp,
+    secrets: shared.secrets,
+  };
+}
+
 /**
  * The one SQLite file of a project. Four stores keep their own tables in it and none reads
  * another's: the orchestrator's feature events (`EventStore`: `events`), what humans saw
@@ -465,74 +528,113 @@ function commandsOf(
  */
 const STATE_DB = "events.db";
 
-/**
- * `owner` = a company server's project: where its state goes (default: `projectDir(repo)`)
- * and whose it is (see `Project`); null: a personal install's. `onFlowsOn`: called when
- * `/settings flows on` turns the gated flow on (the work the switch froze is picked up).
- */
-export function buildProject(
-  repo: string,
-  provider: Brain,
-  owner: UserWorkspace | null,
-  shared: Shared,
-  onFlowsOn: () => Promise<void>,
-): Project {
-  const remote = owner !== null;
-  const project = owner?.dir ?? projectDir(repo);
-  const db = path.join(project, STATE_DB);
-  mkdirSync(project, { recursive: true });
-  const marker = owner ? owner.workspace : resolveReal(repo);
-  writeFileSync(path.join(project, "repo.txt"), marker, "utf-8");
-  // A company server keeps no repo on its disk: nothing there to trust or not.
-  const trust = new Trust(remote ? null : path.join(project, "trust.json"), repo);
-  // What a repo says of itself shapes no agent of the project until its human trusts it,
-  // whoever builds the request: the lobby, a feature's run, a routine.
-  const brain = new Shaped(provider, (r) => (trust.on ? r : { ...r, trusted: false }));
-  const sessions = new JsonSessionStore(path.join(project, "sessions.json"));
+/** What every part of a project is built over: where its state is, the stores they share and the brain. */
+interface Base {
+  readonly repo: string;
+  readonly place: Place;
+  readonly db: string;
+  readonly trust: Trust;
+  readonly brain: Brain;
+  readonly sessions: JsonSessionStore;
+  readonly log: UiLog;
+  readonly rewinds: Rewinds;
+  readonly channels: Channels;
+  readonly background: Background;
+  readonly links: Links;
+  readonly memory: Memory;
+  readonly settings: Settings;
+  readonly roster: Roster;
+}
+
+/** The brain of a project: what a repo says of itself shapes no agent until its human trusts it, whoever builds the request (the lobby, a feature's run, a routine). Exported for its test only. */
+export function shapedBy(provider: Brain, trust: Trust): Brain {
+  return new Shaped(
+    provider,
+    (r) => (trust.on ? r : { ...r, trusted: false }),
+    (e) =>
+      e.reason === "untrusted"
+        ? new Unsupported(
+            "untrusted",
+            `${e.message}: /trust this folder first, or put the role on a Claude model`,
+          )
+        : e,
+  );
+}
+
+/** Makes the project's folder and opens the stores its parts share. */
+function openBase(repo: string, provider: Brain, place: Place): Base {
+  mkdirSync(place.dir, { recursive: true });
+  writeFileSync(path.join(place.dir, "repo.txt"), place.marker, "utf-8");
+  const db = path.join(place.dir, STATE_DB);
+  const trust = new Trust(place.trustFile, repo);
   const log = new UiLog(db);
-  const rewinds = new Rewinds(db);
-  const channels = new Channels(log);
-  const background = new Background();
-  const links = new Links(path.join(project, "links.json"));
-  const memory = new Memory(path.join(project, "memory.db"), remote ? null : repo, memoryDir(repo));
-  const settings = new Settings(path.join(home(), "settings.json"));
-  const roster = new Roster();
+  return {
+    repo,
+    place,
+    db,
+    trust,
+    brain: shapedBy(provider, trust),
+    sessions: new JsonSessionStore(path.join(place.dir, "sessions.json")),
+    log,
+    rewinds: new Rewinds(db),
+    channels: new Channels(log),
+    background: new Background(),
+    links: new Links(path.join(place.dir, "links.json")),
+    memory: new Memory(path.join(place.dir, "memory.db"), place.memoryRepo, memoryDir(repo)),
+    settings: new Settings(path.join(home(), "settings.json")),
+    roster: new Roster(),
+  };
+}
+
+function orchestratorOf(w: Base, shared: Shared): Orchestrator {
+  const { channels, links } = w;
   const orch = new Orchestrator(
-    new EventStore(db),
-    brain,
-    sessions,
+    new EventStore(w.db),
+    w.brain,
+    w.sessions,
     channels,
-    Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
+    Object.fromEntries(Object.values(Role).map((r) => [r, w.repo])),
     {
-      shots: remote ? null : path.join(project, "shots"),
+      shots: w.place.shots,
       onTrace: (fid, role, ev, task) => channels.trace(fid, role, ev, task),
       onState: (f, e) => channels.state(f, e, links.chat(f.id)),
-      remote,
-      settings,
-      roster,
-      background,
+      remote: w.place.remote,
+      settings: w.settings,
+      roster: w.roster,
+      background: w.background,
       links,
-      memory,
+      memory: w.memory,
       editorKit: shared.editorKit,
-      trust,
-      git: remote ? null : shared.git,
+      trust: w.trust,
+      git: w.place.git,
     },
   );
-  if (remote) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
-  const changes = new Changes(db, project, repo, channels);
-  const approvals = new Approvals(channels, path.join(project, "web.json"));
-  const lobby = new Lobby(orch, brain, sessions, channels, background, {
-    settings,
+  if (w.place.remote) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
+  return orch;
+}
+
+/** The chat side of a project: what its developers changed, the calls that wait, the lobby, its follow-up queue, its subagents and the contexts. */
+function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
+  const { channels, log, repo } = w;
+  const changes = new Changes(w.db, w.place.dir, repo, channels);
+  const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"));
+  const steering = new Steering(channels, approvals);
+  const fleet = new Fleet((chat) => log.load(chat).flatMap((m) => (m.type === "trace" ? [m] : [])));
+  const lobby = new Lobby(orch, w.brain, w.sessions, channels, w.background, {
+    settings: w.settings,
     changes,
     approvals,
-    rewinds,
-    trust,
-    roster,
-    memory,
+    rewinds: w.rewinds,
+    conductor: orch.conductor,
+    steering,
+    watchdog: new Watchdog(w.brain, w.sessions, w.background, w.settings),
+    trust: w.trust,
+    roster: w.roster,
+    memory: w.memory,
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
     onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
-    tasks: (chat) => log.load(chat).flatMap((m) => (m.type === "trace" ? [m] : [])),
+    fleet,
     onTurn: (chat, running, ended) => {
       channels.turn(chat, running, ended);
       if (ended !== undefined) queue.ended(chat, ended); // after the `turn` message: the card it sends is a new turn
@@ -540,7 +642,7 @@ export function buildProject(
     said: (chat) => log.said(chat),
     recent: (chat) => log.recent(chat),
   });
-  const queue = new FollowUpQueue(path.join(project, "queue.json"), {
+  const queue = new FollowUpQueue(path.join(w.place.dir, "queue.json"), {
     busy: (chat) => lobby.running(chat),
     send: (chat, item) => {
       channels.human(chat, item.text, {
@@ -560,54 +662,85 @@ export function buildProject(
     },
     changed: (chat) => channels.push({ type: "queue", channel: chat, ...queue.view(chat) }),
   });
-  const context = new Context(sessions, log, brain, channels, background, repo, approvals, rewinds);
-  const routines = remote
-    ? null
-    : new Routines(path.join(project, "routines.json"), repo, brain, orch, {
-        memory,
-        links,
-        notify: (text) => channels.alert(ROUTINES_CHAT, text),
-        secrets: shared.secrets,
-        scope: path.basename(project),
-      });
-  const retro = new Retro(orch, brain, repo, changes);
-  const subagents = new Subagents(lobby, orch, (chat, text, { shown, kit }) =>
-    steer({ lobby, channels, queue }, chat, text, { kit, shown }),
+  const context = new Context(
+    w.sessions,
+    log,
+    w.brain,
+    channels,
+    w.background,
+    repo,
+    approvals,
+    w.rewinds,
   );
-  const autoresearch = remote
-    ? null
-    : new AutoResearch({
-        repo,
-        brain,
-        sessions,
-        settings,
-        approvals,
-        trust,
-        background,
-        notify: (chat, text) => channels.notify(chat, text),
-        trace: (chat, role, ev) => channels.trace(chat, role, ev),
-      });
+  const subagents = new Subagents(fleet, steering, orch, (chat, text, { shown, kit }) =>
+    steer({ lobby, steering, channels, queue }, chat, text, { kit, shown }),
+  );
+  return { changes, approvals, steering, lobby, queue, context, subagents };
+}
+
+/** What only a personal install has, its repo being on its disk: the scheduled runs and the optimise loop. */
+function ownerOnly(w: Base, orch: Orchestrator, approvals: Approvals, shared: Shared) {
+  const { channels } = w;
+  return {
+    routines: new Routines(path.join(w.place.dir, "routines.json"), w.repo, w.brain, orch, {
+      memory: w.memory,
+      links: w.links,
+      notify: (text) => channels.alert(ROUTINES_CHAT, text),
+      secrets: shared.secrets,
+      scope: path.basename(w.place.dir),
+    }),
+    autoresearch: new AutoResearch({
+      repo: w.repo,
+      brain: w.brain,
+      sessions: w.sessions,
+      settings: w.settings,
+      approvals,
+      trust: w.trust,
+      background: w.background,
+      notify: (chat, text) => channels.notify(chat, text),
+      trace: (chat, role, ev) => channels.trace(chat, role, ev),
+    }),
+  };
+}
+
+/**
+ * `owner` = a company server's project: where its state goes (default: `projectDir(repo)`)
+ * and whose it is (see `Project`); null: a personal install's. `onFlowsOn`: called when
+ * `/settings flows on` turns the gated flow on (the work the switch froze is picked up).
+ */
+export function buildProject(
+  repo: string,
+  provider: Brain,
+  owner: UserWorkspace | null,
+  shared: Shared,
+  onFlowsOn: () => Promise<void>,
+): Project {
+  const place = placeOf(repo, owner, shared);
+  const base = openBase(repo, provider, place);
+  const orch = orchestratorOf(base, shared);
+  const talk = chatSide(base, orch, shared);
+  const retro = new Retro(orch, base.brain, repo, talk.changes);
+  const { routines, autoresearch } = place.remote
+    ? { routines: null, autoresearch: null }
+    : ownerOnly(base, orch, talk.approvals, shared);
+  const { background, log, channels, memory, settings, roster, links, trust } = base;
   const built = {
     repo,
     orch,
+    ...talk,
     background,
-    lobby,
-    context,
     log,
     channels,
-    user: owner?.user ?? "",
-    workspace: owner?.workspace ?? "",
-    retro,
-    changes,
-    routines,
-    queue,
     memory,
     settings,
     roster,
     links,
     trust,
-    subagents,
+    user: place.user,
+    workspace: place.workspace,
+    retro,
+    routines,
     autoresearch,
   };
-  return { ...built, commands: commandsOf(built, shared, remote, onFlowsOn) };
+  return { ...built, commands: commandsOf(built, shared, place, onFlowsOn) };
 }

@@ -10,7 +10,6 @@ import {
   editStat,
   entries,
   fmtDur,
-  fmtTok,
   globPaths,
   grepTree,
   meterBar,
@@ -339,7 +338,7 @@ test("test_treeRows_leads_and_cut", () => {
   assert.deepEqual(globPaths("No files found"), []);
 });
 
-test("test_fmtDur_and_fmtTok", () => {
+test("test_fmtDur", () => {
   assert.equal(fmtDur(184), "184ms");
   assert.equal(fmtDur(1200), "1.2s");
   assert.equal(fmtDur(30_000), "30.0s");
@@ -349,9 +348,6 @@ test("test_fmtDur_and_fmtTok", () => {
   assert.equal(fmtDur(62_000), "1m02s");
   assert.equal(fmtDur(3_600_000), "60m00s");
   assert.equal(fmtDur(-5), "0ms");
-  assert.equal(fmtTok(950), "950");
-  assert.equal(fmtTok(32_100), "32.1K");
-  assert.equal(fmtTok(1_240_000), "1.2M");
 });
 
 test("test_pathParts_target_and_params", () => {

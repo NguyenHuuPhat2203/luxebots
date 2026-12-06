@@ -7,6 +7,7 @@ import { Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { changeKey } from "../src/chat/changes.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -17,7 +18,6 @@ import {
 import { FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { type ChatHold, Conductor, chatHolder, taskHolder } from "../src/orchestrator/conductor.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { AgentRunner } from "../src/orchestrator/runner.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Feature, Gate, newEvent, newLimits } from "../src/orchestrator/state.ts";
@@ -255,7 +255,7 @@ test("test_a_coders_change_holds_its_files_until_it_is_approved_and_again_after_
     result("s-plan", PLAN),
     result("s-se", CHANGE),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const store = new EventStore();
   const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, everyRole(repo), {
     ...lobbyDeps(),
@@ -296,7 +296,7 @@ test("test_a_coders_task_waits_for_a_file_a_chat_holds_and_runs_once_the_chat_ch
     result("s-plan", PLAN),
     result("s-se", CHANGE),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -338,7 +338,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_until_a_human_d
         "x.ts is held by change #1 of chat web:1 until that change is approved or rejected",
       ),
   );
-  const approve = { approved: true, reason: "", scope: "once" as const, kit: null };
+  const approve = { approved: true, reason: "", scope: "once" as const };
   assert.equal(env.lobby.answerSlip(CHAT, changeKey(1), approve), "change #1 approved");
   env.brain.script = { "x.ts": "from web:2\n" };
   await env.lobby.say("again", { chat: "web:2" }).promise;

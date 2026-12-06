@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
-import { title, waitingGate } from "../../orchestrator/state.ts";
+import { taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
 import { isFile } from "../../std/compat.ts";
 import { type Req, type Route, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
@@ -18,13 +18,7 @@ function summary(p: Project, fid: string): FeatureSummary {
       id: t.id,
       role: String(t.role),
       depends_on: [...t.depends_on],
-      status: f.done_tasks.has(t.id)
-        ? "done"
-        : f.changes.has(t.id)
-          ? "gate"
-          : f.dispatched.has(t.id)
-            ? "running"
-            : "pending",
+      status: taskStatus(f, t.id),
     }),
   );
   const sessions: Record<string, string> = {};

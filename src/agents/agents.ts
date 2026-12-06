@@ -5,16 +5,14 @@
  * coder wraps it to put the files it wrote into its output. Kinds declare tool set, output
  * schema, and `parse`; the role picks the persona prompt from `personas/<role>/` (SOUL.md +
  * BEHAVIOR.md; copy a folder to ~/.luxebots/agents/ to customise). Kinds: BA, Coder (ai/se/ui),
- * Review (qa, and devops for security), Lead (plans inside a feature), Developer (the lobby's
- * one writer: the IT department), Department (a custom persona the router sends a chat's
- * message to), Router (front desk: picks the department), Desk (only the tools it is handed:
- * the inbox's agent), Watchdog (reads a stretch of the developer's turn and says whether to speak).
+ * Review (qa, and devops for security), Lead (plans inside a feature). The lobby's kinds
+ * (Developer, Department, Router, Desk, Watchdog, Aside) are in `lobby_agents.ts`.
  *
  * Three words, three things: a department is where the router sends a lobby message (IT, the
  * inbox's desk, a custom one); a consultant is a subagent the tech-lead may spawn while it
- * plans (`CONSULTANTS`, `Roster.consultants`); the crew are the developer's subagents (`CREW`).
+ * plans (`CONSULTANTS`, `Roster.consultants`); the crew are the developer's subagents (`CREW` of `lobby_agents.ts`).
  */
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
@@ -35,22 +33,15 @@ import type {
   Usage,
 } from "../core/domain.ts";
 import {
-  ALIASES,
   asBugKind,
-  asEffort,
   asRole,
   asVerify,
   BugKind,
   CODER_ROLES,
-  DEFAULT_EFFORT,
-  EFFORTS,
-  type Effort,
   FILE_WRITERS,
   mayWrite,
-  modelOf,
   newBrainRequest,
   newChangeset,
-  newHarnessTool,
   newSandboxPolicy,
   newSubagent,
   planFromDict,
@@ -59,7 +50,6 @@ import {
   type Ttl,
   Verify,
 } from "../core/domain.ts";
-import type { WatchSeverity } from "../core/wire.ts";
 import { abortable, sleep } from "../std/aio.ts";
 import {
   byCodePoint,
@@ -67,7 +57,6 @@ import {
   KeyError,
   pyG,
   pyInt,
-  pyStr,
   readText,
   relativeTo,
   resolveReal,
@@ -75,7 +64,7 @@ import {
 } from "../std/compat.ts";
 
 export const READ_TOOLS: readonly string[] = ["Read", "Glob", "Grep"];
-const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
+export const WRITE_TOOLS: readonly string[] = [...READ_TOOLS, "Edit", "Write"];
 /** Claude Code's web tools: a search (run by the model's provider) and reading one page. */
 export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
 
@@ -102,13 +91,14 @@ export function loadPersona(folder: string): string {
   return names.map((n) => readText(path.join(folder, n)).trim()).join("\n\n");
 }
 
-export function promptFor(role: Role): string {
-  return loadPersona(path.join(PERSONAS, role));
+/** The persona of the built-in folder `name` (a role's, or `review`, `inbox-desk`...). */
+export function promptFor(name: string): string {
+  return loadPersona(path.join(PERSONAS, name));
 }
 
 /** The system prompt of a one-shot call with a persona of the built-in folder: it, then `COMMON`. */
 export function personaPrompt(name: string): string {
-  return `${loadPersona(path.join(PERSONAS, name))}\n\n${COMMON}`;
+  return `${promptFor(name)}\n\n${COMMON}`;
 }
 
 export class AgentError extends Error {
@@ -170,22 +160,8 @@ export interface AgentOptions {
   web?: BrainRequest["web"];
   /** how long its conversation stays cached (`BrainRequest`) */
   cacheTtl?: Ttl | null;
-  /** what the human types meanwhile */
-  steers?: BrainRequest["steers"];
-  /** see `BrainRequest.on_delivered` */
-  onDelivered?: BrainRequest["on_delivered"];
-  /** see `BrainRequest.on_control` */
-  onControl?: BrainRequest["on_control"];
-  /** see `BrainRequest.before_write` */
-  beforeWrite?: BrainRequest["before_write"];
-  /** see `BrainRequest.watch_shell` */
-  watchShell?: BrainRequest["watch_shell"];
-  /** see `BrainRequest.before_stop` */
-  beforeStop?: BrainRequest["before_stop"];
-  /** see `BrainRequest.approval` */
-  approval?: BrainRequest["approval"];
-  /** see `BrainRequest.can_use_tool` */
-  canUseTool?: BrainRequest["can_use_tool"];
+  /** what the caller hears and decides while the run goes on (see `RunHooks`) */
+  hooks?: RunHooks;
   /**
    * Continue this conversation as a copy while the agent has no session of its own (`BrainRequest.fork`):
    * a forked chat's first run, a side question. A stateless agent has no session of its own.
@@ -197,7 +173,28 @@ export interface AgentOptions {
   idleS?: number;
   /** seconds a run may take in all */
   runS?: number;
+  /** the clock `idleS` and `runS` are read against, in seconds (default: the real one) */
+  now?: () => number;
 }
+
+/**
+ * What a caller lends an agent to hear and steer its run, each a `BrainRequest` callback handed
+ * to the request as given: `steers` (what the human types meanwhile), `on_delivered`, `on_control`,
+ * `before_write`, `watch_shell`, `before_stop`, `approval` and `can_use_tool` (see `BrainRequest`).
+ */
+export type RunHooks = Partial<
+  Pick<
+    BrainRequest,
+    | "steers"
+    | "on_delivered"
+    | "on_control"
+    | "before_write"
+    | "watch_shell"
+    | "before_stop"
+    | "approval"
+    | "can_use_tool"
+  >
+>;
 
 /**
  * What a kind decides for itself, which its callers do not: built-in tools, the crew due after
@@ -250,6 +247,90 @@ export function sessionName(base: string, seat?: string | null): string {
   return seat ? `${base}.${seat}` : base;
 }
 
+/**
+ * The watch on one run: no sign of work for `idleS` (no text, no tool call, no result), or `runS`
+ * in all, and `why` says it is over. The clock waits while `before_stop` runs (checks print
+ * nothing to it) and while a call waits for a human to approve it (`held`): that may take hours,
+ * and `runS` still caps it. Seconds.
+ */
+class IdleClock {
+  private readonly idleS: number;
+  private readonly runS: number;
+  private readonly now: () => number;
+  private readonly start: number;
+  private last: number;
+  private busy = false;
+  private waiting = 0; // calls waiting for a human (`can_use_tool`, a page `web` asks about)
+
+  constructor(idleS: number, runS: number, now: () => number) {
+    this.idleS = idleS;
+    this.runS = runS;
+    this.now = now;
+    this.start = now();
+    this.last = this.start;
+  }
+
+  /** `trace`, which also marks a sign of work. */
+  watching(trace: Trace | undefined): Trace {
+    return (ev) => {
+      this.last = this.now();
+      if (trace) trace(ev);
+    };
+  }
+
+  /** `request` with the callbacks that make the run wait on someone wrapped, so the clock knows. */
+  lend(request: BrainRequest): BrainRequest {
+    let out = request;
+    const stop = request.before_stop;
+    if (stop !== null) {
+      const checking = async (edited: boolean): Promise<string | null> => {
+        this.busy = true;
+        try {
+          return await stop(edited);
+        } finally {
+          this.busy = false;
+          this.last = this.now();
+        }
+      };
+      out = { ...out, before_stop: checking };
+    }
+    if (request.can_use_tool !== null)
+      out = { ...out, can_use_tool: this.held(request.can_use_tool) };
+    const web = request.web;
+    if (web !== null) out = { ...out, web: { ...web, before: this.held(web.before) } };
+    return out;
+  }
+
+  /** Why the run should stop now, or null. */
+  why(): string | null {
+    const t = this.now();
+    if (t - this.start > this.runS) return `still running after ${span(this.runS)}`;
+    if (!this.busy && this.waiting === 0 && t - this.last > this.idleS) {
+      return `no sign of work for ${span(this.idleS)}`;
+    }
+    return null;
+  }
+
+  /** `f`, during which the run is not idle. */
+  private held<A extends unknown[], R>(f: (...args: A) => Promise<R>) {
+    return async (...args: A): Promise<R> => {
+      this.waiting += 1;
+      try {
+        return await f(...args);
+      } finally {
+        this.waiting -= 1;
+        this.last = this.now();
+      }
+    };
+  }
+}
+
+/** One run's view of its trace and its result (`Agent.tracked`). */
+interface Tracked<T> {
+  readonly trace: Trace | undefined;
+  readonly finish: (result: BrainResult) => Done<T>;
+}
+
 export abstract class Agent<T> {
   /** built-in tools, the editor's stand-ins swapped in when it lent a kit */
   readonly tools: readonly string[];
@@ -275,14 +356,7 @@ export abstract class Agent<T> {
   private readonly confined: boolean;
   private readonly web: BrainRequest["web"];
   private readonly cacheTtl: Ttl | null;
-  private readonly steers: BrainRequest["steers"];
-  private readonly onDelivered: BrainRequest["on_delivered"];
-  private readonly onControl: BrainRequest["on_control"];
-  private readonly beforeWrite: BrainRequest["before_write"];
-  private readonly watchShell: BrainRequest["watch_shell"];
-  private readonly beforeStop: BrainRequest["before_stop"];
-  private readonly approval: BrainRequest["approval"];
-  private readonly canUseTool: BrainRequest["can_use_tool"];
+  private readonly hooks: RunHooks;
   private readonly copy: Copy | null;
   private readonly onSession: AgentOptions["onSession"];
   /** who asks is a guest: a stranger, who gets none of the owner's MCP servers */
@@ -294,6 +368,7 @@ export abstract class Agent<T> {
    */
   private readonly idleS: number;
   private readonly runS: number;
+  private readonly now: () => number;
 
   /** the flow role it plays; null: none (a department, the inbox's desk) */
   readonly role: Role | null;
@@ -340,19 +415,13 @@ export abstract class Agent<T> {
     this.web = opts.web ?? null;
     this.afterEdits = opts.afterEdits ?? [];
     this.cacheTtl = opts.cacheTtl ?? null;
-    this.steers = opts.steers ?? null;
-    this.onDelivered = opts.onDelivered ?? null;
-    this.onControl = opts.onControl ?? null;
-    this.beforeWrite = opts.beforeWrite ?? null;
-    this.watchShell = opts.watchShell ?? null;
-    this.beforeStop = opts.beforeStop ?? null;
-    this.approval = opts.approval ?? "yolo";
-    this.canUseTool = opts.canUseTool ?? null;
+    this.hooks = opts.hooks ?? {};
     this.copy = opts.copy ?? null;
     this.onSession = opts.onSession ?? null;
     this.guest = opts.seat === "guest";
     this.idleS = opts.idleS ?? 20 * 60;
     this.runS = opts.runS ?? 3 * 60 * 60;
+    this.now = opts.now ?? (() => performance.now() / 1000);
   }
 
   /**
@@ -361,8 +430,18 @@ export abstract class Agent<T> {
    * this rejects with an abort error).
    */
   async run(task: AgentTask, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
-    const result = await this.runOnce(task, trace, signal);
-    return { output: this.parse(result), cost: result.cost_usd, usage: result.usage };
+    const tracked = this.tracked(task, trace);
+    return tracked.finish(await this.runOnce(task, tracked.trace, signal));
+  }
+
+  /** What a run does with its trace lines and its result: a kind may watch the lines to say more than the model reports. */
+  protected tracked(_task: AgentTask, trace?: Trace): Tracked<T> {
+    return { trace, finish: (result) => this.done(result) };
+  }
+
+  /** `result` as a `Done`: `output` is what `parse` makes of it unless the kind has more to say. */
+  protected done(result: BrainResult, output: T = this.parse(result)): Done<T> {
+    return { output, cost: result.cost_usd, usage: result.usage };
   }
 
   protected async runOnce(
@@ -393,16 +472,9 @@ export abstract class Agent<T> {
       claude_code: this.claudeCode,
       trusted: !this.stranger,
       cache_ttl: this.cacheTtl,
-      steers: this.steers,
-      on_delivered: this.onDelivered,
-      on_control: this.onControl,
-      before_write: this.beforeWrite,
       read_root: this.confined ? task.cwd : null,
       web: this.web,
-      watch_shell: this.watchShell,
-      before_stop: this.beforeStop,
-      approval: this.approval,
-      can_use_tool: this.canUseTool,
+      ...this.hooks,
       mcp:
         this.claudeCode && !this.guest
           ? {
@@ -430,46 +502,9 @@ export abstract class Agent<T> {
     trace: Trace | undefined,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    const now = () => performance.now() / 1000;
-    const start = now();
-    let last = start;
-    let busy = false;
-    let waiting = 0; // calls waiting for a human (`can_use_tool`, a page `web` asks about)
-
-    const seen = (ev: TraceEvent): void => {
-      last = now();
-      if (trace) trace(ev);
-    };
-
-    const stop = request.before_stop;
-    if (stop !== null) {
-      const checking = async (edited: boolean): Promise<string | null> => {
-        busy = true;
-        try {
-          return await stop(edited);
-        } finally {
-          busy = false;
-          last = now();
-        }
-      };
-      request = { ...request, before_stop: checking };
-    }
-    /** `f`, during which the run is not idle: a human may take hours (`runS` still caps it). */
-    const held =
-      <A extends unknown[], R>(f: (...args: A) => Promise<R>) =>
-      async (...args: A): Promise<R> => {
-        waiting += 1;
-        try {
-          return await f(...args);
-        } finally {
-          waiting -= 1;
-          last = now();
-        }
-      };
-    const ask = request.can_use_tool;
-    if (ask !== null) request = { ...request, can_use_tool: held(ask) };
-    const web = request.web;
-    if (web !== null) request = { ...request, web: { ...web, before: held(web.before) } };
+    const clock = new IdleClock(this.idleS, this.runS, this.now);
+    request = clock.lend(request);
+    const seen = clock.watching(trace);
     const controller = new AbortController();
     const sig = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     let finished = false as boolean;
@@ -495,14 +530,9 @@ export abstract class Agent<T> {
         } finally {
           tick.abort();
         }
-        const t = now();
         if (finished) break;
-        let why: string;
-        if (t - start > this.runS) why = `still running after ${span(this.runS)}`;
-        else if (!busy && waiting === 0 && t - last > this.idleS) {
-          why = `no sign of work for ${span(this.idleS)}`;
-        } else continue;
-        throw this.failure(`${why}: stopped`);
+        const why = clock.why();
+        if (why !== null) throw this.failure(`${why}: stopped`);
       }
       return await run;
     } finally {
@@ -522,7 +552,7 @@ export abstract class Agent<T> {
   abstract parse(result: BrainResult): T;
 }
 
-function schema(properties: Record<string, unknown>): Record<string, unknown> {
+export function schema(properties: Record<string, unknown>): Record<string, unknown> {
   return {
     type: "object",
     properties,
@@ -660,33 +690,29 @@ export class CoderAgent extends Agent<Changeset> {
    * The files are the writes the agent was seen making (failed calls dropped),
    * never what it reports.
    */
-  override async run(
-    task: AgentTask,
-    trace?: Trace,
-    signal?: AbortSignal,
-  ): Promise<Done<Changeset>> {
+  protected override tracked(task: AgentTask, trace?: Trace): Tracked<Changeset> {
     const writes = new Map<string, string[]>();
     const failed = new Set<string>();
-
-    const tap = (ev: TraceEvent): void => {
-      if (ev.kind === "tool_use" && ev.call && ev.input !== null) {
-        writes.set(ev.call, written(ev.tool ?? "", ev.input));
-      } else if (ev.kind === "tool_result" && ev.call && ev.input?.is_error) {
-        failed.add(ev.call);
-      }
-      if (trace) trace(ev);
+    return {
+      trace: (ev: TraceEvent): void => {
+        if (ev.kind === "tool_use" && ev.call && ev.input !== null) {
+          writes.set(ev.call, written(ev.tool ?? "", ev.input));
+        } else if (ev.kind === "tool_result" && ev.call && ev.input?.is_error) {
+          failed.add(ev.call);
+        }
+        if (trace) trace(ev);
+      },
+      finish: (result) => {
+        const files = [...writes]
+          .filter(([c]) => !failed.has(c))
+          .flatMap(([, ps]) =>
+            ps.map(
+              (p) => relativeTo(resolveReal(task.cwd), resolveReal(path.resolve(task.cwd, p))) ?? p,
+            ),
+          );
+        return this.done(result, { ...this.parse(result), files: [...new Set(files)] });
+      },
     };
-
-    const result = await this.runOnce(task, tap, signal);
-    const files = [...writes]
-      .filter(([c]) => !failed.has(c))
-      .flatMap(([, ps]) =>
-        ps.map(
-          (p) => relativeTo(resolveReal(task.cwd), resolveReal(path.resolve(task.cwd, p))) ?? p,
-        ),
-      );
-    const output = { ...this.parse(result), files: [...new Set(files)] };
-    return { output, cost: result.cost_usd, usage: result.usage };
   }
 
   parse(result: BrainResult): Changeset {
@@ -840,357 +866,34 @@ export class TechLeadAgent extends Agent<Plan> {
 /** What the agent of a flow role returns: a spec, a change, a review, or a plan. */
 export type FlowOutput = Spec | Changeset | Report | Plan;
 
-type AgentCtor = new (
+type Make = (
   brain: Brain,
   sessions: SessionStore,
   role: Role,
-  opts?: AgentOptions,
+  opts: AgentOptions,
 ) => Agent<FlowOutput>;
 
-/** Role → behaviour kind (the tech-lead, the feature's planner, is built apart: it takes no role). */
-const KIND: Partial<Record<Role, AgentCtor>> = {
-  [Role.BUSINESS_ANALYST]: BusinessAnalystAgent,
-  [Role.AI_ENGINEER]: CoderAgent,
-  [Role.SOFTWARE_ENGINEER]: CoderAgent,
-  [Role.UI_ENGINEER]: CoderAgent,
-  [Role.QUALITY_ASSURANCE]: ReviewAgent,
-  [Role.DEVOPS_ENGINEER]: ReviewAgent,
+/** A role that has an agent of the flow: every one but the router, which a lobby builds apart. */
+type FlowRole = Exclude<Role, typeof Role.ROUTER>;
+
+const analyst: Make = (brain, sessions, role, opts) =>
+  new BusinessAnalystAgent(brain, sessions, role, opts);
+const coder: Make = (brain, sessions, role, opts) => new CoderAgent(brain, sessions, role, opts);
+const reviewer: Make = (brain, sessions, role, opts) =>
+  new ReviewAgent(brain, sessions, role, opts);
+// the feature's planner takes no role
+const planner: Make = (brain, sessions, _role, opts) => new TechLeadAgent(brain, sessions, opts);
+
+/** Role → behaviour kind; a new role does not compile until it is given one. */
+const KIND: Record<FlowRole, Make> = {
+  [Role.BUSINESS_ANALYST]: analyst,
+  [Role.AI_ENGINEER]: coder,
+  [Role.SOFTWARE_ENGINEER]: coder,
+  [Role.UI_ENGINEER]: coder,
+  [Role.QUALITY_ASSURANCE]: reviewer,
+  [Role.DEVOPS_ENGINEER]: reviewer,
+  [Role.TECH_LEAD]: planner,
 };
-
-/**
- * The developer's crew: they contribute judgment, the developer alone writes source (Devin's
- * coder/reviewer loop). The SDK starts each subagent on a clean context.
- */
-export const CREW: readonly Subagent[] = [
-  newSubagent({
-    name: "review",
-    description:
-      "Reviewer with a clean context. Use proactively after every change, together with" +
-      " test: give it the changed files and what the change must do. Reads only; returns" +
-      " the bugs the change introduced.",
-    prompt: loadPersona(path.join(PERSONAS, "review")),
-  }),
-  newSubagent({
-    name: "test",
-    description:
-      "Test writer. Use proactively after every change, together with review: give it the" +
-      " changed files and the behaviour to cover. Edits test files only.",
-    prompt: loadPersona(path.join(PERSONAS, "test")),
-    tools: WRITE_TOOLS,
-  }),
-];
-
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-/** `str(args.get(key, ""))` for what a model sends. */
-const argStr = (args: Record<string, unknown>, key: string): string =>
-  args[key] === undefined ? "" : pyStr(args[key]);
-
-/**
- * `save_skill`: writes `<repo>/.claude/skills/<name>/SKILL.md`. Claude Code asks before
- * any write under `.claude/` and a run has nobody to ask, so its own file tools are
- * refused there; this is the one write into that folder an agent can make. It is a write like
- * a file tool's (`writes`: the chat's change holds the file, and a Reject takes it back) of
- * something every later session reads (`keeps`). `saved(name, description)` is told after each
- * save, so the memory can keep a fact about it.
- */
-export function skillWriter(
-  repo: string,
-  saved?: ((name: string, about: string) => void) | null,
-): HarnessTool {
-  /** The file a call would write; null when its name is not one. */
-  const fileOf = (args: Record<string, unknown>): string | null => {
-    const name = argStr(args, "name");
-    return SKILL_NAME.test(name) ? path.join(repo, ".claude", "skills", name, "SKILL.md") : null;
-  };
-
-  async function save(args: Record<string, unknown>): Promise<string> {
-    const name = argStr(args, "name");
-    const about = argStr(args, "description").split(/\s+/).filter(Boolean).join(" ");
-    const body = argStr(args, "body").trim();
-    const file = fileOf(args);
-    if (file === null || !about || !body) {
-      return "error: name is lowercase-kebab-case; description and body are not empty";
-    }
-    mkdirSync(path.dirname(file), { recursive: true });
-    const head = `---\nname: ${name}\ndescription: ${JSON.stringify(about)}\n---`;
-    writeFileSync(file, `${head}\n\n${body}\n`, "utf-8");
-    if (saved) saved(name, about);
-    return `saved .claude/skills/${name}/SKILL.md`;
-  }
-
-  return newHarnessTool({
-    name: "save_skill",
-    description:
-      "Save a skill of this repo (.claude/skills/<name>/SKILL.md), replacing it if it" +
-      " exists. Call it only after the human confirmed the draft you showed them.",
-    schema: schema({
-      name: { type: "string", description: "lowercase-kebab-case folder name" },
-      description: { type: "string", description: "one sentence: when to use it" },
-      body: { type: "string", description: "the procedure, markdown, no frontmatter" },
-    }),
-    handler: save,
-    writes: fileOf,
-    keeps: true,
-  });
-}
-
-/** An agent whose answer is its text: the developer, a department, the inbox's desk. */
-abstract class TextAgent extends Agent<string> {
-  parse(result: BrainResult): string {
-    return result.text;
-  }
-}
-
-/** The developer's options beyond `AgentOptions`. */
-interface DeveloperOptions extends AgentOptions {
-  /** the repo it may save skills to (`skillWriter`) */
-  skillsIn?: string | null;
-  /** told after each skill is saved */
-  saved?: ((name: string, about: string) => void) | null;
-}
-
-/**
- * The one writer behind the lobby (Cursor / Claude Code / Devin shape): answers or edits
- * the repo itself, review and test as its subagents. Free text out, no feature. It is the
- * team's software engineer in a chat: that role's `/settings` entry, trace label and session
- * are its own, with the `developer` persona.
- */
-export class DeveloperAgent extends TextAgent {
-  constructor(brain: Brain, sessions: SessionStore, opts: DeveloperOptions = {}) {
-    const { skillsIn, saved, ...wiring } = opts;
-    super(brain, sessions, Role.SOFTWARE_ENGINEER, {
-      ...wiring,
-      name: "developer",
-      prompt: loadPersona(path.join(PERSONAS, "developer")),
-      maxCalls: opts.maxCalls ?? 60,
-      // the web through Claude Code's own tools, never the shell; the flow's coders have neither
-      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent", "SendMessage"],
-      subagents: opts.subagents ?? CREW,
-      // each of its subagents, once it changed a file (Stop hook)
-      afterEdits: (opts.subagents ?? CREW).map((s) => s.name),
-      functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
-    });
-  }
-}
-
-/**
- * Answers a side question about a chat (`/btw`): it reads the repo and writes, runs and keeps
- * nothing. It is stateless: given a `copy` of the developer's session it asks a copy of it, and the
- * conversation it leaves is thrown away, so the developer never sees the question or the answer.
- */
-export class AsideAgent extends TextAgent {
-  protected override readonly stateless = true;
-
-  constructor(brain: Brain, sessions: SessionStore, opts: AgentOptions = {}) {
-    super(brain, sessions, null, {
-      ...opts,
-      name: "aside",
-      prompt: loadPersona(path.join(PERSONAS, "aside")),
-      tools: READ_TOOLS,
-      subagents: [],
-      functions: [],
-    });
-  }
-}
-
-/**
- * Answers in a chat with only the tools it is handed: no file, no shell, no repo
- * settings, so what it reads can do no harm through it. The inbox's agent: its reading is
- * mail, text from outside the team.
- */
-export class DeskAgent extends TextAgent {
-  protected override readonly claudeCode = false;
-
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    opts: AgentOptions & { name: string; prompt: string },
-  ) {
-    super(brain, sessions, null, {
-      ...opts,
-      session: `department:${opts.name}`,
-      maxCalls: 20,
-      maxBudgetUsd: 1.0,
-      tools: [],
-    });
-  }
-}
-
-/**
- * A custom department (a roster folder: persona and nothing else): free text out, the read
- * tools and the Agent tool, in its own session per chat. It has no team of its own.
- */
-export class DepartmentAgent extends TextAgent {
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    opts: AgentOptions & { name: string; prompt: string },
-  ) {
-    super(brain, sessions, null, {
-      ...opts,
-      session: `department:${opts.name}`,
-      tools: [...READ_TOOLS, "Agent"],
-      maxCalls: opts.maxCalls ?? 40,
-      maxBudgetUsd: opts.maxBudgetUsd ?? 2.0,
-      subagents: [],
-    });
-  }
-}
-
-/**
- * The router's verdict on one message: which department, how much model/effort, and
- * whether it starts the gated flow (`flow="start"`) or answers a waiting gate
- * (`flow="decide"`: `feature_id`, `approved`, `reason` = what the human wants changed).
- */
-export interface Route {
-  readonly department: string;
-  readonly model: string;
-  readonly effort: Effort;
-  readonly flow: string;
-  readonly feature_id: string;
-  readonly approved: boolean;
-  readonly reason: string;
-}
-
-export function newRoute(
-  init: Pick<Route, "department" | "model" | "effort"> & Partial<Route>,
-): Route {
-  return { flow: "none", feature_id: "", approved: false, reason: "", ...init };
-}
-
-/** What the router's schema below makes the model send. */
-interface RouteOut {
-  department: string;
-  model: string;
-  effort: string;
-  flow: string;
-  feature_id: string;
-  approved: boolean;
-  reason: string;
-}
-
-/**
- * Input router, not a team member: a cheap stateless classification call that picks
- * the department and how much model/effort the message deserves, and spots a big
- * feature or an answer to a gate. Says nothing itself.
- */
-export class RouterAgent extends Agent<Route> {
-  // a classifier: no Claude Code prompt, no repo settings
-  protected override readonly rules: string; // set from the live lists in the constructor
-  protected override readonly claudeCode = false;
-  protected override readonly stateless = true;
-  protected override readonly outputSchema = schema({
-    department: { type: "string" },
-    model: { type: "string", enum: Object.keys(ALIASES).sort() },
-    effort: { type: "string", enum: [...EFFORTS] },
-    flow: { type: "string", enum: ["none", "start", "decide"] },
-    feature_id: { type: "string" },
-    approved: { type: "boolean" },
-    reason: { type: "string" },
-  });
-  private readonly departments: ReadonlyMap<string, string>;
-  private readonly waiting: ReadonlyMap<string, string>;
-
-  /**
-   * `waiting` = this chat's features waiting on a human, latest gate first:
-   * id -> 'gate <g>: <request>'; `open` = its unfinished ones: id -> '<state>: ...'.
-   * Maps, not objects: a feature id can be all digits, and an object would reorder it.
-   * `name` and `prompt`: its persona in the roster (a copied `router`), else the built-in one.
-   */
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    opts: Pick<AgentOptions, "name" | "prompt"> & {
-      departments: ReadonlyMap<string, string>;
-      waiting?: ReadonlyMap<string, string>;
-      open?: ReadonlyMap<string, string>;
-    },
-  ) {
-    const { name, prompt } = opts;
-    super(brain, sessions, Role.ROUTER, {
-      name,
-      prompt,
-      maxCalls: 1,
-      maxBudgetUsd: 0.1,
-      tools: [],
-    });
-    this.departments = opts.departments;
-    this.waiting = opts.waiting ?? new Map();
-    const list = (m: ReadonlyMap<string, string>) =>
-      [...m].map(([k, v]) => `${k} (${v})`).join("; ") || "none";
-    const depts = [...opts.departments].map(([k, v]) => `${k}: ${v}`).join("; ");
-    this.rules =
-      ` Departments: ${depts}.` +
-      ` Features waiting at a gate, latest first: ${list(this.waiting)}.` +
-      ` Features still open in this chat: ${list(opts.open ?? new Map())}.`;
-  }
-
-  parse(result: BrainResult): Route {
-    const d = result.structured as RouteOut;
-    let department: string = d.department;
-    if (!this.departments.has(department)) {
-      // unknown name: the first (IT)
-      const first = this.departments.keys().next();
-      if (first.done) throw new Error("no departments");
-      department = first.value;
-    }
-    let flow = d.flow;
-    const fid = d.feature_id;
-    if (flow === "decide" && this.waiting.size === 0) flow = "none"; // nothing waits: an ordinary message
-    const model = modelOf(d.model);
-    if (model === undefined) throw new KeyError(`'${d.model}'`);
-    // A misread id stays empty: the lobby asks which gate instead of guessing one.
-    return newRoute({
-      department,
-      model,
-      effort: asEffort(d.effort) ?? DEFAULT_EFFORT,
-      flow,
-      feature_id: flow === "decide" && this.waiting.has(fid) ? fid : "",
-      approved: d.approved,
-      reason: d.reason,
-    });
-  }
-}
-
-/** What the watchdog says of a stretch of the developer's turn: `none` (the usual answer) or a `note` of some severity. */
-export interface Verdict {
-  readonly severity: "none" | WatchSeverity;
-  readonly note: string;
-}
-
-const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
-
-/**
- * Reads what the chat's developer did since its last look and judges it: no tools, no repo
- * settings (it works on an untrusted repo's turn too), one call, in a session of its own per
- * chat. Its words are the watchdog's; the lobby decides who hears them.
- */
-export class WatchdogAgent extends Agent<Verdict> {
-  protected override readonly claudeCode = false;
-  protected override readonly outputSchema = schema({
-    severity: { type: "string", enum: [...SEVERITIES] },
-    note: { type: "string" },
-  });
-
-  /** `seat`: whose turn it watches when not the owner's (its conversation is that seat's own). */
-  constructor(brain: Brain, sessions: SessionStore, opts: Pick<AgentOptions, "seat"> = {}) {
-    super(brain, sessions, null, {
-      ...opts,
-      name: "watchdog",
-      prompt: loadPersona(path.join(PERSONAS, "watchdog")),
-      maxCalls: 1,
-      maxBudgetUsd: 0.05,
-      tools: [],
-    });
-  }
-
-  parse(result: BrainResult): Verdict {
-    const d = result.structured as Partial<Record<keyof Verdict, unknown>> | null;
-    const severity = SEVERITIES.find((s) => s === d?.severity) ?? "none";
-    return { severity, note: typeof d?.note === "string" ? d.note.trim() : "" };
-  }
-}
 
 /** Factory: role → configured agent. `name`/`prompt` = a custom persona (Roster). */
 export function agent(
@@ -1199,8 +902,6 @@ export function agent(
   sessions: SessionStore,
   opts: AgentOptions = {},
 ): Agent<FlowOutput> {
-  if (role === Role.TECH_LEAD) return new TechLeadAgent(brain, sessions, opts);
-  const kind = KIND[role];
-  if (kind === undefined) throw new KeyError(`'${role}'`);
-  return new kind(brain, sessions, role, opts);
+  if (role === Role.ROUTER) throw new KeyError(`'${role}'`);
+  return KIND[role](brain, sessions, role, opts);
 }

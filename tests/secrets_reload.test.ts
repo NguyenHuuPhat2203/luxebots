@@ -26,7 +26,7 @@ test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_
     secrets,
     period: 0.05,
     bots: (hub) => {
-      built.push(new TelegramChat(home(), hub, bot, secrets));
+      built.push(new TelegramChat(home(), hub, { bot: bot, secrets }));
       return built;
     },
   });

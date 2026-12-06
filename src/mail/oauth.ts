@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Secrets } from "../core/secrets.ts";
 import { errorText, OSError } from "../std/compat.ts";
+import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
 
 /** The system browser, as Python's `webbrowser.open` does it. */
 async function openBrowser(url: string): Promise<void> {
@@ -69,7 +70,7 @@ export async function bearerGet(
   try {
     return await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, ...headers },
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (e) {
     throw new OSError(`<urlopen error ${errorText(e)}>`);
@@ -81,6 +82,14 @@ export async function bearerGet(
  * `Secrets` (`name`: `outlook.oauth`, `gmail.oauth`; its value is the cache as JSON), read at each
  * use and written by each refresh, so a change of it needs no restart.
  */
+/** What a test replaces: the HTTP client, the browser, how long `login` waits for the owner, and the clock (ms). */
+export interface OAuthOptions {
+  http?: typeof fetch;
+  open?: (url: string) => Promise<void>;
+  waitMs?: number;
+  now?: () => number;
+}
+
 export abstract class OAuth {
   protected readonly secrets: Secrets;
   private readonly name: string;
@@ -88,21 +97,17 @@ export abstract class OAuth {
   private readonly open: (url: string) => Promise<void>;
   /** how long `login` waits for the owner in the browser */
   private readonly waitMs: number;
+  /** the clock (ms), for when a token expires */
+  private readonly now: () => number;
   private retired = false;
 
-  /** `http` and `open` (the browser) are replaced in tests, and so is how long `login` waits. */
-  constructor(
-    secrets: Secrets,
-    name: string,
-    http: typeof fetch = fetch,
-    open: (url: string) => Promise<void> = openBrowser,
-    waitMs = 300_000,
-  ) {
+  constructor(secrets: Secrets, name: string, opts: OAuthOptions = {}) {
     this.secrets = secrets;
     this.name = name;
-    this.http = http;
-    this.open = open;
-    this.waitMs = waitMs;
+    this.http = opts.http ?? fetch;
+    this.open = opts.open ?? openBrowser;
+    this.waitMs = opts.waitMs ?? 300_000;
+    this.now = opts.now ?? Date.now;
   }
 
   /** "Microsoft", "Google": how the messages (and the inbox's replies) name the provider */
@@ -147,7 +152,7 @@ export abstract class OAuth {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ ...this.tokenParams(), ...body }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (e) {
       throw new OSError(`<urlopen error ${errorText(e)}>`);
@@ -168,7 +173,7 @@ export abstract class OAuth {
     const cache: TokenCache = {
       access_token: result.access_token,
       refresh_token: result.refresh_token ?? was?.refresh_token ?? "",
-      expires_at: Date.now() / 1000 + Number(result.expires_in ?? 3600),
+      expires_at: this.now() / 1000 + Number(result.expires_in ?? 3600),
       username: username || was?.username || "",
     };
     if (!this.retired) this.secrets.set(this.name, JSON.stringify(cache), { verified: true });
@@ -253,7 +258,7 @@ export abstract class OAuth {
   async token(): Promise<string> {
     this.live();
     const c = this.cache();
-    if (c && c.expires_at - 60 > Date.now() / 1000) return c.access_token;
+    if (c && c.expires_at - 60 > this.now() / 1000) return c.access_token;
     if (!c?.refresh_token) this.signedOut();
     const result = await this.form({
       grant_type: "refresh_token",

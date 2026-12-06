@@ -4,9 +4,11 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
+import type { RestApi } from "../src/integrations/discord.ts";
 import { OSError } from "../src/std/compat.ts";
-import type { ChatBridge, Hub } from "../src/ui/chat_apps/chat_bridge.ts";
-import { DiscordChat, type RestApi } from "../src/ui/chat_apps/discord_chat.ts";
+import type { ChatBridge } from "../src/ui/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "../src/ui/chat_apps/discord_chat.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 
@@ -54,7 +56,7 @@ function telegram(dir: string, saved: Json = { token: "t0k3n", name: "crewbot" }
     },
     download: async () => new Uint8Array(),
   };
-  const tg = new TelegramChat(home, hubOf(dir, count), () => bot);
+  const tg = new TelegramChat(home, hubOf(dir, count), { bot: () => bot });
   return {
     bridge: tg as ChatBridge<string | number>,
     file: path.join(home, "telegram.json"),
@@ -332,7 +334,7 @@ test("test_a_bad_token_leaves_the_bot_as_it_was", async () => {
     },
     download: async () => new Uint8Array(),
   };
-  const tg = new TelegramChat(home, hubOf(dir, { n: 0 }), () => bot);
+  const tg = new TelegramChat(home, hubOf(dir, { n: 0 }), { bot: () => bot });
   assert.ok((await tg.command("token bad")).startsWith("token refused"));
   assert.equal(tg.status().connected, false);
 });
@@ -349,7 +351,7 @@ test("test_a_greeting_that_cannot_be_sent_is_recorded_not_thrown", async () => {
     download: async () => new Uint8Array(),
   };
   writeBotFile(home, "telegram", { token: "t", name: "crewbot" });
-  const tg = new TelegramChat(home, hubOf(dir, { n: 0 }), () => bot);
+  const tg = new TelegramChat(home, hubOf(dir, { n: 0 }), { bot: () => bot });
   await tg.handle({
     message: { chat: { id: 9, type: "private" }, from: { id: 9, first_name: "Ann" }, text: "hi" },
   });

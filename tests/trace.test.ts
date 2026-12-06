@@ -15,15 +15,11 @@ import type {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { BrainError, costLine, FakeBrain } from "../src/brains/brain.ts";
-import {
-  Budget,
-  ClaudeBrain,
-  Crew,
-  MCP_PREFIX,
-  type QueryFn,
-  sdkServer,
-  traceMessage,
-} from "../src/brains/claude.ts";
+import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { Budget, Crew } from "../src/brains/claude_hooks.ts";
+import { sdkServer } from "../src/brains/claude_sdk.ts";
+import { newRunTrace, traceMessage } from "../src/brains/claude_trace.ts";
+import { MCP_PREFIX } from "../src/brains/claude_values.ts";
 import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/core/domain.ts";
 import {
   INSTRUCTION,
@@ -163,11 +159,11 @@ test("test_tool_json_and_background_agents_are_flagged_not_read_from_text", () =
   const [r] = events(launched);
   assert.deepEqual([r?.kind, r?.input], ["tool_result", { async: true }]);
 
-  const hidden = new Set<string>();
+  const run = newRunTrace();
   const out: TraceEvent[] = [];
   const so = assistant([{ type: "tool_use", id: "so1", name: "StructuredOutput", input: {} }], "m");
-  traceMessage(so, (e) => out.push(e), 0, hidden);
-  traceMessage(userMessage([toolResult("so1", "any ack")]), (e) => out.push(e), 0, hidden);
+  traceMessage(so, (e) => out.push(e), 0, 0, run);
+  traceMessage(userMessage([toolResult("so1", "any ack")]), (e) => out.push(e), 0, 0, run);
   assert.deepEqual(out, []);
 });
 
@@ -586,7 +582,7 @@ test("test_the_run_options_carry_the_request_to_the_sdk", async () => {
     const brain = new ClaudeBrain({
       sandbox: true,
       disk: false,
-      env: { ANTHROPIC_API_KEY: "" },
+      env: () => ({ ANTHROPIC_API_KEY: "" }),
       query,
     });
     await brain.run(ask);

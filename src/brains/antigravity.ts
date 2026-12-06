@@ -10,48 +10,34 @@
  * handed to agy in its environment for this run, priced by token), else agy's own login (the
  * plan; its token lives in the OS keyring, no price is reported).
  */
-import type { ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import {
   type BrainRequest,
   type BrainResult,
-  describe,
-  FILE_WRITERS,
-  newBrainRequest,
-  newBrainResult,
   newTraceEvent,
   type Trace,
   type Usage,
 } from "../core/domain.ts";
 import type { Secrets } from "../core/secrets.ts";
-import { abortable, abortError } from "../std/aio.ts";
-import { errorText, which } from "../std/compat.ts";
-import { launch, stop } from "../std/proc.ts";
+import { which } from "../std/compat.ts";
+import { type Brain, BrainError, clipText, type Route, SNIPPET } from "./brain.ts";
 import {
-  Brain,
-  BrainError,
-  clipText,
-  type Route,
-  resultEvent,
-  runCost,
-  SNIPPET,
-  Unsupported,
-} from "./brain.ts";
+  CliBrain,
+  conclude,
+  type Engine,
+  type Fold,
+  type Launch,
+  NO_USAGE,
+  type Notes,
+  named,
+  type Plan,
+  parseEvent,
+  READ_ONLY_NOTES,
+  scrubbing,
+} from "./cli.ts";
 
 const PREFIX = "google:";
-const TAIL = 800;
-const NO_USAGE: Usage = {
-  input: 0,
-  cache_read: 0,
-  cache_write: 0,
-  cache_write_1h: 0,
-  output: 0,
-  context: 0,
-};
-
 /** The store's name for the key. */
 export const GOOGLE_KEY = "google.api_key";
 
@@ -89,108 +75,46 @@ function priced(model: string, usage: Usage): number {
   return ((usage.input + usage.cache_read) * input + usage.output * output) / 1_000_000;
 }
 
-/** What a request without any special ask looks like: the baseline for "was this field set". */
-const PLAIN = newBrainRequest({ system_prompt: "", instruction: "", cwd: "" });
-
-/** The note a request field earns in the prompt when the caller set it; null: agy honours the field, or it needs none. */
-type Note = ((request: BrainRequest) => string | null) | null;
-
-const named = (name: string, set: boolean): string | null => (set ? name : null);
-
-/**
- * What the request asks of its engine that agy cannot do here, field by field, as the prompt
- * names it, so the model does not plan with a team or a limit it does not have. The table
- * names every `BrainRequest` field: a new one does not compile until it is given a note or
- * null. The keys' order is the note's order. A field counts when the caller set it:
- * `max_calls`, `max_budget_usd` and `sandbox` when they differ from `newBrainRequest`'s.
- */
+/** agy's notes: the read-only table, but it has a web tool to name (every URL tool is denied) and its stream input takes text only. */
 const NOTES = {
-  functions: (r) =>
-    r.functions.length > 0 ? `tools ${r.functions.map((f) => f.name).join(", ")}` : null, // agy is lent none here
-  subagents: (r) =>
-    r.subagents.length > 0 ? `subagents ${r.subagents.map((s) => s.name).join(", ")}` : null,
-  after_edits: (r) => named("after_edits", r.after_edits.length > 0),
-  max_calls: (r) => named("max_calls", r.max_calls !== PLAIN.max_calls),
-  max_budget_usd: (r) => named("max_budget_usd", r.max_budget_usd !== PLAIN.max_budget_usd),
-  sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
-  cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
-  steers: (r) => named("steers", r.steers !== null),
-  on_delivered: null, // named with `steers`: agy reads no message typed meanwhile
-  on_control: null, // named with `subagents`: it has none to stop
-  before_write: (r) => named("before_write", r.before_write !== null),
-  read_root: null, // refused in `run`: agy reads the whole machine
-  web: (r) => named("web", r.web !== null), // every URL tool is denied
-  watch_shell: null, // agy only reads: none of its commands changes a file
-  before_stop: (r) => named("before_stop", r.before_stop !== null),
-  approval: (r) => named("approval", r.approval !== PLAIN.approval),
-  can_use_tool: null,
-  mcp: null, // the owner's MCP servers are for Claude's agents only (`/mcp` says so)
-  system_prompt: null,
-  instruction: null,
-  cwd: null,
-  model: null,
-  effort: null,
-  session_id: null,
-  fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
-  tools: null, // read-only by its deny rules, and `run` refuses the writers
-  output_schema: null,
-  images: (r) => named("images", r.images.length > 0), // agy's stream input takes text only
-  claude_code: null, // Claude Code's repo settings: no meaning here
-  trusted: null, // refused in `run` when false: agy reads the repo's rules and files
-} satisfies Record<keyof BrainRequest, Note>;
+  ...READ_ONLY_NOTES,
+  web: (r) => named("web", r.web !== null),
+  images: (r) => named("images", r.images.length > 0),
+} satisfies Notes;
 
-function unavailable(request: BrainRequest): string[] {
-  return Object.values(NOTES).flatMap((note) => (note === null ? [] : (note(request) ?? [])));
-}
+const ENGINE: Engine = {
+  name: "google",
+  prefix: PREFIX,
+  notInstalled: "google: the Antigravity CLI (agy) is not installed (not on PATH)",
+  untrusted: "google reads the repo's rules and files",
+  notes: NOTES,
+};
 
-export class AntigravityBrain extends Brain {
+export class AntigravityBrain extends CliBrain {
   private readonly home: string;
   private readonly secrets: Secrets;
-  private readonly command: string[];
 
   constructor(home: string, secrets: Secrets, command?: string[]) {
-    super();
+    super(ENGINE, command ?? [which("agy") ?? ""]);
     this.home = home;
     this.secrets = secrets;
-    this.command = command ?? [which("agy") ?? ""];
   }
 
-  override async run(
-    request: BrainRequest,
-    trace?: Trace,
-    signal?: AbortSignal,
-  ): Promise<BrainResult> {
-    if (this.command[0] === "")
-      throw new Unsupported("google: the Antigravity CLI (agy) is not installed (not on PATH)");
-    const writing = request.tools
-      .filter((t) => FILE_WRITERS.has(t) || t === "Bash" || t === "PowerShell")
-      .sort();
-    if (writing.length > 0) {
-      throw new Unsupported(
-        `google runs read-only roles here; the role needs ${writing.join(", ")}`,
-      );
-    }
-    if (request.read_root !== null) {
-      throw new Unsupported("google cannot keep its reads inside the repo, as this chat needs");
-    }
-    if (!request.trusted) {
-      throw new Unsupported(
-        "google reads the repo's rules and files: /trust this folder first, or put the role on a Claude model",
-      );
-    }
-    const sid = request.session_id ?? "";
-    const resume = sid.startsWith(PREFIX) ? sid.slice(PREFIX.length) : null;
-    let prompt = request.instruction;
-    if (resume === null) prompt = `${request.system_prompt}\n\n${prompt}`;
-    const missing = unavailable(request);
-    if (missing.length > 0) prompt += `\n\n(Unavailable on this engine: ${missing.join("; ")}.)`;
+  protected override plan({ request, resume, prompt, tmp, trace }: Launch): Plan {
     const key = this.secrets.get(GOOGLE_KEY);
-    const tmp = mkdtempSync(path.join(tmpdir(), "luxebots-google-"));
-    try {
-      return await this.exec(request, resume, prompt, key, tmp, trace, signal);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    const model = modelOf(request.model);
+    // The key reaches agy through its environment for this run only; the plan's login is agy's own.
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const name of Object.keys(env)) if (/^GEMINI_API_KEY$/i.test(name)) delete env[name];
+    if (key !== null) env.GEMINI_API_KEY = key;
+    const scrub = scrubbing(key);
+    return {
+      argv: this.argv(request, model, resume, key, tmp),
+      env,
+      stdin: `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
+      scrub,
+      run: new Run(request.output_schema !== null, trace, scrub, key === null ? null : model),
+    };
   }
 
   private argv(
@@ -240,68 +164,6 @@ export class AntigravityBrain extends Brain {
     }
     return argv;
   }
-
-  private async exec(
-    request: BrainRequest,
-    resume: string | null,
-    prompt: string,
-    key: string | null,
-    tmp: string,
-    trace: Trace | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<BrainResult> {
-    if (signal?.aborted) throw abortError(signal);
-    const model = modelOf(request.model);
-    const argv = this.argv(request, model, resume, key, tmp);
-    // The key reaches agy through its environment for this run only; the plan's login is agy's own.
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const name of Object.keys(env)) if (/^GEMINI_API_KEY$/i.test(name)) delete env[name];
-    if (key !== null) env.GEMINI_API_KEY = key;
-    const redact = (text: string): string => (key === null ? text : text.replaceAll(key, "[key]"));
-    const started = performance.now();
-    const saidFile = path.join(tmp, "said.txt");
-    const said = openSync(saidFile, "w");
-    let proc: ChildProcess;
-    try {
-      proc = await launch(argv[0], argv.slice(1), {
-        cwd: request.cwd,
-        env,
-        stdio: ["pipe", "pipe", said],
-      });
-    } catch (e) {
-      throw new BrainError(`google: cannot start ${argv[0]}: ${redact(errorText(e))}`);
-    } finally {
-      closeSync(said);
-    }
-    const run = new Run(request.output_schema !== null, trace, redact);
-    try {
-      const out = proc.stdout as NodeJS.ReadableStream;
-      const stdin = proc.stdin as NodeJS.WritableStream;
-      stdin.on("error", () => undefined); // agy ended before reading all of it: its exit says why
-      stdin.end(`${JSON.stringify({ event: "user", message: { content: prompt } })}\n`, "utf8");
-      const lines = createInterface({ input: out, crlfDelay: Number.POSITIVE_INFINITY });
-      await abortable(
-        (async () => {
-          for await (const line of lines) run.feed(line);
-          if (proc.exitCode === null && proc.signalCode === null) {
-            await new Promise((r) => proc.once("exit", r));
-          }
-        })(),
-        signal,
-      );
-    } catch (e) {
-      // the human pressed Stop (or we are being torn down)
-      await stop(proc);
-      throw e;
-    }
-    const tail = redact(readFileSync(saidFile, "utf8").trim().slice(-TAIL));
-    return run.finish(
-      proc.exitCode,
-      tail,
-      Math.trunc(performance.now() - started),
-      key === null ? null : model,
-    );
-  }
 }
 
 /** The JSON lines of `agy --output-format stream-json`, as far as a run reads them. */
@@ -343,7 +205,7 @@ interface AgyResult {
 const asText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** Folds the events of one run into a result, tracing the visible ones. */
-class Run {
+class Run implements Fold {
   private conversation: string | null = null;
   private result: AgyResult | null = null;
   private readonly said = new Map<number, string>(); // step -> the answer so far
@@ -351,22 +213,23 @@ class Run {
   private readonly trace: Trace;
   private readonly structured: boolean;
   private readonly redact: (text: string) => string;
+  private readonly priceModel: string | null; // null: the plan reports no price
 
-  constructor(structured: boolean, trace: Trace | undefined, redact: (text: string) => string) {
+  constructor(
+    structured: boolean,
+    trace: Trace | undefined,
+    redact: (text: string) => string,
+    priceModel: string | null,
+  ) {
     this.structured = structured;
     this.trace = trace ?? (() => undefined);
     this.redact = redact;
+    this.priceModel = priceModel;
   }
 
   feed(line: string): void {
-    let ev: unknown;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      return; // a log line among the events
-    }
-    if (typeof ev !== "object" || ev === null || Array.isArray(ev)) return;
-    const e = ev as AgyEvent; // the one cast: the boundary with the agy CLI
+    const e = parseEvent<AgyEvent>(line);
+    if (e === null) return; // a log line among the events
     this.conversation ??= e.conversation_id ?? e.step_update?.conversation_id ?? null;
     if (e.event === "step_update" && e.step_update) this.step(e.step_update);
     else if (e.event === "result" && e.result) {
@@ -420,7 +283,7 @@ class Run {
     }
   }
 
-  finish(code: number | null, tail: string, ms: number, priceModel: string | null): BrainResult {
+  finish(code: number | null, tail: string, ms: number): BrainResult {
     const r = this.result;
     if (this.conversation === null) {
       throw new BrainError(`google failed to start (exit ${code}): ${tail}`);
@@ -451,24 +314,15 @@ class Run {
         }
       : NO_USAGE;
     // the plan reports no price: only a key's run is priced
-    const cost = runCost(
-      usage,
-      priceModel === null ? 0.0 : priced(priceModel, usage),
-      ms,
-      error !== null,
-    );
-    let shown: string | null = null;
-    if (error) shown = error;
-    else if (structured !== null) shown = describe(structured);
-    this.trace(resultEvent(cost, shown));
-    return newBrainResult({
+    return conclude({
+      trace: this.trace,
       session_id: PREFIX + this.conversation,
       text: response,
       structured,
-      cost_usd: cost.cost_usd,
-      is_error: error !== null,
       error,
       usage,
+      cost_usd: this.priceModel === null ? 0.0 : priced(this.priceModel, usage),
+      ms,
     });
   }
 }

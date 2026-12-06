@@ -1,6 +1,6 @@
 /** /retro /stats /learn: what keeps going wrong, the scorecard, and what a chat taught. */
 import type { Changes } from "../../chat/changes.ts";
-import { ASK_ONLY } from "../../chat/lobby.ts";
+import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
 import { FILE } from "../../core/flow.ts";
 import type { Memory } from "../../memory/index.ts";

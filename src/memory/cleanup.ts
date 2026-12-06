@@ -12,7 +12,6 @@ import {
   type FactRec,
   MAX_TEXT,
   norm,
-  now,
   parts,
   STALE,
   unique,
@@ -239,7 +238,7 @@ export class MemoryCleanUp {
   }
 
   private unused(kept: readonly KeptFact[]): Finding[] {
-    const cutoff = now() - UNUSED_DAYS * 86400;
+    const cutoff = this.store.now() - UNUSED_DAYS * 86400;
     return kept
       .filter((f) => !f.confirmed && f.lastUsed < cutoff)
       .map((f) => ({ line: `unused #${f.id}`, facts: [f.id], entities: [] }));
@@ -335,7 +334,7 @@ export class MemoryCleanUp {
           JSON.stringify(p.ids),
           p.text,
           p.why,
-          now(),
+          this.store.now(),
         );
         const line = `${n}. ${p.op} ${idsText(p)}: ${p.why}`;
         shown.push(line + (p.op === "rewrite" ? ` → ${p.text}` : ""));
@@ -423,7 +422,7 @@ export class MemoryCleanUp {
       "SELECT kind FROM fact WHERE id = ?",
       ids[0],
     );
-    const at = now();
+    const at = this.store.now();
     const created = this.facts.add(
       { text, kind, source: "inferred", role: "human", at, state: "kept", confirmed: true },
       about,

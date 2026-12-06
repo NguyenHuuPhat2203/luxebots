@@ -4,7 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { home } from "../src/core/home.ts";
-import type { ChatBridge, Hub } from "../src/ui/chat_apps/chat_bridge.ts";
+import type { ChatBridge } from "../src/ui/chat_apps/chat_bridge.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { secretRefusal } from "../src/ui/commands/table.ts";
 import {
@@ -243,7 +244,7 @@ test("test_a_chat_app_chat_only_loses_the_commands_that_take_a_bot_token", async
     call: async () => ({ username: "b" }),
     download: async () => new Uint8Array(),
   };
-  const tg = new TelegramChat(home(), hub, () => bot);
+  const tg = new TelegramChat(home(), hub, { bot: () => bot });
   const said = (text: string) =>
     tg.handle({ message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text } });
   await said("/learn token rotation");

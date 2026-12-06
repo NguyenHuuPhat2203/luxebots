@@ -1,4 +1,5 @@
 // How the page talks to the server: pure, no React, so the transcript's history load (feed.ts) and node's tests use it too.
+import type { Pic } from "./compose.ts";
 
 /** A request init that sends `body` as JSON with `method`. */
 export const jsonInit = (method: string, body: unknown): RequestInit => ({
@@ -33,6 +34,16 @@ export async function call<T = Record<string, unknown>>(
   }
 }
 
+/** Latest wins: `start()` numbers an ask and gives back its `live()`, true until a newer ask starts, so a reply that comes
+ *  after a newer ask was sent is dropped by whoever checks it. */
+export class Latest {
+  private n = 0;
+  start(): () => boolean {
+    const mine = ++this.n;
+    return () => mine === this.n;
+  }
+}
+
 /** POST `body` as JSON. */
 export const post = <T = Record<string, unknown>>(url: string, body: unknown) =>
   call<T>(url, jsonInit("POST", body));
@@ -46,7 +57,7 @@ export const lobbyBody = (
   text: string,
   chat: string,
   pick: { model: string; effort: string },
-  images: readonly { media_type: string; data: string }[] = [],
+  images: readonly Pick<Pic, "media_type" | "data">[] = [],
   sending: Sending = {},
 ) => ({
   text,

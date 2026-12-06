@@ -9,7 +9,7 @@ import { type Approval, type BrainRequest, newBrainResult } from "../src/core/do
 import type { ToolData } from "../src/core/wire.ts";
 import { settingsStatus } from "../src/ui/commands/setup.ts";
 import type { Project } from "../src/ui/project.ts";
-import { answer } from "../src/ui/slips.ts";
+import { answer, asking, kindOf, lobbySlips } from "../src/ui/slips.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 import { CHAT } from "./support/writer.ts";
 
@@ -80,8 +80,7 @@ function env(mode: Approval = "yolo") {
 
 /** The tool slips the project waits on: their key and `ToolData` (the slip of a tool call always carries it). */
 const slips = (p: Project): { key: string; data: ToolData }[] =>
-  p.lobby
-    .slips()
+  lobbySlips(p)
     .filter((a) => a.kind === "tool")
     .map((a) => ({ key: a.key, data: a.data as ToolData }));
 
@@ -132,13 +131,13 @@ test("test_yolo_asks_nothing_and_the_request_says_so", async () => {
 test("test_a_slip_names_the_tool_and_what_it_would_do_and_the_human_can_see_it_in_the_asks", async () => {
   const { project, turn } = env("exec");
   const done = await turn([BASH]);
-  const [ask] = project.lobby.slips();
+  const [ask] = lobbySlips(project);
   assert.equal(ask?.kind, "tool");
   assert.match(ask?.key ?? "", /^tool:/);
   assert.equal(ask?.channel, CHAT);
   assert.deepEqual(ask?.data, { tool: "Bash", tier: "exec", detail: "npm test" });
-  assert.equal(project.lobby.asking(CHAT).tool, ask?.key);
-  assert.equal(project.lobby.kindOf(CHAT, ask?.key ?? ""), "tool");
+  assert.equal(asking(project, CHAT).tool, ask?.key);
+  assert.equal(kindOf(project, CHAT, ask?.key ?? ""), "tool");
   assert.match(await typed(project, "/approve"), /approved Bash/); // no id: the waiting call
   await done.promise;
 });
@@ -180,7 +179,7 @@ test("test_a_grant_of_one_chat_does_not_reach_another", async () => {
   const next = project.lobby.say("go", { chat: "web:2" });
   await brain.reached.promise;
   assert.deepEqual(
-    project.lobby.slips().map((a) => a.channel),
+    lobbySlips(project).map((a) => a.channel),
     ["web:2"],
   );
   await answer(project, "web:2", tools(project)[0]?.key ?? "", { approved: false });
@@ -270,7 +269,7 @@ test("test_an_exec_chat_asks_before_an_owners_mcp_tool_runs_and_a_grant_is_per_t
   const { project, brain, turn } = env("exec");
   let done = await turn([READ, MCP]);
   assert.deepEqual(waiting(project), ["mcp__wiki__search q: login"]);
-  const [ask] = project.lobby.slips();
+  const [ask] = lobbySlips(project);
   assert.equal(ask?.data && (ask.data as ToolData).tier, "exec");
   const key = tools(project)[0]?.key ?? "";
   assert.deepEqual(await answer(project, CHAT, key, { approved: true, scope: "chat" }), {

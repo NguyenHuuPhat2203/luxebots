@@ -11,11 +11,11 @@
  * names: its label, where a human sets it, and how a value is checked. `get` answers from a
  * cache that is dropped when the file's mtime or size changes; `refresh` is what the server calls
  * on its clock to tell the `on` listeners about every name whose value changed, whoever wrote it.
- * This module imports node builtins only: it is the innermost layer, so every consumer may use it.
+ * It imports `std/compat` and node builtins only, so every other consumer may use it.
  */
-import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { writeJson } from "../std/compat.ts";
 
 /** What `<home>/secrets.json` is called. */
 export const SECRETS_FILE = "secrets.json";
@@ -338,10 +338,7 @@ export class Secrets {
         ? { unreadable: Object.fromEntries(this.data.unreadable) }
         : {}),
     };
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
-    renameSync(tmp, this.file);
+    writeJson(this.file, body, { mode: 0o600 });
     this.seen = stamp(this.file);
   }
 
@@ -376,10 +373,25 @@ export class Secrets {
     return known;
   }
 
-  /** The value of `name`, or null. */
+  /** Whether `name` is kept: for a presence check, which has no need of the value. */
+  has(name: string): boolean {
+    this.sync();
+    return this.data.secrets.has(name);
+  }
+
+  /** The value of `name`, or null. Read where it is used, never kept in a field. */
   get(name: string): string | null {
     this.sync();
     return this.data.secrets.get(name)?.value ?? null;
+  }
+
+  /**
+   * Every kept value by name: the export `Redactor`'s one bulk read (it must see the values to
+   * find and number them in text that leaves the machine); never for display, never kept.
+   */
+  redactable(): Record<string, string> {
+    this.sync();
+    return Object.fromEntries([...this.data.secrets].map(([name, e]) => [name, e.value]));
   }
 
   /**

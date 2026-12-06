@@ -12,10 +12,10 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, newBrainResult, newTraceEvent } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { abortable, Event } from "../src/std/aio.ts";
-import type { Hub } from "../src/ui/chat_apps/chat_bridge.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
 import { ASK } from "../src/ui/editor/tools.ts";
 import type { Project } from "../src/ui/project.ts";
-import { answer } from "../src/ui/slips.ts";
+import { answer, lobbySlips } from "../src/ui/slips.ts";
 import { BASH, checksAllowed, handApp, waiting } from "./support/hand.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
@@ -43,7 +43,7 @@ async function typed(p: Project, text: string, chat = CHAT, kit: typeof ASK | nu
   return out.join("\n");
 }
 
-const changesOf = (p: Project) => p.lobby.slips().filter((a) => a.kind === "change");
+const changesOf = (p: Project) => lobbySlips(p).filter((a) => a.kind === "change");
 
 /**
  * The developer as Claude Code runs it: a write is announced to the PreToolUse hook (`before_write`)
@@ -284,8 +284,9 @@ test("test_stop_of_a_chat_app_reaches_the_turn_its_steer_started", async () => {
   const hub: Hub = {
     current: () => p,
     projects: () => [p],
-    command: (p_, text, chat) =>
-      p_.commands.run(text, { chat, kit: null, admin: true, via: "app" }), // as `compose` builds it
+    command: async (p_, text, chat) => {
+      await p_.commands.run(text, { chat, kit: null, admin: true, via: "app" }); // as `compose` builds it
+    },
     known: () => [p.repo],
     switch: () => {},
     loggedIn: async () => true,
@@ -295,7 +296,7 @@ test("test_stop_of_a_chat_app_reaches_the_turn_its_steer_started", async () => {
     call: async (method: string) => (method === "getMe" ? { username: "b" } : []),
     download: async () => new Uint8Array(),
   };
-  const tg = new TelegramProbe(home, hub, () => bot);
+  const tg = new TelegramProbe(home, hub, { bot: () => bot });
   const message = (text: string) => ({
     message: { chat: { id: ME, type: "private" }, from: { id: ME }, text },
   });

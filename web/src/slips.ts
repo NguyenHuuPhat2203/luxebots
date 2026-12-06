@@ -7,6 +7,7 @@ import type {
   SlipsBody,
   ChangeData,
   ChannelMsg,
+  FeatureSummary,
   ToolData,
 } from "../../src/core/wire.ts";
 import { call } from "./api.ts";
@@ -73,12 +74,7 @@ export function frontOf(
 export const keepFront = (slips: readonly SlipMsg[], front: string) =>
   slips.some((a) => slipId(a) === front) ? front : "";
 
-/** Whether a slip that opens takes the focus: not while the human types in the composer, and never a tool call, whose
- *  keys (Ctrl+Enter, Esc, a message) are the composer's. */
-export const takesFocus = (kind: SlipKind, composerHasText: boolean) =>
-  !composerHasText && kind !== "tool";
-
-/** What a slip asks, as the title of its card. */
+/** What a gate asks, as the title of its card. */
 const TITLE: Record<string, string> = {
   spec: "Spec ready",
   plan: "Plan ready",
@@ -86,12 +82,72 @@ const TITLE: Record<string, string> = {
   bugs: "Bugs found: confirm classification",
   done: "All passed: deploy?",
 };
-export const slipTitle = (s: { kind: SlipKind; gate: string | null }) =>
-  s.kind === "tool"
-    ? "Allow this tool call?"
-    : s.kind === "change"
-      ? "Keep these changes?"
-      : (TITLE[s.gate ?? ""] ?? "Your decision is needed");
+
+/** What differs between the kinds of slip, in one table: its card's title, what the screen reader says (`title` is the
+ *  feature's, for a gate), the placeholder of the box a no opens, whether that no needs words (a rejected gate or change
+ *  says what to change; a denied call may say nothing), whether it takes the focus when it opens (not while the human
+ *  types in the composer, and never a tool call, whose keys - Ctrl+Enter, Esc, a message - are the composer's), and the
+ *  ways to answer it (the Reject or Deny is the last; `edited`: a spec or plan the human changed). */
+const SLIP: Record<
+  SlipKind,
+  {
+    title: (s: { gate: string | null }) => string;
+    says: (a: SlipMsg, title?: string) => string;
+    hint: string;
+    reasonRequired: boolean;
+    takesFocus: boolean;
+    choices: (a: SlipMsg, edited: boolean) => Choice[];
+  }
+> = {
+  tool: {
+    title: () => "Allow this tool call?",
+    says: (a) => `A ${toolOf(a)?.tool ?? "tool"} call is waiting for your approval`,
+    hint: "Tell the agent why, or what to do instead (optional; Enter sends, Esc back)",
+    reasonRequired: false,
+    takesFocus: false,
+    choices: (a) => [
+      { label: "Approve", approve: true },
+      {
+        label: `Approve ${toolOf(a)?.tool ?? "this tool"} for this chat`,
+        approve: true,
+        scope: "chat",
+      },
+      { label: "Deny", approve: false },
+    ],
+  },
+  change: {
+    title: () => "Keep these changes?",
+    says: () => "Changes are waiting for you to keep or send back",
+    hint: "What should change? (Enter sends, Esc back)",
+    reasonRequired: true,
+    takesFocus: true,
+    choices: (_, edited) => [
+      { label: edited ? "Approve edited" : "Approve", approve: true },
+      { label: "Reject", approve: false },
+    ],
+  },
+  gate: {
+    title: (s) => TITLE[s.gate ?? ""] ?? "Your decision is needed",
+    says: (a, title) => `${title || a.channel}: the ${a.gate} gate is waiting for you`,
+    hint: "What should change? (Enter sends, Esc back)",
+    reasonRequired: true,
+    takesFocus: true,
+    choices: (_, edited) => [
+      { label: edited ? "Approve edited" : "Approve", approve: true },
+      { label: "Reject", approve: false },
+    ],
+  },
+};
+
+export const slipTitle = (s: { kind: SlipKind; gate: string | null }) => SLIP[s.kind].title(s);
+
+/** Whether a slip that opens takes the focus. */
+export const takesFocus = (kind: SlipKind, composerHasText: boolean) =>
+  !composerHasText && SLIP[kind].takesFocus;
+
+/** The chat a slip is about: a tool or change slip's own channel, a gate's feature's chat (null when no chat owns it). */
+export const slipChat = (a: SlipMsg, features: readonly FeatureSummary[]): string | null =>
+  a.kind === "gate" ? (features.find((f) => f.id === a.channel)?.chat ?? null) : a.channel;
 
 /** The `data` of a change slip (null when the slip is not one or carries none). */
 export const changeOf = (a: SlipMsg) =>
@@ -107,10 +163,6 @@ export function oneLine(detail: string, max = 120): { line: string; more: boolea
   const cut = first.length > max;
   return { line: cut ? `${first.slice(0, max - 1)}…` : first, more: cut || lines.length > 1 };
 }
-
-/** How a check of the last round stands, in words (never colour alone). */
-export const checkLine = (c: ChangeData["checks"][number]) =>
-  `${c.name}: ${c.ok === true ? "passed" : c.ok === false ? "failed" : "not run"}`;
 
 /** The feature a slip's head names: a gate whose feature another chat owns (`own`: the features of the open chat), since
  *  it is docked here whichever chat is open; a gate of this chat's own feature and every other slip name none. */
@@ -128,41 +180,18 @@ export const checksNote = (d: ChangeData) =>
 /** One way to answer a slip: `scope` "chat" approves every call of that tool in this chat from now on. */
 export type Choice = { label: string; approve: boolean; scope?: "chat" };
 
-/** The choices of a card, in the order of its list (the Reject or Deny is the last). `edited`: a spec or plan the
- *  human changed. */
-export function choices(a: SlipMsg, edited = false): Choice[] {
-  if (a.kind === "tool") {
-    const tool = toolOf(a)?.tool ?? "this tool";
-    return [
-      { label: "Approve", approve: true },
-      { label: `Approve ${tool} for this chat`, approve: true, scope: "chat" },
-      { label: "Deny", approve: false },
-    ];
-  }
-  return [
-    { label: edited ? "Approve edited" : "Approve", approve: true },
-    { label: "Reject", approve: false },
-  ];
-}
+/** The choices of a card, in the order of its list. */
+export const choices = (a: SlipMsg, edited = false): Choice[] => SLIP[a.kind].choices(a, edited);
 
-/** Whether a no needs words: a rejected gate or change says what to change; a denied call may say nothing. */
-export const reasonRequired = (a: SlipMsg) => a.kind !== "tool";
+/** Whether a no needs words. */
+export const reasonRequired = (a: SlipMsg) => SLIP[a.kind].reasonRequired;
 
-/** What the screen reader says when a slip comes to the front: its title, then what waits (`title`: the feature's, for a gate). */
+/** What the screen reader says when a slip comes to the front: its title, then what waits. */
 export const slipSays = (a: SlipMsg, title?: string) =>
-  `${slipTitle(a)} - ${
-    a.kind === "tool"
-      ? `A ${toolOf(a)?.tool ?? "tool"} call is waiting for your approval`
-      : a.kind === "change"
-        ? "Changes are waiting for you to keep or send back"
-        : `${title || a.channel}: the ${a.gate} gate is waiting for you`
-  }`;
+  `${slipTitle(a)} - ${SLIP[a.kind].says(a, title)}`;
 
 /** The placeholder of the box a no opens. */
-export const reasonHint = (a: SlipMsg) =>
-  a.kind === "tool"
-    ? "Tell the agent why, or what to do instead (optional; Enter sends, Esc back)"
-    : "What should change? (Enter sends, Esc back)";
+export const reasonHint = (a: SlipMsg) => SLIP[a.kind].hint;
 
 /** One answer of the human: `output` = the spec or plan as edited. */
 export type Answer = { approved: boolean; reason: string; output?: object; scope?: "chat" };

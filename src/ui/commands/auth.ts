@@ -73,7 +73,7 @@ async function status(auth: ClaudeAuth, secrets: Secrets | null): Promise<string
   const lines = [`anthropic: ${describe(await auth.status())}`];
   for (const [provider, by] of Object.entries(BY_CLI)) {
     if (secrets === null) lines.push(`${provider}: not on this server`);
-    else if (secrets.get(by.key) !== null) lines.push(`${provider}: API key`);
+    else if (secrets.has(by.key)) lines.push(`${provider}: API key`);
     else lines.push(`${provider}: subscription (the sign-in of \`${by.cli}\`)`);
   }
   return lines.join("\n");

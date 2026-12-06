@@ -25,7 +25,15 @@
  * that is usually every account of the machine.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { byCodePoint, errorText, isFile, resolveReal, sha256Hex } from "../std/compat.ts";
@@ -101,7 +109,9 @@ export function projectDir(repo: string): string {
   let real = path.resolve(repo);
   try {
     real = realpathSync.native(real);
-  } catch {}
+  } catch {
+    // a folder that is gone keeps its path as given
+  }
   // `repo.txt` holds `resolveReal(repo)`, which differs for a folder that is gone
   return own(path.join(home(), "projects", slug(real)), real, resolveReal(repo));
 }
@@ -141,6 +151,15 @@ export function memoryFiles(repo: string): string[] {
 export function memoryFile(repo: string, name: string): string | null {
   const ok = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(name);
   return ok ? path.join(memoryDir(repo), name) : null;
+}
+
+/** Writes the memory file called `name`; false for a name that is not a plain `.md` one. */
+export function writeMemoryFile(repo: string, name: string, text: string): boolean {
+  const file = memoryFile(repo, name);
+  if (file === null) return false;
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text, "utf-8");
+  return true;
 }
 
 /** Deletes the memory file called `name`: "bad" for a name that is not a plain `.md` one, "missing" when there is none. */

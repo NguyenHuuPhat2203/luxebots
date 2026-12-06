@@ -17,24 +17,29 @@ import { Secrets } from "../../core/secrets.ts";
 import { Bot, html, LIMIT } from "../../integrations/telegram.ts";
 import { abortable, isAbort, sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json } from "../../std/compat.ts";
-import {
-  ChatBridge,
-  type Choice,
-  DIGITS,
-  type Hub,
-  OWNER_ANSWERS,
-  RESTART,
-  STALE,
-  verbOf,
-} from "./chat_bridge.ts";
+import { MAX_IMAGE_BYTES } from "../images.ts";
+import { rejectWhat } from "../lines.ts";
+import { decide } from "../slips.ts";
+import { ChatBridge, type Choice, OWNER_ANSWERS, RESTART, STALE, verbOf } from "./chat_bridge.ts";
+import { DIGITS } from "./chat_commands.ts";
+import type { Hub } from "./hub.ts";
 
 const UPDATES = ["message", "callback_query", "stopped_message_generation"];
 const DRAFT_EVERY = 20; // seconds: a draft shows for 30 unless sent again
+/** Seconds a call may take: the long poll's own wait is set where it is made. */
+const CALL_WAIT = 30;
+
+/** What a test replaces: `bot` makes the client for a token, `clock` is in milliseconds (the draft's rate), `secrets` is where the token is kept (default: the store of the home the bridge is built over). */
+interface Parts {
+  bot?: (token: string) => BotApi;
+  clock?: () => number;
+  secrets?: Secrets;
+}
 
 /** What the bridge needs of the Bot API client (tests pass a fake). */
 export interface BotApi {
   call(method: string, wait?: number, params?: Json): Promise<unknown>;
-  download(fileId: string): Promise<Uint8Array>;
+  download(fileId: string, limit?: number): Promise<Uint8Array>;
 }
 
 // What is read of the Bot API's updates. Aliases, not interfaces: `handle` takes them as `Json`.
@@ -82,20 +87,16 @@ export class TelegramChat extends ChatBridge<number> {
     " commands.";
 
   private readonly make: (token: string) => BotApi;
+  private readonly clock: () => number;
   private offset = 0;
   private readonly drafts = new Map<string, Draft>();
 
-  /** `bot` makes the client for a token (tests pass a fake); `secrets`: the store of the token (default: the one in `root`). */
-  constructor(
-    root: string,
-    hub: Hub,
-    bot: (token: string) => BotApi = (t) => new Bot(t),
-    secrets: Secrets = Secrets.in(root),
-  ) {
-    super(root, hub, "telegram", secrets, ["telegram.token"]);
-    this.make = bot;
+  constructor(root: string, hub: Hub, parts: Parts = {}) {
+    super(root, hub, "telegram", parts.secrets ?? Secrets.in(root), ["telegram.token"]);
+    this.make = parts.bot ?? ((t) => new Bot(t));
+    this.clock = parts.clock ?? (() => performance.now());
     const token = this.start();
-    this.bot = token ? bot(token) : null;
+    this.bot = token ? this.make(token) : null;
     if (!this.file.link && this.file.name) {
       this.file.relink(`https://t.me/${this.file.name}`);
     }
@@ -106,7 +107,7 @@ export class TelegramChat extends ChatBridge<number> {
     return this.bot;
   }
 
-  private async call<T = unknown>(method: string, wait = 30, params: Json = {}): Promise<T> {
+  private async call<T = unknown>(method: string, wait = CALL_WAIT, params: Json = {}): Promise<T> {
     return (await this.api().call(method, wait, params)) as T;
   }
 
@@ -165,7 +166,7 @@ export class TelegramChat extends ChatBridge<number> {
       const m = u.message;
       await this.failed(e, async () => {
         if (m)
-          await this.call("sendMessage", 30, {
+          await this.call("sendMessage", CALL_WAIT, {
             chat_id: m.chat.id,
             text: `failed: ${errorText(e)}`,
           });
@@ -183,11 +184,11 @@ export class TelegramChat extends ChatBridge<number> {
       text: m.text || m.caption || "",
       images: async (): Promise<Image[]> => {
         if (!m.photo?.length) return [];
-        const raw = await this.api().download(m.photo[m.photo.length - 1].file_id);
+        const raw = await this.api().download(m.photo[m.photo.length - 1].file_id, MAX_IMAGE_BYTES);
         return [{ media_type: "image/jpeg", data: Buffer.from(raw).toString("base64") }];
       },
       reply: async (text) => {
-        await this.call("sendMessage", 30, { chat_id: m.chat.id, text });
+        await this.call("sendMessage", CALL_WAIT, { chat_id: m.chat.id, text });
       },
     });
   }
@@ -199,19 +200,18 @@ export class TelegramChat extends ChatBridge<number> {
     const allowed = this.allowed(cb.from.id);
     // an allowed user who is not the owner is told so, in the callback's own answer; the slip stays
     const refused = allowed && verb !== null && !this.owns(cb.from.id);
-    await this.call("answerCallbackQuery", 30, {
+    await this.call("answerCallbackQuery", CALL_WAIT, {
       callback_query_id: cb.id,
       ...(refused ? { text: OWNER_ANSWERS } : {}),
     });
     if (!allowed || verb === null || refused) return; // no button of ours: the slip is not used up
     const key = data.slice(1);
-    const verdict = this.press(key);
-    const slip = this.takeSlip(key);
-    if (slip !== undefined) this.markAnswered(key);
+    const verdict = this.book.press(key);
+    const slip = this.book.take(key);
     if (msg.chat) {
       // the buttons go: one answer per slip
       try {
-        await this.call("editMessageReplyMarkup", 30, {
+        await this.call("editMessageReplyMarkup", CALL_WAIT, {
           chat_id: msg.chat.id,
           message_id: msg.message_id,
           reply_markup: { inline_keyboard: [] },
@@ -222,7 +222,7 @@ export class TelegramChat extends ChatBridge<number> {
     }
     if (slip === undefined) {
       if (msg.chat) {
-        await this.call("sendMessage", 30, {
+        await this.call("sendMessage", CALL_WAIT, {
           chat_id: msg.chat.id,
           text: verdict === "answered" ? STALE : RESTART,
         });
@@ -231,13 +231,13 @@ export class TelegramChat extends ChatBridge<number> {
     }
     const [p, chat, ask] = slip;
     if (verb !== "reject") {
-      await this.decide(p, chat, ask, verb);
+      await decide(p, chat, ask, verb);
       return;
     }
     this.expectReason(chat, p, ask);
     const [cid, topic] = this.where(chat);
-    const what = `What should change in ${this.what(ask)}?`;
-    await this.call("sendMessage", 30, {
+    const what = `What should change in ${rejectWhat(ask)}?`;
+    await this.call("sendMessage", CALL_WAIT, {
       chat_id: cid,
       text: what,
       reply_markup: { force_reply: true },
@@ -263,12 +263,12 @@ export class TelegramChat extends ChatBridge<number> {
     if (running && !draft.id) draft.id = randomInt(1, 2 ** 31);
     else if (!running) draft.id = 0;
     if (running && !slipNext) {
-      const now = performance.now() / 1000;
+      const now = this.clock() / 1000;
       if (tail !== draft.text || now - draft.at > DRAFT_EVERY) {
         const [cid, topic] = this.where(chat);
         try {
           // a preview: the message itself comes later
-          await this.call("sendMessageDraft", 30, {
+          await this.call("sendMessageDraft", CALL_WAIT, {
             chat_id: cid,
             draft_id: draft.id,
             text: html(tail),
@@ -311,15 +311,19 @@ export class TelegramChat extends ChatBridge<number> {
     if (topic) params.message_thread_id = topic;
     if (markup) params.reply_markup = markup;
     try {
-      await this.call("sendMessage", 30, { text: html(text), parse_mode: "HTML", ...params });
+      await this.call("sendMessage", CALL_WAIT, {
+        text: html(text),
+        parse_mode: "HTML",
+        ...params,
+      });
     } catch (e) {
       if (!isOSError(e) || !errorText(e).includes("parse entities")) throw e;
-      await this.call("sendMessage", 30, { text, ...params }); // as typed, unformatted
+      await this.call("sendMessage", CALL_WAIT, { text, ...params }); // as typed, unformatted
     }
   }
 
   /** `telegram:<chat>[-<topic>]`. */
-  private chatOf(id: number, topic?: number | null): string {
+  private chatOf(id: number, topic: number | null = null): string {
     return topic ? `${this.prefix}${id}-${topic}` : `${this.prefix}${id}`;
   }
 

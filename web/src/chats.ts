@@ -1,6 +1,6 @@
 // What the Chats and Work panes list: pure, no React and no DOM, so node checks it (tests/web/chats.test.ts).
 import type { SlipMsg, Chat, FeatureSummary } from "../../src/core/wire.ts";
-import { slipId, slipTitle } from "./slips.ts";
+import { slipChat, slipId, slipTitle } from "./slips.ts";
 import { INBOX, ROUTINES } from "./types.ts";
 
 /** The chats that are not conversations but feeds: pinned at the end of the list, under their own names. */
@@ -38,8 +38,8 @@ export function waitingChats(
 ): Set<string> {
   const out = new Set<string>();
   for (const a of slips) {
-    const chat = a.kind === "gate" ? features.find((f) => f.id === a.channel)?.chat : a.channel;
-    if (chat != null) out.add(chat);
+    const chat = slipChat(a, features);
+    if (chat !== null) out.add(chat);
   }
   return out;
 }
@@ -149,7 +149,7 @@ export function waitingSlips(
   return slips.map((a) => {
     const id = slipId(a);
     const f = features.find((x) => x.id === a.channel);
-    const chat = a.kind === "gate" ? (f?.chat ?? null) : a.channel;
+    const chat = slipChat(a, features);
     const named = chats.find((c) => c.id === chat);
     return {
       id,

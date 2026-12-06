@@ -1,12 +1,13 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
+  type SyntheticEvent,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
-import type { ChannelMsg, RateLimit } from "../../src/core/wire.ts";
+import type { AreaReply, ChannelMsg, RateLimit } from "../../src/core/wire.ts";
 import { call, post } from "./api.ts";
 
 /** The raw event feed of the stream: every message as it came; returns the stop. */
@@ -73,13 +74,43 @@ export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, cl
   }, [open, box]);
 }
 
+/** Calls `fn` every `ms` while `ms` is above 0; 0 is not polling. */
+export function usePoll(fn: () => void, ms: number) {
+  useEffect(() => {
+    if (!ms) return;
+    const t = setInterval(fn, ms);
+    return () => clearInterval(t);
+  }, [fn, ms]);
+}
+
+/** How often an open card asks its route again, in ms. */
+export const CARD_POLL_MS = 2000;
+
+/** A `details` card's open state, so what a card polls is asked only while it is open. Spread `props` on the `details`. */
+export function useOpen() {
+  const [open, setOpen] = useState(false);
+  return {
+    open,
+    props: { onToggle: (e: SyntheticEvent<HTMLDetailsElement>) => setOpen(e.currentTarget.open) },
+  };
+}
+export type CardProps = ReturnType<typeof useOpen>["props"];
+
+/** A Connections card over its GET `url`: what the route said (`useResource`), asked again every `CARD_POLL_MS` only while
+ *  the card is open; spread `props` on its `details`. */
+export function useCard<T>(url: string) {
+  const card = useOpen();
+  return { props: card.props, ...useResource<T>(url, card.open ? CARD_POLL_MS : 0) };
+}
+
 /** What a tab's GET said: its body, or why it has none (`gone`: 403 or 404, the server does not offer this tab);
- *  `loading` until it said either. */
-export function useResource<T>(url: string, every = 0) {
+ *  `loading` until it said either. A `url` of null asks nothing yet (the last body stays when it goes back to null). */
+export function useResource<T>(url: string | null, every = 0) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [gone, setGone] = useState(false);
   const load = useCallback(async () => {
+    if (url === null) return;
     const r = await call<T>(url);
     if (r.ok) {
       setData(r.body);
@@ -91,12 +122,8 @@ export function useResource<T>(url: string, every = 0) {
       setError(unavailable ? "This server does not offer this." : r.error);
     }
   }, [url]);
-  useEffect(() => {
-    load();
-    if (!every) return;
-    const t = setInterval(load, every);
-    return () => clearInterval(t);
-  }, [load, every]);
+  useEffect(() => void load(), [load]);
+  usePoll(load, every);
   return { data, error, gone, loading: data === null && !error, load };
 }
 
@@ -137,20 +164,21 @@ export function useLock(ms = 4000) {
   return [locked, lock] as const;
 }
 
-/** Runs command lines through a tab's route: `POST {command}` -> `{reply}`. One at a time (`busy` = the key of the
+/** Runs command lines through a tab's route: `POST {command}` -> `{reply, ok}`. One at a time (`busy` = the key of the
  *  running one, buttons lock until its answer), its `reply` shown under the tab; a refusal or a dead server is a reply,
- *  not a throw. `run` says whether the line worked. `reload` runs after each. */
+ *  not a throw. `run` says whether the line worked: the server answered and the command ran to its end (`ok` of the
+ *  answer; a route that sends none counts as done). `reload` runs after each. */
 export function useRun(url: string, reload: () => void) {
   const [busy, setBusy] = useState("");
   const [reply, setReply] = useState("");
   const run = async (command: string, key = command) => {
     if (busy) return false;
     setBusy(key);
-    const r = await post(url, { command });
+    const r = await post<Partial<AreaReply>>(url, { command });
     setReply(r.ok ? String(r.body.reply ?? "") : r.error);
     setBusy("");
     reload();
-    return r.ok;
+    return r.ok && r.body.ok !== false;
   };
   /** Button text: `working…` while this key runs. */
   const label = (key: string, text: string) => (busy === key ? "working…" : text);
@@ -218,3 +246,6 @@ export function useMenuKeys(open: boolean, leave: () => void) {
   };
   return { ref, onKeyDown };
 }
+
+/** What `useRun` gives a card: `busy`, `reply`, `run`, `label`. */
+export type Run = ReturnType<typeof useRun>;

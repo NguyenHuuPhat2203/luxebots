@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Changes, changeKey } from "../src/chat/changes.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type CheckResult, FILE, selfPass } from "../src/core/flow.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { until } from "./support/hand.ts";
 import { AUTO, CHAT, chatEnv, GREEN, node } from "./support/writer.ts";
 
@@ -31,7 +31,7 @@ test("test_a_first_write_opens_a_change_and_the_next_turns_add_to_it", async () 
       [CHAT, "change", changeKey(c.id)], // the same change, its slip put up again
     ],
   );
-  assert.deepEqual(e.human.settled, [[CHAT, changeKey(c.id), null]]); // withdrawn while the turn ran
+  assert.deepEqual(e.human.settled, [[CHAT, "change", changeKey(c.id), null]]); // withdrawn while the turn ran
 });
 
 test("test_a_green_change_passes_on_its_own_when_the_repo_opted_in", async () => {
@@ -188,7 +188,7 @@ test("test_approving_a_change_closes_it_and_a_second_answer_finds_nothing", asyn
   assert.equal(after.by, "human");
   assert.equal(after.reason, "looks right");
   assert.notEqual(after.closed_at, null);
-  assert.deepEqual(e.human.settled.at(-1), [CHAT, key, true]);
+  assert.deepEqual(e.human.settled.at(-1), [CHAT, "change", key, true]);
   assert.equal(e.read("a.txt"), "x\n"); // kept
   assert.equal(e.changes.answer(CHAT, key, true, ""), null);
   assert.equal(e.changes.answer(CHAT, key, false, "late"), null);
@@ -208,7 +208,6 @@ test("test_rejecting_a_change_puts_the_files_back_and_asks_the_developer_to_redo
     approved: false,
     reason: "too big",
     scope: "once",
-    kit: null,
   });
   assert.equal(e.read("a.txt"), "before\n"); // put back
   assert.ok(!existsSync(path.join(e.repo, "new.txt"))); // it did not exist before
@@ -220,7 +219,7 @@ test("test_rejecting_a_change_puts_the_files_back_and_asks_the_developer_to_redo
   const [after] = e.changes.all();
   assert.equal(after.state, "rejected");
   assert.equal(after.reason, "too big");
-  assert.deepEqual(e.human.settled.at(-1), [CHAT, changeKey(c.id), false]);
+  assert.deepEqual(e.human.settled.at(-1), [CHAT, "change", changeKey(c.id), false]);
   await e.orch.waitIdle(); // the turn it asked for
   const redo = e.brain.asked.at(-1) ?? "";
   assert.match(redo, /sent your change back: too big\./);
@@ -235,7 +234,7 @@ test("test_an_open_change_is_back_after_a_restart_with_its_slip_and_its_undo", a
   e.put("a.txt", "before\n");
   await e.turn({ "a.txt": "after\n" }, 0.25);
   const [c] = e.changes.all();
-  const again = new Changes(e.db, e.state, e.repo, new FakeHumans());
+  const again = new Changes(e.db, e.state, e.repo, new FakeChatHumans());
   assert.equal(again.slips().length, 1);
   assert.equal(again.slips()[0].key, changeKey(c.id));
   assert.equal(again.asking(CHAT), changeKey(c.id));
@@ -243,7 +242,7 @@ test("test_an_open_change_is_back_after_a_restart_with_its_slip_and_its_undo", a
   const done = again.answer(CHAT, changeKey(c.id), false, "no");
   assert.equal(e.read("a.txt"), "before\n"); // the snapshot outlived the process
   assert.match(done?.note ?? "", /put back: a\.txt/);
-  assert.equal(new Changes(e.db, e.state, e.repo, new FakeHumans()).slips().length, 0);
+  assert.equal(new Changes(e.db, e.state, e.repo, new FakeChatHumans()).slips().length, 0);
 });
 
 test("test_the_shared_rule_lets_a_change_pass_only_on_green_checks_the_repo_trusts_or_a_flow_without_a_gate", () => {
@@ -273,7 +272,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_described_when_it_is_loaded_a
   const turn = e.lobby.say("go", { chat: CHAT });
   await e.brain.hanging.promise; // it wrote; the server dies here: `end` never runs
   assert.deepEqual(e.changes.all()[0].files, []);
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const again = new Changes(e.db, e.state, e.repo, human);
   const [ask] = again.slips();
   assert.match(ask.text, /^Change #1: 2 files \(\+2 -1\)/);
@@ -298,7 +297,7 @@ test("test_a_reload_after_a_finished_turn_does_not_seal_over_a_hand_edit", async
   e.put("a.txt", "before\n");
   await e.turn({ "a.txt": "after\n" });
   e.put("a.txt", "edited by hand\n"); // between the slip and the restart
-  const again = new Changes(e.db, e.state, e.repo, new FakeHumans());
+  const again = new Changes(e.db, e.state, e.repo, new FakeChatHumans());
   const done = again.answer(CHAT, changeKey(1), false, "no");
   assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
   assert.equal(e.read("a.txt"), "edited by hand\n");
@@ -309,7 +308,7 @@ test("test_a_round_that_was_stale_before_a_restart_does_not_let_the_change_pass_
   e.brain.after = { "late.txt": "written after the checks\n" };
   await e.turn({ "a.txt": "x\n" });
   assert.equal(e.changes.all()[0].state, "open"); // the green round is older than late.txt
-  const again = new Changes(e.db, e.state, e.repo, new FakeHumans());
+  const again = new Changes(e.db, e.state, e.repo, new FakeChatHumans());
   again.begin(CHAT); // a turn that writes nothing
   await again.end(CHAT, "done");
   assert.equal(again.all()[0].state, "open");

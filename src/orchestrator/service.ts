@@ -6,7 +6,6 @@
  * context windows are `context`.
  */
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
@@ -17,34 +16,27 @@ import type { GitConfig } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
-import type { HarnessMemory, Memory } from "../memory/index.ts";
+import type { Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import {
-  errorText,
-  isOSError,
-  type Json,
-  pyRepr,
-  relativeTo,
-  resolveReal,
-  ValueError,
-} from "../std/compat.ts";
+import { type Json, pyRepr, ValueError } from "../std/compat.ts";
 import { RepoBot } from "./bot.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
+import { MemoryFeed } from "./feed.ts";
+import { Finish } from "./finish.ts";
 import type { Humans } from "./ports.ts";
-import { PATH, record } from "./record.ts";
 import { AgentRunner, type ChecksRun, cutOff, type Place, type Sleep } from "./runner.ts";
-import { FEATURE_ID, Shipping } from "./ship.ts";
+import { Shipping } from "./ship.ts";
 import {
   type Action,
-  By,
   DEFAULT_LIMITS,
   type Event,
   EventKind,
   Feature,
+  FROZEN_WHILE_OFF,
   Gate,
   holding,
   type IssueRef,
@@ -53,9 +45,9 @@ import {
   type Limits,
   newEvent,
   type Payloads,
+  payloadOf,
   State,
   step,
-  title,
   waitingGates,
 } from "./state.ts";
 import { type EventStore, Links } from "./store.ts";
@@ -121,10 +113,14 @@ interface StartOptions {
 
 interface DecideOptions {
   reason?: string;
-  at?: [Gate, string | null] | null;
-  chat?: string | null;
+  /** the (gate, task) answered; default the oldest waiting */
+  at?: [Gate, string | null];
+  /** the chat it was answered in; absent: the web card */
+  chat?: string;
+  /** the chat's editor lends its tools to the agents this sets off */
   editor?: boolean;
-  output?: Json | null;
+  /** the spec or plan as the human edited it */
+  output?: Json;
 }
 
 /** What a way into the gated flow answers while `/settings flows` is off. */
@@ -164,7 +160,9 @@ export class Orchestrator {
   private readonly locks = new Map<string, Lock>();
   /** feature -> the actions `execute` was asked for while the flow was off, for `resume()` to run. */
   private readonly frozen = new Map<string, Action[]>();
-  private remembered = false;
+  /** What the events teach the project's memory (null: it has none). */
+  private readonly feed: MemoryFeed | null;
+  private readonly finish: Finish;
   /** feature -> the handles of those jobs, so deleting the feature can stop them */
   private readonly jobs = new Map<string, Set<{ abort(): void; promise: Promise<void> }>>();
   /** feature -> run id (its task's id, else its role) -> what stops that one agent run alone */
@@ -186,6 +184,7 @@ export class Orchestrator {
     this.settings = opts.settings;
     this.store = store;
     this.memory = opts.memory ?? null;
+    this.feed = this.memory === null ? null : new MemoryFeed(this.memory);
     this.trust = opts.trust ?? null;
     this.sessions = sessions;
     this.human = human;
@@ -193,11 +192,17 @@ export class Orchestrator {
     this.limits = opts.limits ?? DEFAULT_LIMITS;
     this.onState = opts.onState ?? null;
     this._remote = opts.remote ?? false;
+    this.finish = new Finish({
+      repos,
+      limits: this.limits,
+      remote: this._remote,
+      notify: (fid, text) => human.notify(fid, text),
+    });
     const sleep = opts.sleep ?? realSleep;
     this.background = opts.background ?? new Background();
     this.links = opts.links ?? new Links();
     this.shots = opts.shots ?? null;
-    this.conductor = new Conductor({ off: this._remote });
+    this.conductor = new Conductor({ off: this._remote, now: opts.now });
     this.runner = new AgentRunner({
       brain,
       sessions,
@@ -215,6 +220,7 @@ export class Orchestrator {
       feature: (fid) => this.feature(fid),
       onTrace: opts.onTrace ?? null,
       sleep: opts.sleep,
+      now: opts.now,
       editorKit: opts.editorKit,
       place: async (fid, role, signal) => {
         const place = this.where(this.feature(fid), role);
@@ -229,7 +235,7 @@ export class Orchestrator {
       feature: (fid) => this.feature(fid),
       features: () => this.features(),
       notify: (fid, text) => human.notify(fid, text),
-      record: (f, dir) => this.writeRecord(f, dir),
+      record: (f, dir) => this.finish.writeRecord(f, dir),
       limits: this.limits,
       sleep,
       now: opts.now,
@@ -384,128 +390,27 @@ export class Orchestrator {
       lock = new Lock();
       this.locks.set(fid, lock);
     }
-    const { feature, before, planned, actions, reopened } = await lock.run(async () => {
+    const { feature, before, planned, actions } = await lock.run(async () => {
       // A copy: the cached state may be in the hands of a reader right now.
       const feature = deepcopy(this.feature(fid));
       const before = feature.decisions.length;
-      const reopened = event.kind === EventKind.PR_OPENED && feature.pr !== null;
       const planned = feature.planned !== null;
       // Step first: an event the state machine refuses (a hand-edited spec of the wrong
       // type) is thrown to the caller and never written, or no replay of the log could pass it.
       const actions = step(feature, event, this.limits);
       this.store.append(event);
       this._features.set(fid, [this.store.mark(fid), feature]);
-      return { feature, before, planned, actions, reopened };
+      return { feature, before, planned, actions };
     });
     this.conductor.settle(fid, holding(feature)); // a change decided, or the feature moved on: its files go back
-    if (this.memory) this.remember(this.memory.harness, feature, { before, planned });
+    this.feed?.feed(feature, { before, planned });
     if (this.onState) this.onState(feature, event);
     for (const action of actions) await this.execute(feature, action);
-    if (event.kind === EventKind.DEPLOYED && feature.state === State.DEPLOYED) {
-      this.dropUndo(feature.id);
-      // Git features already wrote and committed their record into the worktree during ShipPR.
-      if (feature.git === null) await this.writeRecord(feature);
-    }
-    if (
-      event.kind === EventKind.PR_MERGED ||
-      event.kind === EventKind.PR_CLOSED ||
-      (event.kind === EventKind.REJECTED && feature.state === State.DECLINED)
-    ) {
-      await this.shipping.drop(feature);
-    }
-    if (reopened) await this.bot.pushed(feature);
   }
 
-  /**
-   * Rebuild the memory from the event log, once: when its file is new (the first open
-   * of the graph; a company server never resumes). An older graph is not replayed, so what
-   * the human deleted from it stays deleted; live events feed it as they come.
-   */
+  /** Rebuild the memory from the event log, once (see `MemoryFeed.rebuild`). */
   rememberAll(): void {
-    if (this.remembered) return; // once: a later call would bring back what the human deleted
-    this.remembered = true;
-    if (this.memory?.fresh) {
-      for (const f of this.features()) {
-        this.remember(this.memory.harness, f, { before: 0, settle: false });
-      }
-    }
-  }
-
-  /**
-   * What the feature's new events teach the memory: its name and request, the plan's
-   * tasks and files (once it has one, approved by a human or not asked), the changes
-   * approved, every human answer at a gate (`decided` keeps the rejections and the
-   * answers given with a reason). `planned`: the plan was already recorded. `settle` is off
-   * when rebuilding from the log: those gates were answered long ago, and the facts written
-   * since belong to the gates still to come.
-   */
-  private remember(
-    h: HarnessMemory,
-    f: Readonly<Feature>,
-    {
-      before,
-      planned = false,
-      settle = true,
-    }: { before: number; planned?: boolean; settle?: boolean },
-  ): void {
-    h.feature(f.id, title(f), f.request);
-    if (f.planned && !planned) {
-      h.planned(
-        f.id,
-        f.planned.tasks.map((t) => [t.id, String(t.role), t.files]),
-      );
-    }
-    for (let n = before; n < f.decisions.length; n++) {
-      const d = f.decisions[n];
-      const task: string | null = d.task_id;
-      let files = task ? [...(f.touched.get(task) ?? [])] : [];
-      if (task && files.length === 0 && f.planned) {
-        files = [...(f.planned.tasks.find((t) => t.id === task)?.files ?? [])];
-      }
-      h.decided(
-        f.id,
-        n,
-        { gate: d.gate, task, approved: d.approved, by: d.by, reason: d.reason },
-        files,
-      );
-      if (settle) h.settle(f.id, task, { approved: d.approved, human: d.by === By.HUMAN });
-      if (d.approved && d.gate === Gate.CHANGE && task) {
-        const shipped = f.shipped.get(task)?.files;
-        h.changed(f.id, task, shipped && shipped.length > 0 ? shipped : files);
-      }
-    }
-  }
-
-  /**
-   * The files a feature's tasks kept for an undo: none is coming once it is deployed,
-   * or when it starts over.
-   */
-  private dropUndo(feature_id: string): void {
-    for (const root of new Set(Object.values(this.repos))) {
-      rmSync(path.join(projectDir(root), "undo", feature_id), { recursive: true, force: true });
-    }
-  }
-
-  /**
-   * A deployed feature leaves its record in the repo (see `record`). Not on a company
-   * server: the repo is not on this disk.
-   */
-  private async writeRecord(f: Readonly<Feature>, targetRepo?: string): Promise<void> {
-    const repo = targetRepo ?? this.repos[Role.TECH_LEAD];
-    if (repo === undefined || this._remote) return;
-    if (!FEATURE_ID.test(f.id)) return;
-    const rel = PATH.replace("{id}", f.id);
-    const full = path.join(repo, rel);
-    if (relativeTo(resolveReal(repo), resolveReal(full)) === null) return;
-    try {
-      mkdirSync(path.dirname(full), { recursive: true });
-      writeFileSync(full, record(f, this.limits), "utf-8");
-    } catch (e) {
-      if (!isOSError(e)) throw e;
-      await this.human.notify(f.id, `record not written: ${errorText(e)}`);
-      return;
-    }
-    await this.human.notify(f.id, `record written: ${rel}`);
+    this.feed?.rebuild(this.features());
   }
 
   private mainRepo(): string | null {
@@ -614,7 +519,7 @@ export class Orchestrator {
    * A human's answer to a gate -> what was decided ("plan approved"), or null when
    * the feature does not wait there. `at` = the (gate, task) answered, default the
    * oldest waiting; `chat` = the chat it was answered in (`editor`: with its tools
-   * for the agents this sets off), null = the web card; `output` = the spec/plan as
+   * for the agents this sets off), absent = the web card; `output` = the spec/plan as
    * the human edited it. A `ValueError` (`FLOWS_OFF`) while the flow is off, as `startFeature`.
    */
   async decide(
@@ -623,7 +528,7 @@ export class Orchestrator {
     opts: DecideOptions = {},
   ): Promise<string | null> {
     if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
-    const { reason = "", at = null, chat = null, editor = false, output = null } = opts;
+    const { reason = "", at, chat, editor = false, output } = opts;
     const waiting = waitingGates(this.feature(feature_id));
     if (waiting.length === 0 || (at && !waiting.some((w) => w[0] === at[0] && w[1] === at[1]))) {
       return null;
@@ -631,13 +536,13 @@ export class Orchestrator {
     const [gate, task_id] = at ?? waiting[0];
     if (this._remote) {
       // the feature keeps the chat that started it
-    } else if (chat === null) {
+    } else if (chat === undefined) {
       this.links.web(feature_id);
     } else {
       this.links.touch(chat, feature_id, editor);
     }
     const payload: Payloads["approved"] = { gate, task_id, reason };
-    if (output !== null) payload.output = output;
+    if (output !== undefined) payload.output = output;
     const kind = approved ? EventKind.APPROVED : EventKind.REJECTED;
     const files = task_id ? (this.feature(feature_id).changes.get(task_id)?.files ?? []) : [];
     await this.handle(newEvent(feature_id, kind, payload));
@@ -677,10 +582,10 @@ export class Orchestrator {
     this.store.delete(feature_id);
     this.frozen.delete(feature_id);
     this._features.delete(feature_id);
-    this.dropUndo(feature_id);
+    this.finish.dropUndo(feature_id);
     if (this.memory) this.memory.harness.dropFeature(feature_id);
     if (first === undefined) return false;
-    const req = { ...(first.payload as Payloads["requested"]) };
+    const req = { ...payloadOf(first, EventKind.REQUESTED) };
     delete req.git;
     const freshGit = await this.shipping.snapshot(req.request, feature_id);
     if (freshGit) req.git = freshGit;
@@ -740,7 +645,7 @@ export class Orchestrator {
     const fid = feature.id;
     // Frozen while the flow is off: no agent, staging, deploy or slip. The event stays in the
     // log, so `resume()` re-derives the work when the flow is on again.
-    if (!this.settings.flowsOn() && action.kind !== "notify") {
+    if (!this.settings.flowsOn() && FROZEN_WHILE_OFF[action.kind]) {
       this.frozen.set(fid, [...(this.frozen.get(fid) ?? []), action]);
       return;
     }
@@ -789,6 +694,18 @@ export class Orchestrator {
         break;
       case "notify":
         await this.human.notify(fid, action.text);
+        break;
+      case "drop_undo":
+        this.finish.dropUndo(fid);
+        break;
+      case "write_record":
+        await this.finish.writeRecord(feature);
+        break;
+      case "drop_worktree":
+        await this.shipping.drop(feature);
+        break;
+      case "repushed":
+        await this.bot.pushed(feature);
         break;
       default: {
         const unreachable: never = action;

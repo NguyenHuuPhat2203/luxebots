@@ -3,7 +3,7 @@ import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { skillWriter } from "../src/agents/agents.ts";
+import { skillWriter } from "../src/agents/lobby_agents.ts";
 import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
 import { Memory, Who } from "../src/memory/index.ts";

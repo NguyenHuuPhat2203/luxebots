@@ -6,12 +6,11 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { Lobby } from "../src/chat/lobby.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import type { JobMsg, JobsBody } from "../src/core/wire.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -19,14 +18,21 @@ import * as checks from "../src/repo/checks.ts";
 import { unixNow } from "../src/std/compat.ts";
 import { LIVE, Lines } from "../src/ui/lines.ts";
 import { Channels } from "../src/ui/project.ts";
-import { FakeAuth, lobbyDeps, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import {
+  FakeAuth,
+  lobbyDeps,
+  newLobby,
+  personalApp,
+  startServer,
+  tmpDir,
+} from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
 type Update = Parameters<NonNullable<Parameters<typeof checks.run>[3]>>[0];
 
 /** A channel that keeps the jobs it was told of. */
-class Jobs extends FakeHumans {
+class Jobs extends FakeChatHumans {
   jobs: [string, Update][] = [];
 
   override job(channel: string, job: Update): void {
@@ -147,7 +153,7 @@ test("test_a_job_is_live_so_no_log_keeps_it_and_a_chat_window_never_sees_it", ()
       status: "running",
       started: 5,
     });
-    assert.equal(new Lines([], "web:1").call(msg), null);
+    assert.equal(new Lines([], { chat: "web:1" }).call(msg), null);
   });
 });
 
@@ -247,7 +253,7 @@ test("test_the_developers_checks_report_to_its_chat", async () => {
   const human = new Jobs();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = new Lobby(orch, brain, sessions, human, orch.background, {
+  const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),
     cwd: repo,
   });

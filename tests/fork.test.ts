@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { ForkRefused } from "../src/chat/context.ts";
-import type { Seat } from "../src/chat/lobby.ts";
+import type { Seat } from "../src/chat/seats.ts";
 import {
   ALIASES,
   type BrainRequest,

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import FieldForm from "./FieldForm.tsx";
 import { DAYS, KINDS, type Kind, routineLine, type When } from "../lines.ts";
+import { money } from "../fmt.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoutineStatus } from "../../../src/core/wire.ts";
 import { MODELS } from "../types.ts";
@@ -55,7 +56,7 @@ export default function Routines() {
             <dt>Next run</dt>
             <dd>{next(r)}</dd>
             <dt>Cost</dt>
-            <dd>${r.cost_usd.toFixed(3)}</dd>
+            <dd>{money(r.cost_usd, 3)}</dd>
           </dl>
           <div className="row">
             <button

@@ -4,7 +4,6 @@ import {
   type Answer,
   takesFocus,
   changeOf,
-  checkLine,
   checksNote,
   choices,
   oneLine,
@@ -14,6 +13,7 @@ import {
   toolOf,
 } from "../slips.ts";
 import { fileNotes } from "../changes.ts";
+import { checkText } from "../fmt.ts";
 import { GateHead, GateShots, shotsOf } from "./GateRecord.tsx";
 
 /** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
@@ -45,7 +45,7 @@ function ChangeBody({ slip }: { slip: SlipMsg }) {
         <div className="ask-checks">
           {d.checks.map((c) => (
             <span key={c.name} data-ok={String(c.ok)}>
-              {checkLine(c)}
+              {checkText(c)}
             </span>
           ))}
         </div>

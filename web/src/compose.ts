@@ -5,6 +5,15 @@ const MAX_IMAGES = 4;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const IMAGE_LIMITS = "Up to 4 images, 5 MB each: png, jpeg, gif or webp.";
 
+/** An image the person attached: `data` is base64 without the `data:` prefix. */
+export type Pic = { media_type: string; data: string; name: string };
+/** What the composer hands over to be sent. */
+export type Draft = { text: string; images: Pic[] };
+
+/** The files of a drop, a paste or a picker that are images. */
+export const imageFiles = <F extends { type: string }>(list: ArrayLike<F> | null): F[] =>
+  Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
+
 /** Why a file cannot join the `have` images already attached, or null when it can (the server checks again). */
 export function checkImage(
   f: { name: string; type: string; size: number },

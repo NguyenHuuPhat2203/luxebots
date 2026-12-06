@@ -10,7 +10,7 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Queue } from "../src/std/aio.ts";
 import type { Project } from "../src/ui/project.ts";
 import { Channels } from "../src/ui/project.ts";
-import { answer, listSlips } from "../src/ui/slips.ts";
+import { answer, asking, listSlips } from "../src/ui/slips.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 import { CHAT, Writer } from "./support/writer.ts";
 
@@ -43,7 +43,7 @@ async function leave(p: Project, brain: Writer): Promise<string> {
   brain.script = { "a.txt": "x\n" };
   await p.lobby.say("go", { chat: CHAT }).promise;
   await p.orch.waitIdle();
-  const key = p.lobby.asking(CHAT).change;
+  const key = asking(p, CHAT).change;
   assert.ok(key);
   return key;
 }
@@ -180,10 +180,8 @@ test("test_approve_with_no_id_takes_a_waiting_tool_call_first_then_the_change_th
   const { project, fid } = await waiting();
   const calls: string[] = [];
   let up: { tool: string | null; change: string | null } = { tool: "tool:7", change: "change:2" };
-  mock.method(project.lobby, "asking", () => up);
-  mock.method(project.lobby, "kindOf", (_chat: string, key: string) =>
-    key.startsWith("tool:") ? "tool" : key === up.change ? "change" : null,
-  );
+  mock.method(project.approvals, "asking", () => up.tool);
+  mock.method(project.changes, "asking", () => up.change);
   mock.method(
     project.lobby,
     "answerSlip",
@@ -239,8 +237,8 @@ test("test_the_channel_logs_a_change_slip_but_not_a_tool_slip_and_settles_by_key
   const seen = channels.subscribe();
   channels.slip(CHAT, "change", "change:1", "a change", { id: 1 });
   channels.slip(CHAT, "tool", "tool:9", "Bash: ls", { tool: "Bash" });
-  channels.settle(CHAT, "change:1", true);
-  channels.settle(CHAT, "tool:9", null);
+  channels.settle(CHAT, "change", "change:1", true);
+  channels.settle(CHAT, "tool", "tool:9", null);
   const logged = log.load(CHAT);
   assert.equal(logged.length, 1); // the tool slip lives only in the run that asked
   assert.deepEqual(
@@ -299,6 +297,6 @@ test("test_approve_with_a_word_that_is_no_id_names_what_it_would_answer_while_a_
   project.settings.setFlows(false); // not a question about the flow, whatever its switch says
   assert.equal(await typed(project, "/approve typo"), said);
   project.settings.setFlows(true);
-  assert.equal(project.lobby.asking(CHAT).change, key); // nothing was answered
+  assert.equal(asking(project, CHAT).change, key); // nothing was answered
   assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
 });

@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Changes } from "../src/chat/changes.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Memory, Who } from "../src/memory/index.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { Routines } from "../src/reports/routines.ts";
+import { routineCommand } from "../src/ui/commands/inbox.ts";
 import { Commands } from "../src/ui/commands/index.ts";
 import { memoryCommands } from "../src/ui/commands/memory.ts";
 import { retroCommands } from "../src/ui/commands/retro.ts";
@@ -23,15 +23,16 @@ import { lobbyDeps, tmpDir, WEB } from "./support/helpers.ts";
 const DEV = new Who("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
-function graph(tmp: string, notes = false): Memory {
+function graph(tmp: string, notes = false, now?: () => number): Memory {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  return new Memory(path.join(tmp, "memory.db"), repo, notes ? path.join(tmp, "notes") : null);
+  return new Memory(path.join(tmp, "memory.db"), repo, notes ? path.join(tmp, "notes") : null, now);
 }
 
 function linted(tmp: string): Memory {
-  const g = graph(tmp, true);
+  let t = Date.now() / 1000; // the memory's clock: a fact said 31 days ago is a fact said when it read so
+  const g = graph(tmp, true, () => t);
   const h = new Who("human", { chat: "web:1" });
   g.agents.remember(DEV, {
     text: "LIMIT is 10",
@@ -46,10 +47,9 @@ function linted(tmp: string): Memory {
   say("billing runs nightly!", "project", "billing"); // 3: duplicate of 2
   say("PDF is built in a queue", "project", "pdf export"); // 4
   say("PDF fonts are embedded", "project", "pdf exports"); // 5
+  t -= 31 * 86400;
   say("Vendor allows ten calls a second", "reference", "vendor"); // 6
-  const db = new DatabaseSync(path.join(tmp, "memory.db"));
-  db.prepare("UPDATE fact SET used_at = ? WHERE id = 6").run(Date.now() / 1000 - 31 * 86400);
-  db.close();
+  t += 31 * 86400;
   say("Staging is slow on Mondays", "project", "staging"); // 7
   const who = new Who("software-engineer", { feature: A, task: "api", gated: true });
   g.agents.remember(DEV, {
@@ -85,12 +85,12 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
     store,
     new FakeBrain(),
     new InMemorySessionStore(),
-    new FakeHumans(),
+    new FakeChatHumans(),
     {},
     { ...lobbyDeps(), memory: g },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
-  const changes = new Changes(":memory:", tmp, tmp, new FakeHumans());
+  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
   const retro = new Retro(
     orch,
     new FakeBrain(
@@ -117,7 +117,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Memory) {
     new EventStore(),
     brain,
     new InMemorySessionStore(),
-    new FakeHumans(),
+    new FakeChatHumans(),
     {},
     { ...lobbyDeps(), memory: g },
   );
@@ -149,10 +149,10 @@ test("test_the_memory_routine_proposes_and_apply_carries_one_out", async () => {
   const brain = new FakeBrain(done(out));
   const { rs, notes, cmds, said } = memoryRoutine(dir, brain, g);
 
-  assert.ok((await rs.command("memory daily 08:00")).includes("added"));
+  assert.ok((await routineCommand(rs, "memory daily 08:00")).includes("added"));
   const [added] = rs.status();
   assert.ok(added.kind === "memory" && added.model);
-  assert.ok((await rs.command(`run ${added.id}`)).includes("routine"));
+  assert.ok((await routineCommand(rs, `run ${added.id}`)).includes("routine"));
   await cmds.run("/memory apply 1", { ...WEB, chat: "web:1" });
 
   assert.ok(notes[0].includes("2 duplicates") && notes[0].includes("1. retire #1: duplicate"));
@@ -171,8 +171,8 @@ test("test_the_memory_routine_asks_nothing_of_a_clean_memory", async () => {
   const brain = new FakeBrain();
   const { rs, notes } = memoryRoutine(tmp, brain, graph(tmp));
 
-  await rs.command("memory daily 08:00 haiku");
-  assert.ok((await rs.command(`run ${rs.status()[0].id}`)).includes("nothing new"));
+  await routineCommand(rs, "memory daily 08:00 haiku");
+  assert.ok((await routineCommand(rs, `run ${rs.status()[0].id}`)).includes("nothing new"));
 
   assert.deepEqual(brain.requests, []);
   assert.deepEqual(notes, []);
@@ -189,8 +189,8 @@ test("test_the_memory_routine_shows_the_model_the_facts_of_close_topics", async 
   const brain = new FakeBrain(done({ new: false, report: "", proposals: [] }));
   const { rs } = memoryRoutine(tmp, brain, g);
 
-  await rs.command("memory daily 08:00");
-  await rs.command(`run ${rs.status()[0].id}`);
+  await routineCommand(rs, "memory daily 08:00");
+  await routineCommand(rs, `run ${rs.status()[0].id}`);
 
   const asked = brain.requests[0].instruction;
   assert.ok(asked.includes("close topics PDF export | pdf exports"));

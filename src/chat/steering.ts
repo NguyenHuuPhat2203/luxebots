@@ -14,6 +14,11 @@ export interface Reports {
   delivered(chat: string, id: string): void;
 }
 
+/** The tool calls that wait for a human: a message typed to the developer denies them (`Approvals` is one). */
+export interface Waiting {
+  denyForText(chat: string, text: string): void;
+}
+
 /** A steer given back to the human before a Stop: the sender's id, its text and its images (as `QueuedMsg` of `wire.ts`). */
 export interface Unread {
   id: string;
@@ -101,13 +106,15 @@ export class Heard {
 
 export class Steering {
   private readonly reports: Reports;
+  private readonly waiting: Waiting;
   /** a chat's developer at work, listening: what the human types goes to it (`tell`) */
   private readonly listening = new Map<string, Heard>();
   /** steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending` */
   private readonly carried = new Map<string, Steer[]>();
 
-  constructor(reports: Reports) {
+  constructor(reports: Reports, waiting: Waiting) {
     this.reports = reports;
+    this.waiting = waiting;
   }
 
   /** A developer run of `chat` begins to listen; the steers carried over from its last run are its instruction. */
@@ -149,11 +156,16 @@ export class Steering {
     if (!stopped) for (const f of left) this.reports.delivered(chat, f.id);
   }
 
-  /** `text` to the chat's developer if it is at work (`id`: the sender's own, default a new one); false: nobody is listening. */
+  /**
+   * `text` to the chat's developer if it is at work (`id`: the sender's own, default a new one);
+   * false: nobody is listening. The tool calls that wait are denied with it: the human answered
+   * in words, and the model learns why.
+   */
   tell(chat: string, text: string, opts: { id?: string; images?: readonly Image[] } = {}): boolean {
     const s = this.listening.get(chat);
     if (s === undefined) return false;
     s.put({ id: opts.id ?? randomUUID(), text, images: opts.images ?? [] });
+    this.waiting.denyForText(chat, text);
     return true;
   }
 

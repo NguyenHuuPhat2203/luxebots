@@ -6,7 +6,7 @@
  * human deletes it); an agent's own fact that was never approved is dropped. The tools agents
  * remember and recall with are in `memory/tools.ts`, the Obsidian vault in `memory/export.ts`.
  *
- * `Graph` is the one place that wires the parts in `memory/` over one SQLite file; each caller
+ * `Memory` is the one place that wires the parts in `memory/` over one SQLite file; each caller
  * takes the part it needs: `harness` (what the gates write), `agents` (recall, remember, forget,
  * the brief), `human` (what the human sees and changes), `cleanup` (lint, propose, apply).
  */
@@ -47,10 +47,11 @@ export class Memory {
 
   /**
    * `repo` null: a company server, the repo is not on this disk (no file checks, no hashes);
-   * `notes`: the auto memory's folder, read as `note` entities.
+   * `notes`: the auto memory's folder, read as `note` entities; `now`: the clock in unix
+   * seconds (default: the real one).
    */
-  constructor(file: string, repo: string | null, notes: string | null = null) {
-    const store = new Store(file);
+  constructor(file: string, repo: string | null, notes: string | null = null, now?: () => number) {
+    const store = new Store(file, now);
     const entities = new Entities(store, repo);
     const folder = new Notes(store, entities, notes);
     const facts = new Facts(store, entities);

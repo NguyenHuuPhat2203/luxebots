@@ -3,7 +3,7 @@
  * `vscode_askQuestions` call, and how what it returns reads back (what was picked, the
  * human's answers to the spec's open questions). The endpoint decides the slip.
  */
-import type { SlipMsg, SpecData } from "../../core/wire.ts";
+import type { SlipKind, SlipMsg, SpecData } from "../../core/wire.ts";
 import { labelOf, type Verb, verbs } from "../lines.ts";
 
 export const ASK_TOOL = "vscode_askQuestions"; // VS Code's own question picker, offered in Agent mode
@@ -35,29 +35,48 @@ function specOf(ask: SlipMsg): SpecData {
   return (ask.data ?? {}) as SpecData; // the one cast: `data` is the spec as `ask` was given it
 }
 
+/** What differs by kind in the picker's wording: the header that names the slip, its question, and the one that asks what a Reject should change. */
+const WORDS: Record<
+  SlipKind,
+  {
+    header: (ask: SlipMsg) => string;
+    question: (ask: SlipMsg) => string;
+    rejecting: (ask: SlipMsg) => string;
+  }
+> = {
+  gate: {
+    header: (ask) => `${ask.channel} · ${ask.gate}${ask.task_id ? `:${ask.task_id}` : ""}`,
+    question: (ask) => {
+      const task = ask.task_id ? ` of task ${ask.task_id}` : "";
+      return `Approve the ${ask.gate}${task} of feature ${ask.channel}?`;
+    },
+    rejecting: (ask) => {
+      const task = ask.task_id ? ` of task ${ask.task_id}` : "";
+      return `Reject the ${ask.gate}${task} of feature ${ask.channel}: what should change?`;
+    },
+  },
+  change: {
+    header: (ask) => ask.key,
+    question: (ask) => `Approve ${ask.text.split("\n")[0]}?`,
+    rejecting: () => "Reject the change: what should change?",
+  },
+  tool: {
+    header: (ask) => ask.key,
+    question: (ask) => ask.text.split("\n").join(" "),
+    rejecting: () => "Reject the change: what should change?",
+  },
+};
+
 /**
  * What the picker calls a slip's question. The answer is read back by it, so it names the
  * one slip (a feature's gate: `<feature> · <gate>[:<task>]`; a chat's change or tool call:
  * its key), never the gate alone: two slips of one feature or chat do not share one.
  */
-function headerOf(ask: SlipMsg): string {
-  if (ask.kind !== "gate") return ask.key;
-  return `${ask.channel} · ${ask.gate}${ask.task_id ? `:${ask.task_id}` : ""}`;
-}
+const headerOf = (ask: SlipMsg): string => WORDS[ask.kind].header(ask);
 
 /** The header of the picker that asks what a Reject should change. */
 function whyHeader(ask: SlipMsg): string {
   return `${headerOf(ask)} · what to change`;
-}
-
-/** The words of a slip's own question. */
-function questionOf(ask: SlipMsg): string {
-  if (ask.kind === "gate") {
-    const task = ask.task_id ? ` of task ${ask.task_id}` : "";
-    return `Approve the ${ask.gate}${task} of feature ${ask.channel}?`;
-  }
-  const [head, ...rest] = ask.text.split("\n");
-  return ask.kind === "tool" ? [head, ...rest].join(" ") : `Approve ${head}?`;
 }
 
 /** The answer a picked option of the slip's question gives; null when it names none. */
@@ -74,16 +93,11 @@ export function pickedVerb(ask: SlipMsg, choice: string | null): Verb | null {
  */
 export function slipQuestion(ask: SlipMsg): PickerArgs {
   const fid = ask.channel;
-  const gate = ask.gate;
-  const task = ask.task_id ? ` of task ${ask.task_id}` : "";
   if (ask.rejecting) {
-    const what =
-      ask.kind === "gate"
-        ? `Reject the ${gate}${task} of feature ${fid}: what should change?`
-        : "Reject the change: what should change?";
+    const what = WORDS[ask.kind].rejecting(ask);
     return { questions: [{ header: whyHeader(ask), question: what.slice(0, 200) }] };
   }
-  const open = gate === "spec" ? (specOf(ask).questions ?? []) : [];
+  const open = ask.gate === "spec" ? (specOf(ask).questions ?? []) : [];
   return {
     questions: [
       ...open.map((q, i) => ({
@@ -96,7 +110,7 @@ export function slipQuestion(ask: SlipMsg): PickerArgs {
       })),
       {
         header: headerOf(ask),
-        question: questionOf(ask).slice(0, 200),
+        question: WORDS[ask.kind].question(ask).slice(0, 200),
         options: verbs(ask).map((v) => ({ label: labelOf(v, ask) })),
         allowFreeformInput: false,
       },

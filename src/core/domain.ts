@@ -373,12 +373,14 @@ export interface McpAccess {
   readonly read_only: boolean;
 }
 
+/** Whether a tool writes a file or runs a command: the one rule for "this role is read-only". */
+export function writesOrRuns(tool: string): boolean {
+  return FILE_WRITERS.has(tool) || tool === "Bash" || tool === "PowerShell";
+}
+
 /** Whether a run with these tools and lent functions can write a file or run a command. */
 export function mayWrite(tools: readonly string[], functions: readonly HarnessTool[]): boolean {
-  return (
-    tools.some((t) => FILE_WRITERS.has(t) || t === "Bash" || t === "PowerShell") ||
-    functions.some((f) => f.writes !== null || f.shell !== null)
-  );
+  return tools.some(writesOrRuns) || functions.some((f) => f.writes !== null || f.shell !== null);
 }
 
 /** What a live run lets its caller do to the subagents it started (`BrainRequest.on_control`). */
@@ -438,7 +440,8 @@ export function newBrainRequest(
     approval: "yolo",
     can_use_tool: null,
     mcp: null,
-    ...init,
+    // a field handed over as `undefined` (an optional callback not lent) keeps its default
+    ...(Object.fromEntries(Object.entries(init).filter(([, v]) => v !== undefined)) as typeof init),
   };
 }
 
@@ -524,17 +527,19 @@ export class Toolkit {
   constructor(
     functions: readonly HarnessTool[],
     swap: Readonly<Record<string, readonly string[]>>,
-    readonly_ = false,
-    note = "",
-    denied: readonly string[] = [],
-    confined = false,
+    opts: {
+      readonly readonly?: boolean;
+      readonly note?: string;
+      readonly denied?: readonly string[];
+      readonly confined?: boolean;
+    } = {},
   ) {
     this.functions = functions;
     this.swap = swap;
-    this.readonly = readonly_;
-    this.note = note;
-    this.denied = denied;
-    this.confined = confined;
+    this.readonly = opts.readonly ?? false;
+    this.note = opts.note ?? "";
+    this.denied = opts.denied ?? [];
+    this.confined = opts.confined ?? false;
   }
 
   /** An agent's tool names with its file built-ins swapped: same scope, editor's tools. */

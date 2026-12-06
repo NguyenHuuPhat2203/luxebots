@@ -5,7 +5,7 @@
  * (one review at a time, a few per turn, a little money per turn) and answers `none`, `nit`,
  * `concern` or `blocker`. What each does is the lobby's to carry out (`WatchHost`).
  */
-import { type Verdict, WatchdogAgent } from "../agents/agents.ts";
+import { type Verdict, WatchdogAgent } from "../agents/lobby_agents.ts";
 import { type Brain, clipText, costLine } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { type AgentTask, newAgentTask, type TraceEvent } from "../core/domain.ts";
@@ -63,9 +63,14 @@ export class Watchdog {
   private readonly brain: Brain;
   private readonly sessions: SessionStore;
   private readonly background: Background;
-  private readonly settings: Settings;
+  private readonly settings: Pick<Settings, "watchdog">;
 
-  constructor(brain: Brain, sessions: SessionStore, background: Background, settings: Settings) {
+  constructor(
+    brain: Brain,
+    sessions: SessionStore,
+    background: Background,
+    settings: Pick<Settings, "watchdog">,
+  ) {
     this.brain = brain;
     this.sessions = sessions;
     this.background = background;

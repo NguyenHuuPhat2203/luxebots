@@ -12,6 +12,7 @@ import {
   jobRows,
   jobs,
   order,
+  replaceJobs,
   rowText,
   seedJobs,
   stepText,
@@ -310,8 +311,8 @@ test("test_the_agents_table_lists_the_lead_the_subagents_and_the_feature_agents"
     doing: "export the report",
     tools: "2", // the Agent call and the shell
     requests: "",
-    tokens: "90.0K",
-    context: "41.0K",
+    tokens: "90k",
+    context: "41k",
     time: "1m10s",
   });
   assert.deepEqual(agentCells(rows[2], 200), {
@@ -321,8 +322,8 @@ test("test_the_agents_table_lists_the_lead_the_subagents_and_the_feature_agents"
     doing: "Do review",
     tools: "14",
     requests: "9",
-    tokens: "32.1K",
-    context: "12.4K",
+    tokens: "32k",
+    context: "12k",
     time: "50.0s",
   });
   // what the running feature agent is doing
@@ -380,8 +381,8 @@ test("test_live_job_messages_replace_each_other_and_the_server_list_seeds_them",
   // load: the stream spoke first, its word stays; reconnect: the server's list is the truth
   const live = { "f1/tests": check({ status: "done", ended: 150 }) };
   const list = [check(), check({ job: "lint", label: "lint" })];
-  assert.equal(seedJobs(live, list, false)["f1/tests"].status, "done");
-  assert.deepEqual(Object.keys(seedJobs(live, list, false)).sort(), ["f1/lint", "f1/tests"]);
-  assert.equal(seedJobs(live, list, true)["f1/tests"].status, "running");
-  assert.deepEqual(Object.keys(seedJobs(live, [], true)), []);
+  assert.equal(seedJobs(live, list)["f1/tests"].status, "done");
+  assert.deepEqual(Object.keys(seedJobs(live, list)).sort(), ["f1/lint", "f1/tests"]);
+  assert.equal(replaceJobs(list)["f1/tests"].status, "running");
+  assert.deepEqual(Object.keys(replaceJobs([])), []);
 });

@@ -106,3 +106,8 @@ export const OPENS: Readonly<Record<string, Opens>> = {
   "/search": "search",
   "/memory": "memory",
 };
+
+/** Commands whose arguments are a choice (`/login` and `/settings` are tabs of Settings now): picking one in the palette opens this box, one
+ *  list per step (↑↓, Enter, Esc back) like a CLI menu. Each path ends in one plain command. */
+export const BOXES = ["/agents", "/delete", "/approve", "/reject"] as const;
+export type Box = (typeof BOXES)[number];

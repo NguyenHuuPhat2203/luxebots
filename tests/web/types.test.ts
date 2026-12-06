@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CREW } from "../../src/agents/agents.ts";
+import { CREW } from "../../src/agents/lobby_agents.ts";
 import {
   ALIASES,
   Role,

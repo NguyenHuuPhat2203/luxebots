@@ -5,10 +5,10 @@ import { test } from "node:test";
 import { KEY_ENV } from "../src/brains/auth.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Changes } from "../src/chat/changes.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Inbox } from "../src/mail/inbox.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { compute, render, scorecard } from "../src/reports/stats.ts";
@@ -74,7 +74,7 @@ test("test_retro_status_lists_the_last_proposals_by_number", async () => {
     orch as never,
     brain,
     tmp,
-    new Changes(":memory:", tmp, tmp, new FakeHumans()),
+    new Changes(":memory:", tmp, tmp, new FakeChatHumans()),
   );
   assert.deepEqual(retro.status(), []);
   await retro.report();
@@ -116,7 +116,7 @@ test("test_using_api_key_follows_set_and_drop", async () => {
   assert.equal(a.usingApiKey(), false);
   await a.setApiKey("sk-ant-good");
   assert.equal(a.usingApiKey(), true);
-  assert.equal(a.env[KEY_ENV], "sk-ant-good");
+  assert.equal(a.runEnv()[KEY_ENV], "sk-ant-good");
   a.dropApiKey();
   assert.equal(a.usingApiKey(), false);
 });

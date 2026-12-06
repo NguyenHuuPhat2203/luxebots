@@ -1,5 +1,6 @@
 // What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/web/changes.test.ts).
 import type { SlipMsg, ChangeBody, ChannelMsg } from "../../src/core/wire.ts";
+import { Latest } from "./api.ts";
 
 /** The open change of a chat, as `GET /api/changes` gives it. */
 export type Change = NonNullable<ChangeBody["change"]>;
@@ -28,10 +29,6 @@ export const totals = (files: Change["files"]) =>
     added: 0,
     removed: 0,
   });
-
-/** How a check's result reads: `tests passed`, `lint failed`, `build did not run` (`ok` null: it could not be run). */
-export const checkText = (c: Change["checks"][number]) =>
-  `${c.name} ${c.ok === null ? "did not run" : c.ok ? "passed" : "failed"}`;
 
 /** What a file's `+A -R` does not say, as a quiet word on its row and the sentence that explains it (its title): lines
  *  whose ending changed (CRLF to LF) count in neither number, and a file the human changed after the turn is left as it
@@ -68,7 +65,7 @@ export const COOLDOWN = 500;
  *  `stop()`. `get` throws when the server did not answer: its message goes to `fail` and what is shown stays; the next
  *  reply that is shown goes to `put`, which is where a pane forgets the failure. */
 export class Loader<T> {
-  private sent = 0;
+  private readonly latest = new Latest();
   private cooling: ReturnType<typeof setTimeout> | undefined;
   private again = false;
   private done = false;
@@ -112,14 +109,14 @@ export class Loader<T> {
   }
 
   private async ask(): Promise<void> {
-    const n = ++this.sent;
+    const live = this.latest.start();
     let value: T;
     try {
       value = await this.get();
     } catch (e) {
-      if (!this.done && n === this.sent) this.fail(e instanceof Error ? e.message : String(e));
+      if (!this.done && live()) this.fail(e instanceof Error ? e.message : String(e));
       return;
     }
-    if (!this.done && n === this.sent) this.put(value);
+    if (!this.done && live()) this.put(value);
   }
 }

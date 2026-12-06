@@ -5,6 +5,7 @@
  */
 import { existsSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { now as clock } from "./model.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS entity (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
@@ -32,8 +33,11 @@ export class Store {
   private readonly db: DatabaseSync;
   private readonly stmts = new Map<string, StatementSync>();
   private depth = 0;
+  /** The clock every part stamps its rows with: unix seconds. */
+  readonly now: () => number;
 
-  constructor(file: string) {
+  constructor(file: string, now: () => number = clock) {
+    this.now = now;
     this.fresh = file === ":memory:" || !existsSync(file);
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);

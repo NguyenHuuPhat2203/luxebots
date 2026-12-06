@@ -7,15 +7,8 @@ import { test } from "node:test";
 // (`<folder>/<file>`), or one whole package: files of a package may import each other.
 const PACKAGES = new Set(["memory", "orchestrator", "ui"]);
 const LAYERS: Set<string>[] = [
-  new Set([
-    "std/aio",
-    "std/compat",
-    "std/difflib",
-    "std/redact",
-    "std/seal",
-    "core/wire",
-    "core/secrets",
-  ]),
+  new Set(["std/aio", "std/compat", "std/difflib", "std/redact", "std/seal", "core/wire"]),
+  new Set(["core/secrets", "std/web_call"]),
   new Set([
     "repo/repo",
     "repo/undo",
@@ -35,6 +28,7 @@ const LAYERS: Set<string>[] = [
   ]),
   new Set([
     "core/domain",
+    "chat/change_slip",
     "core/home",
     "core/users",
     "std/background",
@@ -60,14 +54,22 @@ const LAYERS: Set<string>[] = [
     "chat/fleet",
     "chat/queue",
     "chat/rewind",
+    "chat/seats",
+    "chat/turns",
     "chat/turn_checks",
     "repo/trust",
     "core/mcp",
   ]),
+  new Set(["brains/cli", "brains/claude_sdk", "brains/claude_values"]),
+  new Set(["brains/claude_trace", "brains/claude_prompt"]),
+  new Set(["brains/claude_hooks"]),
   new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
-  new Set(["agents/agents", "mail/mailboxes"]),
+  new Set(["agents/agents", "mail/mailboxes", "mail/store"]),
+  new Set(["agents/lobby_agents"]),
   new Set(["agents/roster", "mail/inbox", "chat/watchdog"]),
   new Set(["orchestrator"]),
+  new Set(["chat/developer"]),
+  new Set(["chat/humans"]),
   new Set([
     "chat/lobby",
     "chat/context",

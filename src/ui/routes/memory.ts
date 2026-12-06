@@ -1,19 +1,14 @@
 /** What the agents remember about the project on screen: the graph's facts and the auto memory's files. */
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { memoryFile, memoryFiles, removeMemoryFile } from "../../core/home.ts";
+import { memoryFiles, removeMemoryFile, writeMemoryFile } from "../../core/home.ts";
 import type { MemoryBody } from "../../core/wire.ts";
 import type { Outcome } from "../../memory/index.ts";
 import { readText } from "../../std/compat.ts";
 import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
-
-/** A fact the graph has not got: what the fact routes answer 404 to. */
-function noFact(fact: number): Outcome {
-  return { id: null, done: false, text: `no fact #${fact}` };
-}
 
 /** What a fact route answers: 404 for a fact that is not there, else the graph's own words. */
 function factAnswer(res: ServerResponse, outcome: Outcome): void {
@@ -42,7 +37,6 @@ export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
   }
 
   async function factForget(req: Req, res: ServerResponse): Promise<void> {
-    const g = cur(req).memory;
     const fact = Number(req.params.id);
     let why = "";
     try {
@@ -50,23 +44,21 @@ export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
     } catch (e) {
       if (!(e instanceof BadRequest)) throw e;
     }
-    factAnswer(res, g ? g.human.forget(fact, why) : noFact(fact));
+    factAnswer(res, cur(req).memory.human.forget(fact, why));
   }
 
   async function factDelete(req: Req, res: ServerResponse): Promise<void> {
-    const g = cur(req).memory;
-    const fact = Number(req.params.id);
-    factAnswer(res, g ? g.human.rm(fact) : noFact(fact));
+    factAnswer(res, cur(req).memory.human.rm(Number(req.params.id)));
   }
 
   async function memoryPut(req: Req, res: ServerResponse): Promise<void> {
-    const file = memoryFile(cur(req).repo, req.params.name);
     const body = await req.json();
-    if (file === null || typeof body.text !== "string") {
+    if (
+      typeof body.text !== "string" ||
+      !writeMemoryFile(cur(req).repo, req.params.name, body.text)
+    ) {
       return sendJson(res, { error: "bad memory file name or text" }, 400);
     }
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, body.text, "utf-8");
     sendJson(res, { ok: true });
   }
 

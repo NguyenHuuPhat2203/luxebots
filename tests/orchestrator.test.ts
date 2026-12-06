@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { AgentError, DeveloperAgent } from "../src/agents/agents.ts";
+import { AgentError } from "../src/agents/agents.ts";
+import { DeveloperAgent } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Context } from "../src/chat/context.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -18,7 +20,6 @@ import {
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type By,
@@ -107,7 +108,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     result(PASS, { session_id: "s-qa", cost_usd: 0.1 }),
     result(PASS, { session_id: "s-sec", cost_usd: 0.1 }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const store = new EventStore(path.join(tmp, "events.db"));
   const orch = new Orchestrator(
     store,
@@ -149,7 +150,7 @@ test("test_provider_error_is_retried_then_halts", async () => {
     result(null, { session_id: "s3", is_error: true, error: "down" }),
     result(null, { session_id: "s4", is_error: true, error: "still down" }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -202,7 +203,7 @@ test("test_work_cut_off_by_a_restart_is_started_again", async () => {
   store.append(newEvent("F21", EventKind.REQUESTED, { request: "r" }));
   store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC)); // waits at its spec gate
   const brain = new FakeBrain(result(CHANGE, { session_id: "s-ai", cost_usd: 0.1 }));
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
   const orch = new Orchestrator(
     store,
@@ -247,7 +248,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   );
   const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
   settings.setCacheTtl("1h");
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const store = new EventStore();
   const orch = new Orchestrator(
     store,
@@ -311,7 +312,7 @@ test("test_a_feature_that_is_deleted_while_an_agent_works_stops_that_agent_and_s
     }
   }
   const brain = new Hanging(result(SPEC, { session_id: "s-ba" }));
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
@@ -341,7 +342,7 @@ test("test_context_and_delete", async () => {
     newBrainResult({ session_id: "s-ba2", text: "compacted", cost_usd: 0.01 }),
     newBrainResult({ session_id: "s-ba3", text: "", structured: SPEC, cost_usd: 0.2 }),
   );
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   const store = new EventStore(`${tmp}/e.db`);
   const sessions = new InMemorySessionStore();
   const log = new UiLog();

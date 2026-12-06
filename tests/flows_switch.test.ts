@@ -16,6 +16,7 @@ import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { Routines } from "../src/reports/routines.ts";
 import { sleep } from "../src/std/aio.ts";
 import { ValueError } from "../src/std/compat.ts";
+import { routineCommand } from "../src/ui/commands/inbox.ts";
 import type { Project } from "../src/ui/project.ts";
 import { lobbyDeps, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 
@@ -164,13 +165,13 @@ test("test_a_cleanup_routine_is_refused_and_skipped_while_the_flow_is_off", asyn
     notify: (t) => notes.push(t),
   });
   settings.setFlows(false);
-  await assert.rejects(rs.command("cleanup weekly fri 17:00"), /flow is off/);
-  assert.match(await rs.command("report weekly fri 17:00"), /added/); // other kinds are unchanged
+  await assert.rejects(routineCommand(rs, "cleanup weekly fri 17:00"), /flow is off/);
+  assert.match(await routineCommand(rs, "report weekly fri 17:00"), /added/); // other kinds are unchanged
   settings.setFlows(true);
-  await rs.command("cleanup weekly fri 17:00");
+  await routineCommand(rs, "cleanup weekly fri 17:00");
   const rid = rs.status().find((r) => r.kind === "cleanup")?.id as string;
   settings.setFlows(false);
-  await rs.command(`run ${rid}`); // what the clock would run
+  await routineCommand(rs, `run ${rid}`); // what the clock would run
   assert.equal(brain.requests.length, 0);
   assert.ok(notes.some((n) => n.includes("skipped") && n.includes("flow is off")));
 });

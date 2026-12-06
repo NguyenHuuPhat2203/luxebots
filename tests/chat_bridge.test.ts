@@ -5,7 +5,9 @@ import { test } from "node:test";
 import { Secrets } from "../src/core/secrets.ts";
 import type { ChannelMsg } from "../src/core/wire.ts";
 import { OSError } from "../src/std/compat.ts";
-import { BotFile, type Hub, type Out, plainLinks } from "../src/ui/chat_apps/chat_bridge.ts";
+import { BotFile } from "../src/ui/chat_apps/bot_file.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
+import { type Out, plainLinks } from "../src/ui/chat_apps/outbox.ts";
 import { TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { NullBridge, tmpDir } from "./support/helpers.ts";
 
@@ -64,13 +66,15 @@ test("test_a_failed_telegram_update_is_kept_in_error", async () => {
     hub(async () => {
       throw new Error("boom");
     }),
-    () => ({
-      call: async (method) => {
-        sent.push(method);
-        return {};
-      },
-      download: async () => new Uint8Array(),
-    }),
+    {
+      bot: () => ({
+        call: async (method) => {
+          sent.push(method);
+          return {};
+        },
+        download: async () => new Uint8Array(),
+      }),
+    },
   );
   // `current()` throws first: any failure inside the update must be recorded, not only sent
   await tg.handle({
@@ -86,10 +90,16 @@ test("test_a_telegram_whose_name_has_no_link_saves_the_link_it_shows_without_tel
   writeFileSync(path.join(dir, "telegram.json"), JSON.stringify({ name: "crewbot" }));
   Secrets.in(dir).set("telegram.token", "t");
   let told = 0;
-  const tg = new TelegramChat(dir, { ...hub(), changed: () => told++ }, () => ({
-    call: async () => ({}),
-    download: async () => new Uint8Array(),
-  }));
+  const tg = new TelegramChat(
+    dir,
+    { ...hub(), changed: () => told++ },
+    {
+      bot: () => ({
+        call: async () => ({}),
+        download: async () => new Uint8Array(),
+      }),
+    },
+  );
   assert.equal(tg.status().link, "https://t.me/crewbot");
   assert.equal(
     JSON.parse(readFileSync(path.join(dir, "telegram.json"), "utf-8")).link,
@@ -366,10 +376,8 @@ test("test_the_owner_commands_answer_and_the_status_names_the_owner", async () =
 /** A Telegram bot over a fake Bot API: each token it is made for is kept, and one that starts with "bad" is refused. */
 function telegramOver(dir: string, secrets: Secrets) {
   const made: string[] = [];
-  const tg = new TelegramChat(
-    dir,
-    hub(),
-    (token) => {
+  const tg = new TelegramChat(dir, hub(), {
+    bot: (token) => {
       made.push(token);
       return {
         call: async (method) => {
@@ -381,7 +389,7 @@ function telegramOver(dir: string, secrets: Secrets) {
       };
     },
     secrets,
-  );
+  });
   return { tg, made };
 }
 

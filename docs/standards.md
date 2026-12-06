@@ -28,21 +28,21 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 - [tool] **Layers.** `src/` is folders by area, and the layers run across the folders. A module imports only modules of the layers before its own: never an outer layer, and not a module of its own layer either, though it sits in the same folder. `memory`, `orchestrator` and `ui` are packages whose files may import each other. `tests/layers.test.ts` (`LAYERS`) enforces it.
 - [rule] **A new module** goes into `LAYERS`, into the layer list and the map of `CLAUDE.md`, and into `docs/architecture/core.md` (section "Layers").
-- [rule] **Where a thing lives:** what touches `events` or state is in the Orchestrator; a session id in Context; a free prompt in the Lobby; sign-in in Auth; a command's string in `ui/commands`.
+- [rule] **Where a thing lives:** what touches `events` or state is in the Orchestrator; a session id in Context; a free prompt in the Lobby; sign-in in Auth; a command's string in `ui/commands` (`/inbox` and `/routine` too: `Inbox` and `Routines` have typed methods and no `command`).
 - [habit] **A pure module stays pure.** `orchestrator/state.ts` is a pure state machine: no I/O, no clock, no random number (what is random is made in the service and written into the event, so a replay is deterministic). `core/flow.ts` and `orchestrator/slips.ts` are pure. `core/wire.ts` holds types only. `core/domain.ts` holds data only and imports no SDK.
 - [habit] **The state machine grows by its table.** A new state or event goes through the `HANDLERS` table, its payload is declared in `Payloads`, and an action is plain data that `service.ts` carries out. An old log must still replay: a new field is optional and has a branch for the log that lacks it.
 - [habit] **A collaborator returns an event.** A long piece of the flow's work lives in a class of its own that returns an event, and `Orchestrator` only calls `handle`: `AgentRunner` (one agent job), `Conductor` (which job holds which file), `Shipping` (the git part). New work of that size is a new collaborator, not a new method on `Orchestrator`.
-- [habit] **The patterns in use**, to be reused before a new one is thought of: Strategy (`Brain`, `GitHost`), Template Method (`Agent`), State + Command (`state.ts`), event sourcing (`EventStore`), Port/Adapter (`Humans`).
+- [habit] **The patterns in use**, to be reused before a new one is thought of: Strategy (`Brain`, `GitHost`), Strategy as data, a policy table (`SEATS`, `REAL`, `SLIP`, `PROVIDERS`, `FROZEN_WHILE_OFF`), Template Method (`Agent`, `CliBrain`, `ChatBridge`), Decorator (`Shaped`), Parameter Object (`RunHooks`, `Plan`, `Launch`), Chain of Responsibility (the hooks of a Claude run), State + Command (`state.ts` and its actions, including the bookkeeping ones), Mediator (`Conductor`), Facade (`Memory`), Observer (`Channels`), event sourcing (`EventStore`), Port/Adapter (`Humans`).
 - [habit] **One home for one rule.** When two modules need the same check (a git ref's name, a feature's id), the rule lives in the inner-layer module and both import it. A regex copied into a second file is a bug: the copy drifts.
 
 ## 3. OOP and SOLID, as this project applies them
 
 - **S.** A class has one reason to change. The signs that it must be split: it takes on fields and a lock of its own for a new job, or the file's header no longer describes it.
 - **O.** What differs between variants sits in one `Record<Kind, …>` table, not in `x === "a" ? … : …` spread over many files. Example: `PROVIDERS` in `integrations/git_host.ts`. A new variant is a new entry, and a missing one is a compile error.
-- **L.** A fake implements the real interface and lives beside it in the main code: `FakeBrain`, `FakeHumans`, `FakeGitHost`.
-- **I.** An interface is as narrow as its user needs. Having to make up an argument to call a method (a project `"_/_"` to ask for the account) means the method sits on the wrong interface.
-- **D.** What reaches outside is passed in: `fetchFn`, `sleep`, `now`, `hosts`, `query`. No direct `Date.now()` or `fetch` where a test needs to steer it.
-- **Secrets stay enclosed.** There is no function that reads a token. A secret leaves its module only as what the job needs (`resolve()` returns `auth` and `scrub`), `status()` never returns it, and an error's text is scrubbed of the token where it is made.
+- **L.** A fake implements the real interface and lives beside it in the main code: `FakeBrain`, `FakeHumans` and `FakeChatHumans`, `FakeGitHost`.
+- **I.** An interface is as narrow as its user needs. Having to make up an argument to call a method (a project `"_/_"` to ask for the account) means the method sits on the wrong interface. `Humans` is only `ask`, `notify` and `job`; the chat's other ports (`Slips`, `Reports`, `DeveloperHumans`) are declared by the chat modules that need them, and `ChatHumans` joins them.
+- **D.** What reaches outside is passed in: `fetchFn`, `sleep`, `now`, `hosts`, `query`. No direct `Date.now()` or `fetch` where a test needs to steer it: the clock is an injected `now` down to the runner, the conductor and the sign-in.
+- **Secrets stay enclosed.** A credential is kept only in `core/secrets.ts`. It is read only at the point of use (`Secrets.get`: the code that starts a process or signs a request), never kept in a field of another class, never returned by a `status()`, and scrubbed from error text where the error is made. A secret leaves its module as what the job needs (`git_config.resolve()` gives `auth` and `scrub`); `Secrets.redactable()` is the export redactor's one bulk read.
 - **An error is a class, not a flag.** Each kind of error has its class (`BrainError` and `Unsupported`, `WorktreeError` and `Unreachable`, `GitHostError` and `HostDown`). No `true/false` passed to a constructor to say whether the error is worth a retry.
 - **Values do not change.** Data types use `readonly`; state that changes lives inside the class that keeps it and is not exposed.
 
@@ -52,7 +52,9 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 - No duplication: the same shape of logic in two places becomes one function.
 - No second convention. `repo.gitRun` exists for git queries, so it is used; a runner of another kind says why in its JSDoc.
 - Nothing written ahead of a need: no optional parameter that every caller passes, no field that is both `?` and `| null`.
-- A bare boolean argument at a call (`poll(true)`) becomes an object (`poll({ force: true })`).
+- A bare boolean argument at a call (`poll(true)`) becomes an object (`poll({ force: true })`): `classify`, `Toolkit`, `Approvals.watch` and `Inbox.agenda` take options objects. The callbacks a caller lends an agent are one `RunHooks` object, spread into the request; a parameter group passed through several layers is an object, not a field copied by hand at each layer.
+- A JSON file the harness keeps is written with `writeJson` (atomic: a temporary file, then a rename), never with a bare `writeFileSync`.
+- What Slack's and Discord's clients share (a JSON call that retries once on a 429, a capped download, the reconnect back-off) is `std/web_call.ts`, not a copy in each.
 - No dead code, and no `catch {}` that swallows an error without saying why it may be ignored.
 - The business layer holds no UI wording: the orchestrator throws or returns data, and `ui/commands` writes the answer.
 - A deliberate simplification with a ceiling is marked `// ponytail: <the ceiling>, <when to raise it>`.
@@ -105,7 +107,7 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 - [rule] No violet. One accent colour, gold, the human side. The gate slip is the only bold element.
 - [habit] The type of what the server sends comes by `import type` from `src/core/wire.ts`, never copied by hand.
-- [habit] Logic lives in a pure module with tests in `tests/web/`; a component only draws.
+- [habit] Logic lives in a pure module with tests in `tests/web/`; a component only draws. A stale reply is dropped by `Latest` (`api.ts`), not by a hand-written counter.
 - [tool] The server serves `web/dist`, so a change in `web/src` needs a build.
 
 ## 10. Security

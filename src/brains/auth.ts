@@ -58,15 +58,16 @@ interface AuthStatus {
 export class ClaudeAuth {
   readonly configDir: string;
   /**
-   * Live: ClaudeBrain holds this same object, so switching method at runtime applies to the
-   * next turn without a restart.
+   * What every `claude` process gets whatever the login: the config dir, the host's credentials
+   * blanked. The API key is not here: `runEnv` reads it from the store at each use, so switching
+   * method at runtime applies to the next turn without a restart and no field holds the key.
    */
-  readonly env: Record<string, string>;
+  private readonly env: Record<string, string>;
   private login: ChildProcess | null = null;
   private readonly cliTimeoutMs: number;
   private readonly bin: () => string;
   private readonly fetchFn: typeof fetch;
-  private readonly secrets: Secrets;
+  protected readonly secrets: Secrets;
   /** `setApiKey` is writing the key: it has signed the subscription out itself */
   private writing = false;
   private seen: { loggedIn: boolean; at: number } | null = null;
@@ -84,6 +85,8 @@ export class ClaudeAuth {
       bin?: () => string;
       fetchFn?: typeof fetch;
       secrets?: Secrets;
+      /** more for every `claude` process (a test points it at a fake CLI) */
+      env?: Record<string, string>;
     } = {},
   ) {
     this.configDir = configDir;
@@ -91,10 +94,14 @@ export class ClaudeAuth {
     this.bin = opts.bin ?? ClaudeAuth.bin;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.secrets = opts.secrets ?? Secrets.in(path.dirname(configDir));
-    this.env = { CLAUDE_CONFIG_DIR: configDir };
+    this.env = { ...opts.env, CLAUDE_CONFIG_DIR: configDir };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
-    this.env[KEY_ENV] = this.secrets.get(KEY_NAME) ?? "";
     this.secrets.on(KEY_NAME, (_name, key) => this.follow(key));
+  }
+
+  /** The environment of a `claude` process: `env`, and the kept API key when there is one (read now). */
+  runEnv(): Record<string, string> {
+    return { ...this.env, [KEY_ENV]: this.secrets.get(KEY_NAME) ?? "" };
   }
 
   /**
@@ -103,7 +110,6 @@ export class ClaudeAuth {
    * both in use (best effort: the key wins in the binary's env whatever this says).
    */
   private follow(key: string | null): void {
-    this.env[KEY_ENV] = key ?? "";
     this.forgetLogin();
     if (key !== null && !this.writing) void this.run("auth", "logout").catch(() => {});
   }
@@ -135,7 +141,7 @@ export class ClaudeAuth {
   }
 
   usingApiKey(): boolean {
-    return Boolean(this.env[KEY_ENV]);
+    return this.secrets.has(KEY_NAME);
   }
 
   async status(): Promise<AuthStatus> {
@@ -172,7 +178,7 @@ export class ClaudeAuth {
     mkdirSync(this.configDir, { recursive: true });
     const child = spawn(this.bin(), ["auth", "login", "--claudeai"], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...this.env },
+      env: { ...process.env, ...this.runEnv() },
       windowsHide: true,
     });
     this.login = child;
@@ -220,10 +226,13 @@ export class ClaudeAuth {
     return output.trim() || "logged out";
   }
 
-  /** `claude <args>` to its end: its exit code and its output. Stopped after `cliTimeoutMs`. */
-  private run(...args: string[]): Promise<{ code: number | null; output: string }> {
-    return exec(this.bin(), args, {
-      env: { ...process.env, ...this.env },
+  /**
+   * `claude <args>` to its end: its exit code and its output. Stopped after `cliTimeoutMs`.
+   * Async, so a missing binary rejects like any failed run (`follow` catches it) instead of throwing.
+   */
+  private async run(...args: string[]): Promise<{ code: number | null; output: string }> {
+    return await exec(this.bin(), args, {
+      env: { ...process.env, ...this.runEnv() },
       ms: this.cliTimeoutMs,
     });
   }

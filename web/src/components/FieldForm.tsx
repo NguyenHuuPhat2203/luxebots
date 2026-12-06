@@ -3,9 +3,9 @@ import { type ReactNode, useState } from "react";
 type Field = { label: string; placeholder: string; type?: "password" | "number" };
 
 /** A form of text fields and one submit button, the handler the tabs share: trim the fields, send nothing while one is
- *  empty, then `send` the trimmed values. `send` says whether the request got an answer: the fields clear then, and keep
- *  what was typed only when it failed (no answer, or a 4xx or 5xx such as 403 or 404). An area command that the server
- *  refuses in its reply text still answers 200, so its fields clear; the refusal shows under the form. `children` are
+ *  empty, then `send` the trimmed values. `send` says whether the command worked (the server answered and the command ran
+ *  to its end): the fields clear then, and keep what was typed when it did not (no answer, a 4xx or 5xx such as 403 or
+ *  404, or a command that failed); the reason shows under the form. `children` are
  *  more buttons after the submit one. */
 export default function FieldForm(p: {
   fields: Field[];

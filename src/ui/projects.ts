@@ -3,9 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
-import { REPO_HEADER } from "../core/wire.ts";
 import { errorText, isDir, isFile, resolveReal } from "../std/compat.ts";
-import { BadRequest, type Req } from "./http.ts";
+import { BadRequest, REPO_HEADER, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
 
 /** A path that names its folder whatever the server's own is: on Windows with its drive (`\x` is on the server's). */
@@ -129,6 +128,18 @@ export class Projects {
     if (p !== old) {
       old.channels.push({ type: "project", channel: "", repo: this.label(p) });
       this.active.set(p.user, p);
+    }
+  }
+
+  /** A chat app's connections changed: the web UI of whoever sees them reloads them (the admins' on a company server, else the owner's). */
+  connectionsChanged(isAdmin: (user: string) => boolean): void {
+    const msg = { type: "connections", channel: "" } as const;
+    if (!this.remote) {
+      this.current("").channels.push(msg);
+      return;
+    }
+    for (const p of this.all()) {
+      if (isAdmin(p.user)) p.channels.push(msg);
     }
   }
 

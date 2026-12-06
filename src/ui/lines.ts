@@ -1,6 +1,6 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
 
-import type { ChannelMsg, SlipMsg, TraceInput } from "../core/wire.ts";
+import type { ChannelMsg, SlipKind, SlipMsg, TraceInput } from "../core/wire.ts";
 import { fixed, relativeTo } from "../std/compat.ts";
 
 type Trace = Extract<ChannelMsg, { type: "trace" }>;
@@ -13,7 +13,7 @@ export function fmtDur(ms: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
-/** 950 -> `950`, 32100 -> `32.1K`, 1200000 -> `1.2M`. The same as `fmtTok` of the web. */
+/** 950 -> `950`, 32100 -> `32.1K`, 1200000 -> `1.2M`. */
 export function fmtTok(n: number): string {
   if (n < 1000) return String(Math.round(n));
   if (n < 999_950) return `${(n / 1000).toFixed(1)}K`;
@@ -176,10 +176,71 @@ export function answerOf(verb: Verb): { approved: boolean; scope: "once" | "chat
   };
 }
 
-/** The answers a slip takes, in the order they are offered. */
-export function verbs(ask: SlipMsg): Verb[] {
-  return ask.kind === "tool" ? ["approve", "chat", "deny"] : ["approve", "reject"];
+/** What differs between the kinds of slip, in one place: a new kind is a new entry in `SLIP`. */
+export interface SlipFacts {
+  /** the answers it takes, in the order they are offered */
+  readonly verbs: readonly Verb[];
+  /** a gate is named by its feature (`/approve <feature>`); a change and a tool call belong to the chat they are in */
+  readonly named: boolean;
+  /** logged, and kept across a restart; a tool call waits only in the run that asked */
+  readonly kept: boolean;
+  /** the slip as a chat reads it */
+  readonly text: (ask: SlipMsg) => string;
+  /** how a plain chat answers it without buttons */
+  readonly reply: (ask: SlipMsg) => string;
+  /** what a chat is told when a picker left it unanswered */
+  readonly still: (ask: SlipMsg) => string;
 }
+
+/** The first line of a change or a tool call, bold, and the rest; a command (`fenced`) is shown as it is, not read as markdown. */
+function chatSlip(ask: SlipMsg, fenced: boolean): string {
+  const [head, ...rest] = ask.text.split("\n");
+  const more = rest.join("\n");
+  const shown = fenced && more !== "" && !more.includes("```") ? `\`\`\`\n${more}\n\`\`\`` : more;
+  return unmark(`**${head}**${shown === "" ? "" : `\n${shown}`}`);
+}
+
+export const SLIP: Record<SlipKind, SlipFacts> = {
+  gate: {
+    verbs: ["approve", "reject"],
+    named: true,
+    kept: true,
+    text: (ask) => {
+      const task = ask.task_id ? ` · task ${ask.task_id}` : "";
+      return unmark(`**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`);
+    },
+    reply: ({ channel }) =>
+      `Reply here to approve it or say what to change, or \`/approve ${channel}\` · \`/reject ${channel} <what to change>\`.`,
+    still: ({ channel }) =>
+      `gate still waiting: \`/approve ${channel}\` or \`/reject ${channel} <what to change>\``,
+  },
+  change: {
+    verbs: ["approve", "reject"],
+    named: false,
+    kept: true,
+    text: (ask) => chatSlip(ask, false),
+    reply: () => "`/approve` keeps it · `/reject <what to change>` sends it back.",
+    still: () => "change still waiting: `/approve` or `/reject <what to change>`",
+  },
+  tool: {
+    verbs: ["approve", "chat", "deny"],
+    named: false,
+    kept: false,
+    text: (ask) => chatSlip(ask, true),
+    reply: () => "`/approve` lets it run · `/reject <why>` denies it.",
+    still: () => "tool call still waiting: `/approve` or `/reject <why>`",
+  },
+};
+
+/** The answers a slip takes, in the order they are offered. */
+export const verbs = (ask: SlipMsg): readonly Verb[] => SLIP[ask.kind].verbs;
+
+/** The part of a slip a Reject sends back: "the plan", "the change". */
+export const rejectTarget = (ask: SlipMsg | undefined): string => `the ${ask?.gate ?? "change"}`;
+
+/** What a Reject asks the human: what should change, in the gate or in the change. */
+export const rejectWhat = (ask: SlipMsg): string =>
+  SLIP[ask.kind].named ? `${rejectTarget(ask)} of feature ${ask.channel}` : rejectTarget(ask);
 
 /** What a button or an option of the picker says for `verb`. */
 export function labelOf(verb: Verb, ask: SlipMsg): string {
@@ -200,27 +261,7 @@ export function labelOf(verb: Verb, ask: SlipMsg): string {
  * belong to the chat they are in, so they carry their own first line (`Change #2: ...`,
  * `Allow Bash?`) and no feature id: `/approve <chat>` would not name them.
  */
-export function slipText(ask: SlipMsg): string {
-  if (ask.kind === "gate") {
-    const task = ask.task_id ? ` · task ${ask.task_id}` : "";
-    return unmark(`**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`);
-  }
-  const [head, ...rest] = ask.text.split("\n");
-  const more = rest.join("\n");
-  // a command is shown as it is, not read as markdown
-  const fenced = ask.kind === "tool" && more !== "" && !more.includes("```");
-  const shown = fenced ? `\`\`\`\n${more}\n\`\`\`` : more;
-  return unmark(`**${head}**${shown === "" ? "" : `\n${shown}`}`);
-}
-
-/** How a plain chat answers `ask` without buttons. */
-function reply(ask: SlipMsg): string {
-  const fid = ask.channel;
-  if (ask.kind === "tool") return "`/approve` lets it run · `/reject <why>` denies it.";
-  if (ask.kind === "change")
-    return "`/approve` keeps it · `/reject <what to change>` sends it back.";
-  return `Reply here to approve it or say what to change, or \`/approve ${fid}\` · \`/reject ${fid} <what to change>\`.`;
-}
+export const slipText = (ask: SlipMsg): string => SLIP[ask.kind].text(ask);
 
 /**
  * The calls a chat has under way: the state `Lines` keeps between a call's start and its end. One per chat, so a
@@ -231,6 +272,15 @@ export class Calls {
   readonly skipped = new Set<string>(); // calls of tools the editor draws itself
   readonly tasks = new Map<string, TraceInput>(); // call of a pending Agent -> its latest `task` line
   readonly background = new Map<string, { args: TraceInput; r: TraceInput }>(); // Agent call -> launched, not ended
+}
+
+/** What a `Lines` is made with besides the features it follows; see the class. */
+export interface LinesOptions {
+  readonly chat?: string;
+  readonly box?: boolean;
+  readonly drawn?: ReadonlySet<string>;
+  readonly root?: string;
+  readonly calls?: Calls;
 }
 
 /**
@@ -272,14 +322,8 @@ export class Lines {
   private head: string | null = "";
   private runs = new Map<string, number>(); // running feature agent -> tool calls
 
-  constructor(
-    fids: Iterable<string>,
-    chat = "",
-    box = false,
-    drawn: ReadonlySet<string> = new Set(),
-    root = "",
-    calls = new Calls(),
-  ) {
+  constructor(fids: Iterable<string>, opts: LinesOptions = {}) {
+    const { chat = "", box = false, drawn = new Set(), root = "", calls = new Calls() } = opts;
     this.followed = new Set(fids);
     this.chat = chat;
     this.box = box;
@@ -358,7 +402,7 @@ export class Lines {
         this.slips.push(msg);
         return slip;
       }
-      return `${slip}\n${reply(msg)}\n`;
+      return `${slip}\n${SLIP[msg.kind].reply(msg)}\n`;
     }
     if (msg.type === "fork") return `\n*${msg.title}*\n`;
     if (msg.type === "notify") {

@@ -6,10 +6,10 @@
  * checks file as it was read: giving it pins the file's hash, and so does a human's approval of
  * a change that edits it; an edit nobody approved leaves it unread until one of the two.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { FILE } from "../core/flow.ts";
-import { isFile, type Json, readJson, sha256Hex } from "../std/compat.ts";
+import { isFile, type Json, readJson, sha256Hex, writeJson } from "../std/compat.ts";
 import * as checks from "./checks.ts";
 
 interface Saved {
@@ -72,8 +72,7 @@ export class Trust {
 
   private save(s: Saved): void {
     if (this.file === null) return;
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, JSON.stringify(s), "utf-8");
+    writeJson(this.file, s);
   }
 
   /**

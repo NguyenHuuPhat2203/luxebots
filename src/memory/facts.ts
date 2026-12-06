@@ -14,7 +14,6 @@ import {
   type FactState,
   type Kind,
   MAX_TEXT,
-  now,
   type Outcome,
   oneLine,
   parts,
@@ -258,7 +257,7 @@ export class Facts {
   }
 
   /** Close a fact for good as history, with why and what replaces it. */
-  retire(fact: number, why: string, replacedBy: number | null, at = now()): void {
+  retire(fact: number, why: string, replacedBy: number | null, at = this.store.now()): void {
     this.store.run(
       "UPDATE fact SET state = 'retired', until = ?, why = ?, replaced_by = ?, " +
         "retiring = NULL WHERE id = ?",
@@ -316,7 +315,11 @@ export class Facts {
   markUsed(facts: readonly number[]): void {
     this.store.tx(() => {
       for (const f of facts) {
-        this.store.run("UPDATE fact SET used = used + 1, used_at = ? WHERE id = ?", now(), f);
+        this.store.run(
+          "UPDATE fact SET used = used + 1, used_at = ? WHERE id = ?",
+          this.store.now(),
+          f,
+        );
       }
     });
   }

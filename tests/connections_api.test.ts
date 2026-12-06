@@ -6,10 +6,10 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
+import type { WebApi } from "../src/integrations/slack_bot.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { Hub } from "../src/ui/chat_apps/chat_bridge.ts";
-import type { WebApi } from "../src/ui/chat_apps/slack_chat.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
 import { Lines } from "../src/ui/lines.ts";
 import { until } from "./support/hand.ts";
 import { chatsOf, companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
@@ -74,7 +74,7 @@ test("test_post_runs_a_command_and_answers_with_the_new_status_and_a_live_messag
     // never a line in a VS Code / Telegram / Discord transcript
     for (const chat of ["", "telegram:7", "vscode:x"]) {
       assert.equal(
-        new Lines(new Set(), chat, true).call({ type: "connections", channel: "" }),
+        new Lines(new Set(), { chat, box: true }).call({ type: "connections", channel: "" }),
         null,
       );
     }

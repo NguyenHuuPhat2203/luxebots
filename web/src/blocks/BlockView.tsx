@@ -1,5 +1,6 @@
 import { type ComponentType, memo } from "react";
 import { type Block, sameBlock } from "../blocks.ts";
+import { toolInfo, type View } from "../tools.ts";
 import Bash from "./bash";
 import Edit from "./edit";
 import Files from "./files";
@@ -11,34 +12,27 @@ import Search from "./search";
 import Todo from "./todo";
 import { WebFetch, WebSearch } from "./web";
 
-/** Tool → the renderer of its block; a tool not in the table is drawn by `Generic`. The `Agent` calls of a turn are drawn
- *  together by the Task block (`task.tsx`), not here. */
-const RENDERERS: Record<string, ComponentType<{ b: Block }>> = {
-  Bash,
-  Read,
-  Edit,
-  MultiEdit: Edit,
-  NotebookEdit: Edit,
-  Write: Edit,
-  Grep: Search,
-  Glob: Search,
-  TodoWrite: Todo,
-  WebSearch,
-  WebFetch,
-  BashOutput: Proc,
-  TaskOutput: Proc,
-  KillShell: Kill,
-  TaskStop: Kill,
-  recall: Memory,
-  remember: Memory,
-  forget: Memory,
-  FileChange: Files,
+/** The renderer of each way a tool's block is drawn (`TOOLS` says which tool is drawn which way); a tool with none is drawn
+ *  by `Generic`. The `Agent` calls of a turn are drawn together by the Task block (`task.tsx`), not here. */
+const VIEWS: Record<View, ComponentType<{ b: Block }>> = {
+  bash: Bash,
+  edit: Edit,
+  files: Files,
+  kill: Kill,
+  memory: Memory,
+  proc: Proc,
+  read: Read,
+  search: Search,
+  todo: Todo,
+  "web-fetch": WebFetch,
+  "web-search": WebSearch,
 };
 
 /** One tool block, at `data-row` (the id of its first line) so a search hit can scroll to it. It draws again only when
  *  what it shows changed (`sameBlock`). */
 function BlockView({ b }: { b: Block }) {
-  const Renderer = Object.hasOwn(RENDERERS, b.tool) ? RENDERERS[b.tool] : Generic;
+  const view = toolInfo(b.tool)?.view;
+  const Renderer = view ? VIEWS[view] : Generic;
   return (
     <div className="blk-wrap" data-row={b.row.id}>
       <Renderer b={b} />

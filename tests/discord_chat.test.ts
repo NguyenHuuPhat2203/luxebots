@@ -5,13 +5,15 @@ import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
+import type { GatewayApi, RestApi } from "../src/integrations/discord.ts";
 import { GUILD_MESSAGES, MESSAGE_CONTENT } from "../src/integrations/discord.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { type Handle, sleep, spawn } from "../src/std/aio.ts";
 import { OSError } from "../src/std/compat.ts";
-import type { Hub, Out } from "../src/ui/chat_apps/chat_bridge.ts";
-import { DiscordChat, type GatewayApi, type RestApi } from "../src/ui/chat_apps/discord_chat.ts";
+import { DiscordChat } from "../src/ui/chat_apps/discord_chat.ts";
+import type { Hub } from "../src/ui/chat_apps/hub.ts";
+import type { Out } from "../src/ui/chat_apps/outbox.ts";
 import type { Project } from "../src/ui/project.ts";
 import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
 import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
@@ -1338,7 +1340,7 @@ test("test_a_guest_has_one_thread_with_a_running_turn_and_three_guests_run_at_on
   assert.equal(asked(), 3);
 
   // a message in the thread of its own running turn goes on
-  mock.method(p.lobby, "tell", () => true);
+  mock.method(p.steering, "tell", () => true);
   await dc.event("MESSAGE_CREATE", said("701", "g1", "and more"));
   assert.equal(asked(), 3);
   assert.equal(text(rest).split("one question at a time").length - 1, 1); // nothing more was said

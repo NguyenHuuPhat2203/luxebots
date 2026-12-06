@@ -14,10 +14,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { sdkServer } from "../src/brains/claude.ts";
+import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newHarnessTool } from "../src/core/domain.ts";
-import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { Shadow } from "../src/repo/shadow.ts";
 import { Undo } from "../src/repo/undo.ts";
 import { sleep } from "../src/std/aio.ts";
@@ -187,7 +187,6 @@ function chatRepo() {
       approved: false,
       reason: "no",
       scope: "once",
-      kit: null,
     });
   };
   return { ...e, reject };
@@ -312,7 +311,7 @@ async function terminal(background: boolean) {
     path.join(dir, "events.db"),
     path.join(dir, "state"),
     repo,
-    new FakeHumans(),
+    new FakeChatHumans(),
   );
   const bridge = new Bridge();
   const kit = toolkit(bridge, [{ function: { name: "run_in_terminal", parameters: {} } }], "mcp");
@@ -364,7 +363,7 @@ test("test_a_background_terminal_call_that_throws_stops_watching_at_once", async
     path.join(dir, "events.db"),
     path.join(dir, "state"),
     repo,
-    new FakeHumans(),
+    new FakeChatHumans(),
   );
   const term = newHarnessTool({
     name: "run_in_terminal",
@@ -415,7 +414,7 @@ function changesIn(state = "state") {
   const dir = realpathSync.native(tmpDir());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
-  const human = new FakeHumans();
+  const human = new FakeChatHumans();
   return {
     dir,
     repo,
