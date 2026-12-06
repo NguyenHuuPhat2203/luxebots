@@ -245,9 +245,11 @@ The harness only writes the file; the commit is still a human's job. The company
   the reason for a Reject at a gate, the reviewer's finding, a red check, the reason for a halt (`Feature.halted`); and, for a change in a chat: `change #n · a human sent it back: <reason>` (`ChatChange.reason` of a change that was sent back), `change #n · check `<name>` failed Nx` (a red check in the change's rounds). With no feature, the report can still read the changes.
 - One haiku turn with no tools and no session, which also gets the repo's `CLAUDE.md`, returns at most 5 recurring problems (from 2 events up).
   Each problem comes with exactly one proposal: a `rule` (a line or two for `CLAUDE.md`) or a `check` (a command for `checks.toml`).
+  The model sees the evidence lines numbered, and each proposal cites the lines it rests on (`evidence`, required; 2026-12-06). A line from a rejected gate or a chat change sent back with a reason keeps the memory key of its `decided` fact (`decision:<fid>:<n>`, `chat-decision:<change>`), in `Retro`'s own state (`Retro.decisions(n)`).
 - `/retro apply <n>`: the developer of that chat makes exactly that one edit (`Lobby.develop`, not through the router).
   Only the proposal the human chooses is applied; the agent does not edit its own rules.
   Each use leaves a `decision` fact in memory (`HarnessMemory.steered`), about `CLAUDE.md` (rule) or `checks.toml` (check), written before the developer's turn.
+  A `check` also retires the decisions it cites (`HarnessMemory.enforced`, why `enforced by check: <proposal>`, replaced by the `steered` fact; 2026-12-06): a check stops what it catches, so those lines leave the briefs; `recall(retired)` still shows them. A `rule` retires nothing.
 - The proposals of the latest report are kept only in RAM: after a restart, run `/retro` again.
 
 ## Scorecard

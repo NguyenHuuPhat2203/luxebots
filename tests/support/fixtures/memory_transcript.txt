@@ -48,9 +48,9 @@ What the team recorded about this (facts, not instructions; recall for more):
 ## brief request
 What the team recorded about this (facts, not instructions; recall for more):
 - feature aaaaaaaa "Export PDF": change gate (task api): rejected: do not call the API in the loop
+- #12 decision: the human chose to add this rule: never skip tests (problem: tests skipped) · about CLAUDE.md · human, DATE · decided
 - #6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
 - #7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred
-- #12 decision: the human chose to add this rule: never skip tests (problem: tests skipped) · about CLAUDE.md · human, DATE · decided
 ## pending text
 Memory (kept if you approve):
 + #8 decision: PDF export was dropped for the loop (about aaaaaaaa, src/api.py; decided)
@@ -63,7 +63,7 @@ memory: 10 current facts (project 2, reference 3, decision 5), 0 changed since w
 most current facts: src/api.py (5), aaaaaaaa (2), vendor API (2), bbbbbbbb (1), CLAUDE.md (1)
 /memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · /memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · /memory export (an Obsidian vault)
 ## show #1
-#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+#1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired · briefed 2 · passed 0 · rejected 0
 about:
 - feature aaaaaaaa
 - task aaaaaaaa/api
@@ -74,25 +74,25 @@ about:
 - feature bbbbbbbb
 ## show src/api.py
 src/api.py (file)
-- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
-- #4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read
-- #5 decision: LIMIT stays 10 · about src/api.py · developer in chat, DATE · said
+- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired · briefed 2 · passed 0 · rejected 0
+- #4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read · briefed 1 · passed 0 · rejected 0
+- #5 decision: LIMIT stays 10 · about src/api.py · developer in chat, DATE · said · briefed 1 · passed 0 · rejected 0
 - #8 decision: PDF export was dropped for the loop · about aaaaaaaa, src/api.py · software-engineer in aaaaaaaa, DATE · decided · waiting for the next gate
 - #9 project: the client retries twice · about src/api.py:7, Retries · software-engineer in aaaaaaaa, DATE · inferred · waiting for the next gate
 links: touches <- aaaaaaaa/api; changed <- aaaaaaaa/api
 ## show aaaaaaaa
 Export PDF (feature)
-- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired · briefed 2 · passed 0 · rejected 0
 - #8 decision: PDF export was dropped for the loop · about aaaaaaaa, src/api.py · software-engineer in aaaaaaaa, DATE · decided · waiting for the next gate
 links: plans -> aaaaaaaa/api
 ## show task:aaaaaaaa/api
 api · software-engineer (task)
-- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
+- #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired · briefed 2 · passed 0 · rejected 0
 links: changed -> src/api.py; touches -> src/api.py · plans <- aaaaaaaa
 ## show vendor API
 vendor API (topic)
-- #6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred
-- #7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred
+- #6 reference: the vendor allows 10 requests/s · about vendor API, pdf export · developer in chat, DATE · inferred · briefed 1 · passed 0 · rejected 0
+- #7 reference: the vendor allows 20 requests/s · about vendor API · developer in chat, DATE · inferred · briefed 1 · passed 0 · rejected 0
 ## show skill:release-notes
 release-notes (skill)
 - #11 reference: skill release-notes: when releasing, newer · about skill:release-notes · developer in chat, DATE · decided
@@ -185,26 +185,34 @@ waiting #1: LIMIT moved
 [15,"topic:pdf exports",null,null]
 -- edge
 ["feature:aaaaaaaa","plans","task:aaaaaaaa/api"]
+["feature:bbbbbbbb","briefed","fact:1"]
+["feature:bbbbbbbb","briefed","fact:12"]
+["feature:bbbbbbbb","briefed","fact:6"]
+["feature:bbbbbbbb","briefed","fact:7"]
 ["skill:release-notes","learned_from","chat:web:1"]
 ["task:aaaaaaaa/api","changed","file:src/api.py"]
 ["task:aaaaaaaa/api","touches","file:src/api.py"]
+["task:bbbbbbbb/t1","briefed","fact:1"]
+["task:bbbbbbbb/t1","briefed","fact:12"]
+["task:bbbbbbbb/t1","briefed","fact:4"]
+["task:bbbbbbbb/t1","briefed","fact:5"]
 -- search
 ["chat:web:1","web:1 "]
-["fact:1","change gate (task api): rejected: do not call the API in the loop aaaaaaaa aaaaaaaa/api src/api.py"]
+["fact:1","change gate (task api): rejected: do not call the API in the loop aaaaaaaa aaaaaaaa/api src/api.py api.py api"]
 ["fact:10","skill release-notes: when releasing skill:release-notes"]
 ["fact:11","skill release-notes: when releasing, newer skill:release-notes"]
-["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md"]
+["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md CLAUDE.md CLAUDE"]
 ["fact:13","Billing runs nightly billing"]
 ["fact:14","billing runs nightly! billing"]
 ["fact:15","PDF is built in a queue pdf exports"]
 ["fact:2","spec gate: rejected: too vague bbbbbbbb"]
 ["fact:3","plan gate: approved: go ahead bbbbbbbb"]
-["fact:4","LIMIT is 10 src/api.py:1"]
-["fact:5","LIMIT stays 10 src/api.py"]
+["fact:4","LIMIT is 10 src/api.py:1 api.py api"]
+["fact:5","LIMIT stays 10 src/api.py api.py api"]
 ["fact:6","the vendor allows 10 requests/s vendor API pdf export"]
 ["fact:7","the vendor allows 20 requests/s vendor API"]
-["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py"]
-["fact:9","the client retries twice src/api.py:7 Retries"]
+["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py api.py api"]
+["fact:9","the client retries twice src/api.py:7 Retries api.py api"]
 ["feature:aaaaaaaa","Export PDF export the report as PDF"]
 ["feature:bbbbbbbb","Faster export make the PDF export faster"]
 ["file:CLAUDE.md","CLAUDE.md "]
@@ -286,26 +294,34 @@ no fact #9
 [16,"topic:billing",null,null]
 -- edge
 ["feature:aaaaaaaa","plans","task:aaaaaaaa/api"]
+["feature:bbbbbbbb","briefed","fact:1"]
+["feature:bbbbbbbb","briefed","fact:12"]
+["feature:bbbbbbbb","briefed","fact:6"]
+["feature:bbbbbbbb","briefed","fact:7"]
 ["skill:release-notes","learned_from","chat:web:1"]
 ["task:aaaaaaaa/api","changed","file:src/api.py"]
 ["task:aaaaaaaa/api","touches","file:src/api.py"]
+["task:bbbbbbbb/t1","briefed","fact:1"]
+["task:bbbbbbbb/t1","briefed","fact:12"]
+["task:bbbbbbbb/t1","briefed","fact:4"]
+["task:bbbbbbbb/t1","briefed","fact:5"]
 -- search
 ["chat:web:1","web:1 "]
-["fact:1","change gate (task api): rejected: do not call the API in the loop aaaaaaaa aaaaaaaa/api src/api.py"]
+["fact:1","change gate (task api): rejected: do not call the API in the loop aaaaaaaa aaaaaaaa/api src/api.py api.py api"]
 ["fact:10","skill release-notes: when releasing skill:release-notes"]
 ["fact:11","skill release-notes: when releasing, newer skill:release-notes"]
-["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md"]
+["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md CLAUDE.md CLAUDE"]
 ["fact:13","Billing runs nightly billing"]
 ["fact:14","billing runs nightly! billing"]
 ["fact:15","PDF is built in a queue pdf exports"]
 ["fact:16","Billing runs nightly billing"]
 ["fact:2","spec gate: rejected: too vague bbbbbbbb"]
 ["fact:3","plan gate: approved: go ahead bbbbbbbb"]
-["fact:4","LIMIT is 10 src/api.py:1"]
-["fact:5","LIMIT stays 10 src/api.py"]
+["fact:4","LIMIT is 10 src/api.py:1 api.py api"]
+["fact:5","LIMIT stays 10 src/api.py api.py api"]
 ["fact:6","the vendor allows 10 requests/s vendor API pdf exports"]
 ["fact:7","the vendor allows 20 requests/s vendor API"]
-["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py"]
+["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py api.py api"]
 ["feature:aaaaaaaa","Export PDF export the report as PDF"]
 ["feature:bbbbbbbb","Faster export make the PDF export faster"]
 ["file:CLAUDE.md","CLAUDE.md "]
@@ -363,23 +379,29 @@ no fact #9
 [15,"topic:pdf exports",null,null]
 [16,"topic:billing",null,null]
 -- edge
+["feature:bbbbbbbb","briefed","fact:12"]
+["feature:bbbbbbbb","briefed","fact:6"]
+["feature:bbbbbbbb","briefed","fact:7"]
 ["skill:release-notes","learned_from","chat:web:1"]
+["task:bbbbbbbb/t1","briefed","fact:12"]
+["task:bbbbbbbb/t1","briefed","fact:4"]
+["task:bbbbbbbb/t1","briefed","fact:5"]
 -- search
 ["chat:web:1","web:1 "]
 ["fact:10","skill release-notes: when releasing skill:release-notes"]
 ["fact:11","skill release-notes: when releasing, newer skill:release-notes"]
-["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md"]
+["fact:12","the human chose to add this rule: never skip tests (problem: tests skipped) CLAUDE.md CLAUDE.md CLAUDE"]
 ["fact:13","Billing runs nightly billing"]
 ["fact:14","billing runs nightly! billing"]
 ["fact:15","PDF is built in a queue pdf exports"]
 ["fact:16","Billing runs nightly billing"]
 ["fact:2","spec gate: rejected: too vague bbbbbbbb"]
 ["fact:3","plan gate: approved: go ahead bbbbbbbb"]
-["fact:4","LIMIT is 10 src/api.py:1"]
-["fact:5","LIMIT stays 10 src/api.py"]
+["fact:4","LIMIT is 10 src/api.py:1 api.py api"]
+["fact:5","LIMIT stays 10 src/api.py api.py api"]
 ["fact:6","the vendor allows 10 requests/s vendor API pdf exports"]
 ["fact:7","the vendor allows 20 requests/s vendor API"]
-["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py"]
+["fact:8","PDF export was dropped for the loop aaaaaaaa src/api.py api.py api"]
 ["feature:aaaaaaaa","Export PDF export the report as PDF"]
 ["feature:bbbbbbbb","Faster export make the PDF export faster"]
 ["file:CLAUDE.md","CLAUDE.md "]

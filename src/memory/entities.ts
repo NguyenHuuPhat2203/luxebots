@@ -24,6 +24,7 @@ import {
   featureOf,
   norm,
   parts,
+  searchKeys,
   unique,
   wordsOf,
 } from "./model.ts";
@@ -218,7 +219,7 @@ export class Entities {
     }
     if (kind === "feature") {
       return this.store
-        .all<{ dst: string }>("SELECT dst FROM edge WHERE src = ?", entity)
+        .all<{ dst: string }>("SELECT dst FROM edge WHERE src = ? AND rel != 'briefed'", entity)
         .map((e) => e.dst);
     }
     return [];
@@ -239,12 +240,16 @@ export class Entities {
     this.index(id, [e.name, ...aliasesOf(e.aliases), e.body].join(" "));
   }
 
+  /** A fact's search entry: its text, what it is about and the search keys (`searchKeys`); the fact's own text is not changed. */
   indexFact(fact: number): void {
     const { text } = this.store.one<Pick<FactRec, "text">>(
       "SELECT text FROM fact WHERE id = ?",
       fact,
     );
-    this.index(`fact:${fact}`, [text, ...this.names(fact)].join(" "));
+    const files = this.aboutOf(fact)
+      .filter((a) => parts(a.entity).kind === "file")
+      .map((a) => parts(a.entity).rest);
+    this.index(`fact:${fact}`, [text, ...this.names(fact), ...searchKeys(text, files)].join(" "));
   }
 
   /** A text as an FTS query: its first words (3+ letters), any of which may match. */

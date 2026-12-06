@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS fact (id INTEGER PRIMARY KEY, key TEXT UNIQUE, text T
   kind TEXT NOT NULL, source TEXT NOT NULL, quote TEXT, role TEXT NOT NULL DEFAULT '',
   feature TEXT NOT NULL DEFAULT '', task TEXT, chat TEXT NOT NULL DEFAULT '', at REAL NOT NULL,
   state TEXT NOT NULL, until REAL, replaced_by INTEGER, why TEXT, retiring TEXT, verdict TEXT,
-  confirmed INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, used_at REAL);
+  confirmed INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, used_at REAL,
+  briefed INTEGER NOT NULL DEFAULT 0, passed INTEGER NOT NULL DEFAULT 0,
+  rejected INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS about (fact INTEGER NOT NULL, entity TEXT NOT NULL, line INTEGER,
   sha TEXT, PRIMARY KEY (fact, entity));
 CREATE TABLE IF NOT EXISTS edge (src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL,
@@ -42,6 +44,7 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec(SCHEMA);
     this.addVerdict();
+    this.addBriefCounts();
   }
 
   /**
@@ -56,6 +59,16 @@ export class Store {
       "UPDATE fact SET verdict = CASE WHEN instr(text, ': rejected') > 0 " +
         "THEN 'rejected' ELSE 'approved' END WHERE key LIKE 'decision:%'",
     );
+  }
+
+  /** A file made before the brief counters (`fact.briefed`, `passed`, `rejected`) has no such columns: add them, at 0. */
+  private addBriefCounts(): void {
+    const cols = this.all<{ name: string }>("PRAGMA table_info(fact)");
+    for (const name of ["briefed", "passed", "rejected"]) {
+      if (!cols.some((c) => c.name === name)) {
+        this.db.exec(`ALTER TABLE fact ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
+      }
+    }
   }
 
   private st(sql: string): StatementSync {

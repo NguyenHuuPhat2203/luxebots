@@ -25,7 +25,7 @@
   {
     "read_only": false,
     "name": "remember",
-    "description": "Record one fact about this project's code, product or decisions for the agents after you: one or two sentences, what it is about (file paths with :line, feature ids, topic names) and how you know it (source: said = the human said it, put their exact words in quote; read = you read it in the code; decided = a human decision at a gate; inferred = your own conclusion). Not for the human's preferences or how they like to work: your auto memory holds those. Recall first; if this replaces an older fact, pass replaces.",
+    "description": "Record one fact about this project's code, product or decisions for the agents after you: one or two sentences, what it is about (file paths with :line, feature ids, topic names) and how you know it (source: said = the human said it, put their exact words in quote; read = you read it in the code; decided = a human decision at a gate; inferred = your own conclusion). Not for the human's preferences or how they like to work: your auto memory holds those. Not what a file or CLAUDE.md already states: record what the code cannot say: a human's decision and its reason, why something is the way it is, a trap you fell into. Recall first; if this replaces an older fact, pass replaces.",
     "schema": {
       "type": "object",
       "properties": {

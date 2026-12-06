@@ -49,6 +49,41 @@ function row(msg: string, id?: number): ChannelMsg {
   return id === undefined ? m : { ...m, id };
 }
 
+/** The words of a line worth searching, or null: a line with no text, a streaming delta, the model's thinking, a quota line, a /search answer. */
+function content(m: ChannelMsg): string | null {
+  if (
+    !("text" in m) ||
+    (m.type === "trace" &&
+      (m.kind === "rate_limit" || m.kind === "delta" || m.input?.thinking === true))
+  ) {
+    return null;
+  }
+  const body = m.text;
+  if (typeof body !== "string") return null; // a line an older log or another tool wrote
+  return m.type === "notify" && body.startsWith(SEARCH) ? null : body;
+}
+
+/** `body` from 40 characters before `at`, `width` long, with an ellipsis where it is cut. */
+function around(body: string, at: number, width: number): string {
+  const start = Math.max(0, at - 40);
+  return (
+    (start ? "…" : "") + body.slice(start, start + width) + (start + width < body.length ? "…" : "")
+  );
+}
+
+/** A line of a chat that matched `UiLog.find`: `text` is a snippet around the match. */
+export interface ChatHit {
+  chat: string;
+  /** the chat's first line, as the Chats pane titles it */
+  title: string;
+  type: "human" | "trace" | "notify";
+  /** the agent that said it, for a trace line */
+  role: string | null;
+  /** unix s */
+  at: number | null;
+  text: string;
+}
+
 /**
  * What humans saw per channel (traces, asks, notes). Never replayed into state. The table's
  * column is still called `feature_id`, the channel's first name: an older build goes on reading the file.
@@ -222,34 +257,96 @@ export class UiLog {
       .iterate() as Iterable<{ id: number; feature_id: string; msg: string }>;
     for (const r of rows) {
       const m = row(r.msg);
-      if (
-        !("text" in m) ||
-        (m.type === "trace" &&
-          (m.kind === "rate_limit" || m.kind === "delta" || m.input?.thinking === true))
-      ) {
-        continue;
-      }
-      const body = m.text;
-      if (typeof body !== "string") continue; // a line an older log or another tool wrote
-      if (m.type === "notify" && body.startsWith(SEARCH)) continue;
+      const body = content(m);
+      if (body === null) continue;
       const hit = find.exec(body);
       if (hit === null) continue;
-      const start = Math.max(0, hit.index - 40);
-      const snippet =
-        (start ? "…" : "") +
-        body.slice(start, start + 160) +
-        (start + 160 < body.length ? "…" : "");
       out.push({
         channel: r.feature_id,
         id: Number(r.id),
         type: m.type ?? null,
         role: m.type === "trace" ? m.role : null,
         kind: m.type === "trace" ? m.kind : null,
-        text: snippet,
+        text: around(body, hit.index, 160),
         at: "at" in m ? (m.at ?? null) : null,
       });
       if (out.length === limit) break;
     }
     return out;
+  }
+
+  /**
+   * What was said in the lobby chats (not a feature's channel, not `except`): the lines, newest
+   * first, at most `limit`, that hold every one of `words` (any case, any script), and when
+   * a bound is given, were said within it (`since`/`until`, unix s: a line with no `at` is left out then). Only
+   * what a conversation says counts: the owner's words, an agent's text and the notes; a line a
+   * member or guest typed is not the owner's and is left out.
+   * ponytail: scans rows newest-first until `limit`, like `search`; FTS5 when logs get big. The
+   * developer's replies in a chat a guest took part in are still found.
+   */
+  find(
+    words: readonly string[],
+    {
+      since,
+      until,
+      except,
+      limit = 10,
+    }: { since?: number; until?: number; except?: string; limit?: number } = {},
+  ): ChatHit[] {
+    const want = words.map((w) => w.toLowerCase()).filter((w) => w !== "");
+    if (want.length === 0) return [];
+    const out: ChatHit[] = [];
+    const titles = new Map<string, string>();
+    const rows = this.db
+      .prepare(
+        "SELECT feature_id, msg FROM log WHERE feature_id = '' OR feature_id LIKE '%:%' ORDER BY id DESC",
+      )
+      .iterate() as Iterable<{ feature_id: string; msg: string }>;
+    for (const r of rows) {
+      if (r.feature_id === except) continue;
+      const m = row(r.msg);
+      const said =
+        m.type === "human"
+          ? m.seat === undefined
+          : m.type === "trace"
+            ? m.kind === "text"
+            : m.type === "notify";
+      const body = said ? content(m) : null;
+      if (body === null) continue;
+      const at = "at" in m ? m.at : undefined;
+      if (since !== undefined || until !== undefined) {
+        if (at === undefined || at < (since ?? at) || at > (until ?? at)) continue;
+      }
+      const low = body.toLowerCase();
+      if (!want.every((w) => low.includes(w))) continue;
+      let title = titles.get(r.feature_id);
+      if (title === undefined) {
+        title = this.title(r.feature_id);
+        titles.set(r.feature_id, title);
+      }
+      out.push({
+        chat: r.feature_id,
+        title,
+        type: m.type as ChatHit["type"],
+        role: m.type === "trace" ? m.role : null,
+        at: at ?? null,
+        text: around(body, low.indexOf(want[0]), 200),
+      });
+      if (out.length === limit) break;
+    }
+    return out;
+  }
+
+  /** The title of a lobby chat: its fork's, else its first human line ("" when it has none). */
+  title(channel: string): string {
+    const rows = this.db
+      .prepare("SELECT msg FROM log WHERE feature_id = ? ORDER BY id")
+      .iterate(channel) as Iterable<{ msg: string }>;
+    for (const { msg } of rows) {
+      const m = row(msg);
+      if (m.type === "fork") return m.title;
+      if (m.type === "human") return (m.text ?? "").slice(0, 120);
+    }
+    return "";
   }
 }

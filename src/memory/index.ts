@@ -37,6 +37,12 @@ export {
   Who,
 } from "./model.ts";
 
+/** What `Memory` takes besides its places. */
+interface MemoryOptions {
+  now?: () => number;
+  secrets?: () => Readonly<Record<string, string>>;
+}
+
 export class Memory {
   /** The file is new, so the event log may be replayed into it once (later, what the human deleted must stay deleted). */
   readonly fresh: boolean;
@@ -48,16 +54,22 @@ export class Memory {
   /**
    * `repo` null: a company server, the repo is not on this disk (no file checks, no hashes);
    * `notes`: the auto memory's folder, read as `note` entities; `now`: the clock in unix
-   * seconds (default: the real one).
+   * seconds (default: the real one); `secrets`: the store's secrets as of now (name -> value),
+   * which `remember` refuses to write (default: none; a credential's shape is refused anyway).
    */
-  constructor(file: string, repo: string | null, notes: string | null = null, now?: () => number) {
+  constructor(
+    file: string,
+    repo: string | null,
+    notes: string | null = null,
+    { now, secrets = () => ({}) }: MemoryOptions = {},
+  ) {
     const store = new Store(file, now);
     const entities = new Entities(store, repo);
     const folder = new Notes(store, entities, notes);
     const facts = new Facts(store, entities);
     this.fresh = store.fresh;
     this.harness = new HarnessMemory(store, entities, facts);
-    this.agents = new AgentMemory(store, entities, folder, facts);
+    this.agents = new AgentMemory(store, entities, folder, facts, secrets);
     this.human = new HumanMemory(store, entities, folder, facts);
     this.cleanup = new MemoryCleanUp(store, entities, folder, facts);
   }

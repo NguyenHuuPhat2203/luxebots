@@ -147,6 +147,10 @@ export interface LobbyOptions {
   onTrace?: Hear | null;
   /** The human's words in a chat (a `said` fact quotes them). */
   said?: ((chat: string) => string) | null;
+  /** The owner's chats, for the developer's `search_chats`; null: it has none. */
+  chats?: DeveloperDeps["chats"];
+  /** The auto memory notes, journaled when an owner's developer turn ends; null: not kept. */
+  journal?: DeveloperDeps["journal"];
   /** The mailbox whose agent answers mail questions; null: none. */
   desk?: Desk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
@@ -254,6 +258,8 @@ export class Lobby {
       cwd: this.cwd,
       onTrace: this.onTrace,
       said: opts.said ?? null,
+      chats: opts.chats ?? null,
+      journal: opts.journal ?? null,
       trust: this.trust,
       again: (carried: Carried, signal) =>
         this.turn({ ...carried, model: null, effort: null, editorContext: "", id: "" }, signal),

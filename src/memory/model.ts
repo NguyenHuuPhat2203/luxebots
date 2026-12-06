@@ -109,6 +109,9 @@ export interface FactRec {
   confirmed: number;
   used: number;
   used_at: number | null;
+  briefed: number; // times it was shown in a brief
+  passed: number; // of those, the work after it was approved at the next answer
+  rejected: number; // ... rejected at the next answer
 }
 
 /** The `about` table's columns. */
@@ -159,6 +162,41 @@ export function norm(name: string): string {
 /** `\w{3,}` words, casefolded, in order. */
 export function wordsOf(text: string): string[] {
   return [...text.matchAll(/[\p{L}\p{N}_]{3,}/gu)].map((m) => casefold(m[0]));
+}
+
+/** The words of an identifier: `dropWorktree`, `drop_worktree` and `HTTPServer` give `drop worktree`, `drop worktree`, `HTTP Server`; one word gives itself. */
+function identifierWords(id: string): string[] {
+  return id
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .split(/[_\s]+/)
+    .filter(Boolean);
+}
+
+/**
+ * What a fact's search entry gets besides its text and names, worked out without a model: the
+ * words of every identifier in the text (FTS5 reads `dropWorktree` as one word, so "drop
+ * worktree" would miss it) and the base names of the files it is about, with and without the
+ * extension. Keys only widen what finds a fact; the fact's own text is never changed.
+ * ponytail: letters and digits only (no unicode identifiers); a lookup table of synonyms
+ * would be the next step if recall still misses.
+ */
+export function searchKeys(text: string, files: readonly string[]): string[] {
+  const keys = new Set<string>();
+  const split = (id: string) => {
+    const words = identifierWords(id);
+    if (words.length > 1) for (const w of words) keys.add(casefold(w));
+  };
+  for (const m of text.matchAll(/[A-Za-z0-9_]+/g)) split(m[0]);
+  for (const file of files) {
+    const base = file.slice(file.lastIndexOf("/") + 1);
+    const dot = base.lastIndexOf(".");
+    const stem = dot > 0 ? base.slice(0, dot) : base;
+    keys.add(base);
+    keys.add(stem);
+    split(stem);
+  }
+  return [...keys];
 }
 
 export function unique<T>(xs: Iterable<T>): T[] {

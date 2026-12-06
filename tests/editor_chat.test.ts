@@ -204,7 +204,7 @@ test("test_agent_mode_runs_tools_in_the_editor_across_requests", async () => {
     const dev = brain.requests.at(-1) as BrainRequest;
     assert.deepEqual(
       dev.functions.map((f) => f.name),
-      ["read_file", "run_in_terminal", "recall", "remember", "forget"], // the editor's tools, then the memory's
+      ["read_file", "run_in_terminal", "recall", "remember", "forget", "search_chats"], // the editor's tools, then the memory's
     );
     assert.deepEqual(dev.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]); // every built-in file tool off; the crew borrows them too
     assert.deepEqual(
@@ -498,7 +498,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
     assert.deepEqual(dev.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]); // WebFetch: refused by the brain itself here (`disk: false`)
     assert.deepEqual(
       dev.functions.map((f) => f.name),
-      ["read_file", "run_in_terminal", "recall", "remember", "forget"],
+      ["read_file", "run_in_terminal", "recall", "remember", "forget", "search_chats"],
     ); // the editor's tools, then the memory's
     for (const prompt of [dev.system_prompt, ...dev.subagents.map((s) => s.prompt)]) {
       assert.ok(
@@ -534,7 +534,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
       assert.deepEqual(dev.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]);
       assert.deepEqual(
         dev.functions.map((f) => f.name),
-        ["recall"],
+        ["recall", "search_chats"], // both only read: Ask mode keeps them
       );
       assert.deepEqual(
         dev.subagents.map((s) => s.tools),

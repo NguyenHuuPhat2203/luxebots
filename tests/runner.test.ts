@@ -222,3 +222,25 @@ test("test_a_said_fact_may_quote_the_request_and_the_reasons_a_human_gave_and_no
   // what a gate that passed on its own said is not the human's
   assert.match(await said("checks passed"), /not in what the human wrote here/);
 });
+
+test("test_a_run_journals_the_notes_when_it_ends_and_a_journal_that_fails_does_not_fail_the_run", async () => {
+  const by: string[] = [];
+  const journal = {
+    sync: (who: string) => {
+      by.push(who);
+      if (by.length === 2) throw new Error("disk full");
+    },
+  };
+  const { runner, signal, notes } = runnerOn(new FakeBrain(result(SPEC)), new Feature("F"), {
+    journal,
+  });
+  const go = () => runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+  assert.equal((await go()).kind, EventKind.AGENT_FINISHED);
+  assert.deepEqual(by, ["business-analyst · feature F"]);
+  assert.deepEqual(notes, []);
+  // nothing scripted any more: the run fails (after its retries), is journaled, and the journal's own failure is only said
+  const failed = await go();
+  assert.equal(failed.kind, EventKind.AGENT_FAILED);
+  assert.equal(by.length, 2);
+  assert.equal(notes.at(-1), "notes journal: disk full");
+});

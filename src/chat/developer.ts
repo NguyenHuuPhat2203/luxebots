@@ -18,7 +18,9 @@ import {
 } from "../core/domain.ts";
 import type { CheckResult } from "../core/flow.ts";
 import { memoryDir } from "../core/home.ts";
+import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
+import type { UiLog } from "../core/uilog.ts";
 import type { WatchSeverity } from "../core/wire.ts";
 import { type Memory, Who } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
@@ -32,6 +34,7 @@ import { isAbort } from "../std/aio.ts";
 import { errorText, relativeTo, resolveReal } from "../std/compat.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
+import { searchChatsTool } from "./chat_search.ts";
 import type { Fleet } from "./fleet.ts";
 import type { Rewinds } from "./rewind.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
@@ -113,6 +116,10 @@ export interface DeveloperDeps {
   readonly memory: Pick<Memory, "agents" | "harness"> | null;
   readonly cwd: string;
   readonly onTrace: Hear | null;
+  /** The owner's chats, for the owner's `search_chats`; null: the developer has none. */
+  readonly chats: Pick<UiLog, "find" | "title"> | null;
+  /** The auto memory notes, journaled when an owner's turn ends; null: not kept. */
+  readonly journal: Pick<NotesJournal, "sync"> | null;
   /** The human's words in a chat (a `said` fact quotes them). */
   readonly said: ((chat: string) => string) | null;
   /** Whether its human trusts the repo (`/trust`); null: nothing here to trust, so it is. */
@@ -160,6 +167,7 @@ export class DeveloperTurn {
     } finally {
       if (turns.failed(signal)) ended = "failed";
       await changes?.end(chat, ended);
+      await this.journaled(chat, seat);
       conductor.wake(); // the change may have passed or been dropped: its files are free
       const shared = conductor.shared(holder);
       const files = changes?.files(chat) ?? [];
@@ -342,15 +350,34 @@ export class DeveloperTurn {
   ): { functions: readonly HarnessTool[]; task: AgentTask } {
     const g = this.d.memory;
     const access = policyOf(seat).memory;
-    if (!g || access === "none") return { functions: [], task }; // a guest's words are not the owner's
     const chat = task.channel;
+    // the owner's own history: no member's or guest's turn, and no chat that read the web, may look through it
+    const search =
+      policyOf(seat).owns && this.d.chats
+        ? [searchChatsTool(this.d.chats, chat, () => this.d.approvals.readWeb(chat))]
+        : [];
+    if (!g || access === "none") return { functions: search, task }; // a guest's words are not the owner's
     const said = this.d.said;
     const words = task.instruction;
     const who = new Who("developer", { chat, heard: () => (said ? said(chat) : words) });
     const write = access === "write" && !(kit?.readonly ?? false);
-    const functions = memoryTools(g.agents, who, write, (line) => this.d.human.notify(chat, line));
+    const functions = [
+      ...memoryTools(g.agents, who, write, (line) => this.d.human.notify(chat, line)),
+      ...search,
+    ];
     const block = g.agents.briefRequest(who, words);
     return { functions, task: block ? { ...task, instruction: `${words}\n\n${block}` } : task };
+  }
+
+  /** The auto memory notes an owner's turn changed are journaled; a failure is said in the chat, never thrown out of the turn. */
+  private async journaled(chat: string, seat: Seat | null): Promise<void> {
+    const { chats, human, journal } = this.d;
+    if (journal === null || !policyOf(seat).owns) return;
+    try {
+      journal.sync(`developer · chat ${chats?.title(chat).slice(0, 40) || chat || "web"}`);
+    } catch (e) {
+      await human.notify(chat, `notes journal: ${errorText(e)}`);
+    }
   }
 
   /** Whether the repo's human trusts it (a lobby given no `trust`: yes). */

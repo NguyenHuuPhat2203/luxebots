@@ -4,6 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
+import { memoryDir } from "../src/core/home.ts";
+import { hash } from "../src/core/notes_journal.ts";
 import { type Memory, Who } from "../src/memory/index.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 
@@ -145,17 +147,74 @@ test("test_memory_endpoints", async () => {
       ["MEMORY.md", "topic.md"],
     );
     assert.ok(files[1].text === "zeta\nmore" && files[1].updated > 0);
+    assert.equal(files[1].hash, hash("zeta\nmore"));
     for (const bad of ["..%2Fx.md", "a%2Fb.md", "notes.txt", ".hidden.md"]) {
       assert.equal((await send("PUT", `/api/memory/${bad}`, { text: "x" })).status, 400);
-      assert.equal((await send("DELETE", `/api/memory/${bad}`)).status, 400);
+      assert.equal((await send("DELETE", `/api/memory/${bad}?base=x`)).status, 400);
     }
-    assert.equal((await send("DELETE", "/api/memory/topic.md")).status, 200);
-    assert.equal((await send("DELETE", "/api/memory/topic.md")).status, 404);
+    const base = encodeURIComponent(files[1].hash);
+    assert.equal((await send("DELETE", `/api/memory/topic.md?base=${base}`)).status, 200);
+    assert.equal((await send("DELETE", `/api/memory/topic.md?base=${base}`)).status, 404);
     const left = ((await (await send("GET", "/api/memory")).json()) as Json).files as Json[];
     assert.deepEqual(
       left.map((f) => f.name),
       ["MEMORY.md"],
     );
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_saving_a_note_an_agent_changed_since_it_was_opened_is_a_409_with_its_text", async () => {
+  const { server, project, send } = await client();
+  try {
+    await send("PUT", "/api/memory/topic.md", { text: "mine" });
+    const opened = (((await (await send("GET", "/api/memory")).json()) as Json).files as Json[])[0];
+    writeFileSync(path.join(memoryDir(project.repo), "topic.md"), "the agent wrote this", "utf-8");
+    const stale = await send("PUT", "/api/memory/topic.md", {
+      text: "mine, edited",
+      base: opened.hash,
+    });
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await stale.json(), {
+      error: "changed since you opened it",
+      text: "the agent wrote this",
+      hash: hash("the agent wrote this"),
+    });
+    const refused = await send("DELETE", `/api/memory/topic.md?base=${opened.hash}`);
+    assert.equal(refused.status, 409);
+    const files = ((await (await send("GET", "/api/memory")).json()) as Json).files as Json[];
+    assert.equal(files[0].text, "the agent wrote this");
+    const ok = await send("PUT", "/api/memory/topic.md", {
+      text: "merged",
+      base: hash("the agent wrote this"),
+    });
+    assert.equal(ok.status, 200);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_notes_history_lists_who_changed_it_and_restore_puts_the_text_before_back", async () => {
+  const { server, project, send } = await client();
+  try {
+    await send("PUT", "/api/memory/topic.md", { text: "one" });
+    writeFileSync(path.join(memoryDir(project.repo), "topic.md"), "one, and more", "utf-8"); // a run, not yet synced
+    const versions = (await (await send("GET", "/api/memory/topic.md/history")).json()) as Json[];
+    assert.deepEqual(
+      versions.map((v) => [v.by, v.before, v.after]),
+      [
+        ["changed outside the panel", "one", "one, and more"],
+        ["you", null, "one"],
+      ],
+    );
+    assert.equal((await send("POST", "/api/memory/topic.md/restore", { n: 9 })).status, 404);
+    assert.equal(
+      (await send("POST", "/api/memory/topic.md/restore", { n: versions[0].n })).status,
+      200,
+    );
+    const files = ((await (await send("GET", "/api/memory")).json()) as Json).files as Json[];
+    assert.equal(files[0].text, "one");
   } finally {
     await server.close();
   }

@@ -152,6 +152,7 @@ When the gate is answered, `Orchestrator.remember` calls `HarnessMemory.settle` 
 
 - **A human's Approve:** a waiting fact becomes `kept` and `confirmed`; a retire request is carried out (the old fact `retired`, the replacing fact `confirmed`).
 - **Reject:** a waiting fact is deleted (both `about` and the search index); a retire request is cancelled.
+- **Counting the briefs:** every fact that was briefed into the task (or the feature) gets `passed += 1` on an Approve and `rejected += 1` on a Reject, whichever of the cases applies; a gate that passes by itself counts too (`settle`). A chat's change does the same when answered (`Changes.answer` → `HarnessMemory.chatAnswered`): a Reject with a reason also becomes a `decided` fact `chat-decision:<change>` about the change's files, which the next run that edits them is briefed with.
 - **A gate that passes by itself** (checks green, or a gate the flow does not keep for a human, `by = flow`; that is, `by` other than `human`): a waiting fact becomes `kept` but not `confirmed`; a retire request is not carried out but turns into waiting for a human (`feature = ""`), because no one has read it.
 - **A request waiting for a human:** shows in `/memory` (the line `waiting:`). `/memory forget <id>` carries it out, `/memory keep <id>` cancels it (the fact stays alive).
 

@@ -28,7 +28,7 @@ function graph(tmp: string, notes = false, now?: () => number): Memory {
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
   const file = path.join(tmp, "memory.db");
-  const g = new Memory(file, repo, notes ? path.join(tmp, "notes") : null, now);
+  const g = new Memory(file, repo, notes ? path.join(tmp, "notes") : null, { now });
   files.set(g, file);
   return g;
 }

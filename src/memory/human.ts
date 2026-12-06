@@ -124,7 +124,7 @@ export class HumanMemory {
       const about = this.entities
         .aboutOf(fact)
         .map((a) => `- ${parts(a.entity).kind} ${this.entities.label(a.entity, a.line, a.name)}`);
-      return [this.facts.line(fact), "about:", ...about].join("\n");
+      return [this.line(fact), "about:", ...about].join("\n");
     }
     if (found === null) return `nothing called ${text} in the memory`;
     const target = found[0];
@@ -135,7 +135,7 @@ export class HumanMemory {
     const current: string[] = [];
     const gone: string[] = [];
     for (const fact of this.entities.about([target])) {
-      (this.facts.state(fact) !== "retired" ? current : gone).push(this.facts.line(fact));
+      (this.facts.state(fact) !== "retired" ? current : gone).push(this.line(fact));
     }
     const out = [`${entity.name} (${entity.kind})`, ...current.map((ln) => `- ${ln}`)];
     if (gone.length > 0) out.push("retired:", ...gone.map((ln) => `- ${ln}`));
@@ -166,9 +166,13 @@ export class HumanMemory {
           | "state"
           | "retiring"
           | "confirmed"
+          | "briefed"
+          | "passed"
+          | "rejected"
         >
       >(
-        "SELECT id, text, kind, source, role, feature, at, state, retiring, confirmed " +
+        "SELECT id, text, kind, source, role, feature, at, state, retiring, confirmed, " +
+          "briefed, passed, rejected " +
           "FROM fact WHERE state != 'retired' ORDER BY at DESC, id DESC",
       )
       .map((f) => ({
@@ -182,7 +186,16 @@ export class HumanMemory {
         confirmed: Boolean(f.confirmed),
         stale: STALE.includes(f.source) ? this.entities.stale(f.id) : [],
         waiting: f.state === "pending" || f.retiring !== null,
+        briefed: f.briefed,
+        passed: f.passed,
+        rejected: f.rejected,
       }));
+  }
+
+  /** A fact as `/memory` shows it: its line, and once a brief carried it what the answers after the briefs say (`Facts.tally`). */
+  private line(fact: number): string {
+    const tally = this.facts.tally(fact);
+    return tally ? `${this.facts.line(fact)} · ${tally}` : this.facts.line(fact);
   }
 
   /** The retirement requests no feature owns any more, which only a human can settle. */
@@ -256,11 +269,17 @@ export class HumanMemory {
 
   /** The links from an entity, with the entity each leads to. */
   private outEdges(entity: string): Edge[] {
-    return this.store.all<Edge>("SELECT rel, dst AS other FROM edge WHERE src = ?", entity);
+    return this.store.all<Edge>(
+      "SELECT rel, dst AS other FROM edge WHERE src = ? AND rel != 'briefed'",
+      entity,
+    );
   }
 
   /** The links to an entity, with the entity each comes from. */
   private inEdges(entity: string): Edge[] {
-    return this.store.all<Edge>("SELECT rel, src AS other FROM edge WHERE dst = ?", entity);
+    return this.store.all<Edge>(
+      "SELECT rel, src AS other FROM edge WHERE dst = ? AND rel != 'briefed'",
+      entity,
+    );
   }
 }

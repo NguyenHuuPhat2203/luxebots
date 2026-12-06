@@ -1,8 +1,9 @@
 /**
  * What the harness writes to the memory as a feature goes through its gates: the feature, its
- * plan, what it changed, what a human decided, what the human steered, a skill that was saved,
- * and what a gate does to the facts its run wrote. Plain values only: this part never sees a
- * Feature.
+ * plan, what it changed, what a human decided (at a gate, or on a chat's change), what the
+ * human steered, a skill that was saved, and what a gate does to the facts its run wrote and
+ * to the facts its briefs held (`settle`, `chatAnswered`). Plain values only: this part never
+ * sees a Feature.
  */
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
@@ -122,14 +123,87 @@ export class HarnessMemory {
   }
 
   /**
+   * A human answered a chat's change. A reason worth keeping (a bare approval or a bare Reject
+   * says nothing) becomes a kept, confirmed `decided` fact about the files of the change, so
+   * the next agent that edits one of them is handed it; `change` numbers the chat's changes,
+   * so the same one is never written twice. Either way the answer counts for the facts the
+   * chat was briefed with since the last one (`Facts.answered`).
+   */
+  chatAnswered(
+    chat: string,
+    change: number,
+    approved: boolean,
+    reason: string,
+    files: readonly string[],
+  ): void {
+    const why = reason.trim();
+    this.store.tx(() => {
+      this.facts.answered(eid("chat", chat), approved);
+      if (why === "") return;
+      const about = new Map<string, number | null>();
+      for (const f of files) {
+        const p = this.entities.tryPath(f);
+        if (p === null) continue;
+        this.entities.ensure(eid("file", p), "file", p);
+        about.set(eid("file", p), null);
+      }
+      if (about.size === 0) return; // a decision about nothing could not be found again
+      const verdict: Verdict = approved ? "approved" : "rejected";
+      this.facts.add(
+        {
+          key: `chat-decision:${change}`,
+          text: `chat change #${change}: ${verdict}: ${why}`.slice(0, MAX_TEXT),
+          kind: "decision",
+          source: "decided",
+          role: "human",
+          chat,
+          at: this.store.now(),
+          state: "kept",
+          verdict,
+          confirmed: true,
+        },
+        about,
+      );
+    });
+  }
+
+  /**
    * The human applied a `/retro` proposal: a rule for `path` or a check in it. Why the file
    * changed is worth recalling next to the file; the harness records it, so it is the human's
    * decision and needs no gate.
    */
-  steered(kind: string, problem: string, proposal: string, file: string): void {
+  steered(kind: string, problem: string, proposal: string, file: string): number {
     const text = `the human chose to add this ${kind}: ${proposal} (problem: ${problem})`;
     const [rel] = this.entities.path(file);
-    this.decisionFact(text.slice(0, MAX_TEXT), "decision", "human", eid("file", rel), "file");
+    return this.decisionFact(
+      text.slice(0, MAX_TEXT),
+      "decision",
+      "human",
+      eid("file", rel),
+      "file",
+    );
+  }
+
+  /**
+   * A `/retro` check is in the repo: the decisions it came from (`keys`, as `decided` and
+   * `chatAnswered` keyed them) need no place in a brief any more. The kept ones among them are
+   * retired with `why`, replaced by `by` (the fact `steered` wrote); the rows stay as history.
+   * Returns how many were retired.
+   */
+  enforced(keys: readonly string[], why: string, by: number | null): number {
+    return this.store.tx(() => {
+      let retired = 0;
+      for (const key of keys) {
+        const row = this.store.get<Pick<FactRec, "id">>(
+          "SELECT id FROM fact WHERE key = ? AND state = 'kept'",
+          key,
+        );
+        if (row === undefined) continue;
+        this.facts.retire(row.id, why, by);
+        retired += 1;
+      }
+      return retired;
+    });
   }
 
   /** A skill was saved after the human confirmed its draft: the skill, and the chat it was learned in, become part of the memory. */
@@ -152,8 +226,8 @@ export class HarnessMemory {
     entity: string,
     entityKind: EntityKind,
     chat = "",
-  ): void {
-    this.store.tx(() => {
+  ): number {
+    return this.store.tx(() => {
       this.entities.ensure(entity, entityKind, parts(entity).rest);
       // saved again: the new text replaces what it said before. Looked up before the new fact
       // is written, so the new one is not among them.
@@ -185,6 +259,7 @@ export class HarnessMemory {
         this.entities.ensure(eid("chat", chat), "chat", chat);
         this.entities.link(entity, "learned_from", eid("chat", chat));
       }
+      return fact;
     });
   }
 
@@ -233,6 +308,7 @@ export class HarnessMemory {
   settle(fid: string, task: string | null, answer: { approved: boolean; human: boolean }): void {
     const { approved, human } = answer;
     this.store.tx(() => {
+      this.facts.answered(task ? eid("task", `${fid}/${task}`) : eid("feature", fid), approved);
       if (approved) this.facts.keepPending(fid, task, { confirmed: human });
       else this.facts.dropPending(fid, task);
       for (const waiting of this.facts.retireRequests(fid, task)) {

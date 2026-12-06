@@ -28,10 +28,12 @@ import {
   type Who,
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
+import { scrubError } from "./scrub.ts";
 import type { Store } from "./store.ts";
 
 const RECALL_LINES = 20;
 const BRIEF_LINES = 30;
+const BRIEF_FACTS = 8; // facts a request's brief adds after its features
 const MAX_NOTES = 5; // note lines a search adds after the facts
 // Keeps the facts of other features: a brief never shows the reader's own feature (bound once: who.feature). A lobby chat has no feature ("", see `Who.inLobby`), so NULLIF makes it `IS NOT NULL`, which every row meets: for a chat nothing is left out.
 const NOT_OWN_FEATURE = "f.feature IS NOT NULLIF(?, '')";
@@ -59,6 +61,16 @@ interface Entry {
   facts: number[];
 }
 
+/** How far a source is trusted in a brief (lower first): a human's word, then what was read in the code, then a guess. */
+const TRUST: Record<Source, number> = { said: 0, decided: 0, read: 1, inferred: 2 };
+
+/** Who a brief is for, as the entity the answer to its work is counted on (`Facts.briefed`): its task, else its feature, else its chat; null when it has none. */
+function briefedTo(who: Who): string | null {
+  if (who.feature && who.task) return eid("task", `${who.feature}/${who.task}`);
+  if (who.feature) return eid("feature", who.feature);
+  return who.chat ? eid("chat", who.chat) : null;
+}
+
 /** What a failed write says, as an outcome: a ValueError is the caller's mistake, anything else is a bug. */
 function failed(e: unknown, id: number | null): Outcome {
   if (e instanceof ValueError) return { id, done: false, text: `error: ${e.message}` };
@@ -70,12 +82,20 @@ export class AgentMemory {
   private readonly entities: Entities;
   private readonly notes: Notes;
   private readonly facts: Facts;
+  private readonly secrets: () => Readonly<Record<string, string>>;
 
-  constructor(store: Store, entities: Entities, notes: Notes, facts: Facts) {
+  constructor(
+    store: Store,
+    entities: Entities,
+    notes: Notes,
+    facts: Facts,
+    secrets: () => Readonly<Record<string, string>>,
+  ) {
     this.store = store;
     this.entities = entities;
     this.notes = notes;
     this.facts = facts;
+    this.secrets = secrets;
   }
 
   /** Facts about things (and the neighbours one link away) and what a search finds, as lines; notes of the auto memory come last; `retired` also shows the closed ones. It writes too: it brings the notes up to date (`notes.sync`) and counts the facts it shows as read (`markUsed`). */
@@ -183,6 +203,17 @@ export class AgentMemory {
       );
     }
     if (!isSource(source)) throw new ValueError("source is said, read, decided or inferred");
+    const secrets = this.secrets();
+    // the human's own words (`said`, its quote checked below) may well read like an order: "from now on we use pnpm"
+    const orders = source !== "said";
+    for (const [field, value] of [
+      ["text", text],
+      ["quote", quote],
+      ...about.map((a) => ["about", a]),
+    ]) {
+      const wrong = scrubError(field, value, secrets, orders && field === "text");
+      if (wrong !== null) throw new ValueError(wrong);
+    }
     if (!(about.length >= 1 && about.length <= MAX_ABOUT)) throw new ValueError(ABOUT_ERROR);
     const targets = new Map<string, number | null>();
     for (const name of about) {
@@ -267,7 +298,7 @@ export class AgentMemory {
       }
       entries.push(...this.changedBy(who, target, file));
     }
-    return this.handOverMarkingRead(entries);
+    return this.handOverMarkingRead(who, entries);
   }
 
   /** The kept decisions about a file, or about a task that touched or changed it: rejections first, then newest. */
@@ -322,7 +353,9 @@ export class AgentMemory {
 
   /**
    * What the team recorded that bears on a request, as lines the agent is handed up front: the
-   * close features with their decisions (at most 5), then the top facts (at most 8).
+   * close features with their decisions (at most 5), then the facts a human stands behind before
+   * the rest (at most 8): confirmed first, then said and decided over read over inferred, then
+   * most read, then the search's own order.
    */
   briefRequest(who: Who, text: string): string {
     const expr = this.entities.match(text);
@@ -355,27 +388,30 @@ export class AgentMemory {
         facts: decisions.map((d) => d.id),
       });
     }
-    let shown = 0;
+    const candidates: Pick<FactRec, "id" | "confirmed" | "source" | "used">[] = [];
     for (const ref of refs) {
       const { kind, rest } = parts(ref);
-      if (kind !== "fact" || shown === 8) continue;
-      const fact = Number(rest);
-      const ok = this.store.get(
-        `SELECT 1 FROM fact f WHERE f.id = ? AND f.state = 'kept' AND ${NOT_OWN_FEATURE}`,
-        fact,
+      if (kind !== "fact" || seen.has(Number(rest))) continue;
+      const row = this.store.get<Pick<FactRec, "confirmed" | "source" | "used">>(
+        "SELECT f.confirmed, f.source, f.used FROM fact f " +
+          `WHERE f.id = ? AND f.state = 'kept' AND ${NOT_OWN_FEATURE}`,
+        Number(rest),
         who.feature,
       );
-      if (ok && !seen.has(fact)) {
-        shown += 1;
-        seen.add(fact);
-        entries.push({ line: `- ${this.facts.line(fact)}`, facts: [fact] });
-      }
+      if (row) candidates.push({ id: Number(rest), ...row });
     }
-    return this.handOverMarkingRead(entries);
+    // the sort is stable: facts equal on all three stay in BM25 order
+    candidates.sort(
+      (a, b) => b.confirmed - a.confirmed || TRUST[a.source] - TRUST[b.source] || b.used - a.used,
+    );
+    for (const { id } of candidates.slice(0, BRIEF_FACTS)) {
+      entries.push({ line: `- ${this.facts.line(id)}`, facts: [id] });
+    }
+    return this.handOverMarkingRead(who, entries);
   }
 
-  /** The brief as text: nothing when there are no lines; past the cap the rest is one line that says how many. It writes: only what is shown counts as read (`markUsed`). */
-  private handOverMarkingRead(lines: readonly Entry[]): string {
+  /** The brief as text: nothing when there are no lines; past the cap the rest is one line that says how many. It writes: only what is shown counts as read (`markUsed`) and as briefed to `who` (`Facts.briefed`: the answer to its work counts for those facts). */
+  private handOverMarkingRead(who: Who, lines: readonly Entry[]): string {
     if (lines.length === 0) return "";
     let entries = lines;
     if (entries.length > BRIEF_LINES) {
@@ -385,7 +421,10 @@ export class AgentMemory {
         { line: `...${hidden} more: recall(about=[...])`, facts: [] },
       ];
     }
-    this.facts.markUsed(entries.flatMap((e) => e.facts));
+    const shown = entries.flatMap((e) => e.facts);
+    this.facts.markUsed(shown);
+    const to = briefedTo(who);
+    if (to !== null) this.facts.briefed(to, unique(shown));
     return `${BRIEF_HEAD}\n${entries.map((e) => oneLine(e.line)).join("\n")}`;
   }
 }

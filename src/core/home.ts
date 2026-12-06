@@ -25,18 +25,11 @@
  * that is usually every account of the machine.
  */
 import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { byCodePoint, errorText, isFile, resolveReal, sha256Hex } from "../std/compat.ts";
+import { isNoteName } from "./notes_journal.ts";
 
 export function home(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", "..", ".luxebots");
@@ -149,17 +142,7 @@ export function memoryFiles(repo: string): string[] {
 
 /** The memory file called `name`; null unless it is a plain `.md` name (no path). */
 export function memoryFile(repo: string, name: string): string | null {
-  const ok = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(name);
-  return ok ? path.join(memoryDir(repo), name) : null;
-}
-
-/** Writes the memory file called `name`; false for a name that is not a plain `.md` one. */
-export function writeMemoryFile(repo: string, name: string, text: string): boolean {
-  const file = memoryFile(repo, name);
-  if (file === null) return false;
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, text, "utf-8");
-  return true;
+  return isNoteName(name) ? path.join(memoryDir(repo), name) : null;
 }
 
 /** Deletes the memory file called `name`: "bad" for a name that is not a plain `.md` one, "missing" when there is none. */

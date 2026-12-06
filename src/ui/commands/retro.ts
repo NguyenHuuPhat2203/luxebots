@@ -54,7 +54,12 @@ export function retroCommands(
     const p = retro.proposal(n[0]);
     if (memory) {
       const file = p.kind === "rule" ? "CLAUDE.md" : FILE;
-      memory.harness.steered(p.kind, p.problem, p.proposal, file);
+      const by = memory.harness.steered(p.kind, p.problem, p.proposal, file);
+      // a check stops the problem for good (a written rule did not, in the studies): the decisions it came from are retired
+      const keys = retro.decisions(n[0]);
+      if (p.kind === "check" && keys.length > 0) {
+        memory.harness.enforced(keys, `enforced by check: ${p.proposal}`.slice(0, 200), by);
+      }
     }
     await develop(chat, retro.request(n[0]), kit, signal);
   };

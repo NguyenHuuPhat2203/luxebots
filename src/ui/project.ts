@@ -23,6 +23,7 @@ import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
 import type { McpConfig } from "../core/mcp.ts";
+import { NotesJournal } from "../core/notes_journal.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
@@ -316,6 +317,8 @@ export interface Project {
   readonly queue: FollowUpQueue;
   /** What the project's agents remember. */
   readonly memory: Memory;
+  /** The auto memory notes' journal: every version a run or a hand left, for History and Restore. */
+  readonly journal: NotesJournal;
   /** The model each role runs on (`/settings`). */
   readonly settings: Settings;
   /** The custom agents of the roster folder. */
@@ -542,6 +545,7 @@ interface Base {
   readonly background: Background;
   readonly links: Links;
   readonly memory: Memory;
+  readonly journal: NotesJournal;
   readonly settings: Settings;
   readonly roster: Roster;
 }
@@ -568,6 +572,7 @@ function openBase(repo: string, provider: Brain, place: Place): Base {
   const db = path.join(place.dir, STATE_DB);
   const trust = new Trust(place.trustFile, repo);
   const log = new UiLog(db);
+  const kept = place.secrets;
   return {
     repo,
     place,
@@ -580,7 +585,15 @@ function openBase(repo: string, provider: Brain, place: Place): Base {
     channels: new Channels(log),
     background: new Background(),
     links: new Links(path.join(place.dir, "links.json")),
-    memory: new Memory(path.join(place.dir, "memory.db"), place.memoryRepo, memoryDir(repo)),
+    // `remember` refuses the home's secret values (a credential's shape is refused anyway)
+    memory: new Memory(
+      path.join(place.dir, "memory.db"),
+      place.memoryRepo,
+      memoryDir(repo),
+      kept === null ? {} : { secrets: () => kept.redactable() },
+    ),
+    // outside the notes' folder, so an agent that writes a note cannot write its history
+    journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
     settings: new Settings(path.join(home(), "settings.json")),
     roster: new Roster(),
   };
@@ -604,6 +617,7 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
       background: w.background,
       links,
       memory: w.memory,
+      journal: w.journal,
       editorKit: shared.editorKit,
       trust: w.trust,
       git: w.place.git,
@@ -616,7 +630,7 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
 /** The chat side of a project: what its developers changed, the calls that wait, the lobby, its follow-up queue, its subagents and the contexts. */
 function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
   const { channels, log, repo } = w;
-  const changes = new Changes(w.db, w.place.dir, repo, channels);
+  const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness);
   const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"));
   const steering = new Steering(channels, approvals);
   const fleet = new Fleet((chat) => log.load(chat).flatMap((m) => (m.type === "trace" ? [m] : [])));
@@ -631,6 +645,8 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     trust: w.trust,
     roster: w.roster,
     memory: w.memory,
+    chats: log,
+    journal: w.journal,
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
     onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
@@ -723,7 +739,7 @@ export function buildProject(
   const { routines, autoresearch } = place.remote
     ? { routines: null, autoresearch: null }
     : ownerOnly(base, orch, talk.approvals, shared);
-  const { background, log, channels, memory, settings, roster, links, trust } = base;
+  const { background, log, channels, memory, journal, settings, roster, links, trust } = base;
   const built = {
     repo,
     orch,
@@ -732,6 +748,7 @@ export function buildProject(
     log,
     channels,
     memory,
+    journal,
     settings,
     roster,
     links,

@@ -26,6 +26,8 @@ const UNUSED_DAYS = 30; // an unconfirmed fact nobody read in this long is lint'
 const CROWDED = 15; // kept facts about one thing beyond which lint calls it crowded
 const SIMILAR = 0.8; // Jaccard of two facts' words from which lint calls them duplicates
 const CONTEXT_LINES = 60; // facts a clean-up run's model is shown
+const OFTEN_BRIEFED = 4; // briefs from which lint reads a fact's answers
+const OFTEN_REJECTED = 3; // rejections after its briefs from which lint flags it, when they outnumber the passes
 
 /** Edit distance between two names (insert, delete, change one letter), for topics that may be one thing spelt twice. */
 export function distance(a: string, b: string): number {
@@ -122,7 +124,10 @@ function orEmpty(v: unknown): string {
 }
 
 /** What lint reads of a kept fact; `lastUsed` is when it was last read, else when it was written. */
-type KeptFact = Pick<FactRec, "id" | "text" | "source" | "confirmed"> & { lastUsed: number };
+type KeptFact = Pick<
+  FactRec,
+  "id" | "text" | "source" | "confirmed" | "briefed" | "passed" | "rejected"
+> & { lastUsed: number };
 
 /** What lint found: the line a model reads, and the facts and entities (ids) the line is about. */
 export interface Finding {
@@ -146,17 +151,18 @@ export class MemoryCleanUp {
 
   /**
    * What looks wrong in the memory, found without a model: stale and duplicate facts, topics
-   * that may be one, facts nobody read, retirement requests waiting for a human, things with too
-   * many facts, and auto-memory notes that hold something about code. Only kept facts are
-   * looked at. Each line starts with its kind, so a model (or a human) can act on it; with it
-   * go the facts and entities it is about. It writes too: the notes of the auto memory are
-   * brought up to date first (`notes.sync`).
+   * that may be one, facts nobody read, facts often handed to runs that were then rejected,
+   * retirement requests waiting for a human, things with too many facts, and auto-memory notes
+   * that hold something about code. Only kept facts are looked at. Each line starts with its
+   * kind (or with the fact it is about), so a model (or a human) can act on it; with it go the
+   * facts and entities it is about. It writes too: the notes of the auto memory are brought up
+   * to date first (`notes.sync`).
    */
   lint(): Finding[] {
     this.notes.sync();
     const kept = this.store.all<KeptFact>(
-      "SELECT id, text, source, confirmed, COALESCE(used_at, at) AS lastUsed FROM fact " +
-        "WHERE state = 'kept' ORDER BY id",
+      "SELECT id, text, source, confirmed, briefed, passed, rejected, " +
+        "COALESCE(used_at, at) AS lastUsed FROM fact WHERE state = 'kept' ORDER BY id",
     );
     const byEntity = this.keptByEntity(new Set(kept.map((f) => f.id)));
     return [
@@ -164,6 +170,7 @@ export class MemoryCleanUp {
       ...this.duplicates(kept, byEntity),
       ...this.closeTopics(),
       ...this.unused(kept),
+      ...this.rejectedAfter(kept),
       ...this.waitingLines(),
       ...this.crowded(byEntity),
       ...this.noteMentions(),
@@ -242,6 +249,21 @@ export class MemoryCleanUp {
     return kept
       .filter((f) => !f.confirmed && f.lastUsed < cutoff)
       .map((f) => ({ line: `unused #${f.id}`, facts: [f.id], entities: [] }));
+  }
+
+  /** Facts that keep being handed to runs whose work the human then rejects (a correlation, not proof: it says where to look). */
+  private rejectedAfter(kept: readonly KeptFact[]): Finding[] {
+    return kept
+      .filter(
+        (f) => f.briefed >= OFTEN_BRIEFED && f.rejected >= OFTEN_REJECTED && f.rejected > f.passed,
+      )
+      .map((f) => ({
+        line:
+          `#${f.id} handed to ${f.briefed} runs, ${f.rejected} were rejected after it: ` +
+          "read it again, or forget it",
+        facts: [f.id],
+        entities: [],
+      }));
   }
 
   private waitingLines(): Finding[] {
