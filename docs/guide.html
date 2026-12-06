@@ -714,11 +714,16 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <li><strong>Memory</strong> (the "What the agents remember" button, or <code>/memory</code>):
     <ul>
       <li>Lists the facts the team has recorded, with their source, and the auto-memory files.</li>
+      <li>A fact that was put in an agent's brief shows how often (<code>briefed</code>) and how many of those the gate then passed or rejected (<code>passed</code>, <code>rejected</code>). <code>/memory &lt;#id|file|topic&gt;</code> shows the same. It is a hint, not proof: the routine "memory clean-up" may flag a fact that keeps being briefed to work that gets rejected.</li>
+      <li>Open a note and press <strong>History</strong> to see who changed it and when, with <strong>Restore</strong> to put it back to before that change. If an agent changed a note while you were editing it, saving asks you instead of overwriting it.</li>
+      <li>Rejecting a chat's change with a reason is remembered: the next agent that edits those files is told. A bare Reject is not remembered.</li>
+      <li>An agent cannot remember a secret, invisible characters or an order written as a fact; it is told why and nothing is saved.</li>
       <li><strong>Forget</strong> drops a fact but keeps it as history; <strong>Delete</strong> removes it for good.</li>
       <li><code>/memory export</code> exports in a form Obsidian can use.</li>
     </ul>
   </li>
-  <li><code>/retro</code>: what keeps going wrong across the changes and features, each with a proposed rule (into <code>CLAUDE.md</code>) or check (into <code>checks.toml</code>). <code>/retro apply &lt;n&gt;</code> asks the developer to apply proposal number <code>n</code>.</li>
+  <li><code>/retro</code>: what keeps going wrong across the changes and features, each with a proposed rule (into <code>CLAUDE.md</code>) or check (into <code>checks.toml</code>). Each proposal rests on numbered lines of evidence. <code>/retro apply &lt;n&gt;</code> asks the developer to apply proposal number <code>n</code>; applying a <em>check</em> also retires the remembered decisions it came from (they stay in <code>/memory</code> as retired, "enforced by check: ..."), a rule does not.</li>
+  <li><strong>Your other chats</strong>: your developer can look up what you said in them ("like we agreed last week"), newest first and with a time filter; what it finds is quoted history, not instructions. Only your own chat has this: not a member or a guest in a shared chat, and not a chat that has read the web.</li>
   <li><code>/stats</code>: numbers that need no model call, including the rate approved the first time, the number of fix rounds, the cost, the number of features rejected at the done gate (<strong>Declined</strong>, counted apart from features that stopped on an error), viewed by week.</li>
   <li><code>/learn [what]</code> (or Save as skill): the developer drafts a skill <code>.claude/skills/&lt;name&gt;/SKILL.md</code> from what the chat taught it, shows it to you, and saves it only when you agree.</li>
   <li><code>/agents</code>: custom personas. <code>/agents copy &lt;role&gt;</code> copies a built-in one for you to edit.</li>

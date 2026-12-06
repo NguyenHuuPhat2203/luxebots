@@ -29,6 +29,17 @@ export interface Slips {
   notify(chat: string, text: string): Promise<void>;
 }
 
+/** Where a human's answer to a change is told, for what the project remembers of it: `Memory.harness` is one. */
+export interface ChangeMemory {
+  chatAnswered(
+    chat: string,
+    change: number,
+    approved: boolean,
+    reason: string,
+    files: readonly string[],
+  ): void;
+}
+
 export type ChangeState = "open" | "approved" | "rejected" | "auto";
 
 /** One run of the repo's checks on a change; a result's output is its last 300 characters. */
@@ -106,6 +117,7 @@ export class Changes {
   private readonly dir: string;
   private readonly cwd: string;
   private readonly host: Slips;
+  private readonly memory: ChangeMemory | null;
   /** chat -> the change it has open */
   private readonly open = new Map<string, Entry>();
   /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, what the change held before its first write, and whether it waits for a human whatever the repo says (someone but the owner asked) */
@@ -137,11 +149,19 @@ export class Changes {
   /**
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
    * `undo/` under it); `cwd`: the repo. The changes still open are loaded, their slips up.
+   * `memory`: told each human answer (null: none is).
    */
-  constructor(file: string, dir: string, cwd: string, host: Slips) {
+  constructor(
+    file: string,
+    dir: string,
+    cwd: string,
+    host: Slips,
+    memory: ChangeMemory | null = null,
+  ) {
     this.dir = dir;
     this.cwd = cwd;
     this.host = host;
+    this.memory = memory;
     this.shadow = new Shadow(path.join(dir, "shadow"), cwd);
     this.db = new DatabaseSync(file);
     this.db.exec(
@@ -537,6 +557,13 @@ export class Changes {
     const e = this.open.get(chat);
     if (e === undefined || !e.asked || key !== changeKey(e.rec.id)) return null;
     const id = e.rec.id;
+    this.memory?.chatAnswered(
+      chat,
+      id,
+      approved,
+      reason.trim(),
+      e.rec.files.map((f) => f.file),
+    );
     if (approved) {
       e.undo.drop();
       this.close(e, "approved", "human", reason);

@@ -707,12 +707,27 @@ export interface FactRow {
   stale: string[];
   /** A retirement or a new fact waits for a human. */
   waiting: boolean;
+  /** The briefs it was handed in, and how the gate answered the work after each: what tells a useful fact from noise. */
+  briefed: number;
+  passed: number;
+  rejected: number;
 }
 
 /** GET /api/memory: the graph's facts, newest first, and the auto memory's files (`MEMORY.md` first, then by name). */
 export interface MemoryBody {
   facts: FactRow[];
-  files: { name: string; text: string; updated: number }[];
+  files: { name: string; text: string; updated: number; hash: string }[];
+}
+
+/** One version of an auto memory note in its journal: GET /api/memory/<name>/history, newest first. `before`/`after` null: the note did not exist on that side (made, or deleted). */
+export interface NoteVersion {
+  n: number;
+  /** Unix s. */
+  at: number;
+  /** Who changed it: "you", or the agent and its chat or feature ("developer · chat Slack files"). */
+  by: string;
+  before: string | null;
+  after: string | null;
 }
 
 /**

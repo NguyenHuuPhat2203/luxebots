@@ -279,6 +279,7 @@ export class Facts {
   /** Delete a fact and what hangs on it: what it is about, its search entry, and retirements that named it as the replacement. */
   erase(fact: number): void {
     this.store.run("DELETE FROM about WHERE fact = ?", fact);
+    this.store.run("DELETE FROM edge WHERE rel = 'briefed' AND dst = ?", `fact:${fact}`);
     this.store.run("DELETE FROM fact WHERE id = ?", fact);
     this.store.run("DELETE FROM search WHERE ref = ?", `fact:${fact}`);
     this.store.run(
@@ -322,6 +323,40 @@ export class Facts {
         );
       }
     });
+  }
+
+  /** A brief handed these facts to `src` (`task:<fid>/<tid>`, `feature:<fid>` or `chat:<id>`): each counts as briefed once more, and an edge waits for the answer to that work (`answered`). */
+  briefed(src: string, facts: readonly number[]): void {
+    this.store.tx(() => {
+      for (const f of facts) {
+        this.store.run("UPDATE fact SET briefed = briefed + 1 WHERE id = ?", f);
+        this.store.run("INSERT OR IGNORE INTO edge VALUES (?, 'briefed', ?)", src, `fact:${f}`);
+      }
+    });
+  }
+
+  /** The work of `src` was answered: every fact briefed to it since the last answer counts a pass or a rejection, and its edges go, so a brief counts once. */
+  answered(src: string, approved: boolean): void {
+    const col = approved ? "passed" : "rejected";
+    this.store.tx(() => {
+      this.store.run(
+        `UPDATE fact SET ${col} = ${col} + 1 WHERE id IN ` +
+          "(SELECT CAST(substr(dst, 6) AS INTEGER) FROM edge WHERE src = ? AND rel = 'briefed')",
+        src,
+      );
+      this.store.run("DELETE FROM edge WHERE src = ? AND rel = 'briefed'", src);
+    });
+  }
+
+  /** What the answers after its briefs say of a fact, as a human reads it; empty until a brief carried it. */
+  tally(fact: number): string {
+    const c = this.store.one<Pick<FactRec, "briefed" | "passed" | "rejected">>(
+      "SELECT briefed, passed, rejected FROM fact WHERE id = ?",
+      fact,
+    );
+    return c.briefed > 0
+      ? `briefed ${c.briefed} · passed ${c.passed} · rejected ${c.rejected}`
+      : "";
   }
 
   /** Every retirement request, oldest fact first. */

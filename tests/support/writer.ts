@@ -5,7 +5,7 @@ import { IT } from "../../src/agents/roster.ts";
 import { FakeBrain } from "../../src/brains/brain.ts";
 import { InMemorySessionStore } from "../../src/brains/sessions.ts";
 import { Approvals } from "../../src/chat/approvals.ts";
-import { Changes } from "../../src/chat/changes.ts";
+import { type ChangeMemory, Changes } from "../../src/chat/changes.ts";
 import { FakeChatHumans } from "../../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../../src/core/domain.ts";
 import { FILE } from "../../src/core/flow.ts";
@@ -109,7 +109,7 @@ export class Writer extends FakeBrain {
 }
 
 /** A lobby over `Writer` in a repo, with the changes of its developer kept in a database of its own. */
-export function chatEnv(toml = "") {
+export function chatEnv(toml = "", memory: ChangeMemory | null = null) {
   const tmp = tmpDir();
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
@@ -120,7 +120,7 @@ export function chatEnv(toml = "") {
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
   const db = path.join(tmp, "events.db");
   const state = path.join(tmp, "state");
-  const changes = new Changes(db, state, repo, human);
+  const changes = new Changes(db, state, repo, human, memory);
   const approvals = new Approvals(human);
   const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDeps(),

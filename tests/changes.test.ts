@@ -325,3 +325,22 @@ test("test_a_turn_that_writes_nothing_does_not_seal_over_a_hand_edit", async () 
   assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
   assert.equal(e.read("a.txt"), "edited by hand\n");
 });
+
+test("test_a_humans_answer_to_a_change_reaches_the_memory_with_the_files_the_change_wrote", async () => {
+  const told: unknown[][] = [];
+  const e = chatEnv("", { chatAnswered: (...args) => void told.push(args) });
+  await e.turn({ "a.txt": "x\n", "b.txt": "y\n" });
+  const [c] = e.changes.all();
+  e.lobby.answerSlip(CHAT, changeKey(c.id), {
+    approved: false,
+    reason: " too big ",
+    scope: "once",
+  });
+  e.lobby.answerSlip(CHAT, changeKey(c.id), { approved: false, reason: "again", scope: "once" }); // no slip is up: nothing to tell
+  assert.deepEqual(told, [[CHAT, c.id, false, "too big", ["a.txt", "b.txt"]]]);
+  await e.orch.waitIdle();
+  await e.turn({ "c.txt": "z\n" });
+  const [, second] = e.changes.all();
+  e.lobby.answerSlip(CHAT, changeKey(second.id), { approved: true, reason: "", scope: "once" });
+  assert.deepEqual(told.at(-1), [CHAT, second.id, true, "", ["c.txt"]]);
+});

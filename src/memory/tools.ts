@@ -63,7 +63,9 @@ function rememberTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
       "it, put their exact words in quote; read = you read it in the code; decided = " +
       "a human decision at a gate; inferred = your own conclusion). Not for the " +
       "human's preferences or how they like to work: your auto memory holds those. " +
-      "Recall first; if this replaces an older fact, pass replaces.",
+      "Not what a file or CLAUDE.md already states: record what the code cannot say: a " +
+      "human's decision and its reason, why something is the way it is, a trap you fell " +
+      "into. Recall first; if this replaces an older fact, pass replaces.",
     schema: {
       type: "object",
       properties: {

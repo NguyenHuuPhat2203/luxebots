@@ -201,6 +201,18 @@ details.card[open] > summary::after { transform: rotate(45deg); }
 .pop-list .fact div { display: flex; justify-content: flex-end; gap: var(--s-2); }
 .pop-list .fact button { display: inline-block; width: auto; padding: 2px var(--s-2); text-align: center; }
 .pop-list .fact .chip { justify-self: start; padding: 0 var(--s-2); border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); }
+.pop-list .fact .pills { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.pop-list .fact .pills .chip { padding: 0 var(--s-2); border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); }
+.pop-list .fact .pills .ok { border-color: var(--success); color: var(--success); }
+.pop-list .fact .pills .bad { border-color: var(--danger); color: var(--danger); }
+.memory-draft { margin: 0; padding: var(--s-2); max-height: 8rem; overflow: auto; white-space: pre-wrap; border: 1px dashed var(--border2); border-radius: var(--r-sm); font: var(--t-mono)/1.45 var(--mono); color: var(--muted); }
+.memory-edit .ask { margin: 0; }
+.memory-history { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.memory-history li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--s-1) var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--border); font: var(--t-label)/1.4 var(--sans); }
+.memory-history .chip { padding: 0 var(--s-2); border: 1px solid var(--muted); border-radius: 999px; color: var(--muted); }
+.memory-history pre { grid-column: 1 / -1; margin: 0; max-height: 7rem; overflow: auto; font: var(--t-mono)/1.45 var(--mono); }
+.memory-history pre .add { color: var(--success); }
+.memory-history pre .del { color: var(--danger); }
 .icon { display: inline-block; width: 1em; height: 1em; vertical-align: -.125em; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 .who { display: flex; align-items: center; gap: var(--s-2); margin: 0 var(--s-2); font: var(--t-label) var(--mono); color: var(--muted); }
 .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

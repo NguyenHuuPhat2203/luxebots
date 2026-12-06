@@ -25,6 +25,7 @@ const LAYERS: Set<string>[] = [
     "mail/oauth",
     "mail/mime",
     "core/secrets_migration",
+    "core/notes_journal",
   ]),
   new Set([
     "core/domain",
@@ -66,7 +67,7 @@ const LAYERS: Set<string>[] = [
   new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
   new Set(["agents/agents", "mail/mailboxes", "mail/store"]),
   new Set(["agents/lobby_agents"]),
-  new Set(["agents/roster", "mail/inbox", "chat/watchdog"]),
+  new Set(["agents/roster", "mail/inbox", "chat/watchdog", "chat/chat_search"]),
   new Set(["orchestrator"]),
   new Set(["chat/developer"]),
   new Set(["chat/humans"]),

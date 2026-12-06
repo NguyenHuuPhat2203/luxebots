@@ -22,12 +22,13 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `domain.ts`: domain objects shared by every layer; pure data, no I/O, no SDK imports; also the model aliases (`ALIASES`, `modelOf`) and the cache TTLs (`Ttl`, `asTtl`).
 - `wire.ts`: the JSON shapes the server answers the web UI with (types only, no import); handlers return them and `web/src` imports them; also a check's live view (`JobView`) and the `job` message with `JobsBody`, and `AreaReply<S>`, the body of `POST /api/<area>`.
 - `flow.ts`: what `checks.toml` says about the gated flow as plain values: `Flow` (steps, gates), `HoldRules` (its `[change_gate]`: what keeps a change for a human), a check's result and its text, `signals` (review hints read from a diff), `fnmatch`, and a gate slip's key (`gateKey`, `gateOfKey`). Pure.
-- `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`), and the memory folder's files (`writeMemoryFile`, `removeMemoryFile`).
+- `home.ts`: where luxebots keeps its own state (`<install>/.luxebots`, override `LUXEBOTS_HOME`), and the memory folder's files (`memoryFile`, `removeMemoryFile`; the human's writes go through `notes_journal.ts`).
 - `users.ts`: personal keys for the company server (`luxebots serve`), kept only as SHA-256 hashes.
 - `secrets.ts`: every credential luxebots keeps, in one plain JSON file `<home>/secrets.json` (mode 0600, not encrypted yet): `Secrets` (`get`, `has`, `set`, `put`, `drop`, `rename`, `list` without values, `on`, `refresh` for hot reload on the server's clock, `redactable` for the export's redactor only) and `KNOWN`, the one table of names (`<area>.<key>[:<scope>]`); `luxebots secret list|set|drop` is its CLI, the Keys & tokens card its web side. `secrets_migration.ts` renames the store's own old names (the Gemini key to `google.api_key`, Gmail's client secret to `gmail.client_secret`) and moves the older places (key files, `.env`, tokens in `git.json`, the bots' files, `inbox.json`, `routines.json`, sealed token files) into it, with a backup in `<home>/pre-secrets/`.
 - `settings.ts`: per-role model/effort overrides edited with `/settings`, and the watchdog switch (`/settings watchdog`).
 - `git_config.ts`: the git hosts the owner connected, kept in `<home>/git.json` (mode 0600): each one's address and account, whether shipping is on, how often merges are looked for; its token is `github.token`/`gitlab.token` of `core/secrets.ts`, checked against its host before it is saved, read from the store at each use, and shown by nothing.
-- `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`, and a chat forked from another's lines (`fork`).
+- `uilog.ts`: the UI log of what humans saw per channel (chat history, `/search`, the Chats pane's list), `chatSource`, `SEARCH`, a chat forked from another's lines (`fork`), and `find` (words, `since`/`until`, newest first) with `title`, for `chat/chat_search.ts`.
+- `notes_journal.ts`: the journal of the agents' memory notes: every version a run or the human left, who and when (kept outside the notes' folder), `restore`, and a `write` that refuses a note changed since it was opened; `isNoteName` is the one rule of a note's file name.
 - `mcp.ts`: the owner's own MCP servers for Claude's agents, kept in `<home>/mcp.json` (mode 0600): how each starts or where it is, on or off, which roles get it, whether it only reads; its headers or environment are `mcp.headers:<name>` / `mcp.env:<name>` of `core/secrets.ts`, shown by nothing; `McpConfig.forRun` is what one run is handed.
 
 `repo/`: what the harness reads of, runs in and keeps of the repo it works in.
@@ -63,8 +64,8 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
 `memory/`: the project's memory, one package.
-- `index.ts`: the entry point: `Memory` wires its parts over one SQLite file (`node:sqlite`); a caller takes the part it needs (`harness`, `agents`, `human`, `cleanup`).
-- The parts: `model` types and constants, `store` the SQL, `entities`, `notes`, `facts` (the only writer of a fact), `harness` what the gates write, `agent` what an agent recalls, remembers and is briefed with, `human` what a human sees and changes, `cleanup` lint, propose and apply.
+- `index.ts`: the entry point: `Memory` wires its parts over one SQLite file (`node:sqlite`; its options are `{ now, secrets }`); a caller takes the part it needs (`harness`, `agents`, `human`, `cleanup`).
+- The parts: `model` types and constants (and `searchKeys`, the search keys of a fact), `store` the SQL, `entities`, `notes`, `facts` (the only writer of a fact; it counts how often a fact was briefed and what followed), `harness` what the gates and a chat's answers write (`chatAnswered`, `enforced`), `agent` what an agent recalls, remembers and is briefed with, `human` what a human sees and changes, `cleanup` lint, propose and apply, `scrub` what an agent must not write into the memory (a secret, invisible characters, an order to agents).
 - `tools.ts`: the tools an agent remembers and recalls with (`recall`, `remember`, `forget`), over `AgentMemory`.
 - `export.ts`: the graph written as an Obsidian vault (`exportVault`).
 
@@ -103,11 +104,12 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `approvals.ts`: tool calls that wait for a human before they run (`/settings approval`): `tool` slips, grants for the rest of a chat, a denial the model reads; and the chats that read the web, whose commands and kept things (a fact, a skill) wait whatever the mode.
 - `changes.ts`: what a chat's developer left in the repo since a human last looked, kept as one change (an `Undo` of its own, the checks' verdict, the cost); passes on its own by `flow.selfPass` or puts a `change` slip to a human, and Reject puts the files back. `shellWatch` adds what the developer's shell commands changed, found with `repo/shadow.ts`. `view` and `diff` answer the Changes pane while the change is open.
 - `turn_checks.ts`: the repo's checks at the end of a chat developer's turn (its `before_stop`): red sends it back a few times; the developer's turn gives it the chat's side.
+- `chat_search.ts`: `search_chats`, the owner's developer's read-only look into its other chats (`searchChatsTool`, `whenOf`), over `UiLog.find`.
 - `watchdog.ts`: a cheap reviewer that reads a chat developer's running turn (`WatchdogAgent`, no tools) and tells the human, the developer or both (`/settings watchdog`); a feature's coders are not watched.
 
 `reports/`: what a project is told about itself.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
-- `retro.ts`: what keeps going wrong across the developer's changes and the features, with a rule or a check proposed for each (`/retro`).
+- `retro.ts`: what keeps going wrong across the developer's changes and the features, with a rule or a check proposed for each, each citing the evidence lines it comes from (`/retro`).
 - `stats.ts`: the scorecard: how the chat developer's changes and a project's features went, in numbers from its event logs.
 
 `ui/`: the app and every window on it, one package.
@@ -135,7 +137,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 
 1. `std/aio`, `std/compat`, `std/difflib`, `std/redact`, `std/seal`, `core/wire`
 2. `core/secrets`, `std/web_call`
-3. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `integrations/*`
+3. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `core/notes_journal`, `integrations/*`
 4. `core/domain`, `chat/change_slip`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 5. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `core/mcp`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/fleet`, `chat/queue`, `chat/rewind`, `chat/seats`, `chat/turns`, `chat/turn_checks`
 6. `brains/cli`, `brains/claude_sdk`, `brains/claude_values`
@@ -144,7 +146,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 9. `brains/codex`, `brains/claude`, `brains/antigravity`, `mail/source`
 10. `agents/agents`, `mail/mailboxes`, `mail/store`
 11. `agents/lobby_agents`
-12. `agents/roster`, `mail/inbox`, `chat/watchdog`
+12. `agents/roster`, `mail/inbox`, `chat/watchdog`, `chat/chat_search`
 13. `orchestrator`
 14. `chat/developer`
 15. `chat/humans`

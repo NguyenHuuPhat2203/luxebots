@@ -54,7 +54,7 @@ test("test_the_editor_lends_reads_to_run_together_and_edits_one_call_at_a_time",
 
 const fn = (name: string) => ({ type: "function", function: { name, parameters: {} } });
 const OFFERED = ["read_file", "run_in_terminal", "replace_string_in_file", "create_file"];
-const MEMORY = ["recall", "remember", "forget"];
+const MEMORY = ["recall", "remember", "forget", "search_chats"]; // the memory's tools, then the owner's look into their other chats
 
 /** What the lobby's developer is lent (its functions, and its built-in tools) by an editor offering `OFFERED`. */
 async function lentFor(mode: EditorTools | undefined, env?: string) {

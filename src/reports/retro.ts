@@ -33,8 +33,9 @@ const SCHEMA = {
           seen: { type: "integer" },
           kind: { type: "string", enum: ["rule", "check"] },
           proposal: { type: "string" },
+          evidence: { type: "array", items: { type: "integer" } },
         },
-        required: ["problem", "seen", "kind", "proposal"],
+        required: ["problem", "seen", "kind", "proposal", "evidence"],
         additionalProperties: false,
       },
     },
@@ -61,36 +62,55 @@ export function failedChecks(rec: ChatChange): Map<string, number> {
   return out;
 }
 
-/** One line per thing that went wrong, the feature's id (or `change #n`) first. */
-export function evidence(features: Feature[], changes: readonly ChatChange[] = []): string[] {
-  const out: string[] = [];
+/** One thing that went wrong: its line, and the key of the memory fact of the human's decision it came from (null: no decision). */
+interface Trail {
+  line: string;
+  key: string | null;
+}
+
+/** What went wrong, in order: each line the feature's id (or `change #n`) first. */
+function trail(features: Feature[], changes: readonly ChatChange[]): Trail[] {
+  const out: Trail[] = [];
   for (const f of features) {
-    for (const d of f.decisions) {
+    f.decisions.forEach((d, n) => {
       if (!d.approved && d.reason) {
-        out.push(`${f.id} · a human rejected the ${d.gate} gate: ${d.reason}`);
+        out.push({
+          line: `${f.id} · a human rejected the ${d.gate} gate: ${d.reason}`,
+          key: `decision:${f.id}:${n}`,
+        });
       }
-    }
+    });
     const found = new Map<string, [string, Finding]>();
     for (const [who, r] of f.reports) for (const x of r.findings) found.set(x.title, [who, x]);
     for (const [who, x] of found.values()) {
-      out.push(`${f.id} · ${who} found (P${x.priority}): ${x.title}`);
+      out.push({ line: `${f.id} · ${who} found (P${x.priority}): ${x.title}`, key: null });
     }
     const failed = new Map<string, number>();
     for (const name of f.check_failed) failed.set(name, (failed.get(name) ?? 0) + 1);
     for (const [name, n] of failed) {
-      out.push(`${f.id} · check \`${name}\` failed ${n}x on a coder's change`);
+      out.push({ line: `${f.id} · check \`${name}\` failed ${n}x on a coder's change`, key: null });
     }
     // a declined feature's reason is the done gate's rejection, listed above
-    if (f.state === State.HALTED) out.push(`${f.id} · halted: ${f.halted}`);
+    if (f.state === State.HALTED) out.push({ line: `${f.id} · halted: ${f.halted}`, key: null });
   }
   for (const c of changes) {
     const id = `change #${c.id}`;
-    if (c.state === "rejected" && c.reason) out.push(`${id} · a human sent it back: ${c.reason}`);
+    if (c.state === "rejected" && c.reason) {
+      out.push({ line: `${id} · a human sent it back: ${c.reason}`, key: `chat-decision:${c.id}` });
+    }
     for (const [name, n] of failedChecks(c)) {
-      out.push(`${id} · check \`${name}\` failed ${n}x on the developer's change`);
+      out.push({
+        line: `${id} · check \`${name}\` failed ${n}x on the developer's change`,
+        key: null,
+      });
     }
   }
   return out;
+}
+
+/** One line per thing that went wrong, the feature's id (or `change #n`) first. */
+export function evidence(features: Feature[], changes: readonly ChatChange[] = []): string[] {
+  return trail(features, changes).map((t) => t.line);
 }
 
 export class Retro {
@@ -100,6 +120,8 @@ export class Retro {
   private readonly changes: Changes;
   /** of the last report, in this process only */
   private kept: Proposal[] = [];
+  /** proposal n - 1 -> the memory keys of the decisions it cites (`enforced` retires them when its check is applied) */
+  private cites: string[][] = [];
 
   /** The last report's proposals. */
   get proposals(): readonly Proposal[] {
@@ -120,7 +142,8 @@ export class Retro {
   async report(): Promise<string> {
     const features = this.orch.features();
     const changes = this.changes.all();
-    const lines = evidence(features, changes);
+    const seen = trail(features, changes);
+    const lines = seen.map((t) => t.line);
     const of = `${features.length} features and ${changes.length} changes`;
     if (lines.length < 2) {
       return (
@@ -136,7 +159,9 @@ export class Retro {
     const result = await this.brain.run(
       newBrainRequest({
         system_prompt: personaPrompt("retro"),
-        instruction: `Evidence:\n${lines.join("\n")}\n\nCLAUDE.md:\n${known}`,
+        instruction:
+          `Evidence (cite the line numbers each proposal comes from, in "evidence"):\n` +
+          `${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}\n\nCLAUDE.md:\n${known}`,
         cwd: this.repo,
         model: ALIASES.haiku,
         effort: "low",
@@ -147,7 +172,18 @@ export class Retro {
       }),
     );
     if (result.is_error) throw new Error(result.error || result.text);
-    this.kept = (result.structured as { patterns: Proposal[] } | null)?.patterns ?? [];
+    const patterns =
+      (result.structured as { patterns: (Proposal & { evidence: number[] })[] } | null)?.patterns ??
+      [];
+    this.kept = patterns;
+    this.cites = patterns.map((p) => [
+      ...new Set(
+        (p.evidence ?? []).flatMap((n) => {
+          const key = seen[n - 1]?.key;
+          return key ? [key] : [];
+        }),
+      ),
+    ]);
     const head = `retro: ${lines.length} events in ${of} ($${fixed(result.cost_usd, 3)})`;
     if (this.proposals.length === 0) return `${head}: nothing repeats`;
     const out = [`${head}, ${this.proposals.length} repeat:`];
@@ -168,6 +204,12 @@ export class Retro {
       seen: p.seen,
       proposal: p.proposal,
     }));
+  }
+
+  /** The memory keys of the decisions proposal #n cites. */
+  decisions(n: string): readonly string[] {
+    this.proposal(n);
+    return this.cites[Number(n) - 1];
   }
 
   /** Proposal #n of the last report. */

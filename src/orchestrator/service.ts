@@ -14,6 +14,7 @@ import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from ".
 import { type CheckResult, checksFileIn, type Flow } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
+import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
 import type { Memory } from "../memory/index.ts";
@@ -86,6 +87,8 @@ interface OrchestratorOptions {
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots?: string | null;
   memory?: Memory | null;
+  /** The auto memory notes, journaled when a feature agent's run ends; null: not kept. */
+  journal?: Pick<NotesJournal, "sync"> | null;
   /** Company server (see `Orchestrator.remote`). */
   remote?: boolean;
   /** Waits out an agent's retry back-off and the quota window; a test passes one that does not wait. */
@@ -209,6 +212,7 @@ export class Orchestrator {
       roster: opts.roster,
       settings: opts.settings,
       memory: this.memory,
+      journal: opts.journal ?? null,
       links: this.links,
       repos,
       conductor: this.conductor,

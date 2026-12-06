@@ -16,6 +16,7 @@ import {
   type Toolkit,
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
+import type { Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Feature, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -278,4 +279,66 @@ test("test_stats_counts_a_chats_changes_even_with_no_feature", async () => {
   assert.ok(text.includes("Approved the first time: 1/2 (50%)"));
   assert.ok(text.includes("Cost per approved change: $0.75"));
   assert.ok(text.includes("Checks that failed on a change: tests 2x"));
+});
+
+test("test_applying_a_check_retires_the_decisions_its_proposal_cited_and_a_rule_retires_none", async () => {
+  const tmp = tmpDir();
+  const patterns = [
+    { problem: "p1", seen: 2, kind: "check", proposal: "run the tests", evidence: [1, 2, 9] }, // 9: no such line
+    { problem: "p2", seen: 2, kind: "rule", proposal: "say why", evidence: [1] },
+  ];
+  const brain = new FakeBrain(
+    newBrainResult({ session_id: "s", text: "", structured: { patterns } }),
+    newBrainResult({ session_id: "s-dev", text: "done" }),
+    newBrainResult({ session_id: "s-dev", text: "done" }),
+  );
+  const store = new EventStore();
+  for (const [fid, why] of [
+    ["f1", "criteria are not testable"],
+    ["f2", "cannot test these criteria"],
+  ]) {
+    store.append(newEvent(fid, EventKind.REQUESTED, { request: "r" }));
+    const finished = { role: Role.BUSINESS_ANALYST, output: SPEC, cost_usd: 0.0 };
+    store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
+    store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
+  }
+  const human = new FakeChatHumans();
+  const sessions = new InMemorySessionStore();
+  const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDeps());
+  const lobby = newLobby(orch, brain, sessions, human, { ...lobbyDeps(), cwd: tmp });
+  const develop = async (chat: string, text: string, kit: Toolkit | null) => {
+    await lobby.develop(text, { chat, kit }).promise;
+  };
+  const enforced: unknown[][] = [];
+  const memory = {
+    harness: {
+      steered: () => 7,
+      enforced: (...args: unknown[]) => void enforced.push(args),
+    },
+  } as unknown as Memory;
+  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
+  const retro = new Retro(orch, brain, tmp, changes);
+  const cmds = new Commands([retroCommands(orch, retro, changes, memory, develop)], async () => {});
+  const web = { ...WEB, chat: "web:1" };
+  await cmds.run("/retro", web);
+  assert.match(brain.requests[0].instruction, /1\. f1 · a human rejected the spec gate/);
+  assert.deepEqual(retro.decisions("1"), ["decision:f1:0", "decision:f2:0"]);
+  await cmds.run("/retro apply 2", web);
+  assert.deepEqual(enforced, []);
+  await cmds.run("/retro apply 1", web);
+  assert.deepEqual(enforced, [
+    [["decision:f1:0", "decision:f2:0"], "enforced by check: run the tests", 7],
+  ]);
+});
+
+test("test_a_rejected_chat_change_is_cited_by_the_key_its_decision_fact_has", async () => {
+  const e = await twoChanges();
+  const pattern = { problem: "p", seen: 2, kind: "check", proposal: "run x", evidence: [1, 2] };
+  const brain = new FakeBrain(
+    newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
+  );
+  const retro = new Retro(e.orch, brain, e.repo, e.changes);
+  await retro.report();
+  // line 1 is change #1's reject reason, line 2 a failed check (no decision behind it)
+  assert.deepEqual(retro.decisions("1"), ["chat-decision:1"]);
 });

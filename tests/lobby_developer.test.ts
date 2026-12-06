@@ -9,15 +9,20 @@ import path from "node:path";
 import { test } from "node:test";
 import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
+import { InMemorySessionStore } from "../src/brains/sessions.ts";
+import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, newBrainResult, newTraceEvent } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
+import { UiLog } from "../src/core/uilog.ts";
+import { Orchestrator } from "../src/orchestrator/service.ts";
+import { EventStore } from "../src/orchestrator/store.ts";
 import { abortable, Event } from "../src/std/aio.ts";
 import type { Hub } from "../src/ui/chat_apps/hub.ts";
 import { ASK } from "../src/ui/editor/tools.ts";
 import type { Project } from "../src/ui/project.ts";
 import { answer, lobbySlips } from "../src/ui/slips.ts";
 import { BASH, checksAllowed, handApp, waiting } from "./support/hand.ts";
-import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
 import { AUTO, CHAT, GREEN } from "./support/writer.ts";
 
@@ -346,4 +351,25 @@ test("test_a_denied_write_of_a_file_that_exists_does_not_make_a_green_round_stal
     project.changes.all().map((c) => [c.state, c.files.map((f) => f.file)]),
     [["auto", ["a.txt"]]],
   );
+});
+
+test("test_an_owners_developer_turn_journals_the_notes_by_its_chat_and_a_members_does_not", async () => {
+  const done = () => newBrainResult({ session_id: "d", text: "ok" });
+  const brain = new FakeBrain(done(), route(), done());
+  const human = new FakeChatHumans();
+  const sessions = new InMemorySessionStore();
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const chats = new UiLog();
+  chats.append("web:1", { type: "human", channel: "web:1", text: "fix the flaky test", at: 1 });
+  const synced: string[] = [];
+  const lobby = newLobby(orch, brain, sessions, human, {
+    ...lobbyDeps(),
+    cwd: tmpDir(),
+    chats,
+    journal: { sync: (by) => void synced.push(by) },
+  });
+  await lobby.develop("go", { chat: "web:1" }).promise;
+  assert.deepEqual(synced, ["developer · chat fix the flaky test"]);
+  await lobby.say("Bo: go", { chat: "web:2", seat: "member" }).promise;
+  assert.equal(synced.length, 1);
 });

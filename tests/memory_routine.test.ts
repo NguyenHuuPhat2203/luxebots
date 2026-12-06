@@ -27,7 +27,9 @@ function graph(tmp: string, notes = false, now?: () => number): Memory {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  return new Memory(path.join(tmp, "memory.db"), repo, notes ? path.join(tmp, "notes") : null, now);
+  return new Memory(path.join(tmp, "memory.db"), repo, notes ? path.join(tmp, "notes") : null, {
+    now,
+  });
 }
 
 function linted(tmp: string): Memory {

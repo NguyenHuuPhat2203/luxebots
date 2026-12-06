@@ -31,6 +31,7 @@ import {
 } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, signals } from "../core/flow.ts";
 import { projectDir } from "../core/home.ts";
+import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
 import { type Memory, Who } from "../memory/index.ts";
@@ -191,6 +192,8 @@ export interface RunnerDeps {
   settings: Settings;
   /** null: the agents remember nothing */
   memory: Memory | null;
+  /** The auto memory notes, journaled when an agent's run ends; default: not kept */
+  journal?: Pick<NotesJournal, "sync"> | null;
   /** the editor chat a feature's agents use the tools of */
   links: Links;
   repos: Partial<Record<Role, string>>;
@@ -226,6 +229,7 @@ export class AgentRunner {
   private readonly roster: Roster;
   private readonly settings: Settings;
   private readonly memory: Memory | null;
+  private readonly journal: NonNullable<RunnerDeps["journal"]> | null;
   private readonly links: Links;
   private readonly repos: Partial<Record<Role, string>>;
   private readonly conductor: Conductor;
@@ -254,6 +258,7 @@ export class AgentRunner {
     this.roster = deps.roster;
     this.settings = deps.settings;
     this.memory = deps.memory;
+    this.journal = deps.journal ?? null;
     this.links = deps.links;
     this.repos = deps.repos;
     this.conductor = deps.conductor;
@@ -313,9 +318,26 @@ export class AgentRunner {
   /**
    * One agent job: what the agent is told (`brief`), the run, tried again when the provider
    * fails -> the event the flow goes on from: AGENT_FINISHED (`finished` turns what a run
-   * returns into it) or AGENT_FAILED. A Stop rejects with an abort error.
+   * returns into it) or AGENT_FAILED. A Stop rejects with an abort error. When it ends, however
+   * it ends, the auto memory notes it changed are journaled.
    */
   async run(feature_id: string, action: RunAgent, signal: AbortSignal): Promise<Event> {
+    try {
+      return await this.attempts(feature_id, action, signal);
+    } finally {
+      try {
+        this.journal?.sync(`${action.role} · feature ${feature_id}`);
+      } catch (e) {
+        await this.notify(feature_id, `notes journal: ${errorText(e)}`);
+      }
+    }
+  }
+
+  private async attempts(
+    feature_id: string,
+    action: RunAgent,
+    signal: AbortSignal,
+  ): Promise<Event> {
     const { role, task_id } = action;
     const trace = (ev: TraceEvent): void => {
       if (ev.kind === "rate_limit") this.limit = ev.input;
